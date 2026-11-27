@@ -1,0 +1,36 @@
+#pragma once
+#include <string>
+#include <vector>
+
+namespace alfs::core
+{
+    struct DistroConfig
+    {
+        std::string name = "custom-lfs";
+        std::string target_arch = "x86_64";
+        std::string init_system = "systemd";
+        int jobs = 8;
+
+        // Local directories
+        std::string lfs_dir = "./books/lfs";
+        std::string blfs_dir = "./books/blfs";
+        std::string glfs_dir = "./books/glfs";
+
+        // Remote Git repositories & optional branches/tags
+        std::string lfs_repo = "https://git.linuxfromscratch.org/lfs.git";
+        std::string blfs_repo = "https://git.linuxfromscratch.org/blfs.git";
+        std::string glfs_repo = "https://github.com/glfs-book/glfs";
+
+        std::string lfs_branch = "";
+        std::string blfs_branch = "";
+        std::string glfs_branch = "";
+
+        bool include_recommended = true;
+        bool include_optional = false;
+
+        std::vector<std::string> selected_packages;
+
+        static DistroConfig load_from_file(const std::string &path);
+        void save_to_file(const std::string &path) const;
+    };
+} // namespace alfs::core

@@ -1,0 +1,123 @@
+# Known circular dependencies across LFS / BLFS / GLFS.
+# Each entry splits a node into a minimal pass-1 bootstrap node before the cycle partner.
+
+[[break]]
+target = "blfs:systemd"
+before = "blfs:dbus"
+pass1_id = "blfs:dbus-pass1"
+extra_configure_flags = ["-Dsystemd=disabled"]
+
+[[break]]
+target = "blfs:systemd"
+before = "blfs:polkit"
+pass1_id = "blfs:polkit-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:harfbuzz"
+before = "blfs:freetype2"
+pass1_id = "blfs:freetype2-pass1"
+extra_configure_flags = ["-Dharfbuzz=disabled"]
+
+[[break]]
+target = "blfs:libdrm"
+before = "blfs:libva"
+pass1_id = "blfs:libva-pass1"
+extra_configure_flags = ["-Dwith_glx=no"]
+
+[[break]]
+target = "blfs:mesa"
+before = "blfs:libva"
+pass1_id = "blfs:libva-pass1"
+extra_configure_flags = ["-Dwith_glx=no"]
+
+[[break]]
+target = "blfs:mesa"
+before = "blfs:libxcb"
+pass1_id = "blfs:libxcb-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:desktop-file-utils"
+before = "blfs:glib2"
+pass1_id = "blfs:glib2-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:shared-mime-info"
+before = "blfs:glib2"
+pass1_id = "blfs:glib2-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:make-ca"
+before = "blfs:curl"
+pass1_id = "blfs:curl-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:p11-kit"
+before = "blfs:make-ca"
+pass1_id = "blfs:make-ca-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:graphviz"
+before = "blfs:vala"
+pass1_id = "blfs:vala-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:sdl2"
+before = "blfs:sdl3"
+pass1_id = "blfs:sdl3-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:cups-filters"
+before = "blfs:cups"
+pass1_id = "blfs:cups-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:libcupsfilters"
+before = "blfs:cups"
+pass1_id = "blfs:cups-pass1"
+extra_configure_flags = []
+
+
+[[break]]
+target = "blfs:xdg-desktop-portal-gtk"
+before = "blfs:xdg-desktop-portal"
+pass1_id = "blfs:xdg-desktop-portal-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:xdg-desktop-portal-gnome"
+before = "blfs:xdg-desktop-portal"
+pass1_id = "blfs:xdg-desktop-portal-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:xdg-desktop-portal-wlr"
+before = "blfs:xdg-desktop-portal"
+pass1_id = "blfs:xdg-desktop-portal-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:xdg-desktop-portal-lxqt"
+before = "blfs:xdg-desktop-portal"
+pass1_id = "blfs:xdg-desktop-portal-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:phonon-backend-vlc"
+before = "blfs:phonon"
+pass1_id = "blfs:phonon-pass1"
+extra_configure_flags = []
+
+[[break]]
+target = "blfs:openjdk"
+before = "blfs:java"
+pass1_id = "blfs:java-pass1"
+extra_configure_flags = []

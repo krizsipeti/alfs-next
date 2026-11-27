@@ -1,0 +1,70 @@
+cmake_minimum_required(VERSION 3.20)
+project(alfs-next VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# --- 1. Vendored Dependencies ---
+add_subdirectory(third_party/pugixml EXCLUDE_FROM_ALL)
+
+set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/ftxui EXCLUDE_FROM_ALL)
+
+add_library(nlohmann_json INTERFACE)
+target_include_directories(nlohmann_json INTERFACE third_party/json/include)
+
+add_library(tomlplusplus INTERFACE)
+target_include_directories(tomlplusplus INTERFACE third_party/tomlplusplus/include)
+
+add_library(CLI11 INTERFACE)
+target_include_directories(CLI11 INTERFACE third_party/CLI11/include)
+
+# --- 2. Host System Libraries ---
+find_package(OpenSSL REQUIRED)
+find_package(CURL REQUIRED)
+find_package(Threads REQUIRED)
+
+# --- 3. Core Engine Library ---
+add_library(alfs_core STATIC
+    src/core/Config.cpp
+    src/core/BuildPlan.cpp
+    src/parser/EntityResolver.cpp
+    src/parser/BookFetcher.cpp
+    src/parser/BookLoader.cpp
+    src/parser/DependencyResolver.cpp
+    src/tui/ConfigMenu.cpp
+    src/runner/NamespaceJail.cpp
+    src/runner/Executor.cpp
+)
+
+target_include_directories(alfs_core PUBLIC include)
+
+target_link_libraries(alfs_core
+    PUBLIC
+        pugixml::pugixml
+        ftxui::screen
+        ftxui::dom
+        ftxui::component
+        nlohmann_json
+        tomlplusplus
+        CLI11
+        OpenSSL::Crypto
+        CURL::libcurl
+        Threads::Threads
+)
+
+target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
+
+# --- 4. Main CLI Executable ---
+add_executable(alfs-builder src/main.cpp)
+target_link_libraries(alfs-builder PRIVATE alfs_core)
+
+# --- 5. Unit Tests ---
+option(BUILD_TESTS "Build unit tests" ON)
+if(BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

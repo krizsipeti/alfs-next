@@ -1,0 +1,33 @@
+[distro]
+name = "custom-lfs"
+target_arch = "x86_64"
+init_system = "systemd" # "systemd" or "sysv"
+jobs = 8
+
+[books]
+lfs_dir = "./books/lfs"
+blfs_dir = "./books/blfs"
+glfs_dir = "./books/glfs"
+
+lfs_repo = "https://git.linuxfromscratch.org/lfs.git"
+blfs_repo = "https://git.linuxfromscratch.org/blfs.git"
+glfs_repo = "https://github.com/glfs-book/glfs"
+
+# Leave empty for default branch, or pin a specific tag/branch (e.g. "12.2-systemd")
+lfs_branch = ""
+blfs_branch = ""
+glfs_branch = ""
+
+[dependencies]
+include_recommended = true
+include_optional = false
+
+[selection]
+packages = [
+    "blfs:xorg-server",
+    "blfs:wayland",
+    "blfs:mesa",
+    "blfs:pipewire",
+    "glfs:gamescope",
+    "glfs:mangohud"
+]

@@ -1,0 +1,114 @@
+#pragma once
+#include <string>
+#include <vector>
+#include <map>
+#include <nlohmann/json.hpp>
+
+namespace alfs::core
+{
+
+    enum class BookSource
+    {
+        LFS,
+        BLFS,
+        GLFS,
+        Custom
+    };
+    enum class ExecContext
+    {
+        HostCrossUser,
+        ChrootRoot,
+        ChrootUnprivileged
+    };
+    enum class CommandRole
+    {
+        Configure,
+        Build,
+        Test,
+        Install,
+        PostInstall
+    };
+
+    NLOHMANN_JSON_SERIALIZE_ENUM(BookSource, {{BookSource::LFS, "lfs"},
+                                              {BookSource::BLFS, "blfs"},
+                                              {BookSource::GLFS, "glfs"},
+                                              {BookSource::Custom, "custom"}})
+
+    NLOHMANN_JSON_SERIALIZE_ENUM(ExecContext, {{ExecContext::HostCrossUser, "host_cross_user"},
+                                               {ExecContext::ChrootRoot, "chroot_root"},
+                                               {ExecContext::ChrootUnprivileged, "chroot_unprivileged"}})
+
+    NLOHMANN_JSON_SERIALIZE_ENUM(CommandRole, {{CommandRole::Configure, "configure"},
+                                               {CommandRole::Build, "build"},
+                                               {CommandRole::Test, "test"},
+                                               {CommandRole::Install, "install"},
+                                               {CommandRole::PostInstall, "post_install"}})
+
+    struct SourceArtifact
+    {
+        std::string url;
+        std::string filename;
+        std::string hash_algo;
+        std::string checksum;
+        bool is_patch = false;
+
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE(SourceArtifact, url, filename, hash_algo, checksum, is_patch)
+    };
+
+    struct BuildStep
+    {
+        CommandRole role;
+        std::vector<std::string> commands;
+        bool allow_failure = false;
+
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE(BuildStep, role, commands, allow_failure)
+    };
+
+    struct DependencySet
+    {
+        std::vector<std::string> required;
+        std::vector<std::string> recommended;
+        std::vector<std::string> optional;
+
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE(DependencySet, required, recommended, optional)
+    };
+
+    struct PackageNode
+    {
+        std::string node_id;
+        std::string xml_id;
+        std::string name;
+        std::string version;
+        BookSource book = BookSource::BLFS;
+        int pass = 1;
+
+        ExecContext context = ExecContext::ChrootRoot;
+        std::vector<SourceArtifact> artifacts;
+        DependencySet dependencies;
+        std::map<std::string, std::string> env_overrides;
+        std::vector<BuildStep> steps;
+
+        double estimated_sbu = 0.0;
+        bool create_snapshot_after = false;
+
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE(
+            PackageNode,
+            node_id, xml_id, name, version, book, pass,
+            context, artifacts, dependencies, env_overrides,
+            steps, estimated_sbu, create_snapshot_after)
+    };
+
+    struct BuildPlan
+    {
+        std::string schema_version = "1.0.0";
+        std::string target_arch = "x86_64";
+        std::map<std::string, std::string> book_revisions;
+        std::vector<std::string> execution_order;
+        std::map<std::string, PackageNode> nodes;
+
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE(
+            BuildPlan,
+            schema_version, target_arch, book_revisions, execution_order, nodes)
+    };
+
+} // namespace alfs::core

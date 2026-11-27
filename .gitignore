@@ -1,0 +1,26 @@
+# Local configuration and generated output
+/distro.toml
+/build-plan.json
+/books/
+/logs/
+
+# CMake build directories and generated files
+/build/
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/cmake_install.cmake
+/compile_commands.json
+/CTestTestfile.cmake
+
+# Compiled artifacts
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+
+# Editor and OS files
+.DS_Store
+Thumbs.db

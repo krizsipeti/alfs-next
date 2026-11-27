@@ -1,0 +1,3 @@
+add_executable(test_resolver test_resolver.cpp)
+target_link_libraries(test_resolver PRIVATE alfs_core)
+add_test(NAME DependencyResolverTest COMMAND test_resolver)
