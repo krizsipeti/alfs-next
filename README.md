@@ -2,8 +2,8 @@
 
 `alfs-next` is a C++20 command-line tool for selecting packages from the Linux
 From Scratch (LFS), Beyond Linux From Scratch (BLFS), Gaming Linux From
-Scratch (GLFS), and SLFS books, resolving their dependencies into a build
-plan, and executing that plan.
+Scratch (GLFS), and Supplemental Linux From Scratch (SLFS) books, resolving their
+dependencies into a build plan, and executing that plan.
 
 ## Requirements
 
