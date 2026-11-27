@@ -3,6 +3,7 @@
 #include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <algorithm>
+#include <array>
 #include <unordered_set>
 
 namespace alfs::tui
@@ -18,55 +19,99 @@ namespace alfs::tui
             config.selected_packages.begin(),
             config.selected_packages.end());
         std::string search_query;
-        std::vector<std::string> filtered_ids;
-        std::vector<std::string> display_labels;
-        int selected_index = 0;
+        const std::array<core::BookSource, 3> book_sources = {
+            core::BookSource::LFS,
+            core::BookSource::BLFS,
+            core::BookSource::GLFS};
+        const std::array<std::string, 3> book_names = {"LFS", "BLFS", "GLFS"};
+        std::array<std::vector<std::string>, 3> filtered_ids;
+        std::array<std::vector<std::string>, 3> display_labels;
+        std::array<int, 3> selected_indexes = {};
+        int active_book = 0;
 
-        auto rebuild_list = [&]
+        auto rebuild_lists = [&]
         {
-            filtered_ids.clear();
-            display_labels.clear();
+            for (size_t book_index = 0; book_index < book_sources.size(); ++book_index)
+            {
+                filtered_ids[book_index].clear();
+                display_labels[book_index].clear();
+            }
             for (const auto &pkg : available_packages)
             {
-                if (search_query.empty() ||
-                    pkg.node_id.find(search_query) != std::string::npos ||
-                    pkg.name.find(search_query) != std::string::npos)
+                for (size_t book_index = 0; book_index < book_sources.size(); ++book_index)
                 {
-                    filtered_ids.push_back(pkg.node_id);
-                    bool checked = selected_set.find(pkg.node_id) != selected_set.end();
-                    display_labels.push_back(
-                        (checked ? "[X] " : "[ ] ") + pkg.node_id + " (" + pkg.name + ")");
+                    if (pkg.book != book_sources[book_index])
+                    {
+                        continue;
+                    }
+                    if (search_query.empty() ||
+                        pkg.node_id.find(search_query) != std::string::npos ||
+                        pkg.name.find(search_query) != std::string::npos)
+                    {
+                        filtered_ids[book_index].push_back(pkg.node_id);
+                        bool checked = selected_set.find(pkg.node_id) != selected_set.end();
+                        display_labels[book_index].push_back(
+                            (checked ? "[X] " : "[ ] ") + pkg.node_id + " (" + pkg.name + ")");
+                    }
                 }
             }
-            if (selected_index >= static_cast<int>(display_labels.size()))
+            for (size_t book_index = 0; book_index < book_sources.size(); ++book_index)
             {
-                selected_index = std::max(0, static_cast<int>(display_labels.size()) - 1);
+                if (selected_indexes[book_index] >= static_cast<int>(display_labels[book_index].size()))
+                {
+                    selected_indexes[book_index] = std::max(
+                        0, static_cast<int>(display_labels[book_index].size()) - 1);
+                }
             }
         };
-        rebuild_list();
+        rebuild_lists();
 
         InputOption search_opt;
-        search_opt.on_change = rebuild_list;
-        auto search_box = Input(&search_query, "Filter LFS/BLFS/GLFS packages...", search_opt);
+        search_opt.on_change = rebuild_lists;
+        auto search_box = Input(&search_query, "Filter packages in all books...", search_opt);
 
-        MenuOption menu_opt;
-        menu_opt.on_enter = [&]
+        Components package_pages;
+        for (size_t book_index = 0; book_index < book_sources.size(); ++book_index)
         {
-            if (selected_index >= 0 && selected_index < static_cast<int>(filtered_ids.size()))
+            MenuOption menu_opt;
+            menu_opt.on_enter = [&, book_index]
             {
-                const auto &id = filtered_ids[static_cast<size_t>(selected_index)];
-                if (selected_set.find(id) != selected_set.end())
+                const int selected_index = selected_indexes[book_index];
+                if (selected_index >= 0 &&
+                    selected_index < static_cast<int>(filtered_ids[book_index].size()))
                 {
-                    selected_set.erase(id);
+                    const auto &id = filtered_ids[book_index][static_cast<size_t>(selected_index)];
+                    if (selected_set.find(id) != selected_set.end())
+                    {
+                        selected_set.erase(id);
+                    }
+                    else
+                    {
+                        selected_set.insert(id);
+                    }
+                    rebuild_lists();
                 }
-                else
+            };
+            auto pkg_menu = Menu(&display_labels[book_index], &selected_indexes[book_index], menu_opt);
+            package_pages.push_back(Renderer(pkg_menu, [&, book_index, pkg_menu]
+                                             {
+                if (display_labels[book_index].empty())
                 {
-                    selected_set.insert(id);
+                    return text(search_query.empty()
+                                    ? "No packages available in this book."
+                                    : "No packages match the search in this book.") | dim;
                 }
-                rebuild_list();
-            }
-        };
-        auto pkg_menu = Menu(&display_labels, &selected_index, menu_opt);
+                return pkg_menu->Render() | vscroll_indicator | frame | flex; }));
+        }
+
+        Components book_buttons;
+        for (size_t book_index = 0; book_index < book_names.size(); ++book_index)
+        {
+            book_buttons.push_back(Button(book_names[book_index], [&, book_index]
+                                          { active_book = static_cast<int>(book_index); }));
+        }
+        auto book_navigation = Container::Horizontal(std::move(book_buttons));
+        auto package_tabs = Container::Tab(std::move(package_pages), &active_book);
 
         auto toggle_rec = Checkbox("Include Recommended Dependencies", &config.include_recommended);
         auto toggle_opt = Checkbox("Include Optional Dependencies", &config.include_optional);
@@ -84,7 +129,8 @@ namespace alfs::tui
         screen.ExitLoopClosure()(); });
 
         auto layout = Container::Vertical({search_box,
-                                           pkg_menu,
+                                           book_navigation,
+                                           package_tabs,
                                            toggle_rec,
                                            toggle_opt,
                                            Container::Horizontal({btn_save, btn_quit})});
@@ -94,7 +140,11 @@ namespace alfs::tui
                                                 separator(),
                                                 hbox({text(" Search: "), search_box->Render()}),
                                                 separator(),
-                                                pkg_menu->Render() | vscroll_indicator | frame | flex,
+                                                hbox({text("Book: " + book_names[static_cast<size_t>(active_book)]) | bold,
+                                                      text("  "),
+                                                      book_navigation->Render()}),
+                                                separator(),
+                                                package_tabs->Render() | flex,
                                                 separator(),
                                                 hbox({toggle_rec->Render(), text("   "), toggle_opt->Render()}),
                                                 separator(),
