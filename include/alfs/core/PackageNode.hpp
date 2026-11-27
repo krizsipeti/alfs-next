@@ -12,6 +12,7 @@ namespace alfs::core
         LFS,
         BLFS,
         GLFS,
+        SLFS,
         Custom
     };
     enum class ExecContext
@@ -32,6 +33,7 @@ namespace alfs::core
     NLOHMANN_JSON_SERIALIZE_ENUM(BookSource, {{BookSource::LFS, "lfs"},
                                               {BookSource::BLFS, "blfs"},
                                               {BookSource::GLFS, "glfs"},
+                                              {BookSource::SLFS, "slfs"},
                                               {BookSource::Custom, "custom"}})
 
     NLOHMANN_JSON_SERIALIZE_ENUM(ExecContext, {{ExecContext::HostCrossUser, "host_cross_user"},

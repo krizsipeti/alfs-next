@@ -19,14 +19,15 @@ namespace alfs::tui
             config.selected_packages.begin(),
             config.selected_packages.end());
         std::string search_query;
-        const std::array<core::BookSource, 3> book_sources = {
+        const std::array<core::BookSource, 4> book_sources = {
             core::BookSource::LFS,
             core::BookSource::BLFS,
-            core::BookSource::GLFS};
-        const std::array<std::string, 3> book_names = {"LFS", "BLFS", "GLFS"};
-        std::array<std::vector<std::string>, 3> filtered_ids;
-        std::array<std::vector<std::string>, 3> display_labels;
-        std::array<int, 3> selected_indexes = {};
+            core::BookSource::GLFS,
+            core::BookSource::SLFS};
+        const std::array<std::string, 4> book_names = {"LFS", "BLFS", "GLFS", "SLFS"};
+        std::array<std::vector<std::string>, 4> filtered_ids;
+        std::array<std::vector<std::string>, 4> display_labels;
+        std::array<int, 4> selected_indexes = {};
         int active_book = 0;
 
         auto rebuild_lists = [&]
@@ -136,7 +137,7 @@ namespace alfs::tui
                                            Container::Horizontal({btn_save, btn_quit})});
 
         auto renderer = Renderer(layout, [&]
-                                 { return vbox({text(" ALFS-NEXT :: Unified LFS / BLFS / GLFS Configurator ") | bold | inverted,
+                                 { return vbox({text(" ALFS-NEXT :: Unified LFS / BLFS / GLFS / SLFS Configurator ") | bold | inverted,
                                                 separator(),
                                                 hbox({text(" Search: "), search_box->Render()}),
                                                 separator(),

@@ -1,9 +1,9 @@
 # alfs-next
 
 `alfs-next` is a C++20 command-line tool for selecting packages from the Linux
-From Scratch (LFS), Beyond Linux From Scratch (BLFS), and Gaming Linux From
-Scratch (GLFS) books, resolving their dependencies into a build plan, and
-executing that plan.
+From Scratch (LFS), Beyond Linux From Scratch (BLFS), Gaming Linux From
+Scratch (GLFS), and SLFS books, resolving their dependencies into a build
+plan, and executing that plan.
 
 ## Requirements
 
@@ -57,7 +57,7 @@ cp distro.example.toml distro.toml
 ```
 
 `distro.toml` is local configuration and is ignored by Git. The default book
-directories are `books/lfs`, `books/blfs`, and `books/glfs`.
+directories are `books/lfs`, `books/blfs`, `books/glfs`, and `books/slfs`.
 
 Fetch the configured book repositories:
 

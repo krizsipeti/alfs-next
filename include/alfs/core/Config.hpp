@@ -15,15 +15,18 @@ namespace alfs::core
         std::string lfs_dir = "./books/lfs";
         std::string blfs_dir = "./books/blfs";
         std::string glfs_dir = "./books/glfs";
+        std::string slfs_dir = "./books/slfs";
 
         // Remote Git repositories & optional branches/tags
         std::string lfs_repo = "https://git.linuxfromscratch.org/lfs.git";
         std::string blfs_repo = "https://git.linuxfromscratch.org/blfs.git";
         std::string glfs_repo = "https://github.com/glfs-book/glfs";
+        std::string slfs_repo = "https://github.com/glfs-book/slfs";
 
         std::string lfs_branch = "";
         std::string blfs_branch = "";
         std::string glfs_branch = "";
+        std::string slfs_branch = "";
 
         bool include_recommended = true;
         bool include_optional = false;

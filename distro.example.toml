@@ -8,15 +8,18 @@ jobs = 8
 lfs_dir = "./books/lfs"
 blfs_dir = "./books/blfs"
 glfs_dir = "./books/glfs"
+slfs_dir = "./books/slfs"
 
 lfs_repo = "https://git.linuxfromscratch.org/lfs.git"
 blfs_repo = "https://git.linuxfromscratch.org/blfs.git"
 glfs_repo = "https://github.com/glfs-book/glfs"
+slfs_repo = "https://github.com/glfs-book/slfs"
 
 # Leave empty for default branch, or pin a specific tag/branch (e.g. "12.2-systemd")
 lfs_branch = ""
 blfs_branch = ""
 glfs_branch = ""
+slfs_branch = ""
 
 [dependencies]
 include_recommended = true

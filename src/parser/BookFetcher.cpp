@@ -13,7 +13,8 @@ namespace alfs::parser
         return {
             {"LFS", cfg.lfs_dir, cfg.lfs_repo, cfg.lfs_branch},
             {"BLFS", cfg.blfs_dir, cfg.blfs_repo, cfg.blfs_branch},
-            {"GLFS", cfg.glfs_dir, cfg.glfs_repo, cfg.glfs_branch}};
+            {"GLFS", cfg.glfs_dir, cfg.glfs_repo, cfg.glfs_branch},
+            {"SLFS", cfg.slfs_dir, cfg.slfs_repo, cfg.slfs_branch}};
     }
 
     void BookFetcher::sync_all(const core::DistroConfig &cfg, bool update_existing)

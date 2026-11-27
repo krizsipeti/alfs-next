@@ -63,7 +63,8 @@ namespace alfs::parser
         std::vector<std::string> extract_dep_links(
             const pugi::xml_node &pkg_sect,
             std::string_view role,
-            std::string_view init_system)
+            std::string_view init_system,
+            bool include_external_links)
         {
             std::vector<std::string> deps;
             std::string xpath = "para[@role='" + std::string(role) + "']//xref";
@@ -78,6 +79,44 @@ namespace alfs::parser
                 if (!linkend.empty())
                 {
                     deps.push_back(linkend);
+                }
+            }
+            if (include_external_links)
+            {
+                xpath = "para[@role='" + std::string(role) + "']//ulink";
+                for (pugi::xpath_node unode : pkg_sect.select_nodes(xpath.c_str()))
+                {
+                    pugi::xml_node node = unode.node();
+                    if (!matches_revision(node, init_system))
+                    {
+                        continue;
+                    }
+
+                    std::string dependency = node.attribute("linkend").as_string();
+                    if (dependency.empty())
+                    {
+                        std::string url = node.attribute("url").as_string();
+                        if (auto end = url.find_first_of("?#"); end != std::string::npos)
+                        {
+                            url.resize(end);
+                        }
+                        auto last = url.find_last_not_of('/');
+                        if (last != std::string::npos)
+                        {
+                            auto start = url.find_last_of('/', last);
+                            dependency = url.substr(
+                                start == std::string::npos ? 0 : start + 1,
+                                last - (start == std::string::npos ? 0 : start + 1) + 1);
+                            if (dependency.ends_with(".html"))
+                            {
+                                dependency.resize(dependency.size() - 5);
+                            }
+                        }
+                    }
+                    if (!dependency.empty())
+                    {
+                        deps.push_back(std::move(dependency));
+                    }
                 }
             }
             return deps;
@@ -161,8 +200,11 @@ namespace alfs::parser
         if (node.xml_id.empty())
             return std::nullopt;
 
-        std::string book_prefix = (book == BookSource::LFS) ? "lfs:" : (book == BookSource::BLFS) ? "blfs:"
-                                                                                                  : "glfs:";
+        std::string book_prefix =
+            (book == BookSource::LFS) ? "lfs:" :
+            (book == BookSource::BLFS) ? "blfs:" :
+            (book == BookSource::SLFS) ? "slfs:" :
+                                         "glfs:";
         node.node_id = book_prefix + node.xml_id;
 
         std::string title_text;
@@ -175,9 +217,13 @@ namespace alfs::parser
         if (pugi::xml_node pkg_sect = sect1.select_node("sect2[@role='package']").node())
         {
             node.artifacts = extract_artifacts(pkg_sect, init_system_);
-            node.dependencies.required = extract_dep_links(pkg_sect, "required", init_system_);
-            node.dependencies.recommended = extract_dep_links(pkg_sect, "recommended", init_system_);
-            node.dependencies.optional = extract_dep_links(pkg_sect, "optional", init_system_);
+            const bool include_external_links = book == BookSource::SLFS;
+            node.dependencies.required = extract_dep_links(
+                pkg_sect, "required", init_system_, include_external_links);
+            node.dependencies.recommended = extract_dep_links(
+                pkg_sect, "recommended", init_system_, include_external_links);
+            node.dependencies.optional = extract_dep_links(
+                pkg_sect, "optional", init_system_, include_external_links);
         }
 
         if (pugi::xml_node inst_sect = sect1.select_node("sect2[@role='installation']").node())

@@ -39,6 +39,25 @@ ninja install</userinput></screen>
     assert(glfs_node->dependencies.required.size() == 1);
     assert(glfs_node->dependencies.required[0] == "mesa");
 
+    auto slfs_sample_xml = sample_xml;
+    const std::string xref = "<xref linkend=\"mesa\"/>";
+    const std::string ulink = "<ulink url=\"https://example.com/general/mesa.html\">Mesa</ulink>";
+    slfs_sample_xml.replace(slfs_sample_xml.find(xref), xref.size(), ulink);
+    auto slfs_node = loader.parse_package_xml(slfs_sample_xml, BookSource::SLFS);
+    if (!slfs_node.has_value())
+    {
+        std::cerr << "Failed to parse sample SLFS XML!\n";
+        return 1;
+    }
+
+    assert(slfs_node->node_id == "slfs:gamescope");
+    assert(slfs_node->book == BookSource::SLFS);
+    assert(slfs_node->dependencies.required.size() == 1);
+    assert(slfs_node->dependencies.required[0] == "mesa");
+    auto slfs_json = nlohmann::json(*slfs_node);
+    assert(slfs_json["book"] == "slfs");
+    assert(slfs_json.get<PackageNode>().book == BookSource::SLFS);
+
     PackageNode blfs_mesa;
     blfs_mesa.node_id = "blfs:mesa";
     blfs_mesa.xml_id = "mesa";

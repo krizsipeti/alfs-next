@@ -12,7 +12,7 @@
 
 int main(int argc, char **argv)
 {
-    CLI::App app{"alfs-next: Modern Unified LFS/BLFS/GLFS Builder"};
+    CLI::App app{"alfs-next: Modern Unified LFS/BLFS/GLFS/SLFS Builder"};
     app.set_help_flag("-h,--help", "Print this help message and exit");
     app.require_subcommand(1);
 
@@ -20,7 +20,7 @@ int main(int argc, char **argv)
     bool fetch_books = false;
     bool update_books = false;
 
-    auto *fetch_cmd = app.add_subcommand("fetch", "Clone or update LFS/BLFS/GLFS XML book repositories");
+    auto *fetch_cmd = app.add_subcommand("fetch", "Clone or update LFS/BLFS/GLFS/SLFS XML book repositories");
     fetch_cmd->add_option("-c,--config", cfg_path, "Path to distro.toml");
     fetch_cmd->add_flag("-u,--update", update_books, "Pull latest commits if repositories already exist");
 
@@ -74,7 +74,8 @@ int main(int argc, char **argv)
             for (auto [dir, src] : {
                      std::pair{cfg.lfs_dir, alfs::core::BookSource::LFS},
                      std::pair{cfg.blfs_dir, alfs::core::BookSource::BLFS},
-                     std::pair{cfg.glfs_dir, alfs::core::BookSource::GLFS}})
+                     std::pair{cfg.glfs_dir, alfs::core::BookSource::GLFS},
+                     std::pair{cfg.slfs_dir, alfs::core::BookSource::SLFS}})
             {
                 auto loaded = loader.load_book_directory(dir, src);
                 all_pkgs.insert(all_pkgs.end(), loaded.begin(), loaded.end());
@@ -97,7 +98,8 @@ int main(int argc, char **argv)
             for (auto [dir, src] : {
                      std::pair{cfg.lfs_dir, alfs::core::BookSource::LFS},
                      std::pair{cfg.blfs_dir, alfs::core::BookSource::BLFS},
-                     std::pair{cfg.glfs_dir, alfs::core::BookSource::GLFS}})
+                     std::pair{cfg.glfs_dir, alfs::core::BookSource::GLFS},
+                     std::pair{cfg.slfs_dir, alfs::core::BookSource::SLFS}})
             {
                 auto loaded = loader.load_book_directory(dir, src);
                 all_pkgs.insert(all_pkgs.end(), loaded.begin(), loaded.end());

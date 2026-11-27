@@ -23,14 +23,20 @@ namespace alfs::core
             cfg.lfs_dir = books->get("lfs_dir")->value_or(cfg.lfs_dir);
             cfg.blfs_dir = books->get("blfs_dir")->value_or(cfg.blfs_dir);
             cfg.glfs_dir = books->get("glfs_dir")->value_or(cfg.glfs_dir);
+            if (auto slfs_dir = books->get("slfs_dir"))
+                cfg.slfs_dir = slfs_dir->value_or(cfg.slfs_dir);
 
             cfg.lfs_repo = books->get("lfs_repo")->value_or(cfg.lfs_repo);
             cfg.blfs_repo = books->get("blfs_repo")->value_or(cfg.blfs_repo);
             cfg.glfs_repo = books->get("glfs_repo")->value_or(cfg.glfs_repo);
+            if (auto slfs_repo = books->get("slfs_repo"))
+                cfg.slfs_repo = slfs_repo->value_or(cfg.slfs_repo);
 
             cfg.lfs_branch = books->get("lfs_branch")->value_or(cfg.lfs_branch);
             cfg.blfs_branch = books->get("blfs_branch")->value_or(cfg.blfs_branch);
             cfg.glfs_branch = books->get("glfs_branch")->value_or(cfg.glfs_branch);
+            if (auto slfs_branch = books->get("slfs_branch"))
+                cfg.slfs_branch = slfs_branch->value_or(cfg.slfs_branch);
         }
 
         if (auto deps = tbl["dependencies"].as_table())
@@ -68,7 +74,19 @@ namespace alfs::core
                            {"target_arch", target_arch},
                            {"init_system", init_system},
                            {"jobs", jobs}}},
-            {"books", toml::table{{"lfs_dir", lfs_dir}, {"blfs_dir", blfs_dir}, {"glfs_dir", glfs_dir}, {"lfs_repo", lfs_repo}, {"blfs_repo", blfs_repo}, {"glfs_repo", glfs_repo}, {"lfs_branch", lfs_branch}, {"blfs_branch", blfs_branch}, {"glfs_branch", glfs_branch}}},
+            {"books", toml::table{
+                          {"lfs_dir", lfs_dir},
+                          {"blfs_dir", blfs_dir},
+                          {"glfs_dir", glfs_dir},
+                          {"slfs_dir", slfs_dir},
+                          {"lfs_repo", lfs_repo},
+                          {"blfs_repo", blfs_repo},
+                          {"glfs_repo", glfs_repo},
+                          {"slfs_repo", slfs_repo},
+                          {"lfs_branch", lfs_branch},
+                          {"blfs_branch", blfs_branch},
+                          {"glfs_branch", glfs_branch},
+                          {"slfs_branch", slfs_branch}}},
             {"dependencies", toml::table{{"include_recommended", include_recommended}, {"include_optional", include_optional}}},
             {"selection", toml::table{{"packages", std::move(pkgs)}}}};
 
