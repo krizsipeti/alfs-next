@@ -9,6 +9,7 @@ namespace alfs::runner
     {
         std::filesystem::path rootfs_dir = "/mnt/lfs";
         std::filesystem::path sources_dir = "/mnt/lfs/sources";
+        std::filesystem::path output_file = "./alfs-rootfs.tar.zst";
         std::filesystem::path log_dir = "./logs";
         int jobs = 4;
         bool run_tests = false;

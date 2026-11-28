@@ -5,3 +5,15 @@ add_test(NAME DependencyResolverTest COMMAND test_resolver)
 add_executable(test_config test_config.cpp)
 target_link_libraries(test_config PRIVATE alfs_core)
 add_test(NAME ConfigTest COMMAND test_config)
+
+add_executable(test_book_order test_book_order.cpp)
+target_link_libraries(test_book_order PRIVATE alfs_core)
+add_test(NAME BookOrderTest COMMAND test_book_order)
+
+add_executable(test_artifact test_artifact.cpp)
+target_link_libraries(test_artifact PRIVATE alfs_core)
+add_test(NAME ArtifactExportTest COMMAND test_artifact)
+
+add_executable(test_sandbox test_sandbox.cpp)
+target_link_libraries(test_sandbox PRIVATE alfs_core)
+add_test(NAME SandboxContainmentTest COMMAND test_sandbox)

@@ -1,49 +1,66 @@
 #include "alfs/core/Config.hpp"
+#include <algorithm>
 #include <fstream>
 #include <stdexcept>
 #include <toml++/toml.hpp>
 
 namespace alfs::core
 {
+    namespace
+    {
+        template <typename T>
+        void read_value(const toml::table &table, const char *key, T &destination)
+        {
+            if (const auto *node = table.get(key))
+                destination = node->value_or(destination);
+        }
+    } // namespace
+
     DistroConfig DistroConfig::load_from_file(const std::string &path)
     {
         DistroConfig cfg;
+        bool profile_configured = false;
         auto tbl = toml::parse_file(path);
 
         if (auto distro = tbl["distro"].as_table())
         {
-            cfg.name = distro->get("name")->value_or(cfg.name);
-            cfg.target_arch = distro->get("target_arch")->value_or(cfg.target_arch);
-            cfg.init_system = distro->get("init_system")->value_or(cfg.init_system);
-            cfg.jobs = distro->get("jobs")->value_or(cfg.jobs);
+            read_value(*distro, "name", cfg.name);
+            if (const auto *profile = distro->get("profile"))
+            {
+                cfg.profile = profile->value_or(cfg.profile);
+                profile_configured = true;
+            }
+            read_value(*distro, "target_arch", cfg.target_arch);
+            read_value(*distro, "init_system", cfg.init_system);
+            read_value(*distro, "jobs", cfg.jobs);
         }
 
         if (auto books = tbl["books"].as_table())
         {
-            cfg.lfs_dir = books->get("lfs_dir")->value_or(cfg.lfs_dir);
-            cfg.blfs_dir = books->get("blfs_dir")->value_or(cfg.blfs_dir);
-            cfg.glfs_dir = books->get("glfs_dir")->value_or(cfg.glfs_dir);
-            if (auto slfs_dir = books->get("slfs_dir"))
-                cfg.slfs_dir = slfs_dir->value_or(cfg.slfs_dir);
-
-            cfg.lfs_repo = books->get("lfs_repo")->value_or(cfg.lfs_repo);
-            cfg.blfs_repo = books->get("blfs_repo")->value_or(cfg.blfs_repo);
-            cfg.glfs_repo = books->get("glfs_repo")->value_or(cfg.glfs_repo);
-            if (auto slfs_repo = books->get("slfs_repo"))
-                cfg.slfs_repo = slfs_repo->value_or(cfg.slfs_repo);
-
-            cfg.lfs_branch = books->get("lfs_branch")->value_or(cfg.lfs_branch);
-            cfg.blfs_branch = books->get("blfs_branch")->value_or(cfg.blfs_branch);
-            cfg.glfs_branch = books->get("glfs_branch")->value_or(cfg.glfs_branch);
-            if (auto slfs_branch = books->get("slfs_branch"))
-                cfg.slfs_branch = slfs_branch->value_or(cfg.slfs_branch);
+            read_value(*books, "lfs_dir", cfg.lfs_dir);
+            read_value(*books, "mlfs_dir", cfg.mlfs_dir);
+            read_value(*books, "blfs_dir", cfg.blfs_dir);
+            read_value(*books, "glfs_dir", cfg.glfs_dir);
+            read_value(*books, "slfs_dir", cfg.slfs_dir);
+            read_value(*books, "lfs_repo", cfg.lfs_repo);
+            read_value(*books, "mlfs_repo", cfg.mlfs_repo);
+            read_value(*books, "blfs_repo", cfg.blfs_repo);
+            read_value(*books, "glfs_repo", cfg.glfs_repo);
+            read_value(*books, "slfs_repo", cfg.slfs_repo);
+            read_value(*books, "lfs_branch", cfg.lfs_branch);
+            read_value(*books, "blfs_branch", cfg.blfs_branch);
+            read_value(*books, "glfs_branch", cfg.glfs_branch);
+            read_value(*books, "slfs_branch", cfg.slfs_branch);
         }
 
         if (auto deps = tbl["dependencies"].as_table())
         {
-            cfg.include_recommended = deps->get("include_recommended")->value_or(cfg.include_recommended);
-            cfg.include_optional = deps->get("include_optional")->value_or(cfg.include_optional);
+            read_value(*deps, "include_recommended", cfg.include_recommended);
+            read_value(*deps, "include_optional", cfg.include_optional);
         }
+
+        if (auto build = tbl["build"].as_table())
+            read_value(*build, "run_tests", cfg.run_tests);
 
         if (auto arr = tbl["selection"]["packages"].as_array())
         {
@@ -55,6 +72,13 @@ namespace alfs::core
                     cfg.selected_packages.push_back(*val);
                 }
             }
+        }
+
+        if (!profile_configured &&
+            std::any_of(cfg.selected_packages.begin(), cfg.selected_packages.end(),
+                        [](const std::string &package) { return package.starts_with("glfs:"); }))
+        {
+            cfg.profile = "glfs";
         }
 
         return cfg;
@@ -71,15 +95,18 @@ namespace alfs::core
         toml::table root{
             {"distro", toml::table{
                            {"name", name},
+                           {"profile", profile},
                            {"target_arch", target_arch},
                            {"init_system", init_system},
                            {"jobs", jobs}}},
             {"books", toml::table{
                           {"lfs_dir", lfs_dir},
+                          {"mlfs_dir", mlfs_dir},
                           {"blfs_dir", blfs_dir},
                           {"glfs_dir", glfs_dir},
                           {"slfs_dir", slfs_dir},
                           {"lfs_repo", lfs_repo},
+                          {"mlfs_repo", mlfs_repo},
                           {"blfs_repo", blfs_repo},
                           {"glfs_repo", glfs_repo},
                           {"slfs_repo", slfs_repo},
@@ -88,6 +115,7 @@ namespace alfs::core
                           {"glfs_branch", glfs_branch},
                           {"slfs_branch", slfs_branch}}},
             {"dependencies", toml::table{{"include_recommended", include_recommended}, {"include_optional", include_optional}}},
+            {"build", toml::table{{"run_tests", run_tests}}},
             {"selection", toml::table{{"packages", std::move(pkgs)}}}};
 
         std::ofstream out(path);

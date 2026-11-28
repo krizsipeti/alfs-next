@@ -1,8 +1,9 @@
 # alfs-next
 
 `alfs-next` is a C++20 command-line tool for selecting packages from the Linux
-From Scratch (LFS), Beyond Linux From Scratch (BLFS), Gaming Linux From
-Scratch (GLFS), and Supplemental Linux From Scratch (SLFS) books, resolving their
+From Scratch (LFS), Multilib Linux From Scratch (MLFS), Beyond Linux From
+Scratch (BLFS), Gaming Linux From Scratch (GLFS), and Supplemental Linux From
+Scratch (SLFS) books, resolving their
 dependencies into a build plan, and executing that plan.
 
 ## Requirements
@@ -12,9 +13,14 @@ dependencies into a build plan, and executing that plan.
 - OpenSSL and libcurl development files
 - Threads support
 
-Plan execution uses Linux namespaces and `chroot`. The required kernel
-features, permissions, and target root filesystem must be available on the
-machine running `build`.
+Plan execution requires Bubblewrap (`bwrap`), `tar`, and `zstd`. Bubblewrap
+runs build commands in isolated mount, user, PID, IPC, UTS, and network
+namespaces. Host filesystems are read-only in host-cross-toolchain steps; only
+the selected target root filesystem is writable. Network access is disabled
+inside build steps, so sources must be available in the target `sources`
+directory before execution. This is stronger containment than `chroot`, but
+it is not equivalent to a virtual machine and cannot protect against kernel
+vulnerabilities.
 
 ## Get the source
 
@@ -49,15 +55,19 @@ options with:
 ## Configure and create a build plan
 
 Create a local configuration from the example, then edit it to choose the
-target architecture, init system, book repositories and branches, dependency
-options, and selected packages:
+target profile (`lfs`, `mlfs`, or `glfs`), architecture, init system, book
+repositories and branches, dependency options, and selected add-on packages.
+MLFS and GLFS profiles use a separate MLFS checkout of the LFS repository's
+`multilib` branch; GLFS automatically includes that MLFS base:
 
 ```sh
 cp distro.example.toml distro.toml
 ```
 
 `distro.toml` is local configuration and is ignored by Git. The default book
-directories are `books/lfs`, `books/blfs`, `books/glfs`, and `books/slfs`.
+directories are `books/lfs`, `books/mlfs`, `books/blfs`, `books/glfs`, and
+`books/slfs`. MLFS is cloned separately to `books/mlfs` with
+`--branch multilib`; the normal LFS checkout remains independent.
 
 Fetch the configured book repositories:
 
@@ -73,8 +83,17 @@ fetches missing books first:
 ./build/alfs-builder menu --config distro.toml --fetch-books
 ```
 
-Generate a dependency-resolved plan (the default output is
-`build-plan.json`):
+The menu also edits the base profile, distribution name, target architecture,
+init system, parallel job count, and whether to run package test suites. The
+profile-selected LFS or MLFS base is included automatically; the book tabs
+select additional content.
+
+Generate a plan (the default output is `build-plan.json`). The plan includes
+all profile-selected LFS or MLFS base steps in book order, records checked-out
+book revisions, and
+resolves selected add-on packages and their dependencies. Missing required
+dependencies and ambiguous references stop planning with an error. References
+to sections without build steps are reported as warnings and are not scheduled.
 
 ```sh
 ./build/alfs-builder plan --config distro.toml
@@ -86,22 +105,28 @@ repositories before planning.
 
 ## Execute a plan
 
-Review the generated plan, then execute it in the target root filesystem. The
-default root filesystem is `/mnt/lfs`:
+Execute the plan in the target root filesystem. The default root filesystem is
+`/mnt/lfs`; after successful execution, the tool creates the single compressed
+installable artifact `alfs-rootfs.tar.zst`:
 
 ```sh
-./build/alfs-builder build --plan build-plan.json --rootfs /mnt/lfs --jobs 4
+./build/alfs-builder build --config distro.toml --plan build-plan.json --rootfs /mnt/lfs
 ```
 
-To print the package commands without executing them, use `--dry-run`. Package
-test suites are skipped unless `--tests` is specified:
+Use `--output` to choose another `.tar.zst` artifact path. The archive includes
+an `ALFS-BUILD.json` manifest with the profile and source-book revisions. To
+print commands without executing them, use `--dry-run`; dry runs do not create
+an artifact. Package test suites are skipped unless enabled in the config or
+with `--tests`:
 
 ```sh
-./build/alfs-builder build --plan build-plan.json --rootfs /mnt/lfs --dry-run
+./build/alfs-builder build --config distro.toml --plan build-plan.json --rootfs /mnt/lfs --dry-run
 ```
 
-Build execution can make changes inside the target root filesystem and may
-require elevated privileges. Review the plan and commands before running it.
+Build execution changes the target root filesystem and writes the output
+archive. Review the plan and commands before running it. The archive is
+intended to be extracted as root onto the installation mount point; it excludes
+the build `sources` directory.
 
 ## Command summary
 

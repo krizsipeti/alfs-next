@@ -1,13 +1,12 @@
 #include "alfs/runner/NamespaceJail.hpp"
-#include <sched.h>
-#include <unistd.h>
-#include <sys/wait.h>
-#include <sys/mount.h>
+#include <cerrno>
+#include <cstdio>
 #include <filesystem>
-#include <map>
 #include <stdexcept>
 #include <string>
-#include <cstdlib>
+#include <vector>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace alfs::runner
 {
@@ -19,47 +18,61 @@ namespace alfs::runner
         const std::map<std::string, std::string> &env,
         const std::filesystem::path &workdir) const
     {
+        const auto rootfs = std::filesystem::absolute(rootfs_dir_).lexically_normal();
+        std::vector<std::string> args = {
+            "bwrap",
+            "--unshare-all",
+            "--unshare-user",
+            "--disable-userns",
+            "--die-with-parent",
+            "--new-session",
+        };
+
+        if (context == core::ExecContext::HostCrossUser)
+        {
+            args.insert(args.end(), {"--ro-bind", "/", "/"});
+            args.insert(args.end(), {"--bind", rootfs.string(), rootfs.string()});
+        }
+        else
+        {
+            args.insert(args.end(), {"--bind", rootfs.string(), "/"});
+        }
+
+        args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"});
+        args.insert(args.end(), {"--clearenv",
+                                 "--setenv", "PATH", "/usr/bin:/usr/sbin:/bin:/sbin",
+                                 "--setenv", "HOME", "/root"});
+        if (context == core::ExecContext::HostCrossUser)
+            args.insert(args.end(), {"--setenv", "LFS", rootfs.string()});
+        for (const auto &[key, value] : env)
+            args.insert(args.end(), {"--setenv", key, value});
+        if (!workdir.empty())
+            args.insert(args.end(), {"--chdir", workdir.string()});
+        args.insert(args.end(), {"--", "/bin/bash", "--noprofile", "--norc", "-c",
+                                 "set -e\n" + script});
+
         pid_t pid = fork();
         if (pid < 0)
         {
-            throw std::runtime_error("fork() failed in NamespaceJail");
+            throw std::runtime_error("fork() failed in build sandbox");
         }
         if (pid == 0)
         {
-            if (unshare(CLONE_NEWNS | CLONE_NEWUTS) != 0)
-            {
-                _exit(127);
-            }
-            mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr);
-            if (context == core::ExecContext::ChrootRoot ||
-                context == core::ExecContext::ChrootUnprivileged)
-            {
-                if (chroot(rootfs_dir_.c_str()) != 0)
-                {
-                    _exit(126);
-                }
-                if (chdir("/") != 0)
-                {
-                    _exit(126);
-                }
-            }
-            if (!workdir.empty() && std::filesystem::exists(workdir))
-            {
-                if (chdir(workdir.c_str()) != 0)
-                {
-                    _exit(125);
-                }
-            }
-            for (const auto &[k, v] : env)
-            {
-                setenv(k.c_str(), v.c_str(), 1);
-            }
-            std::string wrapped = "set -e\n" + script;
-            execl("/bin/bash", "bash", "-c", wrapped.c_str(), nullptr);
+            std::vector<char *> argv;
+            argv.reserve(args.size() + 1);
+            for (auto &arg : args)
+                argv.push_back(arg.data());
+            argv.push_back(nullptr);
+            execvp(argv.front(), argv.data());
+            std::perror("bwrap");
             _exit(127);
         }
         int status = 0;
-        waitpid(pid, &status, 0);
+        while (waitpid(pid, &status, 0) < 0)
+        {
+            if (errno != EINTR)
+                throw std::runtime_error("waitpid() failed for build sandbox");
+        }
         return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     }
 } // namespace alfs::runner

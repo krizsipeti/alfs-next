@@ -7,18 +7,21 @@ namespace alfs::core
     struct DistroConfig
     {
         std::string name = "custom-lfs";
+        std::string profile = "lfs";
         std::string target_arch = "x86_64";
         std::string init_system = "systemd";
         int jobs = 8;
 
         // Local directories
         std::string lfs_dir = "./books/lfs";
+        std::string mlfs_dir = "./books/mlfs";
         std::string blfs_dir = "./books/blfs";
         std::string glfs_dir = "./books/glfs";
         std::string slfs_dir = "./books/slfs";
 
         // Remote Git repositories & optional branches/tags
         std::string lfs_repo = "https://git.linuxfromscratch.org/lfs.git";
+        std::string mlfs_repo = "https://git.linuxfromscratch.org/lfs.git";
         std::string blfs_repo = "https://git.linuxfromscratch.org/blfs.git";
         std::string glfs_repo = "https://github.com/glfs-book/glfs";
         std::string slfs_repo = "https://github.com/glfs-book/slfs";
@@ -30,6 +33,7 @@ namespace alfs::core
 
         bool include_recommended = true;
         bool include_optional = false;
+        bool run_tests = false;
 
         std::vector<std::string> selected_packages;
 

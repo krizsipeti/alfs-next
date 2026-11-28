@@ -10,6 +10,7 @@ namespace alfs::core
     enum class BookSource
     {
         LFS,
+        MLFS,
         BLFS,
         GLFS,
         SLFS,
@@ -31,6 +32,7 @@ namespace alfs::core
     };
 
     NLOHMANN_JSON_SERIALIZE_ENUM(BookSource, {{BookSource::LFS, "lfs"},
+                                              {BookSource::MLFS, "mlfs"},
                                               {BookSource::BLFS, "blfs"},
                                               {BookSource::GLFS, "glfs"},
                                               {BookSource::SLFS, "slfs"},
@@ -83,6 +85,7 @@ namespace alfs::core
         std::string version;
         BookSource book = BookSource::BLFS;
         int pass = 1;
+        bool buildable = true;
 
         ExecContext context = ExecContext::ChrootRoot;
         std::vector<SourceArtifact> artifacts;
@@ -93,24 +96,27 @@ namespace alfs::core
         double estimated_sbu = 0.0;
         bool create_snapshot_after = false;
 
-        NLOHMANN_DEFINE_TYPE_INTRUSIVE(
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
             PackageNode,
-            node_id, xml_id, name, version, book, pass,
+            node_id, xml_id, name, version, book, pass, buildable,
             context, artifacts, dependencies, env_overrides,
             steps, estimated_sbu, create_snapshot_after)
     };
 
     struct BuildPlan
     {
-        std::string schema_version = "1.0.0";
+        std::string schema_version = "2.0.0";
+        std::string distro_name = "custom-lfs";
+        std::string profile = "lfs";
         std::string target_arch = "x86_64";
         std::map<std::string, std::string> book_revisions;
         std::vector<std::string> execution_order;
         std::map<std::string, PackageNode> nodes;
+        std::vector<std::string> warnings;
 
-        NLOHMANN_DEFINE_TYPE_INTRUSIVE(
-            BuildPlan,
-            schema_version, target_arch, book_revisions, execution_order, nodes)
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
+            BuildPlan, schema_version, distro_name, profile, target_arch, book_revisions,
+            execution_order, nodes, warnings)
     };
 
 } // namespace alfs::core

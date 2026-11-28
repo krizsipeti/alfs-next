@@ -6,13 +6,15 @@
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/runner/Executor.hpp"
 #include <CLI/CLI.hpp>
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <iostream>
 #include <vector>
 
 int main(int argc, char **argv)
 {
-    CLI::App app{"alfs-next: Modern Unified LFS/BLFS/GLFS/SLFS Builder"};
+    CLI::App app{"alfs-next: Modern Unified LFS/MLFS/BLFS/GLFS/SLFS Builder"};
     app.set_help_flag("-h,--help", "Print this help message and exit");
     app.require_subcommand(1);
 
@@ -20,7 +22,7 @@ int main(int argc, char **argv)
     bool fetch_books = false;
     bool update_books = false;
 
-    auto *fetch_cmd = app.add_subcommand("fetch", "Clone or update LFS/BLFS/GLFS/SLFS XML book repositories");
+    auto *fetch_cmd = app.add_subcommand("fetch", "Clone or update LFS/MLFS/BLFS/GLFS/SLFS XML book repositories");
     fetch_cmd->add_option("-c,--config", cfg_path, "Path to distro.toml");
     fetch_cmd->add_flag("-u,--update", update_books, "Pull latest commits if repositories already exist");
 
@@ -38,10 +40,14 @@ int main(int argc, char **argv)
 
     std::string plan_in = "build-plan.json";
     alfs::runner::BuildOptions build_opts;
+    int jobs_override = 0;
     auto *build_cmd = app.add_subcommand("build", "Execute build-plan.json inside isolated namespaces");
     build_cmd->add_option("-p,--plan", plan_in, "Input build-plan.json");
+    build_cmd->add_option("-c,--config", cfg_path, "Optional build configuration for default options");
     build_cmd->add_option("--rootfs", build_opts.rootfs_dir, "Target LFS rootfs directory");
-    build_cmd->add_option("-j,--jobs", build_opts.jobs, "Parallel build jobs");
+    build_cmd->add_option("--output", build_opts.output_file, "Output rootfs archive (.tar.zst)");
+    build_cmd->add_option("-j,--jobs", jobs_override, "Parallel build jobs (overrides config)")
+        ->check(CLI::PositiveNumber);
     build_cmd->add_flag("--tests", build_opts.run_tests, "Run package test suites");
     build_cmd->add_flag("--dry-run", build_opts.dry_run, "Print commands without executing");
 
@@ -69,10 +75,12 @@ int main(int argc, char **argv)
             {
                 alfs::parser::BookFetcher::sync_all(cfg, false);
             }
+            alfs::parser::BookFetcher::validate_repositories(cfg);
             alfs::parser::BookLoader loader(cfg.init_system);
             std::vector<alfs::core::PackageNode> all_pkgs;
             for (auto [dir, src] : {
                      std::pair{cfg.lfs_dir, alfs::core::BookSource::LFS},
+                     std::pair{cfg.mlfs_dir, alfs::core::BookSource::MLFS},
                      std::pair{cfg.blfs_dir, alfs::core::BookSource::BLFS},
                      std::pair{cfg.glfs_dir, alfs::core::BookSource::GLFS},
                      std::pair{cfg.slfs_dir, alfs::core::BookSource::SLFS}})
@@ -93,10 +101,12 @@ int main(int argc, char **argv)
             {
                 alfs::parser::BookFetcher::sync_all(cfg, false);
             }
+            alfs::parser::BookFetcher::validate_repositories(cfg);
             alfs::parser::BookLoader loader(cfg.init_system);
             std::vector<alfs::core::PackageNode> all_pkgs;
             for (auto [dir, src] : {
                      std::pair{cfg.lfs_dir, alfs::core::BookSource::LFS},
+                     std::pair{cfg.mlfs_dir, alfs::core::BookSource::MLFS},
                      std::pair{cfg.blfs_dir, alfs::core::BookSource::BLFS},
                      std::pair{cfg.glfs_dir, alfs::core::BookSource::GLFS},
                      std::pair{cfg.slfs_dir, alfs::core::BookSource::SLFS}})
@@ -107,12 +117,34 @@ int main(int argc, char **argv)
             alfs::parser::DependencyResolver resolver;
             resolver.load_cycle_breakers(rules_path);
             auto plan = resolver.resolve(all_pkgs, cfg);
+            for (const auto &repo : alfs::parser::BookFetcher::default_repos(cfg))
+            {
+                if (std::filesystem::exists(std::filesystem::path(repo.target_dir) / ".git"))
+                {
+                    std::string key = repo.name;
+                    std::transform(key.begin(), key.end(), key.begin(),
+                                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                    plan.book_revisions[key] = alfs::parser::BookFetcher::current_revision(repo);
+                }
+            }
             alfs::core::save_build_plan(plan, plan_out);
             std::cout << "Generated " << plan_out << " with "
-                      << plan.execution_order.size() << " packages.\n";
+                      << plan.execution_order.size() << " build steps.\n";
+            for (const auto &warning : plan.warnings)
+                std::cerr << "[WARN] " << warning << "\n";
         }
         else if (*build_cmd)
         {
+            if (std::filesystem::exists(cfg_path))
+            {
+                const auto cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
+                build_opts.jobs = jobs_override > 0 ? jobs_override : cfg.jobs;
+                build_opts.run_tests = cfg.run_tests || build_opts.run_tests;
+            }
+            else if (jobs_override > 0)
+            {
+                build_opts.jobs = jobs_override;
+            }
             auto plan = alfs::core::load_build_plan(plan_in);
             alfs::runner::Executor exec(build_opts);
             return exec.execute_plan(plan) ? 0 : 1;

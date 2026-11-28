@@ -55,24 +55,76 @@ namespace alfs::parser
         const DistroConfig &config) const
     {
         BuildPlan plan;
+        if (config.profile != "lfs" && config.profile != "mlfs" && config.profile != "glfs")
+        {
+            throw std::runtime_error(
+                "Unsupported build profile '" + config.profile + "'. Expected lfs, mlfs, or glfs.");
+        }
+        if (std::any_of(config.selected_packages.begin(), config.selected_packages.end(),
+                        [&](const std::string &package)
+                        { return package.starts_with("glfs:") && config.profile != "glfs"; }))
+        {
+            throw std::runtime_error("GLFS selections require the glfs profile, which uses the MLFS base.");
+        }
+        if (config.jobs < 1)
+            throw std::runtime_error("Build jobs must be a positive integer.");
+        if (config.name.empty() || config.target_arch.empty())
+            throw std::runtime_error("Distribution name and target architecture must not be empty.");
+        if (config.init_system != "systemd" && config.init_system != "sysv")
+            throw std::runtime_error("Init system must be either systemd or sysv.");
+        const BookSource base_book = config.profile == "lfs" ? BookSource::LFS : BookSource::MLFS;
+        plan.distro_name = config.name;
+        plan.profile = config.profile;
         plan.target_arch = config.target_arch;
 
-        std::unordered_map<std::string, std::string> xml_to_node;
+        std::unordered_map<std::string, std::vector<std::string>> xml_to_nodes;
+        std::map<std::pair<BookSource, std::string>, std::string> book_xml_to_node;
         for (const auto &node : all_nodes)
         {
-            plan.nodes[node.node_id] = node;
-            if (xml_to_node.find(node.xml_id) == xml_to_node.end())
-            {
-                xml_to_node[node.xml_id] = node.node_id;
-            }
+            auto existing_node = plan.nodes.find(node.node_id);
+            if (existing_node == plan.nodes.end() ||
+                (!existing_node->second.buildable && node.buildable))
+                plan.nodes[node.node_id] = node;
+            auto &candidates = xml_to_nodes[node.xml_id];
+            if (std::find(candidates.begin(), candidates.end(), node.node_id) == candidates.end())
+                candidates.push_back(node.node_id);
+            const auto key = std::make_pair(node.book, node.xml_id);
+            auto existing = book_xml_to_node.find(key);
+            if (existing == book_xml_to_node.end() ||
+                (!plan.nodes.at(existing->second).buildable && node.buildable))
+                book_xml_to_node[key] = node.node_id;
         }
 
-        auto resolve_id = [&](const std::string &raw) -> std::string
+        auto resolve_id = [&](const std::string &raw, const PackageNode *source = nullptr) -> std::string
         {
             if (plan.nodes.find(raw) != plan.nodes.end())
                 return raw;
-            if (auto it = xml_to_node.find(raw); it != xml_to_node.end())
-                return it->second;
+            if (raw.find(':') != std::string::npos)
+                return "";
+            if (source)
+            {
+                if (auto it = book_xml_to_node.find({source->book, raw}); it != book_xml_to_node.end())
+                    return it->second;
+            }
+            if (auto it = xml_to_nodes.find(raw); it != xml_to_nodes.end())
+            {
+                if (it->second.size() == 1)
+                    return it->second.front();
+                const auto base_candidate = std::find_if(
+                    it->second.begin(), it->second.end(),
+                    [&](const std::string &candidate)
+                    { return plan.nodes.at(candidate).book == base_book; });
+                if (base_candidate != it->second.end())
+                    return *base_candidate;
+                std::ostringstream message;
+                message << "Ambiguous dependency reference '" << raw << "'";
+                if (source)
+                    message << " from " << source->node_id;
+                message << "; qualify the reference with its book. Candidates:";
+                for (const auto &candidate : it->second)
+                    message << " " << candidate;
+                throw std::runtime_error(message.str());
+            }
             return "";
         };
 
@@ -88,9 +140,10 @@ namespace alfs::parser
                 pass1.node_id = rule.pass1_id;
                 pass1.pass = 1;
 
+                const PackageNode &before_node = plan.nodes.at(rule.before);
                 auto matches_target = [&](const std::string &dep)
                 {
-                    return dep == rule.target || resolve_id(dep) == rule.target;
+                    return dep == rule.target || resolve_id(dep, &before_node) == rule.target;
                 };
 
                 pass1.dependencies.required.erase(
@@ -100,19 +153,19 @@ namespace alfs::parser
                 pass1.dependencies.optional.clear();
 
                 plan.nodes[pass1.node_id] = std::move(pass1);
+                auto &target_node = plan.nodes[rule.target];
 
                 auto rewrite_to_pass1 = [&](std::vector<std::string> &deps)
                 {
                     for (auto &dep : deps)
                     {
-                        if (dep == rule.before || resolve_id(dep) == rule.before)
+                        if (dep == rule.before || resolve_id(dep, &target_node) == rule.before)
                         {
                             dep = rule.pass1_id;
                         }
                     }
                 };
 
-                auto &target_node = plan.nodes[rule.target];
                 rewrite_to_pass1(target_node.dependencies.required);
                 rewrite_to_pass1(target_node.dependencies.recommended);
                 rewrite_to_pass1(target_node.dependencies.optional);
@@ -123,13 +176,38 @@ namespace alfs::parser
         std::unordered_set<std::string> needed;
         std::queue<std::string> worklist;
 
+        {
+            bool found_base = false;
+            for (const auto &node : all_nodes)
+            {
+                if (node.book == base_book && node.buildable)
+                {
+                    worklist.push(node.node_id);
+                    found_base = true;
+                }
+            }
+            if (!found_base)
+            {
+                throw std::runtime_error(
+                    "No " + std::string(base_book == BookSource::LFS ? "LFS" : "MLFS") +
+                    " build steps were found; cannot create a base system plan.");
+            }
+        }
+
         for (const auto &sel : config.selected_packages)
         {
             std::string resolved = resolve_id(sel);
-            if (!resolved.empty())
-            {
-                worklist.push(resolved);
-            }
+            if (resolved.empty())
+                throw std::runtime_error("Selected package '" + sel + "' was not found in the loaded books.");
+            if (!plan.nodes.at(resolved).buildable)
+                throw std::runtime_error("Selected section '" + sel + "' has no executable build steps.");
+            if ((plan.nodes.at(resolved).book == BookSource::LFS ||
+                 plan.nodes.at(resolved).book == BookSource::MLFS) &&
+                plan.nodes.at(resolved).book != base_book)
+                throw std::runtime_error(
+                    "Selected package '" + sel + "' belongs to the inactive LFS/MLFS base; "
+                    "choose the matching profile instead.");
+            worklist.push(resolved);
         }
 
         while (!worklist.empty())
@@ -140,23 +218,38 @@ namespace alfs::parser
                 continue;
 
             const auto &node = plan.nodes.at(curr);
-            auto enqueue_list = [&](const std::vector<std::string> &list)
+            auto enqueue_list = [&](const std::vector<std::string> &list,
+                                    const std::string &kind,
+                                    bool required)
             {
                 for (const auto &dep : list)
                 {
-                    std::string resolved = resolve_id(dep);
-                    if (!resolved.empty() && needed.find(resolved) == needed.end())
+                    std::string resolved = resolve_id(dep, &node);
+                    if (resolved.empty())
                     {
-                        worklist.push(resolved);
+                        const std::string message = "Unresolved " + kind + " reference '" + dep +
+                                                    "' from " + node.node_id;
+                        if (required)
+                            throw std::runtime_error(message);
+                        plan.warnings.push_back(message);
+                        continue;
                     }
+                    if (!plan.nodes.at(resolved).buildable)
+                    {
+                        plan.warnings.push_back("Dependency reference '" + dep + "' from " + node.node_id +
+                                                " points to a non-buildable book section and was not scheduled.");
+                        continue;
+                    }
+                    if (needed.find(resolved) == needed.end())
+                        worklist.push(resolved);
                 }
             };
 
-            enqueue_list(node.dependencies.required);
+            enqueue_list(node.dependencies.required, "required dependency", true);
             if (config.include_recommended)
-                enqueue_list(node.dependencies.recommended);
+                enqueue_list(node.dependencies.recommended, "recommended dependency", false);
             if (config.include_optional)
-                enqueue_list(node.dependencies.optional);
+                enqueue_list(node.dependencies.optional, "optional dependency", false);
         }
 
         // 3. Build adjacency graph (dep -> dependent)
@@ -169,33 +262,59 @@ namespace alfs::parser
             const auto &node = plan.nodes.at(id);
             for (const auto &raw : node.dependencies.required)
             {
-                std::string dep = resolve_id(raw);
-                if (!dep.empty() && needed.count(dep) && dep != id)
-                {
+                std::string dep = resolve_id(raw, &node);
+                if (dep.empty())
+                    throw std::runtime_error("Unresolved dependency '" + raw + "' from " + node.node_id);
+                if (!plan.nodes.at(dep).buildable)
+                    continue;
+                if (needed.count(dep) && dep != id)
                     hard_deps[id].insert(dep);
-                }
             }
             if (config.include_recommended)
             {
                 for (const auto &raw : node.dependencies.recommended)
                 {
-                    std::string dep = resolve_id(raw);
-                    if (!dep.empty() && needed.count(dep) && dep != id && !hard_deps[id].count(dep))
-                    {
+                    std::string dep = resolve_id(raw, &node);
+                    if (dep.empty())
+                        continue;
+                    if (!plan.nodes.at(dep).buildable)
+                        continue;
+                    if (needed.count(dep) && dep != id && !hard_deps[id].count(dep))
                         soft_deps[id].insert(dep);
-                    }
                 }
             }
             if (config.include_optional)
             {
                 for (const auto &raw : node.dependencies.optional)
                 {
-                    std::string dep = resolve_id(raw);
-                    if (!dep.empty() && needed.count(dep) && dep != id && !hard_deps[id].count(dep))
-                    {
+                    std::string dep = resolve_id(raw, &node);
+                    if (dep.empty())
+                        continue;
+                    if (!plan.nodes.at(dep).buildable)
+                        continue;
+                    if (needed.count(dep) && dep != id && !hard_deps[id].count(dep))
                         soft_deps[id].insert(dep);
-                    }
                 }
+            }
+        }
+
+        std::string previous_base_node;
+        std::string last_base_node;
+        for (const auto &node : all_nodes)
+        {
+            if (node.book != base_book || !node.buildable || !needed.count(node.node_id))
+                continue;
+            if (!previous_base_node.empty())
+                hard_deps[node.node_id].insert(previous_base_node);
+            previous_base_node = node.node_id;
+            last_base_node = node.node_id;
+        }
+        if (!last_base_node.empty())
+        {
+            for (const auto &id : needed)
+            {
+                if (plan.nodes.at(id).book != base_book)
+                    hard_deps[id].insert(last_base_node);
             }
         }
 

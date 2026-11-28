@@ -22,11 +22,17 @@ int main()
             return 1;
         }
         config_file << R"(
+[distro]
+profile = "glfs"
+[build]
+run_tests = true
 [books]
 lfs_dir = "./books/lfs"
+mlfs_dir = "./books/mlfs"
 blfs_dir = "./books/blfs"
 glfs_dir = "./books/glfs"
 lfs_repo = "https://git.linuxfromscratch.org/lfs.git"
+mlfs_repo = "https://git.linuxfromscratch.org/lfs.git"
 blfs_repo = "https://git.linuxfromscratch.org/blfs.git"
 glfs_repo = "https://github.com/glfs-book/glfs"
 lfs_branch = ""
@@ -36,6 +42,10 @@ glfs_branch = ""
     }
 
     auto config = DistroConfig::load_from_file(config_path.string());
+    assert(config.profile == "glfs");
+    assert(config.run_tests);
+    assert(config.mlfs_dir == "./books/mlfs");
+    assert(config.mlfs_repo == "https://git.linuxfromscratch.org/lfs.git");
     assert(config.slfs_dir == "./books/slfs");
     assert(config.slfs_repo == "https://github.com/glfs-book/slfs");
     assert(config.slfs_branch.empty());
@@ -45,15 +55,54 @@ glfs_branch = ""
     config.save_to_file(config_path.string());
 
     auto saved_config = DistroConfig::load_from_file(config_path.string());
+    assert(saved_config.mlfs_dir == "./books/mlfs");
+    assert(saved_config.mlfs_repo == "https://git.linuxfromscratch.org/lfs.git");
     assert(saved_config.slfs_dir == "./custom/slfs");
     assert(saved_config.slfs_repo == "https://github.com/glfs-book/slfs");
     assert(saved_config.slfs_branch == "test-branch");
+    assert(saved_config.run_tests);
 
     const auto repos = alfs::parser::BookFetcher::default_repos(saved_config);
-    assert(repos.size() == 4);
+    assert(repos.size() == 5);
+    assert(repos[0].name == "LFS");
+    assert(repos[0].target_dir == "./books/lfs");
+    assert(repos[0].branch.empty());
+    assert(repos[1].name == "MLFS");
+    assert(repos[1].target_dir == "./books/mlfs");
+    assert(repos[1].repo_url == "https://git.linuxfromscratch.org/lfs.git");
+    assert(repos[1].branch == "multilib");
     assert(repos.back().name == "SLFS");
     assert(repos.back().target_dir == "./custom/slfs");
     assert(repos.back().repo_url == "https://github.com/glfs-book/slfs");
+
+    DistroConfig branch_validation;
+    branch_validation.lfs_dir = config_path.string() + ".missing-lfs";
+    branch_validation.mlfs_dir = config_path.string() + ".missing-mlfs";
+    branch_validation.profile = "lfs";
+    alfs::parser::BookFetcher::validate_repositories(branch_validation);
+    branch_validation.profile = "mlfs";
+    bool missing_mlfs_rejected = false;
+    try
+    {
+        alfs::parser::BookFetcher::validate_repositories(branch_validation);
+    }
+    catch (const std::runtime_error &)
+    {
+        missing_mlfs_rejected = true;
+    }
+    assert(missing_mlfs_rejected);
+
+    const auto legacy_config_path = config_path.string() + ".legacy";
+    {
+        std::ofstream legacy_config(legacy_config_path);
+        legacy_config << R"(
+[selection]
+packages = ["glfs:mesa"]
+)";
+    }
+    const auto inferred_config = DistroConfig::load_from_file(legacy_config_path);
+    assert(inferred_config.profile == "glfs");
+    std::filesystem::remove(legacy_config_path);
 
     std::filesystem::remove(config_path);
     std::cout << "All config tests passed!\n";

@@ -10,6 +10,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <set>
+#include <unordered_set>
 
 namespace alfs::parser
 {
@@ -173,6 +175,88 @@ namespace alfs::parser
             }
             return artifacts;
         }
+
+        std::vector<std::filesystem::path> ordered_book_files(
+            const std::filesystem::path &book_root,
+            const EntityResolver &book_entities)
+        {
+            namespace fs = std::filesystem;
+            const fs::path canonical_root = fs::weakly_canonical(book_root);
+            std::vector<fs::path> files;
+            std::set<fs::path> visited;
+
+            std::function<void(const fs::path &)> visit = [&](const fs::path &path)
+            {
+                std::error_code ec;
+                const fs::path canonical = fs::weakly_canonical(path, ec);
+                if (ec || !fs::is_regular_file(canonical) ||
+                    canonical.extension() != ".xml" ||
+                    !visited.insert(canonical).second)
+                {
+                    return;
+                }
+
+                const fs::path relative = canonical.lexically_relative(canonical_root);
+                if (relative.empty() || *relative.begin() == "..")
+                {
+                    return;
+                }
+                files.push_back(canonical);
+
+                std::ifstream input(canonical);
+                std::stringstream source;
+                source << input.rdbuf();
+                const std::string raw_xml = source.str();
+                EntityResolver file_entities = book_entities;
+                file_entities.load_inline_doctype(raw_xml, canonical.parent_path());
+                const std::string expanded_xml = file_entities.expand(raw_xml);
+
+                pugi::xml_document doc;
+                if (!doc.load_string(expanded_xml.c_str()))
+                {
+                    return;
+                }
+                if (std::string_view(doc.document_element().name()) == "sect1")
+                    return;
+                std::function<void(const pugi::xml_node &)> visit_includes =
+                    [&](const pugi::xml_node &node)
+                {
+                    for (const pugi::xml_node child : node.children())
+                    {
+                        if (std::string_view(child.name()) == "xi:include")
+                        {
+                            const std::string href = child.attribute("href").as_string();
+                            if (!href.empty() && href.find("://") == std::string::npos)
+                            {
+                                visit(canonical.parent_path() / href);
+                            }
+                        }
+                        else
+                        {
+                            visit_includes(child);
+                        }
+                    }
+                };
+                visit_includes(doc);
+            };
+
+            if (fs::exists(book_root / "index.xml"))
+            {
+                visit(book_root / "index.xml");
+            }
+            else
+            {
+                for (const auto &entry : fs::recursive_directory_iterator(book_root))
+                {
+                    if (entry.is_regular_file() && entry.path().extension() == ".xml")
+                    {
+                        files.push_back(fs::weakly_canonical(entry.path()));
+                    }
+                }
+                std::sort(files.begin(), files.end());
+            }
+            return files;
+        }
     } // namespace
 
     BookLoader::BookLoader(std::string init_system) : init_system_(std::move(init_system)) {}
@@ -202,6 +286,7 @@ namespace alfs::parser
 
         std::string book_prefix =
             (book == BookSource::LFS) ? "lfs:" :
+            (book == BookSource::MLFS) ? "mlfs:" :
             (book == BookSource::BLFS) ? "blfs:" :
             (book == BookSource::SLFS) ? "slfs:" :
                                          "glfs:";
@@ -226,12 +311,34 @@ namespace alfs::parser
                 pkg_sect, "optional", init_system_, include_external_links);
         }
 
-        if (pugi::xml_node inst_sect = sect1.select_node("sect2[@role='installation']").node())
+        pugi::xml_node installation_sect = sect1.select_node("sect2[@role='installation']").node();
+        if (!installation_sect)
         {
-            for (pugi::xpath_node uinput : inst_sect.select_nodes(".//screen/userinput"))
+            for (pugi::xml_node candidate : sect1.children("sect2"))
+            {
+                if (candidate.attribute("role"))
+                    continue;
+                std::string title;
+                collect_text_recursive(candidate.child("title"), init_system_, title);
+                if (title.starts_with("Installation") || title.starts_with("Installing"))
+                {
+                    installation_sect = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (installation_sect)
+        {
+            for (pugi::xpath_node uinput : installation_sect.select_nodes(".//screen/userinput"))
             {
                 pugi::xml_node ui_node = uinput.node();
                 if (!matches_revision(ui_node, init_system_))
+                {
+                    continue;
+                }
+                if (std::string_view(ui_node.parent().attribute("role").as_string()) == "nodump" ||
+                    std::string_view(ui_node.attribute("role").as_string()) == "nodump")
                 {
                     continue;
                 }
@@ -252,10 +359,7 @@ namespace alfs::parser
             }
         }
 
-        if (node.steps.empty())
-        {
-            return std::nullopt;
-        }
+        node.buildable = !node.steps.empty();
         return node;
     }
 
@@ -269,30 +373,74 @@ namespace alfs::parser
 
         EntityResolver entities;
         entities.load_book_entities(book_root);
+        std::unordered_set<std::string> known_node_ids;
 
-        for (const auto &entry : std::filesystem::recursive_directory_iterator(book_root))
+        for (const auto &path : ordered_book_files(book_root, entities))
         {
-            if (!entry.is_regular_file() || entry.path().extension() != ".xml")
-                continue;
-
-            std::ifstream in(entry.path());
+            std::ifstream in(path);
             std::stringstream buf;
             buf << in.rdbuf();
             std::string raw_xml = buf.str();
 
             EntityResolver file_entities = entities;
-            file_entities.load_inline_doctype(raw_xml, entry.path().parent_path());
+            file_entities.load_inline_doctype(raw_xml, path.parent_path());
             std::string expanded = file_entities.expand(raw_xml);
 
+            const std::string relative = path.lexically_relative(book_root).generic_string();
             ExecContext ctx = ExecContext::ChrootRoot;
-            if (book == BookSource::LFS && entry.path().string().find("chapter05") != std::string::npos)
-            {
+            const bool is_lfs_family = book == BookSource::LFS || book == BookSource::MLFS;
+            if (is_lfs_family &&
+                (relative.starts_with("chapter05/") || relative.starts_with("chapter06/")))
                 ctx = ExecContext::HostCrossUser;
-            }
 
             if (auto pkg = parse_package_xml(expanded, book, ctx))
             {
+                if (is_lfs_family)
+                {
+                    const bool build_chapter =
+                        relative.starts_with("chapter05/") ||
+                        relative.starts_with("chapter06/") ||
+                        relative.starts_with("chapter07/") ||
+                        relative.starts_with("chapter08/") ||
+                        relative.starts_with("chapter09/") ||
+                        relative.starts_with("chapter10/") ||
+                        relative.starts_with("chapter11/");
+                    if (!build_chapter)
+                    {
+                        pkg->steps.clear();
+                        pkg->buildable = false;
+                    }
+                }
+                known_node_ids.insert(pkg->node_id);
                 results.push_back(std::move(*pkg));
+            }
+
+            pugi::xml_document catalog_doc;
+            if (catalog_doc.load_string(expanded.c_str()))
+            {
+                const std::string prefix =
+                    (book == BookSource::LFS) ? "lfs:" :
+                    (book == BookSource::MLFS) ? "mlfs:" :
+                    (book == BookSource::BLFS) ? "blfs:" :
+                    (book == BookSource::SLFS) ? "slfs:" :
+                                                 "glfs:";
+                for (pugi::xpath_node id_node : catalog_doc.select_nodes("//*[@id]"))
+                {
+                    const pugi::xml_node node = id_node.node();
+                    const std::string id = node.attribute("id").as_string();
+                    if (id.empty())
+                        continue;
+                    const std::string node_id = prefix + id;
+                    if (!known_node_ids.insert(node_id).second)
+                        continue;
+                    PackageNode reference;
+                    reference.node_id = node_id;
+                    reference.xml_id = id;
+                    reference.name = id;
+                    reference.book = book;
+                    reference.buildable = false;
+                    results.push_back(std::move(reference));
+                }
             }
         }
         return results;
