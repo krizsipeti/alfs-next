@@ -313,7 +313,9 @@ namespace alfs::parser
                         if (std::string_view(child.name()) == "xi:include")
                         {
                             const std::string href = child.attribute("href").as_string();
-                            if (!href.empty() && href.find("://") == std::string::npos)
+                            const std::string_view xpointer = child.attribute("xpointer").as_string();
+                            if (!href.empty() && xpointer.empty() &&
+                                href.find("://") == std::string::npos)
                             {
                                 visit(canonical.parent_path() / href, include_menu_path);
                             }

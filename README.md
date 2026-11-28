@@ -88,7 +88,9 @@ init system, parallel job count, and whether to run package test suites. The
 profile-selected LFS or MLFS base is included automatically; the book tabs
 select additional content. Package menus follow the book's part and chapter
 titles, with package titles shown as selectable entries; grouped sections such
-as Xorg Input Drivers appear as nested menus.
+as Xorg Input Drivers appear as nested menus. The package browser occupies the
+upper part of the menu, with Distribution, Build, and Dependencies settings
+grouped below it; selecting a settings group opens its own submenu.
 
 Generate a plan (the default output is `build-plan.json`). The plan includes
 all profile-selected LFS or MLFS base steps in book order, records checked-out

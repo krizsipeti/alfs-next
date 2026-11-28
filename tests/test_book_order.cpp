@@ -45,11 +45,13 @@ int main()
     const auto lfs_root = temp_root / "lfs";
     fs::create_directories(lfs_root / "chapter04");
     fs::create_directories(lfs_root / "chapter05");
+    fs::create_directories(lfs_root / "chapter08");
     {
         std::ofstream index(lfs_root / "index.xml");
         index << R"(<book xmlns:xi="http://www.w3.org/2001/XInclude">
   <xi:include href="chapter04/chapter04.xml"/>
   <xi:include href="chapter05/chapter05.xml"/>
+  <xi:include href="chapter08/chapter08.xml"/>
 </book>)";
         std::ofstream preparation(lfs_root / "chapter04/chapter04.xml");
         preparation << R"(<chapter xmlns:xi="http://www.w3.org/2001/XInclude">
@@ -61,14 +63,40 @@ int main()
 </sect1>)";
         std::ofstream toolchain(lfs_root / "chapter05/chapter05.xml");
         toolchain << R"(<chapter xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="pass1.xml"/>
   <xi:include href="recipe.xml"/>
 </chapter>)";
+        std::ofstream pass1(lfs_root / "chapter05/pass1.xml");
+        pass1 << R"XML(<sect1 xmlns:xi="http://www.w3.org/2001/XInclude" id="toolchain-pass1">
+  <title>Toolchain pass 1</title>
+  <sect2 role="package">
+    <xi:include href="../chapter08/system-binutils.xml"
+      xpointer="xpointer(/sect1/sect2[1]/para[1])"/>
+  </sect2>
+  <sect2 role="installation"><screen><userinput>echo pass1</userinput></screen></sect2>
+</sect1>)XML";
         std::ofstream recipe(lfs_root / "chapter05/recipe.xml");
         recipe << R"(<sect1 id="toolchain-recipe"><title>Toolchain recipe</title>
+  <sect2 role="package"/>
   <sect2 role="installation">
     <screen><userinput>echo build</userinput></screen>
     <screen role="nodump"><userinput>echo example-only</userinput></screen>
   </sect2>
+</sect1>)";
+        std::ofstream system_chapter(lfs_root / "chapter08/chapter08.xml");
+        system_chapter << R"(<chapter xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="system-prerequisite.xml"/>
+  <xi:include href="system-binutils.xml"/>
+</chapter>)";
+        std::ofstream system_prerequisite(lfs_root / "chapter08/system-prerequisite.xml");
+        system_prerequisite << R"(<sect1 id="system-prerequisite"><title>System prerequisite</title>
+  <sect2 role="package"/>
+  <sect2 role="installation"><screen><userinput>echo prerequisite</userinput></screen></sect2>
+</sect1>)";
+        std::ofstream system_binutils(lfs_root / "chapter08/system-binutils.xml");
+        system_binutils << R"(<sect1 id="system-binutils"><title>System Binutils</title>
+  <sect2 role="package"/>
+  <sect2 role="installation"><screen><userinput>echo system-binutils</userinput></screen></sect2>
 </sect1>)";
     }
 
@@ -81,6 +109,19 @@ int main()
     assert(toolchain_node != lfs_nodes.end() && toolchain_node->buildable);
     assert(toolchain_node->context == alfs::core::ExecContext::HostCrossUser);
 
+    alfs::core::DistroConfig lfs_config;
+    const auto lfs_plan = alfs::parser::DependencyResolver().resolve(lfs_nodes, lfs_config);
+    auto plan_position = [&](const std::string &node_id)
+    {
+        const auto node = std::find(
+            lfs_plan.execution_order.begin(), lfs_plan.execution_order.end(), node_id);
+        assert(node != lfs_plan.execution_order.end());
+        return std::distance(lfs_plan.execution_order.begin(), node);
+    };
+    assert(plan_position("lfs:toolchain-pass1") < plan_position("lfs:toolchain-recipe"));
+    assert(plan_position("lfs:toolchain-recipe") < plan_position("lfs:system-prerequisite"));
+    assert(plan_position("lfs:system-prerequisite") < plan_position("lfs:system-binutils"));
+
     const auto mlfs_nodes = loader.load_book_directory(lfs_root, alfs::core::BookSource::MLFS);
     const auto mlfs_toolchain = std::find_if(
         mlfs_nodes.begin(), mlfs_nodes.end(),
@@ -88,6 +129,19 @@ int main()
     assert(mlfs_toolchain != mlfs_nodes.end() && mlfs_toolchain->buildable);
     assert(mlfs_toolchain->context == alfs::core::ExecContext::HostCrossUser);
     assert(toolchain_node->steps.size() == 1);
+    alfs::core::DistroConfig mlfs_config;
+    mlfs_config.profile = "mlfs";
+    const auto mlfs_plan = alfs::parser::DependencyResolver().resolve(mlfs_nodes, mlfs_config);
+    auto mlfs_plan_position = [&](const std::string &node_id)
+    {
+        const auto node = std::find(
+            mlfs_plan.execution_order.begin(), mlfs_plan.execution_order.end(), node_id);
+        assert(node != mlfs_plan.execution_order.end());
+        return std::distance(mlfs_plan.execution_order.begin(), node);
+    };
+    assert(mlfs_plan_position("mlfs:toolchain-pass1") < mlfs_plan_position("mlfs:toolchain-recipe"));
+    assert(mlfs_plan_position("mlfs:toolchain-recipe") < mlfs_plan_position("mlfs:system-prerequisite"));
+    assert(mlfs_plan_position("mlfs:system-prerequisite") < mlfs_plan_position("mlfs:system-binutils"));
 
     const auto glfs_root = temp_root / "glfs";
     fs::create_directories(glfs_root);
