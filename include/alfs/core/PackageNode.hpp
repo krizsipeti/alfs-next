@@ -86,6 +86,7 @@ namespace alfs::core
         BookSource book = BookSource::BLFS;
         int pass = 1;
         bool buildable = true;
+        bool auto_schedule = true;
 
         ExecContext context = ExecContext::ChrootRoot;
         std::vector<SourceArtifact> artifacts;
@@ -98,7 +99,7 @@ namespace alfs::core
 
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
             PackageNode,
-            node_id, xml_id, name, version, book, pass, buildable,
+            node_id, xml_id, name, version, book, pass, buildable, auto_schedule,
             context, artifacts, dependencies, env_overrides,
             steps, estimated_sbu, create_snapshot_after)
     };

@@ -92,8 +92,10 @@ Generate a plan (the default output is `build-plan.json`). The plan includes
 all profile-selected LFS or MLFS base steps in book order, records checked-out
 book revisions, and
 resolves selected add-on packages and their dependencies. Missing required
-dependencies and ambiguous references stop planning with an error. References
-to sections without build steps are reported as warnings and are not scheduled.
+dependencies and ambiguous references stop planning with an error. Identified
+non-package sections with executable commands are scheduled when selected or
+referenced by a package. References to sections without executable commands
+are reported as warnings and are not scheduled.
 
 ```sh
 ./build/alfs-builder plan --config distro.toml

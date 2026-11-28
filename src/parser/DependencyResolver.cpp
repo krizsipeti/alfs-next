@@ -180,7 +180,7 @@ namespace alfs::parser
             bool found_base = false;
             for (const auto &node : all_nodes)
             {
-                if (node.book == base_book && node.buildable)
+                if (node.book == base_book && node.buildable && node.auto_schedule)
                 {
                     worklist.push(node.node_id);
                     found_base = true;
@@ -302,7 +302,8 @@ namespace alfs::parser
         std::string last_base_node;
         for (const auto &node : all_nodes)
         {
-            if (node.book != base_book || !node.buildable || !needed.count(node.node_id))
+            if (node.book != base_book || !node.buildable || !node.auto_schedule ||
+                !needed.count(node.node_id))
                 continue;
             if (!previous_base_node.empty())
                 hard_deps[node.node_id].insert(previous_base_node);

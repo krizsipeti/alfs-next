@@ -19,6 +19,23 @@ namespace alfs::parser
 
     namespace
     {
+        bool is_section_element(std::string_view name)
+        {
+            return name.size() == 5 && name.starts_with("sect") &&
+                   name[4] >= '1' && name[4] <= '9';
+        }
+
+        bool is_lfs_build_chapter(std::string_view relative)
+        {
+            return relative.starts_with("chapter05/") ||
+                   relative.starts_with("chapter06/") ||
+                   relative.starts_with("chapter07/") ||
+                   relative.starts_with("chapter08/") ||
+                   relative.starts_with("chapter09/") ||
+                   relative.starts_with("chapter10/") ||
+                   relative.starts_with("chapter11/");
+        }
+
         bool matches_revision(const pugi::xml_node &node, std::string_view init_system)
         {
             for (pugi::xml_node curr = node; curr; curr = curr.parent())
@@ -274,14 +291,15 @@ namespace alfs::parser
             return std::nullopt;
         }
 
-        pugi::xml_node sect1 = doc.child("sect1");
-        if (!sect1 || !matches_revision(sect1, init_system_))
+        pugi::xml_node section = doc.document_element();
+        const std::string_view section_name = section.name();
+        if (!is_section_element(section_name) || !matches_revision(section, init_system_))
             return std::nullopt;
 
         PackageNode node;
         node.book = book;
         node.context = default_context;
-        node.xml_id = sect1.attribute("id").as_string();
+        node.xml_id = section.attribute("id").as_string();
         if (node.xml_id.empty())
             return std::nullopt;
 
@@ -294,13 +312,17 @@ namespace alfs::parser
         node.node_id = book_prefix + node.xml_id;
 
         std::string title_text;
-        if (pugi::xml_node title_node = sect1.child("title"))
+        if (pugi::xml_node title_node = section.child("title"))
         {
             collect_text_recursive(title_node, init_system_, title_text);
         }
         node.name = std::move(title_text);
 
-        if (pugi::xml_node pkg_sect = sect1.select_node("sect2[@role='package']").node())
+        pugi::xml_node pkg_sect;
+        if (section_name == "sect1")
+            pkg_sect = section.select_node("sect2[@role='package']").node();
+        node.auto_schedule = static_cast<bool>(pkg_sect);
+        if (pkg_sect)
         {
             node.artifacts = extract_artifacts(pkg_sect, init_system_);
             const bool include_external_links = book == BookSource::SLFS;
@@ -312,10 +334,10 @@ namespace alfs::parser
                 pkg_sect, "optional", init_system_, include_external_links);
         }
 
-        pugi::xml_node installation_sect = sect1.select_node("sect2[@role='installation']").node();
+        pugi::xml_node installation_sect = section.select_node(".//sect2[@role='installation']").node();
         if (!installation_sect)
         {
-            for (pugi::xml_node candidate : sect1.children("sect2"))
+            for (pugi::xml_node candidate : section.children("sect2"))
             {
                 if (candidate.attribute("role"))
                     continue;
@@ -329,9 +351,10 @@ namespace alfs::parser
             }
         }
 
-        if (installation_sect)
+        const pugi::xml_node step_scope = installation_sect ? installation_sect : section;
+        if (installation_sect || !pkg_sect)
         {
-            for (pugi::xpath_node uinput : installation_sect.select_nodes(".//screen/userinput"))
+            for (pugi::xpath_node uinput : step_scope.select_nodes(".//screen/userinput"))
             {
                 pugi::xml_node ui_node = uinput.node();
                 if (!matches_revision(ui_node, init_system_))
@@ -402,15 +425,7 @@ namespace alfs::parser
             {
                 if (is_lfs_family)
                 {
-                    const bool build_chapter =
-                        relative.starts_with("chapter05/") ||
-                        relative.starts_with("chapter06/") ||
-                        relative.starts_with("chapter07/") ||
-                        relative.starts_with("chapter08/") ||
-                        relative.starts_with("chapter09/") ||
-                        relative.starts_with("chapter10/") ||
-                        relative.starts_with("chapter11/");
-                    if (!build_chapter)
+                    if (!is_lfs_build_chapter(relative))
                     {
                         pkg->steps.clear();
                         pkg->buildable = false;
@@ -436,14 +451,40 @@ namespace alfs::parser
                     if (id.empty())
                         continue;
                     const std::string node_id = prefix + id;
-                    if (!known_node_ids.insert(node_id).second)
+                    if (known_node_ids.count(node_id))
                         continue;
+
+                    std::optional<PackageNode> section;
+                    if (is_section_element(node.name()))
+                    {
+                        std::ostringstream serialized;
+                        node.print(serialized, "", pugi::format_raw);
+                        section = parse_package_xml(serialized.str(), book, ctx);
+                    }
+
+                    if (section)
+                    {
+                        if (is_lfs_family)
+                        {
+                            if (!is_lfs_build_chapter(relative))
+                            {
+                                section->steps.clear();
+                                section->buildable = false;
+                            }
+                        }
+                        known_node_ids.insert(section->node_id);
+                        results.push_back(std::move(*section));
+                        continue;
+                    }
+
+                    known_node_ids.insert(node_id);
                     PackageNode reference;
                     reference.node_id = node_id;
                     reference.xml_id = id;
                     reference.name = id;
                     reference.book = book;
                     reference.buildable = false;
+                    reference.auto_schedule = false;
                     results.push_back(std::move(reference));
                 }
             }

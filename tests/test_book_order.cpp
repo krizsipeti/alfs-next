@@ -1,4 +1,5 @@
 #include "alfs/parser/BookLoader.hpp"
+#include "alfs/parser/DependencyResolver.hpp"
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -87,6 +88,56 @@ int main()
     assert(mlfs_toolchain != mlfs_nodes.end() && mlfs_toolchain->buildable);
     assert(mlfs_toolchain->context == alfs::core::ExecContext::HostCrossUser);
     assert(toolchain_node->steps.size() == 1);
+
+    const auto glfs_root = temp_root / "glfs";
+    fs::create_directories(glfs_root);
+    {
+        std::ofstream manual(glfs_root / "manual.xml");
+        manual << R"(<sect1 id="manual-setup">
+  <title>Manual setup</title>
+  <sect2 id="manual-env">
+    <title>Environment setup</title>
+    <screen><userinput>export MANUAL_SETUP=1</userinput></screen>
+  </sect2>
+</sect1>)";
+        std::ofstream package(glfs_root / "consumer.xml");
+        package << R"(<sect1 id="consumer">
+  <title>Consumer</title>
+  <sect2 role="package">
+    <para role="required"><xref linkend="manual-env"/></para>
+  </sect2>
+  <sect2 role="installation">
+    <screen><userinput>echo consumer</userinput></screen>
+  </sect2>
+</sect1>)";
+    }
+
+    const auto glfs_nodes = loader.load_book_directory(glfs_root, alfs::core::BookSource::GLFS);
+    const auto manual_env = std::find_if(
+        glfs_nodes.begin(), glfs_nodes.end(),
+        [](const auto &node) { return node.node_id == "glfs:manual-env"; });
+    const auto manual_setup = std::find_if(
+        glfs_nodes.begin(), glfs_nodes.end(),
+        [](const auto &node) { return node.node_id == "glfs:manual-setup"; });
+    assert(manual_env != glfs_nodes.end() && manual_env->buildable && !manual_env->auto_schedule);
+    assert(manual_env->steps.size() == 1);
+    assert(manual_setup != glfs_nodes.end() && manual_setup->buildable && !manual_setup->auto_schedule);
+
+    alfs::core::PackageNode base;
+    base.node_id = "mlfs:base";
+    base.xml_id = "base";
+    base.book = alfs::core::BookSource::MLFS;
+    base.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
+    alfs::core::DistroConfig config;
+    config.profile = "glfs";
+    config.selected_packages = {"glfs:consumer"};
+    alfs::parser::DependencyResolver resolver;
+    auto resolver_nodes = glfs_nodes;
+    resolver_nodes.push_back(base);
+    const auto plan = resolver.resolve(resolver_nodes, config);
+    assert(plan.execution_order.size() == 3);
+    assert(plan.execution_order[1] == "glfs:manual-env");
+    assert(plan.execution_order[2] == "glfs:consumer");
 
     fs::remove_all(temp_root);
     std::cout << "Book order test passed!\n";
