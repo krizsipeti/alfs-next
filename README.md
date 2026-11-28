@@ -118,11 +118,23 @@ installable artifact `alfs-rootfs.tar.zst`:
 Use `--output` to choose another `.tar.zst` artifact path. The archive includes
 an `ALFS-BUILD.json` manifest with the profile and source-book revisions. To
 print commands without executing them, use `--dry-run`; dry runs do not create
-an artifact. Package test suites are skipped unless enabled in the config or
-with `--tests`:
+an artifact or change resume state. Package test suites are skipped unless
+enabled in the config or with `--tests`:
 
 ```sh
 ./build/alfs-builder build --config distro.toml --plan build-plan.json --rootfs /mnt/lfs --dry-run
+```
+
+Use `--resume` to checkpoint completed build nodes and individual packages in
+grouped recipes in `logs/build-state.json`. A failed package in a grouped recipe
+is retried by itself; completed packages and setup steps in that recipe are
+skipped. A regular package node without internal package boundaries is retried
+from its beginning. Resume requires the same build plan, root filesystem,
+sources directory, and test-suite setting used to create the checkpoint; it
+rejects mismatches rather than skipping work unsafely:
+
+```sh
+./build/alfs-builder build --config distro.toml --plan build-plan.json --rootfs /mnt/lfs --resume
 ```
 
 Build execution changes the target root filesystem and writes the output

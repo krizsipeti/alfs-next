@@ -123,6 +123,41 @@ int main()
     assert(manual_env->steps.size() == 1);
     assert(manual_setup != glfs_nodes.end() && manual_setup->buildable && !manual_setup->auto_schedule);
 
+    const auto grouped_package = loader.parse_package_xml(R"(<sect1 id="xorg7-lib">
+  <title>Xorg Libraries</title>
+  <sect2 role="package">
+    <itemizedlist>
+          <listitem><para><ulink url="https://example.test/lib/"/></para></listitem>
+    </itemizedlist>
+  </sect2>
+  <sect2>
+    <title>Downloading Xorg Libraries</title>
+    <screen><userinput>cat &gt; xorg-list &lt;&lt; "EOF"
+    <literal>
+libX11-1.tar.xz
+    libXext-2.tar.xz
+    </literal>
+EOF</userinput></screen>
+    <screen><userinput>mkdir x7lib &amp;&amp; cd x7lib &amp;&amp; wget -i ../xorg-list -B https://example.test/lib/</userinput></screen>
+  </sect2>
+  <sect2 role="installation">
+        <screen><userinput>for package in $(grep -v '^#' ../xorg-list); do build "$package"; done</userinput></screen>
+        <screen><userinput>for package in $(grep -v '^#' ../xorg-list); do build32 "$package"; done</userinput></screen>
+  </sect2>
+</sect1>)", alfs::core::BookSource::GLFS);
+    assert(grouped_package.has_value());
+        assert(grouped_package->artifacts.size() == 2);
+        assert(grouped_package->artifacts[0].url == "https://example.test/lib/libX11-1.tar.xz");
+        assert(grouped_package->steps.size() == 6);
+    assert(grouped_package->steps[1].commands[0].find("wget -i") != std::string::npos);
+        assert(grouped_package->steps[2].resume_unit == "package:libX11-1.tar.xz");
+        assert(grouped_package->steps[2].commands[0].starts_with("cd /sources/x7lib &&"));
+        assert(grouped_package->steps[3].resume_unit == "package:libXext-2.tar.xz");
+        assert(grouped_package->steps[4].resume_unit == "package:libX11-1.tar.xz:phase-2");
+        assert(grouped_package->steps[5].resume_unit == "package:libXext-2.tar.xz:phase-2");
+        const auto restored_grouped_package = nlohmann::json(*grouped_package).get<alfs::core::PackageNode>();
+        assert(restored_grouped_package.steps[2].resume_unit == "package:libX11-1.tar.xz");
+
     alfs::core::PackageNode base;
     base.node_id = "mlfs:base";
     base.xml_id = "base";

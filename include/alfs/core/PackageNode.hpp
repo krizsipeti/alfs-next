@@ -61,11 +61,12 @@ namespace alfs::core
 
     struct BuildStep
     {
-        CommandRole role;
+        CommandRole role = CommandRole::Build;
         std::vector<std::string> commands;
         bool allow_failure = false;
+        std::string resume_unit;
 
-        NLOHMANN_DEFINE_TYPE_INTRUSIVE(BuildStep, role, commands, allow_failure)
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(BuildStep, role, commands, allow_failure, resume_unit)
     };
 
     struct DependencySet

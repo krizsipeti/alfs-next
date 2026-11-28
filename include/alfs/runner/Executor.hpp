@@ -14,6 +14,7 @@ namespace alfs::runner
         int jobs = 4;
         bool run_tests = false;
         bool dry_run = false;
+        bool resume = false;
     };
 
     class Executor

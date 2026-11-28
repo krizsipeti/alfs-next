@@ -14,6 +14,10 @@ add_executable(test_artifact test_artifact.cpp)
 target_link_libraries(test_artifact PRIVATE alfs_core)
 add_test(NAME ArtifactExportTest COMMAND test_artifact)
 
+add_executable(test_resume test_resume.cpp)
+target_link_libraries(test_resume PRIVATE alfs_core)
+add_test(NAME BuildResumeTest COMMAND test_resume)
+
 add_executable(test_sandbox test_sandbox.cpp)
 target_link_libraries(test_sandbox PRIVATE alfs_core)
 add_test(NAME SandboxContainmentTest COMMAND test_sandbox)

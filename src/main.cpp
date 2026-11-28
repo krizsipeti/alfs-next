@@ -50,6 +50,8 @@ int main(int argc, char **argv)
         ->check(CLI::PositiveNumber);
     build_cmd->add_flag("--tests", build_opts.run_tests, "Run package test suites");
     build_cmd->add_flag("--dry-run", build_opts.dry_run, "Print commands without executing");
+    build_cmd->add_flag("--resume", build_opts.resume,
+                        "Resume from completed build nodes in logs/build-state.json");
 
     CLI11_PARSE(app, argc, argv);
 

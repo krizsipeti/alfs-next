@@ -3,6 +3,7 @@
 #include <pugixml.hpp>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -164,7 +165,7 @@ namespace alfs::parser
                     auto last = art.url.find_last_not_of(" \t\r\n");
                     art.url = art.url.substr(first, last - first + 1);
                 }
-                if (art.url.empty())
+                if (art.url.empty() || art.url.ends_with('/'))
                     continue;
 
                 if (auto pos = art.url.find_last_of('/'); pos != std::string::npos)
@@ -191,6 +192,39 @@ namespace alfs::parser
                 artifacts.push_back(std::move(art));
             }
             return artifacts;
+        }
+
+        std::vector<std::string> extract_package_filenames(
+            const pugi::xml_node &download_sect,
+            std::string_view init_system)
+        {
+            std::vector<std::string> filenames;
+            std::unordered_set<std::string> seen;
+            for (pugi::xpath_node literal_node : download_sect.select_nodes(".//literal"))
+            {
+                std::string contents;
+                collect_text_recursive(literal_node.node(), init_system, contents);
+                std::istringstream lines(contents);
+                std::string line;
+                while (std::getline(lines, line))
+                {
+                    const auto first = line.find_first_not_of(" \t\r\n");
+                    if (first == std::string::npos)
+                        continue;
+                    const auto last = line.find_last_not_of(" \t\r\n");
+                    line = line.substr(first, last - first + 1);
+                    if (line.starts_with('#'))
+                        continue;
+
+                    const bool archive =
+                        line.ends_with(".tar.xz") || line.ends_with(".tar.gz") ||
+                        line.ends_with(".tar.bz2") || line.ends_with(".tar.zst") ||
+                        line.ends_with(".tgz") || line.ends_with(".zip");
+                    if (archive && seen.insert(line).second)
+                        filenames.push_back(std::move(line));
+                }
+            }
+            return filenames;
         }
 
         std::vector<std::filesystem::path> ordered_book_files(
@@ -334,6 +368,21 @@ namespace alfs::parser
                 pkg_sect, "optional", init_system_, include_external_links);
         }
 
+        pugi::xml_node download_sect;
+        if (section_name == "sect1")
+        {
+            for (pugi::xml_node candidate : section.children("sect2"))
+            {
+                std::string title;
+                collect_text_recursive(candidate.child("title"), init_system_, title);
+                if (title.starts_with("Downloading"))
+                {
+                    download_sect = candidate;
+                    break;
+                }
+            }
+        }
+
         pugi::xml_node installation_sect = section.select_node(".//sect2[@role='installation']").node();
         if (!installation_sect)
         {
@@ -351,10 +400,10 @@ namespace alfs::parser
             }
         }
 
-        const pugi::xml_node step_scope = installation_sect ? installation_sect : section;
-        if (installation_sect || !pkg_sect)
+        auto collect_steps = [&](const pugi::xml_node &scope, const std::string &command_prefix)
         {
-            for (pugi::xpath_node uinput : step_scope.select_nodes(".//screen/userinput"))
+            std::vector<BuildStep> steps;
+            for (pugi::xpath_node uinput : scope.select_nodes(".//screen/userinput"))
             {
                 pugi::xml_node ui_node = uinput.node();
                 if (!matches_revision(ui_node, init_system_))
@@ -367,9 +416,8 @@ namespace alfs::parser
                     continue;
                 }
 
-                std::string remap = ui_node.attribute("remap").as_string();
                 BuildStep step;
-                step.role = map_remap_to_role(remap);
+                step.role = map_remap_to_role(ui_node.attribute("remap").as_string());
                 step.allow_failure = (step.role == CommandRole::Test);
 
                 std::string cmd_block;
@@ -377,10 +425,173 @@ namespace alfs::parser
 
                 if (!cmd_block.empty())
                 {
-                    step.commands.push_back(std::move(cmd_block));
-                    node.steps.push_back(std::move(step));
+                    step.commands.push_back(command_prefix + std::move(cmd_block));
+                    steps.push_back(std::move(step));
                 }
             }
+            return steps;
+        };
+
+        std::string download_directory;
+        std::vector<BuildStep> download_steps;
+        if (download_sect)
+        {
+            static const std::regex download_directory_pattern(
+                R"(mkdir(?:\s+-[[:alpha:]]+)*\s+([[:alnum:]_.-]+)\s*&&\s*cd\s+\1\b)");
+            std::string download_commands;
+            for (pugi::xpath_node uinput : download_sect.select_nodes(".//screen/userinput"))
+            {
+                pugi::xml_node ui_node = uinput.node();
+                if (!matches_revision(ui_node, init_system_))
+                    continue;
+                collect_text_recursive(ui_node, init_system_, download_commands);
+                download_commands.push_back('\n');
+            }
+            std::smatch match;
+            if (std::regex_search(download_commands, match, download_directory_pattern))
+                download_directory = match[1].str();
+
+            download_steps = collect_steps(download_sect, "");
+        }
+
+        const pugi::xml_node step_scope = installation_sect ? installation_sect : section;
+        std::vector<BuildStep> installation_steps;
+        if (installation_sect || !pkg_sect)
+        {
+            const std::string command_prefix =
+                download_directory.empty() ? "" : "cd /sources/" + download_directory + " &&\n";
+            installation_steps = collect_steps(step_scope, command_prefix);
+        }
+
+        std::vector<std::string> package_filenames =
+            extract_package_filenames(download_sect, init_system_);
+        std::string package_list_filename;
+        static const std::regex package_list_filename_pattern(R"(cat\s*>\s*([^\s]+)\s*<<)");
+        for (const auto &step : download_steps)
+        {
+            for (const auto &command : step.commands)
+            {
+                std::smatch match;
+                if (std::regex_search(command, match, package_list_filename_pattern))
+                {
+                    package_list_filename = match[1].str();
+                    break;
+                }
+            }
+            if (!package_list_filename.empty())
+                break;
+        }
+
+        static const std::regex package_loop_pattern(
+            R"(for\s+package\s+in\s+\$\(([^)]*)\))");
+        static const std::regex package_loop_header_pattern(
+            R"(for\s+package\s+in\s+\$\([^)]*\))");
+        std::vector<size_t> package_loop_steps;
+        for (size_t i = 0; i < installation_steps.size(); ++i)
+        {
+            if (installation_steps[i].commands.size() != 1)
+                continue;
+            std::smatch match;
+            if (std::regex_search(installation_steps[i].commands.front(), match, package_loop_pattern) &&
+                !package_list_filename.empty() &&
+                match[1].str().find(package_list_filename) != std::string::npos &&
+                match[1].str().find("grep") != std::string::npos)
+            {
+                package_loop_steps.push_back(i);
+            }
+        }
+
+        bool split_package_group = !package_filenames.empty() && !package_loop_steps.empty();
+        if (split_package_group)
+        {
+            const size_t first_loop = package_loop_steps.front();
+            const size_t last_loop = package_loop_steps.back();
+            for (size_t i = first_loop; i <= last_loop; ++i)
+            {
+                if (std::find(package_loop_steps.begin(), package_loop_steps.end(), i) ==
+                    package_loop_steps.end())
+                {
+                    split_package_group = false;
+                    break;
+                }
+            }
+        }
+
+        if (split_package_group)
+        {
+            for (size_t i = 0; i < download_steps.size(); ++i)
+            {
+                download_steps[i].resume_unit = "download:" + std::to_string(i);
+                node.steps.push_back(std::move(download_steps[i]));
+            }
+
+            for (size_t i = 0; i < package_loop_steps.front(); ++i)
+            {
+                installation_steps[i].resume_unit = "setup:" + std::to_string(i);
+                node.steps.push_back(std::move(installation_steps[i]));
+            }
+
+            std::string download_base_url;
+            for (pugi::xpath_node link : pkg_sect.select_nodes(".//itemizedlist/listitem/para/ulink"))
+            {
+                pugi::xml_node ulink = link.node();
+                if (!matches_revision(ulink, init_system_))
+                    continue;
+                const std::string url = ulink.attribute("url").as_string();
+                if (url.ends_with('/'))
+                {
+                    download_base_url = url;
+                    break;
+                }
+            }
+
+            for (size_t phase = 0; phase < package_loop_steps.size(); ++phase)
+            {
+                const size_t loop_index = package_loop_steps[phase];
+                for (const auto &filename : package_filenames)
+                {
+                    BuildStep package_step;
+                    package_step.role = installation_steps[loop_index].role;
+                    package_step.resume_unit =
+                        "package:" + filename +
+                        (phase == 0 ? "" : ":phase-" + std::to_string(phase + 1));
+                    package_step.allow_failure = installation_steps[loop_index].allow_failure;
+
+                    std::string command = installation_steps[loop_index].commands.front();
+                    command = std::regex_replace(
+                        command, package_loop_header_pattern,
+                        "for package in '" + filename + "'",
+                        std::regex_constants::format_first_only);
+                    package_step.commands.push_back(std::move(command));
+                    node.steps.push_back(std::move(package_step));
+                }
+            }
+
+            for (const auto &filename : package_filenames)
+            {
+                if (!download_base_url.empty())
+                {
+                    SourceArtifact artifact;
+                    artifact.url = download_base_url + filename;
+                    artifact.filename = filename;
+                    node.artifacts.push_back(std::move(artifact));
+                }
+            }
+
+            for (size_t i = package_loop_steps.back() + 1; i < installation_steps.size(); ++i)
+            {
+                installation_steps[i].resume_unit = "finish:" + std::to_string(i);
+                node.steps.push_back(std::move(installation_steps[i]));
+            }
+        }
+        else
+        {
+            node.steps.insert(node.steps.end(),
+                              std::make_move_iterator(download_steps.begin()),
+                              std::make_move_iterator(download_steps.end()));
+            node.steps.insert(node.steps.end(),
+                              std::make_move_iterator(installation_steps.begin()),
+                              std::make_move_iterator(installation_steps.end()));
         }
 
         node.buildable = !node.steps.empty();
