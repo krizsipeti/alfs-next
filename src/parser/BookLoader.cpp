@@ -181,7 +181,8 @@ namespace alfs::parser
             const EntityResolver &book_entities)
         {
             namespace fs = std::filesystem;
-            const fs::path canonical_root = fs::weakly_canonical(book_root);
+            const fs::path canonical_root =
+                fs::weakly_canonical(book_root);
             std::vector<fs::path> files;
             std::set<fs::path> visited;
 
@@ -386,7 +387,11 @@ namespace alfs::parser
             file_entities.load_inline_doctype(raw_xml, path.parent_path());
             std::string expanded = file_entities.expand(raw_xml);
 
-            const std::string relative = path.lexically_relative(book_root).generic_string();
+            const std::filesystem::path canonical_root =
+                std::filesystem::weakly_canonical(book_root);
+            const std::filesystem::path canonical_path =
+                std::filesystem::weakly_canonical(path);
+            const std::string relative = canonical_path.lexically_relative(canonical_root).generic_string();
             ExecContext ctx = ExecContext::ChrootRoot;
             const bool is_lfs_family = book == BookSource::LFS || book == BookSource::MLFS;
             if (is_lfs_family &&
