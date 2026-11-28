@@ -1,5 +1,6 @@
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/parser/BookLoader.hpp"
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 #include <stdexcept>
@@ -116,6 +117,84 @@ ninja install</userinput></screen>
     const nlohmann::json serialized_plan = plan;
     assert(serialized_plan["profile"] == "glfs");
     assert(serialized_plan.get<BuildPlan>().profile == "glfs");
+
+    auto mlfs_dbus = mlfs_first;
+    mlfs_dbus.node_id = "mlfs:ch-system-dbus";
+    mlfs_dbus.xml_id = "ch-system-dbus";
+    auto glfs_dbus_metadata = glfs_node.value();
+    glfs_dbus_metadata.node_id = "glfs:dbus";
+    glfs_dbus_metadata.xml_id = "dbus";
+    glfs_dbus_metadata.dependencies = {};
+    glfs_dbus_metadata.steps = {{CommandRole::Build, {"ninja install"}, false}};
+    glfs_dbus_metadata.buildable = true;
+    glfs_dbus_metadata.auto_schedule = false;
+    PackageNode glfs_dbus_consumer;
+    glfs_dbus_consumer.node_id = "glfs:dbus-consumer";
+    glfs_dbus_consumer.xml_id = "dbus-consumer";
+    glfs_dbus_consumer.book = BookSource::GLFS;
+    glfs_dbus_consumer.dependencies.required = {"dbus"};
+    glfs_dbus_consumer.steps.push_back({CommandRole::Build, {"true"}, false});
+    cfg.profile = "glfs";
+    cfg.selected_packages = {"glfs:dbus-consumer"};
+    const BuildPlan dbus_plan = resolver.resolve(
+        {lfs_first, lfs_second, mlfs_first, mlfs_second, mlfs_dbus,
+         glfs_dbus_metadata, glfs_dbus_consumer}, cfg);
+    const auto base_dbus_position = std::find(
+        dbus_plan.execution_order.begin(), dbus_plan.execution_order.end(),
+        "mlfs:ch-system-dbus");
+    const auto glfs_dbus_position = std::find(
+        dbus_plan.execution_order.begin(), dbus_plan.execution_order.end(), "glfs:dbus");
+    const auto consumer_position = std::find(
+        dbus_plan.execution_order.begin(), dbus_plan.execution_order.end(),
+        "glfs:dbus-consumer");
+    assert(base_dbus_position != dbus_plan.execution_order.end());
+    assert(glfs_dbus_position != dbus_plan.execution_order.end());
+    assert(consumer_position != dbus_plan.execution_order.end());
+    assert(base_dbus_position < glfs_dbus_position);
+    assert(glfs_dbus_position < consumer_position);
+    assert(std::none_of(
+        dbus_plan.warnings.begin(), dbus_plan.warnings.end(),
+        [](const std::string &warning) { return warning.find("dbus") != std::string::npos; }));
+
+    auto make_glfs_package = [](const std::string &id)
+    {
+        PackageNode package;
+        package.node_id = "glfs:" + id;
+        package.xml_id = id;
+        package.name = id;
+        package.book = BookSource::GLFS;
+        package.auto_schedule = false;
+        package.steps.push_back({CommandRole::Build, {"true"}, false});
+        return package;
+    };
+    auto xinit = make_glfs_package("xinit");
+    xinit.dependencies.required = {"xorg7-lib"};
+    auto xorg7_lib = make_glfs_package("xorg7-lib");
+    xorg7_lib.dependencies.required = {"freetype2"};
+    auto freetype2 = make_glfs_package("freetype2");
+    freetype2.dependencies.recommended = {"harfbuzz"};
+    auto harfbuzz = make_glfs_package("harfbuzz");
+    harfbuzz.dependencies.recommended = {"freetype2", "glib2"};
+    auto glib2 = make_glfs_package("glib2");
+    glib2.dependencies.recommended = {"desktop-file-utils"};
+    auto desktop_file_utils = make_glfs_package("desktop-file-utils");
+    desktop_file_utils.dependencies.required = {"glib2"};
+    DistroConfig xinit_config;
+    xinit_config.profile = "glfs";
+    xinit_config.selected_packages = {"glfs:xinit"};
+    xinit_config.include_recommended = true;
+    const BuildPlan xinit_plan = resolver.resolve(
+        {lfs_first, lfs_second, mlfs_first, mlfs_second, xinit, xorg7_lib,
+         freetype2, harfbuzz, glib2, desktop_file_utils}, xinit_config);
+    auto xinit_position = [&](const std::string &id)
+    {
+        const auto position = std::find(
+            xinit_plan.execution_order.begin(), xinit_plan.execution_order.end(), id);
+        assert(position != xinit_plan.execution_order.end());
+        return position;
+    };
+    assert(xinit_position("glfs:glib2") < xinit_position("glfs:harfbuzz"));
+    assert(xinit_position("glfs:xinit") == xinit_plan.execution_order.end() - 1);
 
     cfg.profile = "lfs";
     cfg.selected_packages.clear();

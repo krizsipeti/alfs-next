@@ -13,8 +13,26 @@ namespace alfs::parser
         size_t pos = 0;
         while ((pos = content.find("<!ENTITY", pos)) != std::string::npos)
         {
-            size_t end_decl = content.find('>', pos);
-            if (end_decl == std::string::npos)
+            size_t end_decl = pos + 8;
+            char active_quote = '\0';
+            for (; end_decl < content.size(); ++end_decl)
+            {
+                const char ch = content[end_decl];
+                if (active_quote != '\0')
+                {
+                    if (ch == active_quote)
+                        active_quote = '\0';
+                }
+                else if (ch == '"' || ch == '\'')
+                {
+                    active_quote = ch;
+                }
+                else if (ch == '>')
+                {
+                    break;
+                }
+            }
+            if (end_decl == content.size())
                 break;
 
             std::string decl = content.substr(pos + 8, end_decl - (pos + 8));

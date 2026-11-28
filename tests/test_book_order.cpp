@@ -42,6 +42,84 @@ int main()
     assert(nodes[0].node_id == "blfs:second");
     assert(nodes[1].node_id == "blfs:first");
 
+    const auto parsing_root = temp_root / "parsing";
+    fs::create_directories(parsing_root);
+    {
+        std::ofstream index(parsing_root / "index.xml");
+        index << R"(<book xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="perl-uri.xml"/>
+  <xi:include href="java.xml"/>
+</book>)";
+        std::ofstream perl_uri(parsing_root / "perl-uri.xml");
+        perl_uri << R"(<sect2 xmlns:xi="http://www.w3.org/2001/XInclude" id="perl-uri">
+  <title>URI</title>
+  <sect3 role="package"/>
+  <sect3 role="installation">
+    <xi:include href="perl-install.xml"/>
+  </sect3>
+</sect2>)";
+        std::ofstream perl_install(parsing_root / "perl-install.xml");
+        perl_install << R"(<para>
+  <screen><userinput>perl Makefile.PL &amp;&amp; make</userinput></screen>
+  <screen role="root"><userinput>make install</userinput></screen>
+</para>)";
+        std::ofstream java(parsing_root / "java.xml");
+        java << R"(<sect1 id="java"><title>Java</title>
+  <sect2 role="package"><title>Java overview</title></sect2>
+  <sect2 id="java-bin" role="package">
+    <title>Binary JDK</title>
+    <para role="required"><xref linkend="base-tool"/></para>
+  </sect2>
+  <sect2 role="installation">
+    <title>Installation</title>
+    <screen role="root"><userinput>install -d /opt/jdk</userinput></screen>
+  </sect2>
+</sect1>)";
+    }
+
+    const auto parsing_nodes =
+        loader.load_book_directory(parsing_root, alfs::core::BookSource::BLFS);
+    const auto perl_uri_node = std::find_if(
+        parsing_nodes.begin(), parsing_nodes.end(),
+        [](const auto &node) { return node.node_id == "blfs:perl-uri"; });
+    assert(perl_uri_node != parsing_nodes.end() && perl_uri_node->buildable);
+    assert(perl_uri_node->steps.size() == 2);
+    assert(perl_uri_node->steps.back().commands.front() == "make install");
+    const auto java_bin_node = std::find_if(
+        parsing_nodes.begin(), parsing_nodes.end(),
+        [](const auto &node) { return node.node_id == "blfs:java-bin"; });
+    assert(java_bin_node != parsing_nodes.end() && java_bin_node->buildable);
+    assert(java_bin_node->dependencies.required == std::vector<std::string>{"base-tool"});
+    assert(java_bin_node->steps.size() == 1);
+    assert(java_bin_node->steps.front().commands.front() == "install -d /opt/jdk");
+
+    const auto glfs_dbus_root = temp_root / "glfs-dbus";
+    fs::create_directories(glfs_dbus_root);
+    {
+        std::ofstream index(glfs_dbus_root / "index.xml");
+        index << R"(<book xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="dbus.xml"/>
+</book>)";
+        std::ofstream entities(glfs_dbus_root / "xent.ent");
+        entities << R"ENTITY(<!ENTITY dbus-m64 "
+<para>Install <application>D-Bus</application> in the system.</para>
+<screen><userinput>mkdir build &amp;&amp; ninja</userinput></screen>">)ENTITY";
+        std::ofstream dbus(glfs_dbus_root / "dbus.xml");
+        dbus << R"(<sect1 id="dbus"><title>D-Bus</title>
+  <sect2 role="package"/>
+  <sect2 role="installation">&dbus-m64;</sect2>
+</sect1>)";
+    }
+
+    const auto glfs_dbus_nodes =
+        loader.load_book_directory(glfs_dbus_root, alfs::core::BookSource::GLFS);
+    const auto glfs_dbus = std::find_if(
+        glfs_dbus_nodes.begin(), glfs_dbus_nodes.end(),
+        [](const auto &node) { return node.node_id == "glfs:dbus"; });
+    assert(glfs_dbus != glfs_dbus_nodes.end() && glfs_dbus->buildable);
+    assert(glfs_dbus->steps.size() == 1);
+    assert(glfs_dbus->steps.front().commands.front() == "mkdir build && ninja");
+
     const auto lfs_root = temp_root / "lfs";
     fs::create_directories(lfs_root / "chapter04");
     fs::create_directories(lfs_root / "chapter05");

@@ -8,6 +8,7 @@
 #include <optional>
 #include <regex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -79,6 +80,102 @@ namespace alfs::parser
                     collect_text_recursive(child, init_system, out);
                 }
             }
+        }
+
+        void expand_installation_xincludes(
+            pugi::xml_node parent,
+            const std::filesystem::path &source_path,
+            const EntityResolver &entities,
+            std::set<std::filesystem::path> &active_includes)
+        {
+            for (pugi::xml_node child = parent.first_child(); child;)
+            {
+                const pugi::xml_node next = child.next_sibling();
+                const std::string_view name = child.name();
+                if (child.type() == pugi::node_element &&
+                    (name == "xi:include" || name == "include"))
+                {
+                    const std::string href = child.attribute("href").as_string();
+                    if (href.empty() || child.attribute("xpointer") ||
+                        child.attribute("parse").as_string() == std::string_view("text") ||
+                        href.find("://") != std::string::npos)
+                    {
+                        child = next;
+                        continue;
+                    }
+
+                    const auto included_path =
+                        std::filesystem::weakly_canonical(source_path.parent_path() / href);
+                    if (!std::filesystem::exists(included_path))
+                        throw std::runtime_error(
+                            "Missing XInclude file '" + included_path.string() +
+                            "' referenced from '" + source_path.string() + "'.");
+                    if (!active_includes.insert(included_path).second)
+                        throw std::runtime_error(
+                            "Cyclic XInclude detected for '" + included_path.string() + "'.");
+
+                    std::ifstream included_file(included_path);
+                    if (!included_file)
+                        throw std::runtime_error(
+                            "Failed to read XInclude file '" + included_path.string() + "'.");
+                    std::stringstream included_content;
+                    included_content << included_file.rdbuf();
+                    if (included_file.bad())
+                        throw std::runtime_error(
+                            "Failed to read XInclude file '" + included_path.string() + "'.");
+
+                    EntityResolver included_entities = entities;
+                    const std::string raw_included_content = included_content.str();
+                    included_entities.load_inline_doctype(
+                        raw_included_content, included_path.parent_path());
+                    pugi::xml_document included_doc;
+                    const std::string expanded_content =
+                        included_entities.expand(raw_included_content);
+                    const pugi::xml_parse_result result =
+                        included_doc.load_string(expanded_content.c_str());
+                    if (!result)
+                        throw std::runtime_error(
+                            "Failed to parse XInclude file '" + included_path.string() +
+                            "': " + result.description());
+
+                    expand_installation_xincludes(
+                        included_doc.document_element(),
+                        included_path,
+                        included_entities,
+                        active_includes);
+                    parent.insert_copy_before(included_doc.document_element(), child);
+                    parent.remove_child(child);
+                    active_includes.erase(included_path);
+                }
+                else
+                {
+                    expand_installation_xincludes(
+                        child, source_path, entities, active_includes);
+                }
+                child = next;
+            }
+        }
+
+        std::string expand_installation_xincludes(
+            const std::string &xml,
+            const std::filesystem::path &source_path,
+            const EntityResolver &entities)
+        {
+            pugi::xml_document doc;
+            if (!doc.load_string(xml.c_str()))
+                return xml;
+
+            std::set<std::filesystem::path> active_includes{
+                std::filesystem::weakly_canonical(source_path)};
+            for (pugi::xpath_node installation : doc.select_nodes("//*[@role='installation']"))
+            {
+                expand_installation_xincludes(
+                    installation.node(), source_path, entities, active_includes);
+            }
+
+            std::ostringstream expanded_xml;
+            doc.save(expanded_xml, "", pugi::format_raw);
+            return expanded_xml.str();
         }
 
         bool is_explanatory_dependency_xref(const pugi::xml_node &node)
@@ -754,6 +851,7 @@ namespace alfs::parser
             EntityResolver file_entities = entities;
             file_entities.load_inline_doctype(raw_xml, path.parent_path());
             std::string expanded = file_entities.expand(raw_xml);
+            expanded = expand_installation_xincludes(expanded, path, file_entities);
 
             const std::filesystem::path canonical_root =
                 std::filesystem::weakly_canonical(book_root);
@@ -807,7 +905,33 @@ namespace alfs::parser
                     if (is_section_element(node.name()))
                     {
                         std::ostringstream serialized;
-                        node.print(serialized, "", pugi::format_raw);
+                        bool included_installation = false;
+                        if (std::string_view(node.attribute("role").as_string()) == "package")
+                        {
+                            pugi::xml_document combined_doc;
+                            pugi::xml_node combined_section =
+                                combined_doc.append_child("sect1");
+                            combined_section.append_attribute("id") = id.c_str();
+                            if (pugi::xml_node title = node.child("title"))
+                                combined_section.append_copy(title);
+                            combined_section.append_copy(node);
+                            for (pugi::xml_node sibling = node.parent().first_child(); sibling;
+                                 sibling = sibling.next_sibling())
+                            {
+                                if (sibling != node &&
+                                    std::string_view(sibling.attribute("role").as_string()) ==
+                                        "installation" &&
+                                    matches_revision(sibling, init_system_))
+                                {
+                                    combined_section.append_copy(sibling);
+                                    included_installation = true;
+                                }
+                            }
+                            if (included_installation)
+                                combined_doc.save(serialized, "", pugi::format_raw);
+                        }
+                        if (!included_installation)
+                            node.print(serialized, "", pugi::format_raw);
                         section = parse_package_xml(serialized.str(), book, ctx);
                         if (section && !menu_path.empty())
                             section->menu_path = menu_path;

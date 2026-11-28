@@ -113,7 +113,12 @@ namespace alfs::parser
                 const auto base_candidate = std::find_if(
                     it->second.begin(), it->second.end(),
                     [&](const std::string &candidate)
-                    { return plan.nodes.at(candidate).book == base_book; });
+                    {
+                        const auto node = plan.nodes.find(candidate);
+                        return node != plan.nodes.end() &&
+                               node->second.book == base_book &&
+                               node->second.buildable;
+                    });
                 if (base_candidate != it->second.end())
                     return *base_candidate;
                 std::ostringstream message;
@@ -194,6 +199,7 @@ namespace alfs::parser
             }
         }
 
+        std::unordered_set<std::string> selected_packages;
         for (const auto &sel : config.selected_packages)
         {
             std::string resolved = resolve_id(sel);
@@ -207,6 +213,7 @@ namespace alfs::parser
                 throw std::runtime_error(
                     "Selected package '" + sel + "' belongs to the inactive LFS/MLFS base; "
                     "choose the matching profile instead.");
+            selected_packages.insert(resolved);
             worklist.push(resolved);
         }
 
@@ -324,12 +331,14 @@ namespace alfs::parser
         for (const auto &id : needed)
             in_degree[id] = 0;
 
+        std::unordered_map<std::string, std::unordered_set<std::string>> hard_adj;
         for (const auto &id : needed)
         {
             for (const auto &dep : hard_deps[id])
             {
                 if (adj[dep].insert(id).second)
                     in_degree[id]++;
+                hard_adj[dep].insert(id);
             }
             for (const auto &dep : soft_deps[id])
             {
@@ -338,7 +347,16 @@ namespace alfs::parser
             }
         }
 
-        std::priority_queue<std::string, std::vector<std::string>, std::greater<std::string>> ready;
+        auto compare_ready = [&](const std::string &left, const std::string &right)
+        {
+            const bool left_selected = selected_packages.count(left) != 0;
+            const bool right_selected = selected_packages.count(right) != 0;
+            if (left_selected != right_selected)
+                return left_selected;
+            return left > right;
+        };
+        std::priority_queue<std::string, std::vector<std::string>, decltype(compare_ready)>
+            ready(compare_ready);
         for (const auto &[id, deg] : in_degree)
         {
             if (deg == 0)
@@ -369,11 +387,9 @@ namespace alfs::parser
             if (emitted.size() == needed.size())
                 break;
 
-            // Queue stalled due to a cycle: find a stuck node with 0 unbuilt hard deps
-            // (or minimal unbuilt soft deps) and drop its unbuilt soft edges to break the loop.
+            // Queue stalled at a dependency cycle; remove one cyclic soft edge.
             std::string candidate;
-            size_t best_hard = std::numeric_limits<size_t>::max();
-            size_t best_soft = std::numeric_limits<size_t>::max();
+            std::string dependency_to_drop;
 
             std::vector<std::string> remaining;
             for (const auto &id : needed)
@@ -383,47 +399,52 @@ namespace alfs::parser
             }
             std::sort(remaining.begin(), remaining.end());
 
+            auto path_exists = [&](const std::string &start, const std::string &target)
+            {
+                std::vector<std::string> pending{start};
+                std::unordered_set<std::string> visited;
+                while (!pending.empty())
+                {
+                    std::string current = std::move(pending.back());
+                    pending.pop_back();
+                    if (current == target)
+                        return true;
+                    if (!visited.insert(current).second)
+                        continue;
+                    for (const auto &next : adj[current])
+                    {
+                        if (!emitted.count(next))
+                            pending.push_back(next);
+                    }
+                }
+                return false;
+            };
+
             for (const auto &id : remaining)
             {
-                size_t unbuilt_hard = 0;
-                for (const auto &d : hard_deps[id])
+                std::vector<std::string> soft_dependencies(
+                    soft_deps[id].begin(), soft_deps[id].end());
+                std::sort(soft_dependencies.begin(), soft_dependencies.end());
+                for (const auto &dependency : soft_dependencies)
                 {
-                    if (!emitted.count(d))
-                        unbuilt_hard++;
+                    if (!emitted.count(dependency) && path_exists(id, dependency))
+                    {
+                        candidate = id;
+                        dependency_to_drop = dependency;
+                        break;
+                    }
                 }
-                size_t unbuilt_soft = 0;
-                for (const auto &d : soft_deps[id])
-                {
-                    if (!emitted.count(d))
-                        unbuilt_soft++;
-                }
-
-                if (unbuilt_soft > 0 &&
-                    (unbuilt_hard < best_hard || (unbuilt_hard == best_hard && unbuilt_soft < best_soft)))
-                {
-                    best_hard = unbuilt_hard;
-                    best_soft = unbuilt_soft;
-                    candidate = id;
-                }
+                if (!candidate.empty())
+                    break;
             }
             if (candidate.empty())
             {
                 // Only true hard-only cycles remain
                 break;
             }
-            // Drop unbuilt soft dependencies on the chosen candidate node
-            std::vector<std::string> to_drop;
-            for (const auto &d : soft_deps[candidate])
-            {
-                if (!emitted.count(d))
-                    to_drop.push_back(d);
-            }
-            for (const auto &d : to_drop)
-            {
-                soft_deps[candidate].erase(d);
-                adj[d].erase(candidate);
-                in_degree[candidate]--;
-            }
+            soft_deps[candidate].erase(dependency_to_drop);
+            adj[dependency_to_drop].erase(candidate);
+            in_degree[candidate]--;
             if (in_degree[candidate] == 0)
             {
                 ready.push(candidate);
@@ -448,6 +469,53 @@ namespace alfs::parser
             }
             throw std::runtime_error(oss.str());
         }
+
+        std::unordered_map<std::string, std::unordered_set<std::string>> hard_dependents;
+        for (const auto &[dependent, dependencies] : hard_deps)
+        {
+            for (const auto &dependency : dependencies)
+                hard_dependents[dependency].insert(dependent);
+        }
+        std::unordered_set<std::string> movable_selections;
+        for (const auto &selected : selected_packages)
+        {
+            std::vector<std::string> pending{selected};
+            std::unordered_set<std::string> visited{selected};
+            bool has_unselected_hard_dependent = false;
+            while (!pending.empty() && !has_unselected_hard_dependent)
+            {
+                const std::string current = std::move(pending.back());
+                pending.pop_back();
+                for (const auto &dependent : hard_dependents[current])
+                {
+                    if (!visited.insert(dependent).second)
+                        continue;
+                    if (!selected_packages.count(dependent))
+                    {
+                        has_unselected_hard_dependent = true;
+                        break;
+                    }
+                    pending.push_back(dependent);
+                }
+            }
+            if (!has_unselected_hard_dependent)
+                movable_selections.insert(selected);
+        }
+        if (!movable_selections.empty())
+        {
+            std::vector<std::string> reordered;
+            std::vector<std::string> selected_at_end;
+            for (const auto &id : plan.execution_order)
+            {
+                if (movable_selections.count(id))
+                    selected_at_end.push_back(id);
+                else
+                    reordered.push_back(id);
+            }
+            reordered.insert(reordered.end(), selected_at_end.begin(), selected_at_end.end());
+            plan.execution_order = std::move(reordered);
+        }
+
         std::map<std::string, PackageNode> filtered_nodes;
         for (const auto &id : plan.execution_order)
         {
