@@ -92,6 +92,22 @@ int main()
     const auto glfs_root = temp_root / "glfs";
     fs::create_directories(glfs_root);
     {
+        std::ofstream index(glfs_root / "index.xml");
+        index << R"(<book xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="core.xml"/>
+</book>)";
+        std::ofstream core(glfs_root / "core.xml");
+        core << R"(<part xmlns:xi="http://www.w3.org/2001/XInclude">
+  <title>Core System</title>
+  <xi:include href="graphics.xml"/>
+</part>)";
+        std::ofstream graphics(glfs_root / "graphics.xml");
+        graphics << R"(<chapter xmlns:xi="http://www.w3.org/2001/XInclude">
+  <title>Graphics</title>
+  <xi:include href="manual.xml"/>
+  <xi:include href="consumer.xml"/>
+  <xi:include href="input-drivers.xml"/>
+</chapter>)";
         std::ofstream manual(glfs_root / "manual.xml");
         manual << R"(<sect1 id="manual-setup">
   <title>Manual setup</title>
@@ -110,6 +126,25 @@ int main()
     <screen><userinput>echo consumer</userinput></screen>
   </sect2>
 </sect1>)";
+        std::ofstream input_drivers(glfs_root / "input-drivers.xml");
+        input_drivers << R"(<sect1 id="xorg7-input-driver" xmlns:xi="http://www.w3.org/2001/XInclude">
+  <title>Xorg Input Drivers</title>
+  <sect2 role="package"><title>Introduction</title></sect2>
+  <xi:include href="libevdev.xml"/>
+  <xi:include href="xorg-evdev-driver.xml"/>
+</sect1>)";
+        std::ofstream libevdev(glfs_root / "libevdev.xml");
+        libevdev << R"(<sect2 id="libevdev">
+  <title>libevdev</title>
+  <sect3 role="package"><para role="required"><xref linkend="manual-env"/></para></sect3>
+  <sect3 role="installation"><screen><userinput>echo libevdev</userinput></screen></sect3>
+</sect2>)";
+        std::ofstream evdev(glfs_root / "xorg-evdev-driver.xml");
+        evdev << R"(<sect2 id="xorg-evdev-driver">
+  <title>Xorg Evdev Driver</title>
+  <sect3 role="package"><para role="required"><xref linkend="libevdev"/></para></sect3>
+  <sect3 role="installation"><screen><userinput>echo evdev</userinput></screen></sect3>
+</sect2>)";
     }
 
     const auto glfs_nodes = loader.load_book_directory(glfs_root, alfs::core::BookSource::GLFS);
@@ -121,7 +156,25 @@ int main()
         [](const auto &node) { return node.node_id == "glfs:manual-setup"; });
     assert(manual_env != glfs_nodes.end() && manual_env->buildable && !manual_env->auto_schedule);
     assert(manual_env->steps.size() == 1);
+    assert(manual_env->menu_path == std::vector<std::string>({"Core System", "Graphics"}));
     assert(manual_setup != glfs_nodes.end() && manual_setup->buildable && !manual_setup->auto_schedule);
+
+    const auto input_driver_group = std::find_if(
+        glfs_nodes.begin(), glfs_nodes.end(),
+        [](const auto &node) { return node.node_id == "glfs:xorg7-input-driver"; });
+    const auto libevdev = std::find_if(
+        glfs_nodes.begin(), glfs_nodes.end(),
+        [](const auto &node) { return node.node_id == "glfs:libevdev"; });
+    const auto evdev = std::find_if(
+        glfs_nodes.begin(), glfs_nodes.end(),
+        [](const auto &node) { return node.node_id == "glfs:xorg-evdev-driver"; });
+    assert(input_driver_group != glfs_nodes.end() && !input_driver_group->buildable);
+    assert(libevdev != glfs_nodes.end() && libevdev->buildable);
+    assert(evdev != glfs_nodes.end() && evdev->buildable);
+    assert(libevdev->menu_path ==
+           std::vector<std::string>({"Core System", "Graphics", "Xorg Input Drivers"}));
+    assert(evdev->menu_path ==
+           std::vector<std::string>({"Core System", "Graphics", "Xorg Input Drivers"}));
 
     const auto grouped_package = loader.parse_package_xml(R"(<sect1 id="xorg7-lib">
   <title>Xorg Libraries</title>
@@ -173,6 +226,14 @@ EOF</userinput></screen>
     assert(plan.execution_order.size() == 3);
     assert(plan.execution_order[1] == "glfs:manual-env");
     assert(plan.execution_order[2] == "glfs:consumer");
+    config.selected_packages = {"glfs:xorg-evdev-driver"};
+    const auto driver_plan = resolver.resolve(resolver_nodes, config);
+    assert(std::find(driver_plan.execution_order.begin(), driver_plan.execution_order.end(),
+                     "glfs:libevdev") != driver_plan.execution_order.end());
+    assert(std::find(driver_plan.execution_order.begin(), driver_plan.execution_order.end(),
+                     "glfs:xorg-evdev-driver") != driver_plan.execution_order.end());
+    assert(std::find(driver_plan.execution_order.begin(), driver_plan.execution_order.end(),
+                     "glfs:xorg-input-drivers") == driver_plan.execution_order.end());
 
     fs::remove_all(temp_root);
     std::cout << "Book order test passed!\n";

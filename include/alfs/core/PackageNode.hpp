@@ -83,6 +83,7 @@ namespace alfs::core
         std::string node_id;
         std::string xml_id;
         std::string name;
+        std::vector<std::string> menu_path;
         std::string version;
         BookSource book = BookSource::BLFS;
         int pass = 1;
@@ -100,7 +101,7 @@ namespace alfs::core
 
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
             PackageNode,
-            node_id, xml_id, name, version, book, pass, buildable, auto_schedule,
+            node_id, xml_id, name, menu_path, version, book, pass, buildable, auto_schedule,
             context, artifacts, dependencies, env_overrides,
             steps, estimated_sbu, create_snapshot_after)
     };

@@ -86,7 +86,9 @@ fetches missing books first:
 The menu also edits the base profile, distribution name, target architecture,
 init system, parallel job count, and whether to run package test suites. The
 profile-selected LFS or MLFS base is included automatically; the book tabs
-select additional content.
+select additional content. Package menus follow the book's part and chapter
+titles, with package titles shown as selectable entries; grouped sections such
+as Xorg Input Drivers appear as nested menus.
 
 Generate a plan (the default output is `build-plan.json`). The plan includes
 all profile-selected LFS or MLFS base steps in book order, records checked-out

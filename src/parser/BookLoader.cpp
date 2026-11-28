@@ -227,17 +227,25 @@ namespace alfs::parser
             return filenames;
         }
 
-        std::vector<std::filesystem::path> ordered_book_files(
+        struct OrderedBookFile
+        {
+            std::filesystem::path path;
+            std::vector<std::string> menu_path;
+        };
+
+        std::vector<OrderedBookFile> ordered_book_files(
             const std::filesystem::path &book_root,
-            const EntityResolver &book_entities)
+            const EntityResolver &book_entities,
+            std::string_view init_system)
         {
             namespace fs = std::filesystem;
             const fs::path canonical_root =
                 fs::weakly_canonical(book_root);
-            std::vector<fs::path> files;
+            std::vector<OrderedBookFile> files;
             std::set<fs::path> visited;
 
-            std::function<void(const fs::path &)> visit = [&](const fs::path &path)
+            std::function<void(const fs::path &, std::vector<std::string>)> visit =
+                [&](const fs::path &path, std::vector<std::string> menu_path)
             {
                 std::error_code ec;
                 const fs::path canonical = fs::weakly_canonical(path, ec);
@@ -253,7 +261,7 @@ namespace alfs::parser
                 {
                     return;
                 }
-                files.push_back(canonical);
+                files.push_back({canonical, menu_path});
 
                 std::ifstream input(canonical);
                 std::stringstream source;
@@ -268,8 +276,35 @@ namespace alfs::parser
                 {
                     return;
                 }
-                if (std::string_view(doc.document_element().name()) == "sect1")
-                    return;
+                std::vector<std::string> include_menu_path = menu_path;
+                const std::string_view root_name = doc.document_element().name();
+                if (root_name == "part" || root_name == "chapter")
+                {
+                    std::string title;
+                    collect_text_recursive(
+                        doc.document_element().child("title"), init_system, title);
+                    if (!title.empty() &&
+                        (include_menu_path.empty() || include_menu_path.back() != title))
+                        include_menu_path.push_back(std::move(title));
+                }
+                if (root_name == "sect1")
+                {
+                    size_t include_count = 0;
+                    for (pugi::xml_node child : doc.document_element().children("xi:include"))
+                    {
+                        (void)child;
+                        ++include_count;
+                    }
+                    if (include_count > 1)
+                    {
+                        std::string title;
+                        collect_text_recursive(
+                            doc.document_element().child("title"), init_system, title);
+                        if (!title.empty() &&
+                            (include_menu_path.empty() || include_menu_path.back() != title))
+                            include_menu_path.push_back(std::move(title));
+                    }
+                }
                 std::function<void(const pugi::xml_node &)> visit_includes =
                     [&](const pugi::xml_node &node)
                 {
@@ -280,7 +315,7 @@ namespace alfs::parser
                             const std::string href = child.attribute("href").as_string();
                             if (!href.empty() && href.find("://") == std::string::npos)
                             {
-                                visit(canonical.parent_path() / href);
+                                visit(canonical.parent_path() / href, include_menu_path);
                             }
                         }
                         else
@@ -294,7 +329,7 @@ namespace alfs::parser
 
             if (fs::exists(book_root / "index.xml"))
             {
-                visit(book_root / "index.xml");
+                visit(book_root / "index.xml", {});
             }
             else
             {
@@ -302,10 +337,12 @@ namespace alfs::parser
                 {
                     if (entry.is_regular_file() && entry.path().extension() == ".xml")
                     {
-                        files.push_back(fs::weakly_canonical(entry.path()));
+                        files.push_back({fs::weakly_canonical(entry.path()), {}});
                     }
                 }
-                std::sort(files.begin(), files.end());
+                std::sort(files.begin(), files.end(),
+                          [](const OrderedBookFile &left, const OrderedBookFile &right)
+                          { return left.path < right.path; });
             }
             return files;
         }
@@ -353,8 +390,24 @@ namespace alfs::parser
         node.name = std::move(title_text);
 
         pugi::xml_node pkg_sect;
-        if (section_name == "sect1")
-            pkg_sect = section.select_node("sect2[@role='package']").node();
+        if (section.attribute("role").as_string() == std::string_view("package"))
+        {
+            pkg_sect = section;
+        }
+        else
+        {
+            for (pugi::xml_node child : section.children())
+            {
+                if (is_section_element(child.name()) &&
+                    std::string_view(child.attribute("role").as_string()) == "package")
+                {
+                    pkg_sect = child;
+                    break;
+                }
+            }
+            if (!pkg_sect && section_name != "sect1")
+                pkg_sect = section.select_node(".//*[@role='package']").node();
+        }
         node.auto_schedule = static_cast<bool>(pkg_sect);
         if (pkg_sect)
         {
@@ -382,13 +435,36 @@ namespace alfs::parser
                 }
             }
         }
+        else if (!section_name.empty())
+        {
+            for (pugi::xml_node candidate : section.children())
+            {
+                if (!is_section_element(candidate.name()))
+                    continue;
+                std::string title;
+                collect_text_recursive(candidate.child("title"), init_system_, title);
+                if (title.starts_with("Downloading"))
+                {
+                    download_sect = candidate;
+                    break;
+                }
+            }
+        }
 
-        pugi::xml_node installation_sect = section.select_node(".//sect2[@role='installation']").node();
+        pugi::xml_node installation_sect;
+        if (section.attribute("role").as_string() == std::string_view("installation"))
+        {
+            installation_sect = section;
+        }
+        else
+        {
+            installation_sect = section.select_node(".//*[@role='installation']").node();
+        }
         if (!installation_sect)
         {
-            for (pugi::xml_node candidate : section.children("sect2"))
+            for (pugi::xml_node candidate : section.children())
             {
-                if (candidate.attribute("role"))
+                if (!is_section_element(candidate.name()) || candidate.attribute("role"))
                     continue;
                 std::string title;
                 collect_text_recursive(candidate.child("title"), init_system_, title);
@@ -610,7 +686,7 @@ namespace alfs::parser
         entities.load_book_entities(book_root);
         std::unordered_set<std::string> known_node_ids;
 
-        for (const auto &path : ordered_book_files(book_root, entities))
+        for (const auto &[path, menu_path] : ordered_book_files(book_root, entities, init_system_))
         {
             std::ifstream in(path);
             std::stringstream buf;
@@ -634,6 +710,8 @@ namespace alfs::parser
 
             if (auto pkg = parse_package_xml(expanded, book, ctx))
             {
+                if (!menu_path.empty())
+                    pkg->menu_path = menu_path;
                 if (is_lfs_family)
                 {
                     if (!is_lfs_build_chapter(relative))
@@ -658,6 +736,8 @@ namespace alfs::parser
                 for (pugi::xpath_node id_node : catalog_doc.select_nodes("//*[@id]"))
                 {
                     const pugi::xml_node node = id_node.node();
+                    if (!matches_revision(node, init_system_))
+                        continue;
                     const std::string id = node.attribute("id").as_string();
                     if (id.empty())
                         continue;
@@ -671,6 +751,8 @@ namespace alfs::parser
                         std::ostringstream serialized;
                         node.print(serialized, "", pugi::format_raw);
                         section = parse_package_xml(serialized.str(), book, ctx);
+                        if (section && !menu_path.empty())
+                            section->menu_path = menu_path;
                     }
 
                     if (section)
