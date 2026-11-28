@@ -1,6 +1,7 @@
 #include "alfs/parser/BookLoader.hpp"
 #include "alfs/parser/EntityResolver.hpp"
 #include <pugixml.hpp>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -80,6 +81,21 @@ namespace alfs::parser
             }
         }
 
+        bool is_explanatory_dependency_xref(const pugi::xml_node &node)
+        {
+            const pugi::xml_node previous = node.previous_sibling();
+            if (previous.type() != pugi::node_pcdata && previous.type() != pugi::node_cdata)
+                return false;
+
+            std::string preceding_text = previous.value();
+            std::transform(preceding_text.begin(), preceding_text.end(), preceding_text.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            if (const auto last = preceding_text.find_last_not_of(" \t\r\n");
+                last != std::string::npos)
+                preceding_text.resize(last + 1);
+            return preceding_text.ends_with("required for");
+        }
+
         std::vector<std::string> extract_dep_links(
             const pugi::xml_node &pkg_sect,
             std::string_view role,
@@ -95,6 +111,8 @@ namespace alfs::parser
                 {
                     continue;
                 }
+                if (is_explanatory_dependency_xref(node))
+                    continue;
                 std::string linkend = node.attribute("linkend").as_string();
                 if (!linkend.empty())
                 {
@@ -140,6 +158,40 @@ namespace alfs::parser
                 }
             }
             return deps;
+        }
+
+        std::vector<std::string> extract_dependency_section_links(
+            const pugi::xml_node &pkg_sect,
+            std::string_view init_system)
+        {
+            std::vector<std::string> dependencies;
+            for (pugi::xml_node heading : pkg_sect.children("bridgehead"))
+            {
+                std::string title;
+                collect_text_recursive(heading, init_system, title);
+                std::transform(title.begin(), title.end(), title.begin(),
+                               [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                if (title.find("dependencies") == std::string::npos)
+                    continue;
+
+                for (pugi::xml_node sibling = heading.next_sibling(); sibling;
+                     sibling = sibling.next_sibling())
+                {
+                    if (sibling.type() == pugi::node_element &&
+                        std::string_view(sibling.name()) == "bridgehead")
+                        break;
+                    if (!matches_revision(sibling, init_system))
+                        continue;
+
+                    for (pugi::xpath_node xnode : sibling.select_nodes(".//xref"))
+                    {
+                        const std::string linkend = xnode.node().attribute("linkend").as_string();
+                        if (!linkend.empty())
+                            dependencies.push_back(linkend);
+                    }
+                }
+            }
+            return dependencies;
         }
 
         std::vector<SourceArtifact> extract_artifacts(
@@ -411,16 +463,20 @@ namespace alfs::parser
                 pkg_sect = section.select_node(".//*[@role='package']").node();
         }
         node.auto_schedule = static_cast<bool>(pkg_sect);
+        const pugi::xml_node dependency_sect = pkg_sect ? pkg_sect : section;
+        const bool include_external_links =
+            book == BookSource::SLFS || (book == BookSource::GLFS && !pkg_sect);
+        node.dependencies.required = extract_dep_links(
+            dependency_sect, "required", init_system_, include_external_links);
+        node.dependencies.recommended = extract_dep_links(
+            dependency_sect, "recommended", init_system_, include_external_links);
+        node.dependencies.optional = extract_dep_links(
+            dependency_sect, "optional", init_system_, include_external_links);
         if (pkg_sect)
         {
             node.artifacts = extract_artifacts(pkg_sect, init_system_);
-            const bool include_external_links = book == BookSource::SLFS;
-            node.dependencies.required = extract_dep_links(
-                pkg_sect, "required", init_system_, include_external_links);
-            node.dependencies.recommended = extract_dep_links(
-                pkg_sect, "recommended", init_system_, include_external_links);
-            node.dependencies.optional = extract_dep_links(
-                pkg_sect, "optional", init_system_, include_external_links);
+            node.dependency_sections =
+                extract_dependency_section_links(pkg_sect, init_system_);
         }
 
         pugi::xml_node download_sect;
@@ -783,6 +839,50 @@ namespace alfs::parser
                     results.push_back(std::move(reference));
                 }
             }
+        }
+
+        std::unordered_map<std::string, const PackageNode *> nodes_by_id;
+        for (const auto &node : results)
+            nodes_by_id.emplace(node.node_id, &node);
+
+        const std::string book_prefix =
+            (book == BookSource::LFS) ? "lfs:" :
+            (book == BookSource::MLFS) ? "mlfs:" :
+            (book == BookSource::BLFS) ? "blfs:" :
+            (book == BookSource::SLFS) ? "slfs:" :
+                                         "glfs:";
+        for (auto &node : results)
+        {
+            for (const auto &dependency_section : node.dependency_sections)
+            {
+                const std::string node_id =
+                    dependency_section.find(':') == std::string::npos
+                        ? book_prefix + dependency_section
+                        : dependency_section;
+                const auto section = nodes_by_id.find(node_id);
+                if (section == nodes_by_id.end() || section->second->buildable)
+                    continue;
+
+                const auto &section_dependencies = section->second->dependencies;
+                if (section_dependencies.required.empty() &&
+                    section_dependencies.recommended.empty() &&
+                    section_dependencies.optional.empty())
+                    continue;
+
+                node.dependencies.required.insert(
+                    node.dependencies.required.end(),
+                    section_dependencies.required.begin(),
+                    section_dependencies.required.end());
+                node.dependencies.recommended.insert(
+                    node.dependencies.recommended.end(),
+                    section_dependencies.recommended.begin(),
+                    section_dependencies.recommended.end());
+                node.dependencies.optional.insert(
+                    node.dependencies.optional.end(),
+                    section_dependencies.optional.begin(),
+                    section_dependencies.optional.end());
+            }
+            node.dependency_sections.clear();
         }
         return results;
     }

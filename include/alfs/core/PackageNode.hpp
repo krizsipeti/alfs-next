@@ -93,6 +93,8 @@ namespace alfs::core
         ExecContext context = ExecContext::ChrootRoot;
         std::vector<SourceArtifact> artifacts;
         DependencySet dependencies;
+        // Parse-time references to separate dependency-list sections.
+        std::vector<std::string> dependency_sections;
         std::map<std::string, std::string> env_overrides;
         std::vector<BuildStep> steps;
 

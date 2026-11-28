@@ -143,6 +143,85 @@ int main()
     assert(mlfs_plan_position("mlfs:toolchain-recipe") < mlfs_plan_position("mlfs:system-prerequisite"));
     assert(mlfs_plan_position("mlfs:system-prerequisite") < mlfs_plan_position("mlfs:system-binutils"));
 
+    const auto steam_root = temp_root / "steam";
+    fs::create_directories(steam_root);
+    {
+        std::ofstream index(steam_root / "index.xml");
+        index << R"(<book xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="steam.xml"/>
+  <xi:include href="steamdeps.xml"/>
+  <xi:include href="curl.xml"/>
+  <xi:include href="libva.xml"/>
+  <xi:include href="zenity.xml"/>
+  <xi:include href="xorg-server.xml"/>
+</book>)";
+        std::ofstream steam(steam_root / "steam.xml");
+        steam << R"(<sect1 xmlns:xi="http://www.w3.org/2001/XInclude" id="steam">
+  <title>Steam</title>
+  <sect2 role="package">
+    <bridgehead renderas="sect3">Steam Dependencies</bridgehead>
+    <para><xref linkend="steamdeps"/></para>
+  </sect2>
+  <sect2 role="installation"><screen><userinput>echo steam</userinput></screen></sect2>
+</sect1>)";
+        std::ofstream steam_dependencies(steam_root / "steamdeps.xml");
+        steam_dependencies << R"(<sect1 id="steamdeps">
+  <title>Steam Dependencies</title>
+  <para role="required"><xref linkend="curl"/></para>
+  <para role="recommended"><ulink url="https://example.test/libva.html">libva</ulink></para>
+  <para role="optional"><ulink url="https://example.test/zenity.html">Zenity</ulink></para>
+</sect1>)";
+        for (const auto *package_id : {"curl", "libva", "zenity"})
+        {
+            std::ofstream package(steam_root / (std::string(package_id) + ".xml"));
+            package << "<sect1 id=\"" << package_id << "\"><title>" << package_id
+                    << "</title><sect2 role=\"package\"/><sect2 role=\"installation\">"
+                    << "<screen><userinput>echo " << package_id
+                    << "</userinput></screen></sect2></sect1>";
+        }
+        std::ofstream xorg_server(steam_root / "xorg-server.xml");
+        xorg_server << R"(<sect1 id="xorg-server">
+  <title>Xorg Server</title>
+  <sect2 role="package">
+    <para role="required"><xref linkend="curl"/> (both required for <xref linkend="openrc"/>)</para>
+    <bridgehead>Dependencies</bridgehead>
+    <para><xref linkend="openrc"/></para>
+  </sect2>
+  <sect2 role="installation"><screen><userinput>echo xorg-server</userinput></screen></sect2>
+</sect1>)";
+    }
+
+    auto steam_nodes = loader.load_book_directory(steam_root, alfs::core::BookSource::GLFS);
+    const auto steam = std::find_if(
+        steam_nodes.begin(), steam_nodes.end(),
+        [](const auto &node) { return node.node_id == "glfs:steam"; });
+    assert(steam != steam_nodes.end());
+    assert(steam->dependencies.required == std::vector<std::string>{"curl"});
+    assert(steam->dependencies.recommended == std::vector<std::string>{"libva"});
+    assert(steam->dependencies.optional == std::vector<std::string>{"zenity"});
+    const auto xorg_server = std::find_if(
+        steam_nodes.begin(), steam_nodes.end(),
+        [](const auto &node) { return node.node_id == "glfs:xorg-server"; });
+    assert(xorg_server != steam_nodes.end());
+    assert(xorg_server->dependencies.required == std::vector<std::string>{"curl"});
+
+    alfs::core::PackageNode dependency_test_base;
+    dependency_test_base.node_id = "mlfs:dependency-test-base";
+    dependency_test_base.xml_id = "dependency-test-base";
+    dependency_test_base.book = alfs::core::BookSource::MLFS;
+    dependency_test_base.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
+    steam_nodes.push_back(dependency_test_base);
+    alfs::core::DistroConfig steam_config;
+    steam_config.profile = "glfs";
+    steam_config.selected_packages = {"glfs:steam"};
+    steam_config.include_optional = true;
+    const auto steam_plan =
+        alfs::parser::DependencyResolver().resolve(steam_nodes, steam_config);
+    assert(steam_plan.nodes.contains("glfs:curl"));
+    assert(steam_plan.nodes.contains("glfs:libva"));
+    assert(steam_plan.nodes.contains("glfs:zenity"));
+    assert(!steam_plan.nodes.contains("glfs:steamdeps"));
+
     const auto glfs_root = temp_root / "glfs";
     fs::create_directories(glfs_root);
     {
