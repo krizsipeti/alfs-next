@@ -78,7 +78,6 @@ int main(int argc, char **argv)
                 alfs::parser::BookFetcher::sync_all(cfg, false);
             }
             alfs::parser::BookFetcher::validate_repositories(cfg);
-            alfs::parser::BookLoader loader(cfg.init_system);
             std::vector<alfs::core::PackageNode> all_pkgs;
             for (auto [dir, src] : {
                      std::pair{cfg.lfs_dir, alfs::core::BookSource::LFS},
@@ -87,7 +86,8 @@ int main(int argc, char **argv)
                      std::pair{cfg.glfs_dir, alfs::core::BookSource::GLFS},
                      std::pair{cfg.slfs_dir, alfs::core::BookSource::SLFS}})
             {
-                auto loaded = loader.load_book_directory(dir, src);
+                auto loader = alfs::parser::make_book_loader(src, cfg.init_system);
+                auto loaded = loader->load_book_directory(dir);
                 all_pkgs.insert(all_pkgs.end(), loaded.begin(), loaded.end());
             }
             if (alfs::tui::ConfigMenu::run(cfg, all_pkgs))
@@ -104,7 +104,6 @@ int main(int argc, char **argv)
                 alfs::parser::BookFetcher::sync_all(cfg, false);
             }
             alfs::parser::BookFetcher::validate_repositories(cfg);
-            alfs::parser::BookLoader loader(cfg.init_system);
             std::vector<alfs::core::PackageNode> all_pkgs;
             for (auto [dir, src] : {
                      std::pair{cfg.lfs_dir, alfs::core::BookSource::LFS},
@@ -113,7 +112,8 @@ int main(int argc, char **argv)
                      std::pair{cfg.glfs_dir, alfs::core::BookSource::GLFS},
                      std::pair{cfg.slfs_dir, alfs::core::BookSource::SLFS}})
             {
-                auto loaded = loader.load_book_directory(dir, src);
+                auto loader = alfs::parser::make_book_loader(src, cfg.init_system);
+                auto loaded = loader->load_book_directory(dir);
                 all_pkgs.insert(all_pkgs.end(), loaded.begin(), loaded.end());
             }
             alfs::parser::DependencyResolver resolver;
