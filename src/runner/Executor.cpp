@@ -38,6 +38,7 @@ namespace alfs::runner
             std::vector<ResumeUnit> completed_units;
             bool host_requirements_passed = false;
             bool bootstrap_completed = false;
+            bool chroot_setup_completed = false;
         };
 
         std::string fingerprint_json(const nlohmann::json &value)
@@ -63,6 +64,13 @@ namespace alfs::runner
             return fingerprint_json(nlohmann::json(plan));
         }
 
+        std::string fingerprint_without_chroot_setup(const core::BuildPlan &plan)
+        {
+            nlohmann::json serialized_plan = plan;
+            serialized_plan.erase("chroot_setup_commands");
+            return fingerprint_json(serialized_plan);
+        }
+
         std::string fingerprint_without_bootstrap_setup(
             const core::BuildPlan &plan,
             bool remove_resume_units)
@@ -70,6 +78,7 @@ namespace alfs::runner
             nlohmann::json serialized_plan = plan;
             serialized_plan.erase("bootstrap_layout_commands");
             serialized_plan.erase("host_cross_env_script");
+            serialized_plan.erase("chroot_setup_commands");
             for (auto &[node_id, node] : serialized_plan["nodes"].items())
             {
                 (void)node_id;
@@ -101,7 +110,7 @@ namespace alfs::runner
             nlohmann::json checkpoint;
             input >> checkpoint;
             const int version = checkpoint.at("version").get<int>();
-            if (version < 1 || version > 4)
+            if (version < 1 || version > 5)
                 throw std::runtime_error("Unsupported build checkpoint version in " + checkpoint_path.string());
             const std::string checkpoint_fingerprint =
                 checkpoint.at("plan_fingerprint").get<std::string>();
@@ -112,6 +121,9 @@ namespace alfs::runner
                 fingerprint_matches =
                     checkpoint_fingerprint ==
                     fingerprint_without_bootstrap_setup(plan, false);
+            if (!fingerprint_matches && version == 4)
+                fingerprint_matches =
+                    checkpoint_fingerprint == fingerprint_without_chroot_setup(plan);
             if (!fingerprint_matches)
                 throw std::runtime_error("Build checkpoint does not match the current plan.");
             if (checkpoint.at("rootfs").get<std::string>() != rootfs.string())
@@ -135,6 +147,9 @@ namespace alfs::runner
             if (version >= 4)
                 progress.bootstrap_completed =
                     checkpoint.at("bootstrap_completed").get<bool>();
+            if (version >= 5)
+                progress.chroot_setup_completed =
+                    checkpoint.at("chroot_setup_completed").get<bool>();
             if (progress.completed_nodes.size() > plan.execution_order.size())
                 throw std::runtime_error("Build checkpoint contains more completed nodes than the current plan.");
             for (size_t i = 0; i < progress.completed_nodes.size(); ++i)
@@ -191,13 +206,14 @@ namespace alfs::runner
                 throw std::runtime_error("Cannot write build checkpoint: " + temporary_path);
 
             nlohmann::json checkpoint = {
-                {"version", 4},
+                {"version", 5},
                 {"plan_fingerprint", fingerprint},
                 {"rootfs", rootfs.string()},
                 {"sources", sources.string()},
                 {"run_tests", run_tests},
                 {"host_requirements_passed", progress.host_requirements_passed},
                 {"bootstrap_completed", progress.bootstrap_completed},
+                {"chroot_setup_completed", progress.chroot_setup_completed},
                 {"completed_nodes", progress.completed_nodes},
                 {"completed_units", nlohmann::json::array()}};
             for (const auto &[node_id, unit_id] : progress.completed_units)
@@ -577,10 +593,43 @@ namespace alfs::runner
             }
         }
 
+        bool dry_run_chroot_setup_logged = false;
         for (size_t node_index = 0; node_index < plan.execution_order.size(); ++node_index)
         {
             const auto &node_id = plan.execution_order[node_index];
             const auto &node = plan.nodes.at(node_id);
+
+            if (node.context != core::ExecContext::HostCrossUser)
+            {
+                if (opts_.dry_run)
+                {
+                    if (!dry_run_chroot_setup_logged)
+                    {
+                        for (const std::string &command : plan.chroot_setup_commands)
+                            std::cout << "[DRY-RUN CHROOT-SETUP] " << command << "\n";
+                        dry_run_chroot_setup_logged = true;
+                    }
+                }
+                else if (!progress.chroot_setup_completed)
+                {
+                    for (const std::string &command : plan.chroot_setup_commands)
+                    {
+                        const int rc = jail_.run_in_context(
+                            core::ExecContext::ChrootRoot, command, {},
+                            std::filesystem::path("/"));
+                        if (rc != 0)
+                        {
+                            std::cerr << "[ERROR] Chapter 7 chroot setup failed with exit code "
+                                      << rc << "\n";
+                            return false;
+                        }
+                    }
+                    progress.chroot_setup_completed = true;
+                    save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir,
+                                        opts_.sources_dir, opts_.run_tests, progress);
+                }
+            }
+
             if (node_index < progress.completed_nodes.size())
             {
                 std::cout << "[SKIP]  " << node.node_id << " already completed\n";

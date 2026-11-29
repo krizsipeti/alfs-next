@@ -904,60 +904,112 @@ namespace alfs::parser
 
         const fs::path environment_path = book_root / "chapter04" / "settingenviron.xml";
         pugi::xml_document environment_document;
-        if (!load_document(environment_path, environment_document))
-            return;
-
-        for (pugi::xpath_node screen_node :
-             environment_document.select_nodes(".//screen"))
+        if (load_document(environment_path, environment_document))
         {
-            const pugi::xml_node screen = screen_node.node();
-            if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
-                !matches_revision(screen, init_system))
-                continue;
-
-            for (pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
+            bool environment_found = false;
+            for (pugi::xpath_node screen_node :
+                 environment_document.select_nodes(".//screen"))
             {
-                const pugi::xml_node userinput = input_node.node();
-                if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
-                    !matches_revision(userinput, init_system))
+                if (environment_found)
+                    break;
+                const pugi::xml_node screen = screen_node.node();
+                if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
+                    !matches_revision(screen, init_system))
                     continue;
 
-                std::string command;
-                collect_text_recursive(userinput, init_system, command);
-                const auto bashrc = command.find("cat > ~/.bashrc");
-                if (bashrc == std::string::npos)
-                    continue;
-                const auto heredoc = command.find("<< \"EOF\"", bashrc);
-                if (heredoc == std::string::npos)
-                    continue;
-
-                size_t body_start = heredoc + std::string_view("<< \"EOF\"").size();
-                while (body_start < command.size() &&
-                       (command[body_start] == '\r' || command[body_start] == '\n'))
-                    ++body_start;
-                size_t body_end = command.find("\nEOF", body_start);
-                if (body_end == std::string::npos)
-                    continue;
-
-                std::string body = command.substr(body_start, body_end - body_start);
-                std::istringstream lines(body);
-                std::string line;
-                std::string normalized_script;
-                while (std::getline(lines, line))
+                for (pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
                 {
-                    const std::string trimmed = trim_text(line);
-                    if (trimmed.starts_with("LFS=") && !trimmed.starts_with("LFS_TGT"))
-                        line = "LFS=$LFS";
-                    else if (trimmed == "PATH=/usr/bin")
-                        line = "PATH=/usr/bin:/usr/sbin:/bin:/sbin";
-                    if (!normalized_script.empty())
-                        normalized_script.push_back('\n');
-                    normalized_script += line;
+                    const pugi::xml_node userinput = input_node.node();
+                    if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
+                        !matches_revision(userinput, init_system))
+                        continue;
+
+                    std::string command;
+                    collect_text_recursive(userinput, init_system, command);
+                    const auto bashrc = command.find("cat > ~/.bashrc");
+                    if (bashrc == std::string::npos)
+                        continue;
+                    const auto heredoc = command.find("<< \"EOF\"", bashrc);
+                    if (heredoc == std::string::npos)
+                        continue;
+
+                    size_t body_start = heredoc + std::string_view("<< \"EOF\"").size();
+                    while (body_start < command.size() &&
+                           (command[body_start] == '\r' || command[body_start] == '\n'))
+                        ++body_start;
+                    const size_t body_end = command.find("\nEOF", body_start);
+                    if (body_end == std::string::npos)
+                        continue;
+
+                    std::string body = command.substr(body_start, body_end - body_start);
+                    std::istringstream lines(body);
+                    std::string line;
+                    std::string normalized_script;
+                    while (std::getline(lines, line))
+                    {
+                        const std::string trimmed = trim_text(line);
+                        if (trimmed.starts_with("LFS=") && !trimmed.starts_with("LFS_TGT"))
+                            line = "LFS=$LFS";
+                        else if (trimmed == "PATH=/usr/bin")
+                            line = "PATH=/usr/bin:/usr/sbin:/bin:/sbin";
+                        if (!normalized_script.empty())
+                            normalized_script.push_back('\n');
+                        normalized_script += line;
+                    }
+                    plan.host_cross_env_script = trim_text(std::move(normalized_script));
+                    environment_found = true;
+                    break;
                 }
-                plan.host_cross_env_script = trim_text(std::move(normalized_script));
-                return;
             }
         }
+
+        const auto append_chroot_setup = [&](const fs::path &path)
+        {
+            pugi::xml_document document;
+            if (!load_document(path, document))
+                return;
+
+            for (pugi::xpath_node screen_node : document.select_nodes(".//screen"))
+            {
+                const pugi::xml_node screen = screen_node.node();
+                if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
+                    !matches_revision(screen, init_system))
+                    continue;
+
+                for (pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
+                {
+                    const pugi::xml_node userinput = input_node.node();
+                    if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
+                        !matches_revision(userinput, init_system))
+                        continue;
+
+                    std::string command;
+                    collect_text_recursive(userinput, init_system, command);
+                    std::istringstream lines(trim_text(std::move(command)));
+                    std::ostringstream filtered_command;
+                    std::string line;
+                    bool has_command = false;
+                    while (std::getline(lines, line))
+                    {
+                        const std::string trimmed_line = trim_text(line);
+                        if (trimmed_line.starts_with("exec /usr/bin/bash --login") ||
+                            trimmed_line.starts_with("passwd"))
+                            continue;
+                        if (has_command)
+                            filtered_command << '\n';
+                        filtered_command << line;
+                        has_command = true;
+                    }
+
+                    std::string filtered = trim_text(filtered_command.str());
+                    if (!filtered.empty())
+                        plan.chroot_setup_commands.push_back(std::move(filtered));
+                }
+            }
+        };
+
+        append_chroot_setup(book_root / "chapter07" / "creatingdirs.xml");
+        append_chroot_setup(book_root / "chapter07" / "createfiles.xml");
     }
 
     std::optional<PackageNode> BookLoader::parse_package_xml_impl(

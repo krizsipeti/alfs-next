@@ -118,6 +118,7 @@ namespace alfs::core
         std::string host_requirements_script;
         std::vector<std::string> bootstrap_layout_commands;
         std::string host_cross_env_script;
+        std::vector<std::string> chroot_setup_commands;
         std::map<std::string, std::string> book_revisions;
         std::vector<std::string> execution_order;
         std::map<std::string, PackageNode> nodes;
@@ -126,7 +127,8 @@ namespace alfs::core
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
             BuildPlan, schema_version, distro_name, profile, target_arch,
             host_requirements_book, host_requirements_script,
-            bootstrap_layout_commands, host_cross_env_script, book_revisions,
+            bootstrap_layout_commands, host_cross_env_script,
+            chroot_setup_commands, book_revisions,
             execution_order, nodes, warnings)
     };
 

@@ -1,4 +1,5 @@
 #include "alfs/runner/Executor.hpp"
+#include "test_chroot_environment.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -154,14 +155,47 @@ int main()
     require(bootstrap_state["bootstrap_completed"] == true,
             "Checkpoint should persist completed bootstrap state");
 
+    const fs::path chroot_root = temp_root / "chroot-setup";
+    const fs::path chroot_rootfs = chroot_root / "rootfs";
+    test_helpers::prepare_chroot_bash(chroot_rootfs);
+    auto chroot_package = make_host_package("test:chroot-package");
+    chroot_package.context = alfs::core::ExecContext::ChrootRoot;
+    chroot_package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"printf package >> /chroot-order"},
+        false});
+    auto chroot_plan = make_plan(chroot_package);
+    chroot_plan.chroot_setup_commands = {"printf setup >> /chroot-order"};
+    alfs::runner::BuildOptions chroot_options;
+    chroot_options.rootfs_dir = chroot_rootfs;
+    chroot_options.sources_dir = chroot_rootfs / "sources";
+    chroot_options.log_dir = chroot_root / "logs";
+    chroot_options.output_file = chroot_root / "rootfs.tar.zst";
+    alfs::runner::Executor chroot_executor(chroot_options);
+    require(chroot_executor.execute_plan(chroot_plan),
+            "Chapter 7 setup and a chroot-context package should execute");
+    std::ifstream chroot_order_file(chroot_rootfs / "chroot-order");
+    std::string chroot_order;
+    chroot_order_file >> chroot_order;
+    require(chroot_order == "setuppackage",
+            "Chapter 7 setup should execute inside ChrootRoot before its first package");
+    std::ifstream chroot_state_file(chroot_root / "logs" / "build-state.json");
+    nlohmann::json chroot_state;
+    chroot_state_file >> chroot_state;
+    require(chroot_state["version"] == 5 &&
+                chroot_state["chroot_setup_completed"] == true,
+            "Checkpoint v5 should persist completed Chapter 7 setup");
+
     const fs::path dry_run_root = temp_root / "dry-run";
     auto dry_run_package = make_host_package("test:dry-run-archive");
+    dry_run_package.context = alfs::core::ExecContext::ChrootRoot;
     dry_run_package.artifacts.push_back(
         {"", "dry-run-package.tar.xz", "", "", false});
     dry_run_package.steps.push_back({
         alfs::core::CommandRole::Build, {"make"}, false});
     auto dry_run_plan = make_plan(dry_run_package);
     dry_run_plan.bootstrap_layout_commands = {"mkdir -pv $LFS/tools"};
+    dry_run_plan.chroot_setup_commands = {"mkdir -pv /etc"};
     alfs::runner::BuildOptions dry_run_options;
     dry_run_options.rootfs_dir = dry_run_root / "rootfs";
     dry_run_options.sources_dir = dry_run_options.rootfs_dir / "sources";
@@ -177,6 +211,9 @@ int main()
     require(dry_run_output.str().find("[DRY-RUN BOOTSTRAP] mkdir -pv $LFS/tools") !=
                 std::string::npos,
             "Dry-run should display Chapter 4 bootstrap commands");
+    require(dry_run_output.str().find("[DRY-RUN CHROOT-SETUP] mkdir -pv /etc") !=
+                std::string::npos,
+            "Dry-run should display Chapter 7 setup commands before chroot nodes");
     require(dry_run_output.str().find("[DRY-RUN EXTRACT] tar -xf ") !=
                 std::string::npos,
             "Dry-run should display primary archive extraction");

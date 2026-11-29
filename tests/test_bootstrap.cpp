@@ -30,6 +30,35 @@ namespace
                 << "\n</sect1>\n";
     }
 
+    void write_chroot_setup(const std::filesystem::path &root)
+    {
+        std::filesystem::create_directories(root / "chapter07");
+        std::ofstream creatingdirs(root / "chapter07" / "creatingdirs.xml");
+        creatingdirs
+            << "<sect1>"
+            << "<screen><userinput>mkdir -pv /{boot,home,mnt,opt,srv}</userinput></screen>"
+            << "<screen><userinput>exec /usr/bin/bash --login</userinput></screen>"
+            << "<screen revision=\"sysv\"><userinput>ignored-sysv</userinput></screen>"
+            << "</sect1>";
+
+        std::ofstream createfiles(root / "chapter07" / "createfiles.xml");
+        createfiles
+            << "<sect1>"
+            << "<screen><userinput>ln -sv /proc/self/mounts /etc/mtab</userinput></screen>"
+            << "<screen><userinput>cat &gt; /etc/hosts &lt;&lt; \"EOF\"\n"
+            << "<literal>127.0.0.1 localhost</literal>\nEOF</userinput></screen>"
+            << "<screen><userinput>cat &gt; /etc/passwd &lt;&lt; \"EOF\"\n"
+            << "<literal>root:x:0:0:root:/root:/bin/bash\n"
+            << "tester:x:1000:1000:tester:/home/tester:/bin/bash</literal>\nEOF</userinput></screen>"
+            << "<screen><userinput>cat &gt; /etc/group &lt;&lt; \"EOF\"\n"
+            << "<literal>root:x:0:\nutmp:x:43:</literal>\nEOF</userinput></screen>"
+            << "<screen><userinput>passwd root</userinput></screen>"
+            << "<screen><userinput>touch /var/log/{btmp,lastlog,faillog,wtmp}</userinput></screen>"
+            << "<screen><userinput>chgrp -v utmp /var/log/lastlog</userinput></screen>"
+            << "<screen role=\"nodump\"><userinput>ignored-nodump</userinput></screen>"
+            << "</sect1>";
+    }
+
     std::string layout_xml(const std::string &first, const std::string &second)
     {
         return "<screen><userinput>" + first +
@@ -82,6 +111,8 @@ int main()
             "LFS_TGT32=i686-lfs-linux-gnu\n"
             "LFS_TGTX32=x86_64-lfs-linux-gnux32",
             "export LFS LC_ALL LFS_TGT LFS_TGT32 LFS_TGTX32 PATH"));
+    write_chroot_setup(lfs_root);
+    write_chroot_setup(mlfs_root);
 
     alfs::core::BuildPlan lfs_plan;
     alfs::parser::BookLoader::extract_bootstrap_setup(
@@ -113,6 +144,44 @@ int main()
             "Nodump environment blocks should be excluded");
     require(lfs_plan.host_cross_env_script.find("ignored-profile") == std::string::npos,
             "The bash profile heredoc should not be extracted");
+    require(!lfs_plan.chroot_setup_commands.empty(),
+            "LFS Chapter 7 setup commands should be extracted");
+    require(lfs_plan.chroot_setup_commands.front() ==
+                "mkdir -pv /{boot,home,mnt,opt,srv}",
+            "LFS Chapter 7 directory setup should be extracted first");
+    require(std::any_of(
+                lfs_plan.chroot_setup_commands.begin(),
+                lfs_plan.chroot_setup_commands.end(),
+                [](const std::string &command)
+                { return command.find("/etc/passwd") != std::string::npos &&
+                         command.find("tester:x:1000") != std::string::npos; }),
+            "Chapter 7 setup should retain the passwd file including tester");
+    require(std::any_of(
+                lfs_plan.chroot_setup_commands.begin(),
+                lfs_plan.chroot_setup_commands.end(),
+                [](const std::string &command)
+                { return command.find("utmp:x:43") != std::string::npos; }),
+            "Chapter 7 setup should retain the group file including utmp");
+    require(std::any_of(
+                lfs_plan.chroot_setup_commands.begin(),
+                lfs_plan.chroot_setup_commands.end(),
+                [](const std::string &command)
+                { return command.find("touch /var/log/") != std::string::npos; }),
+            "Chapter 7 setup should retain log-file creation commands");
+    require(std::any_of(
+                lfs_plan.chroot_setup_commands.begin(),
+                lfs_plan.chroot_setup_commands.end(),
+                [](const std::string &command)
+                { return command.find("chgrp -v utmp") != std::string::npos; }),
+            "Chapter 7 setup should retain chgrp commands");
+    require(std::none_of(
+                lfs_plan.chroot_setup_commands.begin(),
+                lfs_plan.chroot_setup_commands.end(),
+                [](const std::string &command)
+                { return command.find("exec /usr/bin/bash --login") != std::string::npos ||
+                         command.starts_with("passwd") ||
+                         command.find("ignored-") != std::string::npos; }),
+            "Chapter 7 setup should filter interactive, nodump, and other-revision commands");
 
     alfs::core::BuildPlan mlfs_plan;
     alfs::parser::BookLoader::extract_bootstrap_setup(
@@ -137,6 +206,8 @@ int main()
                 "export LFS LC_ALL LFS_TGT LFS_TGT32 LFS_TGTX32 PATH") !=
                 std::string::npos,
             "MLFS environment should export all target triples");
+    require(mlfs_plan.chroot_setup_commands == lfs_plan.chroot_setup_commands,
+            "MLFS should extract the same matching Chapter 7 setup commands");
 
     fs::remove_all(temp_root);
     std::cout << "Book bootstrap extraction test passed!\n";

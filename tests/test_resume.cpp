@@ -1,11 +1,43 @@
 #include "alfs/runner/Executor.hpp"
+#include "test_chroot_environment.hpp"
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <openssl/evp.h>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+
+namespace
+{
+    void require(bool condition, const char *message)
+    {
+        if (!condition)
+            throw std::runtime_error(message);
+    }
+
+    std::string version_four_fingerprint(const alfs::core::BuildPlan &plan)
+    {
+        nlohmann::json serialized_plan = plan;
+        serialized_plan.erase("chroot_setup_commands");
+        const std::string serialized = serialized_plan.dump();
+        std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+        unsigned int digest_size = 0;
+        if (EVP_Digest(serialized.data(), serialized.size(), digest.data(),
+                       &digest_size, EVP_sha256(), nullptr) != 1)
+            throw std::runtime_error("Unable to calculate test plan fingerprint.");
+
+        std::ostringstream result;
+        result << std::hex << std::setfill('0');
+        for (unsigned int i = 0; i < digest_size; ++i)
+            result << std::setw(2) << static_cast<unsigned int>(digest[i]);
+        return result.str();
+    }
+}
 
 int main()
 {
@@ -19,6 +51,7 @@ int main()
     const auto rootfs = temp_root / "rootfs";
     const auto log_dir = temp_root / "logs";
     fs::create_directories(rootfs);
+    test_helpers::prepare_chroot_bash(rootfs);
     {
         std::ofstream fail_marker(rootfs / "fail");
         fail_marker << "fail the second node once\n";
@@ -27,7 +60,10 @@ int main()
     BuildPlan plan;
     plan.host_requirements_book = "lfs";
     plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
-    plan.execution_order = {"test:first", "glfs:xorg7-lib"};
+    plan.execution_order = {
+        "test:first", "glfs:xorg7-lib", "test:chroot",
+        "test:chroot-unprivileged"};
+    plan.chroot_setup_commands = {"printf chroot-setup >> /chroot-order"};
     PackageNode first;
     first.node_id = "test:first";
     first.name = "First";
@@ -51,6 +87,23 @@ int main()
     group.steps.push_back(libxext);
     plan.nodes.emplace(first.node_id, first);
     plan.nodes.emplace(group.node_id, group);
+    PackageNode chroot;
+    chroot.node_id = "test:chroot";
+    chroot.name = "Chroot package";
+    chroot.context = ExecContext::ChrootRoot;
+    chroot.steps.push_back({
+        CommandRole::Build, {"printf chroot-package >> /chroot-order"}, false});
+    plan.nodes.emplace(chroot.node_id, chroot);
+    PackageNode chroot_unprivileged;
+    chroot_unprivileged.node_id = "test:chroot-unprivileged";
+    chroot_unprivileged.name = "Unprivileged chroot package";
+    chroot_unprivileged.context = ExecContext::ChrootUnprivileged;
+    chroot_unprivileged.steps.push_back({
+        CommandRole::Build,
+        {R"(test "$EUID" -eq 65534 && test "$TERM" = xterm-256color && test "$PATH" = /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin && test "$PS1" = '(lfs chroot) \u:\w\$ ')"},
+        false});
+    plan.nodes.emplace(
+        chroot_unprivileged.node_id, chroot_unprivileged);
 
     BuildOptions options;
     options.rootfs_dir = rootfs;
@@ -67,13 +120,26 @@ int main()
     assert(checkpoint_file);
     nlohmann::json checkpoint;
     checkpoint_file >> checkpoint;
-    assert(checkpoint["version"] == 4);
+    require(checkpoint["version"] == 5,
+            "Build checkpoints should use schema version 5");
     assert(checkpoint["host_requirements_passed"] == true);
     assert(checkpoint["bootstrap_completed"] == true);
+    require(checkpoint["chroot_setup_completed"] == false,
+            "Chapter 7 setup should remain incomplete before reaching a chroot node");
     assert(checkpoint["completed_nodes"] == nlohmann::json::array({"test:first"}));
     assert(checkpoint["completed_units"].size() == 2);
     assert(checkpoint["completed_units"][0]["unit_id"] == "download:list");
     assert(checkpoint["completed_units"][1]["unit_id"] == "package:libX11-1.tar.xz");
+
+    checkpoint["version"] = 4;
+    checkpoint.erase("chroot_setup_completed");
+    checkpoint["plan_fingerprint"] = version_four_fingerprint(plan);
+    {
+        std::ofstream legacy_checkpoint(checkpoint_path, std::ios::trunc);
+        legacy_checkpoint << checkpoint.dump(2) << '\n';
+        require(static_cast<bool>(legacy_checkpoint),
+                "Unable to prepare a version 4 checkpoint for migration testing");
+    }
 
     fs::remove(rootfs / "fail");
     options.resume = true;
@@ -114,12 +180,21 @@ int main()
     std::string result;
     result_file >> result;
     assert(result == "firstpreparedlibX11libXext");
+    std::ifstream chroot_order_file(rootfs / "chroot-order");
+    std::string chroot_order;
+    chroot_order_file >> chroot_order;
+    require(chroot_order == "chroot-setupchroot-package",
+            "Chapter 7 setup should run inside ChrootRoot before the first chroot package");
 
     std::ifstream completed_checkpoint_file(checkpoint_path);
     completed_checkpoint_file >> checkpoint;
     assert(checkpoint["completed_nodes"] ==
-           nlohmann::json::array({"test:first", "glfs:xorg7-lib"}));
+           nlohmann::json::array({
+               "test:first", "glfs:xorg7-lib", "test:chroot",
+               "test:chroot-unprivileged"}));
     assert(checkpoint["completed_units"].empty());
+    require(checkpoint["chroot_setup_completed"] == true,
+            "Checkpoint v5 should persist completed Chapter 7 setup after resume");
 
     fs::remove_all(temp_root);
     std::cout << "Build resume test passed!\n";

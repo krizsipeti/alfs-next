@@ -36,19 +36,47 @@ namespace alfs::runner
         }
         else
         {
+            std::filesystem::create_directories(rootfs / "proc");
+            std::filesystem::create_directories(rootfs / "dev" / "shm");
+            std::filesystem::create_directories(rootfs / "tmp");
+            std::filesystem::create_directories(rootfs / "run");
+            if (std::filesystem::exists("/sys"))
+                std::filesystem::create_directories(rootfs / "sys");
+
             args.insert(args.end(), {"--bind", rootfs.string(), "/"});
+            if (std::filesystem::exists("/sys"))
+                args.insert(args.end(), {"--ro-bind", "/sys", "/sys"});
         }
 
-        args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"});
-        args.insert(args.end(), {"--clearenv",
-                                 "--setenv", "PATH", "/usr/bin:/usr/sbin:/bin:/sbin",
-                                 "--setenv", "HOME", "/root"});
         if (context == core::ExecContext::HostCrossUser)
+            args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"});
+        else
+            args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev",
+                                     "--tmpfs", "/tmp", "--tmpfs", "/run",
+                                     "--tmpfs", "/dev/shm"});
+
+        args.insert(args.end(), {"--clearenv"});
+        if (context == core::ExecContext::HostCrossUser)
+        {
+            args.insert(args.end(), {"--setenv", "PATH", "/usr/bin:/usr/sbin:/bin:/sbin"});
+            args.insert(args.end(), {"--setenv", "HOME", "/root"});
             args.insert(args.end(), {"--setenv", "LFS", rootfs.string()});
+        }
+        else
+        {
+            args.insert(args.end(), {
+                "--setenv", "PATH",
+                "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "--setenv", "HOME", "/root",
+                "--setenv", "TERM", "xterm-256color",
+                "--setenv", "PS1", "(lfs chroot) \\u:\\w\\$ "});
+        }
         for (const auto &[key, value] : env)
             args.insert(args.end(), {"--setenv", key, value});
         if (!workdir.empty())
             args.insert(args.end(), {"--chdir", workdir.string()});
+        if (context == core::ExecContext::ChrootUnprivileged)
+            args.insert(args.end(), {"--uid", "65534", "--gid", "65534"});
         std::string command = "set -e\n";
         if (context == core::ExecContext::HostCrossUser && !env_preamble.empty())
             command += "export LFS\n" + env_preamble + "\n";
