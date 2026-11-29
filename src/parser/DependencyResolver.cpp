@@ -56,11 +56,10 @@ namespace alfs::parser
         const DistroConfig &config) const
     {
         BuildPlan plan;
-        if (config.profile != "lfs" && config.profile != "mlfs" && config.profile != "glfs")
-        {
+        if (!is_supported_profile(config.profile))
             throw std::runtime_error(
-                "Unsupported build profile '" + config.profile + "'. Expected lfs, mlfs, or glfs.");
-        }
+                "Unsupported build profile '" + config.profile +
+                "'. Expected lfs, mlfs, glfs, blfs-lfs, blfs-mlfs, slfs-lfs, or slfs-mlfs.");
         if (std::any_of(config.selected_packages.begin(), config.selected_packages.end(),
                         [&](const std::string &package)
                         { return package.starts_with("glfs:") && config.profile != "glfs"; }))
@@ -73,7 +72,8 @@ namespace alfs::parser
             throw std::runtime_error("Distribution name and target architecture must not be empty.");
         if (config.init_system != "systemd" && config.init_system != "sysv")
             throw std::runtime_error("Init system must be either systemd or sysv.");
-        const BookSource base_book = config.profile == "lfs" ? BookSource::LFS : BookSource::MLFS;
+        const BookSource base_book =
+            profile_uses_mlfs_base(config.profile) ? BookSource::MLFS : BookSource::LFS;
         plan.distro_name = config.name;
         plan.profile = config.profile;
         plan.target_arch = config.target_arch;

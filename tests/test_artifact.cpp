@@ -33,7 +33,8 @@ int main()
     options.output_file = output;
     options.log_dir = temp_root / "logs";
     alfs::core::BuildPlan plan;
-    plan.host_requirements_book = "lfs";
+    plan.profile = "blfs-mlfs";
+    plan.host_requirements_book = "mlfs";
     plan.host_requirements_script =
         "#!/bin/bash\nver_check() { :; }\ntouch " + host_check_marker.string() + "\n";
     alfs::core::PackageNode package;

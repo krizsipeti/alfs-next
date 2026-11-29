@@ -1,4 +1,5 @@
 #include "alfs/runner/Executor.hpp"
+#include "alfs/core/Config.hpp"
 #include "alfs/parser/HostRequirements.hpp"
 #include <openssl/evp.h>
 #include <array>
@@ -318,10 +319,11 @@ namespace alfs::runner
 
     bool Executor::execute_plan(const core::BuildPlan &plan)
     {
+        if (!core::is_supported_profile(plan.profile))
+            throw std::runtime_error("Build plan contains unsupported profile '" + plan.profile + "'.");
         const std::string expected_host_book =
-            plan.profile == "lfs" ? "lfs" :
-            (plan.profile == "mlfs" || plan.profile == "glfs") ? "mlfs" : "";
-        if (expected_host_book.empty() || plan.host_requirements_book != expected_host_book ||
+            core::profile_uses_mlfs_base(plan.profile) ? "mlfs" : "lfs";
+        if (plan.host_requirements_book != expected_host_book ||
             plan.host_requirements_script.empty())
             throw std::runtime_error(
                 "Build plan is missing the profile-matched host requirements script; regenerate the plan.");

@@ -55,10 +55,11 @@ options with:
 ## Configure and create a build plan
 
 Create a local configuration from the example, then edit it to choose the
-target profile (`lfs`, `mlfs`, or `glfs`), architecture, init system, book
-repositories and branches, dependency options, and selected add-on packages.
-MLFS and GLFS profiles use a separate MLFS checkout of the LFS repository's
-`multilib` branch; GLFS automatically includes that MLFS base:
+target profile, architecture, init system, book repositories and branches,
+dependency options, and selected add-on packages. Base profiles are `lfs`,
+`mlfs`, `blfs-lfs`, `blfs-mlfs`, `glfs`, `slfs-lfs`, and `slfs-mlfs`. MLFS,
+GLFS, and the `*-mlfs` profiles use the separate MLFS checkout of the LFS
+repository's `multilib` branch:
 
 ```sh
 cp distro.example.toml distro.toml
@@ -68,6 +69,8 @@ cp distro.example.toml distro.toml
 directories are `books/lfs`, `books/mlfs`, `books/blfs`, `books/glfs`, and
 `books/slfs`. MLFS is cloned separately to `books/mlfs` with
 `--branch multilib`; the normal LFS checkout remains independent.
+The BLFS and SLFS profiles select which book is the focus while choosing
+whether its base is LFS or MLFS.
 
 Fetch the configured book repositories:
 

@@ -167,9 +167,12 @@ namespace alfs::parser
 
     void BookFetcher::validate_repositories(const core::DistroConfig &cfg)
     {
+        if (!core::is_supported_profile(cfg.profile))
+            throw std::runtime_error("Unsupported build profile '" + cfg.profile + "'.");
+
         for (const auto &repo : default_repos(cfg))
         {
-            if (repo.name == "MLFS" && cfg.profile == "lfs")
+            if (repo.name == "MLFS" && !core::profile_uses_mlfs_base(cfg.profile))
                 continue;
             if (repo.branch.empty())
                 continue;

@@ -1,9 +1,23 @@
 #pragma once
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace alfs::core
 {
+    inline constexpr bool is_supported_profile(std::string_view profile)
+    {
+        return profile == "lfs" || profile == "mlfs" || profile == "glfs" ||
+               profile == "blfs-lfs" || profile == "blfs-mlfs" ||
+               profile == "slfs-lfs" || profile == "slfs-mlfs";
+    }
+
+    inline constexpr bool profile_uses_mlfs_base(std::string_view profile)
+    {
+        return profile == "mlfs" || profile == "glfs" ||
+               profile == "blfs-mlfs" || profile == "slfs-mlfs";
+    }
+
     struct DistroConfig
     {
         std::string name = "custom-lfs";

@@ -21,17 +21,20 @@ namespace alfs::tui
         std::string target_arch = config.target_arch;
         std::string jobs_text = std::to_string(config.jobs);
         std::string config_error;
-        const std::array<std::string, 3> profiles = {"lfs", "mlfs", "glfs"};
+        const std::array<std::string, 7> profiles = {
+            "lfs", "mlfs", "blfs-lfs", "blfs-mlfs", "glfs", "slfs-lfs", "slfs-mlfs"};
+        const std::vector<std::string> profile_labels = {
+            "LFS", "MLFS (multilib)",
+            "BLFS (LFS base)", "BLFS (MLFS base)",
+            "GLFS (MLFS base)",
+            "SLFS (LFS base)", "SLFS (MLFS base)"};
         const std::array<std::string, 2> init_systems = {"systemd", "sysv"};
-        int selected_profile = 0;
+        const auto configured_profile = std::find(profiles.begin(), profiles.end(), config.profile);
+        int selected_profile = configured_profile == profiles.end()
+                                   ? 0
+                                   : static_cast<int>(configured_profile - profiles.begin());
         int selected_init_system = config.init_system == "sysv" ? 1 : 0;
-        if (config.profile == "mlfs")
-            selected_profile = 1;
-        else if (config.profile == "glfs")
-            selected_profile = 2;
-        auto profile_selector = Radiobox(
-            std::vector<std::string>{"LFS", "MLFS (multilib)", "GLFS (MLFS base)"},
-            &selected_profile);
+        auto profile_selector = Radiobox(profile_labels, &selected_profile);
         auto init_system_selector = Radiobox(
             std::vector<std::string>{"systemd", "sysv"}, &selected_init_system);
         auto name_input = Input(&distro_name, "Distribution name");

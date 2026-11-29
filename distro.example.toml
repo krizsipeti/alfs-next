@@ -1,6 +1,6 @@
 [distro]
 name = "custom-lfs"
-profile = "glfs" # "lfs", "mlfs", or "glfs" (GLFS automatically uses MLFS as its base)
+profile = "glfs" # lfs, mlfs, blfs-lfs, blfs-mlfs, glfs, slfs-lfs, or slfs-mlfs
 target_arch = "x86_64"
 init_system = "systemd" # "systemd" or "sysv"
 jobs = 8

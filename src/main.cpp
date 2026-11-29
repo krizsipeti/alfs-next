@@ -134,22 +134,9 @@ int main(int argc, char **argv)
                 alfs::parser::BookFetcher::sync_all(cfg, false);
             }
             alfs::parser::BookFetcher::validate_repositories(cfg);
-            std::string host_book;
-            std::string host_book_name;
-            if (cfg.profile == "lfs")
-            {
-                host_book = cfg.lfs_dir;
-                host_book_name = "LFS";
-            }
-            else if (cfg.profile == "mlfs" || cfg.profile == "glfs")
-            {
-                host_book = cfg.mlfs_dir;
-                host_book_name = "MLFS";
-            }
-            else
-            {
-                throw std::runtime_error("Unsupported build profile '" + cfg.profile + "'.");
-            }
+            const bool use_mlfs_base = alfs::core::profile_uses_mlfs_base(cfg.profile);
+            const std::string host_book = use_mlfs_base ? cfg.mlfs_dir : cfg.lfs_dir;
+            const std::string host_book_name = use_mlfs_base ? "MLFS" : "LFS";
             std::vector<alfs::core::PackageNode> all_pkgs;
             for (auto [dir, src] : {
                      std::pair{cfg.lfs_dir, alfs::core::BookSource::LFS},
@@ -165,7 +152,7 @@ int main(int argc, char **argv)
             alfs::parser::DependencyResolver resolver;
             resolver.load_cycle_breakers(rules_path);
             auto plan = resolver.resolve(all_pkgs, cfg);
-            plan.host_requirements_book = host_book_name == "LFS" ? "lfs" : "mlfs";
+            plan.host_requirements_book = use_mlfs_base ? "mlfs" : "lfs";
             plan.host_requirements_script =
                 alfs::parser::HostRequirements::extract_script(host_book);
             for (const auto &repo : alfs::parser::BookFetcher::default_repos(cfg))

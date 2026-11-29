@@ -125,6 +125,33 @@ ninja install</userinput></screen>
            "#!/bin/bash\nver_check() { :; }\ntrue\n");
     assert(serialized_plan.get<BuildPlan>().profile == "glfs");
 
+    PackageNode slfs_package;
+    slfs_package.node_id = "slfs:sample";
+    slfs_package.xml_id = "sample";
+    slfs_package.book = BookSource::SLFS;
+
+    const std::vector<PackageNode> profile_nodes = {
+        lfs_first, lfs_second, mlfs_first, mlfs_second, blfs_mesa, slfs_package};
+    auto verify_book_profile = [&](const std::string &profile,
+                                   const std::string &selected,
+                                   const std::string &first_base_node)
+    {
+        DistroConfig profile_config;
+        profile_config.profile = profile;
+        profile_config.selected_packages = {selected};
+        const auto profile_plan = resolver.resolve(profile_nodes, profile_config);
+        assert(profile_plan.profile == profile);
+        assert(profile_plan.execution_order.size() == 3);
+        assert(profile_plan.execution_order[0] == first_base_node);
+        assert(profile_plan.execution_order[1] ==
+               (first_base_node.starts_with("lfs:") ? "lfs:base-second" : "mlfs:base-second"));
+        assert(profile_plan.execution_order[2] == selected);
+    };
+    verify_book_profile("blfs-lfs", "blfs:mesa", "lfs:base-first");
+    verify_book_profile("blfs-mlfs", "blfs:mesa", "mlfs:base-first");
+    verify_book_profile("slfs-lfs", "slfs:sample", "lfs:base-first");
+    verify_book_profile("slfs-mlfs", "slfs:sample", "mlfs:base-first");
+
     PackageNode blfs_checksum_source;
     blfs_checksum_source.node_id = "blfs:shared-source";
     blfs_checksum_source.xml_id = "shared-source";

@@ -80,6 +80,8 @@ glfs_branch = ""
     branch_validation.mlfs_dir = config_path.string() + ".missing-mlfs";
     branch_validation.profile = "lfs";
     alfs::parser::BookFetcher::validate_repositories(branch_validation);
+    branch_validation.profile = "blfs-lfs";
+    alfs::parser::BookFetcher::validate_repositories(branch_validation);
     branch_validation.profile = "mlfs";
     bool missing_mlfs_rejected = false;
     try
