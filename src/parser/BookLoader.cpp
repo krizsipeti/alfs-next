@@ -15,6 +15,7 @@
 #include <vector>
 #include <set>
 #include <unordered_set>
+#include <unordered_map>
 
 namespace alfs::parser
 {
@@ -330,6 +331,229 @@ namespace alfs::parser
                 artifacts.push_back(std::move(art));
             }
             return artifacts;
+        }
+
+        struct MaterialArtifact
+        {
+            std::string label;
+            SourceArtifact artifact;
+        };
+
+        std::string trim_text(std::string text)
+        {
+            const auto first = text.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos)
+                return {};
+            const auto last = text.find_last_not_of(" \t\r\n");
+            return text.substr(first, last - first + 1);
+        }
+
+        std::string normalize_name(std::string_view text)
+        {
+            std::string normalized;
+            for (unsigned char ch : text)
+            {
+                if (std::isalnum(ch))
+                    normalized.push_back(static_cast<char>(std::tolower(ch)));
+            }
+            return normalized;
+        }
+
+        std::vector<MaterialArtifact> extract_material_artifacts(
+            const pugi::xml_node &document_element,
+            std::string_view init_system,
+            bool patch_page)
+        {
+            std::vector<MaterialArtifact> materials;
+            for (pugi::xpath_node entry_node :
+                 document_element.select_nodes(".//varlistentry"))
+            {
+                pugi::xml_node entry = entry_node.node();
+                if (!matches_revision(entry, init_system))
+                    continue;
+
+                std::string label;
+                if (pugi::xml_node term = entry.child("term"))
+                {
+                    collect_text_recursive(term, init_system, label);
+                    label = trim_text(std::move(label));
+                    const auto separator = label.find(" (");
+                    if (separator != std::string::npos)
+                        label.resize(separator);
+                }
+
+                std::unordered_set<std::string> seen_urls;
+                for (pugi::xpath_node para_node : entry.select_nodes(".//listitem/para"))
+                {
+                    pugi::xml_node para = para_node.node();
+                    if (!matches_revision(para, init_system))
+                        continue;
+
+                    for (pugi::xpath_node link_node : para.select_nodes(".//ulink"))
+                    {
+                        pugi::xml_node link = link_node.node();
+                        if (!matches_revision(link, init_system))
+                            continue;
+
+                        SourceArtifact artifact;
+                        artifact.url = trim_text(link.attribute("url").as_string());
+                        if (artifact.url.empty() || artifact.url.ends_with('/'))
+                            continue;
+                        if (!seen_urls.insert(artifact.url).second)
+                            continue;
+
+                        const auto slash = artifact.url.find_last_of('/');
+                        artifact.filename = slash == std::string::npos
+                            ? artifact.url
+                            : artifact.url.substr(slash + 1);
+                        artifact.is_patch = patch_page ||
+                            artifact.filename.find(".patch") != std::string::npos ||
+                            normalize_name(label).find("patch") != std::string::npos;
+
+                        std::string entry_text;
+                        collect_text_recursive(entry, init_system, entry_text);
+                        std::smatch checksum_match;
+                        if (std::regex_search(entry_text, checksum_match,
+                                              std::regex(R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))")))
+                        {
+                            artifact.hash_algo = "sha256";
+                            artifact.checksum = checksum_match[1].str();
+                        }
+                        else if (std::regex_search(entry_text, checksum_match,
+                                                   std::regex(R"(MD5\s+sum:\s*([a-fA-F0-9]{32}))")))
+                        {
+                            artifact.hash_algo = "md5";
+                            artifact.checksum = checksum_match[1].str();
+                        }
+
+                        materials.push_back({label, std::move(artifact)});
+                    }
+                }
+            }
+            return materials;
+        }
+
+        bool material_matches_node(const MaterialArtifact &material,
+                                   const PackageNode &node)
+        {
+            const std::string label_key = normalize_name(material.label);
+            if (label_key.empty())
+                return false;
+
+            const std::string xml_key = normalize_name(node.xml_id);
+            const std::string name_key = normalize_name(node.name);
+
+            std::string xml_suffix = xml_key;
+            if (xml_suffix.starts_with("chsystem"))
+                xml_suffix = xml_suffix.substr(8);
+            else if (xml_suffix.starts_with("chtools"))
+                xml_suffix = xml_suffix.substr(7);
+
+            if (xml_suffix == label_key)
+                return true;
+
+            if (name_key.starts_with(label_key))
+            {
+                const std::string remainder = name_key.substr(label_key.size());
+                return remainder.empty() || (remainder[0] >= '0' && remainder[0] <= '9') ||
+                       remainder.starts_with("from");
+            }
+
+            return false;
+        }
+
+        void merge_material_artifacts(
+            std::vector<PackageNode> &nodes,
+            const std::filesystem::path &book_root,
+            const EntityResolver &entities,
+            std::string_view init_system)
+        {
+            struct MaterialPage
+            {
+                const char *filename;
+                bool patch_page;
+            };
+
+            for (const MaterialPage page :
+                 {MaterialPage{"chapter03/packages.xml", false},
+                  MaterialPage{"chapter03/patches.xml", true}})
+            {
+                const std::filesystem::path page_path = book_root / page.filename;
+                std::ifstream input(page_path);
+                if (!input)
+                    continue;
+
+                std::stringstream buffer;
+                buffer << input.rdbuf();
+                const std::string raw_xml = buffer.str();
+
+                EntityResolver page_entities = entities;
+                page_entities.load_inline_doctype(raw_xml, page_path.parent_path());
+                const std::string expanded = page_entities.expand(raw_xml);
+
+                pugi::xml_document document;
+                if (!document.load_string(expanded.c_str()))
+                    continue;
+
+                const auto materials = extract_material_artifacts(
+                    document.document_element(), init_system, page.patch_page);
+
+                for (const MaterialArtifact &material : materials)
+                {
+                    bool attached = false;
+                    for (PackageNode &node : nodes)
+                    {
+                        if (page.patch_page)
+                        {
+                            bool references_patch = false;
+                            for (const BuildStep &step : node.steps)
+                            {
+                                for (const std::string &command : step.commands)
+                                {
+                                    if (material.artifact.filename.empty() ||
+                                        command.find(material.artifact.filename) != std::string::npos)
+                                    {
+                                        references_patch = true;
+                                        break;
+                                    }
+                                }
+                                if (references_patch)
+                                    break;
+                            }
+                            if (!references_patch)
+                            {
+                                const std::string label_key = normalize_name(material.label);
+                                std::string xml_key = normalize_name(node.xml_id);
+                                if (xml_key.starts_with("chsystem"))
+                                    xml_key = xml_key.substr(8);
+                                else if (xml_key.starts_with("chtools"))
+                                    xml_key = xml_key.substr(7);
+                                references_patch = !label_key.empty() &&
+                                                   xml_key == label_key;
+                            }
+                            if (!references_patch)
+                                continue;
+                        }
+                        else if (!material_matches_node(material, node))
+                        {
+                            continue;
+                        }
+
+                        const bool already_present = std::any_of(
+                            node.artifacts.begin(), node.artifacts.end(),
+                            [&](const SourceArtifact &existing)
+                            {
+                                return existing.url == material.artifact.url ||
+                                       existing.filename == material.artifact.filename;
+                            });
+                        if (!already_present)
+                            node.artifacts.push_back(material.artifact);
+                        attached = true;
+                    }
+
+                    (void)attached;
+                }
+            }
         }
 
         std::vector<std::string> extract_package_filenames(
@@ -948,6 +1172,9 @@ namespace alfs::parser
                 }
             }
         }
+
+        if (policy_->uses_material_artifact_pages())
+            merge_material_artifacts(results, book_root, entities, init_system_);
 
         std::unordered_map<std::string, const PackageNode *> nodes_by_id;
         for (const auto &node : results)

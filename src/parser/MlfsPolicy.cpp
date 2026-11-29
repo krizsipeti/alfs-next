@@ -20,4 +20,6 @@ bool MlfsPolicy::is_buildable(const std::filesystem::path &relative) const
            path.starts_with("chapter11/");
 }
 bool MlfsPolicy::include_external_dependency_links(bool) const { return false; }
+bool MlfsPolicy::uses_material_artifact_pages() const { return true; }
+
 }

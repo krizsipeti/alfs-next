@@ -7,4 +7,6 @@ std::string BlfsPolicy::node_prefix() const { return "blfs:"; }
 core::ExecContext BlfsPolicy::default_context(const std::filesystem::path &) const { return core::ExecContext::ChrootRoot; }
 bool BlfsPolicy::is_buildable(const std::filesystem::path &) const { return true; }
 bool BlfsPolicy::include_external_dependency_links(bool) const { return false; }
+bool BlfsPolicy::uses_material_artifact_pages() const { return false; }
+
 }
