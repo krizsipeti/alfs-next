@@ -100,8 +100,15 @@ profile-selected LFS or MLFS base is included automatically; the book tabs
 select additional content. Package menus follow the book's part and chapter
 titles, with package titles shown as selectable entries; grouped sections such
 as Xorg Input Drivers appear as nested menus. The package browser occupies the
-upper part of the menu, with Distribution, Build, and Dependencies settings
-grouped below it; selecting a settings group opens its own submenu.
+upper part of the menu, with Distribution, System & Locale (Ch. 8–9), Kernel
+& Storage (Ch. 10), Build, and Dependencies settings grouped below it;
+selecting a settings group opens its own submenu.
+
+The `[system]` section in `distro.toml` configures `hostname`, `timezone`,
+`locale`, `keymap`, `paper_size` (`A4` or `letter`), `kernel_config`,
+`root_device`, and `root_fstype`. At build time, `distro.toml`'s
+`kernel_config` setting overrides the value in `build-plan.json`, so you can
+change or clear the kernel config path without regenerating the plan.
 
 Generate a plan (the default output is `build-plan.json`). The plan includes
 all profile-selected LFS or MLFS base steps in book order, records checked-out
@@ -156,15 +163,32 @@ source archives are extracted into the sources directory, used as the package
 working directory, and removed after success; a failed package keeps its
 extracted tree for inspection.
 
+Chroot steps mount `/proc`, `/dev`, read-only `/sys`, `/tmp`, `/run`, and
+`/dev/shm`. Before the first chroot package, the build applies the book's
+Chapter 7 FHS directories and essential files, including `/etc/passwd` with
+`tester`, `/etc/group`, `/etc/mtab`, and `/var/log/*`. Chroot steps source
+readable `/etc/profile.d/*.sh` files so add-on environment setup such as
+`xorg-env` persists across packages; host-cross-toolchain (`HostCrossUser`)
+steps do not source host profile scripts.
+
+Before `ch-bootable-kernel`, the build creates missing Chapters 9–10
+configuration files: `/etc/hostname`, `/etc/hosts`, `/etc/locale.conf`,
+`/etc/vconsole.conf`, `/etc/os-release`, `/etc/lsb-release`, `/etc/profile`,
+`/etc/shells`, `/etc/inputrc`, `/etc/fstab`, and `/etc/localtime` (when the
+configured zoneinfo file exists). After `make mrproper`, it copies a configured
+`kernel_config` to the kernel tree's `.config` and runs `make olddefconfig`;
+without a configured file, it runs `make defconfig`.
+
 Use `--resume` to checkpoint a successful host requirements check, completed
-Chapter 4 setup, build nodes, and individual packages in grouped recipes in
-`logs/build-state.json`. A resume skips the host check and bootstrap only if
-their success was recorded for the same plan. A failed package in a grouped recipe
-is retried by itself; completed packages and setup steps in that recipe are
-skipped. A regular package node without internal package boundaries is retried
-from its beginning. Resume requires the same build plan, root filesystem,
-sources directory, and test-suite setting used to create the checkpoint; it
-rejects mismatches rather than skipping work unsafely:
+Chapter 4 setup, Chapter 7 chroot setup, Chapters 9–10 system configuration,
+build nodes, and individual packages in grouped recipes in
+`logs/build-state.json`. A resume skips completed setup only if its success was
+recorded for the same plan. A failed package in a grouped recipe is retried by
+itself; completed packages and setup steps in that recipe are skipped. A
+regular package node without internal package boundaries is retried from its
+beginning. Resume requires the same build plan, root filesystem, sources
+directory, and test-suite setting used to create the checkpoint; it rejects
+mismatches rather than skipping work unsafely:
 
 ```sh
 ./build/alfs-builder build --config distro.toml --plan build-plan.json --rootfs /mnt/lfs --resume
