@@ -120,6 +120,61 @@ ninja install</userinput></screen>
     assert(serialized_plan["profile"] == "glfs");
     assert(serialized_plan.get<BuildPlan>().profile == "glfs");
 
+    PackageNode blfs_checksum_source;
+    blfs_checksum_source.node_id = "blfs:shared-source";
+    blfs_checksum_source.xml_id = "shared-source";
+    blfs_checksum_source.book = BookSource::BLFS;
+    blfs_checksum_source.artifacts = {{
+        "https://example.com/shared-source-1.0.tar.xz",
+        "shared-source-1.0.tar.xz",
+        "md5",
+        "0123456789abcdef0123456789abcdef",
+        false,
+    }};
+
+    PackageNode glfs_checksum_target;
+    glfs_checksum_target.node_id = "glfs:shared-source";
+    glfs_checksum_target.xml_id = "shared-source";
+    glfs_checksum_target.book = BookSource::GLFS;
+    glfs_checksum_target.artifacts = {{
+        "https://glfs.example.com/shared-source-1.0.tar.xz",
+        "shared-source-1.0.tar.xz",
+        "",
+        "",
+        false,
+    }};
+
+    PackageNode glfs_preserved_checksum;
+    glfs_preserved_checksum.node_id = "glfs:preserved-source";
+    glfs_preserved_checksum.xml_id = "preserved-source";
+    glfs_preserved_checksum.book = BookSource::GLFS;
+    glfs_preserved_checksum.artifacts = {{
+        "https://glfs.example.com/preserved-source-1.0.tar.xz",
+        "preserved-source-1.0.tar.xz",
+        "sha256",
+        "preserved-checksum",
+        false,
+    }};
+
+    DistroConfig checksum_config;
+    checksum_config.profile = "glfs";
+    checksum_config.selected_packages = {
+        "glfs:shared-source",
+        "glfs:preserved-source",
+    };
+    const BuildPlan checksum_plan = resolver.resolve(
+        {lfs_first, lfs_second, mlfs_first, mlfs_second, blfs_checksum_source,
+         glfs_checksum_target, glfs_preserved_checksum},
+        checksum_config);
+    const auto &matched_artifact =
+        checksum_plan.nodes.at("glfs:shared-source").artifacts.front();
+    assert(matched_artifact.hash_algo == "md5");
+    assert(matched_artifact.checksum == "0123456789abcdef0123456789abcdef");
+    const auto &preserved_artifact =
+        checksum_plan.nodes.at("glfs:preserved-source").artifacts.front();
+    assert(preserved_artifact.hash_algo == "sha256");
+    assert(preserved_artifact.checksum == "preserved-checksum");
+
     auto mlfs_dbus = mlfs_first;
     mlfs_dbus.node_id = "mlfs:ch-system-dbus";
     mlfs_dbus.xml_id = "ch-system-dbus";

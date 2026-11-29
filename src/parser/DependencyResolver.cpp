@@ -2,6 +2,7 @@
 #include <toml++/toml.hpp>
 #include <unordered_map>
 #include <unordered_set>
+#include <set>
 #include <queue>
 #include <map>
 #include <algorithm>
@@ -93,6 +94,43 @@ namespace alfs::parser
             if (existing == book_xml_to_node.end() ||
                 (!plan.nodes.at(existing->second).buildable && node.buildable))
                 book_xml_to_node[key] = node.node_id;
+        }
+
+        std::unordered_map<std::string, std::set<std::pair<std::string, std::string>>>
+            blfs_checksum_by_filename;
+        for (const auto &node : all_nodes)
+        {
+            if (node.book != BookSource::BLFS)
+                continue;
+            for (const auto &artifact : node.artifacts)
+            {
+                if (artifact.filename.empty() ||
+                    artifact.hash_algo.empty() ||
+                    artifact.checksum.empty())
+                    continue;
+                blfs_checksum_by_filename[artifact.filename].insert(
+                    {artifact.hash_algo, artifact.checksum});
+            }
+        }
+
+        for (auto &[node_id, node] : plan.nodes)
+        {
+            (void)node_id;
+            if (node.book != BookSource::GLFS)
+                continue;
+            for (auto &artifact : node.artifacts)
+            {
+                if (!artifact.checksum.empty())
+                    continue;
+                if (artifact.filename.empty())
+                    continue;
+                const auto match = blfs_checksum_by_filename.find(artifact.filename);
+                if (match == blfs_checksum_by_filename.end() || match->second.size() != 1)
+                    continue;
+                const auto &[hash_algo, checksum] = *match->second.begin();
+                artifact.hash_algo = hash_algo;
+                artifact.checksum = checksum;
+            }
         }
 
         auto resolve_id = [&](const std::string &raw, const PackageNode *source = nullptr) -> std::string
