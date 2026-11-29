@@ -1,7 +1,7 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/parser/BookFetcher.hpp"
-#include "alfs/parser/BookLoader.hpp"
+#include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/runner/Executor.hpp"

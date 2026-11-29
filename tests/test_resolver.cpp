@@ -1,5 +1,5 @@
 #include "alfs/parser/DependencyResolver.hpp"
-#include "alfs/parser/BookLoader.hpp"
+#include "alfs/parser/BookLoaderFactory.hpp"
 #include <algorithm>
 #include <cassert>
 #include <iostream>
@@ -10,7 +10,6 @@ int main()
     using namespace alfs::core;
     using namespace alfs::parser;
 
-    BookLoader loader("systemd");
     std::string sample_xml = R"(
 <sect1 id="gamescope" xreflabel="gamescope-3.15.1">
   <title>gamescope-3.15.1</title>
@@ -30,7 +29,8 @@ ninja install</userinput></screen>
 </sect1>
 )";
 
-    auto glfs_node = loader.parse_package_xml(sample_xml, BookSource::GLFS);
+    auto glfs_loader = make_book_loader(BookSource::GLFS, "systemd");
+    auto glfs_node = glfs_loader->parse_package_xml(sample_xml);
     if (!glfs_node.has_value())
     {
         std::cerr << "Failed to parse sample XML!\n";
@@ -41,7 +41,8 @@ ninja install</userinput></screen>
     assert(glfs_node->dependencies.required.size() == 1);
     assert(glfs_node->dependencies.required[0] == "mesa");
 
-    auto mlfs_node = loader.parse_package_xml(sample_xml, BookSource::MLFS);
+    auto mlfs_loader = make_book_loader(BookSource::MLFS, "systemd");
+    auto mlfs_node = mlfs_loader->parse_package_xml(sample_xml);
     assert(mlfs_node.has_value());
     assert(mlfs_node->node_id == "mlfs:gamescope");
     const nlohmann::json mlfs_json = *mlfs_node;
@@ -52,7 +53,8 @@ ninja install</userinput></screen>
     const std::string xref = "<xref linkend=\"mesa\"/>";
     const std::string ulink = "<ulink url=\"https://example.com/general/mesa.html\">Mesa</ulink>";
     slfs_sample_xml.replace(slfs_sample_xml.find(xref), xref.size(), ulink);
-    auto slfs_node = loader.parse_package_xml(slfs_sample_xml, BookSource::SLFS);
+    auto slfs_loader = make_book_loader(BookSource::SLFS, "systemd");
+    auto slfs_node = slfs_loader->parse_package_xml(slfs_sample_xml);
     if (!slfs_node.has_value())
     {
         std::cerr << "Failed to parse sample SLFS XML!\n";

@@ -1,0 +1,16 @@
+#pragma once
+
+#include "alfs/core/PackageNode.hpp"
+#include "alfs/parser/BookLoader.hpp"
+
+#include <memory>
+#include <string>
+
+namespace alfs::parser
+{
+
+std::unique_ptr<BookLoader> make_book_loader(
+    core::BookSource book,
+    std::string init_system = "systemd");
+
+} // namespace alfs::parser

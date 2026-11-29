@@ -1,4 +1,4 @@
-#include "alfs/parser/BookLoader.hpp"
+#include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
 #include <algorithm>
 #include <cassert>
@@ -36,8 +36,7 @@ int main()
         }
     }
 
-    alfs::parser::BookLoader loader;
-    const auto nodes = loader.load_book_directory(temp_root, alfs::core::BookSource::BLFS);
+    const auto nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS); return loader->load_book_directory(temp_root); })();
     assert(nodes.size() == 2);
     assert(nodes[0].node_id == "blfs:second");
     assert(nodes[1].node_id == "blfs:first");
@@ -78,7 +77,7 @@ int main()
     }
 
     const auto parsing_nodes =
-        loader.load_book_directory(parsing_root, alfs::core::BookSource::BLFS);
+        ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS); return loader->load_book_directory(parsing_root); })();
     const auto perl_uri_node = std::find_if(
         parsing_nodes.begin(), parsing_nodes.end(),
         [](const auto &node) { return node.node_id == "blfs:perl-uri"; });
@@ -112,7 +111,7 @@ int main()
     }
 
     const auto glfs_dbus_nodes =
-        loader.load_book_directory(glfs_dbus_root, alfs::core::BookSource::GLFS);
+        ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS); return loader->load_book_directory(glfs_dbus_root); })();
     const auto glfs_dbus = std::find_if(
         glfs_dbus_nodes.begin(), glfs_dbus_nodes.end(),
         [](const auto &node) { return node.node_id == "glfs:dbus"; });
@@ -178,7 +177,7 @@ int main()
 </sect1>)";
     }
 
-    const auto lfs_nodes = loader.load_book_directory(lfs_root, alfs::core::BookSource::LFS);
+    const auto lfs_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::LFS); return loader->load_book_directory(lfs_root); })();
     auto manual_node = std::find_if(lfs_nodes.begin(), lfs_nodes.end(),
                                     [](const auto &node) { return node.node_id == "lfs:manual-prep"; });
     auto toolchain_node = std::find_if(lfs_nodes.begin(), lfs_nodes.end(),
@@ -200,7 +199,7 @@ int main()
     assert(plan_position("lfs:toolchain-recipe") < plan_position("lfs:system-prerequisite"));
     assert(plan_position("lfs:system-prerequisite") < plan_position("lfs:system-binutils"));
 
-    const auto mlfs_nodes = loader.load_book_directory(lfs_root, alfs::core::BookSource::MLFS);
+    const auto mlfs_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::MLFS); return loader->load_book_directory(lfs_root); })();
     const auto mlfs_toolchain = std::find_if(
         mlfs_nodes.begin(), mlfs_nodes.end(),
         [](const auto &node) { return node.node_id == "mlfs:toolchain-recipe"; });
@@ -269,7 +268,7 @@ int main()
 </sect1>)";
     }
 
-    auto steam_nodes = loader.load_book_directory(steam_root, alfs::core::BookSource::GLFS);
+    auto steam_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS); return loader->load_book_directory(steam_root); })();
     const auto steam = std::find_if(
         steam_nodes.begin(), steam_nodes.end(),
         [](const auto &node) { return node.node_id == "glfs:steam"; });
@@ -358,7 +357,7 @@ int main()
 </sect2>)";
     }
 
-    const auto glfs_nodes = loader.load_book_directory(glfs_root, alfs::core::BookSource::GLFS);
+    const auto glfs_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS); return loader->load_book_directory(glfs_root); })();
     const auto manual_env = std::find_if(
         glfs_nodes.begin(), glfs_nodes.end(),
         [](const auto &node) { return node.node_id == "glfs:manual-env"; });
@@ -387,7 +386,8 @@ int main()
     assert(evdev->menu_path ==
            std::vector<std::string>({"Core System", "Graphics", "Xorg Input Drivers"}));
 
-    const auto grouped_package = loader.parse_package_xml(R"(<sect1 id="xorg7-lib">
+    auto glfs_loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS);
+    const auto grouped_package = glfs_loader->parse_package_xml(R"(<sect1 id="xorg7-lib">
   <title>Xorg Libraries</title>
   <sect2 role="package">
     <itemizedlist>
@@ -408,7 +408,7 @@ EOF</userinput></screen>
         <screen><userinput>for package in $(grep -v '^#' ../xorg-list); do build "$package"; done</userinput></screen>
         <screen><userinput>for package in $(grep -v '^#' ../xorg-list); do build32 "$package"; done</userinput></screen>
   </sect2>
-</sect1>)", alfs::core::BookSource::GLFS);
+</sect1>)");
     assert(grouped_package.has_value());
         assert(grouped_package->artifacts.size() == 2);
         assert(grouped_package->artifacts[0].url == "https://example.test/lib/libX11-1.tar.xz");

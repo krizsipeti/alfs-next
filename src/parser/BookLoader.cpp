@@ -28,17 +28,6 @@ namespace alfs::parser
                    name[4] >= '1' && name[4] <= '9';
         }
 
-        bool is_lfs_build_chapter(std::string_view relative)
-        {
-            return relative.starts_with("chapter05/") ||
-                   relative.starts_with("chapter06/") ||
-                   relative.starts_with("chapter07/") ||
-                   relative.starts_with("chapter08/") ||
-                   relative.starts_with("chapter09/") ||
-                   relative.starts_with("chapter10/") ||
-                   relative.starts_with("chapter11/");
-        }
-
         bool matches_revision(const pugi::xml_node &node, std::string_view init_system)
         {
             for (pugi::xml_node curr = node; curr; curr = curr.parent())
@@ -523,87 +512,11 @@ namespace alfs::parser
         return false;
     }
 
-    LfsFamilyBookLoader::LfsFamilyBookLoader(std::string init_system)
-        : BookLoader(std::move(init_system)) {}
-
-    ExecContext LfsFamilyBookLoader::default_context(
-        const std::filesystem::path &relative) const
-    {
-        const std::string path = relative.generic_string();
-        if (path.starts_with("chapter05/") || path.starts_with("chapter06/"))
-            return ExecContext::HostCrossUser;
-        return ExecContext::ChrootRoot;
-    }
-
-    bool LfsFamilyBookLoader::is_buildable(const std::filesystem::path &relative) const
-    {
-        return is_lfs_build_chapter(relative.generic_string());
-    }
-
-    LfsBookLoader::LfsBookLoader(std::string init_system)
-        : LfsFamilyBookLoader(std::move(init_system))
-    {
-        set_book_source(BookSource::LFS);
-    }
-
-    std::string LfsBookLoader::node_prefix() const { return "lfs:"; }
-
-    MlfsBookLoader::MlfsBookLoader(std::string init_system)
-        : LfsFamilyBookLoader(std::move(init_system))
-    {
-        set_book_source(BookSource::MLFS);
-    }
-
-    std::string MlfsBookLoader::node_prefix() const { return "mlfs:"; }
-
-    BlfsBookLoader::BlfsBookLoader(std::string init_system)
-        : BookLoader(std::move(init_system))
-    {
-        set_book_source(BookSource::BLFS);
-    }
-
-    std::string BlfsBookLoader::node_prefix() const { return "blfs:"; }
-
-    GlfsBookLoader::GlfsBookLoader(std::string init_system)
-        : BookLoader(std::move(init_system))
-    {
-        set_book_source(BookSource::GLFS);
-    }
-
-    std::string GlfsBookLoader::node_prefix() const { return "glfs:"; }
-
-    bool GlfsBookLoader::include_external_dependency_links(bool has_package_section) const
-    {
-        return !has_package_section;
-    }
-
-    SlfsBookLoader::SlfsBookLoader(std::string init_system)
-        : BookLoader(std::move(init_system))
-    {
-        set_book_source(BookSource::SLFS);
-    }
-
-    std::string SlfsBookLoader::node_prefix() const { return "slfs:"; }
-
-    bool SlfsBookLoader::include_external_dependency_links(bool) const
-    {
-        return true;
-    }
-
     std::optional<PackageNode> BookLoader::parse_package_xml(
         const std::string &resolved_xml_content,
         ExecContext context) const
     {
         return parse_package_xml_impl(resolved_xml_content, context);
-    }
-
-    std::optional<PackageNode> BookLoader::parse_package_xml(
-        const std::string &resolved_xml_content,
-        BookSource book,
-        ExecContext context) const
-    {
-        auto loader = make_book_loader(book, init_system_);
-        return loader->parse_package_xml(resolved_xml_content, context);
     }
 
     std::optional<PackageNode> BookLoader::parse_package_xml_impl(
@@ -928,14 +841,6 @@ namespace alfs::parser
     }
 
     std::vector<PackageNode> BookLoader::load_book_directory(
-        const std::filesystem::path &book_root,
-        BookSource book) const
-    {
-        auto loader = make_book_loader(book, init_system_);
-        return loader->load_book_directory(book_root);
-    }
-
-    std::vector<PackageNode> BookLoader::load_book_directory(
         const std::filesystem::path &book_root) const
     {
         std::vector<PackageNode> results;
@@ -1095,25 +1000,5 @@ namespace alfs::parser
             node.dependency_sections.clear();
         }
         return results;
-    }
-
-    std::unique_ptr<BookLoader> make_book_loader(BookSource book, std::string init_system)
-    {
-        switch (book)
-        {
-        case BookSource::LFS:
-            return std::make_unique<LfsBookLoader>(std::move(init_system));
-        case BookSource::MLFS:
-            return std::make_unique<MlfsBookLoader>(std::move(init_system));
-        case BookSource::BLFS:
-            return std::make_unique<BlfsBookLoader>(std::move(init_system));
-        case BookSource::GLFS:
-            return std::make_unique<GlfsBookLoader>(std::move(init_system));
-        case BookSource::SLFS:
-            return std::make_unique<SlfsBookLoader>(std::move(init_system));
-        case BookSource::Custom:
-            return std::make_unique<BlfsBookLoader>(std::move(init_system));
-        }
-        return std::make_unique<BlfsBookLoader>(std::move(init_system));
     }
 } // namespace alfs::parser

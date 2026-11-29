@@ -34,6 +34,13 @@ add_library(alfs_core STATIC
     src/parser/EntityResolver.cpp
     src/parser/BookFetcher.cpp
     src/parser/BookLoader.cpp
+    src/parser/LfsFamilyBookLoader.cpp
+    src/parser/LfsBookLoader.cpp
+    src/parser/MlfsBookLoader.cpp
+    src/parser/BlfsBookLoader.cpp
+    src/parser/GlfsBookLoader.cpp
+    src/parser/SlfsBookLoader.cpp
+    src/parser/BookLoaderFactory.cpp
     src/parser/DependencyResolver.cpp
     src/tui/ConfigMenu.cpp
     src/runner/NamespaceJail.cpp
