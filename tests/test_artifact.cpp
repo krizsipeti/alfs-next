@@ -17,6 +17,7 @@ int main()
                             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const auto rootfs = temp_root / "rootfs";
     const auto output = temp_root / "rootfs.tar.zst";
+    const auto host_check_marker = temp_root / "host-check-ran";
     fs::create_directories(rootfs / "etc");
     fs::create_directories(rootfs / "sources");
     {
@@ -31,15 +32,43 @@ int main()
     options.sources_dir = rootfs / "sources";
     options.output_file = output;
     options.log_dir = temp_root / "logs";
+    alfs::core::BuildPlan plan;
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script =
+        "#!/bin/bash\nver_check() { :; }\ntouch " + host_check_marker.string() + "\n";
+    alfs::core::PackageNode package;
+    package.node_id = "test:after-host-check";
+    package.name = "After host check";
+    package.context = alfs::core::ExecContext::HostCrossUser;
+    package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"test -e " + host_check_marker.string() + " && touch \"$LFS/host-check-ran-first\""},
+        false});
+    plan.execution_order.push_back(package.node_id);
+    plan.nodes.emplace(package.node_id, package);
     alfs::runner::Executor executor(options);
-    assert(executor.execute_plan(alfs::core::BuildPlan{}));
+    const bool initial_build_succeeded = executor.execute_plan(plan);
+    assert(initial_build_succeeded);
+    assert(fs::exists(host_check_marker));
+    assert(fs::exists(rootfs / "host-check-ran-first"));
     assert(fs::is_regular_file(output));
     assert(fs::file_size(output) > 0);
 
+    fs::remove(host_check_marker);
+    fs::remove(output);
+    options.resume = true;
+    alfs::runner::Executor resumed_executor(options);
+    const bool resumed_build_succeeded = resumed_executor.execute_plan(plan);
+    assert(resumed_build_succeeded);
+    assert(!fs::exists(host_check_marker));
+    assert(fs::is_regular_file(output));
+
     int pipe_fds[2];
-    assert(pipe(pipe_fds) == 0);
+    if (pipe(pipe_fds) != 0)
+        return 1;
     const pid_t pid = fork();
-    assert(pid >= 0);
+    if (pid < 0)
+        return 1;
     if (pid == 0)
     {
         close(pipe_fds[0]);
@@ -56,7 +85,8 @@ int main()
         listing.append(buffer.data(), static_cast<size_t>(count));
     close(pipe_fds[0]);
     int status = 0;
-    assert(waitpid(pid, &status, 0) == pid);
+    if (waitpid(pid, &status, 0) != pid)
+        return 1;
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     assert(listing.find("etc/release") != std::string::npos);
     assert(listing.find("ALFS-BUILD.json") != std::string::npos);

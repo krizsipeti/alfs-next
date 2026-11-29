@@ -1,4 +1,5 @@
 #include "alfs/runner/Executor.hpp"
+#include "alfs/parser/HostRequirements.hpp"
 #include <openssl/evp.h>
 #include <array>
 #include <chrono>
@@ -28,6 +29,7 @@ namespace alfs::runner
         {
             std::vector<std::string> completed_nodes;
             std::vector<ResumeUnit> completed_units;
+            bool host_requirements_passed = false;
         };
 
         std::string fingerprint_json(const nlohmann::json &value)
@@ -84,7 +86,7 @@ namespace alfs::runner
             nlohmann::json checkpoint;
             input >> checkpoint;
             const int version = checkpoint.at("version").get<int>();
-            if (version != 1 && version != 2)
+            if (version < 1 || version > 3)
                 throw std::runtime_error("Unsupported build checkpoint version in " + checkpoint_path.string());
             const std::string checkpoint_fingerprint =
                 checkpoint.at("plan_fingerprint").get<std::string>();
@@ -106,6 +108,9 @@ namespace alfs::runner
 
             BuildProgress progress;
             progress.completed_nodes = checkpoint.at("completed_nodes").get<std::vector<std::string>>();
+            if (version >= 3)
+                progress.host_requirements_passed =
+                    checkpoint.at("host_requirements_passed").get<bool>();
             if (progress.completed_nodes.size() > plan.execution_order.size())
                 throw std::runtime_error("Build checkpoint contains more completed nodes than the current plan.");
             for (size_t i = 0; i < progress.completed_nodes.size(); ++i)
@@ -114,7 +119,7 @@ namespace alfs::runner
                     throw std::runtime_error("Build checkpoint is not a valid completed prefix of the current plan.");
             }
 
-            if (version == 2)
+            if (version >= 2)
             {
                 for (const auto &unit : checkpoint.at("completed_units"))
                 {
@@ -162,11 +167,12 @@ namespace alfs::runner
                 throw std::runtime_error("Cannot write build checkpoint: " + temporary_path);
 
             nlohmann::json checkpoint = {
-                {"version", 2},
+                {"version", 3},
                 {"plan_fingerprint", fingerprint},
                 {"rootfs", rootfs.string()},
                 {"sources", sources.string()},
                 {"run_tests", run_tests},
+                {"host_requirements_passed", progress.host_requirements_passed},
                 {"completed_nodes", progress.completed_nodes},
                 {"completed_units", nlohmann::json::array()}};
             for (const auto &[node_id, unit_id] : progress.completed_units)
@@ -312,36 +318,50 @@ namespace alfs::runner
 
     bool Executor::execute_plan(const core::BuildPlan &plan)
     {
+        const std::string expected_host_book =
+            plan.profile == "lfs" ? "lfs" :
+            (plan.profile == "mlfs" || plan.profile == "glfs") ? "mlfs" : "";
+        if (expected_host_book.empty() || plan.host_requirements_book != expected_host_book ||
+            plan.host_requirements_script.empty())
+            throw std::runtime_error(
+                "Build plan is missing the profile-matched host requirements script; regenerate the plan.");
+
         BuildProgress progress;
-        std::string fingerprint;
-        std::string legacy_fingerprint;
+        const std::string fingerprint = plan_fingerprint(plan);
+        const std::string legacy_fingerprint = legacy_plan_fingerprint(plan);
         const auto checkpoint_path = opts_.log_dir / "build-state.json";
-        if (opts_.dry_run)
+        if (opts_.resume)
         {
-            if (opts_.resume)
-            {
-                fingerprint = plan_fingerprint(plan);
-                legacy_fingerprint = legacy_plan_fingerprint(plan);
-                progress = load_build_progress(
-                    checkpoint_path, fingerprint, legacy_fingerprint,
-                    opts_.rootfs_dir, opts_.sources_dir,
-                    opts_.run_tests, plan);
-            }
+            progress = load_build_progress(
+                checkpoint_path, fingerprint, legacy_fingerprint,
+                opts_.rootfs_dir, opts_.sources_dir,
+                opts_.run_tests, plan);
+        }
+
+        if (progress.host_requirements_passed)
+        {
+            std::cout << "[SKIP]  Host requirements check already passed\n";
         }
         else
+        {
+            std::cout << "[CHECK] Running " << plan.host_requirements_book
+                      << " host requirements script\n";
+            const auto result =
+                alfs::parser::HostRequirements::run_script(plan.host_requirements_script);
+            std::cout << result.output;
+            if (!result.passed)
+            {
+                std::cerr << "[ERROR] Host requirements check failed; build cannot continue\n";
+                return false;
+            }
+            progress.host_requirements_passed = true;
+        }
+
+        if (!opts_.dry_run)
         {
             std::filesystem::create_directories(opts_.rootfs_dir);
             std::filesystem::create_directories(opts_.sources_dir);
             std::filesystem::create_directories(opts_.log_dir);
-            fingerprint = plan_fingerprint(plan);
-            if (opts_.resume)
-            {
-                legacy_fingerprint = legacy_plan_fingerprint(plan);
-                progress = load_build_progress(
-                    checkpoint_path, fingerprint, legacy_fingerprint,
-                    opts_.rootfs_dir, opts_.sources_dir,
-                    opts_.run_tests, plan);
-            }
             save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir, opts_.sources_dir,
                                 opts_.run_tests, progress);
         }

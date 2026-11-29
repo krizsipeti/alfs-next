@@ -155,7 +155,22 @@ namespace alfs::parser
 
     HostRequirementsResult HostRequirements::run(const std::filesystem::path &book_root)
     {
+        return run_script(extract_script(book_root));
+    }
+
+    std::string HostRequirements::extract_script(const std::filesystem::path &book_root)
+    {
+        return read_version_check_script(book_root);
+    }
+
+    HostRequirementsResult HostRequirements::run_script(const std::string &script)
+    {
+        if (!script.starts_with("#!/bin/bash") ||
+            script.find("ver_check") == std::string::npos)
+            throw std::runtime_error(
+                "Build plan does not contain a recognized version-check.sh script.");
+
         TemporaryDirectory temporary_directory;
-        return execute_script(read_version_check_script(book_root), temporary_directory.path());
+        return execute_script(script, temporary_directory.path());
     }
 } // namespace alfs::parser

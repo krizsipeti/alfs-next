@@ -111,6 +111,8 @@ ninja install</userinput></screen>
          *glfs_node, blfs_mesa}, cfg);
 
     assert(plan.profile == "glfs");
+    plan.host_requirements_book = "mlfs";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
     assert(plan.execution_order.size() == 4);
     assert(plan.execution_order[0] == "mlfs:base-first");
     assert(plan.execution_order[1] == "mlfs:base-second");
@@ -118,6 +120,9 @@ ninja install</userinput></screen>
     assert(plan.execution_order[3] == "glfs:gamescope");
     const nlohmann::json serialized_plan = plan;
     assert(serialized_plan["profile"] == "glfs");
+    assert(serialized_plan["host_requirements_book"] == "mlfs");
+    assert(serialized_plan["host_requirements_script"] ==
+           "#!/bin/bash\nver_check() { :; }\ntrue\n");
     assert(serialized_plan.get<BuildPlan>().profile == "glfs");
 
     PackageNode blfs_checksum_source;

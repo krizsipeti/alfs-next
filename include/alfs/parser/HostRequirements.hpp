@@ -15,6 +15,8 @@ namespace alfs::parser
     class HostRequirements
     {
     public:
+        static std::string extract_script(const std::filesystem::path &book_root);
+        static HostRequirementsResult run_script(const std::string &script);
         static HostRequirementsResult run(const std::filesystem::path &book_root);
     };
 } // namespace alfs::parser

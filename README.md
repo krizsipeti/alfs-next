@@ -83,8 +83,8 @@ fetches missing books first:
 ./build/alfs-builder menu --config distro.toml --fetch-books
 ```
 
-Run just one host requirements script, without creating a build plan, by
-selecting `lfs` or `mlfs`:
+Run just one host requirements script manually, without creating a build plan,
+by selecting `lfs` or `mlfs`:
 
 ```sh
 ./build/alfs-builder check --book lfs --config distro.toml
@@ -108,11 +108,14 @@ dependencies and ambiguous references stop planning with an error. Identified
 non-package sections with executable commands are scheduled when selected or
 referenced by a package. References to sections without executable commands
 are reported as warnings and are not scheduled.
-Before planning, the tool extracts and runs the selected LFS or MLFS book's
-`version-check.sh` from its Host System Requirements section. A nonzero script
-exit or any reported `ERROR:` or `FATAL:` aborts planning. The script runs in
-a temporary directory to keep its compiler output, including `a.out`, out of
-the project and caller's working directory.
+The plan embeds the exact `version-check.sh` script from the profile's LFS or
+MLFS Host System Requirements section, so the build machine does not need the
+same book checkout. Build execution starts with that check; a nonzero script
+exit or any reported `ERROR:` or `FATAL:` stops the build before package
+commands run. The script runs in a temporary directory to keep its compiler
+output, including `a.out`, out of the project and caller's working directory.
+Plans created before the host-check script was embedded must be regenerated
+before they can be built.
 
 ```sh
 ./build/alfs-builder plan --config distro.toml
@@ -142,8 +145,10 @@ enabled in the config or with `--tests`:
 ./build/alfs-builder build --config distro.toml --plan build-plan.json --rootfs /mnt/lfs --dry-run
 ```
 
-Use `--resume` to checkpoint completed build nodes and individual packages in
-grouped recipes in `logs/build-state.json`. A failed package in a grouped recipe
+Use `--resume` to checkpoint a successful host requirements check, completed
+build nodes, and individual packages in grouped recipes in
+`logs/build-state.json`. A resume skips the host check only if its success was
+recorded for the same plan. A failed package in a grouped recipe
 is retried by itself; completed packages and setup steps in that recipe are
 skipped. A regular package node without internal package boundaries is retried
 from its beginning. Resume requires the same build plan, root filesystem,

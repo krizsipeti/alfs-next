@@ -110,17 +110,20 @@ namespace alfs::core
 
     struct BuildPlan
     {
-        std::string schema_version = "2.0.0";
+        std::string schema_version = "3.0.0";
         std::string distro_name = "custom-lfs";
         std::string profile = "lfs";
         std::string target_arch = "x86_64";
+        std::string host_requirements_book;
+        std::string host_requirements_script;
         std::map<std::string, std::string> book_revisions;
         std::vector<std::string> execution_order;
         std::map<std::string, PackageNode> nodes;
         std::vector<std::string> warnings;
 
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
-            BuildPlan, schema_version, distro_name, profile, target_arch, book_revisions,
+            BuildPlan, schema_version, distro_name, profile, target_arch,
+            host_requirements_book, host_requirements_script, book_revisions,
             execution_order, nodes, warnings)
     };
 

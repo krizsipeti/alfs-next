@@ -25,6 +25,8 @@ int main()
     }
 
     BuildPlan plan;
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
     plan.execution_order = {"test:first", "glfs:xorg7-lib"};
     PackageNode first;
     first.node_id = "test:first";
@@ -57,13 +59,15 @@ int main()
     options.output_file = temp_root / "rootfs.tar.zst";
 
     Executor initial_build(options);
-    assert(!initial_build.execute_plan(plan));
+    const bool initial_build_succeeded = initial_build.execute_plan(plan);
+    assert(!initial_build_succeeded);
 
     const auto checkpoint_path = log_dir / "build-state.json";
     std::ifstream checkpoint_file(checkpoint_path);
     assert(checkpoint_file);
     nlohmann::json checkpoint;
     checkpoint_file >> checkpoint;
+    assert(checkpoint["host_requirements_passed"] == true);
     assert(checkpoint["completed_nodes"] == nlohmann::json::array({"test:first"}));
     assert(checkpoint["completed_units"].size() == 2);
     assert(checkpoint["completed_units"][0]["unit_id"] == "download:list");
@@ -101,7 +105,8 @@ int main()
     options.run_tests = false;
 
     Executor resumed_build(options);
-    assert(resumed_build.execute_plan(plan));
+    const bool resumed_build_succeeded = resumed_build.execute_plan(plan);
+    assert(resumed_build_succeeded);
 
     std::ifstream result_file(rootfs / "resume-log");
     std::string result;

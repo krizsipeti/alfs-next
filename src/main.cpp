@@ -150,7 +150,6 @@ int main(int argc, char **argv)
             {
                 throw std::runtime_error("Unsupported build profile '" + cfg.profile + "'.");
             }
-            run_host_check(host_book_name, host_book);
             std::vector<alfs::core::PackageNode> all_pkgs;
             for (auto [dir, src] : {
                      std::pair{cfg.lfs_dir, alfs::core::BookSource::LFS},
@@ -166,6 +165,9 @@ int main(int argc, char **argv)
             alfs::parser::DependencyResolver resolver;
             resolver.load_cycle_breakers(rules_path);
             auto plan = resolver.resolve(all_pkgs, cfg);
+            plan.host_requirements_book = host_book_name == "LFS" ? "lfs" : "mlfs";
+            plan.host_requirements_script =
+                alfs::parser::HostRequirements::extract_script(host_book);
             for (const auto &repo : alfs::parser::BookFetcher::default_repos(cfg))
             {
                 if (std::filesystem::exists(std::filesystem::path(repo.target_dir) / ".git"))
