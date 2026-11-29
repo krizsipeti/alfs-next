@@ -488,29 +488,17 @@ namespace alfs::parser
         }
     } // namespace
 
-    BookLoader::BookLoader(std::string init_system)
-        : book_source_(BookSource::BLFS), init_system_(std::move(init_system)) {}
+    BookLoader::BookLoader(std::unique_ptr<const BookPolicy> policy,
+                           std::string init_system)
+        : policy_(std::move(policy)), init_system_(std::move(init_system))
+    {
+        if (!policy_)
+            throw std::invalid_argument("Book policy must not be null");
+    }
 
-    void BookLoader::set_book_source(BookSource source) { book_source_ = source; }
-    BookSource BookLoader::book_source() const { return book_source_; }
+    const BookPolicy &BookLoader::policy() const { return *policy_; }
+
     const std::string &BookLoader::init_system() const { return init_system_; }
-
-    ExecContext BookLoader::default_context(const std::filesystem::path &) const
-    {
-        return ExecContext::ChrootRoot;
-    }
-
-    bool BookLoader::is_buildable(const std::filesystem::path &) const
-    {
-        return true;
-    }
-
-    std::string BookLoader::node_prefix() const { return "blfs:"; }
-
-    bool BookLoader::include_external_dependency_links(bool) const
-    {
-        return false;
-    }
 
     std::optional<PackageNode> BookLoader::parse_package_xml(
         const std::string &resolved_xml_content,
@@ -536,13 +524,13 @@ namespace alfs::parser
             return std::nullopt;
 
         PackageNode node;
-        node.book = book_source_;
+        node.book = policy_->book_source();
         node.context = default_context;
         node.xml_id = section.attribute("id").as_string();
         if (node.xml_id.empty())
             return std::nullopt;
 
-        node.node_id = node_prefix() + node.xml_id;
+        node.node_id = policy_->node_prefix() + node.xml_id;
 
         std::string title_text;
         if (pugi::xml_node title_node = section.child("title"))
@@ -573,7 +561,7 @@ namespace alfs::parser
         node.auto_schedule = static_cast<bool>(pkg_sect);
         const pugi::xml_node dependency_sect = pkg_sect ? pkg_sect : section;
         const bool include_external_links =
-            include_external_dependency_links(static_cast<bool>(pkg_sect));
+            policy_->include_external_dependency_links(static_cast<bool>(pkg_sect));
         node.dependencies.required = extract_dep_links(
             dependency_sect, "required", init_system_, include_external_links);
         node.dependencies.recommended = extract_dep_links(
@@ -869,13 +857,13 @@ namespace alfs::parser
                 std::filesystem::weakly_canonical(path);
             const std::string relative = canonical_path.lexically_relative(canonical_root).generic_string();
             const std::filesystem::path relative_path(relative);
-            ExecContext ctx = default_context(relative_path);
+            ExecContext ctx = policy_->default_context(relative_path);
 
             if (auto pkg = parse_package_xml(expanded, ctx))
             {
                 if (!menu_path.empty())
                     pkg->menu_path = menu_path;
-                if (!is_buildable(relative_path))
+                if (!policy_->is_buildable(relative_path))
                 {
                     pkg->steps.clear();
                     pkg->buildable = false;
@@ -887,7 +875,7 @@ namespace alfs::parser
             pugi::xml_document catalog_doc;
             if (catalog_doc.load_string(expanded.c_str()))
             {
-                const std::string prefix = node_prefix();
+                const std::string prefix = policy_->node_prefix();
                 for (pugi::xpath_node id_node : catalog_doc.select_nodes("//*[@id]"))
                 {
                     const pugi::xml_node node = id_node.node();
@@ -938,7 +926,7 @@ namespace alfs::parser
 
                     if (section)
                     {
-                        if (!is_buildable(relative_path))
+                        if (!policy_->is_buildable(relative_path))
                         {
                             section->steps.clear();
                             section->buildable = false;
@@ -953,7 +941,7 @@ namespace alfs::parser
                     reference.node_id = node_id;
                     reference.xml_id = id;
                     reference.name = id;
-                    reference.book = book_source();
+                    reference.book = policy_->book_source();
                     reference.buildable = false;
                     reference.auto_schedule = false;
                     results.push_back(std::move(reference));
@@ -965,7 +953,7 @@ namespace alfs::parser
         for (const auto &node : results)
             nodes_by_id.emplace(node.node_id, &node);
 
-        const std::string book_prefix = node_prefix();
+        const std::string book_prefix = policy_->node_prefix();
         for (auto &node : results)
         {
             for (const auto &dependency_section : node.dependency_sections)
