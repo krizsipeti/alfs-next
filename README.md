@@ -83,6 +83,14 @@ fetches missing books first:
 ./build/alfs-builder menu --config distro.toml --fetch-books
 ```
 
+Run just one host requirements script, without creating a build plan, by
+selecting `lfs` or `mlfs`:
+
+```sh
+./build/alfs-builder check --book lfs --config distro.toml
+./build/alfs-builder check --book mlfs --config distro.toml
+```
+
 The menu also edits the base profile, distribution name, target architecture,
 init system, parallel job count, and whether to run package test suites. The
 profile-selected LFS or MLFS base is included automatically; the book tabs
@@ -100,6 +108,11 @@ dependencies and ambiguous references stop planning with an error. Identified
 non-package sections with executable commands are scheduled when selected or
 referenced by a package. References to sections without executable commands
 are reported as warnings and are not scheduled.
+Before planning, the tool extracts and runs the selected LFS or MLFS book's
+`version-check.sh` from its Host System Requirements section. A nonzero script
+exit or any reported `ERROR:` or `FATAL:` aborts planning. The script runs in
+a temporary directory to keep its compiler output, including `a.out`, out of
+the project and caller's working directory.
 
 ```sh
 ./build/alfs-builder plan --config distro.toml
@@ -152,5 +165,6 @@ the build `sources` directory.
 | --- | --- |
 | `fetch` | Clone the configured book repositories; `--update` fast-forwards existing checkouts |
 | `menu` | Interactively select packages and save configuration |
+| `check` | Run only the selected LFS or MLFS host requirements script (`--book`) |
 | `plan` | Resolve selected packages and dependencies into a build plan |
 | `build` | Execute a build plan in the target root filesystem |

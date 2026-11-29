@@ -33,6 +33,7 @@ add_library(alfs_core STATIC
     src/core/BuildPlan.cpp
     src/parser/EntityResolver.cpp
     src/parser/BookFetcher.cpp
+    src/parser/HostRequirements.cpp
     src/parser/BookLoader.cpp
     src/parser/BookLoaderFactory.cpp
     src/parser/LfsPolicy.cpp

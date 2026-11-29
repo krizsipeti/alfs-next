@@ -2,6 +2,7 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/parser/BookFetcher.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
+#include "alfs/parser/HostRequirements.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/runner/Executor.hpp"
@@ -10,7 +11,21 @@
 #include <cctype>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
+#include <string>
 #include <vector>
+
+namespace
+{
+    void run_host_check(const std::string &book_name, const std::string &book_directory)
+    {
+        std::cout << "Checking host requirements using the " << book_name << " book...\n";
+        const auto result = alfs::parser::HostRequirements::run(book_directory);
+        std::cout << result.output;
+        if (!result.passed)
+            throw std::runtime_error(book_name + " host requirements check failed.");
+    }
+}
 
 int main(int argc, char **argv)
 {
@@ -29,6 +44,13 @@ int main(int argc, char **argv)
     auto *menu_cmd = app.add_subcommand("menu", "Interactive TUI package & distro configurator");
     menu_cmd->add_option("-c,--config", cfg_path, "Path to distro.toml");
     menu_cmd->add_flag("--fetch-books", fetch_books, "Clone missing XML books before opening menu");
+
+    std::string check_book;
+    auto *check_cmd = app.add_subcommand("check", "Run only the LFS or MLFS host requirements script");
+    check_cmd->add_option("--book", check_book, "Book to check (lfs or mlfs)")
+        ->required()
+        ->check(CLI::IsMember(std::vector<std::string>{"lfs", "mlfs"}));
+    check_cmd->add_option("-c,--config", cfg_path, "Configuration containing the book directory");
 
     std::string plan_out = "build-plan.json";
     std::string rules_path = "rules/cycle_breakers.toml";
@@ -57,7 +79,15 @@ int main(int argc, char **argv)
 
     try
     {
-        if (*fetch_cmd)
+        if (*check_cmd)
+        {
+            alfs::core::DistroConfig cfg;
+            if (std::filesystem::exists(cfg_path))
+                cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
+            run_host_check(check_book == "lfs" ? "LFS" : "MLFS",
+                           check_book == "lfs" ? cfg.lfs_dir : cfg.mlfs_dir);
+        }
+        else if (*fetch_cmd)
         {
             alfs::core::DistroConfig cfg;
             if (std::filesystem::exists(cfg_path))
@@ -104,6 +134,23 @@ int main(int argc, char **argv)
                 alfs::parser::BookFetcher::sync_all(cfg, false);
             }
             alfs::parser::BookFetcher::validate_repositories(cfg);
+            std::string host_book;
+            std::string host_book_name;
+            if (cfg.profile == "lfs")
+            {
+                host_book = cfg.lfs_dir;
+                host_book_name = "LFS";
+            }
+            else if (cfg.profile == "mlfs" || cfg.profile == "glfs")
+            {
+                host_book = cfg.mlfs_dir;
+                host_book_name = "MLFS";
+            }
+            else
+            {
+                throw std::runtime_error("Unsupported build profile '" + cfg.profile + "'.");
+            }
+            run_host_check(host_book_name, host_book);
             std::vector<alfs::core::PackageNode> all_pkgs;
             for (auto [dir, src] : {
                      std::pair{cfg.lfs_dir, alfs::core::BookSource::LFS},
