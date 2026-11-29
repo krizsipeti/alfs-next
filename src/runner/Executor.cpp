@@ -3,15 +3,21 @@
 #include "alfs/parser/HostRequirements.hpp"
 #include <openssl/evp.h>
 #include <array>
+#include <algorithm>
 #include <chrono>
 #include <cerrno>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
+#include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <cstdio>
@@ -31,6 +37,7 @@ namespace alfs::runner
             std::vector<std::string> completed_nodes;
             std::vector<ResumeUnit> completed_units;
             bool host_requirements_passed = false;
+            bool bootstrap_completed = false;
         };
 
         std::string fingerprint_json(const nlohmann::json &value)
@@ -56,14 +63,21 @@ namespace alfs::runner
             return fingerprint_json(nlohmann::json(plan));
         }
 
-        std::string legacy_plan_fingerprint(const core::BuildPlan &plan)
+        std::string fingerprint_without_bootstrap_setup(
+            const core::BuildPlan &plan,
+            bool remove_resume_units)
         {
             nlohmann::json serialized_plan = plan;
+            serialized_plan.erase("bootstrap_layout_commands");
+            serialized_plan.erase("host_cross_env_script");
             for (auto &[node_id, node] : serialized_plan["nodes"].items())
             {
                 (void)node_id;
                 for (auto &step : node["steps"])
-                    step.erase("resume_unit");
+                {
+                    if (remove_resume_units)
+                        step.erase("resume_unit");
+                }
             }
             return fingerprint_json(serialized_plan);
         }
@@ -87,12 +101,18 @@ namespace alfs::runner
             nlohmann::json checkpoint;
             input >> checkpoint;
             const int version = checkpoint.at("version").get<int>();
-            if (version < 1 || version > 3)
+            if (version < 1 || version > 4)
                 throw std::runtime_error("Unsupported build checkpoint version in " + checkpoint_path.string());
             const std::string checkpoint_fingerprint =
                 checkpoint.at("plan_fingerprint").get<std::string>();
-            if (checkpoint_fingerprint != fingerprint &&
-                (version != 1 || checkpoint_fingerprint != legacy_fingerprint))
+            bool fingerprint_matches = checkpoint_fingerprint == fingerprint;
+            if (!fingerprint_matches && version == 1)
+                fingerprint_matches = checkpoint_fingerprint == legacy_fingerprint;
+            if (!fingerprint_matches && version >= 2 && version <= 3)
+                fingerprint_matches =
+                    checkpoint_fingerprint ==
+                    fingerprint_without_bootstrap_setup(plan, false);
+            if (!fingerprint_matches)
                 throw std::runtime_error("Build checkpoint does not match the current plan.");
             if (checkpoint.at("rootfs").get<std::string>() != rootfs.string())
                 throw std::runtime_error("Build checkpoint belongs to a different root filesystem.");
@@ -112,6 +132,9 @@ namespace alfs::runner
             if (version >= 3)
                 progress.host_requirements_passed =
                     checkpoint.at("host_requirements_passed").get<bool>();
+            if (version >= 4)
+                progress.bootstrap_completed =
+                    checkpoint.at("bootstrap_completed").get<bool>();
             if (progress.completed_nodes.size() > plan.execution_order.size())
                 throw std::runtime_error("Build checkpoint contains more completed nodes than the current plan.");
             for (size_t i = 0; i < progress.completed_nodes.size(); ++i)
@@ -168,12 +191,13 @@ namespace alfs::runner
                 throw std::runtime_error("Cannot write build checkpoint: " + temporary_path);
 
             nlohmann::json checkpoint = {
-                {"version", 3},
+                {"version", 4},
                 {"plan_fingerprint", fingerprint},
                 {"rootfs", rootfs.string()},
                 {"sources", sources.string()},
                 {"run_tests", run_tests},
                 {"host_requirements_passed", progress.host_requirements_passed},
+                {"bootstrap_completed", progress.bootstrap_completed},
                 {"completed_nodes", progress.completed_nodes},
                 {"completed_units", nlohmann::json::array()}};
             for (const auto &[node_id, unit_id] : progress.completed_units)
@@ -205,7 +229,7 @@ namespace alfs::runner
         {
             pid_t pid = fork();
             if (pid < 0)
-                throw std::runtime_error("Unable to start artifact exporter.");
+                throw std::runtime_error("Unable to start command '" + args.front() + "'.");
             if (pid == 0)
             {
                 std::vector<char *> argv;
@@ -214,7 +238,7 @@ namespace alfs::runner
                     argv.push_back(const_cast<char *>(arg.c_str()));
                 argv.push_back(nullptr);
                 execvp(argv.front(), argv.data());
-                std::perror("tar");
+                std::perror(args.front().c_str());
                 _exit(127);
             }
 
@@ -225,6 +249,90 @@ namespace alfs::runner
                     throw std::runtime_error("Unable to wait for artifact exporter.");
             }
             return WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+        }
+
+        std::string lowercase(std::string value)
+        {
+            std::transform(value.begin(), value.end(), value.begin(),
+                           [](unsigned char ch)
+                           { return static_cast<char>(std::tolower(ch)); });
+            return value;
+        }
+
+        std::string file_digest(const std::filesystem::path &path,
+                                const std::string &algorithm)
+        {
+            const std::string normalized_algorithm = lowercase(algorithm);
+            const EVP_MD *digest_type = nullptr;
+            if (normalized_algorithm == "sha256")
+                digest_type = EVP_sha256();
+            else if (normalized_algorithm == "md5")
+                digest_type = EVP_md5();
+            else
+                throw std::runtime_error("Unsupported checksum algorithm '" + algorithm + "'.");
+
+            std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(
+                EVP_MD_CTX_new(), EVP_MD_CTX_free);
+            if (!context || EVP_DigestInit_ex(context.get(), digest_type, nullptr) != 1)
+                throw std::runtime_error("Unable to initialize checksum for " + path.string() + ".");
+
+            std::ifstream input(path, std::ios::binary);
+            if (!input)
+                throw std::runtime_error("Unable to read source file for checksum: " + path.string());
+
+            std::array<char, 32768> buffer{};
+            while (input)
+            {
+                input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+                const std::streamsize count = input.gcount();
+                if (count > 0 &&
+                    EVP_DigestUpdate(context.get(), buffer.data(),
+                                     static_cast<size_t>(count)) != 1)
+                    throw std::runtime_error("Unable to calculate checksum for " + path.string() + ".");
+            }
+            if (input.bad())
+                throw std::runtime_error("Failed while reading source file for checksum: " + path.string());
+
+            std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+            unsigned int digest_size = 0;
+            if (EVP_DigestFinal_ex(context.get(), digest.data(), &digest_size) != 1)
+                throw std::runtime_error("Unable to finalize checksum for " + path.string() + ".");
+
+            std::ostringstream result;
+            result << std::hex << std::setfill('0');
+            for (unsigned int i = 0; i < digest_size; ++i)
+                result << std::setw(2) << static_cast<unsigned int>(digest[i]);
+            return result.str();
+        }
+
+        void verify_artifact_checksum(const core::SourceArtifact &artifact,
+                                      const std::filesystem::path &path)
+        {
+            if (artifact.checksum.empty())
+                return;
+            const std::string actual = file_digest(path, artifact.hash_algo);
+            if (lowercase(actual) != lowercase(artifact.checksum))
+                throw std::runtime_error(
+                    "Checksum mismatch for " + artifact.filename + ": expected " +
+                    artifact.checksum + ", got " + actual + ".");
+        }
+
+        bool is_archive_filename(const std::string &filename)
+        {
+            return filename.ends_with(".tar.xz") || filename.ends_with(".tar.gz") ||
+                   filename.ends_with(".tar.bz2") || filename.ends_with(".tar.zst") ||
+                   filename.ends_with(".tgz") || filename.ends_with(".tar");
+        }
+
+        std::string archive_stem(const std::string &filename)
+        {
+            for (const std::string_view suffix :
+                 {".tar.xz", ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz", ".tar"})
+            {
+                if (filename.ends_with(suffix))
+                    return filename.substr(0, filename.size() - suffix.size());
+            }
+            return filename;
         }
 
         void export_rootfs(const core::BuildPlan &plan,
@@ -330,7 +438,8 @@ namespace alfs::runner
 
         BuildProgress progress;
         const std::string fingerprint = plan_fingerprint(plan);
-        const std::string legacy_fingerprint = legacy_plan_fingerprint(plan);
+        const std::string legacy_fingerprint =
+            fingerprint_without_bootstrap_setup(plan, true);
         const auto checkpoint_path = opts_.log_dir / "build-state.json";
         if (opts_.resume)
         {
@@ -366,6 +475,100 @@ namespace alfs::runner
             std::filesystem::create_directories(opts_.log_dir);
             save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir, opts_.sources_dir,
                                 opts_.run_tests, progress);
+
+            if (!progress.bootstrap_completed)
+            {
+                if (chmod(opts_.sources_dir.c_str(),
+                          S_IRWXU | S_IRWXG | S_IRWXO | S_ISVTX) != 0)
+                    throw std::runtime_error(
+                        "Unable to set writable sticky permissions on " +
+                        opts_.sources_dir.string() + ": " + std::strerror(errno));
+
+                for (const std::string &command : plan.bootstrap_layout_commands)
+                {
+                    std::cout << "[BOOTSTRAP] " << command << "\n";
+                    const int rc = jail_.run_in_context(
+                        core::ExecContext::HostCrossUser, command, {},
+                        opts_.rootfs_dir, plan.host_cross_env_script);
+                    if (rc != 0)
+                    {
+                        std::cerr << "[ERROR] Chapter 4 directory setup failed with exit code "
+                                  << rc << "\n";
+                        return false;
+                    }
+                }
+                progress.bootstrap_completed = true;
+                save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir,
+                                    opts_.sources_dir, opts_.run_tests, progress);
+            }
+
+            for (const std::string &node_id : plan.execution_order)
+            {
+                const auto &node = plan.nodes.at(node_id);
+                for (const core::SourceArtifact &artifact : node.artifacts)
+                {
+                    if (artifact.filename.empty())
+                        continue;
+                    if (artifact.filename.find("..") != std::string::npos ||
+                        artifact.filename.find('/') != std::string::npos)
+                        throw std::runtime_error(
+                            "Unsafe source artifact filename: " + artifact.filename);
+
+                    const std::filesystem::path destination =
+                        opts_.sources_dir / artifact.filename;
+                    if (!std::filesystem::exists(destination))
+                    {
+                        if (artifact.url.empty())
+                            throw std::runtime_error(
+                                "Missing source file with no download URL: " +
+                                artifact.filename);
+
+                        const std::filesystem::path part_path =
+                            destination.string() + ".part";
+                        std::error_code remove_error;
+                        std::filesystem::remove(part_path, remove_error);
+                        if (remove_error)
+                            throw std::runtime_error(
+                                "Unable to remove stale download " + part_path.string() +
+                                ": " + remove_error.message());
+
+                        int rc = run_command({
+                            "curl", "-fL", "--retry", "3", "-o",
+                            part_path.string(), artifact.url});
+                        if (rc == 127)
+                        {
+                            std::filesystem::remove(part_path, remove_error);
+                            rc = run_command({
+                                "wget", "-O", part_path.string(), artifact.url});
+                        }
+                        if (rc != 0)
+                        {
+                            std::filesystem::remove(part_path, remove_error);
+                            throw std::runtime_error(
+                                "Unable to download " + artifact.filename +
+                                " (download command exit code " + std::to_string(rc) + ").");
+                        }
+                        if (!std::filesystem::is_regular_file(part_path))
+                            throw std::runtime_error(
+                                "Download did not produce a regular source file: " +
+                                part_path.string());
+
+                        std::error_code rename_error;
+                        std::filesystem::rename(part_path, destination, rename_error);
+                        if (rename_error)
+                            throw std::runtime_error(
+                                "Unable to place downloaded source " + artifact.filename +
+                                ": " + rename_error.message());
+                    }
+                    else if (!std::filesystem::is_regular_file(destination))
+                    {
+                        throw std::runtime_error(
+                            "Source artifact is not a regular file: " + destination.string());
+                    }
+
+                    verify_artifact_checksum(artifact, destination);
+                }
+            }
         }
 
         for (size_t node_index = 0; node_index < plan.execution_order.size(); ++node_index)
@@ -400,12 +603,116 @@ namespace alfs::runner
                 }
                 continue;
             }
+
+            const auto start = std::chrono::steady_clock::now();
+            std::filesystem::path workdir =
+                node.context == core::ExecContext::HostCrossUser
+                    ? opts_.sources_dir
+                    : std::filesystem::path("/sources");
+            std::optional<std::filesystem::path> extracted_source_dir;
+
+            const bool multi_package_group = std::any_of(
+                node.steps.begin(), node.steps.end(),
+                [](const core::BuildStep &step)
+                { return step.resume_unit.starts_with("package:"); });
+            const core::SourceArtifact *primary_archive = nullptr;
+            if (!multi_package_group)
+            {
+                for (const core::SourceArtifact &artifact : node.artifacts)
+                {
+                    if (!artifact.is_patch && is_archive_filename(artifact.filename))
+                    {
+                        primary_archive = &artifact;
+                        break;
+                    }
+                }
+            }
+
+            if (primary_archive)
+            {
+                const std::string stem = archive_stem(primary_archive->filename);
+                const std::filesystem::path fallback_dir = opts_.sources_dir / stem;
+
+                if (resume_unit_count > 0 &&
+                    std::filesystem::is_directory(fallback_dir))
+                {
+                    extracted_source_dir = fallback_dir;
+                }
+                else
+                {
+                    if (resume_unit_count == 0)
+                    {
+                        std::vector<std::filesystem::path> stale_directories;
+                        for (const auto &entry :
+                             std::filesystem::directory_iterator(opts_.sources_dir))
+                        {
+                            if (!entry.is_directory())
+                                continue;
+                            stale_directories.push_back(entry.path());
+                        }
+                        for (const std::filesystem::path &stale_directory :
+                             stale_directories)
+                        {
+                            std::error_code remove_error;
+                            std::filesystem::remove_all(stale_directory, remove_error);
+                            if (remove_error)
+                                throw std::runtime_error(
+                                    "Unable to remove stale source tree " +
+                                    stale_directory.string() + ": " +
+                                    remove_error.message());
+                        }
+                    }
+
+                    std::set<std::string> existing_entries;
+                    for (const auto &entry :
+                         std::filesystem::directory_iterator(opts_.sources_dir))
+                        existing_entries.insert(entry.path().filename().string());
+
+                    const std::filesystem::path archive_path =
+                        opts_.sources_dir / primary_archive->filename;
+                    const int extract_rc = run_command({
+                        "tar", "-xf", archive_path.string(), "-C",
+                        opts_.sources_dir.string()});
+                    if (extract_rc != 0)
+                        throw std::runtime_error(
+                            "Unable to extract " + primary_archive->filename +
+                            " (tar exit code " + std::to_string(extract_rc) + ").");
+
+                    std::vector<std::filesystem::path> new_directories;
+                    for (const auto &entry :
+                         std::filesystem::directory_iterator(opts_.sources_dir))
+                    {
+                        if (existing_entries.contains(entry.path().filename().string()))
+                            continue;
+                        if (entry.is_directory())
+                            new_directories.push_back(entry.path());
+                    }
+
+                    if (new_directories.size() == 1)
+                        extracted_source_dir = new_directories.front();
+                    else if (std::filesystem::is_directory(fallback_dir))
+                        extracted_source_dir = fallback_dir;
+                    else if (new_directories.empty())
+                        throw std::runtime_error(
+                            "Unable to determine the extracted source directory for " +
+                            primary_archive->filename + ".");
+                    else
+                        throw std::runtime_error(
+                            "Archive " + primary_archive->filename +
+                            " created multiple top-level directories and has no matching archive stem.");
+                }
+
+                workdir = node.context == core::ExecContext::HostCrossUser
+                    ? *extracted_source_dir
+                    : std::filesystem::path("/sources") /
+                          extracted_source_dir->filename();
+            }
+
             auto env = node.env_overrides;
             env["MAKEFLAGS"] = "-j" + std::to_string(opts_.jobs);
             if (node.context == core::ExecContext::ChrootRoot ||
                 node.context == core::ExecContext::ChrootUnprivileged)
                 env["LFS"] = "/";
-            auto start = std::chrono::steady_clock::now();
             for (const auto &step : node.steps)
             {
                 if (!step.resume_unit.empty() && unit_index < resume_unit_count)
@@ -426,10 +733,8 @@ namespace alfs::runner
                     for (const auto &cmd : step.commands)
                     {
                         int rc = jail_.run_in_context(
-                            node.context, cmd, env,
-                            node.context == core::ExecContext::HostCrossUser
-                                ? opts_.sources_dir
-                                : std::filesystem::path("/sources"));
+                            node.context, cmd, env, workdir,
+                            plan.host_cross_env_script);
                         if (rc != 0 && !step.allow_failure)
                         {
                             std::cerr << "[ERROR] Package " << node.node_id
@@ -449,6 +754,16 @@ namespace alfs::runner
                     std::cout << "[OK]    " << node.node_id << "/" << step.resume_unit
                               << " completed\n";
                 }
+            }
+            if (extracted_source_dir)
+            {
+                std::error_code cleanup_error;
+                std::filesystem::remove_all(*extracted_source_dir, cleanup_error);
+                if (cleanup_error)
+                    throw std::runtime_error(
+                        "Package succeeded, but source cleanup failed for " +
+                        extracted_source_dir->string() + ": " +
+                        cleanup_error.message());
             }
             const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
                                      std::chrono::steady_clock::now() - start)

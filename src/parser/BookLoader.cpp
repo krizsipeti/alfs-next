@@ -763,6 +763,135 @@ namespace alfs::parser
         return parse_package_xml_impl(resolved_xml_content, context);
     }
 
+    void BookLoader::extract_bootstrap_setup(
+        const std::filesystem::path &book_root,
+        std::string_view init_system,
+        BuildPlan &plan)
+    {
+        namespace fs = std::filesystem;
+        EntityResolver entities;
+        entities.load_book_entities(book_root);
+
+        const auto load_document = [&](const fs::path &path, pugi::xml_document &document)
+        {
+            std::ifstream input(path);
+            if (!input)
+                return false;
+
+            std::stringstream buffer;
+            buffer << input.rdbuf();
+            const std::string raw_xml = buffer.str();
+            EntityResolver file_entities = entities;
+            file_entities.load_inline_doctype(raw_xml, path.parent_path());
+            const std::string expanded = file_entities.expand(raw_xml);
+            const pugi::xml_parse_result result = document.load_string(expanded.c_str());
+            if (!result)
+                throw std::runtime_error(
+                    "Unable to parse bootstrap XML " + path.string() + ": " + result.description());
+            return true;
+        };
+
+        const fs::path layout_path = book_root / "chapter04" / "creatingminlayout.xml";
+        pugi::xml_document layout_document;
+        if (load_document(layout_path, layout_document))
+        {
+            for (pugi::xpath_node screen_node :
+                 layout_document.select_nodes(".//screen"))
+            {
+                const pugi::xml_node screen = screen_node.node();
+                if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
+                    !matches_revision(screen, init_system))
+                    continue;
+
+                for (pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
+                {
+                    const pugi::xml_node userinput = input_node.node();
+                    if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
+                        !matches_revision(userinput, init_system))
+                        continue;
+                    std::string command;
+                    collect_text_recursive(userinput, init_system, command);
+                    command = trim_text(std::move(command));
+                    std::istringstream command_lines(command);
+                    std::ostringstream filtered_command;
+                    std::string line;
+                    bool has_filtered_line = false;
+                    while (std::getline(command_lines, line))
+                    {
+                        const std::string trimmed_line = trim_text(line);
+                        if (trimmed_line.starts_with("chown") ||
+                            line.find("chown -R root:root") != std::string::npos)
+                            continue;
+                        if (has_filtered_line)
+                            filtered_command << '\n';
+                        filtered_command << line;
+                        has_filtered_line = true;
+                    }
+                    command = trim_text(filtered_command.str());
+                    if (!command.empty())
+                        plan.bootstrap_layout_commands.push_back(std::move(command));
+                }
+            }
+        }
+
+        const fs::path environment_path = book_root / "chapter04" / "settingenviron.xml";
+        pugi::xml_document environment_document;
+        if (!load_document(environment_path, environment_document))
+            return;
+
+        for (pugi::xpath_node screen_node :
+             environment_document.select_nodes(".//screen"))
+        {
+            const pugi::xml_node screen = screen_node.node();
+            if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
+                !matches_revision(screen, init_system))
+                continue;
+
+            for (pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
+            {
+                const pugi::xml_node userinput = input_node.node();
+                if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
+                    !matches_revision(userinput, init_system))
+                    continue;
+
+                std::string command;
+                collect_text_recursive(userinput, init_system, command);
+                const auto bashrc = command.find("cat > ~/.bashrc");
+                if (bashrc == std::string::npos)
+                    continue;
+                const auto heredoc = command.find("<< \"EOF\"", bashrc);
+                if (heredoc == std::string::npos)
+                    continue;
+
+                size_t body_start = heredoc + std::string_view("<< \"EOF\"").size();
+                while (body_start < command.size() &&
+                       (command[body_start] == '\r' || command[body_start] == '\n'))
+                    ++body_start;
+                size_t body_end = command.find("\nEOF", body_start);
+                if (body_end == std::string::npos)
+                    continue;
+
+                std::string body = command.substr(body_start, body_end - body_start);
+                std::istringstream lines(body);
+                std::string line;
+                std::string normalized_script;
+                while (std::getline(lines, line))
+                {
+                    const std::string trimmed = trim_text(line);
+                    if (trimmed.starts_with("LFS=") && !trimmed.starts_with("LFS_TGT"))
+                        line = "LFS=$LFS";
+                    else if (trimmed == "PATH=/usr/bin")
+                        line = "PATH=/usr/bin:/usr/sbin:/bin:/sbin";
+                    if (!normalized_script.empty())
+                        normalized_script.push_back('\n');
+                    normalized_script += line;
+                }
+                plan.host_cross_env_script = trim_text(std::move(normalized_script));
+                return;
+            }
+        }
+    }
+
     std::optional<PackageNode> BookLoader::parse_package_xml_impl(
         const std::string &resolved_xml_content,
         ExecContext default_context) const

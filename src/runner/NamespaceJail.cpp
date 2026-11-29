@@ -16,7 +16,8 @@ namespace alfs::runner
         core::ExecContext context,
         const std::string &script,
         const std::map<std::string, std::string> &env,
-        const std::filesystem::path &workdir) const
+        const std::filesystem::path &workdir,
+        const std::string &env_preamble) const
     {
         const auto rootfs = std::filesystem::absolute(rootfs_dir_).lexically_normal();
         std::vector<std::string> args = {
@@ -48,8 +49,12 @@ namespace alfs::runner
             args.insert(args.end(), {"--setenv", key, value});
         if (!workdir.empty())
             args.insert(args.end(), {"--chdir", workdir.string()});
+        std::string command = "set -e\n";
+        if (context == core::ExecContext::HostCrossUser && !env_preamble.empty())
+            command += "export LFS\n" + env_preamble + "\n";
+        command += script;
         args.insert(args.end(), {"--", "/bin/bash", "--noprofile", "--norc", "-c",
-                                 "set -e\n" + script});
+                                 std::move(command)});
 
         pid_t pid = fork();
         if (pid < 0)

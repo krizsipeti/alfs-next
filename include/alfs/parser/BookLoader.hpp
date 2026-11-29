@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace alfs::parser
@@ -24,6 +25,11 @@ public:
 
     std::vector<core::PackageNode> load_book_directory(
         const std::filesystem::path &book_root) const;
+
+    static void extract_bootstrap_setup(
+        const std::filesystem::path &book_root,
+        std::string_view init_system,
+        core::BuildPlan &plan);
 
     const BookPolicy &policy() const;
     const std::string &init_system() const;

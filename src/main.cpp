@@ -155,6 +155,8 @@ int main(int argc, char **argv)
             plan.host_requirements_book = use_mlfs_base ? "mlfs" : "lfs";
             plan.host_requirements_script =
                 alfs::parser::HostRequirements::extract_script(host_book);
+            alfs::parser::BookLoader::extract_bootstrap_setup(
+                host_book, cfg.init_system, plan);
             for (const auto &repo : alfs::parser::BookFetcher::default_repos(cfg))
             {
                 if (std::filesystem::exists(std::filesystem::path(repo.target_dir) / ".git"))

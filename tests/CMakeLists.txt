@@ -14,6 +14,14 @@ add_executable(test_host_requirements test_host_requirements.cpp)
 target_link_libraries(test_host_requirements PRIVATE alfs_core)
 add_test(NAME HostRequirementsTest COMMAND test_host_requirements)
 
+add_executable(test_bootstrap test_bootstrap.cpp)
+target_link_libraries(test_bootstrap PRIVATE alfs_core)
+add_test(NAME BookBootstrapTest COMMAND test_bootstrap)
+
+add_executable(test_source_lifecycle test_source_lifecycle.cpp)
+target_link_libraries(test_source_lifecycle PRIVATE alfs_core)
+add_test(NAME SourceArtifactLifecycleTest COMMAND test_source_lifecycle)
+
 add_executable(test_artifact test_artifact.cpp)
 target_link_libraries(test_artifact PRIVATE alfs_core)
 add_test(NAME ArtifactExportTest COMMAND test_artifact)

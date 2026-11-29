@@ -148,10 +148,18 @@ enabled in the config or with `--tests`:
 ./build/alfs-builder build --config distro.toml --plan build-plan.json --rootfs /mnt/lfs --dry-run
 ```
 
+Plans include the selected LFS or MLFS book's Chapter 4 directory and
+host-cross environment setup. A build runs the embedded host requirements
+check first, applies the directory setup, then downloads missing package
+sources and verifies their recorded checksums before building. Single-package
+source archives are extracted into the sources directory, used as the package
+working directory, and removed after success; a failed package keeps its
+extracted tree for inspection.
+
 Use `--resume` to checkpoint a successful host requirements check, completed
-build nodes, and individual packages in grouped recipes in
-`logs/build-state.json`. A resume skips the host check only if its success was
-recorded for the same plan. A failed package in a grouped recipe
+Chapter 4 setup, build nodes, and individual packages in grouped recipes in
+`logs/build-state.json`. A resume skips the host check and bootstrap only if
+their success was recorded for the same plan. A failed package in a grouped recipe
 is retried by itself; completed packages and setup steps in that recipe are
 skipped. A regular package node without internal package boundaries is retried
 from its beginning. Resume requires the same build plan, root filesystem,

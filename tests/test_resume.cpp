@@ -67,7 +67,9 @@ int main()
     assert(checkpoint_file);
     nlohmann::json checkpoint;
     checkpoint_file >> checkpoint;
+    assert(checkpoint["version"] == 4);
     assert(checkpoint["host_requirements_passed"] == true);
+    assert(checkpoint["bootstrap_completed"] == true);
     assert(checkpoint["completed_nodes"] == nlohmann::json::array({"test:first"}));
     assert(checkpoint["completed_units"].size() == 2);
     assert(checkpoint["completed_units"][0]["unit_id"] == "download:list");
