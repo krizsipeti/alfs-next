@@ -223,6 +223,79 @@ int main()
                 chroot_state["chroot_setup_completed"] == true,
             "Checkpoint v6 should persist completed Chapter 7 setup");
 
+    const fs::path profile_root = temp_root / "profile-environment";
+    const fs::path profile_rootfs = profile_root / "rootfs";
+    test_helpers::prepare_chroot_bash(profile_rootfs);
+    fs::create_directories(profile_rootfs / "etc" / "profile.d");
+    alfs::core::PackageNode profile_kernel;
+    profile_kernel.node_id = "lfs:ch-bootable-kernel";
+    profile_kernel.xml_id = "ch-bootable-kernel";
+    profile_kernel.name = "Kernel setup trigger";
+    profile_kernel.context = alfs::core::ExecContext::ChrootRoot;
+    alfs::core::PackageNode profile_writer;
+    profile_writer.node_id = "glfs:xorg-env";
+    profile_writer.name = "Xorg environment";
+    profile_writer.context = alfs::core::ExecContext::ChrootRoot;
+    profile_writer.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"printf '%s\\n' 'export XORG_CONFIG=\"--prefix=/usr\"' "
+         "> /etc/profile.d/xorg.sh; source /etc/profile; "
+         "test \"$XORG_CONFIG\" = \"--prefix=/usr\""},
+        false});
+    alfs::core::PackageNode host_cross_check;
+    host_cross_check.node_id = "test:host-cross-profile-isolation";
+    host_cross_check.name = host_cross_check.node_id;
+    host_cross_check.context = alfs::core::ExecContext::HostCrossUser;
+    host_cross_check.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"test -z \"${XORG_CONFIG+x}\""},
+        false});
+    alfs::core::PackageNode profile_consumer;
+    profile_consumer.node_id = "glfs:xorg-consumer";
+    profile_consumer.name = "Xorg environment consumer";
+    profile_consumer.context = alfs::core::ExecContext::ChrootRoot;
+    profile_consumer.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"test \"$XORG_CONFIG\" = \"--prefix=/usr\""},
+        false});
+    alfs::core::PackageNode unprivileged_profile_consumer;
+    unprivileged_profile_consumer.node_id = "glfs:xorg-unprivileged-consumer";
+    unprivileged_profile_consumer.name = "Unprivileged Xorg environment consumer";
+    unprivileged_profile_consumer.context = alfs::core::ExecContext::ChrootUnprivileged;
+    unprivileged_profile_consumer.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"test \"$XORG_CONFIG\" = \"--prefix=/usr\""},
+        false});
+    alfs::core::BuildPlan profile_plan;
+    profile_plan.profile = "lfs";
+    profile_plan.host_requirements_book = "lfs";
+    profile_plan.host_requirements_script =
+        "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    profile_plan.execution_order = {
+        profile_kernel.node_id, profile_writer.node_id, host_cross_check.node_id,
+        profile_consumer.node_id, unprivileged_profile_consumer.node_id};
+    for (const auto &node : {profile_kernel, profile_writer, host_cross_check,
+                             profile_consumer, unprivileged_profile_consumer})
+        profile_plan.nodes.emplace(node.node_id, node);
+    alfs::runner::BuildOptions profile_options;
+    profile_options.rootfs_dir = profile_rootfs;
+    profile_options.sources_dir = profile_rootfs / "sources";
+    profile_options.log_dir = profile_root / "logs";
+    profile_options.output_file = profile_root / "rootfs.tar.zst";
+    alfs::runner::Executor profile_executor(profile_options);
+    require(profile_executor.execute_plan(profile_plan),
+            "Chroot profile variables should persist without leaking into HostCrossUser");
+    require(fs::is_regular_file(profile_rootfs / "etc" / "profile"),
+            "System configuration should create a missing /etc/profile");
+    {
+        std::ifstream profile_file(profile_rootfs / "etc" / "profile");
+        const std::string profile_contents(
+            (std::istreambuf_iterator<char>(profile_file)),
+            std::istreambuf_iterator<char>());
+        require(profile_contents.find("/etc/profile.d/*.sh") != std::string::npos,
+                "Default /etc/profile should source profile.d scripts");
+    }
+
     const fs::path dry_run_root = temp_root / "dry-run";
     auto dry_run_package = make_host_package("test:dry-run-archive");
     dry_run_package.context = alfs::core::ExecContext::ChrootRoot;

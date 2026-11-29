@@ -528,6 +528,16 @@ namespace alfs::runner
 
             const std::filesystem::path etc = rootfs / "etc";
             write_file_if_missing(etc / "hostname", hostname + "\n");
+            write_file_if_missing(
+                etc / "profile",
+                "if [ -d /etc/profile.d ]; then\n"
+                "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
+                "    if [ -r \"$_alfs_profile\" ]; then\n"
+                "      . \"$_alfs_profile\" || true\n"
+                "    fi\n"
+                "  done\n"
+                "  unset _alfs_profile\n"
+                "fi\n");
 
             const std::filesystem::path hosts = etc / "hosts";
             const std::string hosts_contents =

@@ -78,6 +78,20 @@ namespace alfs::runner
         if (context == core::ExecContext::ChrootUnprivileged)
             args.insert(args.end(), {"--uid", "65534", "--gid", "65534"});
         std::string command = "set -e\n";
+        if (context == core::ExecContext::ChrootRoot ||
+            context == core::ExecContext::ChrootUnprivileged)
+        {
+            command +=
+                "if [ -d /etc/profile.d ]; then\n"
+                "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
+                "    if [ -r \"$_alfs_profile\" ]; then\n"
+                "      . \"$_alfs_profile\" || true\n"
+                "    fi\n"
+                "  done\n"
+                "  unset _alfs_profile\n"
+                "fi\n"
+                "set -e\n";
+        }
         if (context == core::ExecContext::HostCrossUser && !env_preamble.empty())
             command += "export LFS\n" + env_preamble + "\n";
         command += script;
