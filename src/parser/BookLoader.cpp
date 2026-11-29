@@ -286,28 +286,6 @@ namespace alfs::parser
             std::string_view init_system)
         {
             std::vector<SourceArtifact> artifacts;
-            std::string package_text;
-            collect_text_recursive(pkg_sect, init_system, package_text);
-            std::vector<std::pair<std::string, std::string>> package_checksums;
-            const std::regex checksum_regex(
-                R"((SHA256|MD5)\s+sum:\s*([a-fA-F0-9]{64}|[a-fA-F0-9]{32}))",
-                std::regex::icase);
-            for (std::sregex_iterator it(package_text.begin(), package_text.end(), checksum_regex),
-                 end;
-                 it != end;
-                 ++it)
-            {
-                std::string algo = (*it)[1].str();
-                std::transform(algo.begin(), algo.end(), algo.begin(),
-                               [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-                if (algo == "sha256")
-                    algo = "sha256";
-                else
-                    algo = "md5";
-                package_checksums.emplace_back(algo, (*it)[2].str());
-            }
-
-            size_t artifact_index = 0;
             for (pugi::xpath_node item : pkg_sect.select_nodes(".//listitem/para"))
             {
                 pugi::xml_node para = item.node();
@@ -349,14 +327,40 @@ namespace alfs::parser
                     art.hash_algo = "md5";
                     art.checksum = match[1].str();
                 }
-                else if (artifact_index < package_checksums.size())
+                else
                 {
-                    art.hash_algo = package_checksums[artifact_index].first;
-                    art.checksum = package_checksums[artifact_index].second;
+                    pugi::xml_node download_item = para.parent();
+                    pugi::xml_node itemizedlist = download_item.parent();
+                    bool found_download_item = false;
+                    for (pugi::xml_node sibling : itemizedlist.children("listitem"))
+                    {
+                        if (sibling == download_item)
+                        {
+                            found_download_item = true;
+                            continue;
+                        }
+                        if (!found_download_item)
+                            continue;
+                        std::string sibling_text;
+                        collect_text_recursive(sibling, init_system, sibling_text);
+                        if (std::regex_search(sibling_text, match,
+                                              std::regex(R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))")))
+                        {
+                            art.hash_algo = "sha256";
+                            art.checksum = match[1].str();
+                            break;
+                        }
+                        if (std::regex_search(sibling_text, match,
+                                              std::regex(R"(MD5\s+sum:\s*([a-fA-F0-9]{32}))")))
+                        {
+                            art.hash_algo = "md5";
+                            art.checksum = match[1].str();
+                            break;
+                        }
+                    }
                 }
 
                 artifacts.push_back(std::move(art));
-                ++artifact_index;
             }
             return artifacts;
         }

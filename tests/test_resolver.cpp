@@ -175,6 +175,33 @@ ninja install</userinput></screen>
     assert(preserved_artifact.hash_algo == "sha256");
     assert(preserved_artifact.checksum == "preserved-checksum");
 
+    auto blfs_loader = make_book_loader(BookSource::BLFS, "systemd");
+    const std::string freetype_xml = R"(
+<sect1 id="freetype2">
+  <sect2 role="package">
+    <bridgehead renderas="sect3">Package Information</bridgehead>
+    <itemizedlist spacing="compact">
+      <listitem><para><ulink url="https://example.com/freetype-2.15.0.tar.xz"/></para></listitem>
+      <listitem><para>Download MD5 sum: 65d0c613b22d21bb909425c908627689</para></listitem>
+    </itemizedlist>
+    <bridgehead renderas="sect3">Additional Downloads</bridgehead>
+    <itemizedlist spacing="compact">
+      <title>Additional Documentation</title>
+      <listitem><para><ulink url="https://example.com/freetype-doc-2.15.0.tar.xz"/></para></listitem>
+      <listitem><para>Download MD5 sum: 1781080adc7e1ef41a94745e5daf8620</para></listitem>
+    </itemizedlist>
+  </sect2>
+</sect1>)";
+    auto blfs_freetype = blfs_loader->parse_package_xml(freetype_xml);
+    assert(blfs_freetype.has_value());
+    assert(blfs_freetype->artifacts.size() == 2);
+    assert(blfs_freetype->artifacts[0].filename == "freetype-2.15.0.tar.xz");
+    assert(blfs_freetype->artifacts[0].hash_algo == "md5");
+    assert(blfs_freetype->artifacts[0].checksum == "65d0c613b22d21bb909425c908627689");
+    assert(blfs_freetype->artifacts[1].filename == "freetype-doc-2.15.0.tar.xz");
+    assert(blfs_freetype->artifacts[1].hash_algo == "md5");
+    assert(blfs_freetype->artifacts[1].checksum == "1781080adc7e1ef41a94745e5daf8620");
+
     auto mlfs_dbus = mlfs_first;
     mlfs_dbus.node_id = "mlfs:ch-system-dbus";
     mlfs_dbus.xml_id = "ch-system-dbus";
