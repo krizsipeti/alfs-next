@@ -468,6 +468,12 @@ namespace alfs::runner
             progress.host_requirements_passed = true;
         }
 
+        if (opts_.dry_run)
+        {
+            for (const std::string &command : plan.bootstrap_layout_commands)
+                std::cout << "[DRY-RUN BOOTSTRAP] " << command << "\n";
+        }
+
         if (!opts_.dry_run)
         {
             std::filesystem::create_directories(opts_.rootfs_dir);
@@ -584,8 +590,29 @@ namespace alfs::runner
             const size_t resume_unit_count =
                 node_index == progress.completed_nodes.size() ? progress.completed_units.size() : 0;
             size_t unit_index = 0;
+            const bool multi_package_group = std::any_of(
+                node.steps.begin(), node.steps.end(),
+                [](const core::BuildStep &step)
+                { return step.resume_unit.starts_with("package:"); });
+            const core::SourceArtifact *primary_archive = nullptr;
+            if (!multi_package_group)
+            {
+                for (const core::SourceArtifact &artifact : node.artifacts)
+                {
+                    if (!artifact.is_patch && is_archive_filename(artifact.filename))
+                    {
+                        primary_archive = &artifact;
+                        break;
+                    }
+                }
+            }
+
             if (opts_.dry_run)
             {
+                if (primary_archive)
+                    std::cout << "[DRY-RUN EXTRACT] tar -xf "
+                              << (opts_.sources_dir / primary_archive->filename).string()
+                              << " -C " << opts_.sources_dir.string() << "\n";
                 for (const auto &step : node.steps)
                 {
                     if (!step.resume_unit.empty() && unit_index < resume_unit_count)
@@ -610,23 +637,6 @@ namespace alfs::runner
                     ? opts_.sources_dir
                     : std::filesystem::path("/sources");
             std::optional<std::filesystem::path> extracted_source_dir;
-
-            const bool multi_package_group = std::any_of(
-                node.steps.begin(), node.steps.end(),
-                [](const core::BuildStep &step)
-                { return step.resume_unit.starts_with("package:"); });
-            const core::SourceArtifact *primary_archive = nullptr;
-            if (!multi_package_group)
-            {
-                for (const core::SourceArtifact &artifact : node.artifacts)
-                {
-                    if (!artifact.is_patch && is_archive_filename(artifact.filename))
-                    {
-                        primary_archive = &artifact;
-                        break;
-                    }
-                }
-            }
 
             if (primary_archive)
             {

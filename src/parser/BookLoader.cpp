@@ -1,6 +1,7 @@
 #include "alfs/parser/BookLoader.hpp"
 #include "alfs/parser/EntityResolver.hpp"
 #include <pugixml.hpp>
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -380,6 +381,35 @@ namespace alfs::parser
             return text.substr(first, last - first + 1);
         }
 
+        bool is_source_archive(std::string_view filename)
+        {
+            return filename.ends_with(".tar.xz") || filename.ends_with(".tar.gz") ||
+                   filename.ends_with(".tar.bz2") || filename.ends_with(".tar.zst") ||
+                   filename.ends_with(".tgz") || filename.ends_with(".tar");
+        }
+
+        bool looks_like_downloadable_file(std::string_view filename)
+        {
+            static constexpr std::string_view extensions[] = {
+                ".tar.xz", ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz",
+                ".tar", ".zip", ".xz", ".gz", ".bz2", ".patch", ".diff", ".pdf"};
+            return std::any_of(std::begin(extensions), std::end(extensions),
+                               [filename](std::string_view extension)
+                               { return filename.ends_with(extension); });
+        }
+
+        void replace_all(std::string &text,
+                         std::string_view search,
+                         std::string_view replacement)
+        {
+            size_t position = 0;
+            while ((position = text.find(search, position)) != std::string::npos)
+            {
+                text.replace(position, search.size(), replacement);
+                position += replacement.size();
+            }
+        }
+
         std::string normalize_name(std::string_view text)
         {
             std::string normalized;
@@ -421,6 +451,12 @@ namespace alfs::parser
                     if (!matches_revision(para, init_system))
                         continue;
 
+                    std::string paragraph_text;
+                    collect_text_recursive(para, init_system, paragraph_text);
+                    if (!patch_page &&
+                        normalize_name(paragraph_text).starts_with("homepage"))
+                        continue;
+
                     for (pugi::xpath_node link_node : para.select_nodes(".//ulink"))
                     {
                         pugi::xml_node link = link_node.node();
@@ -431,16 +467,27 @@ namespace alfs::parser
                         artifact.url = trim_text(link.attribute("url").as_string());
                         if (artifact.url.empty() || artifact.url.ends_with('/'))
                             continue;
+
+                        const auto query_start = artifact.url.find_first_of("?#");
+                        const std::string_view url_path(
+                            artifact.url.data(),
+                            query_start == std::string::npos
+                                ? artifact.url.size()
+                                : query_start);
+                        const auto slash = url_path.find_last_of('/');
+                        artifact.filename = slash == std::string_view::npos
+                            ? std::string(url_path)
+                            : std::string(url_path.substr(slash + 1));
+                        if (!patch_page &&
+                            !looks_like_downloadable_file(artifact.filename))
+                            continue;
                         if (!seen_urls.insert(artifact.url).second)
                             continue;
 
-                        const auto slash = artifact.url.find_last_of('/');
-                        artifact.filename = slash == std::string::npos
-                            ? artifact.url
-                            : artifact.url.substr(slash + 1);
-                        artifact.is_patch = patch_page ||
-                            artifact.filename.find(".patch") != std::string::npos ||
-                            normalize_name(label).find("patch") != std::string::npos;
+                        artifact.is_patch = !is_source_archive(artifact.filename) &&
+                            (patch_page ||
+                             artifact.filename.find(".patch") != std::string::npos ||
+                             normalize_name(label).find("patch") != std::string::npos);
 
                         std::string entry_text;
                         collect_text_recursive(entry, init_system, entry_text);
@@ -468,9 +515,11 @@ namespace alfs::parser
         bool material_matches_node(const MaterialArtifact &material,
                                    const PackageNode &node)
         {
-            const std::string label_key = normalize_name(material.label);
+            std::string label_key = normalize_name(material.label);
             if (label_key.empty())
                 return false;
+            if (label_key == "xzutils")
+                label_key = "xz";
 
             const std::string xml_key = normalize_name(node.xml_id);
             const std::string name_key = normalize_name(node.name);
@@ -484,11 +533,30 @@ namespace alfs::parser
             if (xml_suffix == label_key)
                 return true;
 
-            if (name_key.starts_with(label_key))
+            const auto matches_name = [&](std::string_view candidate)
             {
-                const std::string remainder = name_key.substr(label_key.size());
-                return remainder.empty() || (remainder[0] >= '0' && remainder[0] <= '9') ||
+                if (!candidate.starts_with(label_key))
+                    return false;
+                const std::string_view remainder = candidate.substr(label_key.size());
+                return remainder.empty() ||
+                       (remainder.front() >= '0' && remainder.front() <= '9') ||
                        remainder.starts_with("from");
+            };
+            if (matches_name(name_key))
+                return true;
+
+            std::string lowercase_name = node.name;
+            std::transform(lowercase_name.begin(), lowercase_name.end(),
+                           lowercase_name.begin(),
+                           [](unsigned char ch)
+                           { return static_cast<char>(std::tolower(ch)); });
+            const auto from_position = lowercase_name.find(" from ");
+            if (from_position != std::string::npos)
+            {
+                const std::string parent_name =
+                    normalize_name(std::string_view(node.name).substr(from_position + 6));
+                if (matches_name(parent_name))
+                    return true;
             }
 
             return false;
@@ -1037,6 +1105,7 @@ namespace alfs::parser
 
                 std::string cmd_block;
                 collect_text_recursive(ui_node, init_system_, cmd_block);
+                replace_all(cmd_block, "<paper_size>", "A4");
 
                 if (!cmd_block.empty())
                 {

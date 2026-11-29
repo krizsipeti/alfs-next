@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <sys/wait.h>
@@ -152,6 +153,36 @@ int main()
     bootstrap_state_file >> bootstrap_state;
     require(bootstrap_state["bootstrap_completed"] == true,
             "Checkpoint should persist completed bootstrap state");
+
+    const fs::path dry_run_root = temp_root / "dry-run";
+    auto dry_run_package = make_host_package("test:dry-run-archive");
+    dry_run_package.artifacts.push_back(
+        {"", "dry-run-package.tar.xz", "", "", false});
+    dry_run_package.steps.push_back({
+        alfs::core::CommandRole::Build, {"make"}, false});
+    auto dry_run_plan = make_plan(dry_run_package);
+    dry_run_plan.bootstrap_layout_commands = {"mkdir -pv $LFS/tools"};
+    alfs::runner::BuildOptions dry_run_options;
+    dry_run_options.rootfs_dir = dry_run_root / "rootfs";
+    dry_run_options.sources_dir = dry_run_options.rootfs_dir / "sources";
+    dry_run_options.log_dir = dry_run_root / "logs";
+    dry_run_options.output_file = dry_run_root / "rootfs.tar.zst";
+    dry_run_options.dry_run = true;
+    alfs::runner::Executor dry_run_executor(dry_run_options);
+    std::ostringstream dry_run_output;
+    std::streambuf *original_output = std::cout.rdbuf(dry_run_output.rdbuf());
+    const bool dry_run_succeeded = dry_run_executor.execute_plan(dry_run_plan);
+    std::cout.rdbuf(original_output);
+    require(dry_run_succeeded, "Dry-run should complete successfully");
+    require(dry_run_output.str().find("[DRY-RUN BOOTSTRAP] mkdir -pv $LFS/tools") !=
+                std::string::npos,
+            "Dry-run should display Chapter 4 bootstrap commands");
+    require(dry_run_output.str().find("[DRY-RUN EXTRACT] tar -xf ") !=
+                std::string::npos,
+            "Dry-run should display primary archive extraction");
+    require(dry_run_output.str().find("dry-run-package.tar.xz") !=
+                std::string::npos,
+            "Dry-run extraction log should include the archive filename");
 
     const fs::path corrupt_root = temp_root / "corrupt";
     const fs::path corrupt_sources = corrupt_root / "rootfs" / "sources";

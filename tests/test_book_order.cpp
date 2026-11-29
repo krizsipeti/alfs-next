@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 
 int main()
 {
@@ -445,6 +446,140 @@ EOF</userinput></screen>
                      "glfs:xorg-evdev-driver") != driver_plan.execution_order.end());
     assert(std::find(driver_plan.execution_order.begin(), driver_plan.execution_order.end(),
                      "glfs:xorg-input-drivers") == driver_plan.execution_order.end());
+
+    const auto mlfs_material_root = temp_root / "mlfs-materials";
+    for (const std::string &chapter :
+         {"chapter03", "chapter05", "chapter06", "chapter08"})
+        fs::create_directories(mlfs_material_root / chapter);
+    {
+        std::ofstream packages(mlfs_material_root / "chapter03" / "packages.xml");
+        packages << R"(<sect1><variablelist>
+  <varlistentry><term>GCC (16.2.0):</term><listitem>
+    <para>Home page: <ulink url="https://gcc.gnu.org"/></para>
+    <para>Download: <ulink url="https://downloads.test/gcc-16.2.0.tar.xz"/></para>
+    <para>MD5 sum: 11111111111111111111111111111111</para>
+  </listitem></varlistentry>
+  <varlistentry><term>Elfutils (0.197):</term><listitem>
+    <para>Home page: <ulink url="https://sourceware.org/elfutils"/></para>
+    <para>Download: <ulink url="https://downloads.test/elfutils-0.197.tar.xz"/></para>
+    <para>MD5 sum: 22222222222222222222222222222222</para>
+  </listitem></varlistentry>
+  <varlistentry><term>Xz Utils (5.8.4):</term><listitem>
+    <para>Home page: <ulink url="https://tukaani.org/xz/"/></para>
+    <para>Download: <ulink url="https://downloads.test/xz-5.8.4.tar.xz"/></para>
+    <para>MD5 sum: 33333333333333333333333333333333</para>
+  </listitem></varlistentry>
+  <varlistentry><term>Patch (2.8.1):</term><listitem>
+    <para>Home page: <ulink url="https://savannah.gnu.org/projects/patch"/></para>
+    <para>Download: <ulink url="https://downloads.test/patch-2.8.1.tar.xz"/></para>
+    <para>MD5 sum: 44444444444444444444444444444444</para>
+  </listitem></varlistentry>
+  <varlistentry><term>Meson (1.0.0):</term><listitem>
+    <para>Home page: <ulink url="https://mesonbuild.com/archive.tar.xz"/></para>
+    <para>Download: <ulink url="https://downloads.test/meson-1.0.0.tar.gz"/></para>
+    <para>MD5 sum: 55555555555555555555555555555555</para>
+  </listitem></varlistentry>
+</variablelist></sect1>)";
+    }
+
+    const auto write_mlfs_package =
+        [&](const std::string &chapter, const std::string &filename,
+            const std::string &id, const std::string &title)
+    {
+        std::ofstream package(mlfs_material_root / chapter / filename);
+        package << "<sect1 id=\"" << id << "\"><title>" << title
+                << "</title><sect2 role=\"package\"/><sect2 role=\"installation\">"
+                << "<screen><userinput>true</userinput></screen>"
+                << "</sect2></sect1>";
+    };
+    write_mlfs_package("chapter05", "libstdcpp.xml", "ch-tools-libstdcpp",
+                       "Libstdc++ from GCC-16.2.0");
+    write_mlfs_package("chapter06", "xz-tools.xml", "ch-tools-xz",
+                       "Xz-5.8.4");
+    write_mlfs_package("chapter06", "patch-tools.xml", "ch-tools-patch",
+                       "Patch-2.8.1");
+    write_mlfs_package("chapter08", "libelf.xml", "ch-system-libelf",
+                       "Libelf from Elfutils-0.197");
+    write_mlfs_package("chapter08", "xz-system.xml", "ch-system-xz",
+                       "Xz-5.8.4");
+    write_mlfs_package("chapter08", "patch-system.xml", "ch-system-patch",
+                       "Patch-2.8.1");
+    write_mlfs_package("chapter08", "meson.xml", "ch-system-meson",
+                       "Meson-1.0.0");
+    {
+        std::ofstream groff(mlfs_material_root / "chapter08" / "groff.xml");
+        groff << R"(<sect1 id="ch-system-groff"><title>Groff-1.0</title>
+  <sect2 role="package"/>
+  <sect2 role="installation">
+    <screen><userinput>PAGE=<replaceable>&lt;paper_size&gt;</replaceable> ./configure --prefix=/usr</userinput></screen>
+  </sect2>
+</sect1>)";
+    }
+
+    const auto mlfs_material_nodes =
+        ([&]()
+         {
+             auto loader = alfs::parser::make_book_loader(
+                 alfs::core::BookSource::MLFS, "systemd");
+             return loader->load_book_directory(mlfs_material_root);
+         })();
+    const auto find_mlfs_node = [&](const std::string &id)
+    {
+        return std::find_if(
+            mlfs_material_nodes.begin(), mlfs_material_nodes.end(),
+            [&](const auto &node) { return node.node_id == id; });
+    };
+    const auto require = [](bool condition, const char *message)
+    {
+        if (!condition)
+            throw std::runtime_error(message);
+    };
+
+    const auto libstdcpp = find_mlfs_node("mlfs:ch-tools-libstdcpp");
+    require(libstdcpp != mlfs_material_nodes.end() &&
+                std::any_of(libstdcpp->artifacts.begin(), libstdcpp->artifacts.end(),
+                            [](const auto &artifact)
+                            { return artifact.filename == "gcc-16.2.0.tar.xz"; }),
+            "Libstdc++ should inherit the GCC source artifact");
+    const auto libelf = find_mlfs_node("mlfs:ch-system-libelf");
+    require(libelf != mlfs_material_nodes.end() &&
+                std::any_of(libelf->artifacts.begin(), libelf->artifacts.end(),
+                            [](const auto &artifact)
+                            { return artifact.filename == "elfutils-0.197.tar.xz"; }),
+            "Libelf should inherit the Elfutils source artifact");
+    for (const std::string &xz_id :
+         {"mlfs:ch-tools-xz", "mlfs:ch-system-xz"})
+    {
+        const auto xz_node = find_mlfs_node(xz_id);
+        require(xz_node != mlfs_material_nodes.end() &&
+                    std::any_of(xz_node->artifacts.begin(), xz_node->artifacts.end(),
+                                [](const auto &artifact)
+                                { return artifact.filename == "xz-5.8.4.tar.xz"; }),
+                "Both Xz nodes should match the Xz Utils source artifact");
+    }
+    for (const std::string &patch_id :
+         {"mlfs:ch-tools-patch", "mlfs:ch-system-patch"})
+    {
+        const auto patch_node = find_mlfs_node(patch_id);
+        require(patch_node != mlfs_material_nodes.end() &&
+                    std::any_of(patch_node->artifacts.begin(), patch_node->artifacts.end(),
+                                [](const auto &artifact)
+                                {
+                                    return artifact.filename == "patch-2.8.1.tar.xz" &&
+                                           !artifact.is_patch;
+                                }),
+                "Patch package tarballs must not be marked as patches");
+    }
+    const auto meson = find_mlfs_node("mlfs:ch-system-meson");
+    require(meson != mlfs_material_nodes.end() && meson->artifacts.size() == 1 &&
+                meson->artifacts.front().url ==
+                    "https://downloads.test/meson-1.0.0.tar.gz",
+            "Meson homepage links must be filtered while retaining the download link");
+    const auto groff = find_mlfs_node("mlfs:ch-system-groff");
+    require(groff != mlfs_material_nodes.end() && !groff->steps.empty() &&
+                groff->steps.front().commands.front() ==
+                    "PAGE=A4 ./configure --prefix=/usr",
+            "Groff paper-size placeholders should be replaced with A4");
 
     fs::remove_all(temp_root);
     std::cout << "Book order test passed!\n";
