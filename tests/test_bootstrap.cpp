@@ -46,7 +46,7 @@ namespace
             << "<sect1>"
             << "<screen><userinput>ln -sv /proc/self/mounts /etc/mtab</userinput></screen>"
             << "<screen><userinput>cat &gt; /etc/hosts &lt;&lt; \"EOF\"\n"
-            << "<literal>127.0.0.1 localhost</literal>\nEOF</userinput></screen>"
+            << "<literal>127.0.0.1 localhost $(hostname)</literal>\nEOF</userinput></screen>"
             << "<screen><userinput>cat &gt; /etc/passwd &lt;&lt; \"EOF\"\n"
             << "<literal>root:x:0:0:root:/root:/bin/bash\n"
             << "tester:x:1000:1000:tester:/home/tester:/bin/bash</literal>\nEOF</userinput></screen>"
@@ -115,6 +115,7 @@ int main()
     write_chroot_setup(mlfs_root);
 
     alfs::core::BuildPlan lfs_plan;
+    lfs_plan.system.hostname = "test-host";
     alfs::parser::BookLoader::extract_bootstrap_setup(
         lfs_root, "systemd", lfs_plan);
     require(lfs_plan.bootstrap_layout_commands.size() == 2,
@@ -174,6 +175,12 @@ int main()
                 [](const std::string &command)
                 { return command.find("chgrp -v utmp") != std::string::npos; }),
             "Chapter 7 setup should retain chgrp commands");
+    require(std::any_of(
+                lfs_plan.chroot_setup_commands.begin(),
+                lfs_plan.chroot_setup_commands.end(),
+                [](const std::string &command)
+                { return command.find("127.0.0.1 localhost test-host") != std::string::npos; }),
+            "Chapter 7 hosts content should use the configured hostname");
     require(std::none_of(
                 lfs_plan.chroot_setup_commands.begin(),
                 lfs_plan.chroot_setup_commands.end(),
@@ -184,6 +191,7 @@ int main()
             "Chapter 7 setup should filter interactive, nodump, and other-revision commands");
 
     alfs::core::BuildPlan mlfs_plan;
+    mlfs_plan.system.hostname = "test-host";
     alfs::parser::BookLoader::extract_bootstrap_setup(
         mlfs_root, "systemd", mlfs_plan);
     require(mlfs_plan.bootstrap_layout_commands.size() == 2,

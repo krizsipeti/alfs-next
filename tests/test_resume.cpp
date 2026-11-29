@@ -24,6 +24,25 @@ namespace
     {
         nlohmann::json serialized_plan = plan;
         serialized_plan.erase("chroot_setup_commands");
+        serialized_plan.erase("system");
+        const std::string serialized = serialized_plan.dump();
+        std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+        unsigned int digest_size = 0;
+        if (EVP_Digest(serialized.data(), serialized.size(), digest.data(),
+                       &digest_size, EVP_sha256(), nullptr) != 1)
+            throw std::runtime_error("Unable to calculate test plan fingerprint.");
+
+        std::ostringstream result;
+        result << std::hex << std::setfill('0');
+        for (unsigned int i = 0; i < digest_size; ++i)
+            result << std::setw(2) << static_cast<unsigned int>(digest[i]);
+        return result.str();
+    }
+
+    std::string version_five_fingerprint(const alfs::core::BuildPlan &plan)
+    {
+        nlohmann::json serialized_plan = plan;
+        serialized_plan.erase("system");
         const std::string serialized = serialized_plan.dump();
         std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
         unsigned int digest_size = 0;
@@ -120,8 +139,8 @@ int main()
     assert(checkpoint_file);
     nlohmann::json checkpoint;
     checkpoint_file >> checkpoint;
-    require(checkpoint["version"] == 5,
-            "Build checkpoints should use schema version 5");
+    require(checkpoint["version"] == 6,
+            "Build checkpoints should use schema version 6");
     assert(checkpoint["host_requirements_passed"] == true);
     assert(checkpoint["bootstrap_completed"] == true);
     require(checkpoint["chroot_setup_completed"] == false,
@@ -133,6 +152,7 @@ int main()
 
     checkpoint["version"] = 4;
     checkpoint.erase("chroot_setup_completed");
+    checkpoint.erase("system_config_completed");
     checkpoint["plan_fingerprint"] = version_four_fingerprint(plan);
     {
         std::ofstream legacy_checkpoint(checkpoint_path, std::ios::trunc);
@@ -152,11 +172,13 @@ int main()
         Executor mismatched_resume(options);
         mismatched_resume.execute_plan(changed_plan);
     }
-    catch (const std::runtime_error &)
+    catch (const std::runtime_error &error)
     {
-        changed_plan_rejected = true;
+        changed_plan_rejected =
+            std::string(error.what()) == "Build checkpoint does not match the current plan.";
     }
-    assert(changed_plan_rejected);
+    require(changed_plan_rejected,
+            "Version 4 checkpoints should reject a changed plan");
 
     options.run_tests = true;
     bool changed_test_setting_rejected = false;
@@ -165,12 +187,26 @@ int main()
         Executor mismatched_resume(options);
         mismatched_resume.execute_plan(plan);
     }
-    catch (const std::runtime_error &)
+    catch (const std::runtime_error &error)
     {
-        changed_test_setting_rejected = true;
+        changed_test_setting_rejected =
+            std::string(error.what()) ==
+            "Build checkpoint was created with a different test-suite setting.";
     }
-    assert(changed_test_setting_rejected);
+    require(changed_test_setting_rejected,
+            "Version 4 fingerprints should match before checking build options");
     options.run_tests = false;
+
+    checkpoint["version"] = 5;
+    checkpoint["chroot_setup_completed"] = false;
+    checkpoint.erase("system_config_completed");
+    checkpoint["plan_fingerprint"] = version_five_fingerprint(plan);
+    {
+        std::ofstream legacy_checkpoint(checkpoint_path, std::ios::trunc);
+        legacy_checkpoint << checkpoint.dump(2) << '\n';
+        require(static_cast<bool>(legacy_checkpoint),
+                "Unable to prepare a version 5 checkpoint for migration testing");
+    }
 
     Executor resumed_build(options);
     const bool resumed_build_succeeded = resumed_build.execute_plan(plan);

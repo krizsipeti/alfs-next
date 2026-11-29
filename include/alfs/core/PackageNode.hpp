@@ -108,6 +108,22 @@ namespace alfs::core
             steps, estimated_sbu, create_snapshot_after)
     };
 
+    struct SystemConfig
+    {
+        std::string hostname = "lfs";
+        std::string timezone = "UTC";
+        std::string locale = "C.UTF-8";
+        std::string keymap = "us";
+        std::string paper_size = "A4";
+        std::string kernel_config;
+        std::string root_device = "/dev/sda2";
+        std::string root_fstype = "ext4";
+
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
+            SystemConfig, hostname, timezone, locale, keymap, paper_size,
+            kernel_config, root_device, root_fstype)
+    };
+
     struct BuildPlan
     {
         std::string schema_version = "3.0.0";
@@ -119,6 +135,7 @@ namespace alfs::core
         std::vector<std::string> bootstrap_layout_commands;
         std::string host_cross_env_script;
         std::vector<std::string> chroot_setup_commands;
+        SystemConfig system;
         std::map<std::string, std::string> book_revisions;
         std::vector<std::string> execution_order;
         std::map<std::string, PackageNode> nodes;
@@ -128,7 +145,7 @@ namespace alfs::core
             BuildPlan, schema_version, distro_name, profile, target_arch,
             host_requirements_book, host_requirements_script,
             bootstrap_layout_commands, host_cross_env_script,
-            chroot_setup_commands, book_revisions,
+            chroot_setup_commands, system, book_revisions,
             execution_order, nodes, warnings)
     };
 

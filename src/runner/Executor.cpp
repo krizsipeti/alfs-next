@@ -39,6 +39,7 @@ namespace alfs::runner
             bool host_requirements_passed = false;
             bool bootstrap_completed = false;
             bool chroot_setup_completed = false;
+            bool system_config_completed = false;
         };
 
         std::string fingerprint_json(const nlohmann::json &value)
@@ -68,6 +69,14 @@ namespace alfs::runner
         {
             nlohmann::json serialized_plan = plan;
             serialized_plan.erase("chroot_setup_commands");
+            serialized_plan.erase("system");
+            return fingerprint_json(serialized_plan);
+        }
+
+        std::string fingerprint_without_system_config(const core::BuildPlan &plan)
+        {
+            nlohmann::json serialized_plan = plan;
+            serialized_plan.erase("system");
             return fingerprint_json(serialized_plan);
         }
 
@@ -79,6 +88,7 @@ namespace alfs::runner
             serialized_plan.erase("bootstrap_layout_commands");
             serialized_plan.erase("host_cross_env_script");
             serialized_plan.erase("chroot_setup_commands");
+            serialized_plan.erase("system");
             for (auto &[node_id, node] : serialized_plan["nodes"].items())
             {
                 (void)node_id;
@@ -110,7 +120,7 @@ namespace alfs::runner
             nlohmann::json checkpoint;
             input >> checkpoint;
             const int version = checkpoint.at("version").get<int>();
-            if (version < 1 || version > 5)
+            if (version < 1 || version > 6)
                 throw std::runtime_error("Unsupported build checkpoint version in " + checkpoint_path.string());
             const std::string checkpoint_fingerprint =
                 checkpoint.at("plan_fingerprint").get<std::string>();
@@ -124,6 +134,9 @@ namespace alfs::runner
             if (!fingerprint_matches && version == 4)
                 fingerprint_matches =
                     checkpoint_fingerprint == fingerprint_without_chroot_setup(plan);
+            if (!fingerprint_matches && version == 5)
+                fingerprint_matches =
+                    checkpoint_fingerprint == fingerprint_without_system_config(plan);
             if (!fingerprint_matches)
                 throw std::runtime_error("Build checkpoint does not match the current plan.");
             if (checkpoint.at("rootfs").get<std::string>() != rootfs.string())
@@ -150,6 +163,9 @@ namespace alfs::runner
             if (version >= 5)
                 progress.chroot_setup_completed =
                     checkpoint.at("chroot_setup_completed").get<bool>();
+            if (version >= 6)
+                progress.system_config_completed =
+                    checkpoint.at("system_config_completed").get<bool>();
             if (progress.completed_nodes.size() > plan.execution_order.size())
                 throw std::runtime_error("Build checkpoint contains more completed nodes than the current plan.");
             for (size_t i = 0; i < progress.completed_nodes.size(); ++i)
@@ -206,7 +222,7 @@ namespace alfs::runner
                 throw std::runtime_error("Cannot write build checkpoint: " + temporary_path);
 
             nlohmann::json checkpoint = {
-                {"version", 5},
+                {"version", 6},
                 {"plan_fingerprint", fingerprint},
                 {"rootfs", rootfs.string()},
                 {"sources", sources.string()},
@@ -214,6 +230,7 @@ namespace alfs::runner
                 {"host_requirements_passed", progress.host_requirements_passed},
                 {"bootstrap_completed", progress.bootstrap_completed},
                 {"chroot_setup_completed", progress.chroot_setup_completed},
+                {"system_config_completed", progress.system_config_completed},
                 {"completed_nodes", progress.completed_nodes},
                 {"completed_units", nlohmann::json::array()}};
             for (const auto &[node_id, unit_id] : progress.completed_units)
@@ -351,6 +368,261 @@ namespace alfs::runner
             return filename;
         }
 
+        bool has_path_entry(const std::filesystem::path &path)
+        {
+            std::error_code ec;
+            const auto status = std::filesystem::symlink_status(path, ec);
+            if (ec == std::errc::no_such_file_or_directory)
+                return false;
+            if (ec)
+                throw std::runtime_error(
+                    "Unable to inspect system configuration path " + path.string() +
+                    ": " + ec.message());
+            return status.type() != std::filesystem::file_type::not_found;
+        }
+
+        void write_file_if_missing(
+            const std::filesystem::path &path,
+            const std::string &contents)
+        {
+            if (has_path_entry(path))
+                return;
+            std::filesystem::create_directories(path.parent_path());
+            std::ofstream output(path, std::ios::binary | std::ios::trunc);
+            if (!output)
+                throw std::runtime_error(
+                    "Unable to create system configuration file " + path.string() + ".");
+            output << contents;
+            output.close();
+            if (!output)
+                throw std::runtime_error(
+                    "Failed while writing system configuration file " + path.string() + ".");
+        }
+
+        bool is_default_hosts_file(
+            const std::filesystem::path &path,
+            const std::string &hostname)
+        {
+            std::ifstream input(path);
+            if (!input)
+                return false;
+            bool has_ipv4_localhost = false;
+            bool has_ipv6_localhost = false;
+            std::string line;
+            while (std::getline(input, line))
+            {
+                std::istringstream fields(line);
+                std::vector<std::string> tokens;
+                std::string token;
+                while (fields >> token)
+                    tokens.push_back(std::move(token));
+                if (tokens.empty() || tokens.front().starts_with("#"))
+                    continue;
+                if ((tokens.size() == 2 || tokens.size() == 3) &&
+                    tokens[0] == "127.0.0.1" && tokens[1] == "localhost" &&
+                    (tokens.size() == 2 || tokens[2] == hostname))
+                {
+                    has_ipv4_localhost = true;
+                }
+                else if (tokens.size() == 2 && tokens[0] == "::1" &&
+                         tokens[1] == "localhost")
+                {
+                    has_ipv6_localhost = true;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            return !input.bad() && has_ipv4_localhost && has_ipv6_localhost;
+        }
+
+        std::string os_release_quoted(std::string_view value)
+        {
+            std::string escaped;
+            escaped.reserve(value.size());
+            for (const char ch : value)
+            {
+                if (ch == '\n' || ch == '\r')
+                    throw std::runtime_error("System release values must be single-line.");
+                if (ch == '\\' || ch == '"')
+                    escaped.push_back('\\');
+                escaped.push_back(ch);
+            }
+            return "\"" + escaped + "\"";
+        }
+
+        std::string release_id(std::string_view name)
+        {
+            std::string result;
+            for (const unsigned char ch : name)
+            {
+                if (std::isalnum(ch))
+                    result.push_back(static_cast<char>(std::tolower(ch)));
+                else if (!result.empty() && result.back() != '-')
+                    result.push_back('-');
+            }
+            while (!result.empty() && result.back() == '-')
+                result.pop_back();
+            return result.empty() ? "custom-lfs" : result;
+        }
+
+        std::string fstab_field(std::string_view value)
+        {
+            std::string escaped;
+            for (const char ch : value)
+            {
+                if (ch == ' ')
+                    escaped += "\\040";
+                else if (ch == '\t')
+                    escaped += "\\011";
+                else if (ch == '\\')
+                    escaped += "\\134";
+                else
+                    escaped.push_back(ch);
+            }
+            return escaped;
+        }
+
+        void write_system_configuration(
+            const std::filesystem::path &rootfs,
+            const core::BuildPlan &plan)
+        {
+            const std::filesystem::path canonical_rootfs =
+                std::filesystem::weakly_canonical(rootfs);
+            if (canonical_rootfs == canonical_rootfs.root_path())
+                throw std::runtime_error(
+                    "Refusing to write target system configuration into the host root directory.");
+
+            const core::SystemConfig &system = plan.system;
+            const std::string hostname = system.hostname.empty() ? "lfs" : system.hostname;
+            const std::string timezone = system.timezone.empty() ? "UTC" : system.timezone;
+            const std::string locale = system.locale.empty() ? "C.UTF-8" : system.locale;
+            const std::string keymap = system.keymap.empty() ? "us" : system.keymap;
+            const std::string root_device =
+                system.root_device.empty() ? "/dev/sda2" : system.root_device;
+            const std::string root_fstype =
+                system.root_fstype.empty() ? "ext4" : system.root_fstype;
+            const std::filesystem::path timezone_relative(timezone);
+            if (timezone_relative.is_absolute() ||
+                std::any_of(timezone_relative.begin(), timezone_relative.end(),
+                            [](const std::filesystem::path &part)
+                            { return part == ".."; }))
+                throw std::runtime_error("Configured timezone must be a relative zoneinfo path.");
+            const std::filesystem::path zoneinfo =
+                rootfs / "usr" / "share" / "zoneinfo" / timezone_relative;
+            if (std::any_of(hostname.begin(), hostname.end(),
+                            [](unsigned char ch)
+                            { return !std::isalnum(ch) && ch != '-' && ch != '.'; }))
+                throw std::runtime_error(
+                    "Configured hostname must contain only letters, digits, dots, and hyphens.");
+            for (const auto &[value, name] : {
+                     std::pair<std::string_view, std::string_view>{hostname, "hostname"},
+                     {timezone, "timezone"}, {locale, "locale"}, {keymap, "keymap"},
+                     {root_device, "root device"}, {root_fstype, "root filesystem type"}})
+            {
+                if (value.find_first_of("\r\n") != std::string_view::npos)
+                    throw std::runtime_error(
+                        "Configured " + std::string(name) + " must be single-line.");
+            }
+
+            const std::filesystem::path etc = rootfs / "etc";
+            write_file_if_missing(etc / "hostname", hostname + "\n");
+
+            const std::filesystem::path hosts = etc / "hosts";
+            const std::string hosts_contents =
+                "127.0.0.1 localhost\n"
+                "127.0.1.1 " + hostname + "\n"
+                "::1 localhost\n";
+            if (!has_path_entry(hosts))
+                write_file_if_missing(hosts, hosts_contents);
+            else
+            {
+                std::error_code status_error;
+                const auto status = std::filesystem::symlink_status(hosts, status_error);
+                if (status_error)
+                    throw std::runtime_error(
+                        "Unable to inspect hosts file " + hosts.string() + ": " +
+                        status_error.message());
+                if (status.type() == std::filesystem::file_type::regular &&
+                    is_default_hosts_file(hosts, hostname))
+                {
+                    std::ofstream output(hosts, std::ios::binary | std::ios::trunc);
+                    if (!output)
+                        throw std::runtime_error("Unable to update default " + hosts.string() + ".");
+                    output << hosts_contents;
+                    output.close();
+                    if (!output)
+                        throw std::runtime_error("Failed while writing " + hosts.string() + ".");
+                }
+            }
+
+            write_file_if_missing(etc / "locale.conf", "LANG=" + locale + "\n");
+            write_file_if_missing(etc / "vconsole.conf", "KEYMAP=" + keymap + "\n");
+            write_file_if_missing(
+                etc / "os-release",
+                "NAME=" + os_release_quoted(plan.distro_name) + "\n" +
+                    "ID=" + release_id(plan.distro_name) + "\n" +
+                    "PRETTY_NAME=" +
+                    os_release_quoted(plan.distro_name + " (" + plan.profile + ")") + "\n");
+            write_file_if_missing(
+                etc / "lsb-release",
+                "DISTRIB_ID=" + os_release_quoted(plan.distro_name) + "\n" +
+                    "DISTRIB_RELEASE=\"rolling\"\n" +
+                    "DISTRIB_CODENAME=" + os_release_quoted(plan.profile) + "\n" +
+                    "DISTRIB_DESCRIPTION=" +
+                    os_release_quoted(plan.distro_name + " (" + plan.profile + ")") + "\n");
+            write_file_if_missing(
+                etc / "shells",
+                "/bin/sh\n"
+                "/bin/bash\n");
+            write_file_if_missing(
+                etc / "inputrc",
+                "set bell-style none\n"
+                "set meta-flag on\n"
+                "set input-meta on\n"
+                "set convert-meta off\n"
+                "set output-meta on\n"
+                "set completion-ignore-case on\n");
+            write_file_if_missing(
+                etc / "fstab",
+                "# file system  mount-point  type     options                 dump fsck\n" +
+                    fstab_field(root_device) + "  /         " +
+                    fstab_field(root_fstype) + "  defaults                1    1\n" +
+                    "proc            /proc        proc     nosuid,noexec,nodev     0    0\n"
+                    "sysfs           /sys         sysfs    nosuid,noexec,nodev     0    0\n"
+                    "devpts          /dev/pts     devpts   gid=5,mode=620          0    0\n"
+                    "tmpfs           /run         tmpfs    defaults                0    0\n"
+                    "devtmpfs        /dev         devtmpfs mode=0755,nosuid        0    0\n");
+
+            const std::filesystem::path localtime = etc / "localtime";
+            if (!has_path_entry(localtime) && std::filesystem::exists(zoneinfo))
+            {
+                std::filesystem::create_directories(etc);
+                std::filesystem::create_symlink(
+                    std::filesystem::path("/usr/share/zoneinfo") / timezone_relative,
+                    localtime);
+            }
+        }
+
+        bool is_kernel_node(const core::PackageNode &node)
+        {
+            return node.xml_id == "ch-bootable-kernel" ||
+                   node.node_id == "ch-bootable-kernel" ||
+                   node.node_id.ends_with(":ch-bootable-kernel");
+        }
+
+        bool is_make_command(std::string_view command)
+        {
+            const size_t first = command.find_first_not_of(" \t\r\n");
+            if (first == std::string_view::npos)
+                return false;
+            const std::string_view trimmed = command.substr(first);
+            return trimmed.starts_with("make") &&
+                   (trimmed.size() == 4 ||
+                    std::isspace(static_cast<unsigned char>(trimmed[4])));
+        }
+
         void export_rootfs(const core::BuildPlan &plan,
                            const std::filesystem::path &rootfs,
                            const std::filesystem::path &output_file)
@@ -451,6 +723,17 @@ namespace alfs::runner
             plan.host_requirements_script.empty())
             throw std::runtime_error(
                 "Build plan is missing the profile-matched host requirements script; regenerate the plan.");
+
+        std::optional<std::filesystem::path> configured_kernel;
+        if (!plan.system.kernel_config.empty())
+        {
+            configured_kernel = std::filesystem::absolute(plan.system.kernel_config)
+                                    .lexically_normal();
+            if (!std::filesystem::is_regular_file(*configured_kernel))
+                throw std::runtime_error(
+                    "Configured kernel .config file does not exist or is not a regular file: " +
+                    configured_kernel->string());
+        }
 
         BuildProgress progress;
         const std::string fingerprint = plan_fingerprint(plan);
@@ -598,6 +881,7 @@ namespace alfs::runner
         {
             const auto &node_id = plan.execution_order[node_index];
             const auto &node = plan.nodes.at(node_id);
+            const bool kernel_node = is_kernel_node(node);
 
             if (node.context != core::ExecContext::HostCrossUser)
             {
@@ -625,6 +909,23 @@ namespace alfs::runner
                         }
                     }
                     progress.chroot_setup_completed = true;
+                    save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir,
+                                        opts_.sources_dir, opts_.run_tests, progress);
+                }
+            }
+
+            if (kernel_node)
+            {
+                if (opts_.dry_run)
+                {
+                    if (!progress.system_config_completed)
+                        std::cout << "[DRY-RUN SYSTEM-CONFIG] Prepare Chapter 9-10 files in "
+                                  << opts_.rootfs_dir << "\n";
+                }
+                else if (!progress.system_config_completed)
+                {
+                    write_system_configuration(opts_.rootfs_dir, plan);
+                    progress.system_config_completed = true;
                     save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir,
                                         opts_.sources_dir, opts_.run_tests, progress);
                 }
@@ -662,6 +963,26 @@ namespace alfs::runner
                     std::cout << "[DRY-RUN EXTRACT] tar -xf "
                               << (opts_.sources_dir / primary_archive->filename).string()
                               << " -C " << opts_.sources_dir.string() << "\n";
+                bool kernel_config_logged = false;
+                const std::string kernel_tree =
+                    primary_archive
+                        ? (opts_.sources_dir /
+                           archive_stem(primary_archive->filename)).string()
+                        : std::string("extracted kernel tree");
+                const auto log_kernel_configuration = [&]
+                {
+                    if (!kernel_node || kernel_config_logged)
+                        return;
+                    if (configured_kernel)
+                        std::cout << "[DRY-RUN KERNEL-CONFIG] Copy "
+                                  << configured_kernel->string() << " to "
+                                  << (std::filesystem::path(kernel_tree) / ".config").string()
+                                  << " and run make olddefconfig\n";
+                    else
+                        std::cout << "[DRY-RUN KERNEL-CONFIG] Run make defconfig in "
+                                  << kernel_tree << "\n";
+                    kernel_config_logged = true;
+                };
                 for (const auto &step : node.steps)
                 {
                     if (!step.resume_unit.empty() && unit_index < resume_unit_count)
@@ -672,7 +993,13 @@ namespace alfs::runner
                     }
                     for (const auto &cmd : step.commands)
                     {
+                        if (kernel_node && is_make_command(cmd) &&
+                            cmd.find("mrproper") == std::string::npos)
+                            log_kernel_configuration();
                         std::cout << "  $ " << cmd << "\n";
+                        if (kernel_node && is_make_command(cmd) &&
+                            cmd.find("mrproper") != std::string::npos)
+                            log_kernel_configuration();
                     }
                     if (!step.resume_unit.empty())
                         ++unit_index;
@@ -772,6 +1099,46 @@ namespace alfs::runner
             if (node.context == core::ExecContext::ChrootRoot ||
                 node.context == core::ExecContext::ChrootUnprivileged)
                 env["LFS"] = "/";
+
+            bool kernel_configuration_applied = false;
+            const auto apply_kernel_configuration = [&]
+            {
+                if (!kernel_node || kernel_configuration_applied)
+                    return true;
+                if (!extracted_source_dir)
+                    throw std::runtime_error(
+                        "Kernel configuration requires an extracted kernel source tree.");
+
+                std::string command = "make defconfig";
+                if (configured_kernel)
+                {
+                    const std::filesystem::path config_destination =
+                        *extracted_source_dir / ".config";
+                    std::error_code copy_error;
+                    std::filesystem::copy_file(
+                        *configured_kernel, config_destination,
+                        std::filesystem::copy_options::overwrite_existing,
+                        copy_error);
+                    if (copy_error)
+                        throw std::runtime_error(
+                            "Unable to copy kernel .config into the source tree: " +
+                            copy_error.message());
+                    command = "make olddefconfig";
+                }
+
+                const int config_rc = jail_.run_in_context(
+                    core::ExecContext::ChrootRoot, command, env, workdir);
+                if (config_rc != 0)
+                {
+                    std::cerr << "[ERROR] Kernel configuration command '"
+                              << command << "' failed with exit code "
+                              << config_rc << "\n";
+                    return false;
+                }
+                kernel_configuration_applied = true;
+                return true;
+            };
+
             for (const auto &step : node.steps)
             {
                 if (!step.resume_unit.empty() && unit_index < resume_unit_count)
@@ -791,6 +1158,13 @@ namespace alfs::runner
                 {
                     for (const auto &cmd : step.commands)
                     {
+                        const bool make_command = kernel_node && is_make_command(cmd);
+                        const bool mrproper_command =
+                            make_command && cmd.find("mrproper") != std::string::npos;
+                        if (make_command && !mrproper_command &&
+                            !apply_kernel_configuration())
+                            return false;
+
                         int rc = jail_.run_in_context(
                             node.context, cmd, env, workdir,
                             plan.host_cross_env_script);
@@ -801,6 +1175,8 @@ namespace alfs::runner
                                       << " failed with exit code " << rc << "\n";
                             return false;
                         }
+                        if (mrproper_command && !apply_kernel_configuration())
+                            return false;
                     }
                 }
 

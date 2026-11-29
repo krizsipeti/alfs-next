@@ -26,6 +26,15 @@ int main()
 profile = "glfs"
 [build]
 run_tests = true
+[system]
+hostname = "builder-host"
+timezone = "Europe/Helsinki"
+locale = "fi_FI.UTF-8"
+keymap = "fi"
+paper_size = "letter"
+kernel_config = "/home/tester/.config"
+root_device = "/dev/nvme0n1p2"
+root_fstype = "btrfs"
 [books]
 lfs_dir = "./books/lfs"
 mlfs_dir = "./books/mlfs"
@@ -44,6 +53,15 @@ glfs_branch = ""
     auto config = DistroConfig::load_from_file(config_path.string());
     assert(config.profile == "glfs");
     assert(config.run_tests);
+    assert(config.hostname == "builder-host");
+    assert(config.timezone == "Europe/Helsinki");
+    assert(config.locale == "fi_FI.UTF-8");
+    assert(config.keymap == "fi");
+    assert(config.paper_size == "letter");
+    assert(config.kernel_config == "/home/tester/.config");
+    assert(config.kernel_config_configured);
+    assert(config.root_device == "/dev/nvme0n1p2");
+    assert(config.root_fstype == "btrfs");
     assert(config.mlfs_dir == "./books/mlfs");
     assert(config.mlfs_repo == "https://git.linuxfromscratch.org/lfs.git");
     assert(config.slfs_dir == "./books/slfs");
@@ -61,6 +79,14 @@ glfs_branch = ""
     assert(saved_config.slfs_repo == "https://github.com/glfs-book/slfs");
     assert(saved_config.slfs_branch == "test-branch");
     assert(saved_config.run_tests);
+    assert(saved_config.hostname == "builder-host");
+    assert(saved_config.timezone == "Europe/Helsinki");
+    assert(saved_config.locale == "fi_FI.UTF-8");
+    assert(saved_config.keymap == "fi");
+    assert(saved_config.paper_size == "letter");
+    assert(saved_config.kernel_config == "/home/tester/.config");
+    assert(saved_config.root_device == "/dev/nvme0n1p2");
+    assert(saved_config.root_fstype == "btrfs");
 
     const auto repos = alfs::parser::BookFetcher::default_repos(saved_config);
     assert(repos.size() == 5);
@@ -104,6 +130,7 @@ packages = ["glfs:mesa"]
     }
     const auto inferred_config = DistroConfig::load_from_file(legacy_config_path);
     assert(inferred_config.profile == "glfs");
+    assert(!inferred_config.kernel_config_configured);
     std::filesystem::remove(legacy_config_path);
 
     std::filesystem::remove(config_path);

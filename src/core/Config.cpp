@@ -62,6 +62,19 @@ namespace alfs::core
         if (auto build = tbl["build"].as_table())
             read_value(*build, "run_tests", cfg.run_tests);
 
+        if (auto system = tbl["system"].as_table())
+        {
+            read_value(*system, "hostname", cfg.hostname);
+            read_value(*system, "timezone", cfg.timezone);
+            read_value(*system, "locale", cfg.locale);
+            read_value(*system, "keymap", cfg.keymap);
+            read_value(*system, "paper_size", cfg.paper_size);
+            cfg.kernel_config_configured = system->get("kernel_config") != nullptr;
+            read_value(*system, "kernel_config", cfg.kernel_config);
+            read_value(*system, "root_device", cfg.root_device);
+            read_value(*system, "root_fstype", cfg.root_fstype);
+        }
+
         if (auto arr = tbl["selection"]["packages"].as_array())
         {
             cfg.selected_packages.clear();
@@ -116,6 +129,15 @@ namespace alfs::core
                           {"slfs_branch", slfs_branch}}},
             {"dependencies", toml::table{{"include_recommended", include_recommended}, {"include_optional", include_optional}}},
             {"build", toml::table{{"run_tests", run_tests}}},
+            {"system", toml::table{
+                           {"hostname", hostname},
+                           {"timezone", timezone},
+                           {"locale", locale},
+                           {"keymap", keymap},
+                           {"paper_size", paper_size},
+                           {"kernel_config", kernel_config},
+                           {"root_device", root_device},
+                           {"root_fstype", root_fstype}}},
             {"selection", toml::table{{"packages", std::move(pkgs)}}}};
 
         std::ofstream out(path);

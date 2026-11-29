@@ -116,7 +116,8 @@ int main(int argc, char **argv)
                      std::pair{cfg.glfs_dir, alfs::core::BookSource::GLFS},
                      std::pair{cfg.slfs_dir, alfs::core::BookSource::SLFS}})
             {
-                auto loader = alfs::parser::make_book_loader(src, cfg.init_system);
+                auto loader = alfs::parser::make_book_loader(
+                    src, cfg.init_system, cfg.paper_size);
                 auto loaded = loader->load_book_directory(dir);
                 all_pkgs.insert(all_pkgs.end(), loaded.begin(), loaded.end());
             }
@@ -145,13 +146,23 @@ int main(int argc, char **argv)
                      std::pair{cfg.glfs_dir, alfs::core::BookSource::GLFS},
                      std::pair{cfg.slfs_dir, alfs::core::BookSource::SLFS}})
             {
-                auto loader = alfs::parser::make_book_loader(src, cfg.init_system);
+                auto loader = alfs::parser::make_book_loader(
+                    src, cfg.init_system, cfg.paper_size);
                 auto loaded = loader->load_book_directory(dir);
                 all_pkgs.insert(all_pkgs.end(), loaded.begin(), loaded.end());
             }
             alfs::parser::DependencyResolver resolver;
             resolver.load_cycle_breakers(rules_path);
             auto plan = resolver.resolve(all_pkgs, cfg);
+            plan.system.hostname = cfg.hostname;
+            plan.system.timezone = cfg.timezone;
+            plan.system.locale = cfg.locale;
+            plan.system.keymap = cfg.keymap;
+            plan.system.paper_size =
+                cfg.paper_size.empty() ? "A4" : cfg.paper_size;
+            plan.system.kernel_config = cfg.kernel_config;
+            plan.system.root_device = cfg.root_device;
+            plan.system.root_fstype = cfg.root_fstype;
             plan.host_requirements_book = use_mlfs_base ? "mlfs" : "lfs";
             plan.host_requirements_script =
                 alfs::parser::HostRequirements::extract_script(host_book);
@@ -175,9 +186,10 @@ int main(int argc, char **argv)
         }
         else if (*build_cmd)
         {
+            alfs::core::DistroConfig cfg;
             if (std::filesystem::exists(cfg_path))
             {
-                const auto cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
+                cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
                 build_opts.jobs = jobs_override > 0 ? jobs_override : cfg.jobs;
                 build_opts.run_tests = cfg.run_tests || build_opts.run_tests;
             }
@@ -186,6 +198,8 @@ int main(int argc, char **argv)
                 build_opts.jobs = jobs_override;
             }
             auto plan = alfs::core::load_build_plan(plan_in);
+            if (cfg.kernel_config_configured)
+                plan.system.kernel_config = cfg.kernel_config;
             alfs::runner::Executor exec(build_opts);
             return exec.execute_plan(plan) ? 0 : 1;
         }

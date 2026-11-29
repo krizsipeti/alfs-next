@@ -17,7 +17,8 @@ class BookLoader
 {
 public:
     BookLoader(std::unique_ptr<const BookPolicy> policy,
-               std::string init_system = "systemd");
+               std::string init_system = "systemd",
+               std::string paper_size = "A4");
 
     std::optional<core::PackageNode> parse_package_xml(
         const std::string &resolved_xml_content,
@@ -37,6 +38,7 @@ public:
 private:
     std::unique_ptr<const BookPolicy> policy_;
     std::string init_system_;
+    std::string paper_size_;
 
     std::optional<core::PackageNode> parse_package_xml_impl(
         const std::string &resolved_xml_content,

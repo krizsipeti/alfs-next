@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <filesystem>
 #include <iterator>
 #include <unordered_set>
 
@@ -20,6 +21,14 @@ namespace alfs::tui
         std::string distro_name = config.name;
         std::string target_arch = config.target_arch;
         std::string jobs_text = std::to_string(config.jobs);
+        std::string hostname = config.hostname;
+        std::string timezone = config.timezone;
+        std::string locale = config.locale;
+        std::string keymap = config.keymap;
+        std::string paper_size = config.paper_size;
+        std::string kernel_config = config.kernel_config;
+        std::string root_device = config.root_device;
+        std::string root_fstype = config.root_fstype;
         std::string config_error;
         const std::array<std::string, 7> profiles = {
             "lfs", "mlfs", "blfs-lfs", "blfs-mlfs", "glfs", "slfs-lfs", "slfs-mlfs"};
@@ -272,8 +281,10 @@ namespace alfs::tui
         int active_settings_page = 0;
         int selected_settings_index = 0;
         const std::vector<std::string> settings_labels = {
-            "Distribution settings  --->",
-            "Build settings  --->",
+            "Distribution  --->",
+            "System & Locale (Ch. 8-9)  --->",
+            "Kernel & Storage (Ch. 10)  --->",
+            "Build  --->",
             "Dependencies  --->"};
         MenuOption settings_menu_opt;
         settings_menu_opt.on_enter = [&]
@@ -287,15 +298,22 @@ namespace alfs::tui
         auto settings_menu = Menu(
             &settings_labels, &selected_settings_index, settings_menu_opt);
 
+        auto hostname_input = Input(&hostname, "hostname");
+        auto timezone_input = Input(&timezone, "Region/City");
+        auto locale_input = Input(&locale, "C.UTF-8");
+        auto keymap_input = Input(&keymap, "us");
+        auto paper_size_input = Input(&paper_size, "A4 or letter");
+        auto kernel_config_input = Input(&kernel_config, "/path/to/.config");
+        auto root_device_input = Input(&root_device, "/dev/sda2");
+        auto root_fstype_input = Input(&root_fstype, "ext4");
         auto toggle_rec = Checkbox("Include Recommended Dependencies", &config.include_recommended);
         auto toggle_opt = Checkbox("Include Optional Dependencies", &config.include_optional);
         auto toggle_tests = Checkbox("Run package test suites", &config.run_tests);
 
-        std::array<std::vector<std::string>, 3> settings_back_labels = {{
-            {"[..] Back to package menu"},
-            {"[..] Back to package menu"},
-            {"[..] Back to package menu"}}};
-        std::array<int, 3> settings_back_indexes = {};
+        std::array<std::vector<std::string>, 5> settings_back_labels;
+        for (auto &labels : settings_back_labels)
+            labels.push_back("[..] Back to package menu");
+        std::array<int, 5> settings_back_indexes = {};
         auto make_settings_back_menu = [&](size_t page_index)
         {
             MenuOption back_opt;
@@ -305,12 +323,12 @@ namespace alfs::tui
                 &settings_back_indexes[page_index],
                 back_opt);
         };
-        auto distribution_back_menu = make_settings_back_menu(0);
-        auto build_back_menu = make_settings_back_menu(1);
-        auto dependencies_back_menu = make_settings_back_menu(2);
+        Components settings_back_menus;
+        for (size_t page_index = 0; page_index < settings_back_labels.size(); ++page_index)
+            settings_back_menus.push_back(make_settings_back_menu(page_index));
 
         auto distribution_page_content = Container::Vertical({
-            distribution_back_menu,
+            settings_back_menus[0],
             profile_selector,
             name_input,
             architecture_input,
@@ -320,7 +338,7 @@ namespace alfs::tui
             return vbox({
                        text("Settings / Distribution") | bold,
                        separator(),
-                       distribution_back_menu->Render(),
+                       settings_back_menus[0]->Render(),
                        text("Base profile"),
                        profile_selector->Render(),
                        hbox({text("Distribution name: "), name_input->Render() | flex}),
@@ -330,8 +348,65 @@ namespace alfs::tui
                        text("The selected profile automatically includes its ordered LFS or MLFS base; MLFS uses the multilib branch.") | dim}) |
                    flex; });
 
+        auto system_page_content = Container::Vertical({
+            settings_back_menus[1],
+            hostname_input,
+            timezone_input,
+            locale_input,
+            keymap_input,
+            paper_size_input});
+        auto system_page = Renderer(system_page_content, [&]
+                                    {
+            return vbox({
+                       text("Settings / System & Locale (Chapters 8-9)") | bold,
+                       separator(),
+                       settings_back_menus[1]->Render(),
+                       hbox({text("Hostname: "), hostname_input->Render() | flex}),
+                       hbox({text("Timezone: "), timezone_input->Render() | flex}),
+                       hbox({text("Locale: "), locale_input->Render() | flex}),
+                       hbox({text("Console keymap: "), keymap_input->Render() | flex}),
+                       hbox({text("Paper size: "), paper_size_input->Render() | flex}),
+                       text("Paper size must be A4 or letter.") | dim}) |
+                   flex; });
+
+        auto kernel_page_content = Container::Vertical({
+            settings_back_menus[2],
+            kernel_config_input,
+            root_device_input,
+            root_fstype_input});
+        auto kernel_page = Renderer(kernel_page_content, [&]
+                                    {
+            std::string kernel_status;
+            bool kernel_config_valid = false;
+            if (kernel_config.empty())
+            {
+                kernel_status = "No kernel .config specified; make defconfig will be used.";
+            }
+            else
+            {
+                std::error_code ec;
+                kernel_config_valid =
+                    std::filesystem::is_regular_file(kernel_config, ec) && !ec;
+                if (kernel_config_valid)
+                    kernel_status = "Kernel config file exists.";
+                else
+                    kernel_status = "Warning: kernel config file does not exist or is not a regular file.";
+            }
+            return vbox({
+                       text("Settings / Kernel & Storage (Chapter 10)") | bold,
+                       separator(),
+                       settings_back_menus[2]->Render(),
+                       hbox({text("Kernel .config path: "), kernel_config_input->Render() | flex}),
+                       text(kernel_status) |
+                           (kernel_config.empty() || kernel_config_valid
+                                ? color(Color::Green)
+                                : color(Color::Red)),
+                       hbox({text("Root device: "), root_device_input->Render() | flex}),
+                       hbox({text("Root filesystem type: "), root_fstype_input->Render() | flex})}) |
+                   flex; });
+
         auto build_page_content = Container::Vertical({
-            build_back_menu,
+            settings_back_menus[3],
             jobs_input,
             toggle_tests});
         auto build_page = Renderer(build_page_content, [&]
@@ -339,13 +414,13 @@ namespace alfs::tui
             return vbox({
                        text("Settings / Build") | bold,
                        separator(),
-                       build_back_menu->Render(),
+                       settings_back_menus[3]->Render(),
                        hbox({text("Parallel jobs: "), jobs_input->Render()}),
                        toggle_tests->Render()}) |
                    flex; });
 
         auto dependencies_page_content = Container::Vertical({
-            dependencies_back_menu,
+            settings_back_menus[4],
             toggle_rec,
             toggle_opt});
         auto dependencies_page = Renderer(dependencies_page_content, [&]
@@ -353,12 +428,12 @@ namespace alfs::tui
             return vbox({
                        text("Settings / Dependencies") | bold,
                        separator(),
-                       dependencies_back_menu->Render(),
+                       settings_back_menus[4]->Render(),
                        toggle_rec->Render(),
                        toggle_opt->Render()}) |
                    flex; });
         auto settings_pages = Container::Tab(
-            {distribution_page, build_page, dependencies_page},
+            {distribution_page, system_page, kernel_page, build_page, dependencies_page},
             &active_settings_page);
 
         auto package_browser_content = Container::Vertical({
@@ -386,6 +461,11 @@ namespace alfs::tui
 
         auto btn_save = Button("Save & Exit", [&]
                                {
+        if (paper_size != "A4" && paper_size != "letter")
+        {
+            config_error = "Paper size must be either A4 or letter.";
+            return;
+        }
         int jobs = 0;
         const auto parsed_jobs = std::from_chars(
             jobs_text.data(), jobs_text.data() + jobs_text.size(), jobs);
@@ -399,6 +479,14 @@ namespace alfs::tui
         config.name = distro_name;
         config.target_arch = target_arch;
         config.jobs = jobs;
+        config.hostname = hostname;
+        config.timezone = timezone;
+        config.locale = locale;
+        config.keymap = keymap;
+        config.paper_size = paper_size;
+        config.kernel_config = kernel_config;
+        config.root_device = root_device;
+        config.root_fstype = root_fstype;
         config.init_system = init_systems[static_cast<size_t>(selected_init_system)];
         config.profile = profiles[static_cast<size_t>(selected_profile)];
         config.selected_packages.assign(selected_set.begin(), selected_set.end());

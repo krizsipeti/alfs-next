@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <stdexcept>
@@ -56,6 +57,42 @@ namespace
             !WIFEXITED(status) || WEXITSTATUS(status) != 0)
             throw std::runtime_error("Unable to create test source archive.");
         fs::remove_all(source_dir);
+    }
+
+    void create_mock_make(const fs::path &rootfs)
+    {
+        const fs::path make_path = rootfs / "usr" / "bin" / "make";
+        fs::create_directories(make_path.parent_path());
+        std::ofstream make(make_path);
+        make << "#!/bin/bash\n"
+             << "case \"$1\" in\n"
+             << "  mrproper)\n"
+             << "    if [[ -f /etc/hostname && -f /etc/locale.conf && "
+                "-f /etc/vconsole.conf && -f /etc/fstab ]]; then\n"
+             << "      printf 'mrproper:system-config-ready\\n' >> /kernel-events\n"
+             << "    else\n"
+             << "      printf 'mrproper:system-config-missing\\n' >> /kernel-events\n"
+             << "      exit 20\n"
+             << "    fi\n"
+             << "    ;;\n"
+             << "  olddefconfig)\n"
+             << "    [[ -f .config ]] || exit 21\n"
+             << "    IFS= read -r config_line < .config\n"
+             << "    printf 'olddefconfig:%s\\n' \"$config_line\" >> /kernel-events\n"
+             << "    ;;\n"
+             << "  defconfig)\n"
+             << "    printf 'CONFIG_DEFAULT=y\\n' > .config\n"
+             << "    printf 'defconfig\\n' >> /kernel-events\n"
+             << "    ;;\n"
+             << "  *) printf 'build:%s\\n' \"$*\" >> /kernel-events ;;\n"
+             << "esac\n";
+        make.close();
+        if (!make)
+            throw std::runtime_error("Unable to create the mock make executable.");
+        fs::permissions(
+            make_path,
+            fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                fs::perms::others_read | fs::perms::others_exec);
     }
 
     alfs::core::BuildPlan make_plan(const alfs::core::PackageNode &node)
@@ -182,9 +219,9 @@ int main()
     std::ifstream chroot_state_file(chroot_root / "logs" / "build-state.json");
     nlohmann::json chroot_state;
     chroot_state_file >> chroot_state;
-    require(chroot_state["version"] == 5 &&
+    require(chroot_state["version"] == 6 &&
                 chroot_state["chroot_setup_completed"] == true,
-            "Checkpoint v5 should persist completed Chapter 7 setup");
+            "Checkpoint v6 should persist completed Chapter 7 setup");
 
     const fs::path dry_run_root = temp_root / "dry-run";
     auto dry_run_package = make_host_package("test:dry-run-archive");
@@ -376,6 +413,187 @@ int main()
     require(group_build_succeeded, "Grouped package recipe should execute");
     require(!fs::exists(group_sources / "group-source"),
             "Grouped package recipes should not trigger automatic extraction");
+
+    const fs::path configured_kernel_root = temp_root / "configured-kernel";
+    const fs::path configured_kernel_rootfs = configured_kernel_root / "rootfs";
+    test_helpers::prepare_chroot_bash(configured_kernel_rootfs);
+    create_mock_make(configured_kernel_rootfs);
+    fs::create_directories(
+        configured_kernel_rootfs / "usr" / "share" / "zoneinfo" / "Test");
+    {
+        std::ofstream zoneinfo(
+            configured_kernel_rootfs / "usr" / "share" / "zoneinfo" / "Test" / "Zone");
+        zoneinfo << "test zone\n";
+    }
+    const fs::path host_kernel_config = temp_root / "host-kernel.config";
+    {
+        std::ofstream kernel_config(host_kernel_config);
+        kernel_config << "CONFIG_TEST_SETTING=y\n";
+    }
+    const fs::path configured_kernel_sources =
+        configured_kernel_rootfs / "sources";
+    fs::create_directories(configured_kernel_sources);
+    create_source_archive(
+        configured_kernel_sources, "linux-configured", "linux-configured.tar.gz", "-czf");
+    alfs::core::PackageNode configured_kernel;
+    configured_kernel.node_id = "lfs:ch-bootable-kernel";
+    configured_kernel.xml_id = "ch-bootable-kernel";
+    configured_kernel.name = "Linux kernel";
+    configured_kernel.context = alfs::core::ExecContext::ChrootRoot;
+    configured_kernel.artifacts.push_back(
+        {"", "linux-configured.tar.gz", "", "", false});
+    configured_kernel.steps.push_back({
+        alfs::core::CommandRole::Build, {"make mrproper"}, false});
+    configured_kernel.steps.push_back({
+        alfs::core::CommandRole::Build, {"make"}, false});
+    auto configured_kernel_plan = make_plan(configured_kernel);
+    configured_kernel_plan.system.hostname = "test-kernel-host";
+    configured_kernel_plan.system.timezone = "Test/Zone";
+    configured_kernel_plan.system.locale = "en_US.UTF-8";
+    configured_kernel_plan.system.keymap = "uk";
+    configured_kernel_plan.system.kernel_config = host_kernel_config.string();
+    configured_kernel_plan.system.root_device = "/dev/test-root";
+    configured_kernel_plan.system.root_fstype = "xfs";
+    configured_kernel_plan.distro_name = "Test Distro";
+    const bool configured_kernel_succeeded =
+        run_plan(configured_kernel_root, configured_kernel_plan);
+    require(configured_kernel_succeeded,
+            "Kernel .config should be copied and normalized with olddefconfig");
+
+    std::ifstream kernel_events_file(configured_kernel_rootfs / "kernel-events");
+    const std::string kernel_events(
+        (std::istreambuf_iterator<char>(kernel_events_file)),
+        std::istreambuf_iterator<char>());
+    require(kernel_events.find("mrproper:system-config-ready\n") == 0,
+            "Chapter 9-10 files should exist before the kernel starts");
+    require(kernel_events.find("olddefconfig:CONFIG_TEST_SETTING=y\n") !=
+                std::string::npos,
+            "The provided kernel config should be copied after mrproper");
+    require(kernel_events.find("olddefconfig:") <
+                kernel_events.find("build:"),
+            "olddefconfig should run before the kernel build");
+    require(!fs::exists(configured_kernel_sources / "linux-configured"),
+            "The configured kernel source tree should be cleaned after success");
+
+    const fs::path configured_etc = configured_kernel_rootfs / "etc";
+    auto read_system_file = [&](const std::string &name)
+    {
+        std::ifstream input(configured_etc / name);
+        return std::string(
+            (std::istreambuf_iterator<char>(input)),
+            std::istreambuf_iterator<char>());
+    };
+    require(read_system_file("hostname") == "test-kernel-host\n",
+            "System setup should generate the configured hostname");
+    require(read_system_file("hosts") ==
+                "127.0.0.1 localhost\n"
+                "127.0.1.1 test-kernel-host\n"
+                "::1 localhost\n",
+            "System setup should generate hosts entries for the configured hostname");
+    require(read_system_file("locale.conf") == "LANG=en_US.UTF-8\n",
+            "System setup should generate the configured locale");
+    require(read_system_file("vconsole.conf") == "KEYMAP=uk\n",
+            "System setup should generate the configured keymap");
+    require(read_system_file("os-release").find("Test Distro (lfs)") !=
+                std::string::npos &&
+                read_system_file("lsb-release").find("Test Distro") !=
+                    std::string::npos,
+            "System release files should use the plan distribution and profile");
+    require(fs::is_regular_file(configured_etc / "shells") &&
+                fs::is_regular_file(configured_etc / "inputrc"),
+            "System setup should provide default shells and inputrc files");
+    const std::string fstab = read_system_file("fstab");
+    require(fstab.find("/dev/test-root  /         xfs") != std::string::npos &&
+                fstab.find("devtmpfs        /dev") != std::string::npos,
+            "System setup should configure the root and standard filesystems in fstab");
+    require(fs::is_symlink(configured_etc / "localtime") &&
+                fs::read_symlink(configured_etc / "localtime") ==
+                    fs::path("/usr/share/zoneinfo/Test/Zone"),
+            "System setup should link localtime to an installed zoneinfo file");
+    {
+        std::ifstream state_file(configured_kernel_root / "logs" / "build-state.json");
+        nlohmann::json state;
+        state_file >> state;
+        require(state["version"] == 6 &&
+                    state["system_config_completed"] == true,
+                "Checkpoint v6 should persist completed system configuration");
+    }
+
+    alfs::runner::BuildOptions kernel_dry_run_options;
+    kernel_dry_run_options.rootfs_dir = temp_root / "kernel-dry-run" / "rootfs";
+    kernel_dry_run_options.sources_dir = kernel_dry_run_options.rootfs_dir / "sources";
+    kernel_dry_run_options.log_dir = temp_root / "kernel-dry-run" / "logs";
+    kernel_dry_run_options.output_file =
+        temp_root / "kernel-dry-run" / "rootfs.tar.zst";
+    kernel_dry_run_options.dry_run = true;
+    alfs::runner::Executor kernel_dry_run_executor(kernel_dry_run_options);
+    std::ostringstream kernel_dry_run_output;
+    std::streambuf *kernel_original_output =
+        std::cout.rdbuf(kernel_dry_run_output.rdbuf());
+    const bool kernel_dry_run_succeeded =
+        kernel_dry_run_executor.execute_plan(configured_kernel_plan);
+    std::cout.rdbuf(kernel_original_output);
+    require(kernel_dry_run_succeeded,
+            "Kernel configuration dry-run should complete");
+    const std::string kernel_dry_run_text = kernel_dry_run_output.str();
+    const size_t mrproper_log = kernel_dry_run_text.find("$ make mrproper");
+    const size_t kernel_config_log =
+        kernel_dry_run_text.find("[DRY-RUN KERNEL-CONFIG]");
+    const size_t make_log = kernel_dry_run_text.find("$ make\n", mrproper_log);
+    require(mrproper_log != std::string::npos &&
+                kernel_config_log > mrproper_log &&
+                make_log > kernel_config_log,
+            "Dry-run should show kernel config handling after mrproper and before make");
+
+    const fs::path default_kernel_root = temp_root / "default-kernel";
+    const fs::path default_kernel_rootfs = default_kernel_root / "rootfs";
+    test_helpers::prepare_chroot_bash(default_kernel_rootfs);
+    {
+        std::ofstream custom_hostname(default_kernel_rootfs / "etc" / "hostname");
+        custom_hostname << "customized-host\n";
+    }
+    create_mock_make(default_kernel_rootfs);
+    const fs::path default_kernel_sources = default_kernel_rootfs / "sources";
+    fs::create_directories(default_kernel_sources);
+    create_source_archive(
+        default_kernel_sources, "linux-default", "linux-default.tar.gz", "-czf");
+    auto default_kernel = configured_kernel;
+    default_kernel.node_id = "lfs:ch-bootable-kernel";
+    default_kernel.artifacts = {{"", "linux-default.tar.gz", "", "", false}};
+    auto default_kernel_plan = make_plan(default_kernel);
+    const bool default_kernel_succeeded =
+        run_plan(default_kernel_root, default_kernel_plan);
+    require(default_kernel_succeeded,
+            "Kernel builds without a custom config should run make defconfig");
+    std::ifstream default_kernel_events_file(default_kernel_rootfs / "kernel-events");
+    const std::string default_kernel_events(
+        (std::istreambuf_iterator<char>(default_kernel_events_file)),
+        std::istreambuf_iterator<char>());
+    require(default_kernel_events.find("defconfig\n") != std::string::npos &&
+                default_kernel_events.find("olddefconfig") == std::string::npos,
+            "Kernel builds without a custom config should use make defconfig");
+    {
+        std::ifstream custom_hostname(default_kernel_rootfs / "etc" / "hostname");
+        std::string hostname;
+        std::getline(custom_hostname, hostname);
+        require(hostname == "customized-host",
+                "Existing customized system files should not be overwritten");
+    }
+
+    auto invalid_kernel_plan = make_plan(make_host_package("test:invalid-kernel-config"));
+    invalid_kernel_plan.system.kernel_config =
+        (temp_root / "missing-kernel.config").string();
+    bool missing_kernel_config_rejected = false;
+    try
+    {
+        (void)run_plan(temp_root / "invalid-kernel-config", invalid_kernel_plan);
+    }
+    catch (const std::runtime_error &)
+    {
+        missing_kernel_config_rejected = true;
+    }
+    require(missing_kernel_config_rejected,
+            "A configured kernel .config path must be validated before build execution");
 
     fs::remove_all(temp_root);
     std::cout << "Source artifact lifecycle test passed!\n";

@@ -49,6 +49,16 @@ namespace alfs::core
         bool include_optional = false;
         bool run_tests = false;
 
+        std::string hostname = "lfs";
+        std::string timezone = "UTC";
+        std::string locale = "C.UTF-8";
+        std::string keymap = "us";
+        std::string paper_size = "A4";
+        std::string kernel_config;
+        bool kernel_config_configured = false;
+        std::string root_device = "/dev/sda2";
+        std::string root_fstype = "ext4";
+
         std::vector<std::string> selected_packages;
 
         static DistroConfig load_from_file(const std::string &path);

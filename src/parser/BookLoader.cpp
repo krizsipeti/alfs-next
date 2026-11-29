@@ -813,8 +813,11 @@ namespace alfs::parser
     } // namespace
 
     BookLoader::BookLoader(std::unique_ptr<const BookPolicy> policy,
-                           std::string init_system)
-        : policy_(std::move(policy)), init_system_(std::move(init_system))
+                           std::string init_system,
+                           std::string paper_size)
+        : policy_(std::move(policy)),
+          init_system_(std::move(init_system)),
+          paper_size_(std::move(paper_size))
     {
         if (!policy_)
             throw std::invalid_argument("Book policy must not be null");
@@ -985,6 +988,19 @@ namespace alfs::parser
 
                     std::string command;
                     collect_text_recursive(userinput, init_system, command);
+                    if (command.find("/etc/hosts") != std::string::npos)
+                    {
+                        const std::string hostname =
+                            plan.system.hostname.empty() ? "lfs" : plan.system.hostname;
+                        if (std::any_of(hostname.begin(), hostname.end(),
+                                        [](unsigned char ch)
+                                        {
+                                            return !std::isalnum(ch) && ch != '-' && ch != '.';
+                                        }))
+                            throw std::runtime_error(
+                                "Configured hostname must contain only letters, digits, dots, and hyphens.");
+                        replace_all(command, "$(hostname)", hostname);
+                    }
                     std::istringstream lines(trim_text(std::move(command)));
                     std::ostringstream filtered_command;
                     std::string line;
@@ -1157,7 +1173,9 @@ namespace alfs::parser
 
                 std::string cmd_block;
                 collect_text_recursive(ui_node, init_system_, cmd_block);
-                replace_all(cmd_block, "<paper_size>", "A4");
+                replace_all(
+                    cmd_block, "<paper_size>",
+                    paper_size_.empty() ? "A4" : paper_size_);
 
                 if (!cmd_block.empty())
                 {

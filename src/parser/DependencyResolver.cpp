@@ -72,6 +72,9 @@ namespace alfs::parser
             throw std::runtime_error("Distribution name and target architecture must not be empty.");
         if (config.init_system != "systemd" && config.init_system != "sysv")
             throw std::runtime_error("Init system must be either systemd or sysv.");
+        if (!config.paper_size.empty() &&
+            config.paper_size != "A4" && config.paper_size != "letter")
+            throw std::runtime_error("Paper size must be either A4 or letter.");
         const BookSource base_book =
             profile_uses_mlfs_base(config.profile) ? BookSource::MLFS : BookSource::LFS;
         plan.distro_name = config.name;

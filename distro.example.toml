@@ -32,6 +32,16 @@ include_optional = false
 [build]
 run_tests = false
 
+[system]
+hostname = "lfs"
+timezone = "UTC"
+locale = "C.UTF-8"
+keymap = "us"
+paper_size = "A4" # "A4" or "letter"
+kernel_config = "" # Optional path to a host kernel .config; empty uses make defconfig
+root_device = "/dev/sda2"
+root_fstype = "ext4"
+
 [selection]
 packages = [
     "blfs:xorg-server",

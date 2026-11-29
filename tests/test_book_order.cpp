@@ -520,7 +520,7 @@ EOF</userinput></screen>
         ([&]()
          {
              auto loader = alfs::parser::make_book_loader(
-                 alfs::core::BookSource::MLFS, "systemd");
+                 alfs::core::BookSource::MLFS, "systemd", "letter");
              return loader->load_book_directory(mlfs_material_root);
          })();
     const auto find_mlfs_node = [&](const std::string &id)
@@ -578,8 +578,8 @@ EOF</userinput></screen>
     const auto groff = find_mlfs_node("mlfs:ch-system-groff");
     require(groff != mlfs_material_nodes.end() && !groff->steps.empty() &&
                 groff->steps.front().commands.front() ==
-                    "PAGE=A4 ./configure --prefix=/usr",
-            "Groff paper-size placeholders should be replaced with A4");
+                    "PAGE=letter ./configure --prefix=/usr",
+            "Groff paper-size placeholders should use the configured paper size");
 
     fs::remove_all(temp_root);
     std::cout << "Book order test passed!\n";
