@@ -7,6 +7,7 @@
 #include <charconv>
 #include <filesystem>
 #include <iterator>
+#include <string_view>
 #include <unordered_set>
 
 namespace alfs::tui
@@ -15,9 +16,10 @@ namespace alfs::tui
     {
         const ftxui::Color kMcBlue = ftxui::Color::RGB(24, 68, 156);
         const ftxui::Color kMcCyan = ftxui::Color::RGB(0, 170, 170);
+        const ftxui::Color kMcActiveTab = ftxui::Color::RGB(0, 115, 115);
         const ftxui::Color kMcBorder = ftxui::Color::RGB(135, 215, 255);
-        const ftxui::Color kMcInputFocus = ftxui::Color::RGB(0, 135, 135);
         const ftxui::Color kMcInput = ftxui::Color::RGB(16, 48, 116);
+        const ftxui::Color kMcInputRecessed = ftxui::Color::RGB(14, 42, 102);
         const ftxui::Color kMcLightCyan = ftxui::Color::RGB(175, 238, 255);
         const ftxui::Decorator kMcPanelBackground = ftxui::bgcolor(kMcBlue);
         const ftxui::Decorator kMcFrame =
@@ -29,6 +31,7 @@ namespace alfs::tui
             const bool directory =
                 state.label.starts_with("[+]") ||
                 state.label.starts_with("[..]") ||
+                state.label.ends_with("/") ||
                 state.label.ends_with("--->") ||
                 state.label.starts_with("[BASE]");
             const bool checked =
@@ -51,14 +54,30 @@ namespace alfs::tui
             return entry;
         }
 
+        ftxui::Element mc_book_tab(const ftxui::EntryState &state)
+        {
+            using namespace ftxui;
+            if (state.focused)
+                return text(" [ " + state.label + " ] ") |
+                       bgcolor(kMcBlue) | color(Color::Yellow) | bold;
+            if (state.active)
+                return text(" *" + state.label + "* ") |
+                       bgcolor(kMcActiveTab) | color(Color::White) | bold;
+            return text("  " + state.label + "  ") |
+                   bgcolor(kMcCyan) | color(Color::Black);
+        }
+
         ftxui::InputOption mc_input_option()
         {
             ftxui::InputOption option;
             option.transform = [](ftxui::InputState state)
             {
-                state.element |= ftxui::color(ftxui::Color::White);
+                state.element |= ftxui::color(
+                    state.focused ? ftxui::Color::Yellow : ftxui::Color::CyanLight);
                 state.element |= ftxui::bgcolor(
-                    state.focused ? kMcInputFocus : kMcInput);
+                    state.focused ? kMcBlue : kMcInputRecessed);
+                if (state.focused)
+                    state.element |= ftxui::bold;
                 return state.element;
             };
             return option;
@@ -74,8 +93,9 @@ namespace alfs::tui
                     text(state.state ? "(*) " : "( ) "),
                     text(state.label),
                     filler()});
-                entry |= color(state.focused ? Color::Yellow : Color::White);
-                entry |= bgcolor(kMcBlue);
+                entry |= color(state.focused ? Color::Black
+                                   : state.state ? Color::Yellow : Color::White);
+                entry |= bgcolor(state.focused ? kMcCyan : kMcBlue);
                 if (state.focused || state.state)
                     entry |= bold;
                 return entry;
@@ -93,9 +113,10 @@ namespace alfs::tui
                     text(state.state ? "[X] " : "[ ] "),
                     text(state.label),
                     filler()});
-                entry |= color(state.focused ? Color::Yellow : Color::White);
-                entry |= bgcolor(kMcBlue);
-                if (state.focused)
+                entry |= color(state.focused ? Color::Black
+                                   : state.state ? Color::Yellow : Color::White);
+                entry |= bgcolor(state.focused ? kMcCyan : kMcBlue);
+                if (state.focused || state.state)
                     entry |= bold;
                 return entry;
             };
@@ -185,7 +206,7 @@ namespace alfs::tui
             core::BookSource::BLFS,
             core::BookSource::GLFS,
             core::BookSource::SLFS};
-        const std::array<std::string, 5> book_names = {"LFS", "MLFS", "BLFS", "GLFS", "SLFS"};
+        const std::vector<std::string> book_names = {"LFS", "MLFS", "BLFS", "GLFS", "SLFS"};
         std::array<PackageMenuNode, 5> package_trees;
         std::array<std::vector<const PackageMenuNode *>, 5> navigation_stacks;
         std::array<std::vector<MenuEntry>, 5> menu_entries;
@@ -299,12 +320,7 @@ namespace alfs::tui
         rebuild_lists();
 
         InputOption search_opt;
-        search_opt.transform = [](InputState state)
-        {
-            state.element |= color(Color::White);
-            state.element |= bgcolor(state.focused ? kMcInputFocus : kMcInput);
-            return state.element;
-        };
+        search_opt.transform = mc_input_option().transform;
         search_opt.on_change = [&]
         {
             for (auto &stack : navigation_stacks)
@@ -348,8 +364,32 @@ namespace alfs::tui
                 rebuild_lists();
             };
             auto pkg_menu = Menu(&display_labels[book_index], &selected_indexes[book_index], menu_opt);
-            auto page_content = Container::Vertical({pkg_menu});
-            package_pages.push_back(Renderer(page_content, [&, book_index, pkg_menu]
+            auto pkg_menu_events = CatchEvent(pkg_menu, [&, book_index](Event event)
+            {
+                if (event != Event::Character(' '))
+                    return false;
+                const int selected_index = selected_indexes[book_index];
+                if (selected_index < 0 ||
+                    selected_index >= static_cast<int>(menu_entries[book_index].size()))
+                    return true;
+                const MenuEntry entry =
+                    menu_entries[book_index][static_cast<size_t>(selected_index)];
+                if (entry.is_back || entry.is_submenu)
+                    return true;
+                const auto &pkg = available_packages[entry.package_index];
+                if (pkg.book != core::BookSource::LFS &&
+                    pkg.book != core::BookSource::MLFS)
+                {
+                    if (selected_set.contains(pkg.node_id))
+                        selected_set.erase(pkg.node_id);
+                    else
+                        selected_set.insert(pkg.node_id);
+                    rebuild_lists();
+                }
+                return true;
+            });
+            auto page_content = Container::Vertical({pkg_menu_events});
+            package_pages.push_back(Renderer(page_content, [&, book_index, pkg_menu_events]
                                              {
                 std::string breadcrumb = "Browse by part and chapter";
                 if (search_query.empty() && !navigation_stacks[book_index].empty())
@@ -379,28 +419,22 @@ namespace alfs::tui
                 return vbox({
                            text(breadcrumb) | color(Color::Yellow) | bold,
                            separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                           pkg_menu->Render() | vscroll_indicator | frame | flex |
+                           pkg_menu_events->Render() | vscroll_indicator | frame | flex |
                                kMcPanelBackground}) |
                        flex | kMcPanelBackground; }));
         }
 
-        Components book_buttons;
-        for (size_t book_index = 0; book_index < book_names.size(); ++book_index)
+        int focused_book = active_book;
+        MenuOption book_tab_option = MenuOption::Horizontal();
+        book_tab_option.entries_option.transform = [&](const EntryState &state)
         {
-            ButtonOption tab_option;
-            tab_option.transform = [&, book_index](const EntryState &state)
-            {
-                Element tab = text(" " + state.label + " ");
-                if (active_book == static_cast<int>(book_index))
-                    return tab | bgcolor(kMcCyan) | color(Color::Yellow) | bold;
-                return tab | bgcolor(kMcCyan) | color(Color::Black);
-            };
-            book_buttons.push_back(Button(
-                book_names[book_index],
-                [&, book_index] { active_book = static_cast<int>(book_index); },
-                tab_option));
-        }
-        auto book_navigation = Container::Horizontal(std::move(book_buttons));
+            EntryState tab_state = state;
+            tab_state.active = state.index == active_book;
+            return mc_book_tab(tab_state);
+        };
+        book_tab_option.on_enter = [&] { active_book = focused_book; };
+        auto book_navigation = Menu(
+            &book_names, &focused_book, book_tab_option);
         auto package_tabs = Container::Tab(std::move(package_pages), &active_book);
 
         int active_main_page = 0;
@@ -443,6 +477,24 @@ namespace alfs::tui
         auto toggle_tests = Checkbox(
             "Run package test suites", &config.run_tests, mc_checkbox_option());
 
+        auto render_input_row = [](std::string_view label, const Component &input)
+        {
+            using namespace ftxui;
+            const bool focused = input->Focused();
+            Element label_element = text(" " + std::string(label) + " ") |
+                                   color(focused ? Color::Black : Color::White) |
+                                   bgcolor(focused ? kMcCyan : kMcBlue);
+            Element input_element = input->Render() |
+                                    color(focused ? Color::Yellow : Color::CyanLight) |
+                                    bgcolor(focused ? kMcBlue : kMcInputRecessed);
+            if (focused)
+            {
+                label_element |= bold;
+                input_element |= bold;
+            }
+            return hbox({label_element, input_element | flex}) | xflex;
+        };
+
         std::array<std::vector<std::string>, 5> settings_back_labels;
         for (auto &labels : settings_back_labels)
             labels.push_back("[..] Back to package menu");
@@ -475,8 +527,8 @@ namespace alfs::tui
                        settings_back_menus[0]->Render(),
                        text("Base profile"),
                        profile_selector->Render(),
-                       hbox({text("Distribution name: "), name_input->Render() | flex}),
-                       hbox({text("Target architecture: "), architecture_input->Render() | flex}),
+                       render_input_row("Distribution name:", name_input),
+                       render_input_row("Target architecture:", architecture_input),
                        text("Init system"),
                        init_system_selector->Render(),
                        text("The selected profile automatically includes its ordered LFS or MLFS base; MLFS uses the multilib branch.") | dim}) |
@@ -496,11 +548,11 @@ namespace alfs::tui
                            color(Color::Yellow) | bold,
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        settings_back_menus[1]->Render(),
-                       hbox({text("Hostname: "), hostname_input->Render() | flex}),
-                       hbox({text("Timezone: "), timezone_input->Render() | flex}),
-                       hbox({text("Locale: "), locale_input->Render() | flex}),
-                       hbox({text("Console keymap: "), keymap_input->Render() | flex}),
-                       hbox({text("Paper size: "), paper_size_input->Render() | flex}),
+                       render_input_row("Hostname:", hostname_input),
+                       render_input_row("Timezone:", timezone_input),
+                       render_input_row("Locale:", locale_input),
+                       render_input_row("Console keymap:", keymap_input),
+                       render_input_row("Paper size:", paper_size_input),
                        text("Paper size must be A4 or letter.") | dim}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
@@ -532,13 +584,13 @@ namespace alfs::tui
                            color(Color::Yellow) | bold,
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        settings_back_menus[2]->Render(),
-                       hbox({text("Kernel .config path: "), kernel_config_input->Render() | flex}),
+                       render_input_row("Kernel .config path:", kernel_config_input),
                        text(kernel_status) |
                            (kernel_config.empty() || kernel_config_valid
                                 ? color(Color::Green)
                                 : color(Color::Red)),
-                       hbox({text("Root device: "), root_device_input->Render() | flex}),
-                       hbox({text("Root filesystem type: "), root_fstype_input->Render() | flex})}) |
+                       render_input_row("Root device:", root_device_input),
+                       render_input_row("Root filesystem type:", root_fstype_input)}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
         auto build_page_content = Container::Vertical({
@@ -551,7 +603,7 @@ namespace alfs::tui
                        text("Settings / Build") | color(Color::Yellow) | bold,
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        settings_back_menus[3]->Render(),
-                       hbox({text("Parallel jobs: "), jobs_input->Render()}),
+                       render_input_row("Parallel jobs:", jobs_input),
                        toggle_tests->Render()}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
@@ -579,7 +631,7 @@ namespace alfs::tui
         auto package_browser = Renderer(package_browser_content, [&]
                                         {
             return vbox({
-                       hbox({text(" Search: "), search_box->Render()}),
+                       render_input_row("Search:", search_box),
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        text("Book: " + book_names[static_cast<size_t>(active_book)]) |
                            color(Color::Yellow) | bold,
@@ -592,46 +644,70 @@ namespace alfs::tui
             {package_browser, settings_pages},
             &active_main_page);
 
-        auto btn_save = Button("Save & Exit", [&]
-                               {
-        if (paper_size != "A4" && paper_size != "letter")
+        const Components text_inputs = {
+            search_box, name_input, architecture_input, jobs_input,
+            hostname_input, timezone_input, locale_input, keymap_input,
+            paper_size_input, kernel_config_input, root_device_input,
+            root_fstype_input};
+        auto text_input_focused = [&]
         {
-            config_error = "Paper size must be either A4 or letter.";
-            return;
-        }
-        int jobs = 0;
-        const auto parsed_jobs = std::from_chars(
-            jobs_text.data(), jobs_text.data() + jobs_text.size(), jobs);
-        if (parsed_jobs.ec != std::errc{} ||
-            parsed_jobs.ptr != jobs_text.data() + jobs_text.size() ||
-            jobs < 1)
-        {
-            config_error = "Jobs must be a positive whole number.";
-            return;
-        }
-        config.name = distro_name;
-        config.target_arch = target_arch;
-        config.jobs = jobs;
-        config.hostname = hostname;
-        config.timezone = timezone;
-        config.locale = locale;
-        config.keymap = keymap;
-        config.paper_size = paper_size;
-        config.kernel_config = kernel_config;
-        config.root_device = root_device;
-        config.root_fstype = root_fstype;
-        config.init_system = init_systems[static_cast<size_t>(selected_init_system)];
-        config.profile = profiles[static_cast<size_t>(selected_profile)];
-        config.selected_packages.assign(selected_set.begin(), selected_set.end());
-        std::sort(config.selected_packages.begin(), config.selected_packages.end());
-        config_error.clear();
-        saved = true;
-        screen.ExitLoopClosure()(); }, mc_action_button_option());
+            return std::any_of(
+                text_inputs.begin(), text_inputs.end(),
+                [](const Component &input) { return input->Focused(); });
+        };
 
-        auto btn_quit = Button("Cancel", [&]
-                               {
-        saved = false;
-        screen.ExitLoopClosure()(); }, mc_action_button_option());
+        auto save_configuration = [&]
+        {
+            if (paper_size != "A4" && paper_size != "letter")
+            {
+                config_error = "Paper size must be either A4 or letter.";
+                return false;
+            }
+            int jobs = 0;
+            const auto parsed_jobs = std::from_chars(
+                jobs_text.data(), jobs_text.data() + jobs_text.size(), jobs);
+            if (parsed_jobs.ec != std::errc{} ||
+                parsed_jobs.ptr != jobs_text.data() + jobs_text.size() ||
+                jobs < 1)
+            {
+                config_error = "Jobs must be a positive whole number.";
+                return false;
+            }
+            config.name = distro_name;
+            config.target_arch = target_arch;
+            config.jobs = jobs;
+            config.hostname = hostname;
+            config.timezone = timezone;
+            config.locale = locale;
+            config.keymap = keymap;
+            config.paper_size = paper_size;
+            config.kernel_config = kernel_config;
+            config.root_device = root_device;
+            config.root_fstype = root_fstype;
+            config.init_system = init_systems[static_cast<size_t>(selected_init_system)];
+            config.profile = profiles[static_cast<size_t>(selected_profile)];
+            config.selected_packages.assign(selected_set.begin(), selected_set.end());
+            std::sort(config.selected_packages.begin(), config.selected_packages.end());
+            config_error.clear();
+            saved = true;
+            return true;
+        };
+        auto save_and_exit = [&]
+        {
+            if (save_configuration())
+                screen.ExitLoopClosure()();
+        };
+        auto cancel_and_exit = [&]
+        {
+            saved = false;
+            screen.ExitLoopClosure()();
+        };
+
+        auto btn_save = Button(
+            "Save & Exit", save_and_exit, mc_action_button_option());
+
+        auto btn_quit = Button(
+            "Cancel", cancel_and_exit, mc_action_button_option());
 
         auto layout = Container::Vertical({
             book_navigation,
@@ -641,7 +717,7 @@ namespace alfs::tui
         auto renderer = Renderer(layout, [&]
                                  {
             Element header = hbox({
-                text(" ALFS-NEXT :: Unified LFS / MLFS / BLFS / GLFS / SLFS Configurator ") |
+                text(" ALFS-NEXT ") |
                     bgcolor(kMcCyan) | color(Color::Black) | bold,
                 book_navigation->Render(),
                 filler()}) |
@@ -660,11 +736,71 @@ namespace alfs::tui
                              text("  "),
                              btn_quit->Render(),
                              filler(),
-                             text("Selected: " + std::to_string(selected_set.size()) + " packages  ")}) |
-                           kMcPanelBackground | xflex}) |
+                             text("Profile: " + profiles[static_cast<size_t>(selected_profile)] +
+                                  "  |  Selected: " + std::to_string(selected_set.size()) +
+                                  " packages  ")}) |
+                           kMcPanelBackground | xflex,
+                       hbox({text(" 1-5 Books   / Search   Space Toggle   Enter Open   Esc Back   F10 Save "),
+                             filler()}) |
+                           color(Color::White) | kMcPanelBackground | xflex}) |
                    flex | color(Color::White) | kMcPanelBackground | kMcFrame; });
 
-        screen.Loop(renderer);
+        auto interactive = CatchEvent(renderer, [&](Event event)
+                                      {
+            if (event == Event::F10)
+            {
+                save_and_exit();
+                return true;
+            }
+            if (event == Event::Escape)
+            {
+                if (active_main_page == 1)
+                    active_main_page = 0;
+                else if (!search_query.empty())
+                {
+                    search_query.clear();
+                    for (auto &stack : navigation_stacks)
+                        stack.clear();
+                    rebuild_lists();
+                }
+                else
+                    cancel_and_exit();
+                return true;
+            }
+
+            int requested_book = -1;
+            if (event == Event::F1) requested_book = 0;
+            else if (event == Event::F2) requested_book = 1;
+            else if (event == Event::F3) requested_book = 2;
+            else if (event == Event::F4) requested_book = 3;
+            else if (event == Event::F5) requested_book = 4;
+            else if (!text_input_focused())
+            {
+                if (event == Event::Character('1')) requested_book = 0;
+                else if (event == Event::Character('2')) requested_book = 1;
+                else if (event == Event::Character('3')) requested_book = 2;
+                else if (event == Event::Character('4')) requested_book = 3;
+                else if (event == Event::Character('5')) requested_book = 4;
+            }
+
+            if (requested_book >= 0)
+            {
+                active_book = requested_book;
+                focused_book = requested_book;
+                active_main_page = 0;
+                book_navigation->TakeFocus();
+                return true;
+            }
+            if (event == Event::Character('/') && !text_input_focused())
+            {
+                active_main_page = 0;
+                search_box->TakeFocus();
+                return true;
+            }
+            return false;
+        });
+
+        screen.Loop(interactive);
         return saved;
     }
 } // namespace alfs::tui
