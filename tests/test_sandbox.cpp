@@ -1,9 +1,13 @@
 #include "alfs/runner/NamespaceJail.hpp"
+#include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <string>
+#include <vector>
 
 int main()
 {
@@ -26,6 +30,66 @@ int main()
     std::string contents;
     result >> contents;
     assert(contents == "isolated");
+
+    // Verify bwrap --uid / --gid arguments across execution contexts using a PATH shim
+    const auto shim_dir = temp_root / "bin";
+    const auto args_log = temp_root / "bwrap-args.txt";
+    fs::create_directories(shim_dir);
+    const auto shim_path = shim_dir / "bwrap";
+    {
+        std::ofstream shim(shim_path);
+        shim << "#!/bin/sh\n"
+             << "printf '%s\\n' \"$@\" > \"" << args_log.string() << "\"\n";
+    }
+    fs::permissions(shim_path,
+                    fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec |
+                        fs::perms::group_read | fs::perms::group_exec |
+                        fs::perms::others_read | fs::perms::others_exec);
+
+    const char *orig_path_env = std::getenv("PATH");
+    const std::string orig_path = orig_path_env ? orig_path_env : "";
+    const std::string test_path = shim_dir.string() + (orig_path.empty() ? "" : ":" + orig_path);
+    setenv("PATH", test_path.c_str(), 1);
+
+    auto capture_bwrap_args = [&](alfs::core::ExecContext ctx) {
+        fs::remove(args_log);
+        const int rc = sandbox.run_in_context(ctx, "true", {}, {});
+        assert(rc == 0);
+        std::vector<std::string> captured;
+        std::ifstream in(args_log);
+        std::string line;
+        while (std::getline(in, line))
+            captured.push_back(line);
+        return captured;
+    };
+
+    auto has_flag_pair = [](const std::vector<std::string> &args,
+                            const std::string &flag,
+                            const std::string &value) {
+        for (size_t i = 0; i + 1 < args.size(); ++i)
+        {
+            if (args[i] == flag && args[i + 1] == value)
+                return true;
+        }
+        return false;
+    };
+
+    const auto root_args = capture_bwrap_args(alfs::core::ExecContext::ChrootRoot);
+    assert(has_flag_pair(root_args, "--uid", "0"));
+    assert(has_flag_pair(root_args, "--gid", "0"));
+
+    const auto unpriv_args = capture_bwrap_args(alfs::core::ExecContext::ChrootUnprivileged);
+    assert(has_flag_pair(unpriv_args, "--uid", "65534"));
+    assert(has_flag_pair(unpriv_args, "--gid", "65534"));
+
+    const auto host_args = capture_bwrap_args(alfs::core::ExecContext::HostCrossUser);
+    assert(std::find(host_args.begin(), host_args.end(), "--uid") == host_args.end());
+    assert(std::find(host_args.begin(), host_args.end(), "--gid") == host_args.end());
+
+    if (orig_path_env)
+        setenv("PATH", orig_path.c_str(), 1);
+    else
+        unsetenv("PATH");
 
     fs::remove_all(temp_root);
     std::cout << "Sandbox containment test passed!\n";

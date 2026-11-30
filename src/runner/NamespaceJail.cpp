@@ -75,7 +75,9 @@ namespace alfs::runner
             args.insert(args.end(), {"--setenv", key, value});
         if (!workdir.empty())
             args.insert(args.end(), {"--chdir", workdir.string()});
-        if (context == core::ExecContext::ChrootUnprivileged)
+        if (context == core::ExecContext::ChrootRoot)
+            args.insert(args.end(), {"--uid", "0", "--gid", "0"});
+        else if (context == core::ExecContext::ChrootUnprivileged)
             args.insert(args.end(), {"--uid", "65534", "--gid", "65534"});
         std::string command = "set -e\n";
         if (context == core::ExecContext::ChrootRoot ||
