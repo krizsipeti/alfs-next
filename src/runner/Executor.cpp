@@ -1,23 +1,27 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/parser/HostRequirements.hpp"
+#include <curl/curl.h>
 #include <openssl/evp.h>
 #include <array>
 #include <algorithm>
 #include <chrono>
 #include <cerrno>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 #include <cstdio>
@@ -348,6 +352,252 @@ namespace alfs::runner
                 throw std::runtime_error(
                     "Checksum mismatch for " + artifact.filename + ": expected " +
                     artifact.checksum + ", got " + actual + ".");
+        }
+
+        std::string format_byte_size(std::uintmax_t bytes)
+        {
+            static constexpr std::array<const char *, 5> units{"B", "KiB", "MiB", "GiB", "TiB"};
+            double value = static_cast<double>(bytes);
+            size_t unit_index = 0;
+            while (value >= 1024.0 && unit_index + 1 < units.size())
+            {
+                value /= 1024.0;
+                ++unit_index;
+            }
+            std::ostringstream formatted;
+            if (unit_index == 0)
+            {
+                formatted << bytes << " " << units[unit_index];
+            }
+            else
+            {
+                const int precision = value >= 100.0 ? 1 : 2;
+                formatted << std::fixed << std::setprecision(precision) << value
+                          << " " << units[unit_index];
+            }
+            return formatted.str();
+        }
+
+        std::string format_artifact_label(const core::PackageNode &node,
+                                          const core::SourceArtifact &artifact)
+        {
+            if (!node.name.empty() && node.name != artifact.filename)
+                return artifact.filename + " (" + node.name + ")";
+            return artifact.filename;
+        }
+
+        struct DownloadProgressState
+        {
+            std::string label;
+            bool is_tty = false;
+            int last_percent = -1;
+            curl_off_t last_dlnow = -1;
+            std::chrono::steady_clock::time_point last_render{};
+            bool rendered_any = false;
+        };
+
+        void render_download_progress(DownloadProgressState &state,
+                                      curl_off_t dltotal,
+                                      curl_off_t dlnow,
+                                      bool force = false)
+        {
+            if (!state.is_tty)
+                return;
+
+            const auto now = std::chrono::steady_clock::now();
+            int percent = -1;
+            if (dltotal > 0)
+            {
+                const curl_off_t clamped = std::clamp(dlnow, curl_off_t{0}, dltotal);
+                percent = static_cast<int>((clamped * 100) / dltotal);
+            }
+
+            const bool elapsed = !state.rendered_any ||
+                                 (now - state.last_render) >= std::chrono::milliseconds(150);
+            if (!force && state.rendered_any &&
+                percent == state.last_percent &&
+                (!elapsed || dlnow == state.last_dlnow))
+            {
+                return;
+            }
+
+            std::ostringstream line;
+            line << "\r\033[K[FETCH] " << state.label << ": ";
+            if (percent >= 0)
+            {
+                line << std::setw(3) << percent << "% ("
+                     << format_byte_size(static_cast<std::uintmax_t>(std::max(dlnow, curl_off_t{0})))
+                     << " / "
+                     << format_byte_size(static_cast<std::uintmax_t>(dltotal)) << ")";
+            }
+            else if (dlnow > 0)
+            {
+                line << "--% ("
+                     << format_byte_size(static_cast<std::uintmax_t>(dlnow)) << ")";
+            }
+            else
+            {
+                line << "  0%";
+            }
+
+            std::cout << line.str() << std::flush;
+            state.rendered_any = true;
+            state.last_percent = percent;
+            state.last_dlnow = dlnow;
+            state.last_render = now;
+        }
+
+        size_t curl_write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
+        {
+            auto *output = static_cast<std::ofstream *>(userdata);
+            const size_t total = size * nmemb;
+            if (total == 0)
+                return 0;
+            output->write(ptr, static_cast<std::streamsize>(total));
+            return *output ? total : 0;
+        }
+
+        int curl_progress_callback(void *clientp,
+                                   curl_off_t dltotal,
+                                   curl_off_t dlnow,
+                                   curl_off_t /*ultotal*/,
+                                   curl_off_t /*ulnow*/)
+        {
+            auto *state = static_cast<DownloadProgressState *>(clientp);
+            render_download_progress(*state, dltotal, dlnow);
+            return 0;
+        }
+
+        bool is_retryable_curl_error(CURLcode code, long http_code)
+        {
+            if (code == CURLE_HTTP_RETURNED_ERROR)
+                return http_code == 408 || http_code == 429 ||
+                       (http_code >= 500 && http_code <= 599);
+            return code == CURLE_COULDNT_RESOLVE_HOST ||
+                   code == CURLE_COULDNT_CONNECT ||
+                   code == CURLE_PARTIAL_FILE ||
+                   code == CURLE_OPERATION_TIMEDOUT ||
+                   code == CURLE_SSL_CONNECT_ERROR ||
+                   code == CURLE_GOT_NOTHING ||
+                   code == CURLE_SEND_ERROR ||
+                   code == CURLE_RECV_ERROR;
+        }
+
+        void ensure_curl_initialized()
+        {
+            static std::once_flag init_flag;
+            static CURLcode init_result = CURLE_OK;
+            std::call_once(init_flag, []()
+                           { init_result = curl_global_init(CURL_GLOBAL_DEFAULT); });
+            if (init_result != CURLE_OK)
+                throw std::runtime_error(
+                    std::string("Unable to initialize libcurl: ") +
+                    curl_easy_strerror(init_result));
+        }
+
+        void download_artifact(const core::PackageNode &node,
+                               const core::SourceArtifact &artifact,
+                               const std::filesystem::path &part_path)
+        {
+            ensure_curl_initialized();
+
+            DownloadProgressState progress;
+            progress.label = format_artifact_label(node, artifact);
+            progress.is_tty = isatty(STDOUT_FILENO) == 1;
+
+            if (progress.is_tty)
+                render_download_progress(progress, 0, 0, true);
+            else
+                std::cout << "[FETCH] Downloading " << progress.label << "...\n" << std::flush;
+
+            static constexpr int max_attempts = 4;
+            CURLcode last_code = CURLE_OK;
+            long last_http_code = 0;
+            std::string last_error;
+
+            for (int attempt = 1; attempt <= max_attempts; ++attempt)
+            {
+                std::ofstream output(part_path, std::ios::binary | std::ios::trunc);
+                if (!output)
+                {
+                    if (progress.rendered_any)
+                        std::cout << '\n';
+                    throw std::runtime_error(
+                        "Unable to open temporary download file " + part_path.string() + ".");
+                }
+
+                std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(
+                    curl_easy_init(), curl_easy_cleanup);
+                if (!curl)
+                {
+                    if (progress.rendered_any)
+                        std::cout << '\n';
+                    throw std::runtime_error("Unable to allocate curl transfer handle.");
+                }
+
+                std::array<char, CURL_ERROR_SIZE> error_buffer{};
+                progress.last_percent = -1;
+                progress.last_dlnow = -1;
+
+                curl_easy_setopt(curl.get(), CURLOPT_URL, artifact.url.c_str());
+                curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
+                curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
+                curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 30L);
+                curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "alfs-builder/0.1");
+                curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, curl_write_callback);
+                curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &output);
+                curl_easy_setopt(curl.get(), CURLOPT_XFERINFOFUNCTION, curl_progress_callback);
+                curl_easy_setopt(curl.get(), CURLOPT_XFERINFODATA, &progress);
+                curl_easy_setopt(curl.get(), CURLOPT_NOPROGRESS, 0L);
+                curl_easy_setopt(curl.get(), CURLOPT_ERRORBUFFER, error_buffer.data());
+
+                last_code = curl_easy_perform(curl.get());
+                last_http_code = 0;
+                curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &last_http_code);
+                output.close();
+
+                if (last_code == CURLE_OK && output)
+                {
+                    std::error_code size_error;
+                    const auto final_size = std::filesystem::file_size(part_path, size_error);
+                    if (size_error)
+                    {
+                        if (progress.rendered_any)
+                            std::cout << '\n';
+                        throw std::runtime_error(
+                            "Unable to inspect downloaded source file " + part_path.string() +
+                            ": " + size_error.message());
+                    }
+                    if (progress.is_tty)
+                        std::cout << "\r\033[K";
+                    std::cout << "[FETCH] " << progress.label << ": 100% ("
+                              << format_byte_size(final_size) << ")\n"
+                              << std::flush;
+                    return;
+                }
+
+                if (last_code == CURLE_OK && !output)
+                    last_error = "Failed while writing downloaded file " + part_path.string();
+                else if (error_buffer[0] != '\0')
+                    last_error = error_buffer.data();
+                else
+                    last_error = curl_easy_strerror(last_code);
+
+                if (attempt < max_attempts && is_retryable_curl_error(last_code, last_http_code))
+                {
+                    std::this_thread::sleep_for(std::chrono::seconds(1));
+                    continue;
+                }
+                break;
+            }
+
+            if (progress.rendered_any)
+                std::cout << '\n';
+
+            std::error_code remove_error;
+            std::filesystem::remove(part_path, remove_error);
+            throw std::runtime_error(
+                "Unable to download " + artifact.filename + ": " + last_error + ".");
         }
 
         bool is_archive_filename(const std::string &filename)
@@ -847,22 +1097,7 @@ namespace alfs::runner
                                 "Unable to remove stale download " + part_path.string() +
                                 ": " + remove_error.message());
 
-                        int rc = run_command({
-                            "curl", "-fL", "--retry", "3", "-o",
-                            part_path.string(), artifact.url});
-                        if (rc == 127)
-                        {
-                            std::filesystem::remove(part_path, remove_error);
-                            rc = run_command({
-                                "wget", "-O", part_path.string(), artifact.url});
-                        }
-                        if (rc != 0)
-                        {
-                            std::filesystem::remove(part_path, remove_error);
-                            throw std::runtime_error(
-                                "Unable to download " + artifact.filename +
-                                " (download command exit code " + std::to_string(rc) + ").");
-                        }
+                        download_artifact(node, artifact, part_path);
                         if (!std::filesystem::is_regular_file(part_path))
                             throw std::runtime_error(
                                 "Download did not produce a regular source file: " +

@@ -164,10 +164,57 @@ int main()
         {"file://" + (temp_root / "download-source.txt").string(),
          "downloaded.txt", "sha256",
          "30031a9831674dd684c3817399acebc88a116ce5a7a3fbc0cf34d92521a534e6", false}};
-    const bool checksums_succeeded = run_plan(checksum_root, checksum_node);
+    std::ostringstream download_output;
+    std::streambuf *original_checksum_output = std::cout.rdbuf(download_output.rdbuf());
+    bool checksums_succeeded = false;
+    try
+    {
+        checksums_succeeded = run_plan(checksum_root, checksum_node);
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original_checksum_output);
+        throw;
+    }
+    std::cout.rdbuf(original_checksum_output);
     require(checksums_succeeded, "Valid sha256/md5 artifacts should build");
     require(fs::is_regular_file(sources / "downloaded.txt"),
             "Missing artifacts should be downloaded into sources");
+    require(download_output.str().find("[FETCH] downloaded.txt (test:checksums): 100% (11 B)") !=
+                std::string::npos,
+            "Download output should identify the artifact, package, percentage, and full size");
+    require(download_output.str().find("% Total") == std::string::npos &&
+                download_output.str().find("Dload") == std::string::npos,
+            "Download output should not emit raw curl progress table headers");
+
+    const fs::path missing_download_root = temp_root / "missing-download";
+    auto missing_download_node = make_host_package("test:missing-download");
+    missing_download_node.artifacts.push_back(
+        {"file://" + (temp_root / "does-not-exist.tar.xz").string(),
+         "does-not-exist.tar.xz", "", "", false});
+    bool missing_download_rejected = false;
+    try
+    {
+        std::ostringstream discarded_output;
+        std::streambuf *saved_output = std::cout.rdbuf(discarded_output.rdbuf());
+        try
+        {
+            (void)run_plan(missing_download_root, missing_download_node);
+        }
+        catch (...)
+        {
+            std::cout.rdbuf(saved_output);
+            throw;
+        }
+        std::cout.rdbuf(saved_output);
+    }
+    catch (const std::runtime_error &)
+    {
+        missing_download_rejected = true;
+    }
+    require(missing_download_rejected, "Missing download target must fail cleanly");
+    require(!fs::exists(missing_download_root / "rootfs" / "sources" / "does-not-exist.tar.xz.part"),
+            "Failed downloads must remove partial temporary files");
 
     const fs::path bootstrap_root = temp_root / "bootstrap";
     auto bootstrap_package = make_host_package("test:bootstrap");
