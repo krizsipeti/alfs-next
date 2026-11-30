@@ -11,6 +11,112 @@
 
 namespace alfs::tui
 {
+    namespace
+    {
+        const ftxui::Color kMcBlue = ftxui::Color::RGB(24, 68, 156);
+        const ftxui::Color kMcCyan = ftxui::Color::RGB(0, 170, 170);
+        const ftxui::Color kMcBorder = ftxui::Color::RGB(135, 215, 255);
+        const ftxui::Color kMcInputFocus = ftxui::Color::RGB(0, 135, 135);
+        const ftxui::Color kMcInput = ftxui::Color::RGB(16, 48, 116);
+        const ftxui::Color kMcLightCyan = ftxui::Color::RGB(175, 238, 255);
+        const ftxui::Decorator kMcPanelBackground = ftxui::bgcolor(kMcBlue);
+        const ftxui::Decorator kMcFrame =
+            ftxui::borderStyled(ftxui::LIGHT, kMcBorder);
+
+        ftxui::Element mc_menu_entry(const ftxui::EntryState &state)
+        {
+            using namespace ftxui;
+            const bool directory =
+                state.label.starts_with("[+]") ||
+                state.label.starts_with("[..]") ||
+                state.label.ends_with("--->") ||
+                state.label.starts_with("[BASE]");
+            const bool checked =
+                state.label.starts_with("[X]") ||
+                state.label.starts_with("[*]");
+            Color foreground = directory ? Color::White
+                              : checked   ? Color::Yellow
+                                          : kMcLightCyan;
+            Color background = kMcBlue;
+            if (state.focused)
+            {
+                foreground = Color::Black;
+                background = kMcCyan;
+            }
+
+            Element entry = hbox({text(state.label), filler()}) |
+                            color(foreground) | bgcolor(background) | xflex;
+            if (state.focused || directory || checked)
+                entry |= bold;
+            return entry;
+        }
+
+        ftxui::InputOption mc_input_option()
+        {
+            ftxui::InputOption option;
+            option.transform = [](ftxui::InputState state)
+            {
+                state.element |= ftxui::color(ftxui::Color::White);
+                state.element |= ftxui::bgcolor(
+                    state.focused ? kMcInputFocus : kMcInput);
+                return state.element;
+            };
+            return option;
+        }
+
+        ftxui::RadioboxOption mc_radiobox_option()
+        {
+            ftxui::RadioboxOption option;
+            option.transform = [](const ftxui::EntryState &state)
+            {
+                using namespace ftxui;
+                Element entry = hbox({
+                    text(state.state ? "(*) " : "( ) "),
+                    text(state.label),
+                    filler()});
+                entry |= color(state.focused ? Color::Yellow : Color::White);
+                entry |= bgcolor(kMcBlue);
+                if (state.focused || state.state)
+                    entry |= bold;
+                return entry;
+            };
+            return option;
+        }
+
+        ftxui::CheckboxOption mc_checkbox_option()
+        {
+            ftxui::CheckboxOption option;
+            option.transform = [](const ftxui::EntryState &state)
+            {
+                using namespace ftxui;
+                Element entry = hbox({
+                    text(state.state ? "[X] " : "[ ] "),
+                    text(state.label),
+                    filler()});
+                entry |= color(state.focused ? Color::Yellow : Color::White);
+                entry |= bgcolor(kMcBlue);
+                if (state.focused)
+                    entry |= bold;
+                return entry;
+            };
+            return option;
+        }
+
+        ftxui::ButtonOption mc_action_button_option()
+        {
+            ftxui::ButtonOption option;
+            option.transform = [](const ftxui::EntryState &state)
+            {
+                using namespace ftxui;
+                Element button = text(" " + state.label + " ");
+                if (state.focused)
+                    return button | bgcolor(kMcCyan) | color(Color::Black) | bold;
+                return button | bgcolor(kMcInput) | color(Color::White);
+            };
+            return option;
+        }
+    } // namespace
+
     bool ConfigMenu::run(
         core::DistroConfig &config,
         const std::vector<core::PackageNode> &available_packages)
@@ -43,12 +149,14 @@ namespace alfs::tui
                                    ? 0
                                    : static_cast<int>(configured_profile - profiles.begin());
         int selected_init_system = config.init_system == "sysv" ? 1 : 0;
-        auto profile_selector = Radiobox(profile_labels, &selected_profile);
+        auto profile_selector = Radiobox(
+            profile_labels, &selected_profile, mc_radiobox_option());
         auto init_system_selector = Radiobox(
-            std::vector<std::string>{"systemd", "sysv"}, &selected_init_system);
-        auto name_input = Input(&distro_name, "Distribution name");
-        auto architecture_input = Input(&target_arch, "Target architecture");
-        auto jobs_input = Input(&jobs_text, "Jobs");
+            std::vector<std::string>{"systemd", "sysv"}, &selected_init_system,
+            mc_radiobox_option());
+        auto name_input = Input(&distro_name, "Distribution name", mc_input_option());
+        auto architecture_input = Input(&target_arch, "Target architecture", mc_input_option());
+        auto jobs_input = Input(&jobs_text, "Jobs", mc_input_option());
 
         std::unordered_set<std::string> selected_set;
         for (const auto &selected : config.selected_packages)
@@ -191,6 +299,12 @@ namespace alfs::tui
         rebuild_lists();
 
         InputOption search_opt;
+        search_opt.transform = [](InputState state)
+        {
+            state.element |= color(Color::White);
+            state.element |= bgcolor(state.focused ? kMcInputFocus : kMcInput);
+            return state.element;
+        };
         search_opt.on_change = [&]
         {
             for (auto &stack : navigation_stacks)
@@ -203,6 +317,7 @@ namespace alfs::tui
         for (size_t book_index = 0; book_index < book_sources.size(); ++book_index)
         {
             MenuOption menu_opt;
+            menu_opt.entries_option.transform = mc_menu_entry;
             menu_opt.on_enter = [&, book_index]
             {
                 const int selected_index = selected_indexes[book_index];
@@ -254,25 +369,36 @@ namespace alfs::tui
                 if (display_labels[book_index].empty())
                 {
                     return vbox({
-                               text(breadcrumb) | bold,
-                               separator(),
+                               text(breadcrumb) | color(Color::Yellow) | bold,
+                               separator() | color(kMcBorder) | bgcolor(kMcBlue),
                                text(search_query.empty() ? "No packages in this section."
                                                         : "No packages match the search."),
                                text("Use the book structure or search to find packages.") | dim}) |
-                           flex;
+                           flex | kMcPanelBackground;
                 }
                 return vbox({
-                           text(breadcrumb) | bold,
-                           separator(),
-                           pkg_menu->Render() | vscroll_indicator | frame | flex}) |
-                       flex; }));
+                           text(breadcrumb) | color(Color::Yellow) | bold,
+                           separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                           pkg_menu->Render() | vscroll_indicator | frame | flex |
+                               kMcPanelBackground}) |
+                       flex | kMcPanelBackground; }));
         }
 
         Components book_buttons;
         for (size_t book_index = 0; book_index < book_names.size(); ++book_index)
         {
-            book_buttons.push_back(Button(book_names[book_index], [&, book_index]
-                                          { active_book = static_cast<int>(book_index); }));
+            ButtonOption tab_option;
+            tab_option.transform = [&, book_index](const EntryState &state)
+            {
+                Element tab = text(" " + state.label + " ");
+                if (active_book == static_cast<int>(book_index))
+                    return tab | bgcolor(kMcCyan) | color(Color::Yellow) | bold;
+                return tab | bgcolor(kMcCyan) | color(Color::Black);
+            };
+            book_buttons.push_back(Button(
+                book_names[book_index],
+                [&, book_index] { active_book = static_cast<int>(book_index); },
+                tab_option));
         }
         auto book_navigation = Container::Horizontal(std::move(book_buttons));
         auto package_tabs = Container::Tab(std::move(package_pages), &active_book);
@@ -287,6 +413,7 @@ namespace alfs::tui
             "Build  --->",
             "Dependencies  --->"};
         MenuOption settings_menu_opt;
+        settings_menu_opt.entries_option.transform = mc_menu_entry;
         settings_menu_opt.on_enter = [&]
         {
             if (selected_settings_index < 0 ||
@@ -298,17 +425,23 @@ namespace alfs::tui
         auto settings_menu = Menu(
             &settings_labels, &selected_settings_index, settings_menu_opt);
 
-        auto hostname_input = Input(&hostname, "hostname");
-        auto timezone_input = Input(&timezone, "Region/City");
-        auto locale_input = Input(&locale, "C.UTF-8");
-        auto keymap_input = Input(&keymap, "us");
-        auto paper_size_input = Input(&paper_size, "A4 or letter");
-        auto kernel_config_input = Input(&kernel_config, "/path/to/.config");
-        auto root_device_input = Input(&root_device, "/dev/sda2");
-        auto root_fstype_input = Input(&root_fstype, "ext4");
-        auto toggle_rec = Checkbox("Include Recommended Dependencies", &config.include_recommended);
-        auto toggle_opt = Checkbox("Include Optional Dependencies", &config.include_optional);
-        auto toggle_tests = Checkbox("Run package test suites", &config.run_tests);
+        auto hostname_input = Input(&hostname, "hostname", mc_input_option());
+        auto timezone_input = Input(&timezone, "Region/City", mc_input_option());
+        auto locale_input = Input(&locale, "C.UTF-8", mc_input_option());
+        auto keymap_input = Input(&keymap, "us", mc_input_option());
+        auto paper_size_input = Input(&paper_size, "A4 or letter", mc_input_option());
+        auto kernel_config_input = Input(
+            &kernel_config, "/path/to/.config", mc_input_option());
+        auto root_device_input = Input(&root_device, "/dev/sda2", mc_input_option());
+        auto root_fstype_input = Input(&root_fstype, "ext4", mc_input_option());
+        auto toggle_rec = Checkbox(
+            "Include Recommended Dependencies", &config.include_recommended,
+            mc_checkbox_option());
+        auto toggle_opt = Checkbox(
+            "Include Optional Dependencies", &config.include_optional,
+            mc_checkbox_option());
+        auto toggle_tests = Checkbox(
+            "Run package test suites", &config.run_tests, mc_checkbox_option());
 
         std::array<std::vector<std::string>, 5> settings_back_labels;
         for (auto &labels : settings_back_labels)
@@ -317,6 +450,7 @@ namespace alfs::tui
         auto make_settings_back_menu = [&](size_t page_index)
         {
             MenuOption back_opt;
+            back_opt.entries_option.transform = mc_menu_entry;
             back_opt.on_enter = [&] { active_main_page = 0; };
             return Menu(
                 &settings_back_labels[page_index],
@@ -336,8 +470,8 @@ namespace alfs::tui
         auto distribution_page = Renderer(distribution_page_content, [&]
                                           {
             return vbox({
-                       text("Settings / Distribution") | bold,
-                       separator(),
+                       text("Settings / Distribution") | color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        settings_back_menus[0]->Render(),
                        text("Base profile"),
                        profile_selector->Render(),
@@ -346,7 +480,7 @@ namespace alfs::tui
                        text("Init system"),
                        init_system_selector->Render(),
                        text("The selected profile automatically includes its ordered LFS or MLFS base; MLFS uses the multilib branch.") | dim}) |
-                   flex; });
+                   flex | kMcPanelBackground | kMcFrame; });
 
         auto system_page_content = Container::Vertical({
             settings_back_menus[1],
@@ -358,8 +492,9 @@ namespace alfs::tui
         auto system_page = Renderer(system_page_content, [&]
                                     {
             return vbox({
-                       text("Settings / System & Locale (Chapters 8-9)") | bold,
-                       separator(),
+                       text("Settings / System & Locale (Chapters 8-9)") |
+                           color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        settings_back_menus[1]->Render(),
                        hbox({text("Hostname: "), hostname_input->Render() | flex}),
                        hbox({text("Timezone: "), timezone_input->Render() | flex}),
@@ -367,7 +502,7 @@ namespace alfs::tui
                        hbox({text("Console keymap: "), keymap_input->Render() | flex}),
                        hbox({text("Paper size: "), paper_size_input->Render() | flex}),
                        text("Paper size must be A4 or letter.") | dim}) |
-                   flex; });
+                   flex | kMcPanelBackground | kMcFrame; });
 
         auto kernel_page_content = Container::Vertical({
             settings_back_menus[2],
@@ -393,8 +528,9 @@ namespace alfs::tui
                     kernel_status = "Warning: kernel config file does not exist or is not a regular file.";
             }
             return vbox({
-                       text("Settings / Kernel & Storage (Chapter 10)") | bold,
-                       separator(),
+                       text("Settings / Kernel & Storage (Chapter 10)") |
+                           color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        settings_back_menus[2]->Render(),
                        hbox({text("Kernel .config path: "), kernel_config_input->Render() | flex}),
                        text(kernel_status) |
@@ -403,7 +539,7 @@ namespace alfs::tui
                                 : color(Color::Red)),
                        hbox({text("Root device: "), root_device_input->Render() | flex}),
                        hbox({text("Root filesystem type: "), root_fstype_input->Render() | flex})}) |
-                   flex; });
+                   flex | kMcPanelBackground | kMcFrame; });
 
         auto build_page_content = Container::Vertical({
             settings_back_menus[3],
@@ -412,12 +548,12 @@ namespace alfs::tui
         auto build_page = Renderer(build_page_content, [&]
                                    {
             return vbox({
-                       text("Settings / Build") | bold,
-                       separator(),
+                       text("Settings / Build") | color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        settings_back_menus[3]->Render(),
                        hbox({text("Parallel jobs: "), jobs_input->Render()}),
                        toggle_tests->Render()}) |
-                   flex; });
+                   flex | kMcPanelBackground | kMcFrame; });
 
         auto dependencies_page_content = Container::Vertical({
             settings_back_menus[4],
@@ -426,35 +562,32 @@ namespace alfs::tui
         auto dependencies_page = Renderer(dependencies_page_content, [&]
                                           {
             return vbox({
-                       text("Settings / Dependencies") | bold,
-                       separator(),
+                       text("Settings / Dependencies") | color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        settings_back_menus[4]->Render(),
                        toggle_rec->Render(),
                        toggle_opt->Render()}) |
-                   flex; });
+                   flex | kMcPanelBackground | kMcFrame; });
         auto settings_pages = Container::Tab(
             {distribution_page, system_page, kernel_page, build_page, dependencies_page},
             &active_settings_page);
 
         auto package_browser_content = Container::Vertical({
             search_box,
-            book_navigation,
             package_tabs,
             settings_menu});
         auto package_browser = Renderer(package_browser_content, [&]
                                         {
             return vbox({
                        hbox({text(" Search: "), search_box->Render()}),
-                       separator(),
-                       hbox({text("Book: " + book_names[static_cast<size_t>(active_book)]) | bold,
-                             text("  "),
-                             book_navigation->Render()}),
-                       separator(),
-                       package_tabs->Render() | flex,
-                       separator(),
-                       text("Settings") | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                       text("Book: " + book_names[static_cast<size_t>(active_book)]) |
+                           color(Color::Yellow) | bold,
+                       package_tabs->Render() | flex | kMcPanelBackground,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                       text("Settings") | color(Color::Yellow) | bold,
                        settings_menu->Render()}) |
-                   flex; });
+                   flex | kMcPanelBackground | kMcFrame; });
         auto main_pages = Container::Tab(
             {package_browser, settings_pages},
             &active_main_page);
@@ -493,31 +626,43 @@ namespace alfs::tui
         std::sort(config.selected_packages.begin(), config.selected_packages.end());
         config_error.clear();
         saved = true;
-        screen.ExitLoopClosure()(); });
+        screen.ExitLoopClosure()(); }, mc_action_button_option());
 
         auto btn_quit = Button("Cancel", [&]
                                {
         saved = false;
-        screen.ExitLoopClosure()(); });
+        screen.ExitLoopClosure()(); }, mc_action_button_option());
 
         auto layout = Container::Vertical({
+            book_navigation,
             main_pages,
             Container::Horizontal({btn_save, btn_quit})});
 
         auto renderer = Renderer(layout, [&]
                                  {
+            Element header = hbox({
+                text(" ALFS-NEXT :: Unified LFS / MLFS / BLFS / GLFS / SLFS Configurator ") |
+                    bgcolor(kMcCyan) | color(Color::Black) | bold,
+                book_navigation->Render(),
+                filler()}) |
+                bgcolor(kMcCyan) | xflex;
+            Element error_banner = config_error.empty()
+                ? text("")
+                : hbox({text(" " + config_error + " "), filler()}) |
+                      bgcolor(Color::Red) | color(Color::White) | bold | xflex;
             return vbox({
-                       text(" ALFS-NEXT :: Unified LFS / MLFS / BLFS / GLFS / SLFS Configurator ") | bold | inverted,
-                       separator(),
-                       config_error.empty() ? text("") : text(config_error) | color(Color::Red),
-                       main_pages->Render() | flex,
-                       separator(),
+                       header,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                       error_banner,
+                       main_pages->Render() | flex | kMcPanelBackground,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        hbox({btn_save->Render(),
                              text("  "),
                              btn_quit->Render(),
                              filler(),
-                             text("Selected: " + std::to_string(selected_set.size()) + " packages  ")})}) |
-                   border; });
+                             text("Selected: " + std::to_string(selected_set.size()) + " packages  ")}) |
+                           kMcPanelBackground | xflex}) |
+                   flex | color(Color::White) | kMcPanelBackground | kMcFrame; });
 
         screen.Loop(renderer);
         return saved;
