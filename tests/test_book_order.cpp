@@ -479,6 +479,18 @@ EOF</userinput></screen>
     <para>Download: <ulink url="https://downloads.test/meson-1.0.0.tar.gz"/></para>
     <para>MD5 sum: 55555555555555555555555555555555</para>
   </listitem></varlistentry>
+  <varlistentry><term>Linux (7.3.4):</term><listitem>
+    <para>Home page: <ulink url="https://kernel.org"/></para>
+    <para>Download: <ulink url="https://downloads.test/linux-7.3.4.tar.xz"/></para>
+    <para>MD5 sum: 793753003d61c5f9b9cbfd9582d90fc6</para>
+    <note><para>Example URLs:
+      <itemizedlist>
+        <listitem><para><ulink url="https://downloads.test/linux-7.3.tar.xz"/></para></listitem>
+        <listitem><para><ulink url="https://downloads.test/patch-7.3.4.xz"/></para></listitem>
+      </itemizedlist>
+      are for illustration only.
+    </para></note>
+  </listitem></varlistentry>
 </variablelist></sect1>)";
     }
 
@@ -506,6 +518,8 @@ EOF</userinput></screen>
                        "Patch-2.8.1");
     write_mlfs_package("chapter08", "meson.xml", "ch-system-meson",
                        "Meson-1.0.0");
+    write_mlfs_package("chapter08", "kernel.xml", "ch-bootable-kernel",
+                       "Linux-7.3.4");
     {
         std::ofstream groff(mlfs_material_root / "chapter08" / "groff.xml");
         groff << R"(<sect1 id="ch-system-groff"><title>Groff-1.0</title>
@@ -575,11 +589,69 @@ EOF</userinput></screen>
                 meson->artifacts.front().url ==
                     "https://downloads.test/meson-1.0.0.tar.gz",
             "Meson homepage links must be filtered while retaining the download link");
+    const auto kernel = find_mlfs_node("mlfs:ch-bootable-kernel");
+    require(kernel != mlfs_material_nodes.end() && kernel->artifacts.size() == 1 &&
+                kernel->artifacts.front().filename == "linux-7.3.4.tar.xz" &&
+                kernel->artifacts.front().checksum == "793753003d61c5f9b9cbfd9582d90fc6",
+            "Links inside <note> admonitions must not be added to package artifacts");
     const auto groff = find_mlfs_node("mlfs:ch-system-groff");
     require(groff != mlfs_material_nodes.end() && !groff->steps.empty() &&
                 groff->steps.front().commands.front() ==
                     "PAGE=letter ./configure --prefix=/usr",
             "Groff paper-size placeholders should use the configured paper size");
+
+    const auto admonition_pkg = glfs_loader->parse_package_xml(R"(<sect1 id="admonition-pkg">
+  <title>Admonition Package</title>
+  <sect2 role="package">
+    <itemizedlist>
+      <listitem><para>Download (HTTP): <ulink url="https://downloads.test/real-1.0.tar.xz"/></para></listitem>
+      <listitem><para>Download MD5 sum: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</para></listitem>
+    </itemizedlist>
+    <note>
+      <itemizedlist>
+        <listitem><para>Download (HTTP): <ulink url="https://downloads.test/example-1.0.tar.xz"/></para></listitem>
+        <listitem><para>Download MD5 sum: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</para></listitem>
+      </itemizedlist>
+    </note>
+    <bridgehead renderas="sect3">Dependencies</bridgehead>
+    <para><xref linkend="real-dep"/></para>
+    <note><para>Do not pull <xref linkend="note-dep"/> from an admonition.</para></note>
+  </sect2>
+  <sect2 role="installation"><screen><userinput>true</userinput></screen></sect2>
+</sect1>)");
+    require(admonition_pkg.has_value() && admonition_pkg->artifacts.size() == 1 &&
+                admonition_pkg->artifacts.front().filename == "real-1.0.tar.xz" &&
+                admonition_pkg->artifacts.front().checksum == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "extract_artifacts must ignore download links inside admonitions");
+    require(admonition_pkg->dependency_sections == std::vector<std::string>{"real-dep"},
+            "extract_dependency_section_links must ignore xrefs inside admonitions");
+
+    const auto grouped_admonition = glfs_loader->parse_package_xml(R"(<sect1 id="xorg7-admonition">
+  <title>Xorg Admonition Group</title>
+  <sect2 role="package">
+    <warning>
+      <itemizedlist><listitem><para><ulink url="https://wrong.test/mirror/"/></para></listitem></itemizedlist>
+    </warning>
+    <itemizedlist>
+      <listitem><para><ulink url="https://right.test/lib/"/></para></listitem>
+    </itemizedlist>
+  </sect2>
+  <sect2>
+    <title>Downloading Xorg Admonition Group</title>
+    <note><para>Ignore example <literal>ignored-1.0.tar.xz</literal> in notes.</para></note>
+    <screen><userinput>cat &gt; pkg-list &lt;&lt; "EOF"
+    <literal>
+realpkg-1.0.tar.xz
+    </literal>
+EOF</userinput></screen>
+  </sect2>
+  <sect2 role="installation">
+    <screen><userinput>for package in $(grep -v '^#' ../pkg-list); do build "$package"; done</userinput></screen>
+  </sect2>
+</sect1>)");
+    require(grouped_admonition.has_value() && grouped_admonition->artifacts.size() == 1 &&
+                grouped_admonition->artifacts.front().url == "https://right.test/lib/realpkg-1.0.tar.xz",
+            "Grouped package parsing must ignore base URLs and filenames inside admonitions");
 
     fs::remove_all(temp_root);
     std::cout << "Book order test passed!\n";

@@ -54,7 +54,26 @@ namespace alfs::parser
             return CommandRole::Build;
         }
 
-        void collect_text_recursive(const pugi::xml_node &node, std::string_view init_system, std::string &out)
+        bool is_admonition_element(std::string_view name)
+        {
+            return name == "note" || name == "important" || name == "warning" ||
+                   name == "caution" || name == "tip";
+        }
+
+        bool is_in_admonition(const pugi::xml_node &node, const pugi::xml_node &stop_at)
+        {
+            for (pugi::xml_node curr = node; curr && curr != stop_at; curr = curr.parent())
+            {
+                if (is_admonition_element(curr.name()))
+                    return true;
+            }
+            return false;
+        }
+
+        void collect_text_recursive(const pugi::xml_node &node,
+                                    std::string_view init_system,
+                                    std::string &out,
+                                    bool skip_admonitions = false)
         {
             for (pugi::xml_node child : node.children())
             {
@@ -68,7 +87,11 @@ namespace alfs::parser
                     {
                         continue;
                     }
-                    collect_text_recursive(child, init_system, out);
+                    if (skip_admonitions && is_admonition_element(child.name()))
+                    {
+                        continue;
+                    }
+                    collect_text_recursive(child, init_system, out, skip_admonitions);
                 }
             }
         }
@@ -195,7 +218,7 @@ namespace alfs::parser
             for (pugi::xpath_node xnode : pkg_sect.select_nodes(xpath.c_str()))
             {
                 pugi::xml_node node = xnode.node();
-                if (!matches_revision(node, init_system))
+                if (!matches_revision(node, init_system) || is_in_admonition(node, pkg_sect))
                 {
                     continue;
                 }
@@ -213,7 +236,7 @@ namespace alfs::parser
                 for (pugi::xpath_node unode : pkg_sect.select_nodes(xpath.c_str()))
                 {
                     pugi::xml_node node = unode.node();
-                    if (!matches_revision(node, init_system))
+                    if (!matches_revision(node, init_system) || is_in_admonition(node, pkg_sect))
                     {
                         continue;
                     }
@@ -268,11 +291,14 @@ namespace alfs::parser
                     if (sibling.type() == pugi::node_element &&
                         std::string_view(sibling.name()) == "bridgehead")
                         break;
-                    if (!matches_revision(sibling, init_system))
+                    if (!matches_revision(sibling, init_system) || is_in_admonition(sibling, pkg_sect))
                         continue;
 
                     for (pugi::xpath_node xnode : sibling.select_nodes(".//xref"))
                     {
+                        if (!matches_revision(xnode.node(), init_system) ||
+                            is_in_admonition(xnode.node(), pkg_sect))
+                            continue;
                         const std::string linkend = xnode.node().attribute("linkend").as_string();
                         if (!linkend.empty())
                             dependencies.push_back(linkend);
@@ -290,11 +316,11 @@ namespace alfs::parser
             for (pugi::xpath_node item : pkg_sect.select_nodes(".//listitem/para"))
             {
                 pugi::xml_node para = item.node();
-                if (!matches_revision(para, init_system))
+                if (!matches_revision(para, init_system) || is_in_admonition(para, pkg_sect))
                     continue;
 
                 pugi::xml_node ulink = para.child("ulink");
-                if (!ulink || !matches_revision(ulink, init_system))
+                if (!ulink || !matches_revision(ulink, init_system) || is_in_admonition(ulink, pkg_sect))
                     continue;
 
                 SourceArtifact art;
@@ -315,7 +341,7 @@ namespace alfs::parser
                 art.is_patch = (art.filename.find(".patch") != std::string::npos);
 
                 std::string full_para;
-                collect_text_recursive(para, init_system, full_para);
+                collect_text_recursive(para, init_system, full_para, true);
 
                 std::smatch match;
                 if (std::regex_search(full_para, match, std::regex(R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))")))
@@ -340,10 +366,11 @@ namespace alfs::parser
                             found_download_item = true;
                             continue;
                         }
-                        if (!found_download_item)
+                        if (!found_download_item || !matches_revision(sibling, init_system) ||
+                            is_in_admonition(sibling, pkg_sect))
                             continue;
                         std::string sibling_text;
-                        collect_text_recursive(sibling, init_system, sibling_text);
+                        collect_text_recursive(sibling, init_system, sibling_text, true);
                         if (std::regex_search(sibling_text, match,
                                               std::regex(R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))")))
                         {
@@ -431,13 +458,14 @@ namespace alfs::parser
                  document_element.select_nodes(".//varlistentry"))
             {
                 pugi::xml_node entry = entry_node.node();
-                if (!matches_revision(entry, init_system))
+                if (!matches_revision(entry, init_system) ||
+                    is_in_admonition(entry, document_element))
                     continue;
 
                 std::string label;
                 if (pugi::xml_node term = entry.child("term"))
                 {
-                    collect_text_recursive(term, init_system, label);
+                    collect_text_recursive(term, init_system, label, true);
                     label = trim_text(std::move(label));
                     const auto separator = label.find(" (");
                     if (separator != std::string::npos)
@@ -448,11 +476,11 @@ namespace alfs::parser
                 for (pugi::xpath_node para_node : entry.select_nodes(".//listitem/para"))
                 {
                     pugi::xml_node para = para_node.node();
-                    if (!matches_revision(para, init_system))
+                    if (!matches_revision(para, init_system) || is_in_admonition(para, entry))
                         continue;
 
                     std::string paragraph_text;
-                    collect_text_recursive(para, init_system, paragraph_text);
+                    collect_text_recursive(para, init_system, paragraph_text, true);
                     if (!patch_page &&
                         normalize_name(paragraph_text).starts_with("homepage"))
                         continue;
@@ -460,7 +488,7 @@ namespace alfs::parser
                     for (pugi::xpath_node link_node : para.select_nodes(".//ulink"))
                     {
                         pugi::xml_node link = link_node.node();
-                        if (!matches_revision(link, init_system))
+                        if (!matches_revision(link, init_system) || is_in_admonition(link, entry))
                             continue;
 
                         SourceArtifact artifact;
@@ -490,7 +518,7 @@ namespace alfs::parser
                              normalize_name(label).find("patch") != std::string::npos);
 
                         std::string entry_text;
-                        collect_text_recursive(entry, init_system, entry_text);
+                        collect_text_recursive(entry, init_system, entry_text, true);
                         std::smatch checksum_match;
                         if (std::regex_search(entry_text, checksum_match,
                                               std::regex(R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))")))
@@ -664,8 +692,12 @@ namespace alfs::parser
             std::unordered_set<std::string> seen;
             for (pugi::xpath_node literal_node : download_sect.select_nodes(".//literal"))
             {
+                const pugi::xml_node literal = literal_node.node();
+                if (!matches_revision(literal, init_system) ||
+                    is_in_admonition(literal, download_sect))
+                    continue;
                 std::string contents;
-                collect_text_recursive(literal_node.node(), init_system, contents);
+                collect_text_recursive(literal, init_system, contents, true);
                 std::istringstream lines(contents);
                 std::string line;
                 while (std::getline(lines, line))
@@ -1289,7 +1321,8 @@ namespace alfs::parser
             for (pugi::xpath_node link : pkg_sect.select_nodes(".//itemizedlist/listitem/para/ulink"))
             {
                 pugi::xml_node ulink = link.node();
-                if (!matches_revision(ulink, init_system_))
+                if (!matches_revision(ulink, init_system_) ||
+                    is_in_admonition(ulink, pkg_sect))
                     continue;
                 const std::string url = ulink.attribute("url").as_string();
                 if (url.ends_with('/'))
