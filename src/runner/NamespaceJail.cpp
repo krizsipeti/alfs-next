@@ -10,8 +10,23 @@
 
 namespace alfs::runner
 {
+    /// @brief A sandbox számára eltárolja a cél rootfs útvonalát.
+    ///
+    /// @param rootfs_dir A build írásra kijelölt célfájlrendszere.
     NamespaceJail::NamespaceJail(std::filesystem::path rootfs_dir) : rootfs_dir_(std::move(rootfs_dir)) {}
 
+    /// @brief Bubblewrap névtérben végrehajtja a megadott parancssorozatot.
+    ///
+    /// HostCrossUser módban a host /tmp változatlanul, csak olvashatóan marad elérhető,
+    /// ezért a teszt- és buildkönyvtárak /tmp alatti munkakönyvtárként is használhatók.
+    ///
+    /// @param context A kiválasztott végrehajtási környezet.
+    /// @param script A futtatandó bash parancssorozat.
+    /// @param env A futtatási környezet változói.
+    /// @param workdir A sandboxon belüli munkakönyvtár.
+    /// @param env_preamble HostCrossUser esetén futtatandó környezeti előkészítés.
+    /// @return A folyamat kilépési kódja, vagy -1 nem normál kilépéskor.
+    /// @throws std::runtime_error Ha a fork() vagy waitpid() hívás sikertelen.
     int NamespaceJail::run_in_context(
         core::ExecContext context,
         const std::string &script,
@@ -49,7 +64,7 @@ namespace alfs::runner
         }
 
         if (context == core::ExecContext::HostCrossUser)
-            args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"});
+            args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev"});
         else
             args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev",
                                      "--tmpfs", "/tmp", "--tmpfs", "/run",

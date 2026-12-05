@@ -107,13 +107,16 @@ selecting a settings group opens its own submenu.
 The `[system]` section in `distro.toml` configures `hostname`, `timezone`,
 `locale`, `keymap`, `paper_size` (`A4` or `letter`), `kernel_config`,
 `root_device`, and `root_fstype`. At build time, `distro.toml`'s
-`kernel_config` setting overrides the value in `build-plan.json`, so you can
+`kernel_config` setting overrides the value in the build-plan manifest, so you can
 change or clear the kernel config path without regenerating the plan.
 
-Generate a plan (the default output is `build-plan.json`). The plan includes
-all profile-selected LFS or MLFS base steps in book order, records checked-out
-book revisions, and
-resolves selected add-on packages and their dependencies. Missing required
+Generate a plan directory (the default output is `build-plan/`). It contains a
+`manifest.json` with global profile, architecture, init-system, book revision,
+and host-check metadata, plus one ordered JSON file per build node under `nodes/`.
+Node files are individually content-addressed by SHA-256 build inputs, so
+inserting a package does not change hashes of existing packages. The plan
+includes all profile-selected LFS or MLFS base steps in book order, records
+checked-out book revisions, and resolves selected add-on packages and their dependencies. Missing required
 dependencies and ambiguous references stop planning with an error. Identified
 non-package sections with executable commands are scheduled when selected or
 referenced by a package. References to sections without executable commands
@@ -131,18 +134,18 @@ before they can be built.
 ./build/alfs-builder plan --config distro.toml
 ```
 
-Use `--out` to choose another output file, `--rules` to select a different
+Use `--out` to choose another output directory, `--rules` to select a different
 cycle-breaker rules file, or `--fetch-books` to fetch missing book
 repositories before planning.
 
 ## Execute a plan
 
-Execute the plan in the target root filesystem. The default root filesystem is
+Execute the plan directory in the target root filesystem. The default root filesystem is
 `/mnt/lfs`; after successful execution, the tool creates the single compressed
 installable artifact `alfs-rootfs.tar.zst`:
 
 ```sh
-./build/alfs-builder build --config distro.toml --plan build-plan.json --rootfs /mnt/lfs
+./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs
 ```
 
 Use `--output` to choose another `.tar.zst` artifact path. The archive includes
@@ -152,7 +155,7 @@ an artifact or change resume state. Package test suites are skipped unless
 enabled in the config or with `--tests`:
 
 ```sh
-./build/alfs-builder build --config distro.toml --plan build-plan.json --rootfs /mnt/lfs --dry-run
+./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --dry-run
 ```
 
 Plans include the selected LFS or MLFS book's Chapter 4 directory and
@@ -181,17 +184,18 @@ without a configured file, it runs `make defconfig`.
 
 Use `--resume` to checkpoint a successful host requirements check, completed
 Chapter 4 setup, Chapter 7 chroot setup, Chapters 9–10 system configuration,
-build nodes, and individual packages in grouped recipes in
-`logs/build-state.json`. A resume skips completed setup only if its success was
-recorded for the same plan. A failed package in a grouped recipe is retried by
-itself; completed packages and setup steps in that recipe are skipped. A
-regular package node without internal package boundaries is retried from its
-beginning. Resume requires the same build plan, root filesystem, sources
-directory, and test-suite setting used to create the checkpoint; it rejects
-mismatches rather than skipping work unsafely:
+and each package's SHA-256, status, test-suite setting, and grouped-recipe
+subpackages in `logs/build-state.json`. Re-generated plans can reuse unchanged
+packages regardless of their ordinal position. Changed packages are rebuilt;
+by default, their dependent packages are also rebuilt transitively. Use
+`--no-cascade` to rebuild only changed packages. Within grouped recipes,
+unchanged completed subpackages before the first changed or failed subpackage
+are skipped, while that subpackage and subsequent ones run again. Global
+rootfs, sources directory, profile, target architecture, and init-system
+settings must still match:
 
 ```sh
-./build/alfs-builder build --config distro.toml --plan build-plan.json --rootfs /mnt/lfs --resume
+./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --resume
 ```
 
 Build execution changes the target root filesystem and writes the output

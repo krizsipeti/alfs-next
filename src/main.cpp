@@ -17,6 +17,11 @@
 
 namespace
 {
+    /// @brief Lefuttatja a kiválasztott LFS/MLFS könyv host-követelmény ellenőrzését.
+    ///
+    /// @param book_name A felhasználónak megjelenített könyvnév.
+    /// @param book_directory A könyv checkout könyvtára.
+    /// @throws std::runtime_error Sikertelen ellenőrzés vagy könyvfeldolgozás esetén.
     void run_host_check(const std::string &book_name, const std::string &book_directory)
     {
         std::cout << "Checking host requirements using the " << book_name << " book...\n";
@@ -27,6 +32,11 @@ namespace
     }
 }
 
+/// @brief Parancssori belépési pont a könyvtervezéshez és build-végrehajtáshoz.
+///
+/// @param argc A parancssori argumentumok száma.
+/// @param argv A parancssori argumentumok.
+/// @return A parancs kilépési kódja.
 int main(int argc, char **argv)
 {
     CLI::App app{"alfs-next: Modern Unified LFS/MLFS/BLFS/GLFS/SLFS Builder"};
@@ -52,19 +62,20 @@ int main(int argc, char **argv)
         ->check(CLI::IsMember(std::vector<std::string>{"lfs", "mlfs"}));
     check_cmd->add_option("-c,--config", cfg_path, "Configuration containing the book directory");
 
-    std::string plan_out = "build-plan.json";
+    std::string plan_out = "build-plan";
     std::string rules_path = "rules/cycle_breakers.toml";
-    auto *plan_cmd = app.add_subcommand("plan", "Resolve multi-book XML into deterministic build-plan.json");
+    auto *plan_cmd = app.add_subcommand("plan", "Resolve multi-book XML into a content-addressed build-plan directory");
     plan_cmd->add_option("-c,--config", cfg_path, "Input distro.toml");
-    plan_cmd->add_option("-o,--out", plan_out, "Output build-plan.json");
+    plan_cmd->add_option("-o,--out", plan_out, "Output build-plan directory");
     plan_cmd->add_option("-r,--rules", rules_path, "Cycle breaker TOML rules");
     plan_cmd->add_flag("--fetch-books", fetch_books, "Clone missing XML books before resolving plan");
 
-    std::string plan_in = "build-plan.json";
+    std::string plan_in = "build-plan";
     alfs::runner::BuildOptions build_opts;
     int jobs_override = 0;
-    auto *build_cmd = app.add_subcommand("build", "Execute build-plan.json inside isolated namespaces");
-    build_cmd->add_option("-p,--plan", plan_in, "Input build-plan.json");
+    bool no_cascade = false;
+    auto *build_cmd = app.add_subcommand("build", "Execute a build-plan directory inside isolated namespaces");
+    build_cmd->add_option("-p,--plan", plan_in, "Input build-plan directory");
     build_cmd->add_option("-c,--config", cfg_path, "Optional build configuration for default options");
     build_cmd->add_option("--rootfs", build_opts.rootfs_dir, "Target LFS rootfs directory");
     build_cmd->add_option("--output", build_opts.output_file, "Output rootfs archive (.tar.zst)");
@@ -74,8 +85,11 @@ int main(int argc, char **argv)
     build_cmd->add_flag("--dry-run", build_opts.dry_run, "Print commands without executing");
     build_cmd->add_flag("--resume", build_opts.resume,
                         "Resume from completed build nodes in logs/build-state.json");
+    build_cmd->add_flag("--no-cascade", no_cascade,
+                        "Do not rebuild dependent packages when a dependency changes");
 
     CLI11_PARSE(app, argc, argv);
+    build_opts.cascade_rebuild = !no_cascade;
 
     try
     {
@@ -168,6 +182,12 @@ int main(int argc, char **argv)
                 alfs::parser::HostRequirements::extract_script(host_book);
             alfs::parser::BookLoader::extract_bootstrap_setup(
                 host_book, cfg.init_system, plan);
+            for (auto &[node_id, node] : plan.nodes)
+            {
+                (void)node_id;
+                if (node.context == alfs::core::ExecContext::HostCrossUser)
+                    node.env_preamble = plan.host_cross_env_script;
+            }
             for (const auto &repo : alfs::parser::BookFetcher::default_repos(cfg))
             {
                 if (std::filesystem::exists(std::filesystem::path(repo.target_dir) / ".git"))

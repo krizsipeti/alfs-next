@@ -5,6 +5,9 @@
 #include <iostream>
 #include <stdexcept>
 
+/// @brief Ellenőrzi a csomag- és függőségfeloldó viselkedését.
+///
+/// @return Sikeres tesztfutáskor 0.
 int main()
 {
     using namespace alfs::core;
@@ -118,6 +121,10 @@ ninja install</userinput></screen>
     assert(plan.execution_order[1] == "mlfs:base-second");
     assert(plan.execution_order[2] == "mlfs:mesa");
     assert(plan.execution_order[3] == "glfs:gamescope");
+    assert(plan.nodes.at("mlfs:base-second").resolved_dependencies ==
+           std::vector<std::string>{"mlfs:base-first"});
+    assert(plan.nodes.at("glfs:gamescope").resolved_dependencies ==
+           std::vector<std::string>{"mlfs:mesa"});
     const nlohmann::json serialized_plan = plan;
     assert(serialized_plan["profile"] == "glfs");
     assert(serialized_plan["host_requirements_book"] == "mlfs");

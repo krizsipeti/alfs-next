@@ -1,6 +1,7 @@
 # Local configuration and generated output
 /distro.toml
 /build-plan.json
+/build-plan/
 /books/
 /logs/
 

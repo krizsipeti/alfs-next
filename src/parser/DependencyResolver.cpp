@@ -80,6 +80,7 @@ namespace alfs::parser
         plan.distro_name = config.name;
         plan.profile = config.profile;
         plan.target_arch = config.target_arch;
+        plan.init_system = config.init_system;
 
         std::unordered_map<std::string, std::vector<std::string>> xml_to_nodes;
         std::map<std::pair<BookSource, std::string>, std::string> book_xml_to_node;
@@ -560,6 +561,11 @@ namespace alfs::parser
         std::map<std::string, PackageNode> filtered_nodes;
         for (const auto &id : plan.execution_order)
         {
+            std::set<std::string> resolved_dependencies(
+                hard_deps[id].begin(), hard_deps[id].end());
+            resolved_dependencies.insert(soft_deps[id].begin(), soft_deps[id].end());
+            plan.nodes.at(id).resolved_dependencies.assign(
+                resolved_dependencies.begin(), resolved_dependencies.end());
             filtered_nodes[id] = std::move(plan.nodes[id]);
         }
         plan.nodes = std::move(filtered_nodes);

@@ -30,6 +30,7 @@ find_package(Threads REQUIRED)
 # --- 3. Core Engine Library ---
 add_library(alfs_core STATIC
     src/core/Config.cpp
+    src/core/PackageNode.cpp
     src/core/BuildPlan.cpp
     src/parser/EntityResolver.cpp
     src/parser/BookFetcher.cpp

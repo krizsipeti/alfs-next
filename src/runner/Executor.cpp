@@ -34,84 +34,28 @@ namespace alfs::runner
 {
     namespace
     {
-        using ResumeUnit = std::pair<std::string, std::string>;
-
+        /// @brief A globális előkészítés és csomagszintű resume állapot memóriabeli képe.
         struct BuildProgress
         {
-            std::vector<std::string> completed_nodes;
-            std::vector<ResumeUnit> completed_units;
+            nlohmann::json packages = nlohmann::json::object();
             bool host_requirements_passed = false;
             bool bootstrap_completed = false;
             bool chroot_setup_completed = false;
             bool system_config_completed = false;
         };
 
-        std::string fingerprint_json(const nlohmann::json &value)
-        {
-            const std::string serialized = value.dump();
-            std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
-            unsigned int digest_size = 0;
-            if (EVP_Digest(serialized.data(), serialized.size(), digest.data(), &digest_size,
-                           EVP_sha256(), nullptr) != 1)
-            {
-                throw std::runtime_error("Unable to calculate build plan fingerprint.");
-            }
-
-            std::ostringstream result;
-            result << std::hex << std::setfill('0');
-            for (unsigned int i = 0; i < digest_size; ++i)
-                result << std::setw(2) << static_cast<unsigned int>(digest[i]);
-            return result.str();
-        }
-
-        std::string plan_fingerprint(const core::BuildPlan &plan)
-        {
-            return fingerprint_json(nlohmann::json(plan));
-        }
-
-        std::string fingerprint_without_chroot_setup(const core::BuildPlan &plan)
-        {
-            nlohmann::json serialized_plan = plan;
-            serialized_plan.erase("chroot_setup_commands");
-            serialized_plan.erase("system");
-            return fingerprint_json(serialized_plan);
-        }
-
-        std::string fingerprint_without_system_config(const core::BuildPlan &plan)
-        {
-            nlohmann::json serialized_plan = plan;
-            serialized_plan.erase("system");
-            return fingerprint_json(serialized_plan);
-        }
-
-        std::string fingerprint_without_bootstrap_setup(
-            const core::BuildPlan &plan,
-            bool remove_resume_units)
-        {
-            nlohmann::json serialized_plan = plan;
-            serialized_plan.erase("bootstrap_layout_commands");
-            serialized_plan.erase("host_cross_env_script");
-            serialized_plan.erase("chroot_setup_commands");
-            serialized_plan.erase("system");
-            for (auto &[node_id, node] : serialized_plan["nodes"].items())
-            {
-                (void)node_id;
-                for (auto &step : node["steps"])
-                {
-                    if (remove_resume_units)
-                        step.erase("resume_unit");
-                }
-            }
-            return fingerprint_json(serialized_plan);
-        }
-
+        /// @brief Beolvassa és ellenőrzi a csomagszintű build-checkpointot.
+        ///
+        /// @param checkpoint_path A JSON állapotfájl elérési útja.
+        /// @param rootfs A buildhez használt cél rootfs.
+        /// @param sources A forrásfájlok könyvtára.
+        /// @param plan A jelenlegi terv globális paraméterei.
+        /// @return A korábbi build- és node-állapot.
+        /// @throws std::runtime_error Sérült vagy eltérő környezetű checkpoint esetén.
         BuildProgress load_build_progress(
             const std::filesystem::path &checkpoint_path,
-            const std::string &fingerprint,
-            const std::string &legacy_fingerprint,
             const std::filesystem::path &rootfs,
             const std::filesystem::path &sources,
-            bool run_tests,
             const core::BuildPlan &plan)
         {
             if (!std::filesystem::exists(checkpoint_path))
@@ -123,100 +67,41 @@ namespace alfs::runner
 
             nlohmann::json checkpoint;
             input >> checkpoint;
-            const int version = checkpoint.at("version").get<int>();
-            if (version < 1 || version > 6)
+            if (checkpoint.at("version").get<int>() != 7)
                 throw std::runtime_error("Unsupported build checkpoint version in " + checkpoint_path.string());
-            const std::string checkpoint_fingerprint =
-                checkpoint.at("plan_fingerprint").get<std::string>();
-            bool fingerprint_matches = checkpoint_fingerprint == fingerprint;
-            if (!fingerprint_matches && version == 1)
-                fingerprint_matches = checkpoint_fingerprint == legacy_fingerprint;
-            if (!fingerprint_matches && version >= 2 && version <= 3)
-                fingerprint_matches =
-                    checkpoint_fingerprint ==
-                    fingerprint_without_bootstrap_setup(plan, false);
-            if (!fingerprint_matches && version == 4)
-                fingerprint_matches =
-                    checkpoint_fingerprint == fingerprint_without_chroot_setup(plan);
-            if (!fingerprint_matches && version == 5)
-                fingerprint_matches =
-                    checkpoint_fingerprint == fingerprint_without_system_config(plan);
-            if (!fingerprint_matches)
-                throw std::runtime_error("Build checkpoint does not match the current plan.");
             if (checkpoint.at("rootfs").get<std::string>() != rootfs.string())
                 throw std::runtime_error("Build checkpoint belongs to a different root filesystem.");
-            if (checkpoint.contains("sources") &&
-                checkpoint.at("sources").get<std::string>() != sources.string())
+            if (checkpoint.at("sources").get<std::string>() != sources.string())
                 throw std::runtime_error("Build checkpoint belongs to a different sources directory.");
-            if (!checkpoint.contains("sources") && sources != rootfs / "sources")
-                throw std::runtime_error("Legacy build checkpoint cannot verify the sources directory.");
-            if (checkpoint.contains("run_tests") &&
-                checkpoint.at("run_tests").get<bool>() != run_tests)
-                throw std::runtime_error("Build checkpoint was created with a different test-suite setting.");
-            if (!checkpoint.contains("run_tests") && run_tests)
-                throw std::runtime_error("Legacy build checkpoint cannot verify the test-suite setting.");
+            if (checkpoint.at("profile").get<std::string>() != plan.profile ||
+                checkpoint.at("target_arch").get<std::string>() != plan.target_arch ||
+                checkpoint.at("init_system").get<std::string>() != plan.init_system)
+            {
+                throw std::runtime_error("Build checkpoint belongs to a different build environment.");
+            }
 
             BuildProgress progress;
-            progress.completed_nodes = checkpoint.at("completed_nodes").get<std::vector<std::string>>();
-            if (version >= 3)
-                progress.host_requirements_passed =
-                    checkpoint.at("host_requirements_passed").get<bool>();
-            if (version >= 4)
-                progress.bootstrap_completed =
-                    checkpoint.at("bootstrap_completed").get<bool>();
-            if (version >= 5)
-                progress.chroot_setup_completed =
-                    checkpoint.at("chroot_setup_completed").get<bool>();
-            if (version >= 6)
-                progress.system_config_completed =
-                    checkpoint.at("system_config_completed").get<bool>();
-            if (progress.completed_nodes.size() > plan.execution_order.size())
-                throw std::runtime_error("Build checkpoint contains more completed nodes than the current plan.");
-            for (size_t i = 0; i < progress.completed_nodes.size(); ++i)
-            {
-                if (progress.completed_nodes[i] != plan.execution_order[i])
-                    throw std::runtime_error("Build checkpoint is not a valid completed prefix of the current plan.");
-            }
-
-            if (version >= 2)
-            {
-                for (const auto &unit : checkpoint.at("completed_units"))
-                {
-                    progress.completed_units.emplace_back(
-                        unit.at("node_id").get<std::string>(),
-                        unit.at("unit_id").get<std::string>());
-                }
-            }
-
-            if (!progress.completed_units.empty())
-            {
-                if (progress.completed_nodes.size() == plan.execution_order.size())
-                    throw std::runtime_error("Build checkpoint has package progress after all nodes completed.");
-
-                const std::string &node_id = plan.execution_order[progress.completed_nodes.size()];
-                std::vector<ResumeUnit> expected_units;
-                for (const auto &step : plan.nodes.at(node_id).steps)
-                {
-                    if (!step.resume_unit.empty())
-                        expected_units.emplace_back(node_id, step.resume_unit);
-                }
-                if (progress.completed_units.size() > expected_units.size())
-                    throw std::runtime_error("Build checkpoint contains unknown package progress.");
-                for (size_t i = 0; i < progress.completed_units.size(); ++i)
-                {
-                    if (progress.completed_units[i] != expected_units[i])
-                        throw std::runtime_error("Build checkpoint package progress does not match the current plan.");
-                }
-            }
+            progress.host_requirements_passed = checkpoint.at("host_requirements_passed").get<bool>();
+            progress.bootstrap_completed = checkpoint.at("bootstrap_completed").get<bool>();
+            progress.chroot_setup_completed = checkpoint.at("chroot_setup_completed").get<bool>();
+            progress.system_config_completed = checkpoint.at("system_config_completed").get<bool>();
+            progress.packages = checkpoint.at("packages");
             return progress;
         }
 
+        /// @brief Atomi módon elmenti a setup- és csomagszintű build-állapotot.
+        ///
+        /// @param checkpoint_path A JSON állapotfájl elérési útja.
+        /// @param rootfs A buildhez használt cél rootfs.
+        /// @param sources A forrásfájlok könyvtára.
+        /// @param plan A checkpointot azonosító globális tervbeállítások.
+        /// @param progress A mentendő build-állapot.
+        /// @throws std::runtime_error Ha az állapotfájl nem írható vagy nem cserélhető atomikusan.
         void save_build_progress(
             const std::filesystem::path &checkpoint_path,
-            const std::string &fingerprint,
             const std::filesystem::path &rootfs,
             const std::filesystem::path &sources,
-            bool run_tests,
+            const core::BuildPlan &plan,
             const BuildProgress &progress)
         {
             const auto temporary_path =
@@ -226,23 +111,17 @@ namespace alfs::runner
                 throw std::runtime_error("Cannot write build checkpoint: " + temporary_path);
 
             nlohmann::json checkpoint = {
-                {"version", 6},
-                {"plan_fingerprint", fingerprint},
+                {"version", 7},
                 {"rootfs", rootfs.string()},
                 {"sources", sources.string()},
-                {"run_tests", run_tests},
+                {"profile", plan.profile},
+                {"target_arch", plan.target_arch},
+                {"init_system", plan.init_system},
                 {"host_requirements_passed", progress.host_requirements_passed},
                 {"bootstrap_completed", progress.bootstrap_completed},
                 {"chroot_setup_completed", progress.chroot_setup_completed},
                 {"system_config_completed", progress.system_config_completed},
-                {"completed_nodes", progress.completed_nodes},
-                {"completed_units", nlohmann::json::array()}};
-            for (const auto &[node_id, unit_id] : progress.completed_units)
-            {
-                checkpoint["completed_units"].push_back({
-                    {"node_id", node_id},
-                    {"unit_id", unit_id}});
-            }
+                {"packages", progress.packages}};
             output << checkpoint.dump(2) << '\n';
             output.close();
             if (!output)
@@ -959,6 +838,9 @@ namespace alfs::runner
         }
     } // namespace
 
+    /// @brief Normalizálja a build útvonalait, és inicializálja a sandboxot.
+    ///
+    /// @param opts Build opciók; relatív útvonalai abszolút alakra lesznek normalizálva.
     Executor::Executor(BuildOptions opts)
         : opts_(std::move(opts)), jail_(opts_.rootfs_dir)
     {
@@ -996,16 +878,11 @@ namespace alfs::runner
         }
 
         BuildProgress progress;
-        const std::string fingerprint = plan_fingerprint(plan);
-        const std::string legacy_fingerprint =
-            fingerprint_without_bootstrap_setup(plan, true);
         const auto checkpoint_path = opts_.log_dir / "build-state.json";
         if (opts_.resume)
         {
             progress = load_build_progress(
-                checkpoint_path, fingerprint, legacy_fingerprint,
-                opts_.rootfs_dir, opts_.sources_dir,
-                opts_.run_tests, plan);
+                checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan);
         }
 
         if (progress.host_requirements_passed)
@@ -1038,8 +915,8 @@ namespace alfs::runner
             std::filesystem::create_directories(opts_.rootfs_dir);
             std::filesystem::create_directories(opts_.sources_dir);
             std::filesystem::create_directories(opts_.log_dir);
-            save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir, opts_.sources_dir,
-                                opts_.run_tests, progress);
+            save_build_progress(checkpoint_path, opts_.rootfs_dir, opts_.sources_dir,
+                                plan, progress);
 
             if (!progress.bootstrap_completed)
             {
@@ -1063,8 +940,8 @@ namespace alfs::runner
                     }
                 }
                 progress.bootstrap_completed = true;
-                save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir,
-                                    opts_.sources_dir, opts_.run_tests, progress);
+                save_build_progress(checkpoint_path, opts_.rootfs_dir,
+                                    opts_.sources_dir, plan, progress);
             }
 
             for (const std::string &node_id : plan.execution_order)
@@ -1122,6 +999,7 @@ namespace alfs::runner
         }
 
         bool dry_run_chroot_setup_logged = false;
+        std::set<std::string> rebuilt_nodes;
         for (size_t node_index = 0; node_index < plan.execution_order.size(); ++node_index)
         {
             const auto &node_id = plan.execution_order[node_index];
@@ -1154,8 +1032,8 @@ namespace alfs::runner
                         }
                     }
                     progress.chroot_setup_completed = true;
-                    save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir,
-                                        opts_.sources_dir, opts_.run_tests, progress);
+                    save_build_progress(checkpoint_path, opts_.rootfs_dir,
+                                        opts_.sources_dir, plan, progress);
                 }
             }
 
@@ -1171,24 +1049,113 @@ namespace alfs::runner
                 {
                     write_system_configuration(opts_.rootfs_dir, plan);
                     progress.system_config_completed = true;
-                    save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir,
-                                        opts_.sources_dir, opts_.run_tests, progress);
+                    save_build_progress(checkpoint_path, opts_.rootfs_dir,
+                                        opts_.sources_dir, plan, progress);
                 }
             }
 
-            if (node_index < progress.completed_nodes.size())
+            const auto saved_node = progress.packages.find(node_id);
+            const bool has_saved_node = saved_node != progress.packages.end();
+            const nlohmann::json previous_state =
+                has_saved_node ? saved_node.value() : nlohmann::json::object();
+            const bool dependency_rebuilt = opts_.cascade_rebuild &&
+                std::any_of(
+                    node.resolved_dependencies.begin(), node.resolved_dependencies.end(),
+                    [&](const std::string &dependency)
+                    { return rebuilt_nodes.contains(dependency); });
+            const bool run_tests_enabled = has_saved_node &&
+                !previous_state.value("run_tests", false) && opts_.run_tests;
+            const std::string effective_env_preamble =
+                node.env_preamble.empty() ? plan.host_cross_env_script : node.env_preamble;
+            const std::string inherited_env =
+                node.context == core::ExecContext::HostCrossUser
+                    ? effective_env_preamble
+                    : std::string{};
+            const std::string node_hash = node.compute_node_hash(inherited_env);
+            const bool unchanged_completed = has_saved_node &&
+                previous_state.value("status", std::string{}) == "completed" &&
+                previous_state.value("node_hash", std::string{}) == node_hash &&
+                previous_state.value("run_tests", false) == opts_.run_tests;
+
+            if (opts_.resume && unchanged_completed && !dependency_rebuilt)
             {
                 std::cout << "[SKIP]  " << node.node_id << " already completed\n";
                 continue;
             }
-            std::cout << "[BUILD] " << node.node_id << " (" << node.name << ")\n";
-            const size_t resume_unit_count =
-                node_index == progress.completed_nodes.size() ? progress.completed_units.size() : 0;
-            size_t unit_index = 0;
+
+            rebuilt_nodes.insert(node_id);
             const bool multi_package_group = std::any_of(
                 node.steps.begin(), node.steps.end(),
                 [](const core::BuildStep &step)
                 { return step.resume_unit.starts_with("package:"); });
+            const bool has_resume_units = std::any_of(
+                node.steps.begin(), node.steps.end(),
+                [](const core::BuildStep &step)
+                { return !step.resume_unit.empty(); });
+            const std::string build_label = has_saved_node ? "REBUILD" : "BUILD";
+            std::cout << "[" << build_label << "] " << node.node_id
+                      << " (" << node.name << ")\n";
+
+            nlohmann::json node_state = previous_state;
+            if (!node_state.is_object())
+                node_state = nlohmann::json::object();
+            if (!node_state.contains("units") || !node_state["units"].is_object())
+                node_state["units"] = nlohmann::json::object();
+            if (!node_state.contains("subpackages") || !node_state["subpackages"].is_object())
+                node_state["subpackages"] = nlohmann::json::object();
+            node_state["status"] = "building";
+            node_state["node_hash"] = node_hash;
+            node_state["run_tests"] = opts_.run_tests;
+
+            size_t first_invalid_step = node.steps.size();
+            if (has_resume_units)
+            {
+                for (size_t step_index = 0; step_index < node.steps.size(); ++step_index)
+                {
+                    const auto &step = node.steps[step_index];
+                    if (step.resume_unit.empty())
+                        continue;
+                    const std::string step_hash = node.compute_step_hash(step, inherited_env);
+                    const auto &saved_units = node_state["units"];
+                    const bool unit_is_complete =
+                        saved_units.contains(step.resume_unit) &&
+                        saved_units.at(step.resume_unit).value("status", std::string{}) == "completed" &&
+                        saved_units.at(step.resume_unit).value("node_hash", std::string{}) == step_hash;
+                    if (!unit_is_complete)
+                    {
+                        first_invalid_step = step_index;
+                        break;
+                    }
+                }
+                if (dependency_rebuilt || run_tests_enabled)
+                {
+                    const auto first_unit = std::find_if(
+                        node.steps.begin(), node.steps.end(),
+                        [&](const core::BuildStep &step)
+                        {
+                            return multi_package_group
+                                       ? step.resume_unit.starts_with("package:")
+                                       : !step.resume_unit.empty();
+                        });
+                    if (first_unit != node.steps.end())
+                    {
+                        first_invalid_step = std::min(
+                            first_invalid_step,
+                            static_cast<size_t>(
+                                std::distance(node.steps.begin(), first_unit)));
+                    }
+                }
+            }
+
+            const auto persist_node_state = [&]
+            {
+                progress.packages[node_id] = node_state;
+                save_build_progress(checkpoint_path, opts_.rootfs_dir,
+                                    opts_.sources_dir, plan, progress);
+            };
+            if (!opts_.dry_run)
+                persist_node_state();
+
             const core::SourceArtifact *primary_archive = nullptr;
             if (!multi_package_group)
             {
@@ -1228,12 +1195,13 @@ namespace alfs::runner
                                   << kernel_tree << "\n";
                     kernel_config_logged = true;
                 };
-                for (const auto &step : node.steps)
+                for (size_t step_index = 0; step_index < node.steps.size(); ++step_index)
                 {
-                    if (!step.resume_unit.empty() && unit_index < resume_unit_count)
+                    const auto &step = node.steps[step_index];
+                    if (has_resume_units && !step.resume_unit.empty() &&
+                        step_index < first_invalid_step)
                     {
                         std::cout << "  [SKIP] " << step.resume_unit << " already completed\n";
-                        ++unit_index;
                         continue;
                     }
                     for (const auto &cmd : step.commands)
@@ -1246,8 +1214,6 @@ namespace alfs::runner
                             cmd.find("mrproper") != std::string::npos)
                             log_kernel_configuration();
                     }
-                    if (!step.resume_unit.empty())
-                        ++unit_index;
                 }
                 continue;
             }
@@ -1264,14 +1230,14 @@ namespace alfs::runner
                 const std::string stem = archive_stem(primary_archive->filename);
                 const std::filesystem::path fallback_dir = opts_.sources_dir / stem;
 
-                if (resume_unit_count > 0 &&
+                if (has_resume_units && first_invalid_step > 0 &&
                     std::filesystem::is_directory(fallback_dir))
                 {
                     extracted_source_dir = fallback_dir;
                 }
                 else
                 {
-                    if (resume_unit_count == 0)
+                    if (!has_resume_units || first_invalid_step == 0)
                     {
                         std::vector<std::filesystem::path> stale_directories;
                         for (const auto &entry :
@@ -1384,13 +1350,14 @@ namespace alfs::runner
                 return true;
             };
 
-            for (const auto &step : node.steps)
+            for (size_t step_index = 0; step_index < node.steps.size(); ++step_index)
             {
-                if (!step.resume_unit.empty() && unit_index < resume_unit_count)
+                const auto &step = node.steps[step_index];
+                if (has_resume_units && !step.resume_unit.empty() &&
+                    step_index < first_invalid_step)
                 {
                     std::cout << "[SKIP]  " << node.node_id << "/" << step.resume_unit
                               << " already completed\n";
-                    ++unit_index;
                     continue;
                 }
 
@@ -1408,29 +1375,69 @@ namespace alfs::runner
                             make_command && cmd.find("mrproper") != std::string::npos;
                         if (make_command && !mrproper_command &&
                             !apply_kernel_configuration())
+                        {
+                            node_state["status"] = "failed";
+                            if (!step.resume_unit.empty())
+                            {
+                                const nlohmann::json failed_unit = {
+                                    {"status", "failed"},
+                                    {"node_hash", node.compute_step_hash(step, inherited_env)}};
+                                node_state["units"][step.resume_unit] = failed_unit;
+                                if (step.resume_unit.starts_with("package:"))
+                                    node_state["subpackages"][step.resume_unit] = failed_unit;
+                            }
+                            persist_node_state();
                             return false;
+                        }
 
                         int rc = jail_.run_in_context(
                             node.context, cmd, env, workdir,
-                            plan.host_cross_env_script);
+                            effective_env_preamble);
                         if (rc != 0 && !step.allow_failure)
                         {
                             std::cerr << "[ERROR] Package " << node.node_id
                                       << (step.resume_unit.empty() ? "" : " unit " + step.resume_unit)
                                       << " failed with exit code " << rc << "\n";
+                            node_state["status"] = "failed";
+                            if (!step.resume_unit.empty())
+                            {
+                                const nlohmann::json failed_unit = {
+                                    {"status", "failed"},
+                                    {"node_hash", node.compute_step_hash(step, inherited_env)}};
+                                node_state["units"][step.resume_unit] = failed_unit;
+                                if (step.resume_unit.starts_with("package:"))
+                                    node_state["subpackages"][step.resume_unit] = failed_unit;
+                            }
+                            persist_node_state();
                             return false;
                         }
                         if (mrproper_command && !apply_kernel_configuration())
+                        {
+                            node_state["status"] = "failed";
+                            if (!step.resume_unit.empty())
+                            {
+                                const nlohmann::json failed_unit = {
+                                    {"status", "failed"},
+                                    {"node_hash", node.compute_step_hash(step, inherited_env)}};
+                                node_state["units"][step.resume_unit] = failed_unit;
+                                if (step.resume_unit.starts_with("package:"))
+                                    node_state["subpackages"][step.resume_unit] = failed_unit;
+                            }
+                            persist_node_state();
                             return false;
+                        }
                     }
                 }
 
                 if (!step.resume_unit.empty())
                 {
-                    progress.completed_units.emplace_back(node_id, step.resume_unit);
-                    ++unit_index;
-                    save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir,
-                                        opts_.sources_dir, opts_.run_tests, progress);
+                    const nlohmann::json completed_unit = {
+                        {"status", "completed"},
+                        {"node_hash", node.compute_step_hash(step, inherited_env)}};
+                    node_state["units"][step.resume_unit] = completed_unit;
+                    if (step.resume_unit.starts_with("package:"))
+                        node_state["subpackages"][step.resume_unit] = completed_unit;
+                    persist_node_state();
                     std::cout << "[OK]    " << node.node_id << "/" << step.resume_unit
                               << " completed\n";
                 }
@@ -1451,10 +1458,8 @@ namespace alfs::runner
             std::cout << "[OK]    " << node.node_id << " finished in " << elapsed << "s\n";
             if (!opts_.dry_run)
             {
-                progress.completed_nodes.push_back(node_id);
-                progress.completed_units.clear();
-                save_build_progress(checkpoint_path, fingerprint, opts_.rootfs_dir, opts_.sources_dir,
-                                    opts_.run_tests, progress);
+                node_state["status"] = "completed";
+                persist_node_state();
             }
         }
         if (!opts_.dry_run)

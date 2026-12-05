@@ -138,6 +138,9 @@ namespace
     }
 }
 
+/// @brief Ellenőrzi a forrásletöltés, kicsomagolás és checkpoint életciklusát.
+///
+/// @return Sikeres tesztfutáskor 0.
 int main()
 {
     const fs::path temp_root = fs::current_path() /
@@ -266,9 +269,9 @@ int main()
     std::ifstream chroot_state_file(chroot_root / "logs" / "build-state.json");
     nlohmann::json chroot_state;
     chroot_state_file >> chroot_state;
-    require(chroot_state["version"] == 6 &&
+    require(chroot_state["version"] == 7 &&
                 chroot_state["chroot_setup_completed"] == true,
-            "Checkpoint v6 should persist completed Chapter 7 setup");
+            "Checkpoint v7 should persist completed Chapter 7 setup");
 
     const fs::path profile_root = temp_root / "profile-environment";
     const fs::path profile_rootfs = profile_root / "rootfs";
@@ -634,9 +637,9 @@ int main()
         std::ifstream state_file(configured_kernel_root / "logs" / "build-state.json");
         nlohmann::json state;
         state_file >> state;
-        require(state["version"] == 6 &&
+        require(state["version"] == 7 &&
                     state["system_config_completed"] == true,
-                "Checkpoint v6 should persist completed system configuration");
+                "Checkpoint v7 should persist completed system configuration");
     }
 
     alfs::runner::BuildOptions kernel_dry_run_options;

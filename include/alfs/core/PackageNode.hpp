@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <string_view>
 #include <nlohmann/json.hpp>
 
 namespace alfs::core
@@ -78,6 +79,7 @@ namespace alfs::core
         NLOHMANN_DEFINE_TYPE_INTRUSIVE(DependencySet, required, recommended, optional)
     };
 
+    /// @brief A build-plan egy csomópontjának fordítható adatait és függőségeit tárolja.
     struct PackageNode
     {
         std::string node_id;
@@ -96,16 +98,36 @@ namespace alfs::core
         // Parse-time references to separate dependency-list sections.
         std::vector<std::string> dependency_sections;
         std::map<std::string, std::string> env_overrides;
+        std::vector<std::string> resolved_dependencies;
         std::vector<BuildStep> steps;
+        std::string env_preamble;
 
         double estimated_sbu = 0.0;
         bool create_snapshot_after = false;
 
+        /// @brief Determinisztikus SHA-256 lenyomatot számít a csomag build-bemeneteiből.
+        ///
+        /// @param inherited_env_preamble A tervből örökölt host környezeti előkészítés.
+        /// @return A csomagazonosítóhoz és build-bemenetekhez tartozó hexadecimális SHA-256.
+        /// @throws std::runtime_error Ha az OpenSSL nem tudja kiszámítani a lenyomatot.
+        [[nodiscard]] std::string compute_node_hash(
+            std::string_view inherited_env_preamble = {}) const;
+
+        /// @brief Lenyomatot számít egy resume-egységhez a csomag közös bemeneteivel.
+        ///
+        /// @param step Az egységhez tartozó build-lépés.
+        /// @param inherited_env_preamble A tervből örökölt host környezeti előkészítés.
+        /// @return A build-lépés determinisztikus hexadecimális SHA-256 lenyomata.
+        /// @throws std::runtime_error Ha az OpenSSL nem tudja kiszámítani a lenyomatot.
+        [[nodiscard]] std::string compute_step_hash(
+            const BuildStep &step,
+            std::string_view inherited_env_preamble = {}) const;
+
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
             PackageNode,
             node_id, xml_id, name, menu_path, version, book, pass, buildable, auto_schedule,
-            context, artifacts, dependencies, env_overrides,
-            steps, estimated_sbu, create_snapshot_after)
+            context, artifacts, dependencies, dependency_sections, env_overrides,
+            resolved_dependencies, steps, env_preamble, estimated_sbu, create_snapshot_after)
     };
 
     struct SystemConfig
@@ -124,12 +146,14 @@ namespace alfs::core
             kernel_config, root_device, root_fstype)
     };
 
+    /// @brief A végrehajtási sorrendet, globális build-konfigurációt és csomópontokat tartalmazza.
     struct BuildPlan
     {
         std::string schema_version = "3.0.0";
         std::string distro_name = "custom-lfs";
         std::string profile = "lfs";
         std::string target_arch = "x86_64";
+        std::string init_system = "systemd";
         std::string host_requirements_book;
         std::string host_requirements_script;
         std::vector<std::string> bootstrap_layout_commands;
@@ -143,6 +167,7 @@ namespace alfs::core
 
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
             BuildPlan, schema_version, distro_name, profile, target_arch,
+            init_system,
             host_requirements_book, host_requirements_script,
             bootstrap_layout_commands, host_cross_env_script,
             chroot_setup_commands, system, book_revisions,
