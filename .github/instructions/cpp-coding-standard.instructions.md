@@ -1,84 +1,59 @@
 ---
 applyTo: "include/alfs/**,src/**,tests/**"
 ---
-# C++20 Coding Standard és Dokumentációs Szabályok (`alfs-next`)
+# C++20 Coding Standard & Documentation Rules (`alfs-next`)
 
-Minden új vagy módosított C++ fejléc- (`.hpp`) és forrásfájlban (`.cpp`) szigorúan tartsd be az alábbi formázási, elnevezési, nyelvi és dokumentációs szabványokat.
+Strictly adhere to the following formatting, naming, language, and documentation standards in all new or modified C++ header (`.hpp`) and source (`.cpp`) files.
 
-## 1. Elnevezési konvenciók (Naming Conventions)
-- **Névterek:** Kisbetűs, mappaszerkezetet tükröző névterek (`alfs::core`, `alfs::parser`, `alfs::runner`, `alfs::tui`).
-- **Típusok (`class`, `struct`, `enum class`):** `PascalCase` (pl. `DistroConfig`, `PackageNode`, `NamespaceJail`, `ExecContext`).
-- **Függvények és metódusok:** `snake_case` (pl. `execute_plan`, `run_in_context`, `save_configuration`).
-- **Lokális változók és paraméterek:** `snake_case` (pl. `rootfs_dir`, `selected_index`, `env_preamble`).
-- **Osztály/struktúra adattagok:**
-  - Privát/védett osztály-adattagok: `snake_case_` záró aláhúzással (pl. `opts_`, `jail_`, `rootfs_dir_`).
-  - Publikus adatstruktúrák (`struct`) mezői: `snake_case` aláhúzás nélkül (pl. `BuildOptions::run_tests`, `PackageNode::node_id`).
-- **Konstansok és `constexpr` értékek:** `kPascalCase` előtaggal (pl. `kMcBlue`, `kMcCyan`, `kDefaultTimeout`).
-- **Fájlnevek:**
-  - Osztályt definiáló fájlok: `PascalCase.hpp` / `PascalCase.cpp` (pl. `Executor.hpp`, `ConfigMenu.cpp`).
-  - Teszt- és segédfájlok: `snake_case.cpp` / `snake_case.hpp` (pl. `test_sandbox.cpp`, `test_chroot_environment.hpp`).
+## 1. Naming Conventions
+- **Namespaces:** Lowercase matching the directory structure (`alfs::core`, `alfs::parser`, `alfs::runner`, `alfs::tui`).
+- **Types (`class`, `struct`, `enum class`):** `PascalCase` (e.g., `DistroConfig`, `PackageNode`, `NamespaceJail`, `ExecContext`).
+- **Functions & Methods:** `snake_case` (e.g., `execute_plan`, `run_in_context`, `save_configuration`).
+- **Local Variables & Parameters:** `snake_case` (e.g., `rootfs_dir`, `selected_index`, `env_preamble`).
+- **Member Variables:**
+  - Private/protected class data members: `snake_case_` with a trailing underscore (e.g., `opts_`, `jail_`, `rootfs_dir_`).
+  - Public data struct fields: `snake_case` without trailing underscore (e.g., `BuildOptions::run_tests`, `PackageNode::node_id`).
+- **Constants & `constexpr` Values:** `kPascalCase` prefix (e.g., `kMcBlue`, `kMcCyan`, `kDefaultTimeout`).
+- **File Names:**
+  - Files defining a class: `PascalCase.hpp` / `PascalCase.cpp` (e.g., `Executor.hpp`, `ConfigMenu.cpp`).
+  - Test and helper files: `snake_case.cpp` / `snake_case.hpp` (e.g., `test_sandbox.cpp`, `test_chroot_environment.hpp`).
 
-## 2. Formázás és fájlstruktúra
-- **Header guard:** Minden `.hpp` fájl első sora `#pragma once`.
-- **Include sorrend:**
-  1. Saját megfelelő header (`.cpp` fájlokban, pl. `#include "alfs/runner/NamespaceJail.hpp"`).
-  2. Projekt belső headerek (`#include "alfs/..."`).
-  3. Külső könyvtárak (`#include <ftxui/...>`, stb.).
-  4. C++ standard könyvtár (`#include <filesystem>`, `#include <string>`, stb.).
-  5. POSIX / rendszer headerek (`#include <unistd.h>`, `#include <sys/wait.h>`).
-- **Kapcsos zárójelek (Allman stílus):** A nyitó `{` mindig új sorba kerül függvényeknél, osztályoknál, ciklusoknál és feltételes elágazásoknál.
-- **Behúzás:** 4 szóköz (tabulátor tilos).
-- **Belső segédfüggvények:** Fájl-lokális segédfüggvényeket és konstansokat `.cpp` fájlokban névtelen névtérbe (`namespace { ... }`) helyezz, ne `static` kulcsszóval.
+## 2. Formatting & File Structure
+- **Header Guard:** Every `.hpp` file must begin with `#pragma once`.
+- **Include Order:**
+  1. Corresponding own header in `.cpp` files (e.g., `#include "alfs/runner/NamespaceJail.hpp"`).
+  2. Internal project headers (`#include "alfs/..."`).
+  3. Third-party library headers (`#include <ftxui/...>`, `#include <nlohmann/json.hpp>`, etc.).
+  4. C++ standard library headers (`#include <filesystem>`, `#include <string>`, etc.).
+  5. POSIX / system headers (`#include <unistd.h>`, `#include <sys/wait.h>`).
+- **Braces (Allman Style):** Place opening `{` on a new line for functions, classes, structs, loops, and conditional blocks.
+- **Indentation:** 4 spaces (tabs are forbidden).
+- **Internal Helpers:** Place file-local helper functions and constants inside an anonymous namespace (`namespace { ... }`) in `.cpp` files rather than using `static`.
 
-## 3. Modern C++20 irányelvek
-- **Memóriakezelés:** Szigorú RAII. Nyers `new` és `delete` használata tilos; használj érték-szemantikát, `std::unique_ptr`-t vagy standard konténereket.
-- **Fájlrendszer és karakterláncok:** Használj `std::filesystem::path`-ot útvonalakhoz, `std::string_view`-t csak olvasható string paraméterekhez, és `std::from_chars`-ot számkonverzióhoz.
-- **Konstans-helyesség (`const` correctness):** Minden olyan tagfüggvényt, amely nem módosítja az objektum állapotát, jelölj `const`-tal; az egyparaméteres konstruktorokat pedig `explicit`-tel.
-- **Hibakezelés:** Rendszer- és futásidejű hibáknál dobj beszédes `std::runtime_error` kivételt, vagy használj `std::error_code`-ot ott, ahol a hiba várható vezérlési ág (pl. fájl létezésének ellenőrzése).
-- **GCC (`g++` / `libstdc++`) kompatibilitás:**
-  - Kerüld a nem szabványos GCC kiterjesztéseket (pl. GNU statement expressions `({ ... })`, változó hosszúságú tömbök / VLA), hogy a kód `-std=c++20 -Wpedantic` mellett is hiba- és figyelmeztetésmentes maradjon.
-  - Fejlécek (`.hpp`) esetén mindig explicit módon include-olj minden használt standard típust (pl. `<cstdint>`, `<string>`, `<vector>`, `<filesystem>`), ne támaszkodj a `libstdc++` tranzitív include-jaira (amelyek GCC verzióváltáskor eltörhetnek).
-  - Nem használt, de interfész által megkövetelt paramétereknél használj C++17/20 `[[maybe_unused]]` attribútumot `(void)param;` helyett.
-  - Ha a visszatérési érték figyelmen kívül hagyása kritikus hibát okozhat (pl. folyamat kilépési kódja, konfiguráció validálása), jelöld a metódust `[[nodiscard]]` attribútummal.
+## 3. Modern C++20 & GCC Guidelines
+- **Memory Management:** Strict RAII. Raw `new` and `delete` are forbidden; use value semantics, `std::unique_ptr`, or standard containers.
+- **Filesystem & Strings:** Use `std::filesystem::path` for filesystem paths, `std::string_view` for read-only string parameters, and `std::from_chars` for numeric parsing.
+- **Const Correctness:** Mark all member functions that do not mutate object state as `const`, and mark single-argument constructors as `explicit`.
+- **Error Handling:** Throw descriptive `std::runtime_error` exceptions for runtime/system failures, or use `std::error_code` where failure is an expected control-flow branch (e.g., checking file existence).
+- **GCC (`g++` / `libstdc++`) Compatibility:**
+  - Avoid non-standard GNU extensions (such as statement expressions `({ ... })` or variable-length arrays) so the codebase compiles cleanly with `-std=c++20 -Wpedantic`.
+  - Always explicitly include every standard header used in `.hpp` files (e.g., `<cstdint>`, `<string>`, `<vector>`, `<filesystem>`); never rely on transitive `libstdc++` includes.
+  - Use the C++17/20 `[[maybe_unused]]` attribute for intentionally unused parameters required by an interface instead of `(void)param;`.
+  - Mark functions whose return values must not be ignored (such as hash computations, process exit codes, or validation helpers) with `[[nodiscard]]`.
 
+## 4. Mandatory English Doxygen Documentation
+**Every new or modified function, method, class, and non-trivial struct must have English Doxygen (`///`) comments!**
 
-## 4. Kötelező függvény- és típusdokumentáció (Doxygen)
-**Minden új vagy módosított függvényhez, metódushoz, osztályhoz és nem triviális struktúrához kötelező dokumentációs kommentet (`///`) írni!**
+### Placement Rules:
+- **Public and Protected API (`.hpp` files):** Provide a complete Doxygen block above every class, struct, enum, and method declaration.
+- **Private Methods and File-Local Helpers (`.cpp` files):** Provide a concise `/// @brief ...` summary along with `@param`, `@return`, and `@throws` tags above the definition.
+- **No Boilerplate Comments:** Describe the function's **purpose, contract (pre/post-conditions), and side effects** (such as filesystem mutations or exceptions) rather than restating the function name.
 
-### Szabályok a dokumentáció elhelyezésére:
-- **Publikus és védett API (`.hpp` fájlokban):** Minden osztály-, struktúra-, enum- és metódus-deklaráció fölé kötelező a teljes Doxygen blokk.
-- **Privát metódusok és fájl-lokális segédfüggvények (`.cpp` fájlokban):** A definíció fölé kötelező a rövid, tömör leírás (`/// @brief ...`) és a paraméterek/mellékhatások dokumentálása.
-- **Tilos az üres/sablonos komment:** A leírásnak a függvény **célját, szerződését (pre/post-condition), mellékhatásait** (pl. fájlrendszer-módosítás, kivételek) kell rögzítenie, nem a függvénynév szóról szóra történő megismétlését.
-
-### Kötelező Doxygen sablon:
+### Standard Doxygen Template:
 ```cpp
-/// @brief Rövid, egy-két mondatos összefoglaló a függvény céljáról és mellékhatásairól.
+/// @brief Concise summary of the function's purpose and side effects.
 ///
-/// @param param_nev A paraméter szerepe, elvárt formátuma vagy érvényességi tartománya.
-/// @return A visszatérési érték jelentése (pl. kilépési kód, sikeresség).
-/// @throws std::runtime_error Mikor és milyen hiba esetén dob kivételt (ha releváns).
+/// @param param_name Role, expected format, or valid range of the parameter.
+/// @return Meaning of the return value (e.g., exit status, success flag).
+/// @throws std::runtime_error Conditions under which an exception is thrown.
 ```
-
-### Példa a projekt stílusában:
-```cpp
-/// @brief Végrehajt egy shell szkriptet izolált Bubblewrap (bwrap) névtérben.
-///
-/// A megadott ExecContext alapján beállítja a fájlrendszer-kötéseket (host read-only
-/// vagy chroot bind), a jogosultságokat (UID/GID), valamint chroot módban betölti
-/// az /etc/profile.d/*.sh környezeti szkripteket.
-///
-/// @param context A végrehajtási környezet típusa (HostCrossUser, ChrootRoot, ChrootUnprivileged).
-/// @param script A futtatandó POSIX/Bash parancssorozat.
-/// @param env Extra környezeti változók kulcs-érték párjai.
-/// @param workdir A sandboxon belüli munkakönyvtár elérési útja.
-/// @param env_preamble Opcionális környezet-előkészítő parancsok HostCrossUser lépésekhez.
-/// @return A futtatott folyamat kilépési kódja (0 siker esetén), vagy -1, ha nem normálisan lépett ki.
-/// @throws std::runtime_error Ha a fork() vagy a waitpid() rendszerhívás sikertelen.
-int run_in_context(
-    core::ExecContext context,
-    const std::string &script,
-    const std::map<std::string, std::string> &env,
-    const std::filesystem::path &workdir,
-    const std::string &env_preamble = "") const;
-```
-

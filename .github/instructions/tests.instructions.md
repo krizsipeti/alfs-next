@@ -1,17 +1,17 @@
 ---
 applyTo: "tests/**"
 ---
-# CTest és egységteszt szabályok
+# CTest and Unit Testing Guidelines
 
-- Minden új funkcióhoz és bugfixhez írj célzott tesztet a `tests/` könyvtárba, és regisztráld a `tests/CMakeLists.txt`-ben.
-- Kövesd a meglévő tesztfájlok felosztását:
-  - `test_config.cpp` – `DistroConfig` TOML parsing és validáció
-  - `test_book_order.cpp` – Könyvsorrend és profil-alapú alaprendszer
-  - `test_resolver.cpp` – Függőségfeloldás, hiányzó/kétértelmű csomagok, `cycle_breakers.toml`
-  - `test_host_requirements.cpp` – `version-check.sh` kinyerés és ideiglenes könyvtáras futtatás
-  - `test_bootstrap.cpp` & `test_chroot_environment.hpp` – Ch. 4 és Ch. 7 környezet előkészítése
-  - `test_sandbox.cpp` – `NamespaceJail` névtér- és `ExecContext` ellenőrzés
-  - `test_source_lifecycle.cpp` – Kicsomagolás, siker utáni törlés, hiba utáni megőrzés
-  - `test_resume.cpp` – `logs/build-state.json` checkpointok és grouped recipe újrapróbálás
-  - `test_artifact.cpp` – `.tar.zst` generálás és `ALFS-BUILD.json` ellenőrzése
-- A teszteknek izolált ideiglenes könyvtárakban (`std::filesystem::temp_directory_path()`) kell futniuk, és takarítaniuk kell maguk után.
+- Add a targeted unit test in `tests/` and register it in `tests/CMakeLists.txt` for every new feature or regression fix.
+- Follow the existing thematic test organization:
+  - `test_config.cpp` – `DistroConfig` TOML parsing, defaults, and round-trip serialization
+  - `test_book_order.cpp` – Book traversal order, XInclude/entity expansion, and grouped recipes
+  - `test_resolver.cpp` – Dependency resolution, missing/ambiguous references, `resolved_dependencies`, and `cycle_breakers.toml`
+  - `test_host_requirements.cpp` – `version-check.sh` extraction and temporary-directory execution
+  - `test_bootstrap.cpp` & `test_chroot_environment.hpp` – Chapter 4 and Chapter 7 setup extraction and chroot helpers
+  - `test_sandbox.cpp` – `NamespaceJail` namespace isolation and `ExecContext` flag verification
+  - `test_source_lifecycle.cpp` – Source downloads, checksums, archive extraction/cleanup, and kernel/system config generation
+  - `test_resume.cpp` – Content-addressed `build-plan/` directory serialization, `logs/build-state.json` schema v7 resume, cascade rebuilds (`--no-cascade`), and grouped-recipe retries
+  - `test_artifact.cpp` – `.tar.zst` archive export, `ALFS-BUILD.json`, and `./sources` exclusion
+- Execute all filesystem operations inside isolated temporary directories (`std::filesystem::temp_directory_path()`) and clean them up before test exit.

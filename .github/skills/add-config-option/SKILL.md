@@ -1,22 +1,33 @@
 ---
 name: add-config-option
-description: Új konfigurációs mező end-to-end bevezetése a DistroConfig-ba, a distro.example.toml-ba és a ConfigMenu FTXUI felületébe.
+description: Add a new configuration option end-to-end across DistroConfig, distro.example.toml, the FTXUI ConfigMenu TUI, and unit tests.
 ---
-# Új konfigurációs opció bevezetése (End-to-End)
+# Adding a New Configuration Option (End-to-End)
 
-Használd ezt a munkafolyamatot, ha új beállítást adsz a `distro.toml` valamelyik szekciójához (`[distro]`, `[books]`, `[dependencies]`, `[build]`, `[system]`).
+Use this workflow when introducing a new setting to any section of `distro.toml` (`[distro]`, `[books]`, `[dependencies]`, `[build]`, or `[system]`).
 
-## Lépések
-1. **Adatmodell (`include/alfs/core/Config.hpp`, `src/core/Config.cpp`):**
-   - Vedd fel az új mezőt a `core::DistroConfig` struktúrába észszerű alapértelmezett értékkel, és implementáld a TOML beolvasást/mentést.
-2. **Sablon frissítése (`distro.example.toml`):**
-   - Add hozzá az új kulcsot kommentezett leírással a megfelelő szekcióhoz.
-3. **FTXUI TUI integráció (`src/tui/ConfigMenu.cpp`):**
-   - Hozz létre helyi állapotváltozót és FTXUI komponenst (`Input`, `Checkbox` vagy `Radiobox` a megfelelő `mc_*_option()` stílusokkal).
-   - Add hozzá a megfelelő almenü konténeréhez (`distribution_page_content`, `system_page_content`, `kernel_page_content`, `build_page_content`, vagy `dependencies_page_content`) és a `render_input_row` megjelenítéshez.
-   - Ha szöveges beviteli mező, vedd fel a `text_inputs` tömbbe is (hogy az `1-5` és `/` gyorsbillentyűk ne zavarják a gépelést).
-   - Egészítsd ki a `save_configuration` lambdát validációval és a `config` mező frissítésével.
-4. **BuildPlan / Executor bekötés (ha szükséges):**
-   - Ha a terv végrehajtásához is kell az érték, frissítsd a `BuildPlan` és `Executor` osztályokat.
-5. **Tesztelés (`tests/test_config.cpp`):**
-   - Írj tesztet az új kulcs beolvasására, alapértelmezett értékére és hibás értékek elutasítására.
+## Steps
+
+1. **Update the Data Model (`include/alfs/core/Config.hpp`, `src/core/Config.cpp`):**
+   - Add the new field to `core::DistroConfig` with a sensible default value and an English Doxygen (`///`) comment.
+   - Read the key in `DistroConfig::load_from_file` using `read_value(...)` and serialize it in `DistroConfig::save_to_file`.
+
+2. **Update the Configuration Template (`distro.example.toml`):**
+   - Add the new key with its default value and an explanatory comment under the matching TOML section.
+   - Never modify or commit the local git-ignored `distro.toml`.
+
+3. **Integrate into the FTXUI TUI (`src/tui/ConfigMenu.cpp`):**
+   - Create a local state variable (or bind directly to `config.<field>` for boolean toggles) and an FTXUI component (`Input`, `Checkbox`, or `Radiobox` styled with `mc_input_option()`, `mc_checkbox_option()`, or `mc_radiobox_option()`).
+   - Add the component to the appropriate submenu container (`distribution_page_content`, `system_page_content`, `kernel_page_content`, `build_page_content`, or `dependencies_page_content`) and render it using `render_input_row` where applicable.
+   - If the control is a text `Input`, register it in the `text_inputs` array so global shortcuts (`1`–`5`, `/`) do not intercept typing.
+   - Validate and persist the value inside `save_configuration`.
+
+4. **Wire into `BuildPlan` / `Executor` / CLI (`src/core/PackageNode.hpp`, `src/main.cpp`, `src/runner/Executor.cpp`):**
+   - If the option affects plan generation or execution, propagate it from `DistroConfig` to `BuildPlan` or `BuildOptions` (and update `PackageNode::compute_node_hash()` if it changes build outputs).
+
+5. **Add Unit Tests (`tests/test_config.cpp`):**
+   - Test parsing the new option, verifying its default value when omitted, and round-tripping via `save_to_file` / `load_from_file`.
+   - Build and run CTest:
+     ```bash
+     cmake --build build --parallel && ctest --test-dir build --output-on-failure
+     ```

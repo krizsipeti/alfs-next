@@ -1,14 +1,15 @@
 ---
 applyTo: "src/parser/**,include/alfs/parser/**,rules/**"
 ---
-# Parser, BookPolicy és DependencyResolver szabályok
+# Parser, BookPolicy, and DependencyResolver Guidelines
 
-- **Profilok és Multilib:** Támogasd mind a 7 profilt (`lfs`, `mlfs`, `blfs-lfs`, `blfs-mlfs`, `glfs`, `slfs-lfs`, `slfs-mlfs`). Az `mlfs`, `glfs` és `*-mlfs` profilok a külön klónozott `books/mlfs` (`--branch multilib`) könyvtárat használják az alaprendszerhez.
-- **Csomagazonosítók formátuma:** Minden csomaghivatkozás könyv-előtaggal rendelkezik (pl. `blfs:mesa`, `glfs:mesa`, `lfs:gcc`).
-- **Policy-alapú bővítés:** Könyvspecifikus kivételeket a `BookPolicy` leszármazottakban (`LfsPolicy`, `MlfsPolicy`, `BlfsPolicy`, `GlfsPolicy`, `SlfsPolicy`) és a `BookLoaderFactory`-ban kezelj, ne központi `if/else` láncokkal.
-- **Tervezési (`plan`) hibakezelés:**
-  - Hiányzó kötelező függőség vagy kétértelmű hivatkozás esetén a tervezésnek hibával kell leállnia.
-  - Futtatható parancsokkal rendelkező, nem-csomag szekciókat ütemezni kell, ha ki vannak választva vagy hivatkozik rájuk egy csomag.
-  - Futtatható parancsok nélküli szekciókra mutató hivatkozásokat warninggal kell naplózni, és nem szabad ütemezni.
-- **Ciklusfeloldás (`rules/cycle_breakers.toml`):** Függőségi hurkokat kizárólag a `[[break]]` bejegyzésekkel törj meg (`target`, `before`, `pass1_id` `-pass1` utótaggal, opcionális `extra_configure_flags` tömb). Ne hardkódolj csomagneveket a C++ gráfbejáróba.
-- **Beágyazott host check:** A `BuildPlan`-be mindig ágyazd be az adott LFS/MLFS könyv pontos `version-check.sh` szkriptjét és a könyvek git revízióit.
+- **Profiles and Multilib Base:** Support all 7 profiles (`lfs`, `mlfs`, `blfs-lfs`, `blfs-mlfs`, `glfs`, `slfs-lfs`, `slfs-mlfs`). Profiles `mlfs`, `glfs`, and `*-mlfs` must use the dedicated `books/mlfs` (`--branch multilib`) checkout for the base system.
+- **Book-Prefixed Node IDs:** Every package reference must resolve to a book-prefixed identifier (e.g., `blfs:mesa`, `glfs:mesa`, `lfs:gcc`).
+- **Policy-Driven Extensions:** Implement book-specific parsing and context rules inside `BookPolicy` subclasses (`LfsPolicy`, `MlfsPolicy`, `BlfsPolicy`, `GlfsPolicy`, `SlfsPolicy`) via `BookLoaderFactory` instead of central `if/else` chains.
+- **Planning (`plan`) Error Handling:**
+  - Missing required dependencies or ambiguous unprefixed references must abort planning with an error.
+  - Non-package sections containing executable commands must be scheduled when explicitly selected or referenced by a package.
+  - References to sections without executable commands must be logged as warnings and excluded from scheduling.
+- **Resolved Dependencies for Cascade Rebuilds:** Populate `PackageNode::resolved_dependencies` with all resolved direct hard and soft dependencies so `BuildPlan` node hashes and `Executor` cascade rebuilds remain accurate.
+- **Cycle Breaking (`rules/cycle_breakers.toml`):** Break circular dependencies exclusively through `[[break]]` entries (`target`, `before`, `pass1_id` with `-pass1` suffix, and optional `extra_configure_flags`). Never hardcode package names inside graph traversal algorithms.
+- **Embedded Host Requirements & Revisions:** Always embed the active LFS or MLFS book's exact `version-check.sh` script and checked-out Git revisions in `BuildPlan`.

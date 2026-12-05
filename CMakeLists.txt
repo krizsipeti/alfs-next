@@ -69,6 +69,7 @@ target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
 # --- 4. Main CLI Executable ---
 add_executable(alfs-builder src/main.cpp)
 target_link_libraries(alfs-builder PRIVATE alfs_core)
+target_compile_options(alfs-builder PRIVATE -Wall -Wextra -Wpedantic)
 
 # --- 5. Unit Tests ---
 option(BUILD_TESTS "Build unit tests" ON)

@@ -1,30 +1,32 @@
-# alfs-next – GitHub Copilot Projekt Utasítások
+# alfs-next – GitHub Copilot Project Instructions
 
-Az `alfs-next` egy C++20 alapú parancssori eszköz, amely LFS, MLFS, BLFS, GLFS és SLFS DocBook könyvekből csomagokat és függőségeket old fel egy `build-plan.json` tervbe, majd azt Bubblewrap (`bwrap`) izolált névterekben végrehajtja, és előállítja az `alfs-rootfs.tar.zst` telepíthető lemezképet.
+`alfs-next` is a C++20 command-line automation tool that resolves packages and dependencies from LFS, MLFS, BLFS, GLFS, and SLFS DocBook repositories into a content-addressed `build-plan/` directory, executes the plan inside isolated Bubblewrap (`bwrap`) namespaces, and packages the resulting root filesystem into `alfs-rootfs.tar.zst`.
 
-## 1. Technológiai stack, GCC és build rendszer
-- **Fordító és szabvány:** **GCC (`g++`, C++20 mód: `-std=c++20`)** Linux környezetben. Ne használj MSVC- vagy Clang-specifikus kiterjesztéseket (`#pragma comment`, `__declspec`, stb.); támaszkodj a szabványos C++20 és POSIX API-kra.
-- **Figyelmeztetések és kódminőség:** A kódnak **GCC figyelmeztetésmentesen** (`-Wall -Wextra -Wpedantic`) kell fordulnia. Ne hagyj nem használt paramétereket, előjel-eltéréses összehasonlításokat (`-Wsign-compare`) vagy hiányzó `return` ágakat.
-- **Build rendszer:** CMake 3.20+. A `third_party/` könyvtárban található vendored függőségeket (FTXUI, nlohmann/json, toml++) **tilos módosítani**.
-- **Kötelező ellenőrzési parancsok** minden változtatás után:
+## 1. Technology Stack, GCC, and Build System
+- **Compiler & Standard:** **GCC (`g++`, C++20 mode: `-std=c++20`)** on Linux. Do not use MSVC- or Clang-specific extensions (`#pragma comment`, `__declspec`, etc.); rely strictly on standard C++20 and POSIX APIs.
+- **Warnings & Code Quality:** All code must compile cleanly under **GCC with `-Wall -Wextra -Wpedantic`** without warnings. Avoid unused parameters, signed/unsigned comparison mismatches (`-Wsign-compare`), or missing return paths.
+- **Build System:** CMake 3.20+. **Never modify** vendored dependencies in `third_party/` (FTXUI, nlohmann/json, toml++, pugixml, CLI11).
+- **Mandatory Verification Commands** after every code change:
   ```bash
   cmake -S . -B build -DCMAKE_CXX_COMPILER=g++
   cmake --build build --parallel
   ctest --test-dir build --output-on-failure
   ```
-- **Coding Standard és Dokumentáció:** Kövesd a `.github/instructions/cpp-coding-standard.instructions.md` előírásait. **Minden új vagy módosított függvényt és metódust kötelező Doxygen (`/// @brief`, `@param`, `@return`, `@throws`) kommenttel ellátni.**
-- **Külső futásidejű függőségek:** Git, OpenSSL, libcurl, `bwrap` (Bubblewrap), `tar`, `zstd`.
+- **Coding Standard & Documentation:** Follow `.github/instructions/cpp-coding-standard.instructions.md`. **Every new or modified function, method, class, and non-trivial struct must include English Doxygen (`/// @brief`, `@param`, `@return`, `@throws`) documentation.**
+- **External Runtime Dependencies:** Git, OpenSSL, libcurl, `bwrap` (Bubblewrap), `tar`, `zstd`.
 
-## 2. Modul-architektúra és réteghatárok
-- `include/alfs/core/` & `src/core/` (`DistroConfig`, `BuildPlan`, `PackageNode`, `BookSource`, `ExecContext`): Alapvető adatstruktúrák és szerializáció. **Nem függhet** sem a `parser`, sem a `runner`, sem a `tui` rétegtől.
-- `include/alfs/parser/` & `src/parser/` (`BookLoader`, `BookLoaderFactory`, `BookPolicy` leszármazottak, `EntityResolver`, `DependencyResolver`, `HostRequirements`, `BookFetcher`): XML feldolgozás, könyvspecifikus szabályok, függőségi gráf és ciklusfeloldás (`rules/cycle_breakers.toml`).
-- `include/alfs/runner/` & `src/runner/` (`NamespaceJail`, `Executor`): Bubblewrap izoláció, chroot környezet, forrásfájl életciklus, rendszerkonfigurációk generálása, `--resume` checkpointok, `.tar.zst` csomagolás.
-- `include/alfs/tui/` & `src/tui/` (`ConfigMenu`): FTXUI alapú interaktív terminálos konfigurátor és csomagválasztó.
+## 2. Module Architecture & Dependency Direction
+- `include/alfs/core/` & `src/core/` (`DistroConfig`, `BuildPlan`, `PackageNode`, `BookSource`, `ExecContext`): Core data models, SHA-256 node hashing, and serialization. **Must not depend** on `parser`, `runner`, or `tui`.
+- `include/alfs/parser/` & `src/parser/` (`BookLoader`, `BookLoaderFactory`, `BookPolicy` subclasses, `EntityResolver`, `DependencyResolver`, `HostRequirements`, `BookFetcher`): XML/DocBook parsing, book-specific policies, dependency graph resolution, and cycle breaking (`rules/cycle_breakers.toml`).
+- `include/alfs/runner/` & `src/runner/` (`NamespaceJail`, `Executor`): Bubblewrap isolation, chroot environment setup, source archive lifecycle, system configuration generation, incremental `--resume` checkpoints, and `.tar.zst` packaging.
+- `include/alfs/tui/` & `src/tui/` (`ConfigMenu`): FTXUI-based interactive terminal configurator and package browser.
 
-## 3. Domain-specifikus invariánsok (Soha ne sértsd meg!)
-1. **Offline build lépések:** A `NamespaceJail` `--unshare-all` (beleértve a hálózatot) és `--disable-userns` kapcsolókkal futtatja a `bwrap`-ot. Minden forrásfájlt és checksumot a fordítás megkezdése előtt kell letölteni és ellenőrizni.
-2. **Végrehajtási kontextusok (`core::ExecContext`):**
-   - `HostCrossUser`: Host `/` csak olvasható (`--ro-bind / /`), kizárólag `rootfs_dir` írható (`--bind`), `LFS` változó exportálva, és **nem** tölti be a `/etc/profile.d/*.sh` fájlokat.
-   - `ChrootRoot` (`--uid 0 --gid 0`) és `ChrootUnprivileged` (`--uid 65534 --gid 65534`): `rootfs_dir` kötve `/` alá (`--bind`), `/proc`, `/dev`, ro `/sys`, `/tmp`, `/run`, `/dev/shm` mountolva, és minden lépés előtt beolvassa az olvasható `/etc/profile.d/*.sh` szkripteket.
-3. **Tiszta munkakönyvtár:** A `version-check.sh` futtatásának mindig ideiglenes könyvtárban kell történnie, hogy a fordító melléktermékei (`a.out`) ne kerüljenek a projekt gyökerébe.
-4. **Biztonságos `--resume`:** A `logs/build-state.json` csak pontos `build-plan.json`, `rootfs_dir`, `sources_dir` és `run_tests` egyezés esetén ugorhat át lépéseket; eltérés esetén vissza kell utasítani a folytatást.
+## 3. Domain-Specific Invariants (Never Violate!)
+1. **Offline Build Steps:** `NamespaceJail` executes `bwrap` with `--unshare-all` (disabling network access) and `--disable-userns`. All source archives and patches must be downloaded and checksum-verified before package execution starts.
+2. **Execution Contexts (`core::ExecContext`):**
+   - `HostCrossUser`: Host `/` is mounted read-only (`--ro-bind / /`), only `rootfs_dir` is writable (`--bind`), `LFS` is exported, and host `/etc/profile.d/*.sh` scripts are **never** sourced.
+   - `ChrootRoot` (`--uid 0 --gid 0`) and `ChrootUnprivileged` (`--uid 65534 --gid 65534`): `rootfs_dir` is bound to `/`, `/proc`, `/dev`, read-only `/sys`, `/tmp`, `/run`, and `/dev/shm` are mounted, and readable `/etc/profile.d/*.sh` scripts are sourced before every command.
+3. **Clean Working Directory:** `version-check.sh` must always execute inside a temporary directory so compiler artifacts (`a.out`) never pollute the project or caller working directory.
+4. **Content-Addressed Plan & Safe `--resume`:**
+   - Plans are stored as a directory (`build-plan/manifest.json` + ordered `nodes/NNNN-<node_id>.json` files), where each node is content-addressed by a SHA-256 hash of its build inputs independent of ordinal position.
+   - `logs/build-state.json` (schema v7) tracks per-package and grouped-subpackage SHA-256 hashes, status, and `run_tests` settings. Global `rootfs_dir`, `sources_dir`, `profile`, `target_arch`, and `init_system` must match to resume; changed packages and their transitive dependents rebuild by default unless `--no-cascade` is set.
