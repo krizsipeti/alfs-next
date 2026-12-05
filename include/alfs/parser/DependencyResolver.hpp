@@ -27,12 +27,12 @@ namespace alfs::parser
         /// @throws std::runtime_error If the rules file cannot be parsed.
         void load_cycle_breakers(const std::filesystem::path &toml_path);
 
-        /// @brief Függőségek feloldásával topologikus build-tervet készít.
+        /// @brief Resolves dependencies and produces a topological build plan.
         ///
-        /// @param all_nodes A betöltött könyvekből származó csomópontok.
-        /// @param config Profil- és csomagválasztási beállítások.
-        /// @return A kiválasztott csomagokat és feloldott közvetlen függőségeiket tartalmazó terv.
-        /// @throws std::runtime_error Hiányzó függőség, érvénytelen profil vagy hard ciklus esetén.
+        /// @param all_nodes Package nodes loaded from the books.
+        /// @param config Profile and package-selection settings.
+        /// @return Plan containing selected packages and their resolved direct dependencies.
+        /// @throws std::runtime_error If a dependency is missing, the profile is invalid, or a hard cycle exists.
         core::BuildPlan resolve(
             const std::vector<core::PackageNode> &all_nodes,
             const core::DistroConfig &config) const;

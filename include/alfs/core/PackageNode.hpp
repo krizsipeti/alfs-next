@@ -79,7 +79,7 @@ namespace alfs::core
         NLOHMANN_DEFINE_TYPE_INTRUSIVE(DependencySet, required, recommended, optional)
     };
 
-    /// @brief A build-plan egy csomópontjának fordítható adatait és függőségeit tárolja.
+    /// @brief Stores the build inputs and dependencies for a package node in a build plan.
     struct PackageNode
     {
         std::string node_id;
@@ -105,20 +105,20 @@ namespace alfs::core
         double estimated_sbu = 0.0;
         bool create_snapshot_after = false;
 
-        /// @brief Determinisztikus SHA-256 lenyomatot számít a csomag build-bemeneteiből.
+        /// @brief Computes a deterministic SHA-256 hash from a package's build inputs.
         ///
-        /// @param inherited_env_preamble A tervből örökölt host környezeti előkészítés.
-        /// @return A csomagazonosítóhoz és build-bemenetekhez tartozó hexadecimális SHA-256.
-        /// @throws std::runtime_error Ha az OpenSSL nem tudja kiszámítani a lenyomatot.
+        /// @param inherited_env_preamble Host environment preamble inherited from the plan.
+        /// @return Lowercase hexadecimal SHA-256 hash of the package ID and build inputs.
+        /// @throws std::runtime_error If OpenSSL cannot calculate the digest.
         [[nodiscard]] std::string compute_node_hash(
             std::string_view inherited_env_preamble = {}) const;
 
-        /// @brief Lenyomatot számít egy resume-egységhez a csomag közös bemeneteivel.
+        /// @brief Computes a resume-unit hash from the package's common build inputs.
         ///
-        /// @param step Az egységhez tartozó build-lépés.
-        /// @param inherited_env_preamble A tervből örökölt host környezeti előkészítés.
-        /// @return A build-lépés determinisztikus hexadecimális SHA-256 lenyomata.
-        /// @throws std::runtime_error Ha az OpenSSL nem tudja kiszámítani a lenyomatot.
+        /// @param step Build step associated with the resume unit.
+        /// @param inherited_env_preamble Host environment preamble inherited from the plan.
+        /// @return Deterministic lowercase hexadecimal SHA-256 hash of the build step.
+        /// @throws std::runtime_error If OpenSSL cannot calculate the digest.
         [[nodiscard]] std::string compute_step_hash(
             const BuildStep &step,
             std::string_view inherited_env_preamble = {}) const;
@@ -146,7 +146,7 @@ namespace alfs::core
             kernel_config, root_device, root_fstype)
     };
 
-    /// @brief A végrehajtási sorrendet, globális build-konfigurációt és csomópontokat tartalmazza.
+    /// @brief Stores execution order, global build configuration, and package nodes.
     struct BuildPlan
     {
         std::string schema_version = "3.0.0";

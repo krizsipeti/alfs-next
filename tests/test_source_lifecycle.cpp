@@ -186,7 +186,7 @@ int main()
     require(checksums_succeeded, "Valid sha256/md5 artifacts should build");
     require(fs::is_regular_file(sources / "downloaded.txt"),
             "Missing artifacts should be downloaded into sources");
-    require(download_output.str().find("[FETCH] downloaded.txt (test:checksums): 100% (11 B)") !=
+    require(download_output.str().find("[FETCH] (1/1) downloaded.txt (test:checksums): 100% (11 B)") !=
                 std::string::npos,
             "Download output should identify the artifact, package, percentage, and full size");
     require(download_output.str().find("% Total") == std::string::npos &&

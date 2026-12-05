@@ -320,6 +320,8 @@ namespace alfs::runner
         {
             std::string label;
             std::mutex *output_mutex = nullptr;
+            std::atomic_size_t *completed_count = nullptr;
+            size_t total_count = 0;
             bool is_tty = false;
             int last_percent = -1;
             curl_off_t last_dlnow = -1;
@@ -329,7 +331,7 @@ namespace alfs::runner
 
         /// @brief Renders serialized progress updates for one artifact transfer.
         ///
-        /// @param state Transfer label, terminal mode, and last-rendered progress.
+        /// @param state Transfer label, batch counters, terminal mode, and last-rendered progress.
         /// @param dltotal Total transfer size, when known.
         /// @param dlnow Bytes transferred so far.
         /// @param force Whether to render even if the state did not change.
@@ -359,7 +361,9 @@ namespace alfs::runner
             }
 
             std::ostringstream line;
-            line << "\r\033[K[FETCH] " << state.label << ": ";
+            const size_t completed = state.completed_count->load(std::memory_order_relaxed);
+            line << "\r\033[K[FETCH] (" << completed << "/" << state.total_count
+                 << ") " << state.label << ": ";
             if (percent >= 0)
             {
                 line << std::setw(3) << percent << "% ("
@@ -439,17 +443,23 @@ namespace alfs::runner
         /// @param artifact Source URL and filename to download.
         /// @param part_path Temporary destination for the download.
         /// @param output_mutex Mutex protecting shared terminal progress output.
+        /// @param completed_count Atomic counter for artifacts whose transfers completed.
+        /// @param total_count Total number of missing artifacts in the download batch.
         /// @throws std::runtime_error If the transfer or temporary-file operation fails.
         void download_artifact(const core::PackageNode &node,
                                const core::SourceArtifact &artifact,
                                const std::filesystem::path &part_path,
-                               std::mutex &output_mutex)
+                               std::mutex &output_mutex,
+                               std::atomic_size_t &completed_count,
+                               size_t total_count)
         {
             ensure_curl_initialized();
 
             DownloadProgressState progress;
             progress.label = format_artifact_label(node, artifact);
             progress.output_mutex = &output_mutex;
+            progress.completed_count = &completed_count;
+            progress.total_count = total_count;
             progress.is_tty = isatty(STDOUT_FILENO) == 1;
 
             if (progress.is_tty)
@@ -457,7 +467,9 @@ namespace alfs::runner
             else
             {
                 std::lock_guard lock(output_mutex);
-                std::cout << "[FETCH] Downloading " << progress.label << "...\n" << std::flush;
+                const size_t completed = completed_count.load(std::memory_order_relaxed);
+                std::cout << "[FETCH] (" << completed << "/" << total_count
+                          << ") Downloading " << progress.label << "...\n" << std::flush;
             }
 
             static constexpr int max_attempts = 4;
@@ -530,15 +542,21 @@ namespace alfs::runner
                     if (progress.is_tty)
                     {
                         std::lock_guard lock(output_mutex);
+                        const size_t completed =
+                            completed_count.fetch_add(1, std::memory_order_relaxed) + 1;
                         std::cout << "\r\033[K";
-                        std::cout << "[FETCH] " << progress.label << ": 100% ("
+                        std::cout << "[FETCH] (" << completed << "/" << total_count
+                                  << ") " << progress.label << ": 100% ("
                                   << format_byte_size(final_size) << ")\n"
                                   << std::flush;
                     }
                     else
                     {
                         std::lock_guard lock(output_mutex);
-                        std::cout << "[FETCH] " << progress.label << ": 100% ("
+                        const size_t completed =
+                            completed_count.fetch_add(1, std::memory_order_relaxed) + 1;
+                        std::cout << "[FETCH] (" << completed << "/" << total_count
+                                  << ") " << progress.label << ": 100% ("
                                   << format_byte_size(final_size) << ")\n"
                                   << std::flush;
                     }
@@ -1099,6 +1117,7 @@ namespace alfs::runner
             {
                 ensure_curl_initialized();
                 std::atomic_size_t next_artifact{0};
+                std::atomic_size_t completed_count{0};
                 std::mutex download_output_mutex;
                 std::mutex failure_mutex;
                 std::exception_ptr download_failure;
@@ -1140,7 +1159,9 @@ namespace alfs::runner
                                     *source_reference->first,
                                     *source_reference->second,
                                     part_path,
-                                    download_output_mutex);
+                                    download_output_mutex,
+                                    completed_count,
+                                    missing_artifacts.size());
                                 if (!std::filesystem::is_regular_file(part_path))
                                     throw std::runtime_error(
                                         "Download did not produce a regular source file: " +

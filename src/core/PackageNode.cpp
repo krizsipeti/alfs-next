@@ -11,11 +11,11 @@ namespace alfs::core
 {
     namespace
     {
-        /// @brief A JSON érték SHA-256 lenyomatát állítja elő.
+        /// @brief Produces the SHA-256 digest of a JSON value.
         ///
-        /// @param value Determinisztikusan szerializálható JSON adat.
-        /// @return Kisbetűs hexadecimális SHA-256 lenyomat.
-        /// @throws std::runtime_error Ha az OpenSSL lenyomatszámítása sikertelen.
+        /// @param value JSON data with deterministic serialization.
+        /// @return Lowercase hexadecimal SHA-256 digest.
+        /// @throws std::runtime_error If OpenSSL cannot calculate the digest.
         std::string hash_json(const nlohmann::json &value)
         {
             const std::string serialized = value.dump();
@@ -36,11 +36,11 @@ namespace alfs::core
             return result.str();
         }
 
-        /// @brief Összeállítja a lépésektől független build-bemenetek JSON alakját.
+        /// @brief Builds the JSON representation of inputs shared by all package steps.
         ///
-        /// @param node A csomópont, amelynek közös fordítási bemeneteit kell kódolni.
-        /// @param inherited_env_preamble A tervből örökölt környezeti előkészítés.
-        /// @return A build-bemeneteket tartalmazó JSON objektum.
+        /// @param node Package node whose common build inputs are encoded.
+        /// @param inherited_env_preamble Environment preamble inherited from the build plan.
+        /// @return JSON object containing the package's shared build inputs.
         nlohmann::json common_build_inputs(
             const PackageNode &node,
             std::string_view inherited_env_preamble)
@@ -72,10 +72,10 @@ namespace alfs::core
                 {"dependencies", std::move(dependencies)}};
         }
 
-        /// @brief A lépés buildhatását írja le resume-azonosítóktól függetlenül.
+        /// @brief Describes a build step independently of resume identifiers.
         ///
-        /// @param step A kódolni kívánt build-lépés.
-        /// @return A szerepet, parancsokat és hibakezelési módot tartalmazó JSON objektum.
+        /// @param step Build step to encode.
+        /// @return JSON object containing its role, commands, and error-handling mode.
         nlohmann::json step_build_inputs(const BuildStep &step)
         {
             return {

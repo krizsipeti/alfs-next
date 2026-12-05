@@ -5,18 +5,18 @@
 namespace alfs::core
 {
 
-    /// @brief Könyvtáras build-tervet manifestbe és sorszámozott node-fájlokba ment.
+    /// @brief Saves a directory-based build plan as a manifest and numbered node files.
     ///
-    /// @param plan A mentendő, végrehajtási sorrenddel rendelkező terv.
-    /// @param path A build-terv kimeneti könyvtára.
-    /// @throws std::runtime_error Ha könyvtár vagy tervfájl nem írható.
+    /// @param plan Build plan with execution order to save.
+    /// @param path Output directory for the build plan.
+    /// @throws std::runtime_error If the directory or plan file cannot be written.
     void save_build_plan(const BuildPlan &plan, const std::filesystem::path &path);
 
-    /// @brief Könyvtáras manifestből és node-fájlokból visszaállítja a tervet.
+    /// @brief Loads a build plan from a directory manifest and node files.
     ///
-    /// @param path A build-terv könyvtára.
-    /// @return A teljes, végrehajtható build-terv.
-    /// @throws std::runtime_error Ha a manifest vagy bármelyik node-fájl hibás vagy hiányzik.
+    /// @param path Directory containing the build plan.
+    /// @return Fully restored build plan.
+    /// @throws std::runtime_error If the manifest or a node file is invalid or missing.
     BuildPlan load_build_plan(const std::filesystem::path &path);
 
 } // namespace alfs::core
