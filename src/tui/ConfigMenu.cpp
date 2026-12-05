@@ -1246,6 +1246,11 @@ namespace alfs::tui
                         stack.clear();
                     rebuild_lists();
                 }
+                else if (show_selected_only)
+                {
+                    show_selected_only = false;
+                    rebuild_lists();
+                }
                 else if (!navigation_stacks[static_cast<size_t>(active_book)].empty())
                     navigate_up(static_cast<size_t>(active_book));
                 else
@@ -1266,6 +1271,15 @@ namespace alfs::tui
                 !navigation_stacks[static_cast<size_t>(active_book)].empty())
             {
                 navigate_up(static_cast<size_t>(active_book));
+                return true;
+            }
+            if (event == Event::Backspace && !text_input_focused() &&
+                active_main_page == 0 && search_query.empty() &&
+                navigation_stacks[static_cast<size_t>(active_book)].empty() &&
+                show_selected_only)
+            {
+                show_selected_only = false;
+                rebuild_lists();
                 return true;
             }
 
