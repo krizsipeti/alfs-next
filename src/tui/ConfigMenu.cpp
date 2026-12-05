@@ -237,7 +237,7 @@ namespace alfs::tui
             core::BookSource::SLFS};
         const std::vector<std::string> book_names = {"LFS", "MLFS", "BLFS", "GLFS", "SLFS"};
         std::vector<std::string> book_tab_labels = {
-            "1 LFS", "2 MLFS", "3 BLFS", "4 GLFS", "5 SLFS"};
+            "1:LFS", "2:MLFS", "3:BLFS", "4:GLFS", "5:SLFS"};
         std::array<PackageMenuNode, 5> package_trees;
         std::array<std::vector<const PackageMenuNode *>, 5> navigation_stacks;
         std::array<std::vector<MenuEntry>, 5> menu_entries;
@@ -297,10 +297,10 @@ namespace alfs::tui
             for (size_t book_index = 0; book_index < book_names.size(); ++book_index)
             {
                 book_tab_labels[book_index] =
-                    std::to_string(book_index + 1) + " " + book_names[book_index];
+                    std::to_string(book_index + 1) + ":" + book_names[book_index];
                 if (selected_counts[book_index] > 0)
                     book_tab_labels[book_index] +=
-                        " (" + std::to_string(selected_counts[book_index]) + ")";
+                        "(" + std::to_string(selected_counts[book_index]) + ")";
             }
 
             for (size_t book_index = 0; book_index < book_sources.size(); ++book_index)
