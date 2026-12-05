@@ -70,16 +70,24 @@ namespace alfs::tui
             return entry;
         }
 
+        /// @brief Renders a book tab with its numeric navigation shortcut emphasized.
+        ///
+        /// @param state FTXUI state and label for the tab being rendered.
+        /// @return A styled tab element with the shortcut key highlighted.
+        /// @throws None.
         ftxui::Element mc_book_tab(const ftxui::EntryState &state)
         {
             using namespace ftxui;
+            Element label = hbox({
+                text(" " + state.label.substr(0, 1)) | color(Color::Yellow) | bold,
+                text(state.label.substr(1))});
             if (state.focused)
-                return text(" [ " + state.label + " ] ") |
+                return hbox({text(" [ "), label, text(" ] ")}) |
                        bgcolor(kMcBlue) | color(Color::Yellow) | bold;
             if (state.active)
-                return text(" *" + state.label + "* ") |
+                return hbox({text(" *"), label, text("* ")}) |
                        bgcolor(kMcActiveTab) | color(Color::White) | bold;
-            return text("  " + state.label + "  ") |
+            return hbox({text("  "), label, text("  ")}) |
                    bgcolor(kMcCyan) | color(Color::Black);
         }
 
@@ -228,6 +236,8 @@ namespace alfs::tui
             core::BookSource::GLFS,
             core::BookSource::SLFS};
         const std::vector<std::string> book_names = {"LFS", "MLFS", "BLFS", "GLFS", "SLFS"};
+        std::vector<std::string> book_tab_labels = {
+            "1 LFS", "2 MLFS", "3 BLFS", "4 GLFS", "5 SLFS"};
         std::array<PackageMenuNode, 5> package_trees;
         std::array<std::vector<const PackageMenuNode *>, 5> navigation_stacks;
         std::array<std::vector<MenuEntry>, 5> menu_entries;
@@ -266,8 +276,33 @@ namespace alfs::tui
             return pkg.name.empty() ? pkg.xml_id : pkg.name;
         };
 
+        /// @brief Rebuilds the package lists and tab labels from current navigation and selection state.
+        ///
+        /// @return None.
+        /// @throws None.
         auto rebuild_lists = [&]
         {
+            std::array<size_t, 5> selected_counts = {};
+            for (const auto &pkg : available_packages)
+            {
+                if (!selected_set.contains(pkg.node_id) ||
+                    pkg.book == core::BookSource::LFS ||
+                    pkg.book == core::BookSource::MLFS)
+                    continue;
+
+                const auto book = std::find(book_sources.begin(), book_sources.end(), pkg.book);
+                if (book != book_sources.end())
+                    ++selected_counts[static_cast<size_t>(book - book_sources.begin())];
+            }
+            for (size_t book_index = 0; book_index < book_names.size(); ++book_index)
+            {
+                book_tab_labels[book_index] =
+                    std::to_string(book_index + 1) + " " + book_names[book_index];
+                if (selected_counts[book_index] > 0)
+                    book_tab_labels[book_index] +=
+                        " (" + std::to_string(selected_counts[book_index]) + ")";
+            }
+
             for (size_t book_index = 0; book_index < book_sources.size(); ++book_index)
             {
                 menu_entries[book_index].clear();
@@ -342,6 +377,55 @@ namespace alfs::tui
         };
         rebuild_lists();
 
+        /// @brief Moves one book's package browser to its parent and restores the exited folder selection.
+        ///
+        /// @param book_index Index of the book whose folder stack is being changed.
+        /// @return None.
+        /// @throws None.
+        auto navigate_up = [&](size_t book_index)
+        {
+            if (navigation_stacks[book_index].empty())
+                return;
+
+            const PackageMenuNode *previous_folder = navigation_stacks[book_index].back();
+            navigation_stacks[book_index].pop_back();
+            rebuild_lists();
+            const auto folder = std::find_if(
+                menu_entries[book_index].begin(), menu_entries[book_index].end(),
+                [previous_folder](const MenuEntry &entry)
+                {
+                    return entry.is_submenu && entry.submenu == previous_folder;
+                });
+            if (folder != menu_entries[book_index].end())
+            {
+                selected_indexes[book_index] = static_cast<int>(
+                    std::distance(menu_entries[book_index].begin(), folder));
+            }
+        };
+
+        /// @brief Opens the highlighted folder and starts its menu at the parent entry.
+        ///
+        /// @param book_index Index of the book whose highlighted folder is being opened.
+        /// @return True when a folder was opened; otherwise false.
+        /// @throws None.
+        auto open_selected_folder = [&](size_t book_index)
+        {
+            const int selected_index = selected_indexes[book_index];
+            if (selected_index < 0 ||
+                selected_index >= static_cast<int>(menu_entries[book_index].size()))
+                return false;
+
+            const MenuEntry &entry =
+                menu_entries[book_index][static_cast<size_t>(selected_index)];
+            if (!entry.is_submenu)
+                return false;
+
+            navigation_stacks[book_index].push_back(entry.submenu);
+            selected_indexes[book_index] = 0;
+            rebuild_lists();
+            return true;
+        };
+
         InputOption search_opt;
         search_opt.transform = mc_input_option().transform;
         search_opt.on_change = [&]
@@ -367,11 +451,13 @@ namespace alfs::tui
                 const MenuEntry entry = menu_entries[book_index][static_cast<size_t>(selected_index)];
                 if (entry.is_back)
                 {
-                    navigation_stacks[book_index].pop_back();
+                    navigate_up(book_index);
+                    return;
                 }
                 else if (entry.is_submenu)
                 {
-                    navigation_stacks[book_index].push_back(entry.submenu);
+                    open_selected_folder(book_index);
+                    return;
                 }
                 else
                 {
@@ -457,7 +543,7 @@ namespace alfs::tui
         };
         book_tab_option.on_enter = [&] { active_book = focused_book; };
         auto book_navigation = Menu(
-            &book_names, &focused_book, book_tab_option);
+            &book_tab_labels, &focused_book, book_tab_option);
         auto package_tabs = Container::Tab(std::move(package_pages), &active_book);
 
         int active_main_page = 0;
@@ -522,11 +608,20 @@ namespace alfs::tui
         for (auto &labels : settings_back_labels)
             labels.push_back("[..] Back to package menu");
         std::array<int, 5> settings_back_indexes = {};
+        /// @brief Creates a settings-page menu entry that returns focus to the settings selector.
+        ///
+        /// @param page_index Index of the settings page owning the back entry.
+        /// @return A menu component for returning to the package browser.
+        /// @throws None.
         auto make_settings_back_menu = [&](size_t page_index)
         {
             MenuOption back_opt;
             back_opt.entries_option.transform = mc_menu_entry;
-            back_opt.on_enter = [&] { active_main_page = 0; };
+            back_opt.on_enter = [&]
+            {
+                active_main_page = 0;
+                settings_menu->TakeFocus();
+            };
             return Menu(
                 &settings_back_labels[page_index],
                 &settings_back_indexes[page_index],
@@ -727,10 +822,10 @@ namespace alfs::tui
         };
 
         auto btn_save = Button(
-            "Save & Exit", save_and_exit, mc_action_button_option());
+            "Save & Exit [F10]", save_and_exit, mc_action_button_option());
 
         auto btn_quit = Button(
-            "Cancel", cancel_and_exit, mc_action_button_option());
+            "Cancel [Esc]", cancel_and_exit, mc_action_button_option());
 
         auto layout = Container::Vertical({
             book_navigation,
@@ -763,7 +858,7 @@ namespace alfs::tui
                                   "  |  Selected: " + std::to_string(selected_set.size()) +
                                   " packages  ")}) |
                            kMcPanelBackground | xflex,
-                       hbox({text(" 1-5 Books   / Search   Space Toggle   Enter Open   Esc Back   F10 Save "),
+                       hbox({text(" 1-5 Books   / Search   Space Toggle   Enter/Right Open   Bksp/Left Up   Esc Back   F10 Save "),
                              filler()}) |
                            color(Color::White) | kMcPanelBackground | xflex}) |
                    flex | color(Color::White) | kMcPanelBackground | kMcFrame; });
@@ -775,19 +870,38 @@ namespace alfs::tui
                 save_and_exit();
                 return true;
             }
+            if (active_main_page == 1)
+            {
+                if ((event == Event::Escape || event == Event::Backspace) &&
+                    !text_input_focused())
+                {
+                    active_main_page = 0;
+                    settings_menu->TakeFocus();
+                    return true;
+                }
+                if (event == Event::Escape || event == Event::Backspace)
+                    return false;
+            }
             if (event == Event::Escape)
             {
-                if (active_main_page == 1)
-                    active_main_page = 0;
-                else if (!search_query.empty())
+                if (!search_query.empty())
                 {
                     search_query.clear();
                     for (auto &stack : navigation_stacks)
                         stack.clear();
                     rebuild_lists();
                 }
+                else if (!navigation_stacks[static_cast<size_t>(active_book)].empty())
+                    navigate_up(static_cast<size_t>(active_book));
                 else
                     cancel_and_exit();
+                return true;
+            }
+            if (event == Event::Backspace && !text_input_focused() &&
+                active_main_page == 0 && search_query.empty() &&
+                !navigation_stacks[static_cast<size_t>(active_book)].empty())
+            {
+                navigate_up(static_cast<size_t>(active_book));
                 return true;
             }
 
@@ -819,6 +933,19 @@ namespace alfs::tui
                 active_main_page = 0;
                 search_box->TakeFocus();
                 return true;
+            }
+            if (!text_input_focused() && active_main_page == 0 &&
+                search_query.empty() && package_tabs->Focused())
+            {
+                if (event == Event::ArrowLeft &&
+                    !navigation_stacks[static_cast<size_t>(active_book)].empty())
+                {
+                    navigate_up(static_cast<size_t>(active_book));
+                    return true;
+                }
+                if (event == Event::ArrowRight &&
+                    open_selected_folder(static_cast<size_t>(active_book)))
+                    return true;
             }
             return false;
         });
