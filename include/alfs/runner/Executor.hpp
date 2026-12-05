@@ -5,7 +5,7 @@
 
 namespace alfs::runner
 {
-    /// @brief A build-végrehajtás útvonalait és inkrementális futtatási kapcsolóit tárolja.
+    /// @brief Stores build paths and incremental execution options.
     struct BuildOptions
     {
         std::filesystem::path rootfs_dir = "/mnt/lfs";
@@ -15,21 +15,26 @@ namespace alfs::runner
         int jobs = 4;
         bool run_tests = false;
         bool dry_run = false;
+        /// @brief Streams captured package command output to the terminal.
+        bool verbose = false;
         bool resume = false;
         bool cascade_rebuild = true;
     };
 
-    /// @brief Build-tervet hajt végre izolált csomag- és rendszerkörnyezetben.
+    /// @brief Executes a build plan in isolated package and system environments.
     class Executor
     {
     public:
+        /// @brief Creates an executor with normalized build paths.
+        ///
+        /// @param opts Build paths and execution options.
         explicit Executor(BuildOptions opts);
 
-        /// @brief Ellenőrzi a tervet, folytatja a csomag-checkpointokat és elkészíti az artifactot.
+        /// @brief Validates and executes the plan, resumes checkpoints, and exports the artifact.
         ///
-        /// @param plan A végrehajtandó build-terv.
-        /// @return Igaz, ha minden build-lépés és a végső export sikerült.
-        /// @throws std::runtime_error Hibás checkpoint, terv vagy fájlrendszer-művelet esetén.
+        /// @param plan Build plan to execute.
+        /// @return True when all build steps and the final export succeed.
+        /// @throws std::runtime_error If the plan, checkpoint, or filesystem operation is invalid.
         bool execute_plan(const core::BuildPlan &plan);
 
     private:

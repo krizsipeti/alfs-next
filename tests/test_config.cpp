@@ -1,4 +1,5 @@
 #include "alfs/core/Config.hpp"
+#include "alfs/core/BuildPlan.hpp"
 #include "alfs/parser/BookFetcher.hpp"
 #include <cassert>
 #include <chrono>
@@ -6,6 +7,9 @@
 #include <fstream>
 #include <iostream>
 
+/// @brief Verifies configuration parsing, explicit system fields, and repository defaults.
+///
+/// @return Zero when all configuration checks pass.
 int main()
 {
     using namespace alfs::core;
@@ -60,8 +64,27 @@ glfs_branch = ""
     assert(config.paper_size == "letter");
     assert(config.kernel_config == "/home/tester/.config");
     assert(config.kernel_config_configured);
+    assert(config.hostname_configured);
+    assert(config.timezone_configured);
+    assert(config.locale_configured);
+    assert(config.keymap_configured);
+    assert(config.root_device_configured);
+    assert(config.root_fstype_configured);
     assert(config.root_device == "/dev/nvme0n1p2");
     assert(config.root_fstype == "btrfs");
+
+    SystemConfig build_system;
+    build_system.hostname = "plan-host";
+    build_system.paper_size = "A4";
+    config.apply_system_overrides(build_system);
+    assert(build_system.hostname == "builder-host");
+    assert(build_system.timezone == "Europe/Helsinki");
+    assert(build_system.locale == "fi_FI.UTF-8");
+    assert(build_system.keymap == "fi");
+    assert(build_system.kernel_config == "/home/tester/.config");
+    assert(build_system.root_device == "/dev/nvme0n1p2");
+    assert(build_system.root_fstype == "btrfs");
+    assert(build_system.paper_size == "A4");
     assert(config.mlfs_dir == "./books/mlfs");
     assert(config.mlfs_repo == "https://git.linuxfromscratch.org/lfs.git");
     assert(config.slfs_dir == "./books/slfs");
@@ -130,7 +153,13 @@ packages = ["glfs:mesa"]
     }
     const auto inferred_config = DistroConfig::load_from_file(legacy_config_path);
     assert(inferred_config.profile == "glfs");
+    assert(!inferred_config.hostname_configured);
+    assert(!inferred_config.timezone_configured);
+    assert(!inferred_config.locale_configured);
+    assert(!inferred_config.keymap_configured);
     assert(!inferred_config.kernel_config_configured);
+    assert(!inferred_config.root_device_configured);
+    assert(!inferred_config.root_fstype_configured);
     std::filesystem::remove(legacy_config_path);
 
     std::filesystem::remove(config_path);

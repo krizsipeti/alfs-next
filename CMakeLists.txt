@@ -43,7 +43,6 @@ add_library(alfs_core STATIC
     src/parser/GlfsPolicy.cpp
     src/parser/SlfsPolicy.cpp
     src/parser/DependencyResolver.cpp
-    src/tui/ConfigMenu.cpp
     src/runner/NamespaceJail.cpp
     src/runner/Executor.cpp
 )
@@ -53,9 +52,6 @@ target_include_directories(alfs_core PUBLIC include)
 target_link_libraries(alfs_core
     PUBLIC
         pugixml::pugixml
-        ftxui::screen
-        ftxui::dom
-        ftxui::component
         nlohmann_json
         tomlplusplus
         CLI11
@@ -66,12 +62,21 @@ target_link_libraries(alfs_core
 
 target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
 
-# --- 4. Main CLI Executable ---
+# --- 4. Terminal User Interface Library ---
+add_library(alfs_tui STATIC src/tui/ConfigMenu.cpp)
+target_include_directories(alfs_tui PUBLIC include)
+target_link_libraries(alfs_tui
+    PUBLIC alfs_core
+    PRIVATE ftxui::screen ftxui::dom ftxui::component
+)
+target_compile_options(alfs_tui PRIVATE -Wall -Wextra -Wpedantic)
+
+# --- 5. Main CLI Executable ---
 add_executable(alfs-builder src/main.cpp)
-target_link_libraries(alfs-builder PRIVATE alfs_core)
+target_link_libraries(alfs-builder PRIVATE alfs_core alfs_tui)
 target_compile_options(alfs-builder PRIVATE -Wall -Wextra -Wpedantic)
 
-# --- 5. Unit Tests ---
+# --- 6. Unit Tests ---
 option(BUILD_TESTS "Build unit tests" ON)
 if(BUILD_TESTS)
     enable_testing()

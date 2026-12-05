@@ -8,6 +8,9 @@
 #include <iostream>
 #include <stdexcept>
 
+/// @brief Verifies XML book traversal order and missing include diagnostics.
+///
+/// @return Zero when all book-loader checks pass.
 int main()
 {
     namespace fs = std::filesystem;
@@ -41,6 +44,27 @@ int main()
     assert(nodes.size() == 2);
     assert(nodes[0].node_id == "blfs:second");
     assert(nodes[1].node_id == "blfs:first");
+
+    const auto missing_xml_root = temp_root / "missing-xml";
+    fs::create_directories(missing_xml_root);
+    {
+        std::ofstream index(missing_xml_root / "index.xml");
+        index << R"(<book xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="missing-package.xml"/>
+</book>)";
+    }
+    bool missing_xml_reported = false;
+    try
+    {
+        auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS);
+        (void)loader->load_book_directory(missing_xml_root);
+    }
+    catch (const std::runtime_error &error)
+    {
+        missing_xml_reported =
+            std::string(error.what()).find("missing-package.xml") != std::string::npos;
+    }
+    assert(missing_xml_reported);
 
     const auto parsing_root = temp_root / "parsing";
     fs::create_directories(parsing_root);

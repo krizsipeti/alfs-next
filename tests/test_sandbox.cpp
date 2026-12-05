@@ -9,6 +9,9 @@
 #include <string>
 #include <vector>
 
+/// @brief Verifies sandbox isolation arguments and quiet/verbose output capture.
+///
+/// @return Zero when all sandbox checks pass.
 int main()
 {
     namespace fs = std::filesystem;
@@ -85,6 +88,37 @@ int main()
     const auto host_args = capture_bwrap_args(alfs::core::ExecContext::HostCrossUser);
     assert(std::find(host_args.begin(), host_args.end(), "--uid") == host_args.end());
     assert(std::find(host_args.begin(), host_args.end(), "--gid") == host_args.end());
+
+    {
+        std::ofstream shim(shim_path);
+        shim << "#!/bin/sh\n"
+             << "while [ \"$1\" != \"--\" ]; do shift; done\n"
+             << "shift\n"
+             << "exec \"$@\"\n";
+    }
+    const auto quiet_log = temp_root / "quiet-package.log";
+    const int quiet_status = sandbox.run_in_context(
+        alfs::core::ExecContext::HostCrossUser,
+        "printf 'quiet stdout\\n'; printf 'quiet stderr\\n' >&2",
+        {}, rootfs / "sources", "", quiet_log, false);
+    assert(quiet_status == 0);
+    std::ifstream quiet_output(quiet_log);
+    const std::string quiet_contents(
+        (std::istreambuf_iterator<char>(quiet_output)),
+        std::istreambuf_iterator<char>());
+    assert(quiet_contents.find("quiet stdout") != std::string::npos);
+    assert(quiet_contents.find("quiet stderr") != std::string::npos);
+
+    const auto verbose_log = temp_root / "verbose-package.log";
+    const int verbose_status = sandbox.run_in_context(
+        alfs::core::ExecContext::HostCrossUser,
+        "printf 'verbose output\\n'",
+        {}, rootfs / "sources", "", verbose_log, true);
+    assert(verbose_status == 0);
+    std::ifstream verbose_output(verbose_log);
+    std::string verbose_contents;
+    std::getline(verbose_output, verbose_contents);
+    assert(verbose_contents == "verbose output");
 
     if (orig_path_env)
         setenv("PATH", orig_path.c_str(), 1);

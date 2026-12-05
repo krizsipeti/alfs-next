@@ -721,12 +721,20 @@ namespace alfs::parser
             return filenames;
         }
 
+        /// @brief Associates a book XML file with its hierarchical menu location.
         struct OrderedBookFile
         {
             std::filesystem::path path;
             std::vector<std::string> menu_path;
         };
 
+        /// @brief Traverses linked XML files in book order and records their menu hierarchy.
+        ///
+        /// @param book_root Root directory of the checked-out book.
+        /// @param book_entities Entity definitions loaded from the book.
+        /// @param init_system Init system used to select revision-specific titles.
+        /// @return XML file paths in traversal order with their menu paths.
+        /// @throws std::runtime_error If a traversed XML file cannot be opened.
         std::vector<OrderedBookFile> ordered_book_files(
             const std::filesystem::path &book_root,
             const EntityResolver &book_entities,
@@ -743,12 +751,15 @@ namespace alfs::parser
             {
                 std::error_code ec;
                 const fs::path canonical = fs::weakly_canonical(path, ec);
-                if (ec || !fs::is_regular_file(canonical) ||
-                    canonical.extension() != ".xml" ||
-                    !visited.insert(canonical).second)
+                if (path.extension() != ".xml")
                 {
                     return;
                 }
+                if (ec || !fs::exists(canonical) || !fs::is_regular_file(canonical))
+                    throw std::runtime_error(
+                        "Unable to open book XML file '" + path.string() + "'.");
+                if (!visited.insert(canonical).second)
+                    return;
 
                 const fs::path relative = canonical.lexically_relative(canonical_root);
                 if (relative.empty() || *relative.begin() == "..")
@@ -758,6 +769,9 @@ namespace alfs::parser
                 files.push_back({canonical, menu_path});
 
                 std::ifstream input(canonical);
+                if (!input)
+                    throw std::runtime_error(
+                        "Unable to open book XML file '" + canonical.string() + "'.");
                 std::stringstream source;
                 source << input.rdbuf();
                 const std::string raw_xml = source.str();
@@ -1385,6 +1399,11 @@ namespace alfs::parser
         return node;
     }
 
+    /// @brief Loads and parses package content from a book directory.
+    ///
+    /// @param book_root Root directory of the checked-out book.
+    /// @return Parsed package and build-section nodes.
+    /// @throws std::runtime_error If a required XML file cannot be opened or parsed.
     std::vector<PackageNode> BookLoader::load_book_directory(
         const std::filesystem::path &book_root) const
     {
@@ -1399,6 +1418,9 @@ namespace alfs::parser
         for (const auto &[path, menu_path] : ordered_book_files(book_root, entities, init_system_))
         {
             std::ifstream in(path);
+            if (!in)
+                throw std::runtime_error(
+                    "Unable to open book XML file '" + path.string() + "'.");
             std::stringstream buf;
             buf << in.rdbuf();
             std::string raw_xml = buf.str();

@@ -14,6 +14,10 @@ namespace alfs::parser
 {
     using namespace alfs::core;
 
+    /// @brief Loads two-pass dependency rules from a TOML file.
+    ///
+    /// @param toml_path Path to the cycle-breaker rules file.
+    /// @throws std::runtime_error If the rules file cannot be parsed.
     void DependencyResolver::load_cycle_breakers(const std::filesystem::path &toml_path)
     {
         if (!std::filesystem::exists(toml_path))
@@ -51,6 +55,12 @@ namespace alfs::parser
         }
     }
 
+    /// @brief Resolves selected dependencies and produces a deterministic build plan.
+    ///
+    /// @param all_nodes Package nodes loaded from the configured books.
+    /// @param config Profile, dependency, and package-selection settings.
+    /// @return A build plan containing scheduled nodes and resolved direct dependencies.
+    /// @throws std::runtime_error If the profile is invalid or a dependency cannot be resolved.
     BuildPlan DependencyResolver::resolve(
         const std::vector<PackageNode> &all_nodes,
         const DistroConfig &config) const
@@ -186,6 +196,47 @@ namespace alfs::parser
                                         : plan.nodes[rule.before];
                 pass1.node_id = rule.pass1_id;
                 pass1.pass = 1;
+
+                if (!rule.extra_configure_flags.empty())
+                {
+                    for (auto &step : pass1.steps)
+                    {
+                        for (auto &command : step.commands)
+                        {
+                            if (step.role != CommandRole::Configure &&
+                                command.find("./configure") == std::string::npos &&
+                                command.find("meson setup") == std::string::npos)
+                                continue;
+
+                            size_t end = command.size();
+                            while (end > 0 &&
+                                   (command[end - 1] == ' ' || command[end - 1] == '\t' ||
+                                    command[end - 1] == '\r' || command[end - 1] == '\n'))
+                                --end;
+                            command.resize(end);
+                            if (command.empty())
+                                continue;
+                            command += command.back() == '\\' ? "\n    " : " ";
+                            for (size_t flag_index = 0;
+                                 flag_index < rule.extra_configure_flags.size();
+                                 ++flag_index)
+                            {
+                                if (flag_index > 0)
+                                    command += ' ';
+                                command += '\'';
+                                for (const char character :
+                                     rule.extra_configure_flags[flag_index])
+                                {
+                                    if (character == '\'')
+                                        command += "'\\''";
+                                    else
+                                        command += character;
+                                }
+                                command += '\'';
+                            }
+                        }
+                    }
+                }
 
                 const PackageNode &before_node = plan.nodes.at(rule.before);
                 auto matches_target = [&](const std::string &dep)

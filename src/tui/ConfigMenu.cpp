@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cctype>
 #include <filesystem>
 #include <iterator>
 #include <string_view>
@@ -14,6 +15,21 @@ namespace alfs::tui
 {
     namespace
     {
+        /// @brief Checks whether text contains a case-insensitive substring.
+        ///
+        /// @param text Text searched for the query.
+        /// @param query Substring to locate.
+        /// @return True when the query occurs in the text, ignoring letter case.
+        bool contains_case_insensitive(std::string_view text, std::string_view query)
+        {
+            return std::search(
+                       text.begin(), text.end(), query.begin(), query.end(),
+                       [](unsigned char left, unsigned char right)
+                       {
+                           return std::tolower(left) == std::tolower(right);
+                       }) != text.end();
+        }
+
         const ftxui::Color kMcBlue = ftxui::Color::RGB(24, 68, 156);
         const ftxui::Color kMcCyan = ftxui::Color::RGB(0, 170, 170);
         const ftxui::Color kMcActiveTab = ftxui::Color::RGB(0, 115, 115);
@@ -138,6 +154,11 @@ namespace alfs::tui
         }
     } // namespace
 
+    /// @brief Runs the interactive package and distribution configuration interface.
+    ///
+    /// @param config Configuration edited by the user.
+    /// @param available_packages Parsed packages available for selection.
+    /// @return True when the user confirms the configuration.
     bool ConfigMenu::run(
         core::DistroConfig &config,
         const std::vector<core::PackageNode> &available_packages)
@@ -286,10 +307,12 @@ namespace alfs::tui
                         if (!pkg.buildable || pkg.book != book_sources[book_index])
                             continue;
 
-                        bool matches = pkg.node_id.find(search_query) != std::string::npos ||
-                                       pkg.name.find(search_query) != std::string::npos;
+                        bool matches =
+                            contains_case_insensitive(pkg.node_id, search_query) ||
+                            contains_case_insensitive(pkg.name, search_query);
                         for (const auto &title : pkg.menu_path)
-                            matches = matches || title.find(search_query) != std::string::npos;
+                            matches = matches ||
+                                      contains_case_insensitive(title, search_query);
                         if (!matches)
                             continue;
 

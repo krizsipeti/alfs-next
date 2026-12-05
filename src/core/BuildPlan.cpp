@@ -11,10 +11,10 @@ namespace alfs::core
 {
     namespace
     {
-        /// @brief Csomópontazonosítóból biztonságos fájlnév-komponenst készít.
+        /// @brief Creates a safe filename component from a node identifier.
         ///
-        /// @param node_id A tervben szereplő csomópontazonosító.
-        /// @return Alfanumerikus, kötőjeles és aláhúzásos karaktereket tartalmazó név.
+        /// @param node_id Node identifier stored in the plan.
+        /// @return A name containing only alphanumeric characters, hyphens, and underscores.
         std::string sanitize_node_id(const std::string &node_id)
         {
             std::string result;
@@ -29,11 +29,11 @@ namespace alfs::core
             return result.empty() ? "node" : result;
         }
 
-        /// @brief Kimeneti könyvtárba JSON objektumot ír.
+        /// @brief Writes a JSON object to a file.
         ///
-        /// @param path A JSON fájl teljes elérési útja.
-        /// @param value A mentendő JSON objektum.
-        /// @throws std::runtime_error Ha a fájl megnyitása vagy írása sikertelen.
+        /// @param path Full path to the JSON file.
+        /// @param value JSON object to write.
+        /// @throws std::runtime_error If the file cannot be opened or written.
         void write_json_file(const std::filesystem::path &path, const nlohmann::json &value)
         {
             std::ofstream output(path, std::ios::trunc);

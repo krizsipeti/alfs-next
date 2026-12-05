@@ -17,11 +17,11 @@
 
 namespace
 {
-    /// @brief Lefuttatja a kiválasztott LFS/MLFS könyv host-követelmény ellenőrzését.
+    /// @brief Runs the selected LFS or MLFS book's host requirements check.
     ///
-    /// @param book_name A felhasználónak megjelenített könyvnév.
-    /// @param book_directory A könyv checkout könyvtára.
-    /// @throws std::runtime_error Sikertelen ellenőrzés vagy könyvfeldolgozás esetén.
+    /// @param book_name Display name of the selected book.
+    /// @param book_directory Path to the book checkout.
+    /// @throws std::runtime_error If the check or book processing fails.
     void run_host_check(const std::string &book_name, const std::string &book_directory)
     {
         std::cout << "Checking host requirements using the " << book_name << " book...\n";
@@ -32,11 +32,11 @@ namespace
     }
 }
 
-/// @brief Parancssori belépési pont a könyvtervezéshez és build-végrehajtáshoz.
+/// @brief Command-line entry point for planning and executing builds.
 ///
-/// @param argc A parancssori argumentumok száma.
-/// @param argv A parancssori argumentumok.
-/// @return A parancs kilépési kódja.
+/// @param argc Number of command-line arguments.
+/// @param argv Command-line argument values.
+/// @return The command exit code.
 int main(int argc, char **argv)
 {
     CLI::App app{"alfs-next: Modern Unified LFS/MLFS/BLFS/GLFS/SLFS Builder"};
@@ -83,6 +83,8 @@ int main(int argc, char **argv)
         ->check(CLI::PositiveNumber);
     build_cmd->add_flag("--tests", build_opts.run_tests, "Run package test suites");
     build_cmd->add_flag("--dry-run", build_opts.dry_run, "Print commands without executing");
+    build_cmd->add_flag("--verbose", build_opts.verbose,
+                        "Stream full build command output to the terminal");
     build_cmd->add_flag("--resume", build_opts.resume,
                         "Resume from completed build nodes in logs/build-state.json");
     build_cmd->add_flag("--no-cascade", no_cascade,
@@ -218,8 +220,7 @@ int main(int argc, char **argv)
                 build_opts.jobs = jobs_override;
             }
             auto plan = alfs::core::load_build_plan(plan_in);
-            if (cfg.kernel_config_configured)
-                plan.system.kernel_config = cfg.kernel_config;
+            cfg.apply_system_overrides(plan.system);
             alfs::runner::Executor exec(build_opts);
             return exec.execute_plan(plan) ? 0 : 1;
         }

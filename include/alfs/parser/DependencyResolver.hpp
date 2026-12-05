@@ -8,6 +8,7 @@
 namespace alfs::parser
 {
 
+    /// @brief Describes a two-pass rewrite that breaks a dependency cycle.
     struct CycleBreakRule
     {
         std::string target;
@@ -16,10 +17,14 @@ namespace alfs::parser
         std::vector<std::string> extra_configure_flags;
     };
 
-    /// @brief Könyvközi függőségeket old fel, és determinisztikus csomagsorrendet készít.
+    /// @brief Resolves cross-book dependencies and produces deterministic package order.
     class DependencyResolver
     {
     public:
+        /// @brief Loads two-pass dependency rules from a TOML file.
+        ///
+        /// @param toml_path Path to the cycle-breaker rules file.
+        /// @throws std::runtime_error If the rules file cannot be parsed.
         void load_cycle_breakers(const std::filesystem::path &toml_path);
 
         /// @brief Függőségek feloldásával topologikus build-tervet készít.

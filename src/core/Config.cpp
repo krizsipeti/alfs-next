@@ -1,4 +1,5 @@
 #include "alfs/core/Config.hpp"
+#include "alfs/core/BuildPlan.hpp"
 #include <algorithm>
 #include <fstream>
 #include <stdexcept>
@@ -16,6 +17,11 @@ namespace alfs::core
         }
     } // namespace
 
+    /// @brief Parses TOML settings and records explicitly supplied system fields.
+    ///
+    /// @param path Path to the TOML configuration file.
+    /// @return Parsed settings and explicit-field metadata.
+    /// @throws std::runtime_error If TOML parsing fails.
     DistroConfig DistroConfig::load_from_file(const std::string &path)
     {
         DistroConfig cfg;
@@ -64,6 +70,10 @@ namespace alfs::core
 
         if (auto system = tbl["system"].as_table())
         {
+            cfg.hostname_configured = system->get("hostname") != nullptr;
+            cfg.timezone_configured = system->get("timezone") != nullptr;
+            cfg.locale_configured = system->get("locale") != nullptr;
+            cfg.keymap_configured = system->get("keymap") != nullptr;
             read_value(*system, "hostname", cfg.hostname);
             read_value(*system, "timezone", cfg.timezone);
             read_value(*system, "locale", cfg.locale);
@@ -71,6 +81,8 @@ namespace alfs::core
             read_value(*system, "paper_size", cfg.paper_size);
             cfg.kernel_config_configured = system->get("kernel_config") != nullptr;
             read_value(*system, "kernel_config", cfg.kernel_config);
+            cfg.root_device_configured = system->get("root_device") != nullptr;
+            cfg.root_fstype_configured = system->get("root_fstype") != nullptr;
             read_value(*system, "root_device", cfg.root_device);
             read_value(*system, "root_fstype", cfg.root_fstype);
         }
@@ -97,6 +109,10 @@ namespace alfs::core
         return cfg;
     }
 
+    /// @brief Writes all current distribution settings to a TOML file.
+    ///
+    /// @param path Destination path for the configuration file.
+    /// @throws std::runtime_error If the file cannot be opened or written.
     void DistroConfig::save_to_file(const std::string &path) const
     {
         toml::array pkgs;
@@ -146,5 +162,26 @@ namespace alfs::core
             throw std::runtime_error("Cannot open config file for writing: " + path);
         }
         out << root << "\n";
+    }
+
+    /// @brief Copies only explicitly configured system values onto a build plan.
+    ///
+    /// @param system System settings stored in the loaded build plan.
+    void DistroConfig::apply_system_overrides(SystemConfig &system) const
+    {
+        if (hostname_configured)
+            system.hostname = hostname;
+        if (timezone_configured)
+            system.timezone = timezone;
+        if (locale_configured)
+            system.locale = locale;
+        if (keymap_configured)
+            system.keymap = keymap;
+        if (kernel_config_configured)
+            system.kernel_config = kernel_config;
+        if (root_device_configured)
+            system.root_device = root_device;
+        if (root_fstype_configured)
+            system.root_fstype = root_fstype;
     }
 } // namespace alfs::core

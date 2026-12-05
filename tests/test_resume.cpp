@@ -16,23 +16,23 @@
 
 namespace
 {
-    /// @brief A sikertelen tesztfeltételhez értelmezhető hibát rendel.
+    /// @brief Reports a readable error when a test condition fails.
     ///
-    /// @param condition A vizsgált feltétel.
-    /// @param message A feltételhez tartozó hibaleírás.
-    /// @throws std::runtime_error Ha a feltétel hamis.
+    /// @param condition Condition being checked.
+    /// @param message Error description for a failed condition.
+    /// @throws std::runtime_error If the condition is false.
     void require(bool condition, const char *message)
     {
         if (!condition)
             throw std::runtime_error(message);
     }
 
-    /// @brief Ideiglenes build-könyvtárakat takarít el a teszt végén.
+    /// @brief Removes temporary build directories when a test finishes.
     struct TemporaryDirectory
     {
         std::filesystem::path path;
 
-        /// @brief Létrehozza az egyedi ideiglenes tesztkönyvtárat.
+        /// @brief Creates a unique temporary directory for the tests.
         TemporaryDirectory()
         {
             path = std::filesystem::temp_directory_path() /
@@ -41,7 +41,7 @@ namespace
             std::filesystem::create_directories(path);
         }
 
-        /// @brief Hibamentesen eltávolítja a tesztkönyvtárat.
+        /// @brief Removes the temporary test directory without throwing.
         ~TemporaryDirectory()
         {
             std::error_code error;
@@ -49,10 +49,10 @@ namespace
         }
     };
 
-    /// @brief Érvényesített futtatási tervet készít a tesztcsomagokból.
+    /// @brief Creates a valid minimal build plan from package test entries.
     ///
-    /// @param entries Csomópontazonosító és build-parancs párok.
-    /// @return Az adott sorrendű, minimális build-terv.
+    /// @param entries Pairs of package identifiers and build commands.
+    /// @return A minimal build plan in the supplied order.
     alfs::core::BuildPlan make_plan(
         const std::vector<std::pair<std::string, std::string>> &entries)
     {
@@ -72,10 +72,10 @@ namespace
         return plan;
     }
 
-    /// @brief BuildOptions értékeit egy izolált tesztkönyvtárra állítja.
+    /// @brief Configures build options to use an isolated test directory.
     ///
-    /// @param directory A teszt számára fenntartott könyvtár.
-    /// @return Az izolált rootfs-, sources-, log- és kimeneti útvonalakat tartalmazó opciók.
+    /// @param directory Directory reserved for the test.
+    /// @return Options containing isolated rootfs, sources, log, and output paths.
     alfs::runner::BuildOptions make_options(const std::filesystem::path &directory)
     {
         alfs::runner::BuildOptions options;
@@ -88,12 +88,12 @@ namespace
         return options;
     }
 
-    /// @brief Végrehajt egy tervet és visszaadja a stdout naplót.
+    /// @brief Executes a plan and returns its captured standard output.
     ///
-    /// @param options A végrehajtási és resume beállítások.
-    /// @param plan A végrehajtandó terv.
-    /// @return A sikerességi jelző és a build stdout kimenete.
-    /// @throws std::runtime_error Ha a végrehajtó tervhibát vagy checkpoint-hibát talál.
+    /// @param options Execution and resume settings.
+    /// @param plan Build plan to execute.
+    /// @return Success status and captured build output.
+    /// @throws std::runtime_error If the executor encounters an invalid plan or checkpoint.
     std::pair<bool, std::string> run_build(
         const alfs::runner::BuildOptions &options,
         const alfs::core::BuildPlan &plan)
@@ -115,12 +115,12 @@ namespace
         return {succeeded, captured.str()};
     }
 
-    /// @brief Megerősíti, hogy a kimeneti log tartalmazza a kért node-állapotot.
+    /// @brief Confirms that output contains the requested package status.
     ///
-    /// @param output A végrehajtó stdout kimenete.
-    /// @param status A várt státusz, például SKIP vagy REBUILD.
-    /// @param node_id A csomópont azonosítója.
-    /// @throws std::runtime_error Ha a státuszsor hiányzik.
+    /// @param output Standard output captured from the executor.
+    /// @param status Expected status, such as SKIP or REBUILD.
+    /// @param node_id Package identifier.
+    /// @throws std::runtime_error If the expected status line is missing.
     void require_status(
         const std::string &output,
         const std::string &status,
@@ -131,7 +131,7 @@ namespace
                 ("Expected " + status + " for " + node_id).c_str());
     }
 
-    /// @brief Ellenőrzi a stabil hash-eket és az újragenerált könyvtáras terv átugrását.
+    /// @brief Checks stable hashes and skipping unchanged nodes in a regenerated plan.
     void test_regenerated_plan_skips_unchanged_nodes()
     {
         TemporaryDirectory temporary;
@@ -182,7 +182,7 @@ namespace
         require_status(resumed.second, "SKIP", "test:second");
     }
 
-    /// @brief Ellenőrzi a változott csomag rebuildjét és az új node beszúrásának hatását.
+    /// @brief Checks rebuilding a changed package and inserting a new plan node.
     void test_changed_and_inserted_nodes_rebuild_correctly()
     {
         TemporaryDirectory temporary;
@@ -221,7 +221,7 @@ namespace
         require_status(inserted_result.second, "REBUILD", "test:last");
     }
 
-    /// @brief Ellenőrzi, hogy a kaszkád alapértelmezésben működik és kikapcsolható.
+    /// @brief Checks that dependency cascading is enabled by default and can be disabled.
     void test_cascade_can_be_disabled()
     {
         TemporaryDirectory temporary;
@@ -257,7 +257,7 @@ namespace
         require_status(cascaded.second, "REBUILD", "test:third");
     }
 
-    /// @brief Ellenőrzi, hogy a tesztfuttatás engedélyezése újrafuttatja a csomagot.
+    /// @brief Checks that enabling package tests causes the package to run again.
     void test_enabling_tests_rebuilds_completed_node()
     {
         TemporaryDirectory temporary;
@@ -284,7 +284,7 @@ namespace
                 "Enabling tests should execute the package test command");
     }
 
-    /// @brief Ellenőrzi a grouped recipe sikertelen alcsomagjától történő folytatást.
+    /// @brief Checks retry behavior beginning at a failed grouped-recipe subpackage.
     void test_grouped_recipe_retries_failed_suffix()
     {
         TemporaryDirectory temporary;
@@ -337,9 +337,9 @@ namespace
     }
 }
 
-/// @brief Lefuttatja a csomagszintű resume és függőségi kaszkád tesztjeit.
+/// @brief Runs package-level resume and dependency-cascade tests.
 ///
-/// @return Sikeres tesztfutáskor 0.
+/// @return Zero when all resume tests pass.
 int main()
 {
     test_regenerated_plan_skips_unchanged_nodes();

@@ -107,8 +107,11 @@ selecting a settings group opens its own submenu.
 The `[system]` section in `distro.toml` configures `hostname`, `timezone`,
 `locale`, `keymap`, `paper_size` (`A4` or `letter`), `kernel_config`,
 `root_device`, and `root_fstype`. At build time, `distro.toml`'s
-`kernel_config` setting overrides the value in the build-plan manifest, so you can
-change or clear the kernel config path without regenerating the plan.
+explicitly configured `hostname`, `timezone`, `locale`, `keymap`,
+`kernel_config`, `root_device`, and `root_fstype` values override their
+corresponding build-plan settings. This lets you change or clear `kernel_config`
+without regenerating the plan. `paper_size` is different: it changes parsed
+package command strings during planning, so regenerate the plan after changing it.
 
 Generate a plan directory (the default output is `build-plan/`). It contains a
 `manifest.json` with global profile, architecture, init-system, book revision,
@@ -152,16 +155,28 @@ Use `--output` to choose another `.tar.zst` artifact path. The archive includes
 an `ALFS-BUILD.json` manifest with the profile and source-book revisions. To
 print commands without executing them, use `--dry-run`; dry runs do not create
 an artifact or change resume state. Package test suites are skipped unless
-enabled in the config or with `--tests`:
+enabled in the config or with `--tests`. Build command output is captured in
+`logs/packages/<node-id>.log`; by default the terminal shows concise status
+lines and the final 40 log lines on failure. Pass `--verbose` to also stream
+full command output to the terminal. Dry runs do not create package log files
+or log directories:
 
 ```sh
 ./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --dry-run
 ```
 
+Use `--verbose` to stream package command output while still writing it to the
+per-package log:
+
+```sh
+./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --verbose
+```
+
 Plans include the selected LFS or MLFS book's Chapter 4 directory and
 host-cross environment setup. A build runs the embedded host requirements
 check first, applies the directory setup, then downloads missing package
-sources and verifies their recorded checksums before building. Single-package
+sources concurrently (up to four downloads at a time) and verifies every
+recorded checksum before building. Single-package
 source archives are extracted into the sources directory, used as the package
 working directory, and removed after success; a failed package keeps its
 extracted tree for inspection.

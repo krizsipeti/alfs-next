@@ -2,12 +2,15 @@
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include <algorithm>
 #include <cassert>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 
-/// @brief Ellenőrzi a csomag- és függőségfeloldó viselkedését.
+/// @brief Verifies package dependency resolution and cycle-breaking behavior.
 ///
-/// @return Sikeres tesztfutáskor 0.
+/// @return Zero when all resolver checks pass.
 int main()
 {
     using namespace alfs::core;
@@ -376,6 +379,60 @@ ninja install</userinput></screen>
         ambiguous_reference_rejected = true;
     }
     assert(ambiguous_reference_rejected);
+
+    PackageNode cycle_target;
+    cycle_target.node_id = "lfs:cycle-target";
+    cycle_target.xml_id = "cycle-target";
+    cycle_target.book = BookSource::LFS;
+    cycle_target.auto_schedule = false;
+    cycle_target.dependencies.required = {"lfs:cycle-before"};
+    cycle_target.steps.push_back({CommandRole::Build, {"true"}, false});
+    PackageNode cycle_before;
+    cycle_before.node_id = "lfs:cycle-before";
+    cycle_before.xml_id = "cycle-before";
+    cycle_before.book = BookSource::LFS;
+    cycle_before.auto_schedule = false;
+    cycle_before.dependencies.required = {"lfs:cycle-target"};
+    cycle_before.steps.push_back({
+        CommandRole::Configure,
+        {"meson setup build \\\n  --prefix=/usr \\"},
+        false});
+    const auto rules_root = std::filesystem::temp_directory_path() /
+        ("alfs-next-cycle-rule-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(rules_root);
+    const auto no_flags_path = rules_root / "no-flags.toml";
+    const auto flags_path = rules_root / "flags.toml";
+    {
+        std::ofstream no_flags(no_flags_path);
+        no_flags << "[[break]]\n"
+                 << "target = \"lfs:cycle-target\"\n"
+                 << "before = \"lfs:cycle-before\"\n"
+                 << "pass1_id = \"lfs:cycle-before-pass1\"\n";
+        std::ofstream flags(flags_path);
+        flags << "[[break]]\n"
+              << "target = \"lfs:cycle-target\"\n"
+              << "before = \"lfs:cycle-before\"\n"
+              << "pass1_id = \"lfs:cycle-before-pass1\"\n"
+              << "extra_configure_flags = [\"-Dfeature=enabled\"]\n";
+    }
+    DistroConfig cycle_config;
+    cycle_config.selected_packages = {"lfs:cycle-target"};
+    DependencyResolver no_flags_resolver;
+    no_flags_resolver.load_cycle_breakers(no_flags_path);
+    const auto no_flags_plan = no_flags_resolver.resolve(
+        {lfs_first, lfs_second, cycle_target, cycle_before}, cycle_config);
+    DependencyResolver flags_resolver;
+    flags_resolver.load_cycle_breakers(flags_path);
+    const auto flags_plan = flags_resolver.resolve(
+        {lfs_first, lfs_second, cycle_target, cycle_before}, cycle_config);
+    const auto &pass1_node = flags_plan.nodes.at("lfs:cycle-before-pass1");
+    const std::string &configure_command = pass1_node.steps.front().commands.front();
+    assert(configure_command.find("--prefix=/usr \\\n    '-Dfeature=enabled'") !=
+           std::string::npos);
+    assert(pass1_node.compute_node_hash() !=
+           no_flags_plan.nodes.at("lfs:cycle-before-pass1").compute_node_hash());
+    std::filesystem::remove_all(rules_root);
 
     std::cout << "All resolver tests passed!\n";
     return 0;

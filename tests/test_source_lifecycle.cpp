@@ -1,4 +1,5 @@
 #include "alfs/runner/Executor.hpp"
+#include "alfs/core/Config.hpp"
 #include "test_chroot_environment.hpp"
 #include <chrono>
 #include <filesystem>
@@ -138,9 +139,9 @@ namespace
     }
 }
 
-/// @brief Ellenőrzi a forrásletöltés, kicsomagolás és checkpoint életciklusát.
+/// @brief Verifies source downloads, extraction, cleanup, logging, and checkpoints.
 ///
-/// @return Sikeres tesztfutáskor 0.
+/// @return Zero when all lifecycle checks pass.
 int main()
 {
     const fs::path temp_root = fs::current_path() /
@@ -167,6 +168,8 @@ int main()
         {"file://" + (temp_root / "download-source.txt").string(),
          "downloaded.txt", "sha256",
          "30031a9831674dd684c3817399acebc88a116ce5a7a3fbc0cf34d92521a534e6", false}};
+    checksum_node.steps.push_back({
+        alfs::core::CommandRole::Build, {"printf 'logged build output\\n'"}, false});
     std::ostringstream download_output;
     std::streambuf *original_checksum_output = std::cout.rdbuf(download_output.rdbuf());
     bool checksums_succeeded = false;
@@ -189,6 +192,59 @@ int main()
     require(download_output.str().find("% Total") == std::string::npos &&
                 download_output.str().find("Dload") == std::string::npos,
             "Download output should not emit raw curl progress table headers");
+    const fs::path checksum_log =
+        checksum_root / "logs" / "packages" / "test-checksums.log";
+    require(fs::is_regular_file(checksum_log),
+            "Build commands should write per-package logs");
+    {
+        std::ifstream package_log(checksum_log);
+        const std::string contents(
+            (std::istreambuf_iterator<char>(package_log)),
+            std::istreambuf_iterator<char>());
+        require(contents.find("logged build output") != std::string::npos,
+                "Per-package logs should contain build stdout");
+        require(download_output.str().find("logged build output") == std::string::npos,
+                "Quiet builds should not stream full command output to the terminal");
+    }
+
+    const fs::path parallel_root = temp_root / "parallel-downloads";
+    const fs::path parallel_sources = temp_root / "parallel-fixtures";
+    fs::create_directories(parallel_sources);
+    {
+        std::ofstream first(parallel_sources / "parallel-one.txt");
+        first << "parallel one\n";
+        std::ofstream second(parallel_sources / "parallel-two.txt");
+        second << "parallel two\n";
+        std::ofstream shared(parallel_sources / "shared-source.txt");
+        shared << "shared source\n";
+    }
+    const auto file_url = [&](const std::string &filename)
+    {
+        return "file://" + (parallel_sources / filename).string();
+    };
+    auto parallel_first = make_host_package("test:parallel-first");
+    parallel_first.artifacts = {
+        {file_url("parallel-one.txt"), "parallel-one.txt", "sha256",
+         "0375b65eb10da5a0cf43fcfeeb8f029a7490055a7e1a147355783e73671ebfdc", false},
+        {file_url("shared-source.txt"), "shared-source.txt", "sha256",
+         "8b7d1245751dfd361b7179995287595dde8973a3c5d48fed5db92e2514445fef", false}};
+    auto parallel_second = make_host_package("test:parallel-second");
+    parallel_second.artifacts = {
+        {file_url("parallel-two.txt"), "parallel-two.txt", "sha256",
+         "0bc42832c39693eb17100f63c890d42209fcaa98c13fa4e834fa5c04fe4557fa", false},
+        {file_url("shared-source.txt"), "shared-source.txt", "sha256",
+         "8b7d1245751dfd361b7179995287595dde8973a3c5d48fed5db92e2514445fef", false}};
+    auto parallel_plan = make_plan(parallel_first);
+    parallel_plan.execution_order.push_back(parallel_second.node_id);
+    parallel_plan.nodes.emplace(parallel_second.node_id, parallel_second);
+    require(run_plan(parallel_root, parallel_plan),
+            "Multiple missing source artifacts should download and verify");
+    const fs::path parallel_downloaded =
+        parallel_root / "rootfs" / "sources";
+    require(fs::is_regular_file(parallel_downloaded / "parallel-one.txt") &&
+                fs::is_regular_file(parallel_downloaded / "parallel-two.txt") &&
+                fs::is_regular_file(parallel_downloaded / "shared-source.txt"),
+            "Parallel downloads should deduplicate shared filenames and save each artifact");
 
     const fs::path missing_download_root = temp_root / "missing-download";
     auto missing_download_node = make_host_package("test:missing-download");
@@ -512,9 +568,27 @@ int main()
     failing_package.artifacts.push_back(
         {"", "failed-source.tar.gz", "", "", false});
     failing_package.steps.push_back({
-        alfs::core::CommandRole::Build, {"false"}, false});
-    const bool failing_build_succeeded = run_plan(failure_root, failing_package);
+        alfs::core::CommandRole::Build,
+        {"printf 'failure detail\\n'; false"}, false});
+    std::ostringstream failure_error;
+    std::streambuf *original_error = std::cerr.rdbuf(failure_error.rdbuf());
+    bool failing_build_succeeded = false;
+    try
+    {
+        failing_build_succeeded = run_plan(failure_root, failing_package);
+    }
+    catch (...)
+    {
+        std::cerr.rdbuf(original_error);
+        throw;
+    }
+    std::cerr.rdbuf(original_error);
     require(!failing_build_succeeded, "Failing package command should fail the build");
+    require(failure_error.str().find("failure detail") != std::string::npos &&
+                failure_error.str().find(
+                    (failure_root / "logs" / "packages" / "test-failed-source.log").string()) !=
+                    std::string::npos,
+            "Build failures should print the package log path and its final output lines");
     require(fs::is_directory(failure_sources / "failed-source"),
             "Failed package commands should preserve their extracted tree");
 
@@ -570,13 +644,28 @@ int main()
     configured_kernel.steps.push_back({
         alfs::core::CommandRole::Build, {"make"}, false});
     auto configured_kernel_plan = make_plan(configured_kernel);
-    configured_kernel_plan.system.hostname = "test-kernel-host";
-    configured_kernel_plan.system.timezone = "Test/Zone";
-    configured_kernel_plan.system.locale = "en_US.UTF-8";
-    configured_kernel_plan.system.keymap = "uk";
-    configured_kernel_plan.system.kernel_config = host_kernel_config.string();
-    configured_kernel_plan.system.root_device = "/dev/test-root";
-    configured_kernel_plan.system.root_fstype = "xfs";
+    configured_kernel_plan.system.hostname = "plan-host";
+    configured_kernel_plan.system.paper_size = "A4";
+    const fs::path build_config_path = configured_kernel_root / "distro.toml";
+    {
+        std::ofstream build_config(build_config_path);
+        build_config << "[system]\n"
+                     << "hostname = \"test-kernel-host\"\n"
+                     << "timezone = \"Test/Zone\"\n"
+                     << "locale = \"en_US.UTF-8\"\n"
+                     << "keymap = \"uk\"\n"
+                     << "paper_size = \"letter\"\n"
+                     << "kernel_config = \"" << host_kernel_config.string() << "\"\n"
+                     << "root_device = \"/dev/test-root\"\n"
+                     << "root_fstype = \"xfs\"\n";
+    }
+    const auto build_config =
+        alfs::core::DistroConfig::load_from_file(build_config_path.string());
+    build_config.apply_system_overrides(configured_kernel_plan.system);
+    require(configured_kernel_plan.system.paper_size == "A4",
+            "Build-time system overrides should not change plan-time paper size");
+    require(configured_kernel_plan.system.hostname == "test-kernel-host",
+            "Explicit build-time hostname should override the plan value");
     configured_kernel_plan.distro_name = "Test Distro";
     const bool configured_kernel_succeeded =
         run_plan(configured_kernel_root, configured_kernel_plan);
@@ -658,6 +747,8 @@ int main()
     std::cout.rdbuf(kernel_original_output);
     require(kernel_dry_run_succeeded,
             "Kernel configuration dry-run should complete");
+    require(!fs::exists(kernel_dry_run_options.log_dir),
+            "Dry-run must not create log directories or package log files");
     const std::string kernel_dry_run_text = kernel_dry_run_output.str();
     const size_t mrproper_log = kernel_dry_run_text.find("$ make mrproper");
     const size_t kernel_config_log =
