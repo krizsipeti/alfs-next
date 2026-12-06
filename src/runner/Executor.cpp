@@ -1989,146 +1989,185 @@ namespace alfs::runner
                 node.context == core::ExecContext::ChrootUnprivileged)
                 env["LFS"] = "/";
 
+            if (kernel_node && configured_kernel)
+            {
+                if (!extracted_source_dir)
+                    throw std::runtime_error(
+                        "Kernel configuration requires an extracted kernel source tree.");
+                const std::filesystem::path config_staging_path =
+                    *extracted_source_dir / ".alfs-kernel-config";
+                std::error_code copy_error;
+                std::filesystem::copy_file(
+                    *configured_kernel, config_staging_path,
+                    std::filesystem::copy_options::overwrite_existing,
+                    copy_error);
+                if (copy_error)
+                    throw std::runtime_error(
+                        "Unable to stage the configured kernel .config: " +
+                        copy_error.message());
+            }
+
             bool kernel_configuration_applied = false;
-            const auto apply_kernel_configuration = [&]
+            const auto kernel_configuration_command = [&]()
+                -> std::optional<std::string>
             {
                 if (!kernel_node || kernel_configuration_applied)
-                    return true;
+                    return std::nullopt;
                 if (!extracted_source_dir)
                     throw std::runtime_error(
                         "Kernel configuration requires an extracted kernel source tree.");
 
-                std::string command = "make defconfig";
-                if (configured_kernel)
-                {
-                    const std::filesystem::path config_destination =
-                        *extracted_source_dir / ".config";
-                    std::error_code copy_error;
-                    std::filesystem::copy_file(
-                        *configured_kernel, config_destination,
-                        std::filesystem::copy_options::overwrite_existing,
-                        copy_error);
-                    if (copy_error)
-                        throw std::runtime_error(
-                            "Unable to copy kernel .config into the source tree: " +
-                            copy_error.message());
-                    command = "make olddefconfig";
-                }
-
-                const std::string config_script = command_in_source_tree(
-                    command, *extracted_source_dir, opts_.sources_dir,
-                    core::ExecContext::ChrootRoot);
-                const int config_rc = jail_.run_in_context(
-                    core::ExecContext::ChrootRoot, config_script, env, workdir,
-                    "", package_log_path, opts_.verbose);
-                if (config_rc != 0)
-                {
-                    std::cerr << "[ERROR] Kernel configuration command '"
-                              << command << "' failed with exit code "
-                              << config_rc << "\n";
-                    print_package_log_tail(package_log_path);
-                    return false;
-                }
                 kernel_configuration_applied = true;
-                return true;
+                if (configured_kernel)
+                    return "cp .alfs-kernel-config .config && make olddefconfig";
+                return "make defconfig";
+            };
+            const auto append_script = [](std::string &script,
+                                         std::string_view command)
+            {
+                if (!script.empty() && script.back() != '\n')
+                    script.push_back('\n');
+                script.append(command);
+            };
+            const auto compose_step_script = [&](const core::BuildStep &step)
+            {
+                std::string script;
+                for (const std::string &command : step.commands)
+                {
+                    const bool make_command =
+                        kernel_node && is_make_command(command);
+                    const bool mrproper_command =
+                        make_command &&
+                        command.find("mrproper") != std::string::npos;
+                    if (make_command && !mrproper_command)
+                    {
+                        if (const auto config_command =
+                                kernel_configuration_command())
+                            append_script(script, *config_command);
+                    }
+                    append_script(script, command);
+                    if (mrproper_command)
+                    {
+                        if (const auto config_command =
+                                kernel_configuration_command())
+                            append_script(script, *config_command);
+                    }
+                }
+                return script;
+            };
+            const auto allow_failure_script = [](const std::string &script)
+            {
+                return "( set -e\n" + script + "\n) || true";
+            };
+            const auto persist_failed_step = [&](const core::BuildStep &step)
+            {
+                node_state["status"] = "failed";
+                if (!step.resume_unit.empty())
+                {
+                    const nlohmann::json failed_unit = {
+                        {"status", "failed"},
+                        {"node_hash", node.compute_step_hash(step, inherited_env)}};
+                    node_state["units"][step.resume_unit] = failed_unit;
+                    if (step.resume_unit.starts_with("package:"))
+                        node_state["subpackages"][step.resume_unit] = failed_unit;
+                }
+                persist_node_state();
             };
 
-            for (size_t step_index = 0; step_index < node.steps.size(); ++step_index)
+            if (!has_resume_units)
             {
-                const auto &step = node.steps[step_index];
-                if (has_resume_units && !step.resume_unit.empty() &&
-                    step_index < first_invalid_step)
+                std::string package_script;
+                for (const core::BuildStep &step : node.steps)
                 {
-                    std::cout << "[SKIP]  " << node.node_id << "/" << step.resume_unit
-                              << " already completed\n";
-                    continue;
-                }
-
-                if (step.role == core::CommandRole::Test && !opts_.run_tests)
-                {
-                    if (step.resume_unit.empty())
+                    if (step.role == core::CommandRole::Test && !opts_.run_tests)
                         continue;
-                }
-                else
-                {
-                    for (const auto &cmd : step.commands)
-                    {
-                        const bool make_command = kernel_node && is_make_command(cmd);
-                        const bool mrproper_command =
-                            make_command && cmd.find("mrproper") != std::string::npos;
-                        if (make_command && !mrproper_command &&
-                            !apply_kernel_configuration())
-                        {
-                            node_state["status"] = "failed";
-                            if (!step.resume_unit.empty())
-                            {
-                                const nlohmann::json failed_unit = {
-                                    {"status", "failed"},
-                                    {"node_hash", node.compute_step_hash(step, inherited_env)}};
-                                node_state["units"][step.resume_unit] = failed_unit;
-                                if (step.resume_unit.starts_with("package:"))
-                                    node_state["subpackages"][step.resume_unit] = failed_unit;
-                            }
-                            persist_node_state();
-                            return false;
-                        }
 
-                        const std::string package_script = extracted_source_dir
-                            ? command_in_source_tree(
-                                  cmd, *extracted_source_dir, opts_.sources_dir,
-                                  node.context)
-                            : cmd;
-                        int rc = jail_.run_in_context(
-                            node.context, package_script, env, workdir,
+                    std::string step_script = compose_step_script(step);
+                    if (step_script.empty())
+                        continue;
+                    if (step.allow_failure)
+                        step_script = allow_failure_script(step_script);
+                    append_script(package_script, step_script);
+                }
+
+                if (!package_script.empty())
+                {
+                    if (extracted_source_dir)
+                        package_script = command_in_source_tree(
+                            package_script, *extracted_source_dir,
+                            opts_.sources_dir, node.context);
+                    const int rc = jail_.run_in_context(
+                        node.context, package_script, env, workdir,
+                        effective_env_preamble, package_log_path, opts_.verbose);
+                    if (rc != 0)
+                    {
+                        std::cerr << "[ERROR] Package " << node.node_id
+                                  << " failed with exit code " << rc << "\n";
+                        print_package_log_tail(package_log_path);
+                        node_state["status"] = "failed";
+                        persist_node_state();
+                        return false;
+                    }
+                }
+            }
+            else
+            {
+                for (size_t step_index = 0; step_index < node.steps.size(); ++step_index)
+                {
+                    const core::BuildStep &step = node.steps[step_index];
+                    if (!step.resume_unit.empty() &&
+                        step_index < first_invalid_step)
+                    {
+                        std::cout << "[SKIP]  " << node.node_id << "/"
+                                  << step.resume_unit << " already completed\n";
+                        continue;
+                    }
+
+                    const bool skip_tests =
+                        step.role == core::CommandRole::Test && !opts_.run_tests;
+                    if (skip_tests && step.resume_unit.empty())
+                        continue;
+
+                    std::string step_script;
+                    if (!skip_tests)
+                        step_script = compose_step_script(step);
+                    if (!step_script.empty())
+                    {
+                        if (step.allow_failure)
+                            step_script = allow_failure_script(step_script);
+                        if (extracted_source_dir)
+                            step_script = command_in_source_tree(
+                                step_script, *extracted_source_dir,
+                                opts_.sources_dir, node.context);
+
+                        const int rc = jail_.run_in_context(
+                            node.context, step_script, env, workdir,
                             effective_env_preamble, package_log_path, opts_.verbose);
                         if (rc != 0 && !step.allow_failure)
                         {
                             std::cerr << "[ERROR] Package " << node.node_id
-                                      << (step.resume_unit.empty() ? "" : " unit " + step.resume_unit)
+                                      << (step.resume_unit.empty()
+                                              ? ""
+                                              : " unit " + step.resume_unit)
                                       << " failed with exit code " << rc << "\n";
                             print_package_log_tail(package_log_path);
-                            node_state["status"] = "failed";
-                            if (!step.resume_unit.empty())
-                            {
-                                const nlohmann::json failed_unit = {
-                                    {"status", "failed"},
-                                    {"node_hash", node.compute_step_hash(step, inherited_env)}};
-                                node_state["units"][step.resume_unit] = failed_unit;
-                                if (step.resume_unit.starts_with("package:"))
-                                    node_state["subpackages"][step.resume_unit] = failed_unit;
-                            }
-                            persist_node_state();
-                            return false;
-                        }
-                        if (mrproper_command && !apply_kernel_configuration())
-                        {
-                            node_state["status"] = "failed";
-                            if (!step.resume_unit.empty())
-                            {
-                                const nlohmann::json failed_unit = {
-                                    {"status", "failed"},
-                                    {"node_hash", node.compute_step_hash(step, inherited_env)}};
-                                node_state["units"][step.resume_unit] = failed_unit;
-                                if (step.resume_unit.starts_with("package:"))
-                                    node_state["subpackages"][step.resume_unit] = failed_unit;
-                            }
-                            persist_node_state();
+                            persist_failed_step(step);
                             return false;
                         }
                     }
-                }
 
-                if (!step.resume_unit.empty())
-                {
-                    const nlohmann::json completed_unit = {
-                        {"status", "completed"},
-                        {"node_hash", node.compute_step_hash(step, inherited_env)}};
-                    node_state["units"][step.resume_unit] = completed_unit;
-                    if (step.resume_unit.starts_with("package:"))
-                        node_state["subpackages"][step.resume_unit] = completed_unit;
-                    persist_node_state();
-                    std::cout << "[OK]    " << node.node_id << "/" << step.resume_unit
-                              << " completed\n";
+                    if (!step.resume_unit.empty())
+                    {
+                        const nlohmann::json completed_unit = {
+                            {"status", "completed"},
+                            {"node_hash", node.compute_step_hash(step, inherited_env)}};
+                        node_state["units"][step.resume_unit] = completed_unit;
+                        if (step.resume_unit.starts_with("package:"))
+                            node_state["subpackages"][step.resume_unit] = completed_unit;
+                        persist_node_state();
+                        std::cout << "[OK]    " << node.node_id << "/"
+                                  << step.resume_unit << " completed\n";
+                    }
                 }
             }
             if (extracted_source_dir)

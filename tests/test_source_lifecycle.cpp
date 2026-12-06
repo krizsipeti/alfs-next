@@ -246,16 +246,39 @@ namespace
         std::exception_ptr server_error_;
     };
 
+    /// @brief Creates a test source archive with an optional executable configure script.
+    ///
+    /// @param sources Directory receiving the archive.
+    /// @param directory_name Top-level source directory stored in the archive.
+    /// @param archive_name Archive filename created under sources.
+    /// @param compression_flag Tar creation mode such as -czf or -cJf.
+    /// @param configure_script Optional configure script content stored in the source tree.
+    /// @return None.
+    /// @throws std::runtime_error If tar cannot be started or the archive cannot be created.
     void create_source_archive(const fs::path &sources,
                                const std::string &directory_name,
                                const std::string &archive_name,
-                               const std::string &compression_flag)
+                               const std::string &compression_flag,
+                               std::string_view configure_script = {})
     {
         const fs::path source_dir = sources / directory_name;
         fs::create_directories(source_dir);
         {
             std::ofstream source(source_dir / "README");
             source << "source archive test\n";
+        }
+        if (!configure_script.empty())
+        {
+            std::ofstream configure(source_dir / "configure");
+            configure << configure_script;
+            configure.close();
+            if (!configure)
+                throw std::runtime_error("Unable to create the test configure script.");
+            fs::permissions(
+                source_dir / "configure",
+                fs::perms::owner_all | fs::perms::group_read |
+                    fs::perms::group_exec | fs::perms::others_read |
+                    fs::perms::others_exec);
         }
 
         const fs::path archive_path = sources / archive_name;
@@ -1026,6 +1049,108 @@ int main()
     require(fs::is_regular_file(chroot_archive_rootfs / "configure-ran"),
             "Chroot package commands should resolve and run ../configure");
 
+    const fs::path continuous_root = temp_root / "continuous-package-shell";
+    const fs::path continuous_rootfs = continuous_root / "rootfs";
+    const fs::path continuous_sources = continuous_rootfs / "sources";
+    const fs::path continuous_bin = continuous_rootfs / "test-bin";
+    fs::create_directories(continuous_bin);
+    create_source_archive(
+        continuous_sources,
+        "continuous-source",
+        "continuous-source.tar.gz",
+        "-czf",
+        "#!/bin/bash\n"
+        "printf '%s\\n' \"$PWD\" > \"$LFS/configure-pwd\"\n");
+    {
+        std::ofstream mock_make(continuous_bin / "make");
+        mock_make << "#!/bin/bash\n"
+                  << "printf '%s|%s|%s\\n' \"$*\" \"$PWD\" "
+                     "\"${ALFS_CONTINUOUS_STATE:-unset}\" "
+                     ">> \"$LFS/make-events\"\n";
+        mock_make.close();
+        if (!mock_make)
+            throw std::runtime_error("Unable to create the continuous-shell mock make.");
+        fs::permissions(
+            continuous_bin / "make",
+            fs::perms::owner_all | fs::perms::group_read |
+                fs::perms::group_exec | fs::perms::others_read |
+                fs::perms::others_exec);
+    }
+
+    auto continuous_package = make_host_package("test:continuous-package-shell");
+    continuous_package.artifacts.push_back(
+        {"", "continuous-source.tar.gz", "", "", false});
+    continuous_package.env_overrides["PATH"] =
+        continuous_bin.string() + ":/usr/bin:/usr/sbin:/bin:/sbin";
+    continuous_package.steps.push_back({
+        alfs::core::CommandRole::Build, {"mkdir build && cd build"}, false});
+    continuous_package.steps.push_back({
+        alfs::core::CommandRole::Build, {"../configure"}, false});
+    continuous_package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"export ALFS_CONTINUOUS_STATE=persisted"},
+        false});
+    continuous_package.steps.push_back({
+        alfs::core::CommandRole::Build, {"printf 'continued' \\"}, false});
+    continuous_package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"> \"$LFS/continued-output\""},
+        false});
+    continuous_package.steps.push_back({
+        alfs::core::CommandRole::Build, {"make"}, false});
+    continuous_package.steps.push_back({
+        alfs::core::CommandRole::Test,
+        {"printf 'ran\\n' > \"$LFS/test-step-ran\"; cd / && false"},
+        true});
+    continuous_package.steps.push_back({
+        alfs::core::CommandRole::Build, {"make install"}, false});
+
+    const auto continuous_plan = make_plan(continuous_package);
+    alfs::runner::BuildOptions continuous_options;
+    continuous_options.rootfs_dir = continuous_rootfs;
+    continuous_options.sources_dir = continuous_sources;
+    continuous_options.log_dir = continuous_root / "logs";
+    continuous_options.output_file = continuous_root / "rootfs.tar.zst";
+    continuous_options.run_tests = true;
+    alfs::runner::Executor continuous_executor(continuous_options);
+    require(continuous_executor.execute_plan(continuous_plan),
+            "Multi-step package should execute in one shell session");
+    const std::string expected_build_directory =
+        (continuous_sources / "continuous-source" / "build").string();
+    {
+        std::ifstream configure_pwd_file(
+            continuous_rootfs / "configure-pwd");
+        std::string configure_pwd;
+        std::getline(configure_pwd_file, configure_pwd);
+        require(configure_pwd == expected_build_directory,
+                "The next userinput should retain the build directory");
+    }
+    {
+        std::ifstream make_events_file(continuous_rootfs / "make-events");
+        std::vector<std::string> make_events;
+        std::string event;
+        while (std::getline(make_events_file, event))
+            make_events.push_back(event);
+        require(make_events.size() == 2 &&
+                    make_events[0] ==
+                        "|" + expected_build_directory + "|persisted" &&
+                    make_events[1] ==
+                        "install|" + expected_build_directory + "|persisted",
+                "Directory and exported environment should survive build and test steps");
+    }
+    require(!fs::exists(continuous_sources / "continuous-source"),
+            "Successful continuous-shell package should clean its source tree");
+    require(fs::is_regular_file(continuous_rootfs / "test-step-ran"),
+            "Enabled allow-failure test step should execute in its subshell");
+    {
+        std::ifstream continued_output_file(
+            continuous_rootfs / "continued-output");
+        std::string continued_output;
+        std::getline(continued_output_file, continued_output);
+        require(continued_output == "continued",
+                "Trailing backslash continuations should span adjacent steps");
+    }
+
         const fs::path mismatched_root = temp_root / "mismatched-stem";
         const fs::path mismatched_sources = mismatched_root / "rootfs" / "sources";
         fs::create_directories(mismatched_sources);
@@ -1156,6 +1281,22 @@ int main()
     const fs::path configured_kernel_rootfs = configured_kernel_root / "rootfs";
     test_helpers::prepare_chroot_bash(configured_kernel_rootfs);
     create_mock_make(configured_kernel_rootfs);
+    const fs::path mock_cp_path = configured_kernel_rootfs / "usr" / "bin" / "cp";
+    {
+        std::ofstream mock_cp(mock_cp_path);
+        mock_cp << "#!/bin/bash\n"
+                << "while IFS= read -r line || [[ -n \"$line\" ]]; do\n"
+                << "  printf '%s\\n' \"$line\"\n"
+                << "done < \"$1\" > \"$2\"\n";
+        mock_cp.close();
+        if (!mock_cp)
+            throw std::runtime_error("Unable to create the configured-kernel mock cp.");
+        fs::permissions(
+            mock_cp_path,
+            fs::perms::owner_all | fs::perms::group_read |
+                fs::perms::group_exec | fs::perms::others_read |
+                fs::perms::others_exec);
+    }
     fs::create_directories(
         configured_kernel_rootfs / "usr" / "share" / "zoneinfo" / "Test");
     {
