@@ -37,7 +37,9 @@ namespace alfs::parser
             return quoted;
         }
 
-        /// @brief Adds matching cycle flags before a configure invocation's command boundary.
+        /// @brief Places cycle flags inside the selected configure invocation.
+        ///
+        /// @details Preserves continued lines and stops before a chained build command.
         ///
         /// @param command Shell command block containing a configure invocation.
         /// @param rule Cycle-break rule supplying tool-specific or fallback flags.
@@ -49,9 +51,11 @@ namespace alfs::parser
         {
             std::size_t invocation_start = std::string::npos;
             const std::vector<std::string> *tool_specific_flags = nullptr;
+            bool meson_invocation = false;
             const auto consider_invocation =
                 [&](std::string_view invocation,
-                    const std::vector<std::string> &flags)
+                    const std::vector<std::string> &flags,
+                    bool is_meson)
             {
                 const std::size_t position = command.find(invocation);
                 if (position != std::string::npos &&
@@ -60,11 +64,12 @@ namespace alfs::parser
                 {
                     invocation_start = position;
                     tool_specific_flags = &flags;
+                    meson_invocation = is_meson;
                 }
             };
-            consider_invocation("./configure", rule.configure_flags);
-            consider_invocation("meson setup", rule.meson_flags);
-            consider_invocation("cmake", rule.cmake_flags);
+            consider_invocation("./configure", rule.configure_flags, false);
+            consider_invocation("meson setup", rule.meson_flags, true);
+            consider_invocation("cmake", rule.cmake_flags, false);
             if (invocation_start == std::string::npos)
                 return;
 
@@ -91,6 +96,19 @@ namespace alfs::parser
                 }
                 if (character == '\\' && !single_quoted)
                 {
+                    if (index + 1 < command.size() &&
+                        command[index + 1] == '\n')
+                    {
+                        ++index;
+                        continue;
+                    }
+                    if (index + 2 < command.size() &&
+                        command[index + 1] == '\r' &&
+                        command[index + 2] == '\n')
+                    {
+                        index += 2;
+                        continue;
+                    }
                     escaped = true;
                     continue;
                 }
@@ -132,6 +150,31 @@ namespace alfs::parser
             }
             if (flags_to_insert.empty())
                 return;
+
+            if (meson_invocation)
+            {
+                std::size_t source_end = boundary;
+                while (source_end > invocation_start &&
+                       (command[source_end - 1] == ' ' ||
+                        command[source_end - 1] == '\t' ||
+                        command[source_end - 1] == '\r' ||
+                        command[source_end - 1] == '\n'))
+                {
+                    --source_end;
+                }
+                if (source_end >= invocation_start + 2 &&
+                    command.compare(source_end - 2, 2, "..") == 0 &&
+                    (source_end == invocation_start + 2 ||
+                     command[source_end - 3] == ' ' ||
+                     command[source_end - 3] == '\t' ||
+                     command[source_end - 3] == '\r' ||
+                     command[source_end - 3] == '\n'))
+                {
+                    command.insert(
+                        source_end - 2, flags_to_insert + " ");
+                    return;
+                }
+            }
 
             std::size_t insertion = boundary;
             while (insertion > invocation_start &&

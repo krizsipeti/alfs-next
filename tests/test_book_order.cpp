@@ -602,6 +602,59 @@ EOF</userinput></screen>
             });
     }));
 
+    const auto while_read_group = glfs_loader->parse_package_xml(R"(<sect1 id="while-read-group">
+  <title>While-read grouped packages</title>
+  <sect2 role="package">
+    <itemizedlist>
+      <listitem><para><ulink url="https://example.test/frameworks/"/></para></listitem>
+    </itemizedlist>
+  </sect2>
+  <sect2>
+    <title>Downloading framework packages</title>
+    <screen><userinput>mkdir frameworks &amp;&amp; cd frameworks</userinput></screen>
+    <screen><userinput>cat &gt; frameworks.md5 &lt;&lt; "EOF"
+    <literal>
+0123456789abcdef0123456789abcdef  framework-one.tar.xz
+    </literal>
+EOF</userinput></screen>
+  </sect2>
+  <sect2 role="installation">
+    <screen><userinput>bash -e</userinput></screen>
+    <screen><userinput>while read -r line; do tar -xf "$line"; done &lt; frameworks.md5
+exit</userinput></screen>
+    <screen><userinput>exit</userinput></screen>
+  </sect2>
+</sect1>)");
+    assert(while_read_group.has_value());
+    assert(std::any_of(
+    while_read_group->steps.begin(),
+    while_read_group->steps.end(),
+    [](const auto &step)
+    {
+        return std::any_of(
+            step.commands.begin(),
+            step.commands.end(),
+            [](const std::string &command)
+            {
+                return command.find("while read -r line") !=
+                       std::string::npos;
+            });
+    }));
+    assert(std::none_of(
+    while_read_group->steps.begin(),
+    while_read_group->steps.end(),
+    [](const auto &step)
+    {
+        return std::any_of(
+            step.commands.begin(),
+            step.commands.end(),
+            [](const std::string &command)
+            {
+                return command.find("bash -e") != std::string::npos ||
+                       command.find("exit") != std::string::npos;
+            });
+    }));
+
     alfs::core::PackageNode base;
     base.node_id = "mlfs:base";
     base.xml_id = "base";

@@ -403,7 +403,8 @@ ninja install</userinput></screen>
         CommandRole::Build,
         {"./configure --prefix=/usr &&\nmake",
          "meson setup build &&\nninja",
-         "cmake -S . -B build \\\n  --prefix=/usr \\"},
+         "cmake -S . -B build \\\n  --prefix=/usr \\",
+         "meson setup build \\\r\n  --wrap-mode=nodownload \\\r\n  .. &&\nninja"},
         false});
     const auto rules_root = std::filesystem::temp_directory_path() /
         ("alfs-next-cycle-rule-" +
@@ -465,7 +466,7 @@ ninja install</userinput></screen>
         cycle_config);
     const auto &pass1_node = flags_plan.nodes.at("lfs:cycle-before-pass1");
     const auto &configure_commands = pass1_node.steps.front().commands;
-    assert(configure_commands.size() == 3);
+    assert(configure_commands.size() == 4);
     assert(configure_commands[0].find(
                "./configure --prefix=/usr '-Dfeature=enabled' &&\nmake") !=
            std::string::npos);
@@ -475,6 +476,9 @@ ninja install</userinput></screen>
     assert(configure_commands[2].find(
                "--prefix=/usr \\\n    '-Dfeature=enabled'") !=
            std::string::npos);
+    assert(configure_commands[3].find(
+               "meson setup build \\\r\n  --wrap-mode=nodownload \\\r\n  "
+               "'-Dfeature=enabled' .. &&\nninja") != std::string::npos);
     const auto count_feature_flag = [](const std::string &command)
     {
         constexpr std::string_view flag = "'-Dfeature=enabled'";

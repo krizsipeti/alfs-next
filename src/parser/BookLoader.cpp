@@ -494,6 +494,95 @@ namespace alfs::parser
                                { return filename.ends_with(extension); });
         }
 
+        /// @brief Tests whether one trimmed command line is an interactive shell wrapper.
+        ///
+        /// @param line Command line to inspect.
+        /// @return True for a standalone bash -e or exit command.
+        /// @throws None.
+        bool is_noninteractive_wrapper_line(std::string_view line)
+        {
+            const std::string normalized = trim_text(std::string(line));
+            return normalized == "bash -e" || normalized == "exit";
+        }
+
+        /// @brief Removes standalone bash -e and exit lines from one shell command.
+        ///
+        /// @param command Command text, optionally prefixed by a sources-directory change.
+        /// @return True when at least one wrapper line was removed.
+        /// @throws None.
+        bool strip_noninteractive_wrapper_lines(std::string &command)
+        {
+            std::string prefix;
+            std::size_t body_start = 0;
+            if (command.starts_with("cd /sources/"))
+            {
+                const std::size_t prefix_end = command.find("&&\n");
+                if (prefix_end != std::string::npos)
+                {
+                    body_start = prefix_end + 3;
+                    prefix = command.substr(0, body_start);
+                }
+            }
+
+            std::istringstream lines(command.substr(body_start));
+            std::string line;
+            std::string remaining;
+            bool removed_wrapper = false;
+            bool has_remaining_line = false;
+            while (std::getline(lines, line))
+            {
+                if (is_noninteractive_wrapper_line(line))
+                {
+                    removed_wrapper = true;
+                    continue;
+                }
+                if (has_remaining_line)
+                    remaining.push_back('\n');
+                remaining += line;
+                has_remaining_line = true;
+            }
+            if (!removed_wrapper)
+                return false;
+
+            if (trim_text(remaining).empty())
+                command.clear();
+            else
+                command = prefix + remaining;
+            return true;
+        }
+
+        /// @brief Removes standalone shell wrappers from a collection of build steps.
+        ///
+        /// @param steps Mutable package steps from a DocBook section.
+        /// @return None.
+        /// @throws None.
+        void strip_noninteractive_wrappers(std::vector<BuildStep> &steps)
+        {
+            for (BuildStep &step : steps)
+            {
+                for (std::string &command : step.commands)
+                    strip_noninteractive_wrapper_lines(command);
+                step.commands.erase(
+                    std::remove_if(
+                        step.commands.begin(),
+                        step.commands.end(),
+                        [](const std::string &command)
+                        {
+                            return trim_text(command).empty();
+                        }),
+                    step.commands.end());
+            }
+            steps.erase(
+                std::remove_if(
+                    steps.begin(),
+                    steps.end(),
+                    [](const BuildStep &step)
+                    {
+                        return step.commands.empty();
+                    }),
+                steps.end());
+        }
+
         void replace_all(std::string &text,
                          std::string_view search,
                          std::string_view replacement)
@@ -1160,6 +1249,7 @@ namespace alfs::parser
                 download_directory = match[1].str();
 
             download_steps = collect_steps(download_sect, "");
+            strip_noninteractive_wrappers(download_steps);
         }
 
         const pugi::xml_node step_scope = installation_sect ? installation_sect : section;
@@ -1169,6 +1259,7 @@ namespace alfs::parser
             const std::string command_prefix =
                 download_directory.empty() ? "" : "cd /sources/" + download_directory + " &&\n";
             installation_steps = collect_steps(step_scope, command_prefix);
+            strip_noninteractive_wrappers(installation_steps);
         }
 
         std::unordered_map<std::string, std::string> package_md5_by_filename;
@@ -1219,16 +1310,6 @@ namespace alfs::parser
         };
         std::vector<size_t> package_loop_steps = find_package_loop_steps();
 
-        const auto is_wrapper_step = [](const BuildStep &step)
-        {
-            if (step.commands.size() != 1)
-                return false;
-            std::string command = trim_text(step.commands.front());
-            const std::size_t prefix_end = command.rfind("&&\n");
-            if (prefix_end != std::string::npos)
-                command = trim_text(command.substr(prefix_end + 3));
-            return command == "bash -e" || command == "exit";
-        };
         const auto is_contiguous_package_group = [&]()
         {
             if (package_filenames.empty() || package_loop_steps.empty())
@@ -1238,8 +1319,7 @@ namespace alfs::parser
             for (size_t i = first_loop; i <= last_loop; ++i)
             {
                 if (std::find(package_loop_steps.begin(), package_loop_steps.end(), i) ==
-                        package_loop_steps.end() &&
-                    !is_wrapper_step(installation_steps[i]))
+                    package_loop_steps.end())
                 {
                     return false;
                 }
@@ -1248,18 +1328,6 @@ namespace alfs::parser
         };
 
         bool split_package_group = is_contiguous_package_group();
-        if (split_package_group)
-        {
-            installation_steps.erase(
-                std::remove_if(
-                    installation_steps.begin(),
-                    installation_steps.end(),
-                    is_wrapper_step),
-                installation_steps.end());
-            package_loop_steps = find_package_loop_steps();
-            split_package_group = is_contiguous_package_group();
-        }
-
         if (split_package_group)
         {
             for (size_t i = 0; i < download_steps.size(); ++i)
