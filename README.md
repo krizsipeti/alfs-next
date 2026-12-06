@@ -208,10 +208,10 @@ verified cache or downloaded and checksum-verified; multiple missing artifacts
 for one package can download concurrently (up to four at a time). This
 just-in-time preparation happens before entering the network-isolated sandbox,
 and unchanged packages skipped by `--resume` do not fetch or copy artifacts.
-Single-package
-source archives are extracted into the sources directory, used as the package
-working directory, and removed after success; a failed package keeps its
-extracted tree for inspection. When a package lists multiple source archives,
+Single-package source archives are extracted into the sources directory;
+package commands explicitly enter the extracted directory and return to
+`sources/` before successful cleanup. A failed package keeps its extracted
+tree for inspection. When a package lists multiple source archives,
 the executor prefers the non-patch archive whose filename or extracted-name
 stem matches the package XML ID or normalized package name rather than always
 choosing the first archive entry.

@@ -10,7 +10,7 @@ applyTo: "src/runner/**,include/alfs/runner/**"
   - Prepare and checksum-verify only the current non-skipped package's artifacts immediately before extracting its primary archive and entering `NamespaceJail`; keep `bwrap` network isolation unchanged.
   - When a node is skipped by `--resume`, do not fetch or copy its artifacts from the persistent source cache.
   - When one package has multiple missing artifacts, download them concurrently using at most four workers.
-  - Extract single-package archives into `sources_dir`, use the extracted top-level directory as the working directory, and **remove it upon successful build**.
+  - Extract single-package archives into `sources_dir`, explicitly `cd` into the extracted top-level directory before package commands, return to `sources/`, and **remove only that extracted directory upon successful build**.
   - **Retain the extracted source tree on failure** for post-mortem inspection.
   - An optional `BuildOptions::cache_dir` stores checksum-verified source archives and patches outside the rootfs for reuse across clean builds; invalid cached entries are evicted and downloaded again.
 - **Chapters 9–10 System Configuration:** Immediately before `ch-bootable-kernel`, generate any missing configuration files (`/etc/hostname`, `/etc/hosts`, `/etc/locale.conf`, `/etc/vconsole.conf`, `/etc/os-release`, `/etc/lsb-release`, `/etc/profile`, `/etc/shells`, `/etc/inputrc`, `/etc/fstab`, `/etc/localtime`).

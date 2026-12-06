@@ -835,6 +835,50 @@ namespace alfs::runner
             return filename;
         }
 
+        /// @brief Quotes a string as one shell argument using single quotes.
+        ///
+        /// @param value Argument text to quote.
+        /// @return A shell-safe single-quoted representation of the argument.
+        /// @throws None.
+        std::string shell_quote(std::string_view value)
+        {
+            std::string quoted = "'";
+            for (const char character : value)
+            {
+                if (character == '\'')
+                    quoted += "'\\''";
+                else
+                    quoted.push_back(character);
+            }
+            quoted.push_back('\'');
+            return quoted;
+        }
+
+        /// @brief Runs a package command from its extracted source tree and returns to sources.
+        ///
+        /// @param command Package or setup command to execute.
+        /// @param source_dir Host path to the extracted source tree.
+        /// @param sources_dir Host path to the sources directory.
+        /// @param context Execution context controlling the in-sandbox paths.
+        /// @return A script that enters the source tree, runs the command, and returns to sources.
+        /// @throws None.
+        std::string command_in_source_tree(
+            std::string_view command,
+            const std::filesystem::path &source_dir,
+            const std::filesystem::path &sources_dir,
+            core::ExecContext context)
+        {
+            const std::filesystem::path sandbox_sources_dir =
+                context == core::ExecContext::HostCrossUser
+                    ? sources_dir
+                    : std::filesystem::path("/sources");
+            const std::filesystem::path sandbox_source_dir =
+                sandbox_sources_dir / source_dir.filename();
+            return "cd -- " + shell_quote(sandbox_source_dir.string()) + "\n" +
+                   std::string(command) + "\ncd -- " +
+                   shell_quote(sandbox_sources_dir.string());
+        }
+
         /// @brief Normalizes a package or archive name for primary-source matching.
         ///
         /// @param name Name, XML ID, node ID, or archive stem to normalize.
@@ -1701,10 +1745,31 @@ namespace alfs::runner
             }
 
             rebuilt_nodes.insert(node_id);
-            const bool multi_package_group = std::any_of(
+            const bool has_package_units = std::any_of(
                 node.steps.begin(), node.steps.end(),
                 [](const core::BuildStep &step)
                 { return step.resume_unit.starts_with("package:"); });
+            const bool self_extracting_package_group = has_package_units &&
+                std::any_of(
+                    node.steps.begin(), node.steps.end(),
+                    [](const core::BuildStep &step)
+                    {
+                        return std::any_of(
+                            step.commands.begin(), step.commands.end(),
+                            [](const std::string &command)
+                            {
+                                const std::size_t tar_position = command.find("tar");
+                                const std::size_t package_position =
+                                    command.find("$package");
+                                return tar_position != std::string::npos &&
+                                       package_position != std::string::npos &&
+                                       tar_position < package_position &&
+                                       (command.find("-x", tar_position) !=
+                                            std::string::npos ||
+                                        command.find("tar x", tar_position) !=
+                                            std::string::npos);
+                            });
+                    });
             const bool has_resume_units = std::any_of(
                 node.steps.begin(), node.steps.end(),
                 [](const core::BuildStep &step)
@@ -1750,7 +1815,7 @@ namespace alfs::runner
                         node.steps.begin(), node.steps.end(),
                         [&](const core::BuildStep &step)
                         {
-                            return multi_package_group
+                            return has_package_units
                                        ? step.resume_unit.starts_with("package:")
                                        : !step.resume_unit.empty();
                         });
@@ -1774,7 +1839,7 @@ namespace alfs::runner
                 persist_node_state();
 
             const core::SourceArtifact *primary_archive = nullptr;
-            if (!multi_package_group)
+            if (!self_extracting_package_group)
             {
                 primary_archive = select_primary_archive(node, node.artifacts);
             }
@@ -1861,27 +1926,23 @@ namespace alfs::runner
                 }
                 else
                 {
-                    if (!has_resume_units || first_invalid_step == 0)
+                    std::vector<std::filesystem::path> stale_directories;
+                    for (const auto &entry :
+                         std::filesystem::directory_iterator(opts_.sources_dir))
                     {
-                        std::vector<std::filesystem::path> stale_directories;
-                        for (const auto &entry :
-                             std::filesystem::directory_iterator(opts_.sources_dir))
-                        {
-                            if (!entry.is_directory())
-                                continue;
+                        if (entry.is_directory())
                             stale_directories.push_back(entry.path());
-                        }
-                        for (const std::filesystem::path &stale_directory :
-                             stale_directories)
-                        {
-                            std::error_code remove_error;
-                            std::filesystem::remove_all(stale_directory, remove_error);
-                            if (remove_error)
-                                throw std::runtime_error(
-                                    "Unable to remove stale source tree " +
-                                    stale_directory.string() + ": " +
-                                    remove_error.message());
-                        }
+                    }
+                    for (const std::filesystem::path &stale_directory :
+                         stale_directories)
+                    {
+                        std::error_code remove_error;
+                        std::filesystem::remove_all(stale_directory, remove_error);
+                        if (remove_error)
+                            throw std::runtime_error(
+                                "Unable to remove stale source tree " +
+                                stale_directory.string() + ": " +
+                                remove_error.message());
                     }
 
                     std::set<std::string> existing_entries;
@@ -1911,8 +1972,6 @@ namespace alfs::runner
 
                     if (new_directories.size() == 1)
                         extracted_source_dir = new_directories.front();
-                    else if (std::filesystem::is_directory(fallback_dir))
-                        extracted_source_dir = fallback_dir;
                     else if (new_directories.empty())
                         throw std::runtime_error(
                             "Unable to determine the extracted source directory for " +
@@ -1920,13 +1979,8 @@ namespace alfs::runner
                     else
                         throw std::runtime_error(
                             "Archive " + primary_archive->filename +
-                            " created multiple top-level directories and has no matching archive stem.");
+                            " created multiple top-level directories; cannot select a source tree.");
                 }
-
-                workdir = node.context == core::ExecContext::HostCrossUser
-                    ? *extracted_source_dir
-                    : std::filesystem::path("/sources") /
-                          extracted_source_dir->filename();
             }
 
             auto env = node.env_overrides;
@@ -1961,9 +2015,12 @@ namespace alfs::runner
                     command = "make olddefconfig";
                 }
 
+                const std::string config_script = command_in_source_tree(
+                    command, *extracted_source_dir, opts_.sources_dir,
+                    core::ExecContext::ChrootRoot);
                 const int config_rc = jail_.run_in_context(
-                    core::ExecContext::ChrootRoot, command, env, workdir, "",
-                    package_log_path, opts_.verbose);
+                    core::ExecContext::ChrootRoot, config_script, env, workdir,
+                    "", package_log_path, opts_.verbose);
                 if (config_rc != 0)
                 {
                     std::cerr << "[ERROR] Kernel configuration command '"
@@ -2016,8 +2073,13 @@ namespace alfs::runner
                             return false;
                         }
 
+                        const std::string package_script = extracted_source_dir
+                            ? command_in_source_tree(
+                                  cmd, *extracted_source_dir, opts_.sources_dir,
+                                  node.context)
+                            : cmd;
                         int rc = jail_.run_in_context(
-                            node.context, cmd, env, workdir,
+                            node.context, package_script, env, workdir,
                             effective_env_preamble, package_log_path, opts_.verbose);
                         if (rc != 0 && !step.allow_failure)
                         {

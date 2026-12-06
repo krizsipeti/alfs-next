@@ -948,12 +948,25 @@ int main()
         fs::create_directories(case_sources);
         const std::string archive_name = directory_name + suffix;
         create_source_archive(case_sources, directory_name, archive_name, compression);
+        {
+            std::ofstream configure(case_sources / "configure");
+            configure << "#!/bin/bash\n"
+                      << "printf 'configured\\n' > \"$LFS/configure-ran\"\n";
+            std::ofstream secondary_archive(case_sources / "secondary.tar.xz");
+            secondary_archive << "secondary source archive\n";
+            fs::permissions(
+                case_sources / "configure",
+                fs::perms::owner_all | fs::perms::group_read |
+                    fs::perms::group_exec | fs::perms::others_read |
+                    fs::perms::others_exec);
+        }
 
         auto package = make_host_package("test:" + directory_name);
         package.artifacts.push_back({"", archive_name, "", "", false});
         package.steps.push_back({
             alfs::core::CommandRole::Build,
-            {"pwd > \"$LFS/build-pwd\""},
+            {"../configure && test -f ../secondary.tar.xz && "
+             "pwd > \"$LFS/build-pwd\""},
             false});
         const bool archive_build_succeeded = run_plan(case_root, package);
         require(archive_build_succeeded, "Local source archive should build");
@@ -964,7 +977,54 @@ int main()
         std::getline(pwd_file, build_pwd);
         require(build_pwd == (case_sources / directory_name).string(),
                 "Package commands should run from the extracted source directory");
+        require(fs::is_regular_file(case_root / "rootfs" / "configure-ran"),
+                "Package commands should resolve and run ../configure");
     }
+
+    const fs::path chroot_archive_root = temp_root / "chroot-source-directory";
+    const fs::path chroot_archive_rootfs = chroot_archive_root / "rootfs";
+    const fs::path chroot_archive_sources = chroot_archive_rootfs / "sources";
+    test_helpers::prepare_chroot_bash(chroot_archive_rootfs);
+    fs::create_directories(chroot_archive_sources);
+    create_source_archive(
+        chroot_archive_sources,
+        "chroot-source",
+        "chroot-source.tar.gz",
+        "-czf");
+    {
+        std::ofstream configure(chroot_archive_sources / "configure");
+        configure << "#!/bin/bash\n"
+                  << "printf 'configured\\n' > \"$LFS/configure-ran\"\n";
+        std::ofstream secondary_archive(
+            chroot_archive_sources / "secondary.tar.xz");
+        secondary_archive << "secondary source archive\n";
+        fs::permissions(
+            chroot_archive_sources / "configure",
+            fs::perms::owner_all | fs::perms::group_read |
+                fs::perms::group_exec | fs::perms::others_read |
+                fs::perms::others_exec);
+    }
+    auto chroot_archive_package =
+        make_host_package("test:chroot-source-directory");
+    chroot_archive_package.context = alfs::core::ExecContext::ChrootRoot;
+    chroot_archive_package.artifacts.push_back(
+        {"", "chroot-source.tar.gz", "", "", false});
+    chroot_archive_package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"../configure && test -f ../secondary.tar.xz && "
+         "pwd > /source-pwd"},
+        false});
+    require(run_plan(chroot_archive_root, chroot_archive_package),
+            "Chroot package should enter the extracted source directory");
+    require(!fs::exists(chroot_archive_sources / "chroot-source"),
+            "Chroot package success should remove the extracted source tree");
+    std::ifstream chroot_pwd_file(chroot_archive_rootfs / "source-pwd");
+    std::string chroot_pwd;
+    std::getline(chroot_pwd_file, chroot_pwd);
+    require(chroot_pwd == "/sources/chroot-source",
+            "Chroot package commands should run from /sources/<directory>");
+    require(fs::is_regular_file(chroot_archive_rootfs / "configure-ran"),
+            "Chroot package commands should resolve and run ../configure");
 
         const fs::path mismatched_root = temp_root / "mismatched-stem";
         const fs::path mismatched_sources = mismatched_root / "rootfs" / "sources";
@@ -1081,7 +1141,9 @@ int main()
         {"", "group-source.tar.gz", "", "", false});
     alfs::core::BuildStep group_step{
         alfs::core::CommandRole::Build,
-        {"test ! -d \"$LFS/sources/group-source\""},
+        {"test ! -d \"$LFS/sources/group-source\" && "
+         "for package in group-source.tar.gz; do tar -xf $package; done && "
+         "test -f group-source/README && rm -rf group-source"},
         false};
     group_step.resume_unit = "package:group-source.tar.gz";
     group_package.steps.push_back(group_step);
