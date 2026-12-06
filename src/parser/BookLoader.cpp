@@ -170,87 +170,171 @@ namespace alfs::parser
             return dependencies;
         }
 
+        /// @brief Extracts download artifacts while keeping each checksum with its own item.
+        ///
+        /// Checksums in the URL paragraph or another paragraph of the same list item
+        /// take precedence; following checksum-only list items are considered only
+        /// until the next active download entry.
+        ///
+        /// @param pkg_sect Package information section containing download lists.
+        /// @param init_system Init-system revision used to filter XML content.
+        /// @return Download artifacts with their matching checksums when available.
+        /// @throws std::regex_error If a checksum expression cannot be compiled.
         std::vector<SourceArtifact> extract_artifacts(
             const pugi::xml_node &pkg_sect,
             std::string_view init_system)
         {
+            static const std::regex sha256_expression(
+                R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))",
+                std::regex::icase);
+            static const std::regex md5_expression(
+                R"(MD5\s+sum:\s*([a-fA-F0-9]{32}))",
+                std::regex::icase);
             std::vector<SourceArtifact> artifacts;
-            for (pugi::xpath_node item : pkg_sect.select_nodes(".//listitem/para"))
+            for (pugi::xpath_node item_match :
+                 pkg_sect.select_nodes(".//itemizedlist/listitem"))
             {
-                pugi::xml_node para = item.node();
-                if (!matches_revision(para, init_system) || is_in_admonition(para, pkg_sect))
+                const pugi::xml_node download_item = item_match.node();
+                if (!matches_revision(download_item, init_system) ||
+                    is_in_admonition(download_item, pkg_sect))
+                {
                     continue;
-
-                pugi::xml_node ulink = para.child("ulink");
-                if (!ulink || !matches_revision(ulink, init_system) || is_in_admonition(ulink, pkg_sect))
-                    continue;
-
-                SourceArtifact art;
-                art.url = ulink.attribute("url").as_string();
-                // Trim whitespace around expanded URL
-                if (auto first = art.url.find_first_not_of(" \t\r\n"); first != std::string::npos)
-                {
-                    auto last = art.url.find_last_not_of(" \t\r\n");
-                    art.url = art.url.substr(first, last - first + 1);
                 }
-                if (art.url.empty() || art.url.ends_with('/'))
-                    continue;
 
-                if (auto pos = art.url.find_last_of('/'); pos != std::string::npos)
+                for (pugi::xpath_node para_match :
+                     download_item.select_nodes("./para"))
                 {
-                    art.filename = art.url.substr(pos + 1);
-                }
-                art.is_patch = (art.filename.find(".patch") != std::string::npos);
-
-                std::string full_para;
-                collect_text_recursive(para, init_system, full_para, true);
-
-                std::smatch match;
-                if (std::regex_search(full_para, match, std::regex(R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))")))
-                {
-                    art.hash_algo = "sha256";
-                    art.checksum = match[1].str();
-                }
-                else if (std::regex_search(full_para, match, std::regex(R"(MD5\s+sum:\s*([a-fA-F0-9]{32}))")))
-                {
-                    art.hash_algo = "md5";
-                    art.checksum = match[1].str();
-                }
-                else
-                {
-                    pugi::xml_node download_item = para.parent();
-                    pugi::xml_node itemizedlist = download_item.parent();
-                    bool found_download_item = false;
-                    for (pugi::xml_node sibling : itemizedlist.children("listitem"))
+                    const pugi::xml_node para = para_match.node();
+                    if (!matches_revision(para, init_system) ||
+                        is_in_admonition(para, pkg_sect))
                     {
-                        if (sibling == download_item)
+                        continue;
+                    }
+
+                    const pugi::xml_node ulink = para.child("ulink");
+                    if (!ulink || !matches_revision(ulink, init_system) ||
+                        is_in_admonition(ulink, pkg_sect))
+                    {
+                        continue;
+                    }
+
+                    SourceArtifact artifact;
+                    artifact.url = trim_text(ulink.attribute("url").as_string());
+                    if (artifact.url.empty() || artifact.url.ends_with('/'))
+                    {
+                        continue;
+                    }
+
+                    if (const std::size_t slash = artifact.url.find_last_of('/');
+                        slash != std::string::npos)
+                    {
+                        artifact.filename = artifact.url.substr(slash + 1);
+                    }
+                    artifact.is_patch =
+                        artifact.filename.find(".patch") != std::string::npos;
+
+                    const auto attach_checksum = [&](std::string_view text)
+                    {
+                        const std::string owned_text(text);
+                        std::smatch match;
+                        if (std::regex_search(
+                                owned_text, match, sha256_expression))
                         {
-                            found_download_item = true;
-                            continue;
+                            artifact.hash_algo = "sha256";
+                            artifact.checksum = match[1].str();
+                            return true;
                         }
-                        if (!found_download_item || !matches_revision(sibling, init_system) ||
-                            is_in_admonition(sibling, pkg_sect))
-                            continue;
-                        std::string sibling_text;
-                        collect_text_recursive(sibling, init_system, sibling_text, true);
-                        if (std::regex_search(sibling_text, match,
-                                              std::regex(R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))")))
+                        if (std::regex_search(
+                                owned_text, match, md5_expression))
                         {
-                            art.hash_algo = "sha256";
-                            art.checksum = match[1].str();
-                            break;
+                            artifact.hash_algo = "md5";
+                            artifact.checksum = match[1].str();
+                            return true;
                         }
-                        if (std::regex_search(sibling_text, match,
-                                              std::regex(R"(MD5\s+sum:\s*([a-fA-F0-9]{32}))")))
+                        return false;
+                    };
+
+                    std::string full_para;
+                    collect_text_recursive(para, init_system, full_para, true);
+                    bool checksum_found = attach_checksum(full_para);
+                    if (!checksum_found)
+                    {
+                        for (pugi::xml_node sibling_para :
+                             download_item.children("para"))
                         {
-                            art.hash_algo = "md5";
-                            art.checksum = match[1].str();
-                            break;
+                            if (sibling_para == para ||
+                                !matches_revision(sibling_para, init_system) ||
+                                is_in_admonition(sibling_para, pkg_sect))
+                            {
+                                continue;
+                            }
+                            std::string sibling_para_text;
+                            collect_text_recursive(
+                                sibling_para, init_system, sibling_para_text, true);
+                            if (attach_checksum(sibling_para_text))
+                            {
+                                checksum_found = true;
+                                break;
+                            }
                         }
                     }
-                }
 
-                artifacts.push_back(std::move(art));
+                    if (!checksum_found)
+                    {
+                        const pugi::xml_node itemizedlist = download_item.parent();
+                        bool passed_download_item = false;
+                        for (pugi::xml_node sibling :
+                             itemizedlist.children("listitem"))
+                        {
+                            if (sibling == download_item)
+                            {
+                                passed_download_item = true;
+                                continue;
+                            }
+                            if (!passed_download_item ||
+                                !matches_revision(sibling, init_system) ||
+                                is_in_admonition(sibling, pkg_sect))
+                            {
+                                continue;
+                            }
+
+                            bool contains_download_link = false;
+                            for (pugi::xpath_node sibling_link_match :
+                                 sibling.select_nodes(".//ulink"))
+                            {
+                                const pugi::xml_node sibling_link =
+                                    sibling_link_match.node();
+                                if (!matches_revision(sibling_link, init_system) ||
+                                    is_in_admonition(sibling_link, pkg_sect))
+                                {
+                                    continue;
+                                }
+                                const std::string sibling_url =
+                                    trim_text(sibling_link.attribute("url").as_string());
+                                if (!sibling_url.empty() &&
+                                    !sibling_url.ends_with('/'))
+                                {
+                                    contains_download_link = true;
+                                    break;
+                                }
+                            }
+                            if (contains_download_link)
+                            {
+                                break;
+                            }
+
+                            std::string sibling_text;
+                            collect_text_recursive(
+                                sibling, init_system, sibling_text, true);
+                            if (attach_checksum(sibling_text))
+                            {
+                                break;
+                            }
+                        }
+                    }
+
+                    artifacts.push_back(std::move(artifact));
+                }
             }
             return artifacts;
         }

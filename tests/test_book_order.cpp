@@ -987,6 +987,67 @@ exit</userinput></screen>
     require(admonition_pkg->dependency_sections == std::vector<std::string>{"real-dep"},
             "extract_dependency_section_links must ignore xrefs inside admonitions");
 
+    const auto additional_downloads = glfs_loader->parse_package_xml(R"(<sect1 id="additional-downloads">
+  <title>Additional Downloads</title>
+  <sect2 role="package">
+    <itemizedlist>
+      <listitem>
+        <para>Download (HTTP): <ulink url="https://downloads.test/dict-one.tar.xz"/></para>
+        <para>Dictionaries MD5 sum: 5cd73fe88b5832154d0410cbd36039c1</para>
+      </listitem>
+      <listitem>
+        <para>Download (HTTP): <ulink url="https://downloads.test/dict-two.tar.xz"/></para>
+        <para>Dictionaries MD5 sum: a6bd55a0f06954c60615e98069d7d3e5</para>
+      </listitem>
+      <listitem>
+        <para>Download (HTTP): <ulink url="https://downloads.test/dict-three.tar.xz"/></para>
+        <para>Dictionaries MD5 sum: 0cc1002139b60f41241ee84e06147eb4</para>
+      </listitem>
+      <listitem>
+        <para>Download (HTTP): <ulink url="https://downloads.test/no-checksum.tar.xz"/></para>
+      </listitem>
+      <listitem>
+        <para>Download (HTTP): <ulink url="https://downloads.test/sibling-checksum.tar.xz"/></para>
+      </listitem>
+      <listitem><para>Download MD5 sum: dddddddddddddddddddddddddddddddd</para></listitem>
+    </itemizedlist>
+  </sect2>
+  <sect2 role="installation"><screen><userinput>true</userinput></screen></sect2>
+</sect1>)");
+    require(additional_downloads.has_value() &&
+                additional_downloads->artifacts.size() == 5,
+            "Each download list item should yield one artifact.");
+    const auto find_download_artifact = [&](const std::string &filename)
+    {
+        return std::find_if(
+            additional_downloads->artifacts.begin(),
+            additional_downloads->artifacts.end(),
+            [&](const auto &artifact)
+            {
+                return artifact.filename == filename;
+            });
+    };
+    const auto dict_one = find_download_artifact("dict-one.tar.xz");
+    const auto dict_two = find_download_artifact("dict-two.tar.xz");
+    const auto dict_three = find_download_artifact("dict-three.tar.xz");
+    const auto no_checksum =
+        find_download_artifact("no-checksum.tar.xz");
+    const auto sibling_checksum =
+        find_download_artifact("sibling-checksum.tar.xz");
+    require(dict_one != additional_downloads->artifacts.end() &&
+                dict_one->checksum == "5cd73fe88b5832154d0410cbd36039c1" &&
+                dict_two != additional_downloads->artifacts.end() &&
+                dict_two->checksum == "a6bd55a0f06954c60615e98069d7d3e5" &&
+                dict_three != additional_downloads->artifacts.end() &&
+                dict_three->checksum == "0cc1002139b60f41241ee84e06147eb4",
+            "Checksums in separate paragraphs must attach to their own download item.");
+    require(no_checksum != additional_downloads->artifacts.end() &&
+                no_checksum->checksum.empty() &&
+                sibling_checksum != additional_downloads->artifacts.end() &&
+                sibling_checksum->checksum ==
+                    "dddddddddddddddddddddddddddddddd",
+            "A download must not steal a checksum from the next download entry.");
+
     const auto grouped_admonition = glfs_loader->parse_package_xml(R"(<sect1 id="xorg7-admonition">
   <title>Xorg Admonition Group</title>
   <sect2 role="package">
