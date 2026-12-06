@@ -33,3 +33,7 @@ add_test(NAME BuildResumeTest COMMAND test_resume)
 add_executable(test_sandbox test_sandbox.cpp)
 target_link_libraries(test_sandbox PRIVATE alfs_core)
 add_test(NAME SandboxContainmentTest COMMAND test_sandbox)
+
+add_executable(test_tui_state test_tui_state.cpp)
+target_link_libraries(test_tui_state PRIVATE alfs_tui)
+add_test(NAME TuiPackageStateTest COMMAND test_tui_state)

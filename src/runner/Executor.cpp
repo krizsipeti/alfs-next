@@ -608,6 +608,77 @@ namespace alfs::runner
             return filename;
         }
 
+        /// @brief Normalizes a package or archive name for primary-source matching.
+        ///
+        /// @param name Name, XML ID, node ID, or archive stem to normalize.
+        /// @return Lowercase alphanumeric-only package name.
+        /// @throws None.
+        std::string normalize_primary_name(std::string_view name)
+        {
+            std::string normalized;
+            for (const unsigned char character : name)
+            {
+                if (std::isalnum(character) != 0)
+                   normalized.push_back(
+                       static_cast<char>(std::tolower(character)));
+            }
+            return normalized;
+        }
+
+        /// @brief Selects the archive most likely to contain the package source tree.
+        ///
+        /// @param node Package node whose primary source is being selected.
+        /// @param artifacts Non-patch archive candidates in package order.
+        /// @return Pointer to the best matching archive, or the first archive when no name matches.
+        /// @throws None.
+        const core::SourceArtifact *select_primary_archive(
+            const core::PackageNode &node,
+            const std::vector<core::SourceArtifact> &artifacts)
+        {
+            const core::SourceArtifact *fallback = nullptr;
+            const std::string xml_name =
+                normalize_primary_name(node.xml_id);
+            const std::string package_name =
+                normalize_primary_name(node.name);
+            const std::string node_name =
+                normalize_primary_name(
+                   node.node_id.find(':') == std::string::npos
+                       ? node.node_id
+                       : std::string_view(node.node_id).substr(
+                             node.node_id.find(':') + 1));
+
+            for (const core::SourceArtifact &artifact : artifacts)
+            {
+                if (artifact.is_patch ||
+                   !is_archive_filename(artifact.filename))
+                   continue;
+                if (fallback == nullptr)
+                   fallback = &artifact;
+
+                const std::string stem =
+                   normalize_primary_name(archive_stem(artifact.filename));
+                if (!xml_name.empty() && stem == xml_name)
+                   return &artifact;
+            }
+            for (const core::SourceArtifact &artifact : artifacts)
+            {
+                if (artifact.is_patch ||
+                   !is_archive_filename(artifact.filename))
+                   continue;
+                const std::string stem =
+                   normalize_primary_name(archive_stem(artifact.filename));
+                for (const std::string &candidate :
+                    {xml_name, node_name, package_name})
+                {
+                   if (!candidate.empty() &&
+                       (stem.find(candidate) == 0 ||
+                        candidate.find(stem) == 0))
+                       return &artifact;
+                }
+            }
+            return fallback;
+        }
+
         bool has_path_entry(const std::filesystem::path &path)
         {
             std::error_code ec;
@@ -1367,14 +1438,7 @@ namespace alfs::runner
             const core::SourceArtifact *primary_archive = nullptr;
             if (!multi_package_group)
             {
-                for (const core::SourceArtifact &artifact : node.artifacts)
-                {
-                    if (!artifact.is_patch && is_archive_filename(artifact.filename))
-                    {
-                        primary_archive = &artifact;
-                        break;
-                    }
-                }
+                primary_archive = select_primary_archive(node, node.artifacts);
             }
 
             if (opts_.dry_run)

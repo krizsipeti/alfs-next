@@ -17,9 +17,9 @@
 
 ## 2. Module Architecture & Dependency Direction
 - `include/alfs/core/` & `src/core/` (`DistroConfig`, `BuildPlan`, `PackageNode`, `BookSource`, `ExecContext`): Core data models, SHA-256 node hashing, and serialization. **Must not depend** on `parser`, `runner`, or `tui`.
-- `include/alfs/parser/` & `src/parser/` (`BookLoader`, `BookLoaderFactory`, `BookPolicy` subclasses, `EntityResolver`, `DependencyResolver`, `HostRequirements`, `BookFetcher`): XML/DocBook parsing, book-specific policies, dependency graph resolution, and cycle breaking (`rules/cycle_breakers.toml`).
+- `include/alfs/parser/` & `src/parser/` (`BookLoader`, `BookLoaderFactory`, `BookPolicy` subclasses, `EntityResolver`, `DependencyResolver`, `HostRequirements`, `BookFetcher`): XML/DocBook parsing, book-specific policies, dependency graph resolution, and cycle breaking (`rules/cycle_breakers.toml`). Focused internal modules include DocBook traversal/XInclude expansion, artifact/material extraction and grouped-package splitting, and Chapter 4/7 bootstrap setup extraction.
 - `include/alfs/runner/` & `src/runner/` (`NamespaceJail`, `Executor`): Bubblewrap isolation, chroot environment setup, source archive lifecycle, system configuration generation, incremental `--resume` checkpoints, and `.tar.zst` packaging.
-- `include/alfs/tui/` & `src/tui/` (`ConfigMenu`): FTXUI-based interactive terminal configurator and package browser.
+- `include/alfs/tui/` & `src/tui/` (`ConfigMenu`, `PackageBrowserState`): FTXUI-based interactive terminal configurator and its independently testable package-tree, navigation, filtering, selection, and dependency-closure state.
 
 ## 3. Domain-Specific Invariants (Never Violate!)
 1. **Offline Build Steps:** `NamespaceJail` executes `bwrap` with `--unshare-all` (disabling network access) and `--disable-userns`. All source archives and patches must be downloaded and checksum-verified before package execution starts.

@@ -1,0 +1,192 @@
+#pragma once
+
+#include "alfs/core/PackageNode.hpp"
+
+#include <array>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace alfs::tui
+{
+
+/// @brief One folder in the hierarchical package menu.
+struct PackageMenuNode
+{
+    std::string title;
+    std::vector<PackageMenuNode> children;
+    std::vector<std::size_t> package_indexes;
+};
+
+/// @brief One navigable entry in a package menu.
+struct PackageMenuEntry
+{
+    const PackageMenuNode *submenu = nullptr;
+    std::size_t package_index = 0;
+    bool is_submenu = false;
+    bool is_back = false;
+};
+
+/// @brief Testable package-tree, navigation, filtering, selection, and dependency state.
+class PackageBrowserState
+{
+public:
+    /// @brief Constructs package browser state and preselects non-base configured packages.
+    ///
+    /// @param available_packages Package nodes loaded from the configured books.
+    /// @param selected_packages Explicit package IDs from the distribution configuration.
+    /// @param include_recommended Initial recommended-dependency option.
+    /// @param include_optional Initial optional-dependency option.
+    PackageBrowserState(
+        const std::vector<core::PackageNode> &available_packages,
+        const std::vector<std::string> &selected_packages,
+        bool include_recommended,
+        bool include_optional);
+
+    /// @brief Recomputes dependencies and rebuilds every visible book list.
+    /// @throws None.
+    void rebuild_lists();
+
+    /// @brief Recomputes explicit-root transitive dependency closure.
+    /// @throws None.
+    void recompute_implied();
+
+    /// @brief Updates recommended-dependency closure behavior.
+    /// @param enabled Whether recommended dependencies should be followed.
+    /// @throws None.
+    void set_include_recommended(bool enabled);
+
+    /// @brief Updates optional-dependency closure behavior.
+    /// @param enabled Whether optional dependencies should be followed.
+    /// @throws None.
+    void set_include_optional(bool enabled);
+
+    /// @brief Updates search text and preserves/restores folder navigation around search mode.
+    /// @param query New case-insensitive search query.
+    /// @throws None.
+    void set_search_query(const std::string &query);
+
+    /// @brief Clears search text and restores the folder stacks saved before search began.
+    /// @throws None.
+    void clear_search();
+
+    /// @brief Toggles an add-on package if it is not a profile-base package.
+    /// @param package Node to toggle.
+    /// @return True when selection state changed.
+    /// @throws None.
+    bool toggle_package(const core::PackageNode &package);
+
+    /// @brief Tests whether a package is protected by its LFS or MLFS base profile.
+    /// @param package Package to inspect.
+    /// @return True for LFS or MLFS base packages.
+    /// @throws None.
+    [[nodiscard]] bool is_base_package(const core::PackageNode &package) const;
+
+    /// @brief Returns whether a package ID is explicitly selected.
+    /// @param node_id Package node identifier.
+    /// @return True when explicitly selected.
+    /// @throws None.
+    [[nodiscard]] bool is_explicitly_selected(std::string_view node_id) const;
+
+    /// @brief Returns whether a package ID is in the dependency closure.
+    /// @param node_id Package node identifier.
+    /// @return True when implied by an explicit selection.
+    /// @throws None.
+    [[nodiscard]] bool is_implied(std::string_view node_id) const;
+
+    /// @brief Navigates one book to its parent folder.
+    /// @param book_index Index of the book tab.
+    /// @throws None.
+    void navigate_up(std::size_t book_index);
+
+    /// @brief Opens the currently selected folder in one book.
+    /// @param book_index Index of the book tab.
+    /// @return True when a folder was opened.
+    /// @throws None.
+    bool open_selected_folder(std::size_t book_index);
+
+    /// @brief Describes the active search, selected-only, or folder mode.
+    /// @param book_index Index of the book tab.
+    /// @return Breadcrumb text for rendering.
+    /// @throws None.
+    [[nodiscard]] std::string breadcrumb(std::size_t book_index) const;
+
+    /// @brief Formats a package title for menus and inspectors.
+    /// @param package Package to format.
+    /// @return Package name or XML ID.
+    /// @throws None.
+    [[nodiscard]] static std::string package_title(const core::PackageNode &package);
+
+    /// @brief Formats a package menu path.
+    /// @param package Package to format.
+    /// @return Slash-separated menu path.
+    /// @throws None.
+    [[nodiscard]] static std::string package_path(const core::PackageNode &package);
+
+    /// @brief Returns the selection marker shown before a package title.
+    /// @param package Package to inspect.
+    /// @return `[BASE]`, `[X]`, `[DEP]`, or `[ ]` marker.
+    /// @throws None.
+    [[nodiscard]] std::string package_marker(const core::PackageNode &package) const;
+
+    /// @brief Resolves a dependency reference in package-browser context.
+    /// @param reference Fully qualified node ID or unqualified XML ID.
+    /// @param source Package whose book should be preferred.
+    /// @return Matching package, or nullptr.
+    /// @throws None.
+    [[nodiscard]] const core::PackageNode *resolve_package_reference(
+        std::string_view reference,
+        const core::PackageNode *source) const;
+
+    /// @brief Counts subfolders and buildable packages beneath a folder.
+    /// @param folder Folder to inspect recursively.
+    /// @return Pair of subfolder count and buildable package count.
+    /// @throws None.
+    [[nodiscard]] std::pair<std::size_t, std::size_t> folder_counts(
+        const PackageMenuNode *folder) const;
+
+    /// @brief Returns sorted explicit roots that pull in a package.
+    /// @param node_id Package node identifier.
+    /// @return Explicit root node IDs.
+    /// @throws None.
+    [[nodiscard]] std::vector<std::string> required_by_roots(std::string_view node_id) const;
+
+    std::string search_query;
+    bool show_selected_only = false;
+    std::unordered_set<std::string> selected_set;
+    std::unordered_set<std::string> implied_set;
+    std::unordered_map<std::string, std::unordered_set<std::string>> required_by;
+    std::array<PackageMenuNode, 5> package_trees;
+    std::array<std::vector<const PackageMenuNode *>, 5> navigation_stacks;
+    std::array<std::vector<PackageMenuEntry>, 5> menu_entries;
+    std::array<std::vector<std::string>, 5> display_labels;
+    std::array<int, 5> selected_indexes = {};
+    std::vector<std::string> book_tab_labels = {
+        "1:LFS", "2:MLFS", "3:BLFS", "4:GLFS", "5:SLFS"};
+
+private:
+    const std::vector<core::PackageNode> &available_packages_;
+    bool include_recommended_;
+    bool include_optional_;
+    std::unordered_map<std::string, std::size_t> package_indexes_by_node_id_;
+    std::unordered_map<std::string, std::vector<std::size_t>> package_indexes_by_xml_id_;
+    std::array<std::vector<const PackageMenuNode *>, 5> saved_navigation_stacks_;
+    std::array<int, 5> saved_selected_indexes_ = {};
+    bool search_navigation_saved_ = false;
+
+    /// @brief Stores the hierarchy and package indexes for the supplied book.
+    /// @param book_index Index of the book tab.
+    /// @throws None.
+    void build_book_tree(std::size_t book_index);
+
+    /// @brief Rebuilds visible entries for one book tab.
+    /// @param book_index Index of the book tab.
+    /// @throws None.
+    void rebuild_book_list(std::size_t book_index);
+};
+
+} // namespace alfs::tui

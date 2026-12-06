@@ -10,4 +10,5 @@ applyTo: "src/tui/**,include/alfs/tui/**,src/core/Config.cpp,include/alfs/core/C
 - **FTXUI Visual Conventions (`ConfigMenu.cpp`):**
   - Preserve the Midnight Commander color palette and styling helpers (`kMcBlue`, `kMcCyan`, `kMcBorder`, `mc_menu_entry`, `mc_input_option`, `mc_checkbox_option`, `mc_radiobox_option`, `render_input_row`).
   - Base profile packages (`lfs:` and `mlfs:`) must appear with `[BASE]` markers and remain non-toggleable in the package browser.
+- **Package Browser State:** Keep package-tree construction, folder navigation and breadcrumb restoration, search and selected-only filtering, explicit selection, `[BASE]` protection, display metadata, tab counts, and dependency closure in `PackageBrowserState` (`include/alfs/tui/PackageBrowserState.hpp` and `src/tui/PackageBrowserState.cpp`). `ConfigMenu.cpp` should only render FTXUI components and route input.
 - **Git Hygiene:** `distro.toml` is a local git-ignored file; **never commit it**—only update `distro.example.toml`.

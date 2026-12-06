@@ -809,6 +809,40 @@ int main()
     require(missing_kernel_config_rejected,
             "A configured kernel .config path must be validated before build execution");
 
+    const fs::path multi_archive_root = temp_root / "multi-primary-archive";
+    const fs::path multi_archive_sources =
+        multi_archive_root / "rootfs" / "sources";
+    fs::create_directories(multi_archive_sources);
+    create_source_archive(
+        multi_archive_sources,
+        "main-package-1.0",
+        "main-package-1.0.tar.gz",
+        "-czf");
+    create_source_archive(
+        multi_archive_sources,
+        "data-submodule",
+        "data-submodule-1.0.tar.gz",
+        "-czf");
+    auto multi_archive_package =
+        make_host_package("test:main-package");
+    multi_archive_package.xml_id = "main-package";
+    multi_archive_package.artifacts = {
+        {"", "data-submodule-1.0.tar.gz", "", "", false},
+        {"", "main-package-1.0.tar.gz", "", "", false}};
+    multi_archive_package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"pwd > \"$LFS/multi-primary-workdir\""},
+        false});
+    require(run_plan(multi_archive_root, multi_archive_package),
+            "Multi-archive package should build");
+    std::ifstream multi_workdir_file(
+        multi_archive_root / "rootfs" / "multi-primary-workdir");
+    std::string multi_workdir;
+    std::getline(multi_workdir_file, multi_workdir);
+    require(multi_workdir ==
+                (multi_archive_sources / "main-package-1.0").string(),
+            "Primary archive should match package XML ID instead of artifact order");
+
     fs::remove_all(temp_root);
     std::cout << "Source artifact lifecycle test passed!\n";
     return 0;

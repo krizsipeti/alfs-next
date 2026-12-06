@@ -103,6 +103,10 @@ as Xorg Input Drivers appear as nested menus. The package browser occupies the
 upper part of the menu, with Distribution, System & Locale (Ch. 8–9), Kernel
 & Storage (Ch. 10), Build, and Dependencies settings grouped below it;
 selecting a settings group opens its own submenu.
+Search results are global across books and temporarily leave the hierarchical
+folder path. Clearing search, pressing Escape after editing, or pressing
+Backspace outside a text field restores the saved folder path and selection;
+selected-only mode can be combined with search filtering.
 
 The `[system]` section in `distro.toml` configures `hostname`, `timezone`,
 `locale`, `keymap`, `paper_size` (`A4` or `letter`), `kernel_config`,
@@ -179,7 +183,10 @@ sources concurrently (up to four downloads at a time) and verifies every
 recorded checksum before building. Single-package
 source archives are extracted into the sources directory, used as the package
 working directory, and removed after success; a failed package keeps its
-extracted tree for inspection.
+extracted tree for inspection. When a package lists multiple source archives,
+the executor prefers the non-patch archive whose filename or extracted-name
+stem matches the package XML ID or normalized package name rather than always
+choosing the first archive entry.
 
 Chroot steps mount `/proc`, `/dev`, read-only `/sys`, `/tmp`, `/run`, and
 `/dev/shm`. Before the first chroot package, the build applies the book's

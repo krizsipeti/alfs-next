@@ -1,4 +1,5 @@
 #include "alfs/tui/ConfigMenu.hpp"
+#include "alfs/tui/PackageBrowserState.hpp"
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -222,6 +223,11 @@ namespace alfs::tui
         auto name_input = Input(&distro_name, "Distribution name", mc_input_option());
         auto architecture_input = Input(&target_arch, "Target architecture", mc_input_option());
         auto jobs_input = Input(&jobs_text, "Jobs", mc_input_option());
+        PackageBrowserState browser(
+            available_packages,
+            config.selected_packages,
+            config.include_recommended,
+            config.include_optional);
 
         std::unordered_set<std::string> selected_set;
         for (const auto &selected : config.selected_packages)
@@ -607,6 +613,7 @@ namespace alfs::tui
         {
             for (auto &stack : navigation_stacks)
                 stack.clear();
+            browser.set_search_query(search_query);
             rebuild_lists();
         };
         auto search_box = Input(&search_query, "Filter packages in all books...", search_opt);
@@ -644,6 +651,7 @@ namespace alfs::tui
                         selected_set.erase(pkg.node_id);
                     else
                         selected_set.insert(pkg.node_id);
+                    browser.toggle_package(pkg);
                 }
                 rebuild_lists();
             };
@@ -668,6 +676,7 @@ namespace alfs::tui
                         selected_set.erase(pkg.node_id);
                     else
                         selected_set.insert(pkg.node_id);
+                    browser.toggle_package(pkg);
                     rebuild_lists();
                 }
                 return true;
@@ -913,7 +922,10 @@ namespace alfs::tui
         ///
         /// @return None.
         /// @throws None.
-        recommended_option.on_change = [&] { rebuild_lists(); };
+        recommended_option.on_change = [&] {
+            browser.set_include_recommended(config.include_recommended);
+            rebuild_lists();
+        };
         auto toggle_rec = Checkbox(
             "Include Recommended Dependencies", &config.include_recommended,
             recommended_option);
@@ -922,7 +934,10 @@ namespace alfs::tui
         ///
         /// @return None.
         /// @throws None.
-        optional_option.on_change = [&] { rebuild_lists(); };
+        optional_option.on_change = [&] {
+            browser.set_include_optional(config.include_optional);
+            rebuild_lists();
+        };
         auto toggle_opt = Checkbox(
             "Include Optional Dependencies", &config.include_optional,
             optional_option);
@@ -1147,7 +1162,8 @@ namespace alfs::tui
             config.root_fstype = root_fstype;
             config.init_system = init_systems[static_cast<size_t>(selected_init_system)];
             config.profile = profiles[static_cast<size_t>(selected_profile)];
-            config.selected_packages.assign(selected_set.begin(), selected_set.end());
+            config.selected_packages.assign(
+                browser.selected_set.begin(), browser.selected_set.end());
             std::sort(config.selected_packages.begin(), config.selected_packages.end());
             config_error.clear();
             saved = true;
@@ -1242,6 +1258,7 @@ namespace alfs::tui
                 if (!search_query.empty())
                 {
                     search_query.clear();
+                    browser.clear_search();
                     for (auto &stack : navigation_stacks)
                         stack.clear();
                     rebuild_lists();
@@ -1261,6 +1278,7 @@ namespace alfs::tui
                 event == Event::Backspace && !search_query.empty())
             {
                 search_query.clear();
+                browser.clear_search();
                 for (auto &stack : navigation_stacks)
                     stack.clear();
                 rebuild_lists();

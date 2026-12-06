@@ -1,4 +1,5 @@
 #include "alfs/parser/BookLoader.hpp"
+#include "alfs/parser/DocBookXml.hpp"
 #include "alfs/parser/EntityResolver.hpp"
 #include <pugixml.hpp>
 #include <algorithm>
@@ -24,23 +25,15 @@ namespace alfs::parser
 
     namespace
     {
+        using DocBookXml::matches_revision;
+        using DocBookXml::is_admonition_element;
+        using DocBookXml::is_in_admonition;
+        using DocBookXml::collect_text_recursive;
+
         bool is_section_element(std::string_view name)
         {
             return name.size() == 5 && name.starts_with("sect") &&
                    name[4] >= '1' && name[4] <= '9';
-        }
-
-        bool matches_revision(const pugi::xml_node &node, std::string_view init_system)
-        {
-            for (pugi::xml_node curr = node; curr; curr = curr.parent())
-            {
-                std::string_view rev = curr.attribute("revision").as_string();
-                if (!rev.empty() && rev != init_system)
-                {
-                    return false;
-                }
-            }
-            return true;
         }
 
         CommandRole map_remap_to_role(std::string_view remap)
@@ -52,48 +45,6 @@ namespace alfs::parser
             if (remap == "configure")
                 return CommandRole::Configure;
             return CommandRole::Build;
-        }
-
-        bool is_admonition_element(std::string_view name)
-        {
-            return name == "note" || name == "important" || name == "warning" ||
-                   name == "caution" || name == "tip";
-        }
-
-        bool is_in_admonition(const pugi::xml_node &node, const pugi::xml_node &stop_at)
-        {
-            for (pugi::xml_node curr = node; curr && curr != stop_at; curr = curr.parent())
-            {
-                if (is_admonition_element(curr.name()))
-                    return true;
-            }
-            return false;
-        }
-
-        void collect_text_recursive(const pugi::xml_node &node,
-                                    std::string_view init_system,
-                                    std::string &out,
-                                    bool skip_admonitions = false)
-        {
-            for (pugi::xml_node child : node.children())
-            {
-                if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata)
-                {
-                    out += child.value();
-                }
-                else if (child.type() == pugi::node_element)
-                {
-                    if (!matches_revision(child, init_system))
-                    {
-                        continue;
-                    }
-                    if (skip_admonitions && is_admonition_element(child.name()))
-                    {
-                        continue;
-                    }
-                    collect_text_recursive(child, init_system, out, skip_admonitions);
-                }
-            }
         }
 
         void expand_installation_xincludes(

@@ -43,6 +43,9 @@ add_library(alfs_core STATIC
     src/parser/GlfsPolicy.cpp
     src/parser/SlfsPolicy.cpp
     src/parser/DependencyResolver.cpp
+    src/parser/DocBookXml.cpp
+    src/parser/BookArtifactHelpers.cpp
+    src/parser/BootstrapSetup.cpp
     src/runner/NamespaceJail.cpp
     src/runner/Executor.cpp
 )
@@ -63,7 +66,10 @@ target_link_libraries(alfs_core
 target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
 
 # --- 4. Terminal User Interface Library ---
-add_library(alfs_tui STATIC src/tui/ConfigMenu.cpp)
+add_library(alfs_tui STATIC
+    src/tui/ConfigMenu.cpp
+    src/tui/PackageBrowserState.cpp
+)
 target_include_directories(alfs_tui PUBLIC include)
 target_link_libraries(alfs_tui
     PUBLIC alfs_core

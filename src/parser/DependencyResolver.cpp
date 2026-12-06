@@ -205,7 +205,10 @@ namespace alfs::parser
                         {
                             if (step.role != CommandRole::Configure &&
                                 command.find("./configure") == std::string::npos &&
-                                command.find("meson setup") == std::string::npos)
+                                command.find("meson setup") == std::string::npos &&
+                                command.find("cmake ") == std::string::npos &&
+                                command.find("cmake\t") == std::string::npos &&
+                                !command.starts_with("cmake"))
                                 continue;
 
                             size_t end = command.size();

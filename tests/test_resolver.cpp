@@ -394,8 +394,8 @@ ninja install</userinput></screen>
     cycle_before.auto_schedule = false;
     cycle_before.dependencies.required = {"lfs:cycle-target"};
     cycle_before.steps.push_back({
-        CommandRole::Configure,
-        {"meson setup build \\\n  --prefix=/usr \\"},
+        CommandRole::Build,
+        {"cmake -S . -B build \\\n  --prefix=/usr \\"},
         false});
     const auto rules_root = std::filesystem::temp_directory_path() /
         ("alfs-next-cycle-rule-" +
