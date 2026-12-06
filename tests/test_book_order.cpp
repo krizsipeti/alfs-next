@@ -496,11 +496,111 @@ EOF</userinput></screen>
     assert(grouped_package->steps[1].commands[0].find("wget -i") != std::string::npos);
         assert(grouped_package->steps[2].resume_unit == "package:libX11-1.tar.xz");
         assert(grouped_package->steps[2].commands[0].starts_with("cd /sources/x7lib &&"));
+    assert(grouped_package->steps[2].commands[0].find(
+               "for package in 'libX11-1.tar.xz'") != std::string::npos);
         assert(grouped_package->steps[3].resume_unit == "package:libXext-2.tar.xz");
+    assert(grouped_package->steps[3].commands[0].find(
+               "for package in 'libXext-2.tar.xz'") != std::string::npos);
         assert(grouped_package->steps[4].resume_unit == "package:libX11-1.tar.xz:phase-2");
         assert(grouped_package->steps[5].resume_unit == "package:libXext-2.tar.xz:phase-2");
+    assert(std::all_of(
+        grouped_package->artifacts.begin(),
+        grouped_package->artifacts.end(),
+        [](const auto &artifact)
+        {
+            return artifact.hash_algo.empty() && artifact.checksum.empty() &&
+                   artifact.filename.find(' ') == std::string::npos;
+        }));
         const auto restored_grouped_package = nlohmann::json(*grouped_package).get<alfs::core::PackageNode>();
         assert(restored_grouped_package.steps[2].resume_unit == "package:libX11-1.tar.xz");
+
+    auto blfs_loader =
+    alfs::parser::make_book_loader(alfs::core::BookSource::BLFS);
+    const auto blfs_grouped_package = blfs_loader->parse_package_xml(R"(<sect1 id="blfs-grouped">
+  <title>BLFS grouped packages</title>
+  <sect2 role="package">
+    <itemizedlist>
+      <listitem><para><ulink url="https://example.test/blfs/"/></para></listitem>
+    </itemizedlist>
+  </sect2>
+  <sect2>
+    <title>Downloading BLFS grouped packages</title>
+    <screen><userinput>mkdir blfs-grouped &amp;&amp; cd blfs-grouped</userinput></screen>
+    <screen><userinput>cat &gt; blfs-list.md5 &lt;&lt; "EOF"
+    <literal>
+0123456789abcdef0123456789abcdef  lib-alpha.tar.xz
+fedcba9876543210fedcba9876543210  lib-beta.tar.xz
+    </literal>
+EOF</userinput></screen>
+  </sect2>
+  <sect2 role="installation">
+    <screen><userinput>bash -e</userinput></screen>
+    <screen><userinput>for package in $(grep -v '^#' ../blfs-list.md5); do tar -xf $package; done</userinput></screen>
+    <screen><userinput>exit</userinput></screen>
+    <screen><userinput>for package in $(grep -v '^#' ../blfs-list.md5); do ./configure --prefix=/usr &amp;&amp; make; done</userinput></screen>
+    <screen><userinput>exit</userinput></screen>
+  </sect2>
+</sect1>)");
+    assert(blfs_grouped_package.has_value());
+    const auto &blfs_grouped = *blfs_grouped_package;
+    assert(blfs_grouped.artifacts.size() == 2);
+    const auto find_grouped_artifact =
+    [&](const std::string &filename) -> const alfs::core::SourceArtifact *
+    {
+    const auto artifact = std::find_if(
+        blfs_grouped.artifacts.begin(),
+        blfs_grouped.artifacts.end(),
+        [&](const auto &candidate)
+        {
+            return candidate.filename == filename;
+        });
+    return artifact == blfs_grouped.artifacts.end() ? nullptr : &*artifact;
+    };
+    const auto *alpha_artifact =
+    find_grouped_artifact("lib-alpha.tar.xz");
+    const auto *beta_artifact =
+    find_grouped_artifact("lib-beta.tar.xz");
+    assert(alpha_artifact != nullptr &&
+       alpha_artifact->hash_algo == "md5" &&
+       alpha_artifact->checksum == "0123456789abcdef0123456789abcdef");
+    assert(beta_artifact != nullptr &&
+       beta_artifact->hash_algo == "md5" &&
+       beta_artifact->checksum == "fedcba9876543210fedcba9876543210");
+    const auto has_loop_for_filename =
+    [&](const std::string &filename)
+    {
+        return std::any_of(
+            blfs_grouped.steps.begin(),
+            blfs_grouped.steps.end(),
+            [&](const auto &step)
+            {
+                return std::any_of(
+                    step.commands.begin(),
+                    step.commands.end(),
+                    [&](const std::string &command)
+                    {
+                        return command.find(
+                            "for package in '" + filename + "'") !=
+                               std::string::npos;
+                    });
+            });
+    };
+    assert(has_loop_for_filename("lib-alpha.tar.xz"));
+    assert(has_loop_for_filename("lib-beta.tar.xz"));
+    assert(std::none_of(
+    blfs_grouped.steps.begin(),
+    blfs_grouped.steps.end(),
+    [](const auto &step)
+    {
+        return std::any_of(
+            step.commands.begin(),
+            step.commands.end(),
+            [](const std::string &command)
+            {
+                return command.find("bash -e") != std::string::npos ||
+                       command.find("exit") != std::string::npos;
+            });
+    }));
 
     alfs::core::PackageNode base;
     base.node_id = "mlfs:base";
@@ -607,6 +707,13 @@ EOF</userinput></screen>
     <screen><userinput>PAGE=<replaceable>&lt;paper_size&gt;</replaceable> ./configure --prefix=/usr</userinput></screen>
   </sect2>
 </sect1>)";
+        std::ofstream xorg_env(mlfs_material_root / "chapter08" / "xorg-env.xml");
+        xorg_env << R"(<sect1 id="xorg-env"><title>Xorg environment</title>
+  <sect2 role="package"/>
+  <sect2 role="installation">
+    <screen><userinput>export XORG_PREFIX="&lt;PREFIX&gt;"</userinput></screen>
+  </sect2>
+</sect1>)";
     }
 
     const auto mlfs_material_nodes =
@@ -678,6 +785,13 @@ EOF</userinput></screen>
                 groff->steps.front().commands.front() ==
                     "PAGE=letter ./configure --prefix=/usr",
             "Groff paper-size placeholders should use the configured paper size");
+    const auto xorg_env = find_mlfs_node("mlfs:xorg-env");
+    require(xorg_env != mlfs_material_nodes.end() &&
+                xorg_env->steps.front().commands.front().find(
+                    "export XORG_PREFIX=\"/usr\"") != std::string::npos &&
+                xorg_env->steps.front().commands.front().find("<PREFIX>") ==
+                    std::string::npos,
+            "BookLoader should expand the standard prefix placeholder");
 
     const auto admonition_pkg = glfs_loader->parse_package_xml(R"(<sect1 id="admonition-pkg">
   <title>Admonition Package</title>

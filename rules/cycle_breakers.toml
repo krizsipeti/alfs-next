@@ -1,5 +1,8 @@
 # Known circular dependencies across LFS / BLFS / GLFS.
 # Each entry splits a node into a minimal pass-1 bootstrap node before the cycle partner.
+# Optional configure flags: configure_flags for autotools, meson_flags for Meson,
+# cmake_flags for CMake. Legacy extra_configure_flags is used when the detected
+# configure tool has no non-empty tool-specific flag list.
 
 [[break]]
 target = "blfs:systemd"
@@ -17,19 +20,22 @@ extra_configure_flags = []
 target = "blfs:harfbuzz"
 before = "blfs:freetype2"
 pass1_id = "blfs:freetype2-pass1"
-extra_configure_flags = ["-Dharfbuzz=disabled"]
+configure_flags = ["--without-harfbuzz"]
+meson_flags = ["-Dharfbuzz=disabled"]
 
 [[break]]
 target = "blfs:libdrm"
 before = "blfs:libva"
 pass1_id = "blfs:libva-pass1"
-extra_configure_flags = ["-Dwith_glx=no"]
+meson_flags = ["-Dwith_glx=no"]
+configure_flags = ["--disable-glx"]
 
 [[break]]
 target = "blfs:mesa"
 before = "blfs:libva"
 pass1_id = "blfs:libva-pass1"
-extra_configure_flags = ["-Dwith_glx=no"]
+meson_flags = ["-Dwith_glx=no"]
+configure_flags = ["--disable-glx"]
 
 [[break]]
 target = "blfs:mesa"

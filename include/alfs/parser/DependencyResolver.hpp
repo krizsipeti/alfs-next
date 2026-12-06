@@ -2,18 +2,29 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/Config.hpp"
 #include <filesystem>
-#include <vector>
 #include <map>
+#include <string>
+#include <vector>
 
 namespace alfs::parser
 {
 
     /// @brief Describes a two-pass rewrite that breaks a dependency cycle.
+    ///
+    /// @details Supports configure-tool flags and a legacy fallback list.
+    /// @throws None.
     struct CycleBreakRule
     {
         std::string target;
         std::string before;
         std::string pass1_id;
+        /// @brief Additional flags for an autotools ./configure invocation.
+        std::vector<std::string> configure_flags;
+        /// @brief Additional flags for a meson setup invocation.
+        std::vector<std::string> meson_flags;
+        /// @brief Additional flags for a cmake configure invocation.
+        std::vector<std::string> cmake_flags;
+        /// @brief Legacy flags used when the detected tool has no specific flags.
         std::vector<std::string> extra_configure_flags;
     };
 

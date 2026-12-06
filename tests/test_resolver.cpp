@@ -7,10 +7,12 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 /// @brief Verifies package dependency resolution and cycle-breaking behavior.
 ///
 /// @return Zero when all resolver checks pass.
+/// @throws None.
 int main()
 {
     using namespace alfs::core;
@@ -387,15 +389,21 @@ ninja install</userinput></screen>
     cycle_target.auto_schedule = false;
     cycle_target.dependencies.required = {"lfs:cycle-before"};
     cycle_target.steps.push_back({CommandRole::Build, {"true"}, false});
+    PackageNode cycle_target_second = cycle_target;
+    cycle_target_second.node_id = "lfs:cycle-target-second";
+    cycle_target_second.xml_id = "cycle-target-second";
     PackageNode cycle_before;
     cycle_before.node_id = "lfs:cycle-before";
     cycle_before.xml_id = "cycle-before";
     cycle_before.book = BookSource::LFS;
     cycle_before.auto_schedule = false;
-    cycle_before.dependencies.required = {"lfs:cycle-target"};
+    cycle_before.dependencies.required = {
+        "lfs:cycle-target", "lfs:cycle-target-second"};
     cycle_before.steps.push_back({
         CommandRole::Build,
-        {"cmake -S . -B build \\\n  --prefix=/usr \\"},
+        {"./configure --prefix=/usr &&\nmake",
+         "meson setup build &&\nninja",
+         "cmake -S . -B build \\\n  --prefix=/usr \\"},
         false});
     const auto rules_root = std::filesystem::temp_directory_path() /
         ("alfs-next-cycle-rule-" +
@@ -403,10 +411,16 @@ ninja install</userinput></screen>
     std::filesystem::create_directories(rules_root);
     const auto no_flags_path = rules_root / "no-flags.toml";
     const auto flags_path = rules_root / "flags.toml";
+    const auto tool_specific_flags_path = rules_root / "tool-specific-flags.toml";
+    const auto fallback_flags_path = rules_root / "fallback-flags.toml";
     {
         std::ofstream no_flags(no_flags_path);
         no_flags << "[[break]]\n"
                  << "target = \"lfs:cycle-target\"\n"
+                 << "before = \"lfs:cycle-before\"\n"
+                 << "pass1_id = \"lfs:cycle-before-pass1\"\n"
+                 << "[[break]]\n"
+                 << "target = \"lfs:cycle-target-second\"\n"
                  << "before = \"lfs:cycle-before\"\n"
                  << "pass1_id = \"lfs:cycle-before-pass1\"\n";
         std::ofstream flags(flags_path);
@@ -414,24 +428,120 @@ ninja install</userinput></screen>
               << "target = \"lfs:cycle-target\"\n"
               << "before = \"lfs:cycle-before\"\n"
               << "pass1_id = \"lfs:cycle-before-pass1\"\n"
+              << "extra_configure_flags = [\"-Dfeature=enabled\"]\n"
+              << "[[break]]\n"
+              << "target = \"lfs:cycle-target-second\"\n"
+              << "before = \"lfs:cycle-before\"\n"
+              << "pass1_id = \"lfs:cycle-before-pass1\"\n"
               << "extra_configure_flags = [\"-Dfeature=enabled\"]\n";
+        std::ofstream tool_specific_flags(tool_specific_flags_path);
+        tool_specific_flags << "[[break]]\n"
+                            << "target = \"lfs:cycle-target\"\n"
+                            << "before = \"lfs:cycle-before\"\n"
+                            << "pass1_id = \"lfs:cycle-before-pass1\"\n"
+                            << "configure_flags = [\"--without-harfbuzz\"]\n"
+                            << "meson_flags = [\"-Dharfbuzz=disabled\"]\n"
+                            << "cmake_flags = [\"-DPROJECT_FEATURE=ON\"]\n"
+                            << "extra_configure_flags = [\"--legacy-fallback\"]\n";
+        std::ofstream fallback_flags(fallback_flags_path);
+        fallback_flags << "[[break]]\n"
+                       << "target = \"lfs:cycle-target\"\n"
+                       << "before = \"lfs:cycle-before\"\n"
+                       << "pass1_id = \"lfs:cycle-before-pass1\"\n"
+                       << "extra_configure_flags = [\"--legacy-fallback\"]\n";
     }
     DistroConfig cycle_config;
-    cycle_config.selected_packages = {"lfs:cycle-target"};
+    cycle_config.selected_packages = {
+        "lfs:cycle-target", "lfs:cycle-target-second"};
     DependencyResolver no_flags_resolver;
     no_flags_resolver.load_cycle_breakers(no_flags_path);
     const auto no_flags_plan = no_flags_resolver.resolve(
-        {lfs_first, lfs_second, cycle_target, cycle_before}, cycle_config);
+        {lfs_first, lfs_second, cycle_target, cycle_target_second, cycle_before},
+        cycle_config);
     DependencyResolver flags_resolver;
     flags_resolver.load_cycle_breakers(flags_path);
     const auto flags_plan = flags_resolver.resolve(
-        {lfs_first, lfs_second, cycle_target, cycle_before}, cycle_config);
+        {lfs_first, lfs_second, cycle_target, cycle_target_second, cycle_before},
+        cycle_config);
     const auto &pass1_node = flags_plan.nodes.at("lfs:cycle-before-pass1");
-    const std::string &configure_command = pass1_node.steps.front().commands.front();
-    assert(configure_command.find("--prefix=/usr \\\n    '-Dfeature=enabled'") !=
+    const auto &configure_commands = pass1_node.steps.front().commands;
+    assert(configure_commands.size() == 3);
+    assert(configure_commands[0].find(
+               "./configure --prefix=/usr '-Dfeature=enabled' &&\nmake") !=
            std::string::npos);
+    assert(configure_commands[1].find(
+               "meson setup build '-Dfeature=enabled' &&\nninja") !=
+           std::string::npos);
+    assert(configure_commands[2].find(
+               "--prefix=/usr \\\n    '-Dfeature=enabled'") !=
+           std::string::npos);
+    const auto count_feature_flag = [](const std::string &command)
+    {
+        constexpr std::string_view flag = "'-Dfeature=enabled'";
+        std::size_t count = 0;
+        std::size_t position = 0;
+        while ((position = command.find(flag, position)) != std::string::npos)
+        {
+            ++count;
+            position += flag.size();
+        }
+        return count;
+    };
+    for (const std::string &command : configure_commands)
+        assert(count_feature_flag(command) == 1);
     assert(pass1_node.compute_node_hash() !=
            no_flags_plan.nodes.at("lfs:cycle-before-pass1").compute_node_hash());
+
+    PackageNode single_cycle_before = cycle_before;
+    single_cycle_before.dependencies.required = {"lfs:cycle-target"};
+    DistroConfig single_cycle_config = cycle_config;
+    single_cycle_config.selected_packages = {"lfs:cycle-target"};
+    const std::vector<PackageNode> single_cycle_nodes = {
+        lfs_first, lfs_second, cycle_target, single_cycle_before};
+    DependencyResolver tool_specific_resolver;
+    tool_specific_resolver.load_cycle_breakers(tool_specific_flags_path);
+    const auto tool_specific_plan = tool_specific_resolver.resolve(
+        single_cycle_nodes, single_cycle_config);
+    const auto &tool_specific_commands =
+        tool_specific_plan.nodes.at("lfs:cycle-before-pass1").steps.front().commands;
+    assert(tool_specific_commands[0].find(
+               "'--without-harfbuzz' &&\nmake") != std::string::npos);
+    assert(tool_specific_commands[0].find("--legacy-fallback") ==
+           std::string::npos);
+    assert(tool_specific_commands[0].find("-Dharfbuzz=disabled") ==
+           std::string::npos);
+    assert(tool_specific_commands[0].find("-DPROJECT_FEATURE=ON") ==
+           std::string::npos);
+    assert(tool_specific_commands[1].find(
+               "'-Dharfbuzz=disabled' &&\nninja") != std::string::npos);
+    assert(tool_specific_commands[1].find("--legacy-fallback") ==
+           std::string::npos);
+    assert(tool_specific_commands[1].find("--without-harfbuzz") ==
+           std::string::npos);
+    assert(tool_specific_commands[1].find("-DPROJECT_FEATURE=ON") ==
+           std::string::npos);
+    assert(tool_specific_commands[2].find("'-DPROJECT_FEATURE=ON'") !=
+           std::string::npos);
+    assert(tool_specific_commands[2].find("--legacy-fallback") ==
+           std::string::npos);
+    assert(tool_specific_commands[2].find("--without-harfbuzz") ==
+           std::string::npos);
+    assert(tool_specific_commands[2].find("-Dharfbuzz=disabled") ==
+           std::string::npos);
+
+    DependencyResolver fallback_resolver;
+    fallback_resolver.load_cycle_breakers(fallback_flags_path);
+    const auto fallback_plan = fallback_resolver.resolve(
+        single_cycle_nodes, single_cycle_config);
+    const auto &fallback_commands =
+        fallback_plan.nodes.at("lfs:cycle-before-pass1").steps.front().commands;
+    assert(std::all_of(
+        fallback_commands.begin(),
+        fallback_commands.end(),
+        [](const std::string &command)
+        {
+            return command.find("'--legacy-fallback'") != std::string::npos;
+        }));
     std::filesystem::remove_all(rules_root);
 
     std::cout << "All resolver tests passed!\n";

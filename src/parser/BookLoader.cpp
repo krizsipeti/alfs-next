@@ -742,10 +742,21 @@ namespace alfs::parser
             }
         }
 
+        /// @brief Extracts archive filenames and optional MD5 values from package lists.
+        ///
+        /// @param download_sect Download section containing the heredoc list.
+        /// @param init_system Init-system revision used to filter XML content.
+        /// @param md5_by_filename Receives checksums keyed by clean archive filename.
+        /// @return Unique archive filenames without checksum prefixes.
+        /// @throws None.
         std::vector<std::string> extract_package_filenames(
             const pugi::xml_node &download_sect,
-            std::string_view init_system)
+            std::string_view init_system,
+            std::unordered_map<std::string, std::string> &md5_by_filename)
         {
+            static const std::regex md5_filename_pattern(
+                R"(^([[:xdigit:]]{32})[ \t]+(.+)$)",
+                std::regex::icase);
             std::vector<std::string> filenames;
             std::unordered_set<std::string> seen;
             for (pugi::xpath_node literal_node : download_sect.select_nodes(".//literal"))
@@ -768,12 +779,29 @@ namespace alfs::parser
                     if (line.starts_with('#'))
                         continue;
 
+                    std::string filename;
+                    std::string checksum;
+                    std::smatch md5_match;
+                    if (std::regex_match(line, md5_match, md5_filename_pattern))
+                    {
+                        checksum = md5_match[1].str();
+                        filename = trim_text(md5_match[2].str());
+                    }
+                    else
+                    {
+                        filename = std::move(line);
+                    }
+
                     const bool archive =
-                        line.ends_with(".tar.xz") || line.ends_with(".tar.gz") ||
-                        line.ends_with(".tar.bz2") || line.ends_with(".tar.zst") ||
-                        line.ends_with(".tgz") || line.ends_with(".zip");
-                    if (archive && seen.insert(line).second)
-                        filenames.push_back(std::move(line));
+                        filename.ends_with(".tar.xz") || filename.ends_with(".tar.gz") ||
+                        filename.ends_with(".tar.bz2") || filename.ends_with(".tar.zst") ||
+                        filename.ends_with(".tgz") || filename.ends_with(".zip");
+                    if (archive && seen.insert(filename).second)
+                    {
+                        if (!checksum.empty())
+                            md5_by_filename.emplace(filename, std::move(checksum));
+                        filenames.push_back(std::move(filename));
+                    }
                 }
             }
             return filenames;
@@ -946,6 +974,12 @@ namespace alfs::parser
         BootstrapSetup::extract_bootstrap_setup(book_root, init_system, plan);
     }
 
+    /// @brief Parses package information and installation commands from DocBook XML.
+    ///
+    /// @param resolved_xml_content XML content with entities already expanded.
+    /// @param default_context Execution context assigned to parsed build steps.
+    /// @return Parsed package node, or no value for invalid or unsupported XML.
+    /// @throws None.
     std::optional<PackageNode> BookLoader::parse_package_xml_impl(
         const std::string &resolved_xml_content,
         ExecContext default_context) const
@@ -1095,6 +1129,7 @@ namespace alfs::parser
                 replace_all(
                     cmd_block, "<paper_size>",
                     paper_size_.empty() ? "A4" : paper_size_);
+                replace_all(cmd_block, "<PREFIX>", "/usr");
 
                 if (!cmd_block.empty())
                 {
@@ -1136,8 +1171,10 @@ namespace alfs::parser
             installation_steps = collect_steps(step_scope, command_prefix);
         }
 
+        std::unordered_map<std::string, std::string> package_md5_by_filename;
         std::vector<std::string> package_filenames =
-            extract_package_filenames(download_sect, init_system_);
+            extract_package_filenames(
+                download_sect, init_system_, package_md5_by_filename);
         std::string package_list_filename;
         static const std::regex package_list_filename_pattern(R"(cat\s*>\s*([^\s]+)\s*<<)");
         for (const auto &step : download_steps)
@@ -1159,35 +1196,68 @@ namespace alfs::parser
             R"(for\s+package\s+in\s+\$\(([^)]*)\))");
         static const std::regex package_loop_header_pattern(
             R"(for\s+package\s+in\s+\$\([^)]*\))");
-        std::vector<size_t> package_loop_steps;
-        for (size_t i = 0; i < installation_steps.size(); ++i)
+        const auto find_package_loop_steps = [&]()
         {
-            if (installation_steps[i].commands.size() != 1)
-                continue;
-            std::smatch match;
-            if (std::regex_search(installation_steps[i].commands.front(), match, package_loop_pattern) &&
-                !package_list_filename.empty() &&
-                match[1].str().find(package_list_filename) != std::string::npos &&
-                match[1].str().find("grep") != std::string::npos)
+            std::vector<size_t> loop_steps;
+            for (size_t i = 0; i < installation_steps.size(); ++i)
             {
-                package_loop_steps.push_back(i);
+                if (installation_steps[i].commands.size() != 1)
+                    continue;
+                std::smatch match;
+                if (std::regex_search(
+                        installation_steps[i].commands.front(),
+                        match,
+                        package_loop_pattern) &&
+                    !package_list_filename.empty() &&
+                    match[1].str().find(package_list_filename) != std::string::npos &&
+                    match[1].str().find("grep") != std::string::npos)
+                {
+                    loop_steps.push_back(i);
+                }
             }
-        }
+            return loop_steps;
+        };
+        std::vector<size_t> package_loop_steps = find_package_loop_steps();
 
-        bool split_package_group = !package_filenames.empty() && !package_loop_steps.empty();
-        if (split_package_group)
+        const auto is_wrapper_step = [](const BuildStep &step)
         {
+            if (step.commands.size() != 1)
+                return false;
+            std::string command = trim_text(step.commands.front());
+            const std::size_t prefix_end = command.rfind("&&\n");
+            if (prefix_end != std::string::npos)
+                command = trim_text(command.substr(prefix_end + 3));
+            return command == "bash -e" || command == "exit";
+        };
+        const auto is_contiguous_package_group = [&]()
+        {
+            if (package_filenames.empty() || package_loop_steps.empty())
+                return false;
             const size_t first_loop = package_loop_steps.front();
             const size_t last_loop = package_loop_steps.back();
             for (size_t i = first_loop; i <= last_loop; ++i)
             {
                 if (std::find(package_loop_steps.begin(), package_loop_steps.end(), i) ==
-                    package_loop_steps.end())
+                        package_loop_steps.end() &&
+                    !is_wrapper_step(installation_steps[i]))
                 {
-                    split_package_group = false;
-                    break;
+                    return false;
                 }
             }
+            return true;
+        };
+
+        bool split_package_group = is_contiguous_package_group();
+        if (split_package_group)
+        {
+            installation_steps.erase(
+                std::remove_if(
+                    installation_steps.begin(),
+                    installation_steps.end(),
+                    is_wrapper_step),
+                installation_steps.end());
+            package_loop_steps = find_package_loop_steps();
+            split_package_group = is_contiguous_package_group();
         }
 
         if (split_package_group)
@@ -1248,6 +1318,13 @@ namespace alfs::parser
                     SourceArtifact artifact;
                     artifact.url = download_base_url + filename;
                     artifact.filename = filename;
+                    const auto checksum =
+                        package_md5_by_filename.find(filename);
+                    if (checksum != package_md5_by_filename.end())
+                    {
+                        artifact.hash_algo = "md5";
+                        artifact.checksum = checksum->second;
+                    }
                     node.artifacts.push_back(std::move(artifact));
                 }
             }

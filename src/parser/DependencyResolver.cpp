@@ -9,14 +9,157 @@
 #include <sstream>
 #include <functional>
 #include <limits>
+#include <cctype>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace alfs::parser
 {
+    namespace
+    {
+        /// @brief Quotes a configure flag as one shell argument.
+        ///
+        /// @param flag Configure option to quote.
+        /// @return Single-quoted shell argument with embedded quotes escaped.
+        /// @throws None.
+        std::string shell_quote(std::string_view flag)
+        {
+            std::string quoted = "'";
+            for (const char character : flag)
+            {
+                if (character == '\'')
+                    quoted += "'\\''";
+                else
+                    quoted += character;
+            }
+            quoted += '\'';
+            return quoted;
+        }
+
+        /// @brief Adds matching cycle flags before a configure invocation's command boundary.
+        ///
+        /// @param command Shell command block containing a configure invocation.
+        /// @param rule Cycle-break rule supplying tool-specific or fallback flags.
+        /// @return None.
+        /// @throws None.
+        void inject_configure_flags(
+            std::string &command,
+            const CycleBreakRule &rule)
+        {
+            std::size_t invocation_start = std::string::npos;
+            const std::vector<std::string> *tool_specific_flags = nullptr;
+            const auto consider_invocation =
+                [&](std::string_view invocation,
+                    const std::vector<std::string> &flags)
+            {
+                const std::size_t position = command.find(invocation);
+                if (position != std::string::npos &&
+                    (invocation_start == std::string::npos ||
+                     position < invocation_start))
+                {
+                    invocation_start = position;
+                    tool_specific_flags = &flags;
+                }
+            };
+            consider_invocation("./configure", rule.configure_flags);
+            consider_invocation("meson setup", rule.meson_flags);
+            consider_invocation("cmake", rule.cmake_flags);
+            if (invocation_start == std::string::npos)
+                return;
+
+            const std::vector<std::string> &flags =
+                tool_specific_flags->empty()
+                    ? rule.extra_configure_flags
+                    : *tool_specific_flags;
+            if (flags.empty())
+                return;
+
+            std::size_t boundary = command.size();
+            bool single_quoted = false;
+            bool double_quoted = false;
+            bool escaped = false;
+            for (std::size_t index = invocation_start;
+                 index < command.size();
+                 ++index)
+            {
+                const char character = command[index];
+                if (escaped)
+                {
+                    escaped = false;
+                    continue;
+                }
+                if (character == '\\' && !single_quoted)
+                {
+                    escaped = true;
+                    continue;
+                }
+                if (character == '\'' && !double_quoted)
+                {
+                    single_quoted = !single_quoted;
+                    continue;
+                }
+                if (character == '"' && !single_quoted)
+                {
+                    double_quoted = !double_quoted;
+                    continue;
+                }
+                if (single_quoted || double_quoted)
+                    continue;
+                if (character == '\n' ||
+                    (character == '&' && index + 1 < command.size() &&
+                     command[index + 1] == '&'))
+                {
+                    boundary = index;
+                    break;
+                }
+            }
+
+            const std::string_view invocation_command(
+                command.data() + invocation_start,
+                boundary - invocation_start);
+            std::string flags_to_insert;
+            for (const std::string &flag : flags)
+            {
+                const std::string quoted_flag = shell_quote(flag);
+                if (invocation_command.find(quoted_flag) != std::string_view::npos)
+                {
+                    continue;
+                }
+                if (!flags_to_insert.empty())
+                    flags_to_insert += ' ';
+                flags_to_insert += quoted_flag;
+            }
+            if (flags_to_insert.empty())
+                return;
+
+            std::size_t insertion = boundary;
+            while (insertion > invocation_start &&
+                   (command[insertion - 1] == ' ' ||
+                    command[insertion - 1] == '\t' ||
+                    command[insertion - 1] == '\r'))
+            {
+                --insertion;
+            }
+            if (boundary == command.size() &&
+                insertion > invocation_start &&
+                command[insertion - 1] == '\\')
+            {
+                command.insert(insertion, "\n    " + flags_to_insert);
+            }
+            else
+            {
+                command.insert(insertion, " " + flags_to_insert);
+            }
+        }
+    } // namespace
+
     using namespace alfs::core;
 
     /// @brief Loads two-pass dependency rules from a TOML file.
     ///
     /// @param toml_path Path to the cycle-breaker rules file.
+    /// @return None.
     /// @throws std::runtime_error If the rules file cannot be parsed.
     void DependencyResolver::load_cycle_breakers(const std::filesystem::path &toml_path)
     {
@@ -34,17 +177,23 @@ namespace alfs::parser
                     rule.target = (*t)["target"].value_or("");
                     rule.before = (*t)["before"].value_or("");
                     rule.pass1_id = (*t)["pass1_id"].value_or("");
-
-                    if (auto flags = (*t)["extra_configure_flags"].as_array())
+                    const auto read_flags =
+                        [&](const char *key, std::vector<std::string> &destination)
                     {
-                        for (const auto &f : *flags)
+                        if (auto flags = (*t)[key].as_array())
                         {
-                            if (auto s = f.value<std::string>())
+                            for (const auto &flag : *flags)
                             {
-                                rule.extra_configure_flags.push_back(*s);
+                                if (auto value = flag.value<std::string>())
+                                    destination.push_back(*value);
                             }
                         }
-                    }
+                    };
+                    read_flags("configure_flags", rule.configure_flags);
+                    read_flags("meson_flags", rule.meson_flags);
+                    read_flags("cmake_flags", rule.cmake_flags);
+                    read_flags(
+                        "extra_configure_flags", rule.extra_configure_flags);
 
                     if (!rule.target.empty() && !rule.before.empty() && !rule.pass1_id.empty())
                     {
@@ -197,47 +346,11 @@ namespace alfs::parser
                 pass1.node_id = rule.pass1_id;
                 pass1.pass = 1;
 
-                if (!rule.extra_configure_flags.empty())
+                for (auto &step : pass1.steps)
                 {
-                    for (auto &step : pass1.steps)
+                    for (auto &command : step.commands)
                     {
-                        for (auto &command : step.commands)
-                        {
-                            if (step.role != CommandRole::Configure &&
-                                command.find("./configure") == std::string::npos &&
-                                command.find("meson setup") == std::string::npos &&
-                                command.find("cmake ") == std::string::npos &&
-                                command.find("cmake\t") == std::string::npos &&
-                                !command.starts_with("cmake"))
-                                continue;
-
-                            size_t end = command.size();
-                            while (end > 0 &&
-                                   (command[end - 1] == ' ' || command[end - 1] == '\t' ||
-                                    command[end - 1] == '\r' || command[end - 1] == '\n'))
-                                --end;
-                            command.resize(end);
-                            if (command.empty())
-                                continue;
-                            command += command.back() == '\\' ? "\n    " : " ";
-                            for (size_t flag_index = 0;
-                                 flag_index < rule.extra_configure_flags.size();
-                                 ++flag_index)
-                            {
-                                if (flag_index > 0)
-                                    command += ' ';
-                                command += '\'';
-                                for (const char character :
-                                     rule.extra_configure_flags[flag_index])
-                                {
-                                    if (character == '\'')
-                                        command += "'\\''";
-                                    else
-                                        command += character;
-                                }
-                                command += '\'';
-                            }
-                        }
+                        inject_configure_flags(command, rule);
                     }
                 }
 

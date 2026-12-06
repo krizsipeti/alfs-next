@@ -19,9 +19,14 @@ Use this workflow when `./build/alfs-builder plan` fails with a hard dependency 
      target = "blfs:<target-package>"
      before = "blfs:<prerequisite-package>"
      pass1_id = "blfs:<prerequisite-package>-pass1"
-     extra_configure_flags = ["-D<feature>=disabled"]
+     configure_flags = ["--disable-<feature>"]
+     meson_flags = ["-D<feature>=disabled"]
+     cmake_flags = ["-D<FEATURE>=OFF"]
+     extra_configure_flags = ["<legacy-fallback-flag>"]
      ```
-   - Leave `extra_configure_flags = []` if no additional configure flags are required for the pass-1 bootstrap build.
+   - Use `configure_flags` for autotools `./configure`, `meson_flags` for `meson setup`, and `cmake_flags` for CMake configuration.
+   - `extra_configure_flags` remains supported as a backward-compatible fallback when the detected tool's specific list is absent or empty. Tool-specific flags take precedence.
+   - Omit unused flag keys; leave all flag lists empty if the pass-1 build needs no additional options.
    - Always use explicit book-prefixed node IDs (e.g., `blfs:`, `glfs:`, `slfs:`).
 
 3. **Verify Graph & Hash Integration (`src/parser/DependencyResolver.cpp`):**
