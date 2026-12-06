@@ -1,178 +1,601 @@
 #include "alfs/parser/EntityResolver.hpp"
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <regex>
 #include <sstream>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 
 namespace alfs::parser
 {
-    void EntityResolver::parse_ent_content(const std::string &content, const fs::path &base_dir)
+    namespace
     {
-        size_t pos = 0;
-        while ((pos = content.find("<!ENTITY", pos)) != std::string::npos)
+        /// @brief Trims ASCII whitespace from both ends of a string.
+        ///
+        /// @param value Text to normalize.
+        /// @return The trimmed text.
+        /// @throws None.
+        std::string trim_ascii(std::string value)
         {
-            size_t end_decl = pos + 8;
-            char active_quote = '\0';
-            for (; end_decl < content.size(); ++end_decl)
+            const std::size_t first = value.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos)
             {
-                const char ch = content[end_decl];
+                return {};
+            }
+            const std::size_t last = value.find_last_not_of(" \t\r\n");
+            return value.substr(first, last - first + 1);
+        }
+
+        /// @brief Converts ASCII letters in a string to uppercase.
+        ///
+        /// @param value Text to normalize.
+        /// @return Uppercase text.
+        /// @throws None.
+        std::string uppercase_ascii(std::string value)
+        {
+            std::transform(
+                value.begin(), value.end(), value.begin(),
+                [](unsigned char character)
+                {
+                    return static_cast<char>(std::toupper(character));
+                });
+            return value;
+        }
+
+        /// @brief Finds the position immediately after an XML comment.
+        ///
+        /// @param source Source text containing the comment.
+        /// @param comment_start Offset of the opening `<!--` delimiter.
+        /// @return Offset after `-->`, or `std::string_view::npos` if unclosed.
+        /// @throws None.
+        std::size_t find_comment_end(
+            std::string_view source,
+            std::size_t comment_start)
+        {
+            const std::size_t closing = source.find("-->", comment_start + 4);
+            return closing == std::string_view::npos
+                       ? std::string_view::npos
+                       : closing + 3;
+        }
+
+        /// @brief Finds an entity declaration's closing angle bracket outside quotes.
+        ///
+        /// @param source Entity-file content.
+        /// @param declaration_start Offset of `<!ENTITY`.
+        /// @return Offset of the declaration's closing `>`, or npos when malformed.
+        /// @throws None.
+        std::size_t find_entity_declaration_end(
+            std::string_view source,
+            std::size_t declaration_start)
+        {
+            char active_quote = '\0';
+            for (std::size_t position = declaration_start + 8;
+                 position < source.size();
+                 ++position)
+            {
+                const char character = source[position];
                 if (active_quote != '\0')
                 {
-                    if (ch == active_quote)
+                    if (character == active_quote)
+                    {
                         active_quote = '\0';
-                }
-                else if (ch == '"' || ch == '\'')
-                {
-                    active_quote = ch;
-                }
-                else if (ch == '>')
-                {
-                    break;
-                }
-            }
-            if (end_decl == content.size())
-                break;
-
-            std::string decl = content.substr(pos + 8, end_decl - (pos + 8));
-            pos = end_decl + 1;
-
-            size_t i = decl.find_first_not_of(" \t\r\n");
-            if (i == std::string::npos)
-                continue;
-
-            bool is_param = false;
-            if (decl[i] == '%')
-            {
-                is_param = true;
-                i = decl.find_first_not_of(" \t\r\n", i + 1);
-                if (i == std::string::npos)
+                    }
                     continue;
+                }
+                if (source.substr(position).starts_with("<!--"))
+                {
+                    const std::size_t comment_end =
+                        find_comment_end(source, position);
+                    if (comment_end == std::string_view::npos)
+                    {
+                        return std::string_view::npos;
+                    }
+                    position = comment_end - 1;
+                    continue;
+                }
+                if (character == '"' || character == '\'')
+                {
+                    active_quote = character;
+                }
+                else if (character == '>')
+                {
+                    return position;
+                }
+            }
+            return std::string_view::npos;
+        }
+
+        /// @brief Finds the condition delimiter in a marked-section opening tag.
+        ///
+        /// @param source Entity-file content.
+        /// @param condition_start Offset immediately after `<![`.
+        /// @return Offset of the condition's opening `[`, or npos when malformed.
+        /// @throws None.
+        std::size_t find_condition_delimiter(
+            std::string_view source,
+            std::size_t condition_start)
+        {
+            char active_quote = '\0';
+            for (std::size_t position = condition_start;
+                 position < source.size();
+                 ++position)
+            {
+                const char character = source[position];
+                if (active_quote != '\0')
+                {
+                    if (character == active_quote)
+                    {
+                        active_quote = '\0';
+                    }
+                    continue;
+                }
+                if (source.substr(position).starts_with("<!--"))
+                {
+                    const std::size_t comment_end =
+                        find_comment_end(source, position);
+                    if (comment_end == std::string_view::npos)
+                    {
+                        return std::string_view::npos;
+                    }
+                    position = comment_end - 1;
+                    continue;
+                }
+                if (character == '"' || character == '\'')
+                {
+                    active_quote = character;
+                }
+                else if (character == '[')
+                {
+                    return position;
+                }
+            }
+            return std::string_view::npos;
+        }
+
+        /// @brief Finds the matching `]]>` for a nested conditional marked section.
+        ///
+        /// @param source Entity-file content.
+        /// @param content_start Offset immediately after the opening `[`.
+        /// @return Offset of the matching `]]>`, or npos when malformed.
+        /// @throws None.
+        std::size_t find_conditional_section_end(
+            std::string_view source,
+            std::size_t content_start)
+        {
+            std::size_t depth = 1;
+            char active_quote = '\0';
+            for (std::size_t position = content_start;
+                 position < source.size();)
+            {
+                if (active_quote != '\0')
+                {
+                    if (source[position] == active_quote)
+                    {
+                        active_quote = '\0';
+                    }
+                    ++position;
+                    continue;
+                }
+                if (source.substr(position).starts_with("<!--"))
+                {
+                    position = find_comment_end(source, position);
+                    if (position == std::string_view::npos)
+                    {
+                        return std::string_view::npos;
+                    }
+                    continue;
+                }
+                if (source.substr(position).starts_with("<!["))
+                {
+                    ++depth;
+                    position += 3;
+                    continue;
+                }
+                if (source.substr(position).starts_with("]]>"))
+                {
+                    --depth;
+                    if (depth == 0)
+                    {
+                        return position;
+                    }
+                    position += 3;
+                    continue;
+                }
+                if (source[position] == '"' || source[position] == '\'')
+                {
+                    active_quote = source[position];
+                }
+                ++position;
+            }
+            return std::string_view::npos;
+        }
+
+        /// @brief Finds the opening bracket of a DOCTYPE internal subset.
+        ///
+        /// @param source XML document text.
+        /// @param doctype_start Offset of `<!DOCTYPE`.
+        /// @return Offset of the subset's opening `[`, or npos when absent.
+        /// @throws None.
+        std::size_t find_internal_subset_start(
+            std::string_view source,
+            std::size_t doctype_start)
+        {
+            char active_quote = '\0';
+            for (std::size_t position = doctype_start + 9;
+                 position < source.size();
+                 ++position)
+            {
+                const char character = source[position];
+                if (active_quote != '\0')
+                {
+                    if (character == active_quote)
+                    {
+                        active_quote = '\0';
+                    }
+                    continue;
+                }
+                if (source.substr(position).starts_with("<!--"))
+                {
+                    const std::size_t comment_end =
+                        find_comment_end(source, position);
+                    if (comment_end == std::string_view::npos)
+                    {
+                        return std::string_view::npos;
+                    }
+                    position = comment_end - 1;
+                    continue;
+                }
+                if (character == '"' || character == '\'')
+                {
+                    active_quote = character;
+                }
+                else if (character == '[')
+                {
+                    return position;
+                }
+                else if (character == '>')
+                {
+                    return std::string_view::npos;
+                }
+            }
+            return std::string_view::npos;
+        }
+
+        /// @brief Finds the closing bracket of a DOCTYPE subset outside nested sections.
+        ///
+        /// @param source XML document text.
+        /// @param subset_content_start Offset after the subset's opening `[`.
+        /// @return Offset of the closing `]`, or npos when malformed.
+        /// @throws None.
+        std::size_t find_internal_subset_end(
+            std::string_view source,
+            std::size_t subset_content_start)
+        {
+            std::size_t conditional_depth = 0;
+            char active_quote = '\0';
+            for (std::size_t position = subset_content_start;
+                 position < source.size();)
+            {
+                if (active_quote != '\0')
+                {
+                    if (source[position] == active_quote)
+                    {
+                        active_quote = '\0';
+                    }
+                    ++position;
+                    continue;
+                }
+                if (source.substr(position).starts_with("<!--"))
+                {
+                    position = find_comment_end(source, position);
+                    if (position == std::string_view::npos)
+                    {
+                        return std::string_view::npos;
+                    }
+                    continue;
+                }
+                if (source.substr(position).starts_with("<!["))
+                {
+                    ++conditional_depth;
+                    position += 3;
+                    continue;
+                }
+                if (conditional_depth > 0 &&
+                    source.substr(position).starts_with("]]>"))
+                {
+                    --conditional_depth;
+                    position += 3;
+                    continue;
+                }
+                if (source[position] == '"' || source[position] == '\'')
+                {
+                    active_quote = source[position];
+                }
+                else if (conditional_depth == 0 &&
+                         source.substr(position).starts_with("]>"))
+                {
+                    return position;
+                }
+                ++position;
+            }
+            return std::string_view::npos;
+        }
+    } // namespace
+
+    /// @brief Parses entity declarations and evaluates nested conditional sections.
+    ///
+    /// @param content Entity declaration text to parse.
+    /// @param base_dir Directory used to resolve external entity paths.
+    /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
+    void EntityResolver::parse_ent_content(
+        const std::string &content,
+        const fs::path &base_dir)
+    {
+        const std::string_view source(content);
+        std::size_t position = 0;
+        while (position < source.size())
+        {
+            if (source.substr(position).starts_with("<!--"))
+            {
+                position = find_comment_end(source, position);
+                if (position == std::string_view::npos)
+                {
+                    return;
+                }
+                continue;
             }
 
-            size_t name_end = decl.find_first_of(" \t\r\n", i);
+            if (source.substr(position).starts_with("<!["))
+            {
+                const std::size_t condition_start = position + 3;
+                const std::size_t delimiter =
+                    find_condition_delimiter(source, condition_start);
+                if (delimiter == std::string_view::npos)
+                {
+                    return;
+                }
+                const std::size_t section_end =
+                    find_conditional_section_end(source, delimiter + 1);
+                if (section_end == std::string_view::npos)
+                {
+                    return;
+                }
+
+                const std::string condition = uppercase_ascii(trim_ascii(
+                    expand(std::string(
+                        source.substr(condition_start, delimiter - condition_start)))));
+                if (condition == "INCLUDE")
+                {
+                    parse_ent_content(
+                        std::string(source.substr(
+                            delimiter + 1, section_end - delimiter - 1)),
+                        base_dir);
+                }
+                position = section_end + 3;
+                continue;
+            }
+
+            if (!source.substr(position).starts_with("<!ENTITY") ||
+                (position + 8 < source.size() &&
+                 !std::isspace(static_cast<unsigned char>(source[position + 8]))))
+            {
+                ++position;
+                continue;
+            }
+
+            const std::size_t declaration_end =
+                find_entity_declaration_end(source, position);
+            if (declaration_end == std::string_view::npos)
+            {
+                return;
+            }
+            const std::string declaration(
+                source.substr(position + 8, declaration_end - position - 8));
+            position = declaration_end + 1;
+
+            std::size_t value_start =
+                declaration.find_first_not_of(" \t\r\n");
+            if (value_start == std::string::npos)
+            {
+                continue;
+            }
+
+            bool is_parameter = false;
+            if (declaration[value_start] == '%')
+            {
+                is_parameter = true;
+                value_start =
+                    declaration.find_first_not_of(" \t\r\n", value_start + 1);
+                if (value_start == std::string::npos)
+                {
+                    continue;
+                }
+            }
+
+            const std::size_t name_end =
+                declaration.find_first_of(" \t\r\n", value_start);
             if (name_end == std::string::npos)
-                continue;
-
-            std::string name = decl.substr(i, name_end - i);
-            size_t val_start = decl.find_first_not_of(" \t\r\n", name_end);
-            if (val_start == std::string::npos)
-                continue;
-
-            if (decl.compare(val_start, 6, "SYSTEM") == 0)
             {
-                size_t q1 = decl.find_first_of("\"'", val_start + 6);
-                if (q1 != std::string::npos)
+                continue;
+            }
+            const std::string name =
+                declaration.substr(value_start, name_end - value_start);
+            value_start =
+                declaration.find_first_not_of(" \t\r\n", name_end);
+            if (value_start == std::string::npos)
+            {
+                continue;
+            }
+
+            if (declaration.compare(value_start, 6, "SYSTEM") == 0)
+            {
+                const std::size_t path_quote =
+                    declaration.find_first_of("\"'", value_start + 6);
+                if (path_quote != std::string::npos && !base_dir.empty())
                 {
-                    char quote = decl[q1];
-                    size_t q2 = decl.find(quote, q1 + 1);
-                    if (q2 != std::string::npos && !base_dir.empty())
+                    const char quote = declaration[path_quote];
+                    const std::size_t path_end =
+                        declaration.find(quote, path_quote + 1);
+                    if (path_end != std::string::npos)
                     {
-                        std::string rel_file = decl.substr(q1 + 1, q2 - q1 - 1);
-                        load_ent_file(base_dir / rel_file);
+                        load_ent_file(base_dir / declaration.substr(
+                            path_quote + 1, path_end - path_quote - 1));
                     }
                 }
                 continue;
             }
 
-            char quote = decl[val_start];
-            if (quote == '"' || quote == '\'')
+            const char quote = declaration[value_start];
+            if (quote != '"' && quote != '\'')
             {
-                size_t val_end = decl.rfind(quote);
-                if (val_end != std::string::npos && val_end > val_start)
-                {
-                    std::string value = decl.substr(val_start + 1, val_end - val_start - 1);
-                    if (is_param)
-                    {
-                        entities_["%" + name] = std::move(value);
-                    }
-                    else
-                    {
-                        entities_[name] = std::move(value);
-                    }
-                }
+                continue;
             }
+            const std::size_t value_end = declaration.find(quote, value_start + 1);
+            if (value_end == std::string::npos)
+            {
+                continue;
+            }
+            std::string value =
+                declaration.substr(value_start + 1, value_end - value_start - 1);
+            entities_[is_parameter ? "%" + name : name] = std::move(value);
         }
     }
 
+    /// @brief Loads entity declarations from one external entity file.
+    ///
+    /// @param ent_path Entity file to parse; missing files are ignored.
+    /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
     void EntityResolver::load_ent_file(const std::filesystem::path &ent_path)
     {
         if (!fs::exists(ent_path) || !fs::is_regular_file(ent_path))
-            return;
-
-        std::ifstream in(ent_path);
-        std::stringstream buf;
-        buf << in.rdbuf();
-        parse_ent_content(buf.str(), ent_path.parent_path());
-    }
-
-    void EntityResolver::load_inline_doctype(const std::string &raw_xml, const std::filesystem::path &base_dir)
-    {
-        size_t dt_start = raw_xml.find("<!DOCTYPE");
-        if (dt_start == std::string::npos)
-            return;
-
-        size_t bracket_open = raw_xml.find('[', dt_start);
-        size_t dt_end = raw_xml.find("]>", dt_start);
-        if (bracket_open != std::string::npos && dt_end != std::string::npos && dt_end > bracket_open)
         {
-            parse_ent_content(raw_xml.substr(bracket_open + 1, dt_end - bracket_open - 1), base_dir);
+            return;
         }
+
+        std::ifstream input(ent_path);
+        std::stringstream buffer;
+        buffer << input.rdbuf();
+        parse_ent_content(buffer.str(), ent_path.parent_path());
     }
 
+    /// @brief Loads declarations from an XML document's internal DOCTYPE subset.
+    ///
+    /// @param raw_xml XML content containing an optional internal subset.
+    /// @param base_dir Directory used to resolve external entity paths.
+    /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
+    void EntityResolver::load_inline_doctype(
+        const std::string &raw_xml,
+        const std::filesystem::path &base_dir)
+    {
+        const std::string_view source(raw_xml);
+        const std::size_t doctype_start = source.find("<!DOCTYPE");
+        if (doctype_start == std::string_view::npos)
+        {
+            return;
+        }
+        const std::size_t subset_start =
+            find_internal_subset_start(source, doctype_start);
+        if (subset_start == std::string_view::npos)
+        {
+            return;
+        }
+        const std::size_t subset_end =
+            find_internal_subset_end(source, subset_start + 1);
+        if (subset_end == std::string_view::npos)
+        {
+            return;
+        }
+        parse_ent_content(
+            std::string(source.substr(
+                subset_start + 1, subset_end - subset_start - 1)),
+            base_dir);
+    }
+
+    /// @brief Loads all entity files beneath a book root in deterministic order.
+    ///
+    /// @param book_root Directory containing DocBook entity files.
+    /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
     void EntityResolver::load_book_entities(const std::filesystem::path &book_root)
     {
         if (!fs::exists(book_root))
+        {
             return;
+        }
 
+        std::vector<fs::path> entity_paths;
         for (const auto &entry : fs::recursive_directory_iterator(book_root))
         {
             if (entry.is_regular_file() && entry.path().extension() == ".ent")
             {
-                load_ent_file(entry.path());
+                entity_paths.push_back(entry.path());
             }
+        }
+        std::sort(entity_paths.begin(), entity_paths.end());
+        for (const fs::path &entity_path : entity_paths)
+        {
+            load_ent_file(entity_path);
         }
     }
 
+    /// @brief Expands declared general and parameter entities in XML content.
+    ///
+    /// @param raw_xml XML text containing entity references.
+    /// @return XML text with known entity references expanded.
+    /// @throws None.
     std::string EntityResolver::expand(const std::string &raw_xml) const
     {
         std::string result = raw_xml;
-        std::regex ref_rx(R"((&|%)([a-zA-Z0-9._-]+);)");
+        const std::regex reference_expression(R"((&|%)([a-zA-Z0-9._-]+);)");
 
         for (int pass = 0; pass < 8; ++pass)
         {
             bool replaced = false;
             std::string next;
             next.reserve(result.size());
-            size_t last_pos = 0;
+            std::size_t last_position = 0;
 
-            auto begin = std::sregex_iterator(result.begin(), result.end(), ref_rx);
-            auto end = std::sregex_iterator();
-            for (auto it = begin; it != end; ++it)
+            const auto begin = std::sregex_iterator(
+                result.begin(), result.end(), reference_expression);
+            const auto end = std::sregex_iterator();
+            for (auto reference = begin; reference != end; ++reference)
             {
-                next.append(result, last_pos, static_cast<size_t>(it->position()) - last_pos);
-                std::string prefix = (*it)[1].str();
-                std::string name = (*it)[2].str();
-                std::string lookup_key = (prefix == "%") ? ("%" + name) : name;
+                next.append(
+                    result,
+                    last_position,
+                    static_cast<std::size_t>(reference->position()) - last_position);
+                const std::string prefix = (*reference)[1].str();
+                const std::string name = (*reference)[2].str();
+                const std::string lookup_key =
+                    prefix == "%" ? "%" + name : name;
 
-                if (auto found = entities_.find(lookup_key); found != entities_.end())
+                if (const auto found = entities_.find(lookup_key);
+                    found != entities_.end())
                 {
                     next += found->second;
                     replaced = true;
                 }
                 else
                 {
-                    next += it->str();
+                    next += reference->str();
                 }
-                last_pos = static_cast<size_t>(it->position() + it->length());
+                last_position = static_cast<std::size_t>(
+                    reference->position() + reference->length());
             }
-            next.append(result, last_pos, result.size() - last_pos);
+            next.append(
+                result,
+                last_position,
+                result.size() - last_position);
             result = std::move(next);
             if (!replaced)
+            {
                 break;
+            }
         }
         return result;
     }
-
 } // namespace alfs::parser

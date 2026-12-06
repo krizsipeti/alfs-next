@@ -1,5 +1,6 @@
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
+#include "alfs/parser/EntityResolver.hpp"
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -20,6 +21,42 @@ int main()
                            ("alfs-next-book-order-" +
                             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(temp_root);
+
+    const auto entity_root = temp_root / "conditional-entities";
+    fs::create_directories(entity_root);
+    {
+        std::ofstream entities(entity_root / "general.ent");
+        entities << R"ENTITY(<!ENTITY % development "INCLUDE">
+<!ENTITY % release "IGNORE">
+<!ENTITY % systemd "INCLUDE">
+<!ENTITY % sysv "IGNORE">
+<!ENTITY % relnum "11.3">
+<!ENTITY patch-root "https://linuxfromscratch.org">
+<!ENTITY patch-url "&patch-root;/patches/blfs/&patch-version;">
+<![ %development; [
+  <![ %systemd; [
+    <!ENTITY patch-version "svn">
+  ]]>
+]]>
+<![ %release; [
+  <![ %systemd; [
+    <!ENTITY patch-version "%relnum;">
+  ]]>
+]]>
+<!-- <!ENTITY patch-version "0.0"> -->
+)ENTITY";
+    }
+    alfs::parser::EntityResolver conditional_entities;
+    conditional_entities.load_book_entities(entity_root);
+    assert(conditional_entities.expand("&patch-root;") ==
+           "https://linuxfromscratch.org");
+    const std::string expanded_patch_url =
+        conditional_entities.expand("&patch-url;");
+    assert(expanded_patch_url ==
+           "https://linuxfromscratch.org/patches/blfs/svn");
+    assert(expanded_patch_url.find("11.3") == std::string::npos);
+    assert(expanded_patch_url.find("0.0") == std::string::npos);
+    assert(conditional_entities.expand("%relnum;") == "11.3");
 
     {
         std::ofstream index(temp_root / "index.xml");
