@@ -20,21 +20,6 @@ namespace alfs::tui
 {
     namespace
     {
-        /// @brief Checks whether text contains a case-insensitive substring.
-        ///
-        /// @param text Text searched for the query.
-        /// @param query Substring to locate.
-        /// @return True when the query occurs in the text, ignoring letter case.
-        bool contains_case_insensitive(std::string_view text, std::string_view query)
-        {
-            return std::search(
-                       text.begin(), text.end(), query.begin(), query.end(),
-                       [](unsigned char left, unsigned char right)
-                       {
-                           return std::tolower(left) == std::tolower(right);
-                       }) != text.end();
-        }
-
         const ftxui::Color kMcBlue = ftxui::Color::RGB(24, 68, 156);
         const ftxui::Color kMcCyan = ftxui::Color::RGB(0, 170, 170);
         const ftxui::Color kMcActiveTab = ftxui::Color::RGB(0, 115, 115);
@@ -189,7 +174,6 @@ namespace alfs::tui
         auto screen = ScreenInteractive::Fullscreen();
         bool saved = false;
         bool show_info_pane = Terminal::Size().dimx >= 100;
-        bool show_selected_only = false;
         std::string distro_name = config.name;
         std::string target_arch = config.target_arch;
         std::string jobs_text = std::to_string(config.jobs);
@@ -228,457 +212,67 @@ namespace alfs::tui
             config.selected_packages,
             config.include_recommended,
             config.include_optional);
-
-        std::unordered_set<std::string> selected_set;
-        for (const auto &selected : config.selected_packages)
-        {
-            if (!selected.starts_with("lfs:") && !selected.starts_with("mlfs:"))
-                selected_set.insert(selected);
-        }
-        struct PackageMenuNode
-        {
-            std::string title;
-            std::vector<PackageMenuNode> children;
-            std::vector<size_t> package_indexes;
-        };
-        struct MenuEntry
-        {
-            const PackageMenuNode *submenu = nullptr;
-            size_t package_index = 0;
-            bool is_submenu = false;
-            bool is_back = false;
-        };
-
-        std::string search_query;
-        std::unordered_set<std::string> implied_set;
-        std::unordered_map<std::string, std::unordered_set<std::string>> required_by;
-        const std::array<core::BookSource, 5> book_sources = {
-            core::BookSource::LFS,
-            core::BookSource::MLFS,
-            core::BookSource::BLFS,
-            core::BookSource::GLFS,
-            core::BookSource::SLFS};
-        const std::vector<std::string> book_names = {"LFS", "MLFS", "BLFS", "GLFS", "SLFS"};
-        std::vector<std::string> book_tab_labels = {
-            "1:LFS", "2:MLFS", "3:BLFS", "4:GLFS", "5:SLFS"};
-        std::array<PackageMenuNode, 5> package_trees;
-        std::array<std::vector<const PackageMenuNode *>, 5> navigation_stacks;
-        std::array<std::vector<MenuEntry>, 5> menu_entries;
-        std::array<std::vector<std::string>, 5> display_labels;
-        std::array<int, 5> selected_indexes = {};
         int active_book = 0;
-        std::unordered_map<std::string, size_t> package_indexes_by_node_id;
-        std::unordered_map<std::string, std::vector<size_t>> package_indexes_by_xml_id;
-        for (size_t package_index = 0; package_index < available_packages.size(); ++package_index)
-        {
-            const auto &pkg = available_packages[package_index];
-            if (!pkg.buildable)
-                continue;
-            package_indexes_by_node_id.emplace(pkg.node_id, package_index);
-            package_indexes_by_xml_id[pkg.xml_id].push_back(package_index);
-        }
-
-        for (size_t package_index = 0; package_index < available_packages.size(); ++package_index)
-        {
-            const auto &pkg = available_packages[package_index];
-            if (!pkg.buildable)
-                continue;
-            const auto book_index = static_cast<size_t>(
-                std::find(book_sources.begin(), book_sources.end(), pkg.book) - book_sources.begin());
-            if (book_index >= package_trees.size())
-                continue;
-
-            PackageMenuNode *folder = &package_trees[book_index];
-            for (const auto &title : pkg.menu_path)
-            {
-                auto child = std::find_if(
-                    folder->children.begin(), folder->children.end(),
-                    [&](const PackageMenuNode &candidate) { return candidate.title == title; });
-                if (child == folder->children.end())
-                {
-                    folder->children.push_back({title, {}, {}});
-                    child = std::prev(folder->children.end());
-                }
-                folder = &*child;
-            }
-            folder->package_indexes.push_back(package_index);
-        }
-
-        auto package_title = [](const core::PackageNode &pkg)
-        {
-            return pkg.name.empty() ? pkg.xml_id : pkg.name;
-        };
-
-        /// @brief Resolves a package dependency reference using node IDs and book-local XML IDs.
-        ///
-        /// @param reference Fully qualified node ID or unprefixed package XML ID.
-        /// @param source Package whose book is preferred for an unprefixed reference, if any.
-        /// @return The matching buildable package, or nullptr when no unambiguous match exists.
-        /// @throws None.
-        auto resolve_package_reference = [&](std::string_view reference,
-                                             const core::PackageNode *source)
-            -> const core::PackageNode *
-        {
-            const auto node_match = package_indexes_by_node_id.find(std::string(reference));
-            if (node_match != package_indexes_by_node_id.end())
-                return &available_packages[node_match->second];
-            if (reference.find(':') != std::string_view::npos)
-                return nullptr;
-
-            const auto xml_matches = package_indexes_by_xml_id.find(std::string(reference));
-            if (xml_matches == package_indexes_by_xml_id.end())
-                return nullptr;
-
-            if (source)
-            {
-                for (const size_t index : xml_matches->second)
-                {
-                    if (available_packages[index].book == source->book)
-                        return &available_packages[index];
-                }
-            }
-            if (xml_matches->second.size() == 1)
-                return &available_packages[xml_matches->second.front()];
-
-            for (const size_t index : xml_matches->second)
-            {
-                const auto &candidate = available_packages[index];
-                if (candidate.book == core::BookSource::LFS ||
-                    candidate.book == core::BookSource::MLFS)
-                    return &candidate;
-            }
-            return nullptr;
-        };
-
-        /// @brief Recomputes implied packages and the selected roots that require each package.
-        ///
-        /// @return None.
-        /// @throws None.
-        auto recompute_implied = [&]
-        {
-            implied_set.clear();
-            required_by.clear();
-            for (const auto &selected_id : selected_set)
-            {
-                const auto *root = resolve_package_reference(selected_id, nullptr);
-                if (!root)
-                    continue;
-
-                const auto root_index = package_indexes_by_node_id.at(root->node_id);
-                std::vector<size_t> pending = {root_index};
-                std::unordered_set<size_t> visited = {root_index};
-                while (!pending.empty())
-                {
-                    const size_t current_index = pending.back();
-                    pending.pop_back();
-                    const auto &current = available_packages[current_index];
-                    auto follow_dependencies = [&](const std::vector<std::string> &references)
-                    {
-                        for (const auto &reference : references)
-                        {
-                            const auto *dependency =
-                                resolve_package_reference(reference, &current);
-                            if (!dependency)
-                                continue;
-
-                            required_by[dependency->node_id].insert(root->node_id);
-                            if (!selected_set.contains(dependency->node_id))
-                                implied_set.insert(dependency->node_id);
-
-                            const size_t dependency_index =
-                                package_indexes_by_node_id.at(dependency->node_id);
-                            if (visited.insert(dependency_index).second)
-                                pending.push_back(dependency_index);
-                        }
-                    };
-
-                    follow_dependencies(current.dependencies.required);
-                    if (config.include_recommended)
-                        follow_dependencies(current.dependencies.recommended);
-                    if (config.include_optional)
-                        follow_dependencies(current.dependencies.optional);
-                }
-            }
-        };
-
-        /// @brief Builds a display path from a package's menu hierarchy.
-        ///
-        /// @param pkg Package whose menu path is formatted.
-        /// @return Slash-separated menu path, or an empty string for a root package.
-        /// @throws None.
-        auto package_path = [](const core::PackageNode &pkg)
-        {
-            std::string path;
-            for (const auto &title : pkg.menu_path)
-            {
-                if (!path.empty())
-                    path += " / ";
-                path += title;
-            }
-            return path;
-        };
-
-        /// @brief Returns the marker used to distinguish base, explicit, and implied packages.
-        ///
-        /// @param pkg Package whose selection state is displayed.
-        /// @return The appropriate package-list marker.
-        /// @throws None.
-        auto package_marker = [&](const core::PackageNode &pkg)
-        {
-            if (pkg.book == core::BookSource::LFS ||
-                pkg.book == core::BookSource::MLFS)
-                return std::string("[BASE] ");
-            if (selected_set.contains(pkg.node_id))
-                return std::string("[X] ");
-            if (implied_set.contains(pkg.node_id))
-                return std::string("[DEP] ");
-            return std::string("[ ] ");
-        };
-
-        /// @brief Recomputes dependency state and rebuilds package lists and tab labels.
-        ///
-        /// @return None.
-        /// @throws None.
-        auto rebuild_lists = [&]
-        {
-            recompute_implied();
-            std::array<size_t, 5> selected_counts = {};
-            for (const auto &pkg : available_packages)
-            {
-                if (!selected_set.contains(pkg.node_id) ||
-                    pkg.book == core::BookSource::LFS ||
-                    pkg.book == core::BookSource::MLFS)
-                    continue;
-
-                const auto book = std::find(book_sources.begin(), book_sources.end(), pkg.book);
-                if (book != book_sources.end())
-                    ++selected_counts[static_cast<size_t>(book - book_sources.begin())];
-            }
-            for (size_t book_index = 0; book_index < book_names.size(); ++book_index)
-            {
-                book_tab_labels[book_index] =
-                    std::to_string(book_index + 1) + ":" + book_names[book_index];
-                if (selected_counts[book_index] > 0)
-                    book_tab_labels[book_index] +=
-                        "(" + std::to_string(selected_counts[book_index]) + ")";
-            }
-
-            for (size_t book_index = 0; book_index < book_sources.size(); ++book_index)
-            {
-                menu_entries[book_index].clear();
-                display_labels[book_index].clear();
-
-                if (search_query.empty() && !show_selected_only)
-                {
-                    const PackageMenuNode *folder = &package_trees[book_index];
-                    if (!navigation_stacks[book_index].empty())
-                    {
-                        folder = navigation_stacks[book_index].back();
-                        menu_entries[book_index].push_back({nullptr, 0, false, true});
-                        display_labels[book_index].push_back("[..] Back to parent");
-                    }
-                    for (const auto &child : folder->children)
-                    {
-                        menu_entries[book_index].push_back({&child, 0, true});
-                        display_labels[book_index].push_back("[+] " + child.title);
-                    }
-
-                    for (const size_t package_index : folder->package_indexes)
-                    {
-                        const auto &pkg = available_packages[package_index];
-                        menu_entries[book_index].push_back({nullptr, package_index, false});
-                        display_labels[book_index].push_back(
-                            package_marker(pkg) + package_title(pkg));
-                    }
-                }
-                else
-                {
-                    for (size_t package_index = 0; package_index < available_packages.size(); ++package_index)
-                    {
-                        const auto &pkg = available_packages[package_index];
-                        if (!pkg.buildable || pkg.book != book_sources[book_index])
-                            continue;
-                        if (show_selected_only &&
-                            !selected_set.contains(pkg.node_id) &&
-                            !implied_set.contains(pkg.node_id))
-                            continue;
-
-                        if (!search_query.empty())
-                        {
-                            bool matches =
-                                contains_case_insensitive(pkg.node_id, search_query) ||
-                                contains_case_insensitive(pkg.name, search_query);
-                            for (const auto &title : pkg.menu_path)
-                                matches = matches ||
-                                          contains_case_insensitive(title, search_query);
-                            if (!matches)
-                                continue;
-                        }
-
-                        menu_entries[book_index].push_back({nullptr, package_index, false});
-                        const std::string path = package_path(pkg);
-                        const std::string display_title =
-                            path.empty() ? package_title(pkg) : path + " / " + package_title(pkg);
-                        display_labels[book_index].push_back(
-                            package_marker(pkg) + display_title);
-                    }
-                }
-                if (selected_indexes[book_index] >= static_cast<int>(display_labels[book_index].size()))
-                {
-                    selected_indexes[book_index] = std::max(
-                        0, static_cast<int>(display_labels[book_index].size()) - 1);
-                }
-            }
-        };
-        rebuild_lists();
-
-        /// @brief Moves one book's package browser to its parent and restores the exited folder selection.
-        ///
-        /// @param book_index Index of the book whose folder stack is being changed.
-        /// @return None.
-        /// @throws None.
-        auto navigate_up = [&](size_t book_index)
-        {
-            if (navigation_stacks[book_index].empty())
-                return;
-
-            const PackageMenuNode *previous_folder = navigation_stacks[book_index].back();
-            navigation_stacks[book_index].pop_back();
-            rebuild_lists();
-            const auto folder = std::find_if(
-                menu_entries[book_index].begin(), menu_entries[book_index].end(),
-                [previous_folder](const MenuEntry &entry)
-                {
-                    return entry.is_submenu && entry.submenu == previous_folder;
-                });
-            if (folder != menu_entries[book_index].end())
-            {
-                selected_indexes[book_index] = static_cast<int>(
-                    std::distance(menu_entries[book_index].begin(), folder));
-            }
-        };
-
-        /// @brief Opens the highlighted folder and starts its menu at the parent entry.
-        ///
-        /// @param book_index Index of the book whose highlighted folder is being opened.
-        /// @return True when a folder was opened; otherwise false.
-        /// @throws None.
-        auto open_selected_folder = [&](size_t book_index)
-        {
-            const int selected_index = selected_indexes[book_index];
-            if (selected_index < 0 ||
-                selected_index >= static_cast<int>(menu_entries[book_index].size()))
-                return false;
-
-            const MenuEntry &entry =
-                menu_entries[book_index][static_cast<size_t>(selected_index)];
-            if (!entry.is_submenu)
-                return false;
-
-            navigation_stacks[book_index].push_back(entry.submenu);
-            selected_indexes[book_index] = 0;
-            rebuild_lists();
-            return true;
-        };
-
-        /// @brief Describes the current package-list mode or hierarchical folder path.
-        ///
-        /// @param book_index Index of the active book.
-        /// @return Search, selected-only, or current-folder breadcrumb text.
-        /// @throws None.
-        auto package_breadcrumb = [&](size_t book_index)
-        {
-            if (show_selected_only && !search_query.empty())
-                return std::string("[SELECTED ONLY] Search results");
-            if (show_selected_only)
-                return std::string("[SELECTED ONLY]");
-            if (!search_query.empty())
-                return std::string("Search results");
-            if (navigation_stacks[book_index].empty())
-                return std::string("Browse by part and chapter");
-
-            std::string breadcrumb;
-            for (const auto *node : navigation_stacks[book_index])
-            {
-                if (!breadcrumb.empty())
-                    breadcrumb += " / ";
-                breadcrumb += node->title;
-            }
-            return breadcrumb;
-        };
 
         InputOption search_opt;
         search_opt.transform = mc_input_option().transform;
         search_opt.on_change = [&]
         {
-            for (auto &stack : navigation_stacks)
-                stack.clear();
-            browser.set_search_query(search_query);
-            rebuild_lists();
+            browser.set_search_query(browser.search_query);
         };
-        auto search_box = Input(&search_query, "Filter packages in all books...", search_opt);
+        auto search_box = Input(
+            &browser.search_query,
+            "Filter packages in all books...",
+            search_opt);
 
         Components package_pages;
-        for (size_t book_index = 0; book_index < book_sources.size(); ++book_index)
+        for (size_t book_index = 0; book_index < browser.package_trees.size(); ++book_index)
         {
             MenuOption menu_opt;
             menu_opt.entries_option.transform = mc_menu_entry;
             menu_opt.on_enter = [&, book_index]
             {
-                const int selected_index = selected_indexes[book_index];
+                const int selected_index = browser.selected_indexes[book_index];
                 if (selected_index < 0 ||
-                    selected_index >= static_cast<int>(menu_entries[book_index].size()))
+                    selected_index >= static_cast<int>(browser.menu_entries[book_index].size()))
                     return;
 
-                const MenuEntry entry = menu_entries[book_index][static_cast<size_t>(selected_index)];
+                const PackageMenuEntry entry =
+                    browser.menu_entries[book_index][static_cast<size_t>(selected_index)];
                 if (entry.is_back)
                 {
-                    navigate_up(book_index);
+                    browser.navigate_up(book_index);
                     return;
                 }
                 else if (entry.is_submenu)
                 {
-                    open_selected_folder(book_index);
+                    browser.open_selected_folder(book_index);
                     return;
                 }
                 else
                 {
                     const auto &pkg = available_packages[entry.package_index];
-                    if (pkg.book == core::BookSource::LFS ||
-                        pkg.book == core::BookSource::MLFS)
-                        return;
-                    if (selected_set.contains(pkg.node_id))
-                        selected_set.erase(pkg.node_id);
-                    else
-                        selected_set.insert(pkg.node_id);
                     browser.toggle_package(pkg);
                 }
-                rebuild_lists();
             };
-            auto pkg_menu = Menu(&display_labels[book_index], &selected_indexes[book_index], menu_opt);
+            auto pkg_menu = Menu(
+                &browser.display_labels[book_index],
+                &browser.selected_indexes[book_index],
+                menu_opt);
             auto pkg_menu_events = CatchEvent(pkg_menu, [&, book_index](Event event)
             {
                 if (event != Event::Character(' '))
                     return false;
-                const int selected_index = selected_indexes[book_index];
+                const int selected_index = browser.selected_indexes[book_index];
                 if (selected_index < 0 ||
-                    selected_index >= static_cast<int>(menu_entries[book_index].size()))
+                    selected_index >= static_cast<int>(browser.menu_entries[book_index].size()))
                     return true;
-                const MenuEntry entry =
-                    menu_entries[book_index][static_cast<size_t>(selected_index)];
+                const PackageMenuEntry entry =
+                    browser.menu_entries[book_index][static_cast<size_t>(selected_index)];
                 if (entry.is_back || entry.is_submenu)
                     return true;
                 const auto &pkg = available_packages[entry.package_index];
-                if (pkg.book != core::BookSource::LFS &&
-                    pkg.book != core::BookSource::MLFS)
-                {
-                    if (selected_set.contains(pkg.node_id))
-                        selected_set.erase(pkg.node_id);
-                    else
-                        selected_set.insert(pkg.node_id);
-                    browser.toggle_package(pkg);
-                    rebuild_lists();
-                }
+                browser.toggle_package(pkg);
                 return true;
             });
             auto page_content = Container::Vertical({pkg_menu_events});
@@ -688,14 +282,14 @@ namespace alfs::tui
             /// @throws None.
             package_pages.push_back(Renderer(page_content, [&, book_index, pkg_menu_events]
                                              {
-                const std::string breadcrumb = package_breadcrumb(book_index);
+                const std::string breadcrumb = browser.breadcrumb(book_index);
                 Element list_content;
-                if (display_labels[book_index].empty())
+                if (browser.display_labels[book_index].empty())
                 {
                     const std::string empty_message =
-                        show_selected_only && search_query.empty()
+                        browser.show_selected_only && browser.search_query.empty()
                             ? "No selected or implied packages in this book."
-                            : search_query.empty() && !show_selected_only
+                            : browser.search_query.empty() && !browser.show_selected_only
                                   ? "No packages in this section."
                                   : "No packages match the search.";
                     list_content = vbox({
@@ -719,17 +313,17 @@ namespace alfs::tui
                     return left_pane | flex | kMcPanelBackground;
 
                 Elements inspector_lines;
-                const int selected_index = selected_indexes[book_index];
+                const int selected_index = browser.selected_indexes[book_index];
                 if (selected_index < 0 ||
-                    selected_index >= static_cast<int>(menu_entries[book_index].size()))
+                    selected_index >= static_cast<int>(browser.menu_entries[book_index].size()))
                 {
                     inspector_lines.push_back(
                         text("Select a folder or package to inspect.") | dim);
                 }
                 else
                 {
-                    const MenuEntry &entry =
-                        menu_entries[book_index][static_cast<size_t>(selected_index)];
+                    const PackageMenuEntry &entry =
+                        browser.menu_entries[book_index][static_cast<size_t>(selected_index)];
                     if (entry.is_back)
                     {
                         inspector_lines.push_back(text("Back to parent") |
@@ -741,18 +335,8 @@ namespace alfs::tui
                     }
                     else if (entry.is_submenu)
                     {
-                        size_t subfolder_count = 0;
-                        size_t package_count = 0;
-                        std::vector<const PackageMenuNode *> pending = {entry.submenu};
-                        while (!pending.empty())
-                        {
-                            const PackageMenuNode *folder = pending.back();
-                            pending.pop_back();
-                            package_count += folder->package_indexes.size();
-                            subfolder_count += folder->children.size();
-                            for (const auto &child : folder->children)
-                                pending.push_back(&child);
-                        }
+                        const auto [subfolder_count, package_count] =
+                            browser.folder_counts(entry.submenu);
                         inspector_lines.push_back(
                             text(entry.submenu->title) | color(Color::Yellow) | bold);
                         inspector_lines.push_back(text(
@@ -766,7 +350,8 @@ namespace alfs::tui
                     {
                         const auto &pkg = available_packages[entry.package_index];
                         inspector_lines.push_back(
-                            paragraph(package_title(pkg)) | color(Color::Yellow) | bold);
+                            paragraph(PackageBrowserState::package_title(pkg)) |
+                            color(Color::Yellow) | bold);
                         inspector_lines.push_back(paragraph("ID: " + pkg.node_id));
                         switch (pkg.context)
                         {
@@ -787,22 +372,16 @@ namespace alfs::tui
                             inspector_lines.push_back(
                                 text("[BASE] Included by profile") | bold);
                         }
-                        else if (selected_set.contains(pkg.node_id))
+                        else if (browser.is_explicitly_selected(pkg.node_id))
                         {
                             inspector_lines.push_back(
                                 text("[X] Explicitly selected") |
                                 color(Color::Yellow) | bold);
                         }
-                        else if (implied_set.contains(pkg.node_id))
+                        else if (browser.is_implied(pkg.node_id))
                         {
-                            std::vector<std::string> parents;
-                            const auto requiring = required_by.find(pkg.node_id);
-                            if (requiring != required_by.end())
-                            {
-                                parents.assign(
-                                    requiring->second.begin(), requiring->second.end());
-                                std::sort(parents.begin(), parents.end());
-                            }
+                            const std::vector<std::string> parents =
+                                browser.required_by_roots(pkg.node_id);
                             std::string parent_list;
                             for (const auto &parent : parents)
                             {
@@ -883,7 +462,7 @@ namespace alfs::tui
         };
         book_tab_option.on_enter = [&] { active_book = focused_book; };
         auto book_navigation = Menu(
-            &book_tab_labels, &focused_book, book_tab_option);
+            &browser.book_tab_labels, &focused_book, book_tab_option);
         auto package_tabs = Container::Tab(std::move(package_pages), &active_book);
 
         int active_main_page = 0;
@@ -924,7 +503,6 @@ namespace alfs::tui
         /// @throws None.
         recommended_option.on_change = [&] {
             browser.set_include_recommended(config.include_recommended);
-            rebuild_lists();
         };
         auto toggle_rec = Checkbox(
             "Include Recommended Dependencies", &config.include_recommended,
@@ -936,7 +514,6 @@ namespace alfs::tui
         /// @throws None.
         optional_option.on_change = [&] {
             browser.set_include_optional(config.include_optional);
-            rebuild_lists();
         };
         auto toggle_opt = Checkbox(
             "Include Optional Dependencies", &config.include_optional,
@@ -1109,7 +686,9 @@ namespace alfs::tui
             return vbox({
                        render_input_row("Search:", search_box),
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                       text("Book: " + book_names[static_cast<size_t>(active_book)]) |
+                       text("Book: " + std::array<std::string, 5>{
+                           "LFS", "MLFS", "BLFS", "GLFS", "SLFS"}[
+                           static_cast<size_t>(active_book)]) |
                            color(Color::Yellow) | bold,
                        package_tabs->Render() | flex | kMcPanelBackground,
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
@@ -1214,7 +793,7 @@ namespace alfs::tui
                              btn_quit->Render(),
                              filler(),
                              text("Profile: " + profiles[static_cast<size_t>(selected_profile)] +
-                                  "  |  Selected: " + std::to_string(selected_set.size()) +
+                                  "  |  Selected: " + std::to_string(browser.selected_set.size()) +
                                   " packages  ")}) |
                            kMcPanelBackground | xflex,
                        hbox({text(" 1-5 Books  / Search  Space Toggle  s/F6 Selected  i/F9 Info  Bksp Up  F10 Save "),
@@ -1249,55 +828,47 @@ namespace alfs::tui
             if (active_main_page == 0 && search_box->Focused() &&
                 (event == Event::ArrowDown || event == Event::Return))
             {
-                selected_indexes[static_cast<size_t>(active_book)] = 0;
+                browser.selected_indexes[static_cast<size_t>(active_book)] = 0;
                 package_tabs->TakeFocus();
                 return true;
             }
             if (event == Event::Escape)
             {
-                if (!search_query.empty())
+                if (!browser.search_query.empty())
                 {
-                    search_query.clear();
                     browser.clear_search();
-                    for (auto &stack : navigation_stacks)
-                        stack.clear();
-                    rebuild_lists();
                 }
-                else if (show_selected_only)
+                else if (browser.show_selected_only)
                 {
-                    show_selected_only = false;
-                    rebuild_lists();
+                    browser.show_selected_only = false;
+                    browser.rebuild_lists();
                 }
-                else if (!navigation_stacks[static_cast<size_t>(active_book)].empty())
-                    navigate_up(static_cast<size_t>(active_book));
+                else if (!browser.navigation_stacks[static_cast<size_t>(active_book)].empty())
+                    browser.navigate_up(static_cast<size_t>(active_book));
                 else
                     cancel_and_exit();
                 return true;
             }
             if (active_main_page == 0 && !text_input_focused() &&
-                event == Event::Backspace && !search_query.empty())
+                event == Event::Backspace && !browser.search_query.empty())
             {
-                search_query.clear();
                 browser.clear_search();
-                for (auto &stack : navigation_stacks)
-                    stack.clear();
-                rebuild_lists();
                 return true;
             }
             if (event == Event::Backspace && !text_input_focused() &&
-                active_main_page == 0 && search_query.empty() &&
-                !navigation_stacks[static_cast<size_t>(active_book)].empty())
+                active_main_page == 0 && browser.search_query.empty() &&
+                !browser.navigation_stacks[static_cast<size_t>(active_book)].empty())
             {
-                navigate_up(static_cast<size_t>(active_book));
+                browser.navigate_up(static_cast<size_t>(active_book));
                 return true;
             }
             if (event == Event::Backspace && !text_input_focused() &&
-                active_main_page == 0 && search_query.empty() &&
-                navigation_stacks[static_cast<size_t>(active_book)].empty() &&
-                show_selected_only)
+                active_main_page == 0 && browser.search_query.empty() &&
+                browser.navigation_stacks[static_cast<size_t>(active_book)].empty() &&
+                browser.show_selected_only)
             {
-                show_selected_only = false;
-                rebuild_lists();
+                browser.show_selected_only = false;
+                browser.rebuild_lists();
                 return true;
             }
 
@@ -1335,8 +906,8 @@ namespace alfs::tui
                 if (event == Event::F6 ||
                     (event == Event::Character('s') && !text_input_focused()))
                 {
-                    show_selected_only = !show_selected_only;
-                    rebuild_lists();
+                    browser.show_selected_only = !browser.show_selected_only;
+                    browser.rebuild_lists();
                     return true;
                 }
                 if (event == Event::F9 ||
@@ -1347,16 +918,16 @@ namespace alfs::tui
                 }
             }
             if (!text_input_focused() && active_main_page == 0 &&
-                search_query.empty() && package_tabs->Focused())
+                browser.search_query.empty() && package_tabs->Focused())
             {
                 if (event == Event::ArrowLeft &&
-                    !navigation_stacks[static_cast<size_t>(active_book)].empty())
+                    !browser.navigation_stacks[static_cast<size_t>(active_book)].empty())
                 {
-                    navigate_up(static_cast<size_t>(active_book));
+                    browser.navigate_up(static_cast<size_t>(active_book));
                     return true;
                 }
                 if (event == Event::ArrowRight &&
-                    open_selected_folder(static_cast<size_t>(active_book)))
+                    browser.open_selected_folder(static_cast<size_t>(active_book)))
                     return true;
             }
             return false;
