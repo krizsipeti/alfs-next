@@ -506,7 +506,7 @@ namespace alfs::runner
                     curl_easy_strerror(init_result));
         }
 
-        /// @brief Downloads one source artifact to a temporary path with bounded retries.
+        /// @brief Downloads one source artifact with bounded retries and backoff.
         ///
         /// @param node Package referencing the source artifact.
         /// @param artifact Source URL and filename to download.
@@ -514,6 +514,7 @@ namespace alfs::runner
         /// @param output_mutex Mutex protecting shared terminal progress output.
         /// @param completed_count Atomic counter for artifacts whose transfers completed.
         /// @param total_count Total number of missing artifacts in the download batch.
+        /// @return None.
         /// @throws std::runtime_error If the transfer or temporary-file operation fails.
         void download_artifact(const core::PackageNode &node,
                                const core::SourceArtifact &artifact,
@@ -542,7 +543,9 @@ namespace alfs::runner
                           << ") Downloading " << progress.label << "...\n" << std::flush;
             }
 
-            static constexpr int max_attempts = 4;
+            static constexpr int max_attempts = 5;
+            static constexpr std::array<long long, max_attempts - 1>
+                retry_backoff_seconds{2, 5, 12, 25};
             CURLcode last_code = CURLE_OK;
             long last_http_code = 0;
             std::string last_error;
@@ -647,7 +650,35 @@ namespace alfs::runner
 
                 if (attempt < max_attempts && is_retryable_curl_error(last_code, last_http_code))
                 {
-                    std::this_thread::sleep_for(std::chrono::seconds(1));
+                    long long retry_delay = retry_backoff_seconds[
+                        static_cast<std::size_t>(attempt - 1)];
+                    if (last_http_code == 429 || last_http_code == 503)
+                    {
+                        curl_off_t retry_after = 0;
+                        if (curl_easy_getinfo(
+                                curl.get(), CURLINFO_RETRY_AFTER, &retry_after) == CURLE_OK &&
+                            retry_after > 0)
+                        {
+                            const long long bounded_retry_after =
+                                std::clamp<long long>(
+                                    static_cast<long long>(retry_after), 1LL, 60LL);
+                            retry_delay = std::max(retry_delay, bounded_retry_after);
+                        }
+                    }
+
+                    const std::string retry_reason = last_http_code > 0
+                        ? "HTTP " + std::to_string(last_http_code)
+                        : last_error;
+                    {
+                        std::lock_guard lock(output_mutex);
+                        std::cout << "[FETCH] Retrying " << artifact.filename
+                                  << " after " << retry_reason << " in "
+                                  << retry_delay << "s (attempt " << attempt
+                                  << "/" << max_attempts << ")...\n"
+                                  << std::flush;
+                    }
+                    std::this_thread::sleep_for(
+                        std::chrono::seconds(retry_delay));
                     continue;
                 }
                 break;
