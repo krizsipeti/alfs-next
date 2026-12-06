@@ -1,4 +1,5 @@
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/BuildStatus.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/parser/HostRequirements.hpp"
 #include <curl/curl.h>
@@ -38,61 +39,6 @@ namespace alfs::runner
 {
     namespace
     {
-        /// @brief In-memory state for global setup and package-level resume checkpoints.
-        struct BuildProgress
-        {
-            nlohmann::json packages = nlohmann::json::object();
-            bool host_requirements_passed = false;
-            bool bootstrap_completed = false;
-            bool chroot_setup_completed = false;
-            bool system_config_completed = false;
-        };
-
-        /// @brief Loads and validates package-level build checkpoint state.
-        ///
-        /// @param checkpoint_path Path to the JSON state file.
-        /// @param rootfs Target root filesystem used by the build.
-        /// @param sources Directory containing source files.
-        /// @param plan Global settings of the current plan.
-        /// @return Previously saved build and package state.
-        /// @throws std::runtime_error If the checkpoint is invalid or belongs to another environment.
-        BuildProgress load_build_progress(
-            const std::filesystem::path &checkpoint_path,
-            const std::filesystem::path &rootfs,
-            const std::filesystem::path &sources,
-            const core::BuildPlan &plan)
-        {
-            if (!std::filesystem::exists(checkpoint_path))
-                return {};
-
-            std::ifstream input(checkpoint_path);
-            if (!input)
-                throw std::runtime_error("Cannot read build checkpoint: " + checkpoint_path.string());
-
-            nlohmann::json checkpoint;
-            input >> checkpoint;
-            if (checkpoint.at("version").get<int>() != 7)
-                throw std::runtime_error("Unsupported build checkpoint version in " + checkpoint_path.string());
-            if (checkpoint.at("rootfs").get<std::string>() != rootfs.string())
-                throw std::runtime_error("Build checkpoint belongs to a different root filesystem.");
-            if (checkpoint.at("sources").get<std::string>() != sources.string())
-                throw std::runtime_error("Build checkpoint belongs to a different sources directory.");
-            if (checkpoint.at("profile").get<std::string>() != plan.profile ||
-                checkpoint.at("target_arch").get<std::string>() != plan.target_arch ||
-                checkpoint.at("init_system").get<std::string>() != plan.init_system)
-            {
-                throw std::runtime_error("Build checkpoint belongs to a different build environment.");
-            }
-
-            BuildProgress progress;
-            progress.host_requirements_passed = checkpoint.at("host_requirements_passed").get<bool>();
-            progress.bootstrap_completed = checkpoint.at("bootstrap_completed").get<bool>();
-            progress.chroot_setup_completed = checkpoint.at("chroot_setup_completed").get<bool>();
-            progress.system_config_completed = checkpoint.at("system_config_completed").get<bool>();
-            progress.packages = checkpoint.at("packages");
-            return progress;
-        }
-
         /// @brief Atomically saves setup and package-level build state.
         ///
         /// @param checkpoint_path Path to the JSON state file.
@@ -106,7 +52,7 @@ namespace alfs::runner
             const std::filesystem::path &rootfs,
             const std::filesystem::path &sources,
             const core::BuildPlan &plan,
-            const BuildProgress &progress)
+            const BuildCheckpoint &progress)
         {
             const auto temporary_path =
                 checkpoint_path.string() + ".tmp-" + std::to_string(static_cast<long long>(getpid()));
@@ -1023,18 +969,10 @@ namespace alfs::runner
     /// @brief Normalizes build paths and initializes the sandbox.
     ///
     /// @param opts Build paths and execution options; relative paths become absolute.
+    /// @throws std::filesystem::filesystem_error If path normalization fails.
     Executor::Executor(BuildOptions opts)
-        : opts_(std::move(opts)), jail_(opts_.rootfs_dir)
+        : opts_(normalize_build_options(std::move(opts))), jail_(opts_.rootfs_dir)
     {
-        opts_.rootfs_dir = std::filesystem::absolute(opts_.rootfs_dir).lexically_normal();
-        if (opts_.sources_dir == std::filesystem::path("/mnt/lfs/sources") &&
-            opts_.rootfs_dir != std::filesystem::path("/mnt/lfs"))
-        {
-            opts_.sources_dir = opts_.rootfs_dir / "sources";
-        }
-        opts_.sources_dir = std::filesystem::absolute(opts_.sources_dir).lexically_normal();
-        opts_.output_file = std::filesystem::absolute(opts_.output_file).lexically_normal();
-        opts_.log_dir = std::filesystem::absolute(opts_.log_dir).lexically_normal();
     }
 
     /// @brief Executes a validated plan, downloading sources, building packages, and exporting rootfs.
@@ -1064,11 +1002,11 @@ namespace alfs::runner
                     configured_kernel->string());
         }
 
-        BuildProgress progress;
+        BuildCheckpoint progress;
         const auto checkpoint_path = opts_.log_dir / "build-state.json";
         if (opts_.resume)
         {
-            progress = load_build_progress(
+            progress = load_build_checkpoint(
                 checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan);
         }
 

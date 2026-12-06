@@ -30,6 +30,10 @@ add_executable(test_resume test_resume.cpp)
 target_link_libraries(test_resume PRIVATE alfs_core)
 add_test(NAME BuildResumeTest COMMAND test_resume)
 
+add_executable(test_status test_status.cpp)
+target_link_libraries(test_status PRIVATE alfs_core)
+add_test(NAME BuildStatusTest COMMAND test_status)
+
 add_executable(test_sandbox test_sandbox.cpp)
 target_link_libraries(test_sandbox PRIVATE alfs_core)
 add_test(NAME SandboxContainmentTest COMMAND test_sandbox)

@@ -6,6 +6,7 @@
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/BuildStatus.hpp"
 #include <CLI/CLI.hpp>
 #include <algorithm>
 #include <cctype>
@@ -37,6 +38,7 @@ namespace
 /// @param argc Number of command-line arguments.
 /// @param argv Command-line argument values.
 /// @return The command exit code.
+/// @throws None.
 int main(int argc, char **argv)
 {
     CLI::App app{"alfs-next: Modern Unified LFS/MLFS/BLFS/GLFS/SLFS Builder"};
@@ -89,6 +91,21 @@ int main(int argc, char **argv)
                         "Resume from completed build nodes in logs/build-state.json");
     build_cmd->add_flag("--no-cascade", no_cascade,
                         "Do not rebuild dependent packages when a dependency changes");
+
+    std::string status_plan = "build-plan";
+    std::string status_logs = "./logs";
+    bool status_verbose = false;
+    auto *status_cmd = app.add_subcommand(
+        "status", "Inspect build progress and preview --resume actions");
+    status_cmd->add_option("-p,--plan", status_plan, "Input build-plan directory");
+    status_cmd->add_option("-c,--config", cfg_path, "Optional configuration for default run_tests");
+    status_cmd->add_option("--rootfs", build_opts.rootfs_dir, "Target LFS rootfs directory");
+    status_cmd->add_option("--logs", status_logs, "Directory containing build-state.json");
+    status_cmd->add_flag("--tests", build_opts.run_tests, "Preview with package tests enabled");
+    status_cmd->add_flag("--no-cascade", no_cascade,
+                         "Preview without rebuilding dependent packages");
+    status_cmd->add_flag("-v,--verbose", status_verbose,
+                         "List all nodes, including skipped nodes");
 
     CLI11_PARSE(app, argc, argv);
     build_opts.cascade_rebuild = !no_cascade;
@@ -223,6 +240,18 @@ int main(int argc, char **argv)
             cfg.apply_system_overrides(plan.system);
             alfs::runner::Executor exec(build_opts);
             return exec.execute_plan(plan) ? 0 : 1;
+        }
+        else if (*status_cmd)
+        {
+            if (std::filesystem::exists(cfg_path))
+            {
+                const auto cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
+                build_opts.run_tests = cfg.run_tests || build_opts.run_tests;
+            }
+            build_opts.log_dir = status_logs;
+            const auto plan = alfs::core::load_build_plan(status_plan);
+            const auto report = alfs::runner::inspect_build_status(plan, build_opts);
+            std::cout << alfs::runner::format_build_status(report, status_verbose);
         }
     }
     catch (const std::exception &ex)

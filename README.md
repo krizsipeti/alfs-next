@@ -220,6 +220,20 @@ settings must still match:
 ./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --resume
 ```
 
+Inspect the saved progress and preview the actions a resumed build would take
+without changing the root filesystem or checkpoint:
+
+```sh
+./build/alfs-builder status --plan build-plan --rootfs /mnt/lfs --logs ./logs
+```
+
+`status` reads `distro.toml` when it exists to apply the configured default for
+package tests. Use `--config` to choose another config file, `--tests` to force
+test suites on for the preview, `--no-cascade` to omit transitive dependent
+rebuilds, and `--verbose` to list skipped nodes as well as nodes that will
+build or rebuild. `--plan`, `--rootfs`, and `--logs` select the plan directory,
+target rootfs, and checkpoint directory respectively.
+
 Build execution changes the target root filesystem and writes the output
 archive. Review the plan and commands before running it. The archive is
 intended to be extracted as root onto the installation mount point; it excludes
@@ -234,3 +248,4 @@ the build `sources` directory.
 | `check` | Run only the selected LFS or MLFS host requirements script (`--book`) |
 | `plan` | Resolve selected packages and dependencies into a build plan |
 | `build` | Execute a build plan in the target root filesystem |
+| `status` | Inspect progress and preview `--resume` actions (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |

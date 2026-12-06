@@ -1,0 +1,103 @@
+#pragma once
+#include "alfs/core/BuildPlan.hpp"
+#include "alfs/runner/Executor.hpp"
+#include <cstddef>
+#include <filesystem>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <vector>
+
+namespace alfs::runner
+{
+    /// @brief Holds the validated schema-v7 checkpoint shared by execution and inspection.
+    struct BuildCheckpoint
+    {
+        bool exists = false;
+        bool host_requirements_passed = false;
+        bool bootstrap_completed = false;
+        bool chroot_setup_completed = false;
+        bool system_config_completed = false;
+        nlohmann::json packages = nlohmann::json::object();
+    };
+
+    /// @brief Describes the action the executor would take for one build-plan node.
+    enum class BuildNodeAction
+    {
+        Skip,
+        Build,
+        Rebuild
+    };
+
+    /// @brief Reports a node action, explanation, and any grouped-recipe progress.
+    struct BuildNodeStatus
+    {
+        std::string node_id;
+        std::string name;
+        BuildNodeAction action = BuildNodeAction::Build;
+        std::vector<std::string> reasons;
+        bool has_resume_units = false;
+        std::size_t completed_units = 0;
+        std::size_t total_units = 0;
+    };
+
+    /// @brief Summarizes checkpoint state and the resume preview for a complete plan.
+    struct BuildStatusReport
+    {
+        std::string distro_name;
+        std::string profile;
+        std::string target_arch;
+        std::string init_system;
+        bool checkpoint_exists = false;
+        bool host_requirements_passed = false;
+        bool bootstrap_completed = false;
+        bool chroot_setup_completed = false;
+        bool system_config_completed = false;
+        std::size_t total = 0;
+        std::size_t skip_count = 0;
+        std::size_t build_count = 0;
+        std::size_t rebuild_count = 0;
+        std::string next_node_id;
+        std::vector<BuildNodeStatus> nodes;
+    };
+
+    /// @brief Normalizes build paths using the executor's rootfs and sources rules.
+    ///
+    /// @param opts Build options whose paths may be relative or use default sources.
+    /// @return Copy of the options with absolute, normalized paths.
+    /// @throws std::filesystem::filesystem_error If path normalization fails.
+    [[nodiscard]] BuildOptions normalize_build_options(BuildOptions opts);
+
+    /// @brief Loads and validates an optional schema-v7 checkpoint for an environment.
+    ///
+    /// @param checkpoint_path Path to logs/build-state.json.
+    /// @param rootfs Target root filesystem used by the build.
+    /// @param sources Directory containing source files.
+    /// @param plan Global profile, architecture, and init-system settings.
+    /// @return Validated checkpoint data, or default empty state when no file exists.
+    /// @throws std::runtime_error If the checkpoint is unreadable, invalid, or mismatched.
+    [[nodiscard]] BuildCheckpoint load_build_checkpoint(
+        const std::filesystem::path &checkpoint_path,
+        const std::filesystem::path &rootfs,
+        const std::filesystem::path &sources,
+        const core::BuildPlan &plan);
+
+    /// @brief Inspects checkpoint state and predicts each node's resume action.
+    ///
+    /// @param plan Build plan to inspect in execution order.
+    /// @param opts Rootfs, sources, logs, test, and cascade options for the preview.
+    /// @return Structured build progress and resume-action report.
+    /// @throws std::runtime_error If a checkpoint is invalid or belongs to another environment.
+    [[nodiscard]] BuildStatusReport inspect_build_status(
+        const core::BuildPlan &plan,
+        const BuildOptions &opts);
+
+    /// @brief Formats a build-status report for terminal output.
+    ///
+    /// @param report Status report produced by inspect_build_status.
+    /// @param verbose Whether to include every skipped node.
+    /// @return Human-readable status summary and node table.
+    /// @throws std::runtime_error If the output stream formatting fails.
+    [[nodiscard]] std::string format_build_status(
+        const BuildStatusReport &report,
+        bool verbose = false);
+} // namespace alfs::runner
