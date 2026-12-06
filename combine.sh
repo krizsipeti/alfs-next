@@ -9,7 +9,7 @@ OUTPUT_FILE="$1"
 OUTPUT_NAME=$(basename "$OUTPUT_FILE")
 SCRIPT_NAME=$(basename "$0")
 
-find . \( -path ./.git -o -path ./books -o -path ./build -o -path ./third_party \) -prune \
+find . \( -path ./.git -o -path ./books -o -path ./build -o -path ./third_party -o -path ./logs \) -prune \
     -o -type f ! -name "$OUTPUT_NAME" ! -name "$SCRIPT_NAME" \
     -exec sh -c 'for f; do printf "\n=== FILE START: %s ===\n" "${f#./}"; cat "$f"; done' _ {} + > "$OUTPUT_FILE"
 
