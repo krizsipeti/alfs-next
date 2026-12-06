@@ -5,6 +5,7 @@
 #include "alfs/parser/EntityResolver.hpp"
 #include <pugixml.hpp>
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -15,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 #include <set>
@@ -251,6 +253,222 @@ namespace alfs::parser
                 artifacts.push_back(std::move(art));
             }
             return artifacts;
+        }
+
+        /// @brief Parses an SBU quantity, using the upper bound for ranges.
+        ///
+        /// @param text Text containing an SBU value.
+        /// @return Parsed SBU quantity, or no value when no valid SBU figure exists.
+        /// @throws None.
+        std::optional<double> parse_sbu_value(std::string_view text)
+        {
+            static const std::regex sbu_expression(
+                R"((?:less\s+than|about|approx(?:imately)?\.?|approximately)?\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:\s*(?:-|to)\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+))?\s*SBU)",
+                std::regex::icase);
+            const std::string owned_text(text);
+            std::smatch match;
+            if (!std::regex_search(owned_text, match, sbu_expression))
+            {
+                return std::nullopt;
+            }
+
+            const std::string &selected_bound =
+                match[2].matched ? match[2].str() : match[1].str();
+            double value = 0.0;
+            const char *begin = selected_bound.data();
+            const char *end = begin + selected_bound.size();
+            const auto result = std::from_chars(
+                begin, end, value, std::chars_format::general);
+            if (result.ec != std::errc{} || result.ptr != end)
+            {
+                return std::nullopt;
+            }
+            return value;
+        }
+
+        /// @brief Extracts an estimated SBU from segmented lists, tables, or prose.
+        ///
+        /// Ranges use their upper bound, and "less than N SBU" uses N as a
+        /// conservative estimate. Admonitions and revision-inactive content are ignored.
+        ///
+        /// @param package_info Package information section or containing book section.
+        /// @param init_system Active init-system revision.
+        /// @return Estimated SBU, or 0.0 if no SBU figure is present.
+        /// @throws None.
+        double extract_estimated_sbu(
+            const pugi::xml_node &package_info,
+            std::string_view init_system)
+        {
+            const auto lowercase = [](std::string text)
+            {
+                std::transform(
+                    text.begin(), text.end(), text.begin(),
+                    [](unsigned char character)
+                    {
+                        return static_cast<char>(std::tolower(character));
+                    });
+                return text;
+            };
+            const auto read_text = [init_system](const pugi::xml_node &element)
+            {
+                std::string text;
+                collect_text_recursive(element, init_system, text, true);
+                return trim_text(std::move(text));
+            };
+
+            for (pugi::xpath_node list_match :
+                 package_info.select_nodes(".//segmentedlist"))
+            {
+                const pugi::xml_node list = list_match.node();
+                if (!matches_revision(list, init_system) ||
+                    is_in_admonition(list, package_info))
+                {
+                    continue;
+                }
+
+                std::size_t estimated_index = 0;
+                bool found_estimated_title = false;
+                for (pugi::xml_node title : list.children("segtitle"))
+                {
+                    const std::string title_text = lowercase(read_text(title));
+                    if (title_text.find("estimated build time") != std::string::npos ||
+                        title_text.find("build time") != std::string::npos)
+                    {
+                        found_estimated_title = true;
+                        break;
+                    }
+                    ++estimated_index;
+                }
+                if (!found_estimated_title)
+                {
+                    continue;
+                }
+
+                for (pugi::xml_node item : list.children("seglistitem"))
+                {
+                    if (!matches_revision(item, init_system) ||
+                        is_in_admonition(item, package_info))
+                    {
+                        continue;
+                    }
+                    std::size_t segment_index = 0;
+                    for (pugi::xml_node segment : item.children("seg"))
+                    {
+                        if (segment_index++ != estimated_index)
+                        {
+                            continue;
+                        }
+                        if (const auto estimate = parse_sbu_value(read_text(segment)))
+                        {
+                            return *estimate;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            for (pugi::xpath_node table_match :
+                 package_info.select_nodes(".//table | .//informaltable"))
+            {
+                const pugi::xml_node table = table_match.node();
+                if (!matches_revision(table, init_system) ||
+                    is_in_admonition(table, package_info))
+                {
+                    continue;
+                }
+
+                std::optional<std::size_t> estimated_column;
+                for (pugi::xpath_node row_match :
+                     table.select_nodes(".//row | .//tr"))
+                {
+                    const pugi::xml_node row = row_match.node();
+                    if (!matches_revision(row, init_system) ||
+                        is_in_admonition(row, package_info))
+                    {
+                        continue;
+                    }
+
+                    std::vector<std::string> cells;
+                    for (pugi::xpath_node cell_match :
+                         row.select_nodes("./entry | ./td | ./th"))
+                    {
+                        const pugi::xml_node cell = cell_match.node();
+                        if (matches_revision(cell, init_system) &&
+                            !is_in_admonition(cell, package_info))
+                        {
+                            cells.push_back(read_text(cell));
+                        }
+                    }
+
+                    bool found_estimated_label = false;
+                    for (std::size_t index = 0; index < cells.size(); ++index)
+                    {
+                        const std::string cell_text = lowercase(cells[index]);
+                        if (cell_text.find("estimated build time") != std::string::npos ||
+                            cell_text.find("build time") != std::string::npos)
+                        {
+                            found_estimated_label = true;
+                            estimated_column = index;
+                            break;
+                        }
+                    }
+                    if (found_estimated_label)
+                    {
+                        for (const std::string &cell : cells)
+                        {
+                            if (const auto estimate = parse_sbu_value(cell))
+                            {
+                                return *estimate;
+                            }
+                        }
+                    }
+                    else if (estimated_column && *estimated_column < cells.size())
+                    {
+                        if (const auto estimate =
+                                parse_sbu_value(cells[*estimated_column]))
+                        {
+                            return *estimate;
+                        }
+                    }
+                }
+            }
+
+            const auto paragraphs = package_info.select_nodes(".//para");
+            for (const pugi::xpath_node paragraph_match : paragraphs)
+            {
+                const pugi::xml_node paragraph = paragraph_match.node();
+                if (!matches_revision(paragraph, init_system) ||
+                    is_in_admonition(paragraph, package_info))
+                {
+                    continue;
+                }
+                const std::string paragraph_text = read_text(paragraph);
+                const std::string normalized_text = lowercase(paragraph_text);
+                const auto estimate = parse_sbu_value(paragraph_text);
+                if (!estimate)
+                {
+                    continue;
+                }
+                if (normalized_text.find("estimated") != std::string::npos ||
+                    normalized_text.find("build time") != std::string::npos)
+                {
+                    return *estimate;
+                }
+            }
+            for (const pugi::xpath_node paragraph_match : paragraphs)
+            {
+                const pugi::xml_node paragraph = paragraph_match.node();
+                if (!matches_revision(paragraph, init_system) ||
+                    is_in_admonition(paragraph, package_info))
+                {
+                    continue;
+                }
+                if (const auto estimate = parse_sbu_value(read_text(paragraph)))
+                {
+                    return *estimate;
+                }
+            }
+            return 0.0;
         }
 
         struct MaterialArtifact
@@ -781,6 +999,7 @@ namespace alfs::parser
         }
         node.auto_schedule = static_cast<bool>(pkg_sect);
         const pugi::xml_node dependency_sect = pkg_sect ? pkg_sect : section;
+        node.estimated_sbu = extract_estimated_sbu(dependency_sect, init_system_);
         const bool include_external_links =
             policy_->include_external_dependency_links(static_cast<bool>(pkg_sect));
         node.dependencies.required = extract_dep_links(

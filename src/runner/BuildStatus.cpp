@@ -1,6 +1,7 @@
 #include "alfs/runner/BuildStatus.hpp"
 #include <algorithm>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -234,6 +235,7 @@ namespace alfs::runner
         report.chroot_setup_completed = checkpoint.chroot_setup_completed;
         report.system_config_completed = checkpoint.system_config_completed;
         report.total = plan.execution_order.size();
+        report.total_estimated_sbu = plan.total_estimated_sbu();
 
         std::vector<std::string> rebuilt_nodes;
         for (const std::string &node_id : plan.execution_order)
@@ -340,6 +342,10 @@ namespace alfs::runner
                 }
             }
 
+            if (node_status.action != BuildNodeAction::Skip)
+            {
+                report.remaining_estimated_sbu += node.estimated_sbu;
+            }
             if (report.next_node_id.empty() &&
                 node_status.action != BuildNodeAction::Skip)
             {
@@ -354,7 +360,7 @@ namespace alfs::runner
     ///
     /// @param report Status report produced by inspect_build_status.
     /// @param verbose Whether to include every skipped node.
-    /// @return Human-readable status summary and node table.
+    /// @return Human-readable status, SBU summary, and node table.
     /// @throws std::runtime_error If formatting fails.
     std::string format_build_status(const BuildStatusReport &report, bool verbose)
     {
@@ -377,6 +383,10 @@ namespace alfs::runner
                << " | Build " << report.build_count
                << " | Rebuild " << report.rebuild_count
                << " | Total " << report.total << "\n";
+        output << std::fixed << std::setprecision(1)
+               << "Estimated SBU: " << report.total_estimated_sbu
+               << " total | " << report.remaining_estimated_sbu
+               << " remaining\n";
         output << "Next node: "
                << (report.next_node_id.empty() ? "none (all nodes are up to date)"
                                                : report.next_node_id)

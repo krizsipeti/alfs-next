@@ -49,6 +49,20 @@ namespace alfs::core
         }
     } // namespace
 
+    /// @brief Sums the estimated SBU values for nodes in execution order.
+    ///
+    /// @return Total estimated Standard Build Units for this plan.
+    /// @throws std::out_of_range If execution order references a missing node.
+    double BuildPlan::total_estimated_sbu() const
+    {
+        double total = 0.0;
+        for (const std::string &node_id : execution_order)
+        {
+            total += nodes.at(node_id).estimated_sbu;
+        }
+        return total;
+    }
+
     void save_build_plan(const BuildPlan &plan, const std::filesystem::path &path)
     {
         std::set<std::string> seen_node_ids;

@@ -107,6 +107,9 @@ Search results are global across books and temporarily leave the hierarchical
 folder path. Clearing search, pressing Escape after editing, or pressing
 Backspace outside a text field restores the saved folder path and selection;
 selected-only mode can be combined with search filtering.
+The package inspector shows documented estimated build time in SBU when
+available, and the status bar updates the estimated SBU total as packages and
+recommended or optional dependencies are selected.
 
 The `[system]` section in `distro.toml` configures `hostname`, `timezone`,
 `locale`, `keymap`, `paper_size` (`A4` or `letter`), `kernel_config`,
@@ -144,6 +147,8 @@ before they can be built.
 Use `--out` to choose another output directory, `--rules` to select a different
 cycle-breaker rules file, or `--fetch-books` to fetch missing book
 repositories before planning.
+The generated-plan summary includes the total estimated SBU parsed from package
+documentation. These values are relative build units, not wall-clock durations.
 
 ## Execute a plan
 
@@ -242,7 +247,9 @@ package tests. Use `--config` to choose another config file, `--tests` to force
 test suites on for the preview, `--no-cascade` to omit transitive dependent
 rebuilds, and `--verbose` to list skipped nodes as well as nodes that will
 build or rebuild. `--plan`, `--rootfs`, and `--logs` select the plan directory,
-target rootfs, and checkpoint directory respectively.
+target rootfs, and checkpoint directory respectively. The report includes the
+plan's total estimated SBU and the remaining estimate for nodes that will build
+or rebuild.
 
 Build execution changes the target root filesystem and writes the output
 archive. Review the plan and commands before running it. The archive is
@@ -254,8 +261,8 @@ the build `sources` directory.
 | Command | Purpose |
 | --- | --- |
 | `fetch` | Clone the configured book repositories; `--update` fast-forwards existing checkouts |
-| `menu` | Interactively select packages and save configuration |
+| `menu` | Interactively select packages, inspect SBU estimates, and save configuration |
 | `check` | Run only the selected LFS or MLFS host requirements script (`--book`) |
-| `plan` | Resolve selected packages and dependencies into a build plan |
+| `plan` | Resolve selected packages and dependencies into a build plan and report total SBU |
 | `build` | Execute a build plan in the target root filesystem |
-| `status` | Inspect progress and preview `--resume` actions (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |
+| `status` | Inspect progress, preview `--resume` actions, and report total/remaining SBU (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |

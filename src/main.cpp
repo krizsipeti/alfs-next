@@ -11,7 +11,9 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -221,8 +223,12 @@ int main(int argc, char **argv)
                 }
             }
             alfs::core::save_build_plan(plan, plan_out);
+            std::ostringstream estimated_sbu;
+            estimated_sbu << std::fixed << std::setprecision(1)
+                          << plan.total_estimated_sbu();
             std::cout << "Generated " << plan_out << " with "
-                      << plan.execution_order.size() << " build steps.\n";
+                      << plan.execution_order.size() << " build steps (estimated "
+                      << estimated_sbu.str() << " SBU).\n";
             for (const auto &warning : plan.warnings)
                 std::cerr << "[WARN] " << warning << "\n";
         }

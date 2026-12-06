@@ -9,7 +9,9 @@
 #include <charconv>
 #include <cctype>
 #include <filesystem>
+#include <iomanip>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -30,6 +32,18 @@ namespace alfs::tui
         const ftxui::Decorator kMcPanelBackground = ftxui::bgcolor(kMcBlue);
         const ftxui::Decorator kMcFrame =
             ftxui::borderStyled(ftxui::LIGHT, kMcBorder);
+
+        /// @brief Formats an SBU estimate with one decimal place.
+        ///
+        /// @param estimate Estimated Standard Build Units.
+        /// @return One-decimal SBU estimate.
+        /// @throws None.
+        std::string format_sbu_estimate(double estimate)
+        {
+            std::ostringstream output;
+            output << std::fixed << std::setprecision(1) << estimate;
+            return output.str();
+        }
 
         /// @brief Renders package entries with distinct styles for implied dependencies.
         ///
@@ -357,6 +371,12 @@ namespace alfs::tui
                             paragraph(PackageBrowserState::package_title(pkg)) |
                             color(Color::Yellow) | bold);
                         inspector_lines.push_back(paragraph("ID: " + pkg.node_id));
+                        if (pkg.estimated_sbu > 0.0)
+                        {
+                            inspector_lines.push_back(text(
+                                "Est. build time: " +
+                                format_sbu_estimate(pkg.estimated_sbu) + " SBU"));
+                        }
                         switch (pkg.context)
                         {
                         case core::ExecContext::HostCrossUser:
@@ -810,7 +830,9 @@ namespace alfs::tui
                              filler(),
                              text("Profile: " + profiles[static_cast<size_t>(selected_profile)] +
                                   "  |  Selected: " + std::to_string(browser.selected_set.size()) +
-                                  " packages  ")}) |
+                                  " packages  |  Est. ~" +
+                                  format_sbu_estimate(browser.selected_estimated_sbu()) +
+                                  " SBU  ")}) |
                            kMcPanelBackground | xflex,
                        hbox({text(" 1-5 Books  / Search  Space Toggle  s/F6 Selected  i/F9 Info  Bksp Up  F10 Save "),
                              filler()}) |

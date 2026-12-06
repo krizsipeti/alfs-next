@@ -86,6 +86,12 @@ public:
     /// @throws None.
     [[nodiscard]] bool is_base_package(const core::PackageNode &package) const;
 
+    /// @brief Sums estimates for base packages and the active selection closure.
+    ///
+    /// @return Estimated SBU for all active base, selected, and implied packages.
+    /// @throws None.
+    [[nodiscard]] double selected_estimated_sbu() const;
+
     /// @brief Returns whether a package ID is explicitly selected.
     /// @param node_id Package node identifier.
     /// @return True when explicitly selected.

@@ -165,6 +165,12 @@ namespace alfs::core
         std::map<std::string, PackageNode> nodes;
         std::vector<std::string> warnings;
 
+        /// @brief Sums the estimated SBU values for nodes in execution order.
+        ///
+        /// @return Total estimated Standard Build Units for this plan.
+        /// @throws std::out_of_range If execution order references a missing node.
+        [[nodiscard]] double total_estimated_sbu() const;
+
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
             BuildPlan, schema_version, distro_name, profile, target_arch,
             init_system,

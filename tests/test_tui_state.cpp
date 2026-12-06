@@ -7,6 +7,7 @@
 /// @brief Verifies package browser tree, filtering, selection, and closure behavior.
 ///
 /// @return Zero when all browser-state assertions pass.
+/// @throws None.
 int main()
 {
     using namespace alfs::core;
@@ -18,6 +19,7 @@ int main()
     base.name = "GCC";
     base.book = BookSource::LFS;
     base.buildable = true;
+    base.estimated_sbu = 10.0;
 
     PackageNode app;
     app.node_id = "blfs:app";
@@ -25,6 +27,7 @@ int main()
     app.name = "Example App";
     app.book = BookSource::BLFS;
     app.buildable = true;
+    app.estimated_sbu = 1.0;
     app.menu_path = {"Desktop", "Applications"};
 
     PackageNode required;
@@ -33,6 +36,7 @@ int main()
     required.name = "Required Library";
     required.book = BookSource::BLFS;
     required.buildable = true;
+    required.estimated_sbu = 2.0;
     required.menu_path = {"Libraries", "Core"};
 
     PackageNode recommended;
@@ -41,6 +45,7 @@ int main()
     recommended.name = "Recommended Library";
     recommended.book = BookSource::BLFS;
     recommended.buildable = true;
+    recommended.estimated_sbu = 4.0;
 
     PackageNode optional;
     optional.node_id = "blfs:optional";
@@ -48,6 +53,7 @@ int main()
     optional.name = "Optional Library";
     optional.book = BookSource::BLFS;
     optional.buildable = true;
+    optional.estimated_sbu = 8.0;
 
     app.dependencies.required = {"required"};
     required.dependencies.recommended = {"recommended"};
@@ -61,19 +67,28 @@ int main()
     assert(state.is_implied("blfs:required"));
     assert(!state.is_implied("blfs:recommended"));
     assert(!state.is_implied("blfs:optional"));
+    assert(state.selected_estimated_sbu() == 13.0);
     assert(state.required_by_roots("blfs:required") ==
            std::vector<std::string>{"blfs:app"});
 
     state.set_include_recommended(true);
     assert(state.is_implied("blfs:recommended"));
     assert(!state.is_implied("blfs:optional"));
+    assert(state.selected_estimated_sbu() == 17.0);
     state.set_include_optional(true);
     assert(state.is_implied("blfs:optional"));
+    assert(state.selected_estimated_sbu() == 25.0);
+    state.set_include_optional(false);
+    assert(state.selected_estimated_sbu() == 17.0);
+    state.set_include_recommended(false);
+    assert(state.selected_estimated_sbu() == 13.0);
 
     assert(!state.toggle_package(base));
     assert(state.toggle_package(app));
     assert(!state.is_explicitly_selected("blfs:app"));
+    assert(state.selected_estimated_sbu() == 10.0);
     assert(state.toggle_package(app));
+    assert(state.selected_estimated_sbu() == 13.0);
 
     assert(state.package_trees[2].children[0].title == "Desktop");
     state.selected_indexes[2] = 0;

@@ -229,6 +229,26 @@ bool PackageBrowserState::is_base_package(const core::PackageNode &package) cons
            package.book == core::BookSource::MLFS;
 }
 
+/// @brief Sums estimates for base packages and the active selection closure.
+///
+/// @return Estimated SBU for all active base, selected, and implied packages.
+/// @throws None.
+double PackageBrowserState::selected_estimated_sbu() const
+{
+    double total = 0.0;
+    for (const core::PackageNode &package : available_packages_)
+    {
+        if (package.buildable &&
+            (is_base_package(package) ||
+             selected_set.contains(package.node_id) ||
+             implied_set.contains(package.node_id)))
+        {
+            total += package.estimated_sbu;
+        }
+    }
+    return total;
+}
+
 bool PackageBrowserState::is_explicitly_selected(std::string_view node_id) const
 {
     return selected_set.contains(std::string(node_id));

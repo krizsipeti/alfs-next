@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -11,6 +12,7 @@
 /// @brief Verifies XML book traversal order and missing include diagnostics.
 ///
 /// @return Zero when all book-loader checks pass.
+/// @throws None.
 int main()
 {
     namespace fs = std::filesystem;
@@ -412,6 +414,59 @@ int main()
            std::vector<std::string>({"Core System", "Graphics", "Xorg Input Drivers"}));
 
     auto glfs_loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS);
+    const auto prose_sbu = glfs_loader->parse_package_xml(R"(<sect1 id="sbu-prose">
+  <title>SBU prose</title>
+  <sect2 role="package">
+    <para>Estimated build time: 0.4 SBU</para>
+  </sect2>
+</sect1>)");
+    const auto less_than_sbu = glfs_loader->parse_package_xml(R"(<sect1 id="sbu-less-than">
+  <title>SBU less than</title>
+  <sect2 role="package">
+    <para>Estimated build time: less than 0.1 SBU</para>
+  </sect2>
+</sect1>)");
+    const auto segmented_sbu = glfs_loader->parse_package_xml(R"(<sect1 id="sbu-segmented">
+  <title>SBU segmented list</title>
+  <sect2 role="package">
+    <segmentedlist>
+      <segtitle>Package</segtitle>
+      <segtitle>Estimated Build Time</segtitle>
+      <seglistitem><seg>Example</seg><seg>about 2.3 SBU</seg></seglistitem>
+    </segmentedlist>
+  </sect2>
+</sect1>)");
+    const auto table_sbu = glfs_loader->parse_package_xml(R"(<sect1 id="sbu-table">
+  <title>SBU table</title>
+  <sect2 role="package">
+    <table><tgroup cols="2">
+      <thead><row><entry>Package</entry><entry>Estimated build time</entry></row></thead>
+      <tbody><row><entry>Example</entry><entry>1.2 - 1.5 SBU</entry></row></tbody>
+    </tgroup></table>
+  </sect2>
+</sect1>)");
+    const auto approximate_sbu = glfs_loader->parse_package_xml(R"(<sect1 id="sbu-approx">
+  <title>SBU approximate</title>
+  <sect2 role="package"><para>Approx. 1.5 SBU</para></sect2>
+</sect1>)");
+    const auto admonition_sbu = glfs_loader->parse_package_xml(R"(<sect1 id="sbu-admonition">
+  <title>SBU admonition</title>
+  <sect2 role="package">
+    <note><para>Estimated build time: 99 SBU</para></note>
+  </sect2>
+</sect1>)");
+    const auto fallback_sbu = glfs_loader->parse_package_xml(R"(<sect1 id="sbu-fallback">
+  <title>SBU fallback</title>
+  <para>Estimated build time: 0.6 SBU</para>
+</sect1>)");
+    assert(prose_sbu && std::abs(prose_sbu->estimated_sbu - 0.4) < 1e-9);
+    assert(less_than_sbu && std::abs(less_than_sbu->estimated_sbu - 0.1) < 1e-9);
+    assert(segmented_sbu && std::abs(segmented_sbu->estimated_sbu - 2.3) < 1e-9);
+    assert(table_sbu && std::abs(table_sbu->estimated_sbu - 1.5) < 1e-9);
+    assert(approximate_sbu && std::abs(approximate_sbu->estimated_sbu - 1.5) < 1e-9);
+    assert(admonition_sbu && admonition_sbu->estimated_sbu == 0.0);
+    assert(fallback_sbu && std::abs(fallback_sbu->estimated_sbu - 0.6) < 1e-9);
+
     const auto grouped_package = glfs_loader->parse_package_xml(R"(<sect1 id="xorg7-lib">
   <title>Xorg Libraries</title>
   <sect2 role="package">
