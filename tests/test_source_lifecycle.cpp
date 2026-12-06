@@ -108,9 +108,18 @@ namespace
         return plan;
     }
 
+    /// @brief Executes a plan using isolated paths and an optional persistent source cache.
+    ///
+    /// @param temp_root Directory reserved for the build's rootfs and logs.
+    /// @param plan Build plan to execute.
+    /// @param resume Whether to resume from a prior checkpoint.
+    /// @param cache_dir Optional persistent cache for downloaded artifacts.
+    /// @return True when the build plan succeeds.
+    /// @throws std::runtime_error If the executor encounters an invalid plan or artifact.
     bool run_plan(const fs::path &temp_root,
                   const alfs::core::BuildPlan &plan,
-                  bool resume = false)
+                  bool resume = false,
+                  const fs::path &cache_dir = {})
     {
         const fs::path rootfs = temp_root / "rootfs";
         fs::create_directories(rootfs / "sources");
@@ -120,6 +129,7 @@ namespace
         options.log_dir = temp_root / "logs";
         options.output_file = temp_root / "rootfs.tar.zst";
         options.resume = resume;
+        options.cache_dir = cache_dir;
         alfs::runner::Executor executor(options);
         return executor.execute_plan(plan);
     }
@@ -139,12 +149,13 @@ namespace
     }
 }
 
-/// @brief Verifies source downloads, extraction, cleanup, logging, and checkpoints.
+/// @brief Verifies source downloads, persistent caching, extraction, cleanup, and checkpoints.
 ///
 /// @return Zero when all lifecycle checks pass.
+/// @throws std::runtime_error If a source lifecycle assertion fails.
 int main()
 {
-    const fs::path temp_root = fs::current_path() /
+    const fs::path temp_root = fs::temp_directory_path() /
         ("alfs-next-source-lifecycle-" +
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const fs::path checksum_root = temp_root / "checksums";
@@ -245,6 +256,112 @@ int main()
                 fs::is_regular_file(parallel_downloaded / "parallel-two.txt") &&
                 fs::is_regular_file(parallel_downloaded / "shared-source.txt"),
             "Parallel downloads should deduplicate shared filenames and save each artifact");
+
+    const fs::path cache_root = temp_root / "persistent-cache";
+    const fs::path source_cache = cache_root / "cache";
+    const fs::path cache_source = cache_root / "cache-source.txt";
+    fs::create_directories(cache_root);
+    {
+        std::ofstream source(cache_source);
+        source << "downloaded\n";
+    }
+    auto cache_package = make_host_package("test:persistent-cache");
+    cache_package.artifacts.push_back(
+        {"file://" + cache_source.string(),
+         "cached-source.txt", "sha256",
+         "30031a9831674dd684c3817399acebc88a116ce5a7a3fbc0cf34d92521a534e6", false});
+    cache_package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"test -f \"$LFS/sources/cached-source.txt\""},
+        false});
+    const auto cache_plan = make_plan(cache_package);
+    require(run_plan(cache_root / "first-build", cache_plan, false, source_cache),
+            "The first cached-source build should download and complete");
+    require(fs::is_regular_file(source_cache / "cached-source.txt"),
+            "A verified download should populate the persistent source cache");
+    {
+        std::ifstream checkpoint_file(
+            cache_root / "first-build" / "logs" / "build-state.json");
+        nlohmann::json checkpoint;
+        checkpoint_file >> checkpoint;
+        require(!checkpoint.contains("cache_dir"),
+                "The source cache path must not enter build environment checkpoints");
+    }
+    require(run_plan(
+                cache_root / "first-build", cache_plan, true,
+                cache_root / "different-cache"),
+            "Changing cache_dir must not invalidate an existing resume checkpoint");
+    fs::remove(cache_source);
+
+    std::ostringstream cache_hit_output;
+    std::streambuf *original_cache_output = std::cout.rdbuf(cache_hit_output.rdbuf());
+    bool cache_hit_succeeded = false;
+    try
+    {
+        cache_hit_succeeded =
+            run_plan(cache_root / "clean-rootfs", cache_plan, false, source_cache);
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original_cache_output);
+        throw;
+    }
+    std::cout.rdbuf(original_cache_output);
+    require(cache_hit_succeeded,
+            "A clean rootfs should build from cache after its source URL becomes unavailable");
+    require(cache_hit_output.str().find("[CACHE] Using cached cached-source.txt") !=
+                std::string::npos,
+            "A valid cached source should be logged as reused");
+    {
+        std::ifstream cached_source(source_cache / "cached-source.txt");
+        std::string cached_contents;
+        std::getline(cached_source, cached_contents);
+        require(cached_contents == "downloaded",
+                "The persistent cache should retain the verified source contents");
+    }
+
+    {
+        std::ofstream corrupted_cache(
+            source_cache / "cached-source.txt", std::ios::trunc);
+        corrupted_cache << "corrupted cache\n";
+    }
+    const fs::path repaired_source = cache_root / "repair-source.txt";
+    {
+        std::ofstream source(repaired_source);
+        source << "downloaded\n";
+    }
+    auto repair_package = cache_package;
+    repair_package.node_id = "test:repair-cache";
+    repair_package.artifacts.front().url = "file://" + repaired_source.string();
+    const auto repair_plan = make_plan(repair_package);
+    std::ostringstream cache_repair_output;
+    std::streambuf *original_repair_output =
+        std::cout.rdbuf(cache_repair_output.rdbuf());
+    bool cache_repair_succeeded = false;
+    try
+    {
+        cache_repair_succeeded =
+            run_plan(cache_root / "repair-build", repair_plan, false, source_cache);
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original_repair_output);
+        throw;
+    }
+    std::cout.rdbuf(original_repair_output);
+    require(cache_repair_succeeded,
+            "A checksum-invalid cache entry should be downloaded again from its source");
+    require(cache_repair_output.str().find("[CACHE] Invalid cached cached-source.txt") !=
+                    std::string::npos &&
+                cache_repair_output.str().find("[FETCH]") != std::string::npos,
+            "A corrupt cache entry should be evicted and the fresh download logged");
+    {
+        std::ifstream repaired_cache(source_cache / "cached-source.txt");
+        std::string repaired_contents;
+        std::getline(repaired_cache, repaired_contents);
+        require(repaired_contents == "downloaded",
+                "A successful re-download should repair the persistent cache entry");
+    }
 
     const fs::path missing_download_root = temp_root / "missing-download";
     auto missing_download_node = make_host_package("test:missing-download");

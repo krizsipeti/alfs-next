@@ -166,6 +166,7 @@ namespace alfs::tui
     /// @param config Configuration edited by the user.
     /// @param available_packages Parsed packages available for selection.
     /// @return True when the user confirms the configuration.
+    /// @throws None.
     bool ConfigMenu::run(
         core::DistroConfig &config,
         const std::vector<core::PackageNode> &available_packages)
@@ -177,6 +178,7 @@ namespace alfs::tui
         std::string distro_name = config.name;
         std::string target_arch = config.target_arch;
         std::string jobs_text = std::to_string(config.jobs);
+        std::string cache_dir = config.cache_dir;
         std::string hostname = config.hostname;
         std::string timezone = config.timezone;
         std::string locale = config.locale;
@@ -207,6 +209,8 @@ namespace alfs::tui
         auto name_input = Input(&distro_name, "Distribution name", mc_input_option());
         auto architecture_input = Input(&target_arch, "Target architecture", mc_input_option());
         auto jobs_input = Input(&jobs_text, "Jobs", mc_input_option());
+        auto cache_dir_input = Input(
+            &cache_dir, "Optional source cache directory", mc_input_option());
         PackageBrowserState browser(
             available_packages,
             config.selected_packages,
@@ -649,7 +653,12 @@ namespace alfs::tui
         auto build_page_content = Container::Vertical({
             settings_back_menus[3],
             jobs_input,
+            cache_dir_input,
             toggle_tests});
+        /// @brief Renders build settings, including the optional persistent source cache path.
+        ///
+        /// @return The Build settings page.
+        /// @throws None.
         auto build_page = Renderer(build_page_content, [&]
                                    {
             return vbox({
@@ -657,6 +666,7 @@ namespace alfs::tui
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        settings_back_menus[3]->Render(),
                        render_input_row("Parallel jobs:", jobs_input),
+                       render_input_row("Source cache directory:", cache_dir_input),
                        toggle_tests->Render()}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
@@ -701,6 +711,7 @@ namespace alfs::tui
 
         const Components text_inputs = {
             search_box, name_input, architecture_input, jobs_input,
+            cache_dir_input,
             hostname_input, timezone_input, locale_input, keymap_input,
             paper_size_input, kernel_config_input, root_device_input,
             root_fstype_input};
@@ -711,6 +722,10 @@ namespace alfs::tui
                 [](const Component &input) { return input->Focused(); });
         };
 
+        /// @brief Validates and copies the edited UI values into the configuration.
+        ///
+        /// @return True when the current settings are valid and saved in memory.
+        /// @throws None.
         auto save_configuration = [&]
         {
             if (paper_size != "A4" && paper_size != "letter")
@@ -731,6 +746,7 @@ namespace alfs::tui
             config.name = distro_name;
             config.target_arch = target_arch;
             config.jobs = jobs;
+            config.cache_dir = cache_dir;
             config.hostname = hostname;
             config.timezone = timezone;
             config.locale = locale;

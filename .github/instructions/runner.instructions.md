@@ -9,6 +9,7 @@ applyTo: "src/runner/**,include/alfs/runner/**"
 - **Source Archive Lifecycle:**
   - Extract single-package archives into `sources_dir`, use the extracted top-level directory as the working directory, and **remove it upon successful build**.
   - **Retain the extracted source tree on failure** for post-mortem inspection.
+  - An optional `BuildOptions::cache_dir` stores checksum-verified source archives and patches outside the rootfs for reuse across clean builds; invalid cached entries are evicted and downloaded again.
 - **Chapters 9–10 System Configuration:** Immediately before `ch-bootable-kernel`, generate any missing configuration files (`/etc/hostname`, `/etc/hosts`, `/etc/locale.conf`, `/etc/vconsole.conf`, `/etc/os-release`, `/etc/lsb-release`, `/etc/profile`, `/etc/shells`, `/etc/inputrc`, `/etc/fstab`, `/etc/localtime`).
 - **Kernel Configuration Override:** At build time, `distro.toml` `[system].kernel_config` overrides the value stored in `build-plan/manifest.json`. After `make mrproper`, copy the configured file to `.config` and run `make olddefconfig` (or run `make defconfig` when unconfigured).
 - **Content-Addressed Resume & Cascade (`logs/build-state.json`, schema v7):**

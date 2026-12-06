@@ -7,9 +7,10 @@
 #include <fstream>
 #include <iostream>
 
-/// @brief Verifies configuration parsing, explicit system fields, and repository defaults.
+/// @brief Verifies configuration parsing, source-cache round trips, and repository defaults.
 ///
 /// @return Zero when all configuration checks pass.
+/// @throws std::runtime_error If loading, saving, or repository validation fails.
 int main()
 {
     using namespace alfs::core;
@@ -30,6 +31,7 @@ int main()
 profile = "glfs"
 [build]
 run_tests = true
+cache_dir = "./test-source-cache"
 [system]
 hostname = "builder-host"
 timezone = "Europe/Helsinki"
@@ -57,6 +59,7 @@ glfs_branch = ""
     auto config = DistroConfig::load_from_file(config_path.string());
     assert(config.profile == "glfs");
     assert(config.run_tests);
+    assert(config.cache_dir == "./test-source-cache");
     assert(config.hostname == "builder-host");
     assert(config.timezone == "Europe/Helsinki");
     assert(config.locale == "fi_FI.UTF-8");
@@ -102,6 +105,7 @@ glfs_branch = ""
     assert(saved_config.slfs_repo == "https://github.com/glfs-book/slfs");
     assert(saved_config.slfs_branch == "test-branch");
     assert(saved_config.run_tests);
+    assert(saved_config.cache_dir == "./test-source-cache");
     assert(saved_config.hostname == "builder-host");
     assert(saved_config.timezone == "Europe/Helsinki");
     assert(saved_config.locale == "fi_FI.UTF-8");
@@ -153,6 +157,7 @@ packages = ["glfs:mesa"]
     }
     const auto inferred_config = DistroConfig::load_from_file(legacy_config_path);
     assert(inferred_config.profile == "glfs");
+    assert(inferred_config.cache_dir.empty());
     assert(!inferred_config.hostname_configured);
     assert(!inferred_config.timezone_configured);
     assert(!inferred_config.locale_configured);

@@ -66,7 +66,10 @@ namespace alfs::core
         }
 
         if (auto build = tbl["build"].as_table())
+        {
             read_value(*build, "run_tests", cfg.run_tests);
+            read_value(*build, "cache_dir", cfg.cache_dir);
+        }
 
         if (auto system = tbl["system"].as_table())
         {
@@ -144,7 +147,7 @@ namespace alfs::core
                           {"glfs_branch", glfs_branch},
                           {"slfs_branch", slfs_branch}}},
             {"dependencies", toml::table{{"include_recommended", include_recommended}, {"include_optional", include_optional}}},
-            {"build", toml::table{{"run_tests", run_tests}}},
+            {"build", toml::table{{"run_tests", run_tests}, {"cache_dir", cache_dir}}},
             {"system", toml::table{
                            {"hostname", hostname},
                            {"timezone", timezone},

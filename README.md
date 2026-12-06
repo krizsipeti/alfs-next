@@ -155,6 +155,16 @@ installable artifact `alfs-rootfs.tar.zst`:
 ./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs
 ```
 
+Downloaded source archives and patches can be reused across clean rootfs builds
+with `--cache-dir`. The directory is optional; when omitted, sources are fetched
+as needed. The same setting can be saved as `[build].cache_dir` in
+`distro.toml`. Cached files are checksum-verified before reuse, and invalid
+entries are discarded and downloaded again:
+
+```sh
+./build/alfs-builder build --config distro.toml --cache-dir /var/cache/alfs/sources
+```
+
 Use `--output` to choose another `.tar.zst` artifact path. The archive includes
 an `ALFS-BUILD.json` manifest with the profile and source-book revisions. To
 print commands without executing them, use `--dry-run`; dry runs do not create

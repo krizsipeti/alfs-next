@@ -12,6 +12,8 @@ namespace alfs::runner
         std::filesystem::path sources_dir = "/mnt/lfs/sources";
         std::filesystem::path output_file = "./alfs-rootfs.tar.zst";
         std::filesystem::path log_dir = "./logs";
+        /// @brief Optional persistent directory for downloaded source artifacts.
+        std::filesystem::path cache_dir;
         int jobs = 4;
         bool run_tests = false;
         bool dry_run = false;

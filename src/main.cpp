@@ -80,6 +80,9 @@ int main(int argc, char **argv)
     build_cmd->add_option("-p,--plan", plan_in, "Input build-plan directory");
     build_cmd->add_option("-c,--config", cfg_path, "Optional build configuration for default options");
     build_cmd->add_option("--rootfs", build_opts.rootfs_dir, "Target LFS rootfs directory");
+    auto *cache_dir_option = build_cmd->add_option(
+        "--cache-dir", build_opts.cache_dir,
+        "Optional directory for caching downloaded source archives");
     build_cmd->add_option("--output", build_opts.output_file, "Output rootfs archive (.tar.zst)");
     build_cmd->add_option("-j,--jobs", jobs_override, "Parallel build jobs (overrides config)")
         ->check(CLI::PositiveNumber);
@@ -231,6 +234,10 @@ int main(int argc, char **argv)
                 cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
                 build_opts.jobs = jobs_override > 0 ? jobs_override : cfg.jobs;
                 build_opts.run_tests = cfg.run_tests || build_opts.run_tests;
+                if (cache_dir_option->count() == 0)
+                {
+                    build_opts.cache_dir = cfg.cache_dir;
+                }
             }
             else if (jobs_override > 0)
             {

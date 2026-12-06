@@ -31,6 +31,7 @@ include_optional = false
 
 [build]
 run_tests = false
+cache_dir = "" # Optional persistent cache for verified source archives and patches
 
 [system]
 hostname = "lfs"

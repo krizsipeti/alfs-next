@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -227,6 +228,65 @@ namespace alfs::runner
                 throw std::runtime_error(
                     "Checksum mismatch for " + artifact.filename + ": expected " +
                     artifact.checksum + ", got " + actual + ".");
+        }
+
+        /// @brief Generates a process- and thread-unique temporary path beside a cache entry.
+        ///
+        /// @param destination Final cache file path.
+        /// @return Unique temporary path suitable for an atomic replacement.
+        /// @throws None.
+        std::filesystem::path unique_cache_temporary_path(
+            const std::filesystem::path &destination)
+        {
+            static std::atomic_size_t sequence{0};
+            return destination.string() + ".tmp-" +
+                   std::to_string(static_cast<long long>(getpid())) + "-" +
+                   std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
+        }
+
+        /// @brief Copies a file through a temporary path and atomically renames it into place.
+        ///
+        /// @param source Existing file to copy.
+        /// @param destination Final file path to replace.
+        /// @param temporary_path Unique temporary file path on the destination filesystem.
+        /// @throws std::runtime_error If copying, cleanup, or atomic replacement fails.
+        void copy_file_atomically(
+            const std::filesystem::path &source,
+            const std::filesystem::path &destination,
+            const std::filesystem::path &temporary_path)
+        {
+            std::error_code error;
+            std::filesystem::remove(temporary_path, error);
+            if (error)
+            {
+                throw std::runtime_error(
+                    "Unable to remove stale temporary copy " + temporary_path.string() +
+                    ": " + error.message());
+            }
+
+            error.clear();
+            const bool copied = std::filesystem::copy_file(source, temporary_path, error);
+            if (!copied || error)
+            {
+                const std::string copy_error =
+                    error ? error.message() : "file copy did not complete";
+                std::error_code cleanup_error;
+                std::filesystem::remove(temporary_path, cleanup_error);
+                throw std::runtime_error(
+                    "Unable to copy " + source.string() + " to " +
+                    temporary_path.string() + ": " + copy_error);
+            }
+
+            error.clear();
+            std::filesystem::rename(temporary_path, destination, error);
+            if (error)
+            {
+                std::error_code cleanup_error;
+                std::filesystem::remove(temporary_path, cleanup_error);
+                throw std::runtime_error(
+                    "Unable to atomically replace " + destination.string() +
+                    ": " + error.message());
+            }
         }
 
         std::string format_byte_size(std::uintmax_t bytes)
@@ -1041,6 +1101,10 @@ namespace alfs::runner
             std::filesystem::create_directories(opts_.sources_dir);
             std::filesystem::create_directories(opts_.log_dir);
             std::filesystem::create_directories(opts_.log_dir / "packages");
+            if (!opts_.cache_dir.empty())
+            {
+                std::filesystem::create_directories(opts_.cache_dir);
+            }
             save_build_progress(checkpoint_path, opts_.rootfs_dir, opts_.sources_dir,
                                 plan, progress);
 
@@ -1101,6 +1165,75 @@ namespace alfs::runner
                     if (!has_download_url)
                         throw std::runtime_error(
                             "Missing source file with no download URL: " + filename);
+
+                    if (!opts_.cache_dir.empty())
+                    {
+                        const std::filesystem::path cache_path =
+                            opts_.cache_dir / filename;
+                        std::error_code cache_status_error;
+                        const auto cache_status =
+                            std::filesystem::symlink_status(cache_path, cache_status_error);
+                        if (cache_status_error &&
+                            cache_status_error != std::errc::no_such_file_or_directory)
+                        {
+                            throw std::runtime_error(
+                                "Unable to inspect cached source " + cache_path.string() +
+                                ": " + cache_status_error.message());
+                        }
+
+                        const bool cache_entry_exists =
+                            !cache_status_error &&
+                            cache_status.type() != std::filesystem::file_type::not_found;
+                        if (cache_entry_exists)
+                        {
+                            std::string invalid_reason;
+                            std::error_code regular_file_error;
+                            if (!std::filesystem::is_regular_file(cache_path, regular_file_error))
+                            {
+                                invalid_reason = regular_file_error
+                                                     ? regular_file_error.message()
+                                                     : "cached entry is not a regular file";
+                            }
+                            else
+                            {
+                                try
+                                {
+                                    for (const auto &[owner, artifact] : references)
+                                    {
+                                        (void)owner;
+                                        verify_artifact_checksum(*artifact, cache_path);
+                                    }
+                                }
+                                catch (const std::runtime_error &error)
+                                {
+                                    invalid_reason = error.what();
+                                }
+                            }
+
+                            if (!invalid_reason.empty())
+                            {
+                                std::error_code remove_error;
+                                std::filesystem::remove_all(cache_path, remove_error);
+                                if (remove_error)
+                                {
+                                    throw std::runtime_error(
+                                        "Unable to remove invalid cached source " +
+                                        cache_path.string() + ": " + remove_error.message());
+                                }
+                                std::cout << "[CACHE] Invalid cached " << filename << " ("
+                                          << invalid_reason << "); downloading fresh\n";
+                            }
+                            else
+                            {
+                                const std::filesystem::path part_path =
+                                    destination.string() + ".part";
+                                copy_file_atomically(cache_path, destination, part_path);
+                                std::cout << "[CACHE] Using cached " << filename << "\n";
+                                continue;
+                            }
+                        }
+                    }
+
                     missing_artifacts.push_back(filename);
                     const std::filesystem::path part_path = destination.string() + ".part";
                     std::error_code remove_error;
@@ -1179,6 +1312,14 @@ namespace alfs::runner
                                 {
                                     (void)owner;
                                     verify_artifact_checksum(*artifact, part_path);
+                                }
+                                if (!opts_.cache_dir.empty())
+                                {
+                                    const std::filesystem::path cache_path =
+                                        opts_.cache_dir / filename;
+                                    copy_file_atomically(
+                                        part_path, cache_path,
+                                        unique_cache_temporary_path(cache_path));
                                 }
                                 std::error_code rename_error;
                                 std::filesystem::rename(part_path, destination, rename_error);

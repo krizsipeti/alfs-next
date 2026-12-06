@@ -37,6 +37,8 @@ namespace alfs::core
         std::string target_arch = "x86_64";
         std::string init_system = "systemd";
         int jobs = 8;
+        /// @brief Optional persistent directory for verified downloaded source artifacts.
+        std::string cache_dir;
 
         // Local directories
         std::string lfs_dir = "./books/lfs";

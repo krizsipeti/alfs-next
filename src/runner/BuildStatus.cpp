@@ -136,6 +136,10 @@ namespace alfs::runner
         opts.sources_dir = std::filesystem::absolute(opts.sources_dir).lexically_normal();
         opts.output_file = std::filesystem::absolute(opts.output_file).lexically_normal();
         opts.log_dir = std::filesystem::absolute(opts.log_dir).lexically_normal();
+        if (!opts.cache_dir.empty())
+        {
+            opts.cache_dir = std::filesystem::absolute(opts.cache_dir).lexically_normal();
+        }
         return opts;
     }
 
