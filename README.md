@@ -133,6 +133,12 @@ dependencies and ambiguous references stop planning with an error. Identified
 non-package sections with executable commands are scheduled when selected or
 referenced by a package. References to sections without executable commands
 are reported as warnings and are not scheduled.
+Package dependencies come only from `required`, `recommended`, and `optional`
+paragraphs in the package overview. The parser ignores admonitions, inactive
+revisions, and `xref role="nodep"` links; illustrative links introduced by
+“such as”, “for example”, or “e.g.” are not scheduled. Nested itemized-list
+items are evaluated separately, and disjunctive `or`/`and/or` alternatives
+select only the first valid choice while conjunctive lists retain every link.
 The plan embeds the exact `version-check.sh` script from the profile's LFS or
 MLFS Host System Requirements section, so the build machine does not need the
 same book checkout. Build execution starts with that check; a nonzero script

@@ -969,6 +969,7 @@ exit</userinput></screen>
     </note>
     <bridgehead renderas="sect3">Dependencies</bridgehead>
     <para><xref linkend="real-dep"/></para>
+    <para><xref role="nodep" linkend="documented-dependency"/></para>
     <note><para>Do not pull <xref linkend="note-dep"/> from an admonition.</para></note>
   </sect2>
   <sect2 role="installation"><screen><userinput>true</userinput></screen></sect2>
@@ -986,6 +987,89 @@ exit</userinput></screen>
             "MD5 checksums should attach to downloads without leaving empty artifacts");
     require(admonition_pkg->dependency_sections == std::vector<std::string>{"real-dep"},
             "extract_dependency_section_links must ignore xrefs inside admonitions");
+
+    const auto dependency_patterns = glfs_loader->parse_package_xml(R"(<sect1 id="dependency-patterns">
+  <title>Dependency Pattern Coverage</title>
+  <sect2 role="package">
+    <para role="required">
+      <xref linkend="fuse3"/>, <xref linkend="gdk-pixbuf"/>,
+      <xref linkend="json-glib"/>, <xref linkend="pipewire"/>, and
+      <xref role="runtime" linkend="dbus"/>.
+      <xref role="nodep" linkend="documented-only-required"/>
+    </para>
+    <para role="required">A backend is useful at runtime, such as
+      <xref linkend="xdg-desktop-portal-wlr"/>,
+      <xref linkend="xdg-desktop-portal-gnome"/>, or
+      <xref role="nodep" linkend="xdg-desktop-portal-lxqt"/>.
+    </para>
+    <para role="required"><xref linkend="required-primary"/> and
+      <xref role="nodep" linkend="required-nodep"/>.
+    </para>
+    <para role="recommended">
+      <itemizedlist>
+        <listitem><para><xref linkend="mesa-choice-a"/> or
+          <xref linkend="mesa-choice-b"/></para></listitem>
+        <listitem><para><xref linkend="wlroots-item"/></para></listitem>
+        <listitem><para><xref linkend="lxqt-item-a"/>, and
+          <xref linkend="lxqt-item-b"/></para></listitem>
+      </itemizedlist>
+    </para>
+    <para role="recommended"><xref linkend="revision-primary"/>
+      <phrase revision="sysv">or <xref linkend="inactive-revision-choice"/></phrase>
+      and <xref linkend="revision-follow-up"/>.
+    </para>
+    <para role="recommended"><xref linkend="dep-a"/>,
+      <xref linkend="dep-b"/>, and <xref linkend="dep-c"/>.
+    </para>
+    <para role="recommended"><xref linkend="recommended-primary"/> and
+      <xref role="nodep" linkend="recommended-nodep"/>.
+    </para>
+    <para role="optional">Either <xref linkend="alsa-lib"/> or
+      <xref linkend="pulseaudio"/> (or both).</para>
+    <para role="optional">At least one of <xref linkend="alternative-a"/>,
+      <xref linkend="alternative-b"/>, or <xref linkend="alternative-c"/>.
+    </para>
+    <para role="optional"><xref role="nodep" linkend="documented-alternative"/>
+      and/or <xref linkend="and-or-fallback"/>.
+    </para>
+    <para role="optional"><xref role="nodep" linkend="nodep-alternative"/> or
+      <xref linkend="nodep-alternative-fallback"/>.
+    </para>
+    <para role="optional"><xref linkend="always-optional"/>; for example
+      <xref linkend="libreoffice"/>.</para>
+    <para role="optional">A display manager, e.g. <xref linkend="sddm"/>.</para>
+    <para><xref linkend="unclassified-dependency"/></para>
+    <para role="required" revision="sysv">
+      <xref linkend="inactive-required-dependency"/>
+    </para>
+    <note><para role="required"><xref linkend="note-dependency"/></para></note>
+  </sect2>
+  <sect2 role="installation">
+    <para role="required"><xref linkend="installation-dependency"/></para>
+  </sect2>
+</sect1>)");
+    require(dependency_patterns.has_value(),
+            "The dependency-pattern XML fixture should parse");
+    require(
+        dependency_patterns->dependencies.required ==
+            std::vector<std::string>{
+                "fuse3", "gdk-pixbuf", "json-glib", "pipewire", "dbus",
+                "required-primary"},
+        "Required dependencies should omit nodep, examples, admonitions, "
+        "inactive revisions, and non-overview paragraphs");
+    require(
+        dependency_patterns->dependencies.recommended ==
+            std::vector<std::string>{
+                "mesa-choice-a", "wlroots-item", "lxqt-item-a", "lxqt-item-b",
+                "revision-primary", "revision-follow-up",
+                "dep-a", "dep-b", "dep-c", "recommended-primary"},
+        "Nested list items should be independent and conjunctive links retained");
+    require(
+        dependency_patterns->dependencies.optional ==
+            std::vector<std::string>{
+                "alsa-lib", "alternative-a", "and-or-fallback",
+                "nodep-alternative-fallback", "always-optional"},
+        "Only the first alternative should be selected and illustrative links ignored");
 
     const auto additional_downloads = glfs_loader->parse_package_xml(R"(<sect1 id="additional-downloads">
   <title>Additional Downloads</title>

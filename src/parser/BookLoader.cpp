@@ -54,85 +54,560 @@ namespace alfs::parser
             return CommandRole::Build;
         }
 
-        bool is_explanatory_dependency_xref(const pugi::xml_node &node)
+        /// @brief Holds a dependency link and the prose that determines its role in the paragraph.
+        struct DependencyLinkReference
         {
-            const pugi::xml_node previous = node.previous_sibling();
-            if (previous.type() != pugi::node_pcdata && previous.type() != pugi::node_cdata)
-                return false;
+            std::string dependency;
+            std::string preceding_text;
+            bool valid = false;
+            bool illustrative = false;
+        };
 
-            std::string preceding_text = previous.value();
-            std::transform(preceding_text.begin(), preceding_text.end(), preceding_text.begin(),
-                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-            if (const auto last = preceding_text.find_last_not_of(" \t\r\n");
-                last != std::string::npos)
-                preceding_text.resize(last + 1);
-            return preceding_text.ends_with("required for");
+        /// @brief Converts dependency prose to lowercase for case-insensitive matching.
+        ///
+        /// @param text Prose fragment to normalize.
+        /// @return Lowercase copy of the input text.
+        /// @throws None.
+        std::string lowercase_dependency_text(std::string_view text)
+        {
+            std::string lowercase(text);
+            std::transform(
+                lowercase.begin(), lowercase.end(), lowercase.begin(),
+                [](unsigned char character)
+                {
+                    return static_cast<char>(std::tolower(character));
+                });
+            return lowercase;
         }
 
+        /// @brief Checks whether a character belongs to a dependency prose word.
+        ///
+        /// @param character Character to classify.
+        /// @return True for alphanumeric characters and underscores.
+        /// @throws None.
+        bool is_dependency_word_character(char character)
+        {
+            const auto unsigned_character =
+                static_cast<unsigned char>(character);
+            return std::isalnum(unsigned_character) != 0 || character == '_';
+        }
+
+        /// @brief Finds a case-insensitive prose phrase with word boundaries.
+        ///
+        /// @param text Text in which to search.
+        /// @param phrase Lowercase phrase to find.
+        /// @return True when the phrase appears as a distinct phrase.
+        /// @throws None.
+        bool has_dependency_phrase(
+            std::string_view text,
+            std::string_view phrase)
+        {
+            const std::string lowercase = lowercase_dependency_text(text);
+            std::size_t position = lowercase.find(phrase);
+            while (position != std::string::npos)
+            {
+                const std::size_t end = position + phrase.size();
+                const bool starts_at_word_boundary =
+                    position == 0 ||
+                    !is_dependency_word_character(lowercase[position - 1]);
+                const bool ends_at_word_boundary =
+                    end == lowercase.size() ||
+                    !is_dependency_word_character(lowercase[end]);
+                if (starts_at_word_boundary && ends_at_word_boundary)
+                {
+                    return true;
+                }
+                position = lowercase.find(phrase, position + 1);
+            }
+            return false;
+        }
+
+        /// @brief Checks whether a lowercase text window starts with a bounded phrase.
+        ///
+        /// @param text Text window to inspect.
+        /// @param position Candidate phrase offset.
+        /// @param phrase Lowercase phrase to match.
+        /// @return True when the phrase is present with word boundaries.
+        /// @throws None.
+        bool matches_dependency_phrase_at(
+            std::string_view text,
+            std::size_t position,
+            std::string_view phrase)
+        {
+            if (text.substr(position, phrase.size()) != phrase)
+            {
+                return false;
+            }
+            const std::size_t end = position + phrase.size();
+            return (position == 0 ||
+                    !is_dependency_word_character(text[position - 1])) &&
+                   (end == text.size() ||
+                    !is_dependency_word_character(text[end]));
+        }
+
+        /// @brief Tracks an illustrative clause until its next sentence boundary.
+        ///
+        /// @param text Newly encountered paragraph prose.
+        /// @param in_illustrative_clause Current illustrative-clause state.
+        /// @param trailing_text Short prior suffix for phrases split across XML nodes.
+        /// @return None.
+        /// @throws None.
+        void advance_illustrative_clause(
+            std::string_view text,
+            bool &in_illustrative_clause,
+            std::string &trailing_text)
+        {
+            std::string lowercase = lowercase_dependency_text(text);
+            std::string scan_text = trailing_text + lowercase;
+            static constexpr std::string_view kIllustrativePhrases[] = {
+                "such as", "for example", "e.g."};
+            for (std::size_t position = 0; position < scan_text.size(); ++position)
+            {
+                bool found_phrase = false;
+                for (const std::string_view phrase : kIllustrativePhrases)
+                {
+                    if (matches_dependency_phrase_at(scan_text, position, phrase))
+                    {
+                        in_illustrative_clause = true;
+                        position += phrase.size() - 1;
+                        found_phrase = true;
+                        break;
+                    }
+                }
+                if (!found_phrase && scan_text[position] == '.')
+                {
+                    in_illustrative_clause = false;
+                }
+            }
+
+            constexpr std::size_t kTrailingTextLength = 16;
+            const std::size_t trailing_start =
+                scan_text.size() > kTrailingTextLength
+                    ? scan_text.size() - kTrailingTextLength
+                    : 0;
+            trailing_text = scan_text.substr(trailing_start);
+        }
+
+        /// @brief Extracts the dependency name represented by a DocBook external link.
+        ///
+        /// @param node External link whose linkend or URL should identify a dependency.
+        /// @return Linkend or URL basename, with query and HTML suffix removed.
+        /// @throws None.
+        std::string dependency_from_ulink(const pugi::xml_node &node)
+        {
+            std::string dependency = node.attribute("linkend").as_string();
+            if (!dependency.empty())
+            {
+                return dependency;
+            }
+
+            std::string url = node.attribute("url").as_string();
+            if (const std::size_t end = url.find_first_of("?#");
+                end != std::string::npos)
+            {
+                url.resize(end);
+            }
+            const std::size_t last = url.find_last_not_of('/');
+            if (last == std::string::npos)
+            {
+                return {};
+            }
+            const std::size_t start = url.find_last_of('/', last);
+            dependency = url.substr(
+                start == std::string::npos ? 0 : start + 1,
+                last - (start == std::string::npos ? 0 : start + 1) + 1);
+            if (dependency.ends_with(".html"))
+            {
+                dependency.resize(dependency.size() - 5);
+            }
+            return dependency;
+        }
+
+        /// @brief Detects nested package sections that must not contribute parent dependencies.
+        ///
+        /// @param node XML node whose ancestors are checked.
+        /// @param dependency_section Current package overview section.
+        /// @return True when a nested package overview separates the node from the section.
+        /// @throws None.
+        bool is_in_nested_package_section(
+            const pugi::xml_node &node,
+            const pugi::xml_node &dependency_section)
+        {
+            for (pugi::xml_node current = node;
+                 current && current != dependency_section;
+                 current = current.parent())
+            {
+                if (is_section_element(current.name()) &&
+                    std::string_view(current.attribute("role").as_string()) ==
+                        "package")
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// @brief Collects ordered links and prose from one dependency paragraph scope.
+        ///
+        /// @param node Paragraph or list-item node currently being traversed.
+        /// @param dependency_section Package overview that bounds extraction.
+        /// @param init_system Active DocBook revision.
+        /// @param include_external_links Whether URL links may resolve as dependencies.
+        /// @param links Ordered destination for the active dependency links.
+        /// @param preceding_text Prose accumulated since the prior link.
+        /// @param in_illustrative_clause Current example-clause state.
+        /// @param trailing_text Prior prose suffix used for split phrases.
+        /// @return None.
+        /// @throws None.
+        void collect_dependency_links(
+            const pugi::xml_node &node,
+            const pugi::xml_node &dependency_section,
+            std::string_view init_system,
+            bool include_external_links,
+            std::vector<DependencyLinkReference> &links,
+            std::string &preceding_text,
+            bool &in_illustrative_clause,
+            std::string &trailing_text)
+        {
+            for (pugi::xml_node child : node.children())
+            {
+                if (child.type() == pugi::node_pcdata ||
+                    child.type() == pugi::node_cdata)
+                {
+                    preceding_text += child.value();
+                    advance_illustrative_clause(
+                        child.value(), in_illustrative_clause, trailing_text);
+                    continue;
+                }
+                if (child.type() != pugi::node_element ||
+                    !matches_revision(child, init_system) ||
+                    is_in_admonition(child, dependency_section) ||
+                    is_in_nested_package_section(child, dependency_section))
+                {
+                    continue;
+                }
+
+                const std::string_view name = child.name();
+                if (name == "para" || name == "itemizedlist")
+                {
+                    continue;
+                }
+                if (name == "xref" || name == "ulink")
+                {
+                    const bool is_xref = name == "xref";
+                    const bool nodep =
+                        std::string_view(child.attribute("role").as_string()) ==
+                        "nodep";
+                    DependencyLinkReference reference;
+                    reference.preceding_text = preceding_text;
+                    reference.illustrative = in_illustrative_clause;
+                    if (is_xref)
+                    {
+                        reference.dependency =
+                            child.attribute("linkend").as_string();
+                        const std::string lowercase_preceding =
+                            lowercase_dependency_text(preceding_text);
+                        const std::size_t last =
+                            lowercase_preceding.find_last_not_of(" \t\r\n");
+                        const bool explanatory =
+                            last != std::string::npos &&
+                            std::string_view(lowercase_preceding).substr(0, last + 1)
+                                .ends_with("required for");
+                        reference.valid =
+                            !nodep && !explanatory &&
+                            !reference.dependency.empty();
+                    }
+                    else
+                    {
+                        reference.dependency = dependency_from_ulink(child);
+                        reference.valid =
+                            include_external_links && !nodep &&
+                            !reference.dependency.empty();
+                    }
+                    links.push_back(std::move(reference));
+                    preceding_text.clear();
+                    trailing_text.clear();
+                    continue;
+                }
+
+                collect_dependency_links(
+                    child, dependency_section, init_system,
+                    include_external_links, links, preceding_text,
+                    in_illustrative_clause, trailing_text);
+            }
+        }
+
+        /// @brief Checks whether a separator connects alternative dependency choices.
+        ///
+        /// @param text Prose between consecutive dependency links.
+        /// @return True when the separator contains “or” or “and/or”.
+        /// @throws None.
+        bool is_disjunctive_dependency_separator(std::string_view text)
+        {
+            return has_dependency_phrase(text, "or") ||
+                   has_dependency_phrase(text, "and/or");
+        }
+
+        /// @brief Checks whether a separator contains only commas and whitespace.
+        ///
+        /// @param text Prose between consecutive dependency links.
+        /// @return True when the fragment is a comma-list separator.
+        /// @throws None.
+        bool is_comma_dependency_separator(std::string_view text)
+        {
+            bool found_comma = false;
+            for (const unsigned char character : text)
+            {
+                if (character == ',')
+                {
+                    found_comma = true;
+                }
+                else if (std::isspace(character) == 0)
+                {
+                    return false;
+                }
+            }
+            return found_comma;
+        }
+
+        /// @brief Extracts dependencies from an eligible paragraph or one list item.
+        ///
+        /// @param scope Dependency paragraph or list item being evaluated independently.
+        /// @param dependency_section Package overview section limiting the search.
+        /// @param role Required, recommended, or optional dependency classification.
+        /// @param init_system Active DocBook revision.
+        /// @param include_external_links Whether URL links may resolve as dependencies.
+        /// @param dependencies Destination dependency list.
+        /// @return None.
+        /// @throws None.
+        void extract_dependency_scope(
+            const pugi::xml_node &scope,
+            const pugi::xml_node &dependency_section,
+            std::string_view role,
+            std::string_view init_system,
+            bool include_external_links,
+            std::vector<std::string> &dependencies);
+
+        /// @brief Processes nested paragraphs and list items without merging their prose.
+        ///
+        /// @param node Container whose eligible descendants are visited.
+        /// @param dependency_section Package overview section limiting the search.
+        /// @param role Required, recommended, or optional dependency classification.
+        /// @param init_system Active DocBook revision.
+        /// @param include_external_links Whether URL links may resolve as dependencies.
+        /// @param dependencies Destination dependency list.
+        /// @return None.
+        /// @throws None.
+        void extract_nested_dependency_scopes(
+            const pugi::xml_node &node,
+            const pugi::xml_node &dependency_section,
+            std::string_view role,
+            std::string_view init_system,
+            bool include_external_links,
+            std::vector<std::string> &dependencies)
+        {
+            for (pugi::xml_node child : node.children())
+            {
+                if (child.type() != pugi::node_element ||
+                    !matches_revision(child, init_system) ||
+                    is_in_admonition(child, dependency_section) ||
+                    is_in_nested_package_section(child, dependency_section))
+                {
+                    continue;
+                }
+
+                const std::string_view name = child.name();
+                if (name == "para")
+                {
+                    const std::string_view nested_role =
+                        child.attribute("role").as_string();
+                    if (nested_role.empty() || nested_role == role)
+                    {
+                        extract_dependency_scope(
+                            child, dependency_section, role, init_system,
+                            include_external_links, dependencies);
+                    }
+                    continue;
+                }
+                if (name == "itemizedlist")
+                {
+                    for (pugi::xml_node list_item : child.children("listitem"))
+                    {
+                        if (matches_revision(list_item, init_system) &&
+                            !is_in_admonition(list_item, dependency_section) &&
+                            !is_in_nested_package_section(
+                                list_item, dependency_section))
+                        {
+                            extract_dependency_scope(
+                                list_item, dependency_section, role,
+                                init_system, include_external_links,
+                                dependencies);
+                        }
+                    }
+                    continue;
+                }
+                extract_nested_dependency_scopes(
+                    child, dependency_section, role, init_system,
+                    include_external_links, dependencies);
+            }
+        }
+
+        /// @brief Selects the first valid alternative and preserves conjunctive links.
+        ///
+        /// @param scope Dependency paragraph or list item being evaluated independently.
+        /// @param dependency_section Package overview section limiting the search.
+        /// @param role Required, recommended, or optional dependency classification.
+        /// @param init_system Active DocBook revision.
+        /// @param include_external_links Whether URL links may resolve as dependencies.
+        /// @param dependencies Destination dependency list.
+        /// @return None.
+        /// @throws None.
+        void extract_dependency_scope(
+            const pugi::xml_node &scope,
+            const pugi::xml_node &dependency_section,
+            std::string_view role,
+            std::string_view init_system,
+            bool include_external_links,
+            std::vector<std::string> &dependencies)
+        {
+            std::vector<DependencyLinkReference> links;
+            std::string preceding_text;
+            std::string trailing_text;
+            bool in_illustrative_clause = false;
+            collect_dependency_links(
+                scope, dependency_section, init_system, include_external_links,
+                links, preceding_text, in_illustrative_clause, trailing_text);
+
+            std::vector<bool> alternative_edges(links.size(), false);
+            const bool leading_alternative_cue =
+                !links.empty() &&
+                (has_dependency_phrase(links.front().preceding_text, "either") ||
+                 has_dependency_phrase(
+                     links.front().preceding_text, "at least one of"));
+            for (std::size_t index = 1; index < links.size(); ++index)
+            {
+                if (!is_disjunctive_dependency_separator(
+                        links[index].preceding_text))
+                {
+                    continue;
+                }
+
+                std::size_t group_start = index - 1;
+                while (group_start > 0 &&
+                       is_comma_dependency_separator(
+                           links[group_start].preceding_text))
+                {
+                    --group_start;
+                }
+                if (group_start < index - 1 || leading_alternative_cue)
+                {
+                    for (std::size_t edge = group_start + 1;
+                         edge <= index;
+                         ++edge)
+                    {
+                        alternative_edges[edge] = true;
+                    }
+                }
+                else
+                {
+                    alternative_edges[index] = true;
+                }
+            }
+
+            std::size_t index = 0;
+            while (index < links.size())
+            {
+                std::size_t group_end = index;
+                while (group_end + 1 < links.size() &&
+                       alternative_edges[group_end + 1])
+                {
+                    ++group_end;
+                }
+                if (group_end > index)
+                {
+                    for (std::size_t alternative = index;
+                         alternative <= group_end;
+                         ++alternative)
+                    {
+                        if (links[alternative].valid &&
+                            !links[alternative].illustrative)
+                        {
+                            dependencies.push_back(
+                                links[alternative].dependency);
+                            break;
+                        }
+                    }
+                }
+                else if (links[index].valid && !links[index].illustrative)
+                {
+                    dependencies.push_back(links[index].dependency);
+                }
+                index = group_end + 1;
+            }
+
+            extract_nested_dependency_scopes(
+                scope, dependency_section, role, init_system,
+                include_external_links, dependencies);
+        }
+
+        /// @brief Extracts dependencies from role-tagged package-overview paragraphs.
+        ///
+        /// @param dependency_section Package overview section containing dependencies.
+        /// @param role Required, recommended, or optional dependency classification.
+        /// @param init_system Active DocBook revision.
+        /// @param include_external_links Whether URL links may resolve as dependencies.
+        /// @return Dependencies selected from active, non-admonition paragraphs.
+        /// @throws None.
         std::vector<std::string> extract_dep_links(
-            const pugi::xml_node &pkg_sect,
+            const pugi::xml_node &dependency_section,
             std::string_view role,
             std::string_view init_system,
             bool include_external_links)
         {
-            std::vector<std::string> deps;
-            std::string xpath = "para[@role='" + std::string(role) + "']//xref";
-            for (pugi::xpath_node xnode : pkg_sect.select_nodes(xpath.c_str()))
+            std::vector<std::string> dependencies;
+            const std::string xpath =
+                ".//para[@role='" + std::string(role) + "']";
+            for (const pugi::xpath_node &xpath_node :
+                 dependency_section.select_nodes(xpath.c_str()))
             {
-                pugi::xml_node node = xnode.node();
-                if (!matches_revision(node, init_system) || is_in_admonition(node, pkg_sect))
+                const pugi::xml_node paragraph = xpath_node.node();
+                if (!matches_revision(paragraph, init_system) ||
+                    is_in_admonition(paragraph, dependency_section) ||
+                    is_in_nested_package_section(
+                        paragraph, dependency_section))
                 {
                     continue;
                 }
-                if (is_explanatory_dependency_xref(node))
-                    continue;
-                std::string linkend = node.attribute("linkend").as_string();
-                if (!linkend.empty())
-                {
-                    deps.push_back(linkend);
-                }
-            }
-            if (include_external_links)
-            {
-                xpath = "para[@role='" + std::string(role) + "']//ulink";
-                for (pugi::xpath_node unode : pkg_sect.select_nodes(xpath.c_str()))
-                {
-                    pugi::xml_node node = unode.node();
-                    if (!matches_revision(node, init_system) || is_in_admonition(node, pkg_sect))
-                    {
-                        continue;
-                    }
 
-                    std::string dependency = node.attribute("linkend").as_string();
-                    if (dependency.empty())
+                bool has_same_role_ancestor = false;
+                for (pugi::xml_node ancestor = paragraph.parent();
+                     ancestor && ancestor != dependency_section;
+                     ancestor = ancestor.parent())
+                {
+                    if (std::string_view(ancestor.name()) == "para" &&
+                        std::string_view(ancestor.attribute("role").as_string()) ==
+                            role)
                     {
-                        std::string url = node.attribute("url").as_string();
-                        if (auto end = url.find_first_of("?#"); end != std::string::npos)
-                        {
-                            url.resize(end);
-                        }
-                        auto last = url.find_last_not_of('/');
-                        if (last != std::string::npos)
-                        {
-                            auto start = url.find_last_of('/', last);
-                            dependency = url.substr(
-                                start == std::string::npos ? 0 : start + 1,
-                                last - (start == std::string::npos ? 0 : start + 1) + 1);
-                            if (dependency.ends_with(".html"))
-                            {
-                                dependency.resize(dependency.size() - 5);
-                            }
-                        }
-                    }
-                    if (!dependency.empty())
-                    {
-                        deps.push_back(std::move(dependency));
+                        has_same_role_ancestor = true;
+                        break;
                     }
                 }
+                if (!has_same_role_ancestor)
+                {
+                    extract_dependency_scope(
+                        paragraph, dependency_section, role, init_system,
+                        include_external_links, dependencies);
+                }
             }
-            return deps;
+            return dependencies;
         }
 
+        /// @brief Collects section references from explicit dependency bridgeheads.
+        ///
+        /// @param pkg_sect Package overview containing dependency headings.
+        /// @param init_system Active DocBook revision.
+        /// @return Active section identifiers, excluding references marked nodep.
+        /// @throws None.
         std::vector<std::string> extract_dependency_section_links(
             const pugi::xml_node &pkg_sect,
             std::string_view init_system)
@@ -159,7 +634,10 @@ namespace alfs::parser
                     for (pugi::xpath_node xnode : sibling.select_nodes(".//xref"))
                     {
                         if (!matches_revision(xnode.node(), init_system) ||
-                            is_in_admonition(xnode.node(), pkg_sect))
+                            is_in_admonition(xnode.node(), pkg_sect) ||
+                            std::string_view(
+                                xnode.node().attribute("role").as_string()) ==
+                                "nodep")
                             continue;
                         const std::string linkend = xnode.node().attribute("linkend").as_string();
                         if (!linkend.empty())
