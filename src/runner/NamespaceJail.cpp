@@ -48,8 +48,8 @@ namespace alfs::runner
 
     /// @brief Executes commands inside a Bubblewrap namespace and captures their output.
     ///
-    /// In HostCrossUser mode the host /tmp remains available read-only, allowing
-    /// test and build working directories to be located below /tmp.
+    /// HostCrossUser mode provides writable temporary filesystems at /tmp and
+    /// /dev/shm while preserving writable rootfs and external work directories.
     ///
     /// @param context Host-cross-user or chroot execution context.
     /// @param script Commands to execute with bash.
@@ -78,10 +78,29 @@ namespace alfs::runner
             "--die-with-parent",
             "--new-session",
         };
+        std::filesystem::path host_workdir;
 
         if (context == core::ExecContext::HostCrossUser)
         {
             args.insert(args.end(), {"--ro-bind", "/", "/"});
+            args.insert(args.end(), {
+                "--proc", "/proc",
+                "--dev", "/dev",
+                "--tmpfs", "/tmp",
+                "--tmpfs", "/dev/shm"});
+            if (!workdir.empty())
+            {
+                host_workdir =
+                    std::filesystem::absolute(workdir).lexically_normal();
+                const std::filesystem::path relative_workdir =
+                    host_workdir.lexically_relative(rootfs);
+                const bool workdir_inside_rootfs =
+                    !relative_workdir.empty() &&
+                    *relative_workdir.begin() != "..";
+                if (!workdir_inside_rootfs)
+                    args.insert(args.end(), {
+                        "--bind", host_workdir.string(), host_workdir.string()});
+            }
             args.insert(args.end(), {"--bind", rootfs.string(), rootfs.string()});
         }
         else
@@ -98,9 +117,7 @@ namespace alfs::runner
                 args.insert(args.end(), {"--ro-bind", "/sys", "/sys"});
         }
 
-        if (context == core::ExecContext::HostCrossUser)
-            args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev"});
-        else
+        if (context != core::ExecContext::HostCrossUser)
             args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev",
                                      "--tmpfs", "/tmp", "--tmpfs", "/run",
                                      "--tmpfs", "/dev/shm"});
@@ -124,7 +141,11 @@ namespace alfs::runner
         for (const auto &[key, value] : env)
             args.insert(args.end(), {"--setenv", key, value});
         if (!workdir.empty())
-            args.insert(args.end(), {"--chdir", workdir.string()});
+            args.insert(args.end(), {
+                "--chdir",
+                context == core::ExecContext::HostCrossUser
+                    ? host_workdir.string()
+                    : workdir.string()});
         if (context == core::ExecContext::ChrootRoot)
             args.insert(args.end(), {"--uid", "0", "--gid", "0"});
         else if (context == core::ExecContext::ChrootUnprivileged)

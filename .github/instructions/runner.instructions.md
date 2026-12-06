@@ -6,6 +6,7 @@ applyTo: "src/runner/**,include/alfs/runner/**"
 - **Sandbox Isolation (`NamespaceJail::run_in_context`):**
   - Always pass `--unshare-all`, `--unshare-user`, `--disable-userns`, `--die-with-parent`, `--new-session`, and `--clearenv` to `bwrap`.
   - Execute commands via `/bin/bash --noprofile --norc -c` with `set -e` active.
+  - In `HostCrossUser`, keep host `/` read-only and mount writable tmpfs filesystems at `/tmp` and `/dev/shm` before binding `rootfs_dir`; bind an external `workdir` after `/tmp` so temporary-rootfs builds remain writable.
 - **Source Archive Lifecycle:**
   - Prepare and checksum-verify only the current non-skipped package's artifacts immediately before extracting its primary archive and entering `NamespaceJail`; keep `bwrap` network isolation unchanged.
   - When a node is skipped by `--resume`, do not fetch or copy its artifacts from the persistent source cache.

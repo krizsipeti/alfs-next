@@ -25,7 +25,11 @@ int main()
     alfs::runner::NamespaceJail sandbox(rootfs);
     const int status = sandbox.run_in_context(
         alfs::core::ExecContext::HostCrossUser,
-        "test ! -w /etc/hostname && printf isolated > \"$LFS/etc/sandbox-result\"",
+        "test ! -w /etc/hostname && "
+        "tmpdir=$(mktemp -d /tmp/alfs-next-sandbox.XXXXXX) && "
+        "printf temporary > \"$tmpdir/result\" && "
+        "test -f \"$tmpdir/result\" && rmdir \"$tmpdir\" && "
+        "printf isolated > \"$LFS/etc/sandbox-result\"",
         {}, rootfs / "sources");
     assert(status == 0);
 
@@ -54,9 +58,11 @@ int main()
     const std::string test_path = shim_dir.string() + (orig_path.empty() ? "" : ":" + orig_path);
     setenv("PATH", test_path.c_str(), 1);
 
-    auto capture_bwrap_args = [&](alfs::core::ExecContext ctx) {
+    auto capture_bwrap_args = [&](alfs::core::ExecContext ctx,
+                                  const fs::path &workdir)
+    {
         fs::remove(args_log);
-        const int rc = sandbox.run_in_context(ctx, "true", {}, {});
+        const int rc = sandbox.run_in_context(ctx, "true", {}, workdir);
         assert(rc == 0);
         std::vector<std::string> captured;
         std::ifstream in(args_log);
@@ -77,17 +83,68 @@ int main()
         return false;
     };
 
-    const auto root_args = capture_bwrap_args(alfs::core::ExecContext::ChrootRoot);
+    auto find_mount = [](const std::vector<std::string> &args,
+                         const std::string &flag,
+                         const std::string &source,
+                         const std::string &destination)
+    {
+        for (size_t i = 0; i + 2 < args.size(); ++i)
+        {
+            if (args[i] == flag && args[i + 1] == source &&
+                args[i + 2] == destination)
+                return i;
+        }
+        return args.size();
+    };
+
+    auto find_pair = [](const std::vector<std::string> &args,
+                        const std::string &flag,
+                        const std::string &value)
+    {
+        for (size_t i = 0; i + 1 < args.size(); ++i)
+        {
+            if (args[i] == flag && args[i + 1] == value)
+                return i;
+        }
+        return args.size();
+    };
+
+    const auto root_args = capture_bwrap_args(
+        alfs::core::ExecContext::ChrootRoot, {});
     assert(has_flag_pair(root_args, "--uid", "0"));
     assert(has_flag_pair(root_args, "--gid", "0"));
 
-    const auto unpriv_args = capture_bwrap_args(alfs::core::ExecContext::ChrootUnprivileged);
+    const auto unpriv_args = capture_bwrap_args(
+        alfs::core::ExecContext::ChrootUnprivileged, {});
     assert(has_flag_pair(unpriv_args, "--uid", "65534"));
     assert(has_flag_pair(unpriv_args, "--gid", "65534"));
 
-    const auto host_args = capture_bwrap_args(alfs::core::ExecContext::HostCrossUser);
+    const auto host_args = capture_bwrap_args(
+        alfs::core::ExecContext::HostCrossUser, {});
     assert(std::find(host_args.begin(), host_args.end(), "--uid") == host_args.end());
     assert(std::find(host_args.begin(), host_args.end(), "--gid") == host_args.end());
+
+    const fs::path external_workdir = temp_root / "external-workdir";
+    fs::create_directories(external_workdir);
+    const auto external_workdir_args = capture_bwrap_args(
+        alfs::core::ExecContext::HostCrossUser, external_workdir);
+    const size_t tmpfs_tmp_index =
+        find_pair(external_workdir_args, "--tmpfs", "/tmp");
+    const size_t tmpfs_shm_index =
+        find_pair(external_workdir_args, "--tmpfs", "/dev/shm");
+    const size_t workdir_bind_index = find_mount(
+        external_workdir_args, "--bind",
+        fs::absolute(external_workdir).lexically_normal().string(),
+        fs::absolute(external_workdir).lexically_normal().string());
+    const size_t rootfs_bind_index = find_mount(
+        external_workdir_args, "--bind", fs::absolute(rootfs).string(),
+        fs::absolute(rootfs).string());
+    assert(tmpfs_tmp_index < tmpfs_shm_index &&
+           tmpfs_shm_index < workdir_bind_index &&
+           workdir_bind_index < rootfs_bind_index);
+    const auto rootfs_workdir_args = capture_bwrap_args(
+        alfs::core::ExecContext::HostCrossUser, rootfs / "sources");
+    assert(std::count(rootfs_workdir_args.begin(), rootfs_workdir_args.end(), "--bind") == 1);
 
     {
         std::ofstream shim(shim_path);
