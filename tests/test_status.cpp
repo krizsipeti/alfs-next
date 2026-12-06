@@ -175,8 +175,13 @@ namespace
     {
         TemporaryDirectory temporary;
         auto plan = make_plan({{"first", {}}, {"second", {"first"}}});
+        const std::string first_hash = plan.nodes.at("first").compute_node_hash();
         plan.nodes.at("first").estimated_sbu = 0.4;
         plan.nodes.at("second").estimated_sbu = 0.6;
+        plan.nodes.at("first").estimated_disk_mb = 512.0;
+        plan.nodes.at("second").estimated_disk_mb = 1024.0;
+        require(plan.nodes.at("first").compute_node_hash() == first_hash,
+                "Disk estimates must not change content-addressed node hashes.");
         const auto report =
             alfs::runner::inspect_build_status(plan, make_options(temporary.path));
 
@@ -193,13 +198,19 @@ namespace
         require(std::abs(report.total_estimated_sbu - 1.0) < 1e-9 &&
                     std::abs(report.remaining_estimated_sbu - 1.0) < 1e-9,
                 "Fresh status report must include all plan SBU as remaining.");
+        require(std::abs(plan.total_estimated_disk_mb() - 1536.0) < 1e-9 &&
+                    std::abs(report.total_estimated_disk_mb - 1536.0) < 1e-9 &&
+                    std::abs(report.remaining_estimated_disk_mb - 1536.0) < 1e-9,
+                "Fresh status report must include all plan disk space as remaining.");
         const std::string formatted = alfs::runner::format_build_status(report);
         require(formatted.find("[PENDING] Host requirements") != std::string::npos &&
                     formatted.find("Next node: first") != std::string::npos &&
                     formatted.find("[BUILD] first") != std::string::npos &&
                     formatted.find("Estimated SBU: 1.0 total | 1.0 remaining") !=
+                        std::string::npos &&
+                    formatted.find("Estimated disk: 1.50 GB total | 1.50 GB remaining") !=
                         std::string::npos,
-                "Status output must show setup, next node, action, and SBU estimate.");
+                "Status output must show setup, next node, action, and both estimates.");
     }
 
     /// @brief Checks failed nodes and downstream dependency cascade predictions.
@@ -218,6 +229,10 @@ namespace
         plan.nodes.at("failed").estimated_sbu = 1.2;
         plan.nodes.at("consumer").estimated_sbu = 2.3;
         plan.nodes.at("leaf").estimated_sbu = 3.0;
+        plan.nodes.at("base").estimated_disk_mb = 512.0;
+        plan.nodes.at("failed").estimated_disk_mb = 256.0;
+        plan.nodes.at("consumer").estimated_disk_mb = 1024.0;
+        plan.nodes.at("leaf").estimated_disk_mb = 2048.0;
         auto options = make_options(temporary.path);
         nlohmann::json packages = nlohmann::json::object();
         packages["base"] = package_state(plan.nodes.at("base"));
@@ -246,15 +261,23 @@ namespace
         require(std::abs(cascaded.total_estimated_sbu - 7.0) < 1e-9 &&
                     std::abs(cascaded.remaining_estimated_sbu - 6.5) < 1e-9,
                 "Remaining estimate must include rebuilt nodes but not skipped nodes.");
+        require(std::abs(cascaded.total_estimated_disk_mb - 3840.0) < 1e-9 &&
+                    std::abs(cascaded.remaining_estimated_disk_mb - 3328.0) < 1e-9,
+                "Disk estimate must include rebuilt nodes but not skipped nodes.");
         require(alfs::runner::format_build_status(cascaded).find(
                     "Estimated SBU: 7.0 total | 6.5 remaining") != std::string::npos,
                 "Formatted status must report total and remaining SBU.");
+        require(alfs::runner::format_build_status(cascaded).find(
+                    "Estimated disk: 3.75 GB total | 3.25 GB remaining") !=
+                    std::string::npos,
+                "Formatted status must report total and remaining disk space.");
 
         options.cascade_rebuild = false;
         const auto uncascaded = alfs::runner::inspect_build_status(plan, options);
         require(uncascaded.skip_count == 3 && uncascaded.rebuild_count == 1 &&
                     std::abs(uncascaded.total_estimated_sbu - 7.0) < 1e-9 &&
                     std::abs(uncascaded.remaining_estimated_sbu - 1.2) < 1e-9 &&
+                    std::abs(uncascaded.remaining_estimated_disk_mb - 256.0) < 1e-9 &&
                     find_node(uncascaded, "consumer").action ==
                         alfs::runner::BuildNodeAction::Skip &&
                     find_node(uncascaded, "leaf").action ==

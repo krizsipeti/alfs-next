@@ -92,6 +92,12 @@ public:
     /// @throws None.
     [[nodiscard]] double selected_estimated_sbu() const;
 
+    /// @brief Sums disk estimates for base packages and the active selection closure.
+    ///
+    /// @return Estimated installed disk space in megabytes.
+    /// @throws None.
+    [[nodiscard]] double selected_estimated_disk_mb() const;
+
     /// @brief Returns whether a package ID is explicitly selected.
     /// @param node_id Package node identifier.
     /// @return True when explicitly selected.

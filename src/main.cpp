@@ -20,6 +20,27 @@
 
 namespace
 {
+    /// @brief Formats a megabyte estimate using MB or GB display units.
+    ///
+    /// @param estimate_mb Disk-space estimate in megabytes.
+    /// @return One-decimal MB or two-decimal GB representation.
+    /// @throws None.
+    std::string format_disk_estimate(double estimate_mb)
+    {
+        std::ostringstream output;
+        if (estimate_mb >= 1024.0)
+        {
+            output << std::fixed << std::setprecision(2)
+                   << estimate_mb / 1024.0 << " GB";
+        }
+        else
+        {
+            output << std::fixed << std::setprecision(1)
+                   << estimate_mb << " MB";
+        }
+        return output.str();
+    }
+
     /// @brief Runs the selected LFS or MLFS book's host requirements check.
     ///
     /// @param book_name Display name of the selected book.
@@ -228,7 +249,9 @@ int main(int argc, char **argv)
                           << plan.total_estimated_sbu();
             std::cout << "Generated " << plan_out << " with "
                       << plan.execution_order.size() << " build steps (estimated "
-                      << estimated_sbu.str() << " SBU).\n";
+                      << estimated_sbu.str() << " SBU, "
+                      << format_disk_estimate(plan.total_estimated_disk_mb())
+                      << " disk).\n";
             for (const auto &warning : plan.warnings)
                 std::cerr << "[WARN] " << warning << "\n";
         }

@@ -471,6 +471,254 @@ namespace alfs::parser
             return 0.0;
         }
 
+        /// @brief Parses a disk-space quantity and converts it to megabytes.
+        ///
+        /// Ranges use the upper bound. KB and KiB are converted using 1024 units
+        /// per megabyte, and GB and GiB using 1024 megabytes per unit.
+        ///
+        /// @param text Text containing a disk-space amount and unit.
+        /// @return Parsed megabyte quantity, or no value when no valid quantity exists.
+        /// @throws None.
+        std::optional<double> parse_disk_space_value(std::string_view text)
+        {
+            static const std::regex disk_expression(
+                R"((?:less\s+than|about|approx(?:imately)?\.?|approximately|<)?\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*(KiB|KB|MiB|MB|GiB|GB)?(?:\s*(?:-|to)\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*(KiB|KB|MiB|MB|GiB|GB)?)?\b)",
+                std::regex::icase);
+            const std::string owned_text(text);
+            std::smatch match;
+            if (!std::regex_search(owned_text, match, disk_expression))
+            {
+                return std::nullopt;
+            }
+
+            const auto parse_number = [](const std::string &number)
+                -> std::optional<double>
+            {
+                double value = 0.0;
+                const char *begin = number.data();
+                const char *end = begin + number.size();
+                const auto result = std::from_chars(
+                    begin, end, value, std::chars_format::general);
+                if (result.ec != std::errc{} || result.ptr != end)
+                {
+                    return std::nullopt;
+                }
+                return value;
+            };
+            const auto to_megabytes = [](double value, std::string unit)
+            {
+                std::transform(
+                    unit.begin(), unit.end(), unit.begin(),
+                    [](unsigned char character)
+                    {
+                        return static_cast<char>(std::tolower(character));
+                    });
+                if (unit == "kb" || unit == "kib")
+                {
+                    return value / 1024.0;
+                }
+                if (unit == "gb" || unit == "gib")
+                {
+                    return value * 1024.0;
+                }
+                return value;
+            };
+
+            const std::string first_unit = match[2].str();
+            const std::string second_unit = match[4].matched
+                                                ? match[4].str()
+                                                : first_unit;
+            const std::string effective_first_unit =
+                first_unit.empty() ? second_unit : first_unit;
+            if (effective_first_unit.empty())
+            {
+                return std::nullopt;
+            }
+            const std::string &selected_number =
+                match[3].matched ? match[3].str() : match[1].str();
+            const auto value = parse_number(selected_number);
+            if (!value)
+            {
+                return std::nullopt;
+            }
+            return to_megabytes(
+                *value,
+                match[3].matched ? second_unit : effective_first_unit);
+        }
+
+        /// @brief Extracts an estimated disk-space value from DocBook package information.
+        ///
+        /// Ranges use their upper bound. Admonitions and revision-inactive content
+        /// are ignored; an omitted estimate defaults to zero.
+        ///
+        /// @param package_info Package information section or containing book section.
+        /// @param init_system Active init-system revision.
+        /// @return Estimated installed disk space in megabytes, or 0.0 if absent.
+        /// @throws None.
+        double extract_estimated_disk_mb(
+            const pugi::xml_node &package_info,
+            std::string_view init_system)
+        {
+            const auto lowercase = [](std::string text)
+            {
+                std::transform(
+                    text.begin(), text.end(), text.begin(),
+                    [](unsigned char character)
+                    {
+                        return static_cast<char>(std::tolower(character));
+                    });
+                return text;
+            };
+            const auto read_text = [init_system](const pugi::xml_node &element)
+            {
+                std::string text;
+                collect_text_recursive(element, init_system, text, true);
+                return trim_text(std::move(text));
+            };
+            const auto has_disk_space_label = [&lowercase](const std::string &text)
+            {
+                return lowercase(text).find("disk space") != std::string::npos;
+            };
+
+            for (pugi::xpath_node list_match :
+                 package_info.select_nodes(".//segmentedlist"))
+            {
+                const pugi::xml_node list = list_match.node();
+                if (!matches_revision(list, init_system) ||
+                    is_in_admonition(list, package_info))
+                {
+                    continue;
+                }
+
+                std::size_t disk_space_index = 0;
+                bool found_disk_space_title = false;
+                for (pugi::xml_node title : list.children("segtitle"))
+                {
+                    if (has_disk_space_label(read_text(title)))
+                    {
+                        found_disk_space_title = true;
+                        break;
+                    }
+                    ++disk_space_index;
+                }
+                if (!found_disk_space_title)
+                {
+                    continue;
+                }
+
+                for (pugi::xml_node item : list.children("seglistitem"))
+                {
+                    if (!matches_revision(item, init_system) ||
+                        is_in_admonition(item, package_info))
+                    {
+                        continue;
+                    }
+                    std::size_t segment_index = 0;
+                    for (pugi::xml_node segment : item.children("seg"))
+                    {
+                        if (segment_index++ != disk_space_index)
+                        {
+                            continue;
+                        }
+                        if (const auto estimate =
+                                parse_disk_space_value(read_text(segment)))
+                        {
+                            return *estimate;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            for (pugi::xpath_node table_match :
+                 package_info.select_nodes(".//table | .//informaltable"))
+            {
+                const pugi::xml_node table = table_match.node();
+                if (!matches_revision(table, init_system) ||
+                    is_in_admonition(table, package_info))
+                {
+                    continue;
+                }
+
+                std::optional<std::size_t> disk_space_column;
+                for (pugi::xpath_node row_match :
+                     table.select_nodes(".//row | .//tr"))
+                {
+                    const pugi::xml_node row = row_match.node();
+                    if (!matches_revision(row, init_system) ||
+                        is_in_admonition(row, package_info))
+                    {
+                        continue;
+                    }
+
+                    std::vector<std::string> cells;
+                    for (pugi::xpath_node cell_match :
+                         row.select_nodes("./entry | ./td | ./th"))
+                    {
+                        const pugi::xml_node cell = cell_match.node();
+                        if (matches_revision(cell, init_system) &&
+                            !is_in_admonition(cell, package_info))
+                        {
+                            cells.push_back(read_text(cell));
+                        }
+                    }
+
+                    for (std::size_t index = 0; index < cells.size(); ++index)
+                    {
+                        if (has_disk_space_label(cells[index]))
+                        {
+                            disk_space_column = index;
+                            break;
+                        }
+                    }
+                    if (disk_space_column && *disk_space_column < cells.size())
+                    {
+                        if (const auto estimate =
+                                parse_disk_space_value(cells[*disk_space_column]))
+                        {
+                            return *estimate;
+                        }
+                    }
+                    if (disk_space_column && *disk_space_column < cells.size())
+                    {
+                        for (std::size_t index = 0; index < cells.size(); ++index)
+                        {
+                            if (index != *disk_space_column)
+                            {
+                                if (const auto estimate =
+                                        parse_disk_space_value(cells[index]))
+                                {
+                                    return *estimate;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (pugi::xpath_node paragraph_match :
+                 package_info.select_nodes(".//para"))
+            {
+                const pugi::xml_node paragraph = paragraph_match.node();
+                if (!matches_revision(paragraph, init_system) ||
+                    is_in_admonition(paragraph, package_info))
+                {
+                    continue;
+                }
+                const std::string paragraph_text = read_text(paragraph);
+                if (!has_disk_space_label(paragraph_text))
+                {
+                    continue;
+                }
+                if (const auto estimate =
+                        parse_disk_space_value(paragraph_text))
+                {
+                    return *estimate;
+                }
+            }
+            return 0.0;
+        }
+
         struct MaterialArtifact
         {
             std::string label;
@@ -1123,6 +1371,8 @@ namespace alfs::parser
         node.auto_schedule = static_cast<bool>(pkg_sect);
         const pugi::xml_node dependency_sect = pkg_sect ? pkg_sect : section;
         node.estimated_sbu = extract_estimated_sbu(dependency_sect, init_system_);
+        node.estimated_disk_mb =
+            extract_estimated_disk_mb(dependency_sect, init_system_);
         const bool include_external_links =
             policy_->include_external_dependency_links(static_cast<bool>(pkg_sect));
         node.dependencies.required = extract_dep_links(

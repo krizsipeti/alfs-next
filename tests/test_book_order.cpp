@@ -467,6 +467,77 @@ int main()
     assert(admonition_sbu && admonition_sbu->estimated_sbu == 0.0);
     assert(fallback_sbu && std::abs(fallback_sbu->estimated_sbu - 0.6) < 1e-9);
 
+    const auto disk_mb = glfs_loader->parse_package_xml(R"(<sect1 id="disk-mb">
+  <title>Disk MB</title>
+  <sect2 role="package">
+    <para>Estimated disk space required: 120 MB</para>
+  </sect2>
+</sect1>)");
+    const auto disk_less_than = glfs_loader->parse_package_xml(R"(<sect1 id="disk-less-than">
+  <title>Disk less than</title>
+  <sect2 role="package"><para>Disk space: less than 1 MB</para></sect2>
+</sect1>)");
+    const auto disk_gb = glfs_loader->parse_package_xml(R"(<sect1 id="disk-gb">
+  <title>Disk GB</title>
+  <sect2 role="package"><para>About 1.5 GB disk space required</para></sect2>
+</sect1>)");
+    const auto disk_range = glfs_loader->parse_package_xml(R"(<sect1 id="disk-range">
+  <title>Disk range</title>
+  <sect2 role="package"><para>Estimated disk space: 12 - 18 MB</para></sect2>
+</sect1>)");
+    const auto disk_kb = glfs_loader->parse_package_xml(R"(<sect1 id="disk-kb">
+  <title>Disk KB</title>
+  <sect2 role="package"><para>Estimated disk space: 512 KB</para></sect2>
+</sect1>)");
+    const auto disk_kib = glfs_loader->parse_package_xml(R"(<sect1 id="disk-kib">
+  <title>Disk KiB</title>
+  <sect2 role="package"><para>Disk space: 512 KiB</para></sect2>
+</sect1>)");
+    const auto disk_segmented = glfs_loader->parse_package_xml(R"(<sect1 id="disk-segmented">
+  <title>Disk segmented list</title>
+  <sect2 role="package">
+    <segmentedlist>
+      <segtitle>Package</segtitle>
+      <segtitle>Estimated Disk Space</segtitle>
+      <seglistitem><seg>Example</seg><seg>about 2 GB</seg></seglistitem>
+    </segmentedlist>
+  </sect2>
+</sect1>)");
+    const auto disk_table = glfs_loader->parse_package_xml(R"(<sect1 id="disk-table">
+  <title>Disk table</title>
+  <sect2 role="package">
+    <informaltable><tgroup cols="2">
+      <thead><row><entry>Package</entry><entry>Disk Space</entry></row></thead>
+      <tbody><row><entry>Example</entry><entry>256 MiB</entry></row></tbody>
+    </tgroup></informaltable>
+  </sect2>
+</sect1>)");
+    const auto disk_admonition = glfs_loader->parse_package_xml(R"(<sect1 id="disk-admonition">
+  <title>Disk admonition</title>
+  <sect2 role="package">
+    <note><para>Estimated disk space required: 99 GB</para></note>
+  </sect2>
+</sect1>)");
+    const auto disk_inactive_revision = glfs_loader->parse_package_xml(R"(<sect1 id="disk-inactive">
+  <title>Disk inactive revision</title>
+  <sect2 role="package">
+    <para revision="sysv">Estimated disk space required: 99 GB</para>
+  </sect2>
+</sect1>)");
+    assert(disk_mb && std::abs(disk_mb->estimated_disk_mb - 120.0) < 1e-9);
+    assert(disk_less_than && std::abs(disk_less_than->estimated_disk_mb - 1.0) < 1e-9);
+    assert(disk_gb && std::abs(disk_gb->estimated_disk_mb - 1536.0) < 1e-9);
+    assert(disk_range && std::abs(disk_range->estimated_disk_mb - 18.0) < 1e-9);
+    assert(disk_kb && std::abs(disk_kb->estimated_disk_mb - 0.5) < 1e-9);
+    assert(disk_kib && std::abs(disk_kib->estimated_disk_mb - 0.5) < 1e-9);
+    assert(disk_segmented && std::abs(disk_segmented->estimated_disk_mb - 2048.0) < 1e-9);
+    assert(disk_table && std::abs(disk_table->estimated_disk_mb - 256.0) < 1e-9);
+    assert(disk_admonition && disk_admonition->estimated_disk_mb == 0.0);
+    assert(disk_inactive_revision && disk_inactive_revision->estimated_disk_mb == 0.0);
+    assert(disk_mb &&
+           nlohmann::json(*disk_mb).get<alfs::core::PackageNode>().estimated_disk_mb ==
+               120.0);
+
     const auto grouped_package = glfs_loader->parse_package_xml(R"(<sect1 id="xorg7-lib">
   <title>Xorg Libraries</title>
   <sect2 role="package">

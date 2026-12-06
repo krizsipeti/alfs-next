@@ -27,6 +27,27 @@ namespace alfs::runner
                        : saved_node.value();
         }
 
+        /// @brief Formats a megabyte estimate using MB or GB display units.
+        ///
+        /// @param estimate_mb Disk-space estimate in megabytes.
+        /// @return One-decimal MB or two-decimal GB representation.
+        /// @throws None.
+        std::string format_disk_estimate(double estimate_mb)
+        {
+            std::ostringstream output;
+            if (estimate_mb >= 1024.0)
+            {
+                output << std::fixed << std::setprecision(2)
+                       << estimate_mb / 1024.0 << " GB";
+            }
+            else
+            {
+                output << std::fixed << std::setprecision(1)
+                       << estimate_mb << " MB";
+            }
+            return output.str();
+        }
+
         /// @brief Tests whether a node checkpoint represents an unchanged completed build.
         ///
         /// @param state Saved state for the node.
@@ -236,6 +257,7 @@ namespace alfs::runner
         report.system_config_completed = checkpoint.system_config_completed;
         report.total = plan.execution_order.size();
         report.total_estimated_sbu = plan.total_estimated_sbu();
+        report.total_estimated_disk_mb = plan.total_estimated_disk_mb();
 
         std::vector<std::string> rebuilt_nodes;
         for (const std::string &node_id : plan.execution_order)
@@ -345,6 +367,7 @@ namespace alfs::runner
             if (node_status.action != BuildNodeAction::Skip)
             {
                 report.remaining_estimated_sbu += node.estimated_sbu;
+                report.remaining_estimated_disk_mb += node.estimated_disk_mb;
             }
             if (report.next_node_id.empty() &&
                 node_status.action != BuildNodeAction::Skip)
@@ -360,7 +383,7 @@ namespace alfs::runner
     ///
     /// @param report Status report produced by inspect_build_status.
     /// @param verbose Whether to include every skipped node.
-    /// @return Human-readable status, SBU summary, and node table.
+    /// @return Human-readable status, estimate summaries, and node table.
     /// @throws std::runtime_error If formatting fails.
     std::string format_build_status(const BuildStatusReport &report, bool verbose)
     {
@@ -386,6 +409,11 @@ namespace alfs::runner
         output << std::fixed << std::setprecision(1)
                << "Estimated SBU: " << report.total_estimated_sbu
                << " total | " << report.remaining_estimated_sbu
+               << " remaining\n";
+        output << "Estimated disk: "
+               << format_disk_estimate(report.total_estimated_disk_mb)
+               << " total | "
+               << format_disk_estimate(report.remaining_estimated_disk_mb)
                << " remaining\n";
         output << "Next node: "
                << (report.next_node_id.empty() ? "none (all nodes are up to date)"

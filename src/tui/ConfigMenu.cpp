@@ -45,6 +45,27 @@ namespace alfs::tui
             return output.str();
         }
 
+        /// @brief Formats a megabyte estimate using MB or GB display units.
+        ///
+        /// @param estimate_mb Disk-space estimate in megabytes.
+        /// @return One-decimal MB or two-decimal GB representation.
+        /// @throws None.
+        std::string format_disk_estimate(double estimate_mb)
+        {
+            std::ostringstream output;
+            if (estimate_mb >= 1024.0)
+            {
+                output << std::fixed << std::setprecision(2)
+                       << estimate_mb / 1024.0 << " GB";
+            }
+            else
+            {
+                output << std::fixed << std::setprecision(1)
+                       << estimate_mb << " MB";
+            }
+            return output.str();
+        }
+
         /// @brief Renders package entries with distinct styles for implied dependencies.
         ///
         /// @param state FTXUI state and display label for the package entry.
@@ -376,6 +397,12 @@ namespace alfs::tui
                             inspector_lines.push_back(text(
                                 "Est. build time: " +
                                 format_sbu_estimate(pkg.estimated_sbu) + " SBU"));
+                        }
+                        if (pkg.estimated_disk_mb > 0.0)
+                        {
+                            inspector_lines.push_back(text(
+                                "Est. disk space: " +
+                                format_disk_estimate(pkg.estimated_disk_mb)));
                         }
                         switch (pkg.context)
                         {
@@ -832,7 +859,10 @@ namespace alfs::tui
                                   "  |  Selected: " + std::to_string(browser.selected_set.size()) +
                                   " packages  |  Est. ~" +
                                   format_sbu_estimate(browser.selected_estimated_sbu()) +
-                                  " SBU  ")}) |
+                                  " SBU, " +
+                                  format_disk_estimate(
+                                      browser.selected_estimated_disk_mb()) +
+                                  " disk  ")}) |
                            kMcPanelBackground | xflex,
                        hbox({text(" 1-5 Books  / Search  Space Toggle  s/F6 Selected  i/F9 Info  Bksp Up  F10 Save "),
                              filler()}) |

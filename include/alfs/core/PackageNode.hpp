@@ -102,6 +102,8 @@ namespace alfs::core
         std::vector<BuildStep> steps;
         std::string env_preamble;
 
+        /// @brief Estimated installed disk space in megabytes.
+        double estimated_disk_mb = 0.0;
         double estimated_sbu = 0.0;
         bool create_snapshot_after = false;
 
@@ -127,7 +129,8 @@ namespace alfs::core
             PackageNode,
             node_id, xml_id, name, menu_path, version, book, pass, buildable, auto_schedule,
             context, artifacts, dependencies, dependency_sections, env_overrides,
-            resolved_dependencies, steps, env_preamble, estimated_sbu, create_snapshot_after)
+            resolved_dependencies, steps, env_preamble, estimated_disk_mb, estimated_sbu,
+            create_snapshot_after)
     };
 
     struct SystemConfig
@@ -170,6 +173,12 @@ namespace alfs::core
         /// @return Total estimated Standard Build Units for this plan.
         /// @throws std::out_of_range If execution order references a missing node.
         [[nodiscard]] double total_estimated_sbu() const;
+
+        /// @brief Sums the estimated disk space for nodes in execution order.
+        ///
+        /// @return Total estimated installed disk space in megabytes.
+        /// @throws std::out_of_range If execution order references a missing node.
+        [[nodiscard]] double total_estimated_disk_mb() const;
 
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
             BuildPlan, schema_version, distro_name, profile, target_arch,

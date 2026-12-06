@@ -63,6 +63,20 @@ namespace alfs::core
         return total;
     }
 
+    /// @brief Sums the estimated disk space for nodes in execution order.
+    ///
+    /// @return Total estimated installed disk space in megabytes.
+    /// @throws std::out_of_range If execution order references a missing node.
+    double BuildPlan::total_estimated_disk_mb() const
+    {
+        double total = 0.0;
+        for (const std::string &node_id : execution_order)
+        {
+            total += nodes.at(node_id).estimated_disk_mb;
+        }
+        return total;
+    }
+
     void save_build_plan(const BuildPlan &plan, const std::filesystem::path &path)
     {
         std::set<std::string> seen_node_ids;

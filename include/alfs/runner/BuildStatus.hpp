@@ -58,6 +58,10 @@ namespace alfs::runner
         std::size_t rebuild_count = 0;
         double total_estimated_sbu = 0.0;
         double remaining_estimated_sbu = 0.0;
+        /// @brief Total estimated installed disk space for the plan, in megabytes.
+        double total_estimated_disk_mb = 0.0;
+        /// @brief Estimated installed disk space remaining for non-skipped nodes, in megabytes.
+        double remaining_estimated_disk_mb = 0.0;
         std::string next_node_id;
         std::vector<BuildNodeStatus> nodes;
     };
