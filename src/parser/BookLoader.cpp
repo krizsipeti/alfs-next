@@ -1547,6 +1547,17 @@ namespace alfs::parser
             return false;
         }
 
+        /// @brief Attaches book-wide downloads and patches to matching recipe nodes.
+        ///
+        /// Materials are matched by package identity or by an explicit filename reference
+        /// in the node's commands, while existing artifacts are deduplicated.
+        ///
+        /// @param nodes Parsed book nodes to enrich with source artifacts.
+        /// @param book_root Root directory containing the book's material lists.
+        /// @param entities Entity definitions used to expand material-list documents.
+        /// @param init_system Revision whose conditional materials are active.
+        /// @return None.
+        /// @throws std::runtime_error If entity expansion of a material list fails.
         void merge_material_artifacts(
             std::vector<PackageNode> &nodes,
             const std::filesystem::path &book_root,
@@ -1585,41 +1596,40 @@ namespace alfs::parser
 
                 for (const MaterialArtifact &material : materials)
                 {
-                    bool attached = false;
                     for (PackageNode &node : nodes)
                     {
-                        if (page.patch_page)
+                        const bool referenced_by_command =
+                            !material.artifact.filename.empty() &&
+                            std::any_of(
+                                node.steps.begin(), node.steps.end(),
+                                [&](const BuildStep &step)
+                                {
+                                    return std::any_of(
+                                        step.commands.begin(), step.commands.end(),
+                                        [&](const std::string &command)
+                                        {
+                                            return command.find(
+                                                       material.artifact.filename) !=
+                                                   std::string::npos;
+                                        });
+                                });
+                        if (page.patch_page && !referenced_by_command)
                         {
                             bool references_patch = false;
-                            for (const BuildStep &step : node.steps)
-                            {
-                                for (const std::string &command : step.commands)
-                                {
-                                    if (material.artifact.filename.empty() ||
-                                        command.find(material.artifact.filename) != std::string::npos)
-                                    {
-                                        references_patch = true;
-                                        break;
-                                    }
-                                }
-                                if (references_patch)
-                                    break;
-                            }
-                            if (!references_patch)
-                            {
-                                const std::string label_key = normalize_name(material.label);
-                                std::string xml_key = normalize_name(node.xml_id);
-                                if (xml_key.starts_with("chsystem"))
-                                    xml_key = xml_key.substr(8);
-                                else if (xml_key.starts_with("chtools"))
-                                    xml_key = xml_key.substr(7);
-                                references_patch = !label_key.empty() &&
-                                                   xml_key == label_key;
-                            }
+                            const std::string label_key = normalize_name(material.label);
+                            std::string xml_key = normalize_name(node.xml_id);
+                            if (xml_key.starts_with("chsystem"))
+                                xml_key = xml_key.substr(8);
+                            else if (xml_key.starts_with("chtools"))
+                                xml_key = xml_key.substr(7);
+                            references_patch = !label_key.empty() &&
+                                               xml_key == label_key;
                             if (!references_patch)
                                 continue;
                         }
-                        else if (!material_matches_node(material, node))
+                        else if (!page.patch_page &&
+                                 !material_matches_node(material, node) &&
+                                 !referenced_by_command)
                         {
                             continue;
                         }
@@ -1633,10 +1643,7 @@ namespace alfs::parser
                             });
                         if (!already_present)
                             node.artifacts.push_back(material.artifact);
-                        attached = true;
                     }
-
-                    (void)attached;
                 }
             }
         }

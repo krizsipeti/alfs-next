@@ -799,6 +799,21 @@ exit</userinput></screen>
     <para>Download: <ulink url="https://downloads.test/gcc-16.2.0.tar.xz"/></para>
     <para>MD5 sum: 11111111111111111111111111111111</para>
   </listitem></varlistentry>
+  <varlistentry><term>MPFR (4.2.2):</term><listitem>
+    <para>Home page: <ulink url="https://www.mpfr.org"/></para>
+    <para>Download: <ulink url="https://downloads.test/mpfr-4.2.2.tar.xz"/></para>
+    <para>MD5 sum: 66666666666666666666666666666666</para>
+  </listitem></varlistentry>
+  <varlistentry><term>GMP (6.3.0):</term><listitem>
+    <para>Home page: <ulink url="https://gmplib.org"/></para>
+    <para>Download: <ulink url="https://downloads.test/gmp-6.3.0.tar.xz"/></para>
+    <para>MD5 sum: 77777777777777777777777777777777</para>
+  </listitem></varlistentry>
+  <varlistentry><term>MPC (1.4.0):</term><listitem>
+    <para>Home page: <ulink url="https://www.multiprecision.org/mpc/"/></para>
+    <para>Download: <ulink url="https://downloads.test/mpc-1.4.0.tar.gz"/></para>
+    <para>MD5 sum: 88888888888888888888888888888888</para>
+  </listitem></varlistentry>
   <varlistentry><term>Elfutils (0.197):</term><listitem>
     <para>Home page: <ulink url="https://sourceware.org/elfutils"/></para>
     <para>Download: <ulink url="https://downloads.test/elfutils-0.197.tar.xz"/></para>
@@ -846,6 +861,18 @@ exit</userinput></screen>
     };
     write_mlfs_package("chapter05", "libstdcpp.xml", "ch-tools-libstdcpp",
                        "Libstdc++ from GCC-16.2.0");
+    {
+        std::ofstream gcc_pass1(mlfs_material_root / "chapter05" / "gcc-pass1.xml");
+        gcc_pass1 << R"(<sect1 id="ch-tools-gcc-pass1">
+  <title>GCC-16.2.0 - Pass 1</title>
+  <sect2 role="package"/>
+  <sect2 role="installation">
+    <screen><userinput>tar -xf ../mpfr-4.2.2.tar.xz
+tar -xf ../gmp-6.3.0.tar.xz
+tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
+  </sect2>
+</sect1>)";
+    }
     write_mlfs_package("chapter06", "xz-tools.xml", "ch-tools-xz",
                        "Xz-5.8.4");
     write_mlfs_package("chapter06", "patch-tools.xml", "ch-tools-patch",
@@ -902,6 +929,33 @@ exit</userinput></screen>
                             [](const auto &artifact)
                             { return artifact.filename == "gcc-16.2.0.tar.xz"; }),
             "Libstdc++ should inherit the GCC source artifact");
+    const auto gcc_pass1 = find_mlfs_node("mlfs:ch-tools-gcc-pass1");
+    require(gcc_pass1 != mlfs_material_nodes.end() &&
+                gcc_pass1->artifacts.size() == 4,
+            "GCC pass 1 should receive its primary archive and referenced dependencies");
+    const auto has_gcc_pass1_artifact =
+        [&](const std::string &filename, const std::string &checksum)
+    {
+        return std::any_of(
+            gcc_pass1->artifacts.begin(), gcc_pass1->artifacts.end(),
+            [&](const auto &artifact)
+            {
+                return artifact.filename == filename &&
+                       artifact.checksum == checksum &&
+                       artifact.hash_algo == "md5";
+            });
+    };
+    require(gcc_pass1->artifacts.front().filename == "gcc-16.2.0.tar.xz" &&
+                has_gcc_pass1_artifact(
+                    "gcc-16.2.0.tar.xz", "11111111111111111111111111111111") &&
+                has_gcc_pass1_artifact(
+                    "mpfr-4.2.2.tar.xz", "66666666666666666666666666666666") &&
+                has_gcc_pass1_artifact(
+                    "gmp-6.3.0.tar.xz", "77777777777777777777777777777777") &&
+                has_gcc_pass1_artifact(
+                    "mpc-1.4.0.tar.gz", "88888888888888888888888888888888"),
+            "GCC pass 1 must retain the GCC archive first and attach referenced "
+            "MPFR, GMP, and MPC archives with their MD5 checksums");
     const auto libelf = find_mlfs_node("mlfs:ch-system-libelf");
     require(libelf != mlfs_material_nodes.end() &&
                 std::any_of(libelf->artifacts.begin(), libelf->artifacts.end(),
