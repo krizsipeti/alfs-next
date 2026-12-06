@@ -22,7 +22,7 @@
 - `include/alfs/tui/` & `src/tui/` (`ConfigMenu`, `PackageBrowserState`): FTXUI-based interactive terminal configurator and its independently testable package-tree, navigation, filtering, selection, and dependency-closure state.
 
 ## 3. Domain-Specific Invariants (Never Violate!)
-1. **Offline Build Steps:** `NamespaceJail` executes `bwrap` with `--unshare-all` (disabling network access) and `--disable-userns`. All source archives and patches must be downloaded and checksum-verified before package execution starts.
+1. **Offline Build Steps:** `NamespaceJail` executes `bwrap` with `--unshare-all` (disabling network access) and `--disable-userns`. Immediately before each non-skipped package enters the sandbox, its source archives and patches must be restored from a verified cache or downloaded and checksum-verified. A package skipped by `--resume` must not fetch or copy its artifacts.
 2. **Execution Contexts (`core::ExecContext`):**
    - `HostCrossUser`: Host `/` is mounted read-only (`--ro-bind / /`), only `rootfs_dir` is writable (`--bind`), `LFS` is exported, and host `/etc/profile.d/*.sh` scripts are **never** sourced.
    - `ChrootRoot` (`--uid 0 --gid 0`) and `ChrootUnprivileged` (`--uid 65534 --gid 65534`): `rootfs_dir` is bound to `/`, `/proc`, `/dev`, read-only `/sys`, `/tmp`, `/run`, and `/dev/shm` are mounted, and readable `/etc/profile.d/*.sh` scripts are sourced before every command.

@@ -257,6 +257,55 @@ namespace
         require_status(cascaded.second, "REBUILD", "test:third");
     }
 
+    /// @brief Ensures a skipped node never prepares an absent source during resume.
+    ///
+    /// @throws std::runtime_error If the unchanged package is not skipped or later work fails.
+    void test_resume_skips_missing_source_artifacts()
+    {
+        TemporaryDirectory temporary;
+        auto options = make_options(temporary.path);
+        options.cache_dir = temporary.path / "source-cache";
+        const std::filesystem::path source_fixture =
+            temporary.path / "resume-source.txt";
+        {
+            std::ofstream source(source_fixture);
+            source << "resume source\n";
+        }
+
+        auto plan = make_plan({
+            {"test:source-owner",
+             "test -f \"$LFS/sources/resume-source.txt\""},
+            {"test:changed-package",
+             "touch \"$LFS/changed-package-ran\""}});
+        plan.nodes.at("test:source-owner").artifacts.push_back({
+            "file://" + source_fixture.string(),
+            "resume-source.txt", "", "", false});
+        require(run_build(options, plan).first,
+                "The initial source-owner build should succeed");
+
+        options.resume = true;
+        std::filesystem::remove(
+            options.sources_dir / "resume-source.txt");
+        std::filesystem::remove(
+            options.cache_dir / "resume-source.txt");
+        std::filesystem::remove(source_fixture);
+        plan.nodes.at("test:changed-package").steps[0].commands[0] =
+            "touch \"$LFS/changed-package-ran-again\"";
+
+        const auto resumed = run_build(options, plan);
+        require(resumed.first, "Resume should proceed without the skipped node's source");
+        require_status(resumed.second, "SKIP", "test:source-owner");
+        require_status(resumed.second, "REBUILD", "test:changed-package");
+        require(resumed.second.find("[FETCH]") == std::string::npos &&
+                    resumed.second.find("[CACHE]") == std::string::npos,
+                "Resume should not fetch or copy artifacts for a skipped node");
+        require(!std::filesystem::exists(
+                    options.sources_dir / "resume-source.txt") &&
+                    !std::filesystem::exists(
+                        options.cache_dir / "resume-source.txt"),
+                "Skipped-node source and cache entries should remain absent");
+    }
+
     /// @brief Checks that enabling package tests causes the package to run again.
     void test_enabling_tests_rebuilds_completed_node()
     {
@@ -345,6 +394,7 @@ int main()
     test_regenerated_plan_skips_unchanged_nodes();
     test_changed_and_inserted_nodes_rebuild_correctly();
     test_cascade_can_be_disabled();
+    test_resume_skips_missing_source_artifacts();
     test_enabling_tests_rebuilds_completed_node();
     test_grouped_recipe_retries_failed_suffix();
     std::cout << "Build resume test passed!\n";

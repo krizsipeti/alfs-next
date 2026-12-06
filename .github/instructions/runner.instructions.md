@@ -7,6 +7,9 @@ applyTo: "src/runner/**,include/alfs/runner/**"
   - Always pass `--unshare-all`, `--unshare-user`, `--disable-userns`, `--die-with-parent`, `--new-session`, and `--clearenv` to `bwrap`.
   - Execute commands via `/bin/bash --noprofile --norc -c` with `set -e` active.
 - **Source Archive Lifecycle:**
+  - Prepare and checksum-verify only the current non-skipped package's artifacts immediately before extracting its primary archive and entering `NamespaceJail`; keep `bwrap` network isolation unchanged.
+  - When a node is skipped by `--resume`, do not fetch or copy its artifacts from the persistent source cache.
+  - When one package has multiple missing artifacts, download them concurrently using at most four workers.
   - Extract single-package archives into `sources_dir`, use the extracted top-level directory as the working directory, and **remove it upon successful build**.
   - **Retain the extracted source tree on failure** for post-mortem inspection.
   - An optional `BuildOptions::cache_dir` stores checksum-verified source archives and patches outside the rootfs for reuse across clean builds; invalid cached entries are evicted and downloaded again.

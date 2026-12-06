@@ -537,6 +537,58 @@ int main()
                 fs::is_regular_file(parallel_downloaded / "shared-source.txt"),
             "Parallel downloads should deduplicate shared filenames and save each artifact");
 
+    const fs::path just_in_time_root = temp_root / "just-in-time-order";
+    auto first_package = make_host_package("test:first-before-fetch");
+    first_package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"touch \"$LFS/first-package-completed\""},
+        false});
+    auto second_package = make_host_package("test:unreachable-source");
+    second_package.artifacts.push_back({
+        "file://" + (temp_root / "unreachable-source.txt").string(),
+        "unreachable-source.txt", "", "", false});
+    second_package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"touch \"$LFS/second-package-ran\""},
+        false});
+    auto just_in_time_plan = make_plan(first_package);
+    just_in_time_plan.execution_order.push_back(second_package.node_id);
+    just_in_time_plan.nodes.emplace(second_package.node_id, second_package);
+    std::ostringstream just_in_time_output;
+    std::streambuf *original_jit_output = std::cout.rdbuf(just_in_time_output.rdbuf());
+    bool missing_second_source_rejected = false;
+    try
+    {
+        (void)run_plan(just_in_time_root, just_in_time_plan);
+    }
+    catch (const std::runtime_error &)
+    {
+        missing_second_source_rejected = true;
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original_jit_output);
+        throw;
+    }
+    std::cout.rdbuf(original_jit_output);
+    require(missing_second_source_rejected,
+            "The second package should fail when its source cannot be downloaded");
+    require(fs::is_regular_file(
+                just_in_time_root / "rootfs" / "first-package-completed"),
+            "The first package should complete before the second package fetches sources");
+    require(just_in_time_output.str().find("[OK]    test:first-before-fetch finished") <
+                just_in_time_output.str().find("[FETCH] (0/1) Downloading"),
+            "The first package completion should precede the second package fetch");
+    {
+        std::ifstream checkpoint_file(
+            just_in_time_root / "logs" / "build-state.json");
+        nlohmann::json checkpoint;
+        checkpoint_file >> checkpoint;
+        require(checkpoint["packages"]["test:first-before-fetch"]["status"] ==
+                    "completed",
+                "The first package should be checkpointed before the second fetch fails");
+    }
+
     const fs::path cache_root = temp_root / "persistent-cache";
     const fs::path source_cache = cache_root / "cache";
     const fs::path cache_source = cache_root / "cache-source.txt";
@@ -642,6 +694,36 @@ int main()
         require(repaired_contents == "downloaded",
                 "A successful re-download should repair the persistent cache entry");
     }
+
+    const fs::path completed_source =
+        cache_root / "first-build" / "rootfs" / "sources" / "cached-source.txt";
+    fs::remove(completed_source);
+    fs::remove(source_cache / "cached-source.txt");
+    std::ostringstream skipped_source_output;
+    std::streambuf *original_skipped_source_output =
+        std::cout.rdbuf(skipped_source_output.rdbuf());
+    bool skipped_source_resume_succeeded = false;
+    try
+    {
+        skipped_source_resume_succeeded =
+            run_plan(cache_root / "first-build", cache_plan, true, source_cache);
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original_skipped_source_output);
+        throw;
+    }
+    std::cout.rdbuf(original_skipped_source_output);
+    require(skipped_source_resume_succeeded,
+            "A completed node should resume when its source and cache entries are absent");
+    require(skipped_source_output.str().find("[SKIP]  test:persistent-cache") !=
+                    std::string::npos &&
+                skipped_source_output.str().find("[FETCH]") == std::string::npos &&
+                skipped_source_output.str().find("[CACHE]") == std::string::npos,
+            "A skipped node should not fetch or restore its source artifact");
+    require(!fs::exists(completed_source) &&
+                !fs::exists(source_cache / "cached-source.txt"),
+            "A skipped node should leave absent source and cache entries untouched");
 
     const fs::path missing_download_root = temp_root / "missing-download";
     auto missing_download_node = make_host_package("test:missing-download");

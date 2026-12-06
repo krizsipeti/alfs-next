@@ -14,7 +14,8 @@ Use this workflow when a package build fails inside `NamespaceJail`, or when `--
    - Ensure `--unshare-all`, `--unshare-user`, `--disable-userns`, `--die-with-parent`, `--new-session`, and `--clearenv` are preserved.
 
 2. **Inspect Execution Phases (`src/runner/Executor.cpp`):**
-   - *Preparation:* Embedded `version-check.sh` in a temporary directory -> Chapter 4 directory layout -> Source downloads and SHA-256/MD5 checksum verification.
+   - *Preparation:* Embedded `version-check.sh` in a temporary directory -> Chapter 4 directory layout -> Just-in-time per-package source preparation -> SHA-256/MD5 checksum verification before entering the offline sandbox.
+   - Prepare artifacts only after confirming the package will not be skipped by `--resume`; skipped packages must not fetch or copy cached sources.
    - An optional `BuildOptions::cache_dir` persists verified source archives and patches across clean rootfs builds; cache entries are checksum-validated before reuse and invalid entries are evicted.
    - *Source Archive Lifecycle:* Single-package source directories are extracted into `sources_dir`, removed upon success, and retained on failure for inspection.
    - *Pre-Kernel System Setup:* Verify Chapter 9–10 file generation (`/etc/hostname`, `/etc/hosts`, `/etc/locale.conf`, `/etc/vconsole.conf`, `/etc/os-release`, `/etc/lsb-release`, `/etc/profile`, `/etc/shells`, `/etc/inputrc`, `/etc/fstab`, `/etc/localtime`) and `kernel_config` override handling (`make olddefconfig` vs. `make defconfig`) around `ch-bootable-kernel`.

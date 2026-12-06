@@ -18,9 +18,11 @@ runs build commands in isolated mount, user, PID, IPC, UTS, and network
 namespaces. Host filesystems are read-only in host-cross-toolchain steps; only
 the selected target root filesystem is writable. Network access is disabled
 inside build steps, so sources must be available in the target `sources`
-directory before execution. This is stronger containment than `chroot`, but
-it is not equivalent to a virtual machine and cannot protect against kernel
-vulnerabilities.
+directory before each package enters the sandbox. The executor fetches and
+checksum-verifies each package's sources just in time; unchanged packages
+skipped by `--resume` do not restore or fetch their artifacts. This is stronger
+containment than `chroot`, but it is not equivalent to a virtual machine and
+cannot protect against kernel vulnerabilities.
 
 ## Get the source
 
@@ -194,9 +196,13 @@ per-package log:
 
 Plans include the selected LFS or MLFS book's Chapter 4 directory and
 host-cross environment setup. A build runs the embedded host requirements
-check first, applies the directory setup, then downloads missing package
-sources concurrently (up to four downloads at a time) and verifies every
-recorded checksum before building. Single-package
+check first and applies the directory setup. Immediately before each
+non-skipped package executes, its missing sources are restored from the
+verified cache or downloaded and checksum-verified; multiple missing artifacts
+for one package can download concurrently (up to four at a time). This
+just-in-time preparation happens before entering the network-isolated sandbox,
+and unchanged packages skipped by `--resume` do not fetch or copy artifacts.
+Single-package
 source archives are extracted into the sources directory, used as the package
 working directory, and removed after success; a failed package keeps its
 extracted tree for inspection. When a package lists multiple source archives,
