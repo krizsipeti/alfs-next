@@ -1,0 +1,43 @@
+alfs-next has a notably clean architecture, well-defined domain boundaries, and strong attention to reproducibility and failure recovery. For a project tackling the notoriously messy DocBook XML and dependency graphs of the LFS/BLFS/GLFS/SLFS ecosystem, the separation of concerns and defensive error handling stand out immediately.
+
+Architectural & Engineering Strengths
+
+• Clean Module Separation: Keeping core completely decoupled from parser, runner, and tui makes the content-addressed build plan (build-plan/manifest.json + nodes/NNNN-<id>.json) genuinely portable and easy to test in isolation.
+• Content-Addressed Resume & Cascade Logic: Computing SHA-256 digests from build inputs independent of ordinal position—while tracking resolved_dependencies and grouped-recipe resume_unit checkpoints in build-state.json—solves one of the hardest pain points in source-based distro builders.
+• Pragmatic Sandboxing: Using Bubblewrap (--unshare-all, --disable-userns, --clearenv) with explicit HostCrossUser vs. ChrootRoot/ChrootUnprivileged isolation guarantees offline, deterministic builds without needing full VM overhead.
+• Policy-Driven Book Parsing: Extracting book-specific rules into BookPolicy subclasses (LfsPolicy, MlfsPolicy, BlfsPolicy, GlfsPolicy, SlfsPolicy) avoids fragile if/else spaghetti in BookLoader.
+• Test Coverage & Discipline: The unit tests (test_resume.cpp, test_source_lifecycle.cpp, test_book_order.cpp, test_sandbox.cpp) test real edge cases—such as mismatched archive directory stems, admonition filtering, and bwrap flag verification—rather than trivial getters.
+
+Areas to Watch & Potential Edge Cases
+
+
+1. ConfigMenu.cpp Complexity & Navigation Depth
+
+• Observation: ConfigMenu::run is ~700 lines long and mixes FTXUI styling helpers, tree building, dependency closure calculation, input validation, and event routing in one function.
+• Risk: Adding more TUI features (like viewing build logs, inspecting reverse dependencies, or filtering by buildable/unselected status) will make event handling in CatchEvent increasingly hard to reason about.
+• Suggestion: Extract the package tree/selection state and dependency-closure resolver into a small, testable PackageBrowserState class in alfs::tui so UI state transitions can be unit-tested without launching a fullscreen terminal.
+
+2. BookLoader.cpp Size & XML/Regex Edge Cases
+
+• Observation: BookLoader.cpp (~950 lines) handles entity expansion, XInclude recursion, material artifact merging, grouped package splitting, and shell command extraction in one file.
+• Edge cases to keep an eye on:
+	• Multi-archive packages: In Executor.cpp, primary_archive picks the first non-patch archive in node.artifacts. Some BLFS/GLFS packages ship multiple tarballs (e.g., main source + extra submodule/data tarball extracted inside the build commands). That currently works as long as the primary tarball comes first in the XML <itemizedlist>, though any book page listing a secondary archive first would extract the wrong working directory.
+	• Cycle-breaker flag injection (DependencyResolver.cpp): Appending extra_configure_flags searches for ./configure or meson setup. If a future cycle-breaker target uses cmake (e.g., -D...=OFF), step.role == CommandRole::Configure will still catch it—provided the XML <userinput> has remap="configure".
+
+3. Parallel Build Scheduling Opportunities
+
+• Observation: Currently, source downloads run concurrently (up to 4 workers), while package execution runs sequentially in plan.execution_order.
+• Thought: For LFS base chapters, sequential execution is safest because toolchain state mutates /tools and /usr. However, in BLFS/GLFS/SLFS, independent leaf packages could eventually be scheduled in topological waves or have their source extraction pipelined while the previous package compiles.
+
+4. Minor Code & Repo Hygiene Notes
+
+• distro.toml in context: Note that a local distro.toml exists alongside .gitignore ignoring /distro.toml—just make sure it stays untracked in Git.
+• cmake_minimum_required / C++20: Everything adheres cleanly to C++20, Allman braces, RAII, and Doxygen comments, matching your .github/instructions/ standards very consistently.
+
+High-Value Next Features to Consider
+
+1. alfs-builder status or inspect Subcommand: A CLI command to inspect a build-plan/ and logs/build-state.json—showing which packages are completed, failed, or invalidated due to a hash/dependency change—before running --resume.
+2. Download Mirror / Local Cache Fallback (--cache-dir): Allowing Executor to check a shared host directory (e.g., /var/cache/alfs/sources) before hitting upstream URLs, so rebuilding a fresh rootfs doesn't re-download gigabytes of tarballs.
+3. SBU / Disk Space Estimation: PackageNode already has estimated_sbu in the struct; parsing SBU values from the DocBook XML would let plan and the TUI display rough build-time estimates for a selected package set.
+Would you like to dive deeper into any specific area, such as:
+Refactoring ConfigMenu.cpp to separate TUI state and add unit testsAdding a shared source cache (--cache-dir) or status subcommandAuditing specific book parsing edge cases (multi-tarball packages, cmake cycle breakers, or SBU parsing)
