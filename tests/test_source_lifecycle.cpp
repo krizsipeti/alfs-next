@@ -1,7 +1,10 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/core/Config.hpp"
 #include "test_chroot_environment.hpp"
+#include <array>
 #include <chrono>
+#include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -10,6 +13,13 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -23,6 +33,218 @@ namespace
         if (!condition)
             throw std::runtime_error(message);
     }
+
+    /// @brief Serves an HTML challenge followed by a valid archive over loopback HTTP.
+    class OneRetryHttpServer
+    {
+    public:
+        /// @brief Opens an ephemeral loopback port and starts the two-response server.
+        ///
+        /// @param archive_payload Valid archive bytes returned after the challenge response.
+        /// @throws std::runtime_error If the listener cannot be created or bound.
+        explicit OneRetryHttpServer(std::string archive_payload)
+            : archive_payload_(std::move(archive_payload))
+        {
+            listener_ = socket(AF_INET, SOCK_STREAM, 0);
+            if (listener_ < 0)
+            {
+                throw std::runtime_error("Unable to create the test HTTP listener.");
+            }
+
+            try
+            {
+                sockaddr_in address{};
+                address.sin_family = AF_INET;
+                address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                address.sin_port = 0;
+                if (bind(
+                        listener_, reinterpret_cast<const sockaddr *>(&address),
+                        sizeof(address)) < 0)
+                {
+                    throw std::runtime_error("Unable to bind the test HTTP listener.");
+                }
+                if (listen(listener_, 2) < 0)
+                {
+                    throw std::runtime_error("Unable to listen on the test HTTP port.");
+                }
+
+                socklen_t address_length = sizeof(address);
+                if (getsockname(
+                        listener_, reinterpret_cast<sockaddr *>(&address),
+                        &address_length) < 0)
+                {
+                    throw std::runtime_error("Unable to inspect the test HTTP port.");
+                }
+                port_ = ntohs(address.sin_port);
+                worker_ = std::thread([this]
+                                      { serve(); });
+            }
+            catch (...)
+            {
+                close(listener_);
+                listener_ = -1;
+                throw;
+            }
+        }
+
+        /// @brief Stops the listener and joins its worker thread.
+        ///
+        /// @throws None.
+        ~OneRetryHttpServer()
+        {
+            if (worker_.joinable())
+            {
+                shutdown(listener_, SHUT_RDWR);
+                worker_.join();
+            }
+            if (listener_ >= 0)
+            {
+                close(listener_);
+            }
+        }
+
+        /// @brief Returns the loopback URL served by this test fixture.
+        ///
+        /// @return HTTP URL for the fixture's ephemeral port.
+        /// @throws None.
+        [[nodiscard]] std::string url() const
+        {
+            return "http://127.0.0.1:" + std::to_string(port_) +
+                   "/challenge.tar.gz";
+        }
+
+        /// @brief Returns the User-Agent headers observed by the server.
+        ///
+        /// @return Headers in request order; valid to inspect after joining the worker.
+        /// @throws None.
+        [[nodiscard]] const std::vector<std::string> &user_agents() const
+        {
+            return user_agents_;
+        }
+
+        /// @brief Waits for both requests and rethrows any server-side failure.
+        ///
+        /// @throws std::runtime_error If an expected request or response fails.
+        void join_and_rethrow()
+        {
+            if (worker_.joinable())
+            {
+                worker_.join();
+            }
+            if (server_error_)
+            {
+                std::rethrow_exception(server_error_);
+            }
+        }
+
+    private:
+        /// @brief Handles the challenge response and the subsequent archive response.
+        ///
+        /// @return None.
+        /// @throws std::runtime_error If request handling or response transmission fails.
+        void serve()
+        {
+            try
+            {
+                for (std::size_t request_index = 0; request_index < 2; ++request_index)
+                {
+                    pollfd listener_poll{listener_, POLLIN, 0};
+                    const int ready = poll(&listener_poll, 1, 10000);
+                    if (ready <= 0 || (listener_poll.revents & POLLIN) == 0)
+                    {
+                        throw std::runtime_error(
+                            "Timed out waiting for a test HTTP request.");
+                    }
+
+                    const int client = accept(listener_, nullptr, nullptr);
+                    if (client < 0)
+                    {
+                        throw std::runtime_error("Unable to accept a test HTTP request.");
+                    }
+                    try
+                    {
+                        std::string request;
+                        std::array<char, 4096> buffer{};
+                        while (request.find("\r\n\r\n") == std::string::npos)
+                        {
+                            if (request.size() >= 16384)
+                            {
+                                throw std::runtime_error(
+                                    "Test HTTP request headers are too large.");
+                            }
+                            const ssize_t received =
+                                recv(client, buffer.data(), buffer.size(), 0);
+                            if (received <= 0)
+                            {
+                                throw std::runtime_error(
+                                    "Unable to read a test HTTP request.");
+                            }
+                            request.append(
+                                buffer.data(), static_cast<std::size_t>(received));
+                        }
+
+                        constexpr std::string_view user_agent_header = "User-Agent: ";
+                        const std::size_t user_agent_start =
+                            request.find(user_agent_header);
+                        if (user_agent_start == std::string::npos)
+                        {
+                            throw std::runtime_error(
+                                "Test HTTP request omitted its User-Agent.");
+                        }
+                        const std::size_t value_start =
+                            user_agent_start + user_agent_header.size();
+                        const std::size_t value_end = request.find("\r\n", value_start);
+                        user_agents_.push_back(
+                            request.substr(value_start, value_end - value_start));
+
+                        const std::string_view body = request_index == 0
+                            ? "<!DOCTYPE html><html><body>Challenge</body></html>"
+                            : std::string_view(archive_payload_);
+                        const std::string headers =
+                            "HTTP/1.1 200 OK\r\n"
+                            "Content-Type: application/octet-stream\r\n"
+                            "Content-Length: " + std::to_string(body.size()) +
+                            "\r\nConnection: close\r\n\r\n";
+                        const auto send_all = [client](std::string_view data)
+                        {
+                            std::size_t sent = 0;
+                            while (sent < data.size())
+                            {
+                                const ssize_t count = send(
+                                    client, data.data() + sent, data.size() - sent,
+                                    MSG_NOSIGNAL);
+                                if (count <= 0)
+                                {
+                                    throw std::runtime_error(
+                                        "Unable to send a test HTTP response.");
+                                }
+                                sent += static_cast<std::size_t>(count);
+                            }
+                        };
+                        send_all(headers);
+                        send_all(body);
+                    }
+                    catch (...)
+                    {
+                        close(client);
+                        throw;
+                    }
+                    close(client);
+                }
+            }
+            catch (...)
+            {
+                server_error_ = std::current_exception();
+            }
+        }
+
+        int listener_ = -1;
+        std::uint16_t port_ = 0;
+        std::string archive_payload_;
+        std::thread worker_;
+        std::vector<std::string> user_agents_;
+        std::exception_ptr server_error_;
+    };
 
     void create_source_archive(const fs::path &sources,
                                const std::string &directory_name,
@@ -217,6 +439,64 @@ int main()
         require(download_output.str().find("logged build output") == std::string::npos,
                 "Quiet builds should not stream full command output to the terminal");
     }
+
+        const fs::path html_retry_root = temp_root / "html-retry";
+        const fs::path archive_fixtures = html_retry_root / "archive-fixtures";
+        fs::create_directories(archive_fixtures);
+        create_source_archive(
+            archive_fixtures, "valid-source", "valid-source.tar.gz", "-czf");
+        std::ifstream valid_archive_file(
+            archive_fixtures / "valid-source.tar.gz", std::ios::binary);
+        const std::string valid_archive(
+            (std::istreambuf_iterator<char>(valid_archive_file)),
+            std::istreambuf_iterator<char>());
+        require(!valid_archive.empty(), "The HTTP retry fixture archive should not be empty");
+
+        auto html_retry_package = make_host_package("test:html-challenge-retry");
+        OneRetryHttpServer html_server(valid_archive);
+        html_retry_package.artifacts.push_back(
+            {html_server.url(), "challenge.tar.gz", "", "", false});
+        html_retry_package.steps.push_back({
+            alfs::core::CommandRole::Build,
+            {"test -f README && touch \"$LFS/html-retry-succeeded\""},
+            false});
+        std::ostringstream html_retry_output;
+        std::vector<std::string> observed_user_agents;
+        bool html_retry_succeeded = false;
+        {
+            std::streambuf *original_output = std::cout.rdbuf(html_retry_output.rdbuf());
+            try
+            {
+                html_retry_succeeded = run_plan(html_retry_root / "build", html_retry_package);
+                if (html_retry_succeeded)
+                {
+                    html_server.join_and_rethrow();
+                    observed_user_agents = html_server.user_agents();
+                }
+            }
+            catch (...)
+            {
+                std::cout.rdbuf(original_output);
+                throw;
+            }
+            std::cout.rdbuf(original_output);
+        }
+        require(html_retry_succeeded,
+                "An HTML challenge payload should be rejected and retried as an archive");
+        require(observed_user_agents.size() == 2 &&
+                    observed_user_agents[0] == "Wget/1.21.4" &&
+                    observed_user_agents[1] ==
+                        "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) "
+                        "Gecko/20100101 Firefox/136.0",
+                "The HTML challenge retry should rotate from Wget to Firefox User-Agent");
+        require(
+            html_retry_output.str().find(
+                "[FETCH] Retrying challenge.tar.gz after HTTP 403") != std::string::npos &&
+                html_retry_output.str().find("using browser User-Agent") != std::string::npos,
+            "HTML challenge retries should report a 403-style error and browser User-Agent");
+        require(fs::is_regular_file(
+                    html_retry_root / "build" / "rootfs" / "html-retry-succeeded"),
+                "The retried valid archive should be extracted and built");
 
     const fs::path parallel_root = temp_root / "parallel-downloads";
     const fs::path parallel_sources = temp_root / "parallel-fixtures";

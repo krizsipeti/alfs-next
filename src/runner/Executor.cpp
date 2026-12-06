@@ -321,6 +321,71 @@ namespace alfs::runner
             return artifact.filename;
         }
 
+        /// @brief Tests whether a filename is a supported binary archive format.
+        ///
+        /// @param filename Artifact filename to inspect.
+        /// @return True when the filename uses a recognized archive suffix.
+        /// @throws None.
+        bool is_binary_archive_filename(std::string_view filename)
+        {
+            std::string lowercase_filename(filename);
+            std::transform(
+                lowercase_filename.begin(), lowercase_filename.end(),
+                lowercase_filename.begin(),
+                [](unsigned char character)
+                {
+                    return static_cast<char>(std::tolower(character));
+                });
+            return lowercase_filename.ends_with(".tar.xz") ||
+                   lowercase_filename.ends_with(".tar.gz") ||
+                   lowercase_filename.ends_with(".tar.bz2") ||
+                   lowercase_filename.ends_with(".tar.zst") ||
+                   lowercase_filename.ends_with(".tgz") ||
+                   lowercase_filename.ends_with(".tar") ||
+                   lowercase_filename.ends_with(".zip");
+        }
+
+        /// @brief Detects an HTML landing page at the start of a downloaded file.
+        ///
+        /// @param path Downloaded artifact path to inspect.
+        /// @return True when the first 512 bytes begin with an HTML document tag.
+        /// @throws std::runtime_error If the artifact cannot be opened or read.
+        bool has_html_document_prefix(const std::filesystem::path &path)
+        {
+            std::ifstream input(path, std::ios::binary);
+            if (!input)
+            {
+                throw std::runtime_error(
+                    "Unable to inspect downloaded archive " + path.string() + ".");
+            }
+
+            std::array<char, 512> bytes{};
+            input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            if (input.bad())
+            {
+                throw std::runtime_error(
+                    "Unable to read downloaded archive " + path.string() + ".");
+            }
+
+            const std::size_t length =
+                static_cast<std::size_t>(input.gcount());
+            std::size_t first = 0;
+            while (first < length &&
+                   std::isspace(static_cast<unsigned char>(bytes[first])) != 0)
+            {
+                ++first;
+            }
+            std::string prefix(bytes.data() + first, length - first);
+            std::transform(
+                prefix.begin(), prefix.end(), prefix.begin(),
+                [](unsigned char character)
+                {
+                    return static_cast<char>(std::tolower(character));
+                });
+            return prefix.starts_with("<!doctype html") ||
+                   prefix.starts_with("<html");
+        }
+
         /// @brief Tracks terminal and periodic logging state for one source download.
         struct DownloadProgressState
         {
@@ -479,10 +544,17 @@ namespace alfs::runner
             return 0;
         }
 
+        /// @brief Determines whether a curl or HTTP failure is safe to retry.
+        ///
+        /// @param code Curl result for the completed transfer.
+        /// @param http_code HTTP response code, or zero when unavailable.
+        /// @return True for rate limits, access challenges, server errors, and transient
+        /// transport failures.
+        /// @throws None.
         bool is_retryable_curl_error(CURLcode code, long http_code)
         {
             if (code == CURLE_HTTP_RETURNED_ERROR)
-                return http_code == 408 || http_code == 429 ||
+                return http_code == 403 || http_code == 408 || http_code == 429 ||
                        (http_code >= 500 && http_code <= 599);
             return code == CURLE_COULDNT_RESOLVE_HOST ||
                    code == CURLE_COULDNT_CONNECT ||
@@ -546,6 +618,13 @@ namespace alfs::runner
             static constexpr int max_attempts = 5;
             static constexpr std::array<long long, max_attempts - 1>
                 retry_backoff_seconds{2, 5, 12, 25};
+            static constexpr std::array<std::string_view, 4> user_agents = {
+                "Wget/1.21.4",
+                "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0",
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+                "curl/8.12.1"};
+            std::size_t user_agent_index = 0;
             CURLcode last_code = CURLE_OK;
             long last_http_code = 0;
             std::string last_error;
@@ -588,7 +667,9 @@ namespace alfs::runner
                 curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_LIMIT, 1024L);
                 curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_TIME, 45L);
                 curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 900L);
-                curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "Wget/1.21.4");
+                curl_easy_setopt(
+                    curl.get(), CURLOPT_USERAGENT,
+                    user_agents[user_agent_index].data());
                 curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, curl_write_callback);
                 curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &output);
                 curl_easy_setopt(curl.get(), CURLOPT_XFERINFOFUNCTION, curl_progress_callback);
@@ -601,6 +682,17 @@ namespace alfs::runner
                 last_http_code = 0;
                 curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &last_http_code);
                 output.close();
+                const bool html_landing_page =
+                    last_code == CURLE_OK && output &&
+                    is_binary_archive_filename(artifact.filename) &&
+                    has_html_document_prefix(part_path);
+                if (html_landing_page)
+                {
+                    last_code = CURLE_HTTP_RETURNED_ERROR;
+                    last_http_code = 403;
+                    last_error =
+                        "server returned an HTML challenge or landing page instead of an archive";
+                }
 
                 if (last_code == CURLE_OK && output)
                 {
@@ -641,12 +733,15 @@ namespace alfs::runner
                     return;
                 }
 
-                if (last_code == CURLE_OK && !output)
-                    last_error = "Failed while writing downloaded file " + part_path.string();
-                else if (error_buffer[0] != '\0')
-                    last_error = error_buffer.data();
-                else
-                    last_error = curl_easy_strerror(last_code);
+                if (!html_landing_page)
+                {
+                    if (last_code == CURLE_OK && !output)
+                        last_error = "Failed while writing downloaded file " + part_path.string();
+                    else if (error_buffer[0] != '\0')
+                        last_error = error_buffer.data();
+                    else
+                        last_error = curl_easy_strerror(last_code);
+                }
 
                 if (attempt < max_attempts && is_retryable_curl_error(last_code, last_http_code))
                 {
@@ -666,6 +761,31 @@ namespace alfs::runner
                         }
                     }
 
+                    if (last_http_code == 403 || last_http_code == 429)
+                    {
+                        if (user_agent_index == 0)
+                        {
+                            user_agent_index = 1;
+                        }
+                        else if (user_agent_index == 1)
+                        {
+                            user_agent_index = 2;
+                        }
+                        else
+                        {
+                            user_agent_index = 1;
+                        }
+                    }
+                    else
+                    {
+                        user_agent_index =
+                            (user_agent_index + 1) % user_agents.size();
+                    }
+
+                    const std::string_view user_agent_profile =
+                        user_agent_index == 1 || user_agent_index == 2
+                            ? "browser"
+                            : (user_agent_index == 0 ? "Wget" : "curl");
                     const std::string retry_reason = last_http_code > 0
                         ? "HTTP " + std::to_string(last_http_code)
                         : last_error;
@@ -674,7 +794,8 @@ namespace alfs::runner
                         std::cout << "[FETCH] Retrying " << artifact.filename
                                   << " after " << retry_reason << " in "
                                   << retry_delay << "s (attempt " << attempt
-                                  << "/" << max_attempts << ")...\n"
+                                  << "/" << max_attempts << "), using "
+                                  << user_agent_profile << " User-Agent...\n"
                                   << std::flush;
                     }
                     std::this_thread::sleep_for(
