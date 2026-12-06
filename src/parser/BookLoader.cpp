@@ -1663,6 +1663,12 @@ namespace alfs::parser
                               std::make_move_iterator(installation_steps.end()));
         }
 
+        std::erase_if(
+            node.artifacts,
+            [](const SourceArtifact &artifact)
+            {
+                return artifact.filename.empty() && artifact.url.empty();
+            });
         node.buildable = !node.steps.empty();
         return node;
     }

@@ -321,10 +321,11 @@ namespace alfs::runner
             return artifact.filename;
         }
 
-        /// @brief Tracks terminal rendering state for one concurrent source download.
+        /// @brief Tracks terminal and periodic logging state for one source download.
         struct DownloadProgressState
         {
             std::string label;
+            std::string filename;
             std::mutex *output_mutex = nullptr;
             std::atomic_size_t *completed_count = nullptr;
             size_t total_count = 0;
@@ -332,6 +333,7 @@ namespace alfs::runner
             int last_percent = -1;
             curl_off_t last_dlnow = -1;
             std::chrono::steady_clock::time_point last_render{};
+            std::chrono::steady_clock::time_point last_live_log{};
             bool rendered_any = false;
         };
 
@@ -395,6 +397,57 @@ namespace alfs::runner
             state.last_render = now;
         }
 
+        /// @brief Logs transfer progress no more than once every five seconds.
+        ///
+        /// @param state Transfer filename, output lock, and last-log timestamp.
+        /// @param dltotal Total transfer size, when known.
+        /// @param dlnow Bytes transferred so far.
+        /// @return None.
+        /// @throws None.
+        void log_download_progress(
+            DownloadProgressState &state,
+            curl_off_t dltotal,
+            curl_off_t dlnow)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - state.last_live_log < std::chrono::seconds(5))
+            {
+                return;
+            }
+
+            std::ostringstream line;
+            line << "[FETCH] " << state.filename << ": ";
+            if (dltotal > 0)
+            {
+                const curl_off_t clamped =
+                    std::clamp(dlnow, curl_off_t{0}, dltotal);
+                const double percentage =
+                    static_cast<double>(clamped) * 100.0 /
+                    static_cast<double>(dltotal);
+                line << std::fixed << std::setprecision(1)
+                     << percentage << "% ("
+                     << format_byte_size(static_cast<std::uintmax_t>(clamped))
+                     << " / "
+                     << format_byte_size(static_cast<std::uintmax_t>(dltotal))
+                     << ")";
+            }
+            else
+            {
+                line << format_byte_size(static_cast<std::uintmax_t>(
+                            std::max(dlnow, curl_off_t{0})))
+                     << " downloaded";
+            }
+            line << '\n';
+
+            std::lock_guard lock(*state.output_mutex);
+            if (state.is_tty)
+            {
+                std::cout << "\r\033[K";
+            }
+            std::cout << line.str() << std::flush;
+            state.last_live_log = now;
+        }
+
         size_t curl_write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
         {
             auto *output = static_cast<std::ofstream *>(userdata);
@@ -405,6 +458,15 @@ namespace alfs::runner
             return *output ? total : 0;
         }
 
+        /// @brief Emits terminal and periodic progress for an active curl transfer.
+        ///
+        /// @param clientp Pointer to the transfer's DownloadProgressState.
+        /// @param dltotal Total download size, or zero when unknown.
+        /// @param dlnow Bytes received so far.
+        /// @param ultotal Upload size, unused for source downloads.
+        /// @param ulnow Bytes uploaded, unused for source downloads.
+        /// @return Zero to continue the transfer.
+        /// @throws None.
         int curl_progress_callback(void *clientp,
                                    curl_off_t dltotal,
                                    curl_off_t dlnow,
@@ -412,6 +474,7 @@ namespace alfs::runner
                                    curl_off_t /*ulnow*/)
         {
             auto *state = static_cast<DownloadProgressState *>(clientp);
+            log_download_progress(*state, dltotal, dlnow);
             render_download_progress(*state, dltotal, dlnow);
             return 0;
         }
@@ -463,6 +526,7 @@ namespace alfs::runner
 
             DownloadProgressState progress;
             progress.label = format_artifact_label(node, artifact);
+            progress.filename = artifact.filename;
             progress.output_mutex = &output_mutex;
             progress.completed_count = &completed_count;
             progress.total_count = total_count;
@@ -516,8 +580,12 @@ namespace alfs::runner
                 curl_easy_setopt(curl.get(), CURLOPT_URL, artifact.url.c_str());
                 curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
                 curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
+                curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
                 curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 30L);
-                curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "alfs-builder/0.1");
+                curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_LIMIT, 1024L);
+                curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_TIME, 45L);
+                curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 900L);
+                curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "Wget/1.21.4");
                 curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, curl_write_callback);
                 curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &output);
                 curl_easy_setopt(curl.get(), CURLOPT_XFERINFOFUNCTION, curl_progress_callback);
@@ -525,6 +593,7 @@ namespace alfs::runner
                 curl_easy_setopt(curl.get(), CURLOPT_NOPROGRESS, 0L);
                 curl_easy_setopt(curl.get(), CURLOPT_ERRORBUFFER, error_buffer.data());
 
+                progress.last_live_log = std::chrono::steady_clock::now();
                 last_code = curl_easy_perform(curl.get());
                 last_http_code = 0;
                 curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &last_http_code);
@@ -1221,14 +1290,16 @@ namespace alfs::runner
                                         cache_path.string() + ": " + remove_error.message());
                                 }
                                 std::cout << "[CACHE] Invalid cached " << filename << " ("
-                                          << invalid_reason << "); downloading fresh\n";
+                                          << invalid_reason << "); downloading fresh\n"
+                                          << std::flush;
                             }
                             else
                             {
                                 const std::filesystem::path part_path =
                                     destination.string() + ".part";
                                 copy_file_atomically(cache_path, destination, part_path);
-                                std::cout << "[CACHE] Using cached " << filename << "\n";
+                                std::cout << "[CACHE] Using cached " << filename << "\n"
+                                          << std::flush;
                                 continue;
                             }
                         }

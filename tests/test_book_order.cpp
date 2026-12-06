@@ -975,8 +975,15 @@ exit</userinput></screen>
 </sect1>)");
     require(admonition_pkg.has_value() && admonition_pkg->artifacts.size() == 1 &&
                 admonition_pkg->artifacts.front().filename == "real-1.0.tar.xz" &&
-                admonition_pkg->artifacts.front().checksum == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "extract_artifacts must ignore download links inside admonitions");
+                admonition_pkg->artifacts.front().checksum == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" &&
+                std::none_of(
+                    admonition_pkg->artifacts.begin(),
+                    admonition_pkg->artifacts.end(),
+                    [](const auto &artifact)
+                    {
+                        return artifact.filename.empty() && artifact.url.empty();
+                    }),
+            "MD5 checksums should attach to downloads without leaving empty artifacts");
     require(admonition_pkg->dependency_sections == std::vector<std::string>{"real-dep"},
             "extract_dependency_section_links must ignore xrefs inside admonitions");
 
