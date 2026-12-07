@@ -14,6 +14,7 @@
 #include <cerrno>
 #include <cctype>
 #include <cstdint>
+#include <unordered_map>
 #include <filesystem>
 #include <exception>
 #include <fstream>
@@ -3024,6 +3025,38 @@ namespace alfs::runner
                 node.context == core::ExecContext::HostCrossUser
                     ? opts_.sources_dir
                     : std::filesystem::path("/sources");
+            const std::filesystem::path manifests_dir = opts_.log_dir / "manifests";
+            const std::filesystem::path manifest_path =
+                manifests_dir / (sanitize_package_id(node.node_id) + ".json");
+            if (!opts_.dry_run &&
+                (!has_resume_units || first_invalid_step == 0) &&
+                std::filesystem::exists(manifest_path))
+            {
+                const PackageManifest old_manifest =
+                    load_package_manifest(manifest_path);
+                std::set<std::string> protected_paths;
+                if (std::filesystem::exists(manifests_dir))
+                {
+                    for (const auto &dir_entry :
+                         std::filesystem::directory_iterator(manifests_dir))
+                    {
+                        if (!dir_entry.is_regular_file() ||
+                            dir_entry.path().extension() != ".json" ||
+                            dir_entry.path() == manifest_path)
+                            continue;
+                        const PackageManifest other_manifest =
+                            load_package_manifest(dir_entry.path());
+                        for (const TrackedFile &tracked : other_manifest.files)
+                            protected_paths.insert(tracked.path);
+                    }
+                }
+                const std::size_t removed = uninstall_package_manifest(
+                    old_manifest, opts_.rootfs_dir, protected_paths);
+                if (removed > 0)
+                    std::cout << "[CLEAN] Removed " << removed
+                              << " previous files for " << node.node_id << '\n';
+            }
+
             const bool should_track_files =
                 opts_.track_files && !opts_.dry_run &&
                 (node.context == core::ExecContext::ChrootRoot ||
@@ -3322,10 +3355,42 @@ namespace alfs::runner
                     *before_snapshot,
                     after_snapshot,
                     opts_.log_dir / "ownership-map.tsv");
-                save_package_manifest(
-                    manifest,
-                    opts_.log_dir / "manifests" /
-                        (sanitize_package_id(node.node_id) + ".json"));
+                if (std::filesystem::exists(manifests_dir))
+                {
+                    std::unordered_map<std::string, std::string> existing_owners;
+                    for (const auto &dir_entry :
+                         std::filesystem::directory_iterator(manifests_dir))
+                    {
+                        if (!dir_entry.is_regular_file() ||
+                            dir_entry.path().extension() != ".json" ||
+                            dir_entry.path() == manifest_path)
+                            continue;
+                        const PackageManifest other_manifest =
+                            load_package_manifest(dir_entry.path());
+                        for (const TrackedFile &other_file : other_manifest.files)
+                        {
+                            if (other_file.type == "file" ||
+                                other_file.type == "symlink")
+                                existing_owners[other_file.path] =
+                                    other_manifest.node_id;
+                        }
+                    }
+                    for (const TrackedFile &tracked : manifest.files)
+                    {
+                        if (tracked.type != "file" &&
+                            tracked.type != "symlink")
+                            continue;
+                        if (const auto owner_it = existing_owners.find(tracked.path);
+                            owner_it != existing_owners.end())
+                        {
+                            std::cerr << "[WARN] File conflict: "
+                                      << tracked.path << " installed by "
+                                      << node.node_id << " overwrites file from "
+                                      << owner_it->second << '\n';
+                        }
+                    }
+                }
+                save_package_manifest(manifest, manifest_path);
             }
             const auto elapsed_seconds = record_package_metrics();
             std::cout << "[OK]    " << node.node_id << " finished in "

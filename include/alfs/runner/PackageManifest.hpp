@@ -1,9 +1,11 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -107,4 +109,20 @@ namespace alfs::runner
     /// @throws std::runtime_error If opening or parsing the file fails.
     [[nodiscard]] PackageManifest load_package_manifest(
         const std::filesystem::path &manifest_path);
+
+    /// @brief Removes files and symlinks recorded in a manifest from rootfs, followed by empty directories.
+    ///
+    /// Directories are only removed if they become empty and are not shared with other installed files.
+    /// Regular files and symlinks are removed in reverse lexicographical path order.
+    /// Paths under `/sources` or `/tmp` or escaping `rootfs` are never touched.
+    ///
+    /// @param manifest Previously recorded manifest for the package being replaced.
+    /// @param rootfs Target root filesystem directory.
+    /// @param protected_paths Set of normalized in-chroot paths still owned by other packages (must not be deleted).
+    /// @return Number of filesystem entries removed.
+    /// @throws std::runtime_error If a path escapes rootfs or an unrecoverable filesystem error occurs.
+    [[nodiscard]] std::size_t uninstall_package_manifest(
+        const PackageManifest &manifest,
+        const std::filesystem::path &rootfs,
+        const std::set<std::string> &protected_paths = {});
 } // namespace alfs::runner

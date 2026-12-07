@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -208,6 +209,121 @@ int main()
     const TrackedFile *installed = find_entry(chroot_manifest, "/installed.txt");
     assert(installed != nullptr);
     assert(installed->type == "file");
+
+    // Test uninstall_package_manifest
+    const fs::path uninstall_rootfs = temp_root / "uninstall-rootfs";
+    fs::create_directories(uninstall_rootfs / "usr" / "bin");
+    fs::create_directories(uninstall_rootfs / "usr" / "share" / "old-pkg");
+    fs::create_directories(uninstall_rootfs / "usr" / "share" / "shared-dir");
+
+    write_text_file(uninstall_rootfs / "usr" / "bin" / "old-tool", "old\n");
+    fs::create_symlink("old-tool", uninstall_rootfs / "usr" / "bin" / "old-link");
+    write_text_file(
+        uninstall_rootfs / "usr" / "share" / "old-pkg" / "data.txt", "data\n");
+    write_text_file(
+        uninstall_rootfs / "usr" / "share" / "shared-dir" / "other.txt", "other\n");
+    write_text_file(uninstall_rootfs / "usr" / "bin" / "shared-bin", "shared\n");
+
+    PackageManifest old_pkg_manifest;
+    old_pkg_manifest.node_id = "lfs:old-pkg";
+    old_pkg_manifest.node_hash = "oldhash";
+    old_pkg_manifest.files = {
+        TrackedFile{"/usr/bin/old-link", "symlink", 0, 0777, 0, 0, "", "old-tool"},
+        TrackedFile{"/usr/bin/old-tool", "file", 4, 0755, 0, 0, "abc", ""},
+        TrackedFile{"/usr/bin/shared-bin", "file", 7, 0755, 0, 0, "def", ""},
+        TrackedFile{"/usr/share/old-pkg", "dir", 0, 0755, 0, 0, "", ""},
+        TrackedFile{"/usr/share/old-pkg/data.txt", "file", 5, 0644, 0, 0, "ghi", ""},
+        TrackedFile{"/usr/share/shared-dir", "dir", 0, 0755, 0, 0, "", ""}};
+
+    const std::size_t removed_count = uninstall_package_manifest(
+        old_pkg_manifest, uninstall_rootfs, {"/usr/bin/shared-bin"});
+    assert(removed_count == 4);
+    assert(!fs::exists(uninstall_rootfs / "usr" / "bin" / "old-tool"));
+    assert(!fs::exists(fs::symlink_status(
+        uninstall_rootfs / "usr" / "bin" / "old-link")));
+    assert(!fs::exists(uninstall_rootfs / "usr" / "share" / "old-pkg" / "data.txt"));
+    assert(!fs::exists(uninstall_rootfs / "usr" / "share" / "old-pkg"));
+    assert(fs::exists(uninstall_rootfs / "usr" / "bin" / "shared-bin"));
+    assert(fs::exists(uninstall_rootfs / "usr" / "share" / "shared-dir"));
+
+    // Executor clean rebuild & conflict warning
+    const fs::path rebuild_root = temp_root / "rebuild";
+    const fs::path rebuild_rootfs = rebuild_root / "rootfs";
+    const fs::path rebuild_sources = rebuild_rootfs / "sources";
+    const fs::path rebuild_logs = rebuild_root / "logs";
+    fs::create_directories(rebuild_rootfs / "usr" / "bin");
+    fs::create_directories(rebuild_sources);
+    fs::create_directories(rebuild_logs);
+    test_helpers::prepare_chroot_bash(rebuild_rootfs);
+
+    alfs::core::PackageNode pkg_a;
+    pkg_a.node_id = "lfs:pkg-a";
+    pkg_a.xml_id = "pkg-a";
+    pkg_a.name = "Package A";
+    pkg_a.book = alfs::core::BookSource::LFS;
+    pkg_a.context = alfs::core::ExecContext::ChrootRoot;
+    pkg_a.buildable = true;
+    pkg_a.steps = {alfs::core::BuildStep{
+        alfs::core::CommandRole::Install,
+        {"echo v1 > /usr/bin/v1-only && echo common-a > /usr/bin/common"}}};
+
+    alfs::core::BuildPlan plan_a1;
+    plan_a1.nodes[pkg_a.node_id] = pkg_a;
+    plan_a1.execution_order = {pkg_a.node_id};
+
+    BuildOptions rebuild_opts;
+    rebuild_opts.rootfs_dir = rebuild_rootfs;
+    rebuild_opts.sources_dir = rebuild_sources;
+    rebuild_opts.output_file = rebuild_root / "out.tar.zst";
+    rebuild_opts.log_dir = rebuild_logs;
+    rebuild_opts.track_files = true;
+    rebuild_opts.resume = true;
+
+    assert(Executor(rebuild_opts).execute_plan(plan_a1));
+    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v1-only"));
+    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"));
+
+    pkg_a.steps = {alfs::core::BuildStep{
+        alfs::core::CommandRole::Install,
+        {"echo v2 > /usr/bin/v2-only && echo common-a > /usr/bin/common"}}};
+    alfs::core::BuildPlan plan_a2;
+    plan_a2.nodes[pkg_a.node_id] = pkg_a;
+    plan_a2.execution_order = {pkg_a.node_id};
+    assert(Executor(rebuild_opts).execute_plan(plan_a2));
+
+    assert(!fs::exists(rebuild_rootfs / "usr" / "bin" / "v1-only"));
+    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-only"));
+    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"));
+    const PackageManifest pkg_a_v2_manifest =
+        load_package_manifest(rebuild_logs / "manifests" / "lfs-pkg-a.json");
+    assert(find_entry(pkg_a_v2_manifest, "/usr/bin/v1-only") == nullptr);
+    assert(find_entry(pkg_a_v2_manifest, "/usr/bin/v2-only") != nullptr);
+    assert(find_entry(pkg_a_v2_manifest, "/usr/bin/common") != nullptr);
+
+    alfs::core::PackageNode pkg_b;
+    pkg_b.node_id = "lfs:pkg-b";
+    pkg_b.xml_id = "pkg-b";
+    pkg_b.name = "Package B";
+    pkg_b.book = alfs::core::BookSource::LFS;
+    pkg_b.context = alfs::core::ExecContext::ChrootRoot;
+    pkg_b.buildable = true;
+    pkg_b.steps = {alfs::core::BuildStep{
+        alfs::core::CommandRole::Install,
+        {"echo common-b > /usr/bin/common"}}};
+    alfs::core::BuildPlan plan_b;
+    plan_b.nodes[pkg_b.node_id] = pkg_b;
+    plan_b.execution_order = {pkg_b.node_id};
+
+    std::ostringstream captured_cerr;
+    std::streambuf *old_cerr = std::cerr.rdbuf(captured_cerr.rdbuf());
+    const bool pkg_b_ok = Executor(rebuild_opts).execute_plan(plan_b);
+    std::cerr.rdbuf(old_cerr);
+    assert(pkg_b_ok);
+
+    const std::string err_output = captured_cerr.str();
+    assert(err_output.find("[WARN] File conflict:") != std::string::npos);
+    assert(err_output.find("lfs:pkg-b") != std::string::npos);
+    assert(err_output.find("lfs:pkg-a") != std::string::npos);
 
     std::cout << "All package manifest tests passed!\n";
     return 0;

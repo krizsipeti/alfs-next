@@ -339,4 +339,87 @@ namespace alfs::runner
         stream >> json_doc;
         return json_doc.get<PackageManifest>();
     }
+
+    std::size_t uninstall_package_manifest(
+        const PackageManifest &manifest,
+        const std::filesystem::path &rootfs,
+        const std::set<std::string> &protected_paths)
+    {
+        const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
+        std::vector<TrackedFile> sorted_files = manifest.files;
+        std::sort(
+            sorted_files.begin(),
+            sorted_files.end(),
+            [](const TrackedFile &lhs, const TrackedFile &rhs)
+            {
+                return lhs.path > rhs.path;
+            });
+
+        std::size_t removed_count = 0;
+        for (const TrackedFile &entry : sorted_files)
+        {
+            if (entry.path.empty() || entry.path == "/")
+                continue;
+            if (entry.path == "/sources" || entry.path.starts_with("/sources/") ||
+                entry.path == "/tmp" || entry.path.starts_with("/tmp/"))
+                continue;
+            if (protected_paths.contains(entry.path))
+                continue;
+
+            const std::string rel_str =
+                entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
+            const std::filesystem::path rel =
+                std::filesystem::path(rel_str).lexically_normal();
+            if (rel.empty() || rel == "." || rel.is_absolute() ||
+                *rel.begin() == "..")
+                throw std::runtime_error(
+                    "Manifest path escapes rootfs: " + entry.path);
+
+            const std::filesystem::path target = (norm_rootfs / rel).lexically_normal();
+            if (!is_same_or_under(target, norm_rootfs))
+                throw std::runtime_error(
+                    "Resolved manifest path escapes rootfs: " + target.string());
+
+            std::error_code ec;
+            const std::filesystem::file_status st =
+                std::filesystem::symlink_status(target, ec);
+            if (ec == std::errc::no_such_file_or_directory ||
+                !std::filesystem::exists(st))
+                continue;
+            if (ec)
+                throw std::runtime_error(
+                    "Failed to stat manifest target " + target.string() + ": " +
+                    ec.message());
+
+            if (entry.type == "dir")
+            {
+                if (!std::filesystem::is_directory(st))
+                    continue;
+                if (!std::filesystem::is_empty(target, ec))
+                {
+                    if (ec)
+                        throw std::runtime_error(
+                            "Failed to check directory emptiness for " +
+                            target.string() + ": " + ec.message());
+                    continue;
+                }
+                if (std::filesystem::remove(target, ec))
+                    ++removed_count;
+                else if (ec && ec != std::errc::no_such_file_or_directory)
+                    throw std::runtime_error(
+                        "Failed to remove directory " + target.string() + ": " +
+                        ec.message());
+            }
+            else
+            {
+                if (std::filesystem::remove(target, ec))
+                    ++removed_count;
+                else if (ec && ec != std::errc::no_such_file_or_directory)
+                    throw std::runtime_error(
+                        "Failed to remove file " + target.string() + ": " +
+                        ec.message());
+            }
+        }
+        return removed_count;
+    }
 } // namespace alfs::runner
