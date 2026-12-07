@@ -13,7 +13,10 @@ namespace alfs::runner
         /// @brief Creates a sandbox for the target root filesystem.
         ///
         /// @param rootfs_dir Target filesystem writable by the build.
-        explicit NamespaceJail(std::filesystem::path rootfs_dir);
+        /// @param ownership_log_path Host file receiving ownership updates from chroot commands.
+        explicit NamespaceJail(
+            std::filesystem::path rootfs_dir,
+            std::filesystem::path ownership_log_path = {});
 
         /// @brief Runs a command sequence in a Bubblewrap-isolated execution context.
         ///
@@ -24,6 +27,7 @@ namespace alfs::runner
         /// @param env_preamble Optional host-cross environment setup.
         /// @param log_file Optional file receiving combined command output.
         /// @param verbose Whether command output is also streamed to the terminal.
+        /// ChrootRoot also binds the configured host ownership map at `/tmp`.
         /// @return Process exit status, or -1 if the process did not exit normally.
         /// @throws std::runtime_error If process creation, output capture, or waiting fails.
         int run_in_context(
@@ -37,5 +41,6 @@ namespace alfs::runner
 
     private:
         std::filesystem::path rootfs_dir_;
+        std::filesystem::path ownership_log_path_;
     };
 } // namespace alfs::runner

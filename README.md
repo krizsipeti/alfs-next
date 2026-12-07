@@ -207,6 +207,11 @@ lines and the final 40 log lines on failure. Pass `--verbose` to also stream
 full command output to the terminal. Dry runs do not create package log files
 or log directories:
 
+Rootless chroot ownership changes are recorded in `logs/ownership-map.tsv` and
+applied to the final tar headers, including numeric UID/GID and account names
+from the target rootfs. Files without recorded ownership changes are archived
+as `root:root`; `/sources` and `/tmp` ownership entries are excluded.
+
 ```sh
 ./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --dry-run
 ```

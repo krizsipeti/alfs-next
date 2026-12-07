@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -38,10 +39,82 @@ namespace
         }
     }
 
+    /// @brief Quotes a literal argument for use in a POSIX shell command.
+    ///
+    /// @param value Untrusted argument text to quote.
+    /// @return A single-quoted shell representation.
+    /// @throws None.
+    std::string shell_quote(std::string_view value)
+    {
+        std::string quoted = "'";
+        for (const char character : value)
+        {
+            if (character == '\'')
+                quoted += "'\\''";
+            else
+                quoted.push_back(character);
+        }
+        quoted.push_back('\'');
+        return quoted;
+    }
+
+    /// @brief Creates a shell command that records an ownership override by account name.
+    ///
+    /// @param path In-chroot path whose ownership must be preserved in the artifact.
+    /// @param owner Optional passwd account name supplying the UID.
+    /// @param group Optional group name supplying the GID.
+    /// @return Shell commands that merge unspecified IDs and append one TSV entry.
+    /// @throws None.
+    std::string ownership_record_command(
+        std::string_view path,
+        const std::optional<std::string> &owner,
+        const std::optional<std::string> &group)
+    {
+        std::filesystem::path in_chroot_path(path);
+        if (!in_chroot_path.is_absolute())
+            in_chroot_path = std::filesystem::path("/") / in_chroot_path;
+        in_chroot_path = in_chroot_path.lexically_normal();
+        const std::string normalized_path = in_chroot_path.generic_string();
+        const std::string quoted_path = shell_quote(normalized_path);
+        std::ostringstream command;
+        command << "if [ -n \"${ALFS_OWNERSHIP_LOG:-}\" ]; then\n"
+                << "  _alfs_ownership_uid=$(awk -F '\\t' -v path="
+                << quoted_path
+                << " '$1 == path { value = $2 } END { if (value == \"\") value = 0; print value }' "
+                   "\"$ALFS_OWNERSHIP_LOG\")\n"
+                << "  _alfs_ownership_gid=$(awk -F '\\t' -v path="
+                << quoted_path
+                << " '$1 == path { value = $3 } END { if (value == \"\") value = 0; print value }' "
+                   "\"$ALFS_OWNERSHIP_LOG\")\n";
+        if (owner)
+        {
+            command << "  _alfs_ownership_uid=$(awk -F: -v account="
+                    << shell_quote(*owner)
+                    << " '$1 == account { print $3; exit }' /etc/passwd)\n"
+                    << "  if [ -z \"$_alfs_ownership_uid\" ]; then "
+                       "echo \"Unable to resolve Chapter 7 owner\" >&2; "
+                       "exit 1; fi\n";
+        }
+        if (group)
+        {
+            command << "  _alfs_ownership_gid=$(awk -F: -v account="
+                    << shell_quote(*group)
+                    << " '$1 == account { print $3; exit }' /etc/group)\n"
+                    << "  if [ -z \"$_alfs_ownership_gid\" ]; then "
+                       "echo \"Unable to resolve Chapter 7 group\" >&2; "
+                       "exit 1; fi\n";
+        }
+        command << "  printf '%s\\t%s\\t%s\\n' " << quoted_path
+                << " \"$_alfs_ownership_uid\" \"$_alfs_ownership_gid\" "
+                   ">> \"$ALFS_OWNERSHIP_LOG\"\n"
+                << "fi";
+        return command.str();
+    }
+
     /// @brief Removes ownership options from install directory commands.
     ///
     /// @param line Command line extracted from a Chapter 7 screen.
-    /// @return The normalized command, or the original line when it is not an install -d command.
+    /// @return The normalized install command followed by any ownership-map records.
     /// @throws None.
     std::string normalize_install_directory_command(std::string_view line)
     {
@@ -55,17 +128,64 @@ namespace
             std::find(tokens.begin(), tokens.end(), "-d") == tokens.end())
             return std::string(line);
 
+        std::optional<std::string> owner;
+        std::optional<std::string> group;
         std::vector<std::string> normalized_tokens;
+        std::vector<std::string> targets;
         normalized_tokens.reserve(tokens.size());
         for (std::size_t index = 0; index < tokens.size(); ++index)
         {
             if ((tokens[index] == "-o" || tokens[index] == "-g") &&
                 index + 1 < tokens.size())
             {
+                if (tokens[index] == "-o")
+                    owner = tokens[index + 1];
+                else
+                    group = tokens[index + 1];
                 ++index;
                 continue;
             }
-            normalized_tokens.push_back(std::move(tokens[index]));
+            if (tokens[index].starts_with("--owner="))
+            {
+                owner = tokens[index].substr(8);
+                continue;
+            }
+            if (tokens[index].starts_with("--group="))
+            {
+                group = tokens[index].substr(8);
+                continue;
+            }
+            if ((tokens[index] == "-m" || tokens[index] == "-t" ||
+                 tokens[index] == "-S") &&
+                index + 1 < tokens.size())
+            {
+                normalized_tokens.push_back(tokens[index]);
+                normalized_tokens.push_back(tokens[++index]);
+                continue;
+            }
+            normalized_tokens.push_back(tokens[index]);
+        }
+
+        bool skip_next = false;
+        for (std::size_t index = 1; index < tokens.size(); ++index)
+        {
+            if (skip_next)
+            {
+                skip_next = false;
+                continue;
+            }
+            if (tokens[index] == "-o" || tokens[index] == "-g" ||
+                tokens[index] == "-m" || tokens[index] == "-t" ||
+                tokens[index] == "-S")
+            {
+                skip_next = true;
+                continue;
+            }
+            if (tokens[index].starts_with("--owner=") ||
+                tokens[index].starts_with("--group=") ||
+                tokens[index] == "-d" || tokens[index].starts_with("-"))
+                continue;
+            targets.push_back(tokens[index]);
         }
 
         std::ostringstream normalized;
@@ -75,7 +195,71 @@ namespace
                 normalized << ' ';
             normalized << normalized_tokens[index];
         }
+        if (owner || group)
+        {
+            for (const std::string &target : targets)
+            {
+                normalized << '\n'
+                           << ownership_record_command(target, owner, group);
+            }
+        }
         return normalized.str();
+    }
+
+    /// @brief Converts a Chapter 7 chgrp or chown command into ownership-map records.
+    ///
+    /// @param line Command line extracted from a Chapter 7 screen.
+    /// @return One metadata command per target, or an empty string if unsupported.
+    /// @throws None.
+    std::string normalize_ownership_command(std::string_view line)
+    {
+        std::istringstream input{std::string(line)};
+        std::vector<std::string> tokens;
+        std::string token;
+        while (input >> token)
+            tokens.push_back(std::move(token));
+        if (tokens.size() < 3 ||
+            (tokens.front() != "chgrp" && tokens.front() != "chown"))
+            return {};
+
+        const bool group_only = tokens.front() == "chgrp";
+        std::size_t operand_index = 1;
+        while (operand_index < tokens.size() &&
+               tokens[operand_index].starts_with("-"))
+            ++operand_index;
+        if (operand_index + 1 >= tokens.size())
+            return {};
+
+        std::optional<std::string> owner;
+        std::optional<std::string> group;
+        const std::string ownership = tokens[operand_index++];
+        if (group_only)
+        {
+            group = ownership;
+        }
+        else
+        {
+            const std::size_t separator = ownership.find(':');
+            if (separator == std::string::npos)
+                owner = ownership;
+            else
+            {
+                if (separator != 0)
+                    owner = ownership.substr(0, separator);
+                if (separator + 1 < ownership.size())
+                    group = ownership.substr(separator + 1);
+            }
+        }
+
+        std::ostringstream command;
+        for (; operand_index < tokens.size(); ++operand_index)
+        {
+            if (!command.str().empty())
+                command << '\n';
+            command << ownership_record_command(
+                tokens[operand_index], owner, group);
+        }
+        return command.str();
     }
 
     /// @brief Loads and entity-expands a bootstrap XML document.
@@ -302,10 +486,21 @@ void extract_bootstrap_setup(
                     const std::string_view command_name =
                         trimmed_view.substr(0, command_end);
                     if (trimmed_line.starts_with("exec /usr/bin/bash --login") ||
-                        trimmed_line.starts_with("passwd") ||
-                        command_name == "chgrp" ||
-                        command_name == "chown")
+                        trimmed_line.starts_with("passwd"))
                         continue;
+                    if (command_name == "chgrp" || command_name == "chown")
+                    {
+                        const std::string ownership_command =
+                            normalize_ownership_command(trimmed_line);
+                        if (!ownership_command.empty())
+                        {
+                            if (has_command)
+                                filtered_command << '\n';
+                            filtered_command << ownership_command;
+                            has_command = true;
+                        }
+                        continue;
+                    }
                     if (has_command)
                         filtered_command << '\n';
                     filtered_command

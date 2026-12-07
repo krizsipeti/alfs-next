@@ -216,15 +216,24 @@ int main()
                 lfs_plan.chroot_setup_commands.begin(),
                 lfs_plan.chroot_setup_commands.end(),
                 [](const std::string &command)
-                { return command == "install -d /home/tester"; }),
-            "Chapter 7 setup should remove unmapped ownership options from install");
+                { return command.starts_with("install -d /home/tester") &&
+                         command.find("ALFS_OWNERSHIP_LOG") != std::string::npos; }),
+            "Chapter 7 setup should normalize install and preserve its ownership metadata");
     require(std::none_of(
                 lfs_plan.chroot_setup_commands.begin(),
                 lfs_plan.chroot_setup_commands.end(),
                 [](const std::string &command)
                 { return command.starts_with("chgrp ") ||
                          command.starts_with("chown "); }),
-            "Chapter 7 setup should filter unmapped chgrp and chown commands");
+            "Chapter 7 setup should replace unmapped chgrp and chown calls");
+    require(std::any_of(
+                lfs_plan.chroot_setup_commands.begin(),
+                lfs_plan.chroot_setup_commands.end(),
+                [](const std::string &command)
+                { return command.find("/var/log/lastlog") != std::string::npos &&
+                         command.find("account='utmp'") != std::string::npos &&
+                         command.find("ALFS_OWNERSHIP_LOG") != std::string::npos; }),
+            "Chapter 7 setup should record utmp ownership for lastlog");
     require(std::any_of(
                 lfs_plan.chroot_setup_commands.begin(),
                 lfs_plan.chroot_setup_commands.end(),

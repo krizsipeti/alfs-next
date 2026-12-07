@@ -121,16 +121,21 @@ int main(void)
     if (chown(path, 0, 5) != 0 || errno != 0)
         return 4;
     errno = 0;
-    if (fchown(descriptor, 0, 5) != 0 || errno != 0)
+    if (fchown(descriptor, (uid_t)-1, 7) != 0 || errno != 0)
         return 5;
     errno = 0;
-    if (lchown(link_path, 0, 5) != 0 || errno != 0)
+    if (lchown(link_path, (uid_t)-1, 5) != 0 || errno != 0)
         return 6;
-    errno = 0;
-    if (fchownat(AT_FDCWD, path, 0, 5, 0) != 0 || errno != 0)
+    const int root_descriptor = open("/", O_RDONLY | O_DIRECTORY);
+    if (root_descriptor < 0)
         return 7;
+    errno = 0;
+    if (fchownat(root_descriptor, "ownership-target", 9, (gid_t)-1, 0) != 0 ||
+        errno != 0)
+        return 8;
 
     close(descriptor);
+    close(root_descriptor);
     return 0;
 }
 )c";
@@ -142,13 +147,36 @@ int main(void)
     require(
         compile_ownership_probe(ownership_source, ownership_binary),
         "Unable to compile the ownership regression probe.");
-    alfs::runner::NamespaceJail ownership_sandbox(ownership_rootfs);
+    const auto ownership_log = ownership_root / "ownership-map.tsv";
+    alfs::runner::NamespaceJail ownership_sandbox(
+        ownership_rootfs, ownership_log);
     const int ownership_status = ownership_sandbox.run_in_context(
         alfs::core::ExecContext::ChrootRoot,
         "/bin/ownership-probe", {}, {});
     require(
         ownership_status == 0,
         "ChrootRoot ownership calls to unmapped GID 5 should succeed.");
+    std::ifstream ownership_records(ownership_log);
+    std::vector<std::string> ownership_lines;
+    std::string ownership_line;
+    while (std::getline(ownership_records, ownership_line))
+        ownership_lines.push_back(ownership_line);
+    require(
+        std::count(
+            ownership_lines.begin(), ownership_lines.end(),
+            "/ownership-target\t0\t5") == 1 &&
+            std::count(
+                ownership_lines.begin(), ownership_lines.end(),
+                "/ownership-target\t0\t7") == 1 &&
+            std::count(
+                ownership_lines.begin(), ownership_lines.end(),
+                "/ownership-target\t9\t7") == 1,
+        "Ownership records should merge unchanged UID/GID components.");
+    require(
+        std::count(
+            ownership_lines.begin(), ownership_lines.end(),
+            "/ownership-link\t0\t5") == 1,
+        "lchown should append a no-follow ownership record.");
 
     // Verify bwrap --uid / --gid arguments across execution contexts using a PATH shim
     const auto shim_dir = temp_root / "bin";
