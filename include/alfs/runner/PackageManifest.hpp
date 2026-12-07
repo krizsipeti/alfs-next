@@ -1,0 +1,110 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace alfs::runner
+{
+    /// @brief Metadata for a single file, directory, or symlink installed by a package.
+    struct TrackedFile
+    {
+        std::string path;
+        std::string type;
+        std::uint64_t size = 0;
+        std::uint32_t mode = 0;
+        std::uint64_t uid = 0;
+        std::uint64_t gid = 0;
+        std::string sha256;
+        std::string symlink_target;
+    };
+
+    NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(
+        TrackedFile,
+        path,
+        type,
+        size,
+        mode,
+        uid,
+        gid,
+        sha256,
+        symlink_target)
+
+    /// @brief Manifest of all files added or modified by a package build.
+    struct PackageManifest
+    {
+        std::string node_id;
+        std::string node_hash;
+        std::vector<TrackedFile> files;
+    };
+
+    NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(
+        PackageManifest,
+        node_id,
+        node_hash,
+        files)
+
+    /// @brief Lightweight filesystem entry recorded during a rootfs snapshot.
+    struct SnapshotEntry
+    {
+        std::string type;
+        std::uint64_t size = 0;
+        std::int64_t mtime_ns = 0;
+        std::uint32_t mode = 0;
+        std::string symlink_target;
+    };
+
+    /// @brief Map from normalized in-chroot path to its snapshot metadata.
+    using RootfsSnapshot = std::map<std::string, SnapshotEntry>;
+
+    /// @brief Traverses rootfs without following symlinks and records entry metadata.
+    ///
+    /// Excludes `sources` and `rootfs / "tmp"` (and everything under them).
+    ///
+    /// @param rootfs Path to the target rootfs directory.
+    /// @param sources Path to the sources directory to exclude.
+    /// @return A map of normalized in-chroot paths to snapshot entries.
+    /// @throws None.
+    [[nodiscard]] RootfsSnapshot take_rootfs_snapshot(
+        const std::filesystem::path &rootfs,
+        const std::filesystem::path &sources);
+
+    /// @brief Computes a PackageManifest by diffing two rootfs snapshots.
+    ///
+    /// @param node_id Package node identifier.
+    /// @param node_hash Package node hash.
+    /// @param rootfs Path to the target rootfs directory.
+    /// @param before Snapshot taken before the package build.
+    /// @param after Snapshot taken after the package build.
+    /// @param ownership_log Path to ownership-map.tsv (optional; may not exist).
+    /// @return Manifest containing added or modified entries sorted by path.
+    /// @throws std::runtime_error If hashing a regular file fails.
+    [[nodiscard]] PackageManifest compute_package_manifest(
+        std::string_view node_id,
+        std::string_view node_hash,
+        const std::filesystem::path &rootfs,
+        const RootfsSnapshot &before,
+        const RootfsSnapshot &after,
+        const std::filesystem::path &ownership_log);
+
+    /// @brief Atomically writes a PackageManifest as formatted JSON.
+    ///
+    /// @param manifest Manifest to serialize.
+    /// @param manifest_path Destination file path.
+    /// @throws std::runtime_error If creating directories or writing fails.
+    void save_package_manifest(
+        const PackageManifest &manifest,
+        const std::filesystem::path &manifest_path);
+
+    /// @brief Loads a PackageManifest from a JSON file.
+    ///
+    /// @param manifest_path Path to the manifest JSON file.
+    /// @return Deserialized PackageManifest.
+    /// @throws std::runtime_error If opening or parsing the file fails.
+    [[nodiscard]] PackageManifest load_package_manifest(
+        const std::filesystem::path &manifest_path);
+} // namespace alfs::runner

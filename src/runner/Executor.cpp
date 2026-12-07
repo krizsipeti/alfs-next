@@ -1,6 +1,7 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Optimization.hpp"
+#include "alfs/runner/PackageManifest.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/parser/HostRequirements.hpp"
 #include <curl/curl.h>
@@ -3023,6 +3024,15 @@ namespace alfs::runner
                 node.context == core::ExecContext::HostCrossUser
                     ? opts_.sources_dir
                     : std::filesystem::path("/sources");
+            const bool should_track_files =
+                opts_.track_files && !opts_.dry_run &&
+                (node.context == core::ExecContext::ChrootRoot ||
+                 node.context == core::ExecContext::ChrootUnprivileged);
+            std::optional<RootfsSnapshot> before_snapshot;
+            if (should_track_files)
+                before_snapshot =
+                    take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir);
+
             std::optional<std::filesystem::path> extracted_source_dir;
 
             if (primary_archive)
@@ -3300,6 +3310,22 @@ namespace alfs::runner
                  node.context == core::ExecContext::ChrootUnprivileged))
             {
                 (void)remove_obsolete_libtool_archives(opts_.rootfs_dir);
+            }
+            if (before_snapshot)
+            {
+                const RootfsSnapshot after_snapshot =
+                    take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir);
+                const PackageManifest manifest = compute_package_manifest(
+                    node.node_id,
+                    node_hash,
+                    opts_.rootfs_dir,
+                    *before_snapshot,
+                    after_snapshot,
+                    opts_.log_dir / "ownership-map.tsv");
+                save_package_manifest(
+                    manifest,
+                    opts_.log_dir / "manifests" /
+                        (sanitize_package_id(node.node_id) + ".json"));
             }
             const auto elapsed_seconds = record_package_metrics();
             std::cout << "[OK]    " << node.node_id << " finished in "

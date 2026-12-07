@@ -24,6 +24,8 @@ namespace alfs::runner
         bool cascade_rebuild = true;
         /// @brief Removes obsolete .la files after successful chroot-context packages.
         bool del_la_files = false;
+        /// @brief Tracks per-package installed files via rootfs snapshot diffing.
+        bool track_files = true;
         /// @brief C compiler optimization flags for eligible chroot packages.
         std::string cflags;
         /// @brief C++ compiler optimization flags for eligible chroot packages.

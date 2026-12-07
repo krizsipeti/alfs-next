@@ -45,3 +45,7 @@ add_test(NAME SandboxContainmentTest COMMAND test_sandbox)
 add_executable(test_tui_state test_tui_state.cpp)
 target_link_libraries(test_tui_state PRIVATE alfs_tui)
 add_test(NAME TuiPackageStateTest COMMAND test_tui_state)
+
+add_executable(test_manifest test_manifest.cpp)
+target_link_libraries(test_manifest PRIVATE alfs_core)
+add_test(NAME PackageManifestTest COMMAND test_manifest)
