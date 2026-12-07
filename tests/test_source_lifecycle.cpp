@@ -800,6 +800,30 @@ int main()
     require(bootstrap_state["bootstrap_completed"] == true,
             "Checkpoint should persist completed bootstrap state");
 
+    const fs::path trailing_lfs_root = temp_root / "trailing-lfs-root";
+    const fs::path trailing_lfs_rootfs = trailing_lfs_root / "rootfs";
+    fs::create_directories(trailing_lfs_rootfs / "sources");
+    auto lfs_environment_package = make_host_package("test:lfs-environment");
+    lfs_environment_package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"printf '%s\\n' \"$LFS\" > \"$LFS/lfs-value\""},
+        false});
+    alfs::runner::BuildOptions trailing_lfs_options;
+    trailing_lfs_options.rootfs_dir =
+        fs::path(trailing_lfs_rootfs.string() + "/");
+    trailing_lfs_options.sources_dir = trailing_lfs_rootfs / "sources";
+    trailing_lfs_options.log_dir = trailing_lfs_root / "logs";
+    trailing_lfs_options.output_file = trailing_lfs_root / "rootfs.tar.zst";
+    alfs::runner::Executor trailing_lfs_executor(trailing_lfs_options);
+    require(trailing_lfs_executor.execute_plan(make_plan(lfs_environment_package)),
+            "Package should run with a trailing-slash rootfs path");
+    std::ifstream lfs_environment_file(trailing_lfs_rootfs / "lfs-value");
+    std::string lfs_environment_value;
+    std::getline(lfs_environment_file, lfs_environment_value);
+    require(lfs_environment_value ==
+                fs::absolute(trailing_lfs_rootfs).lexically_normal().string(),
+            "The sandbox LFS environment must not have a trailing slash");
+
     const fs::path chroot_root = temp_root / "chroot-setup";
     const fs::path chroot_rootfs = chroot_root / "rootfs";
     test_helpers::prepare_chroot_bash(chroot_rootfs);

@@ -1125,6 +1125,43 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
                 "nodep-alternative-fallback", "always-optional"},
         "Only the first alternative should be selected and illustrative links ignored");
 
+    const auto multilib_installation = glfs_loader->parse_package_xml(R"(<sect1 id="multilib-installation">
+  <title>Glibc</title>
+  <sect2 role="package">
+    <screen><userinput>echo package-section</userinput></screen>
+  </sect2>
+  <sect2 role="installation">
+    <title>Building Glibc - 64-bit</title>
+    <screen><userinput>echo 64-bit</userinput></screen>
+  </sect2>
+  <sect2>
+    <title>Building Glibc - 32-bit</title>
+    <screen><userinput>echo 32-bit</userinput></screen>
+  </sect2>
+  <sect2 role="">
+    <title>Building Glibc - empty role</title>
+    <screen><userinput>echo empty-role</userinput></screen>
+  </sect2>
+  <sect2 role="content">
+    <title>Contents</title>
+    <screen><userinput>echo content-section</userinput></screen>
+  </sect2>
+  <sect2 role="configuration">
+    <title>Configuration</title>
+    <screen><userinput>echo configuration-section</userinput></screen>
+  </sect2>
+</sect1>)");
+    require(multilib_installation.has_value() &&
+                multilib_installation->steps.size() == 3 &&
+                multilib_installation->steps[0].commands ==
+                    std::vector<std::string>{"echo 64-bit"} &&
+                multilib_installation->steps[1].commands ==
+                    std::vector<std::string>{"echo 32-bit"} &&
+                multilib_installation->steps[2].commands ==
+                    std::vector<std::string>{"echo empty-role"},
+            "MLFS multilib installation sections must preserve order while excluding "
+            "package, content, and configuration sections");
+
     const auto additional_downloads = glfs_loader->parse_package_xml(R"(<sect1 id="additional-downloads">
   <title>Additional Downloads</title>
   <sect2 role="package">

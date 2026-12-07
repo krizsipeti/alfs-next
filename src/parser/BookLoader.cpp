@@ -1987,26 +1987,73 @@ namespace alfs::parser
             }
         }
 
-        pugi::xml_node installation_sect;
+        std::vector<pugi::xml_node> installation_sections;
         if (section.attribute("role").as_string() == std::string_view("installation"))
         {
-            installation_sect = section;
+            installation_sections.push_back(section);
         }
-        else
-        {
-            installation_sect = section.select_node(".//*[@role='installation']").node();
-        }
-        if (!installation_sect)
+        else if (section_name == "sect1")
         {
             for (pugi::xml_node candidate : section.children())
             {
-                if (!is_section_element(candidate.name()) || candidate.attribute("role"))
+                if (!is_section_element(candidate.name()) ||
+                    !matches_revision(candidate, init_system_))
+                    continue;
+
+                const std::string_view role =
+                    candidate.attribute("role").as_string();
+                if (role == "installation")
+                {
+                    installation_sections.push_back(candidate);
+                    continue;
+                }
+                if (!role.empty())
+                    continue;
+
+                const pugi::xpath_node_set userinputs =
+                    candidate.select_nodes(".//screen/userinput");
+                const bool has_active_userinput = std::any_of(
+                    userinputs.begin(), userinputs.end(),
+                    [&](const pugi::xpath_node &userinput)
+                    {
+                        return matches_revision(userinput.node(), init_system_);
+                    });
+                if (has_active_userinput)
+                    installation_sections.push_back(candidate);
+            }
+
+            if (installation_sections.empty())
+            {
+                for (pugi::xpath_node candidate :
+                     section.select_nodes(".//*[@role='installation']"))
+                {
+                    if (matches_revision(candidate.node(), init_system_))
+                        installation_sections.push_back(candidate.node());
+                }
+            }
+        }
+        else
+        {
+            for (pugi::xpath_node candidate :
+                 section.select_nodes(".//*[@role='installation']"))
+            {
+                if (matches_revision(candidate.node(), init_system_))
+                    installation_sections.push_back(candidate.node());
+            }
+        }
+        if (installation_sections.empty())
+        {
+            for (pugi::xml_node candidate : section.children())
+            {
+                if (!is_section_element(candidate.name()) ||
+                    candidate.attribute("role") ||
+                    !matches_revision(candidate, init_system_))
                     continue;
                 std::string title;
                 collect_text_recursive(candidate.child("title"), init_system_, title);
                 if (title.starts_with("Installation") || title.starts_with("Installing"))
                 {
-                    installation_sect = candidate;
+                    installation_sections.push_back(candidate);
                     break;
                 }
             }
@@ -2071,13 +2118,22 @@ namespace alfs::parser
             strip_noninteractive_wrappers(download_steps);
         }
 
-        const pugi::xml_node step_scope = installation_sect ? installation_sect : section;
         std::vector<BuildStep> installation_steps;
-        if (installation_sect || !pkg_sect)
+        if (!installation_sections.empty() || !pkg_sect)
         {
             const std::string command_prefix =
                 download_directory.empty() ? "" : "cd /sources/" + download_directory + " &&\n";
-            installation_steps = collect_steps(step_scope, command_prefix);
+            if (installation_sections.empty())
+                installation_sections.push_back(section);
+            for (const pugi::xml_node &installation_section : installation_sections)
+            {
+                std::vector<BuildStep> steps =
+                    collect_steps(installation_section, command_prefix);
+                installation_steps.insert(
+                    installation_steps.end(),
+                    std::make_move_iterator(steps.begin()),
+                    std::make_move_iterator(steps.end()));
+            }
             strip_noninteractive_wrappers(installation_steps);
         }
 

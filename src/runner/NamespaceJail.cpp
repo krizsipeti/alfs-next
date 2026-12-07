@@ -50,6 +50,7 @@ namespace alfs::runner
     ///
     /// HostCrossUser mode provides writable temporary filesystems at /tmp and
     /// /dev/shm while preserving writable rootfs and external work directories.
+    /// The exported LFS path is normalized without a trailing separator.
     ///
     /// @param context Host-cross-user or chroot execution context.
     /// @param script Commands to execute with bash.
@@ -69,7 +70,12 @@ namespace alfs::runner
         const std::filesystem::path &log_file,
         bool verbose) const
     {
-        const auto rootfs = std::filesystem::absolute(rootfs_dir_).lexically_normal();
+        std::filesystem::path rootfs =
+            std::filesystem::absolute(rootfs_dir_).lexically_normal();
+        while (rootfs != rootfs.root_path() && rootfs.filename().empty())
+        {
+            rootfs = rootfs.parent_path();
+        }
         std::vector<std::string> args = {
             "bwrap",
             "--unshare-all",
@@ -139,7 +145,18 @@ namespace alfs::runner
                 "--setenv", "PS1", "(lfs chroot) \\u:\\w\\$ "});
         }
         for (const auto &[key, value] : env)
-            args.insert(args.end(), {"--setenv", key, value});
+        {
+            std::string environment_value = value;
+            if (key == "LFS")
+            {
+                while (environment_value.size() > 1 &&
+                       environment_value.back() == '/')
+                {
+                    environment_value.pop_back();
+                }
+            }
+            args.insert(args.end(), {"--setenv", key, environment_value});
+        }
         if (!workdir.empty())
             args.insert(args.end(), {
                 "--chdir",
