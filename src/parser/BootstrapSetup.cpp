@@ -13,6 +13,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace alfs::parser::BootstrapSetup
 {
@@ -34,6 +36,46 @@ namespace
             text.replace(position, search.size(), replacement);
             position += replacement.size();
         }
+    }
+
+    /// @brief Removes ownership options from install directory commands.
+    ///
+    /// @param line Command line extracted from a Chapter 7 screen.
+    /// @return The normalized command, or the original line when it is not an install -d command.
+    /// @throws None.
+    std::string normalize_install_directory_command(std::string_view line)
+    {
+        std::istringstream input{std::string(line)};
+        std::vector<std::string> tokens;
+        std::string token;
+        while (input >> token)
+            tokens.push_back(std::move(token));
+
+        if (tokens.empty() || tokens.front() != "install" ||
+            std::find(tokens.begin(), tokens.end(), "-d") == tokens.end())
+            return std::string(line);
+
+        std::vector<std::string> normalized_tokens;
+        normalized_tokens.reserve(tokens.size());
+        for (std::size_t index = 0; index < tokens.size(); ++index)
+        {
+            if ((tokens[index] == "-o" || tokens[index] == "-g") &&
+                index + 1 < tokens.size())
+            {
+                ++index;
+                continue;
+            }
+            normalized_tokens.push_back(std::move(tokens[index]));
+        }
+
+        std::ostringstream normalized;
+        for (std::size_t index = 0; index < normalized_tokens.size(); ++index)
+        {
+            if (index != 0)
+                normalized << ' ';
+            normalized << normalized_tokens[index];
+        }
+        return normalized.str();
     }
 
     /// @brief Loads and entity-expands a bootstrap XML document.
@@ -67,6 +109,13 @@ namespace
     }
 }
 
+/// @brief Extracts Chapter 4 and Chapter 7 setup commands into the build plan.
+///
+/// @param book_root Root directory of the selected base book.
+/// @param init_system Init system used to filter revision-specific XML.
+/// @param plan Build plan receiving bootstrap and chroot setup.
+/// @return None.
+/// @throws std::runtime_error If XML parsing or hostname validation fails.
 void extract_bootstrap_setup(
     const std::filesystem::path &book_root,
     std::string_view init_system,
@@ -246,12 +295,20 @@ void extract_bootstrap_setup(
                 {
                     const std::string trimmed_line =
                         BookArtifactHelpers::trim_text(line);
+                    const std::size_t command_end =
+                        trimmed_line.find_first_of(" \t");
+                    const std::string_view trimmed_view(trimmed_line);
+                    const std::string_view command_name =
+                        trimmed_view.substr(0, command_end);
                     if (trimmed_line.starts_with("exec /usr/bin/bash --login") ||
-                        trimmed_line.starts_with("passwd"))
+                        trimmed_line.starts_with("passwd") ||
+                        command_name == "chgrp" ||
+                        command_name == "chown")
                         continue;
                     if (has_command)
                         filtered_command << '\n';
-                    filtered_command << line;
+                    filtered_command
+                        << normalize_install_directory_command(line);
                     has_command = true;
                 }
                 std::string filtered =

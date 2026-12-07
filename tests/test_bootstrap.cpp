@@ -9,12 +9,25 @@
 
 namespace
 {
+    /// @brief Throws a descriptive failure when a bootstrap assertion is false.
+    ///
+    /// @param condition Whether the asserted condition holds.
+    /// @param message Failure message displayed by the test.
+    /// @return None.
+    /// @throws std::runtime_error If the condition is false.
     void require(bool condition, const char *message)
     {
         if (!condition)
             throw std::runtime_error(message);
     }
 
+    /// @brief Writes minimal Chapter 4 input fixtures for bootstrap extraction.
+    ///
+    /// @param root Temporary book root receiving the XML fixtures.
+    /// @param layout_commands Chapter 4 directory creation screens.
+    /// @param environment Chapter 4 shell environment screens.
+    /// @return None.
+    /// @throws None.
     void write_book(const std::filesystem::path &root,
                     const std::string &layout_commands,
                     const std::string &environment)
@@ -30,6 +43,11 @@ namespace
                 << "\n</sect1>\n";
     }
 
+    /// @brief Writes Chapter 7 screens including ownership operations to filter.
+    ///
+    /// @param root Temporary book root receiving the Chapter 7 XML fixtures.
+    /// @return None.
+    /// @throws None.
     void write_chroot_setup(const std::filesystem::path &root)
     {
         std::filesystem::create_directories(root / "chapter07");
@@ -53,12 +71,21 @@ namespace
             << "<screen><userinput>cat &gt; /etc/group &lt;&lt; \"EOF\"\n"
             << "<literal>root:x:0:\nutmp:x:43:</literal>\nEOF</userinput></screen>"
             << "<screen><userinput>passwd root</userinput></screen>"
+            << "<screen><userinput>install -o tester -g tester -d /home/tester</userinput></screen>"
             << "<screen><userinput>touch /var/log/{btmp,lastlog,faillog,wtmp}</userinput></screen>"
             << "<screen><userinput>chgrp -v utmp /var/log/lastlog</userinput></screen>"
+            << "<screen><userinput>chown -v tester:tester /var/log/lastlog</userinput></screen>"
+            << "<screen><userinput>chmod -v 664 /var/log/lastlog</userinput></screen>"
             << "<screen role=\"nodump\"><userinput>ignored-nodump</userinput></screen>"
             << "</sect1>";
     }
 
+    /// @brief Creates a Chapter 4 layout fixture with two directory commands.
+    ///
+    /// @param first First directory command.
+    /// @param second Second directory command.
+    /// @return XML screens containing both commands and filtering cases.
+    /// @throws None.
     std::string layout_xml(const std::string &first, const std::string &second)
     {
         return "<screen><userinput>" + first +
@@ -71,6 +98,12 @@ namespace
                "<screen revision=\"sysv\"><userinput>ignored-revision</userinput></screen>";
     }
 
+    /// @brief Creates a Chapter 4 shell environment fixture.
+    ///
+    /// @param targets Target-triple shell assignments.
+    /// @param exports Environment variables to export.
+    /// @return XML screen containing the `.bashrc` heredoc.
+    /// @throws None.
     std::string environment_xml(const std::string &targets,
                                 const std::string &exports)
     {
@@ -87,6 +120,10 @@ namespace
     }
 }
 
+/// @brief Verifies bootstrap setup extraction and rootless-safe command filtering.
+///
+/// @return Zero when all bootstrap assertions pass.
+/// @throws std::runtime_error If any extraction assertion fails.
 int main()
 {
     namespace fs = std::filesystem;
@@ -173,8 +210,21 @@ int main()
                 lfs_plan.chroot_setup_commands.begin(),
                 lfs_plan.chroot_setup_commands.end(),
                 [](const std::string &command)
-                { return command.find("chgrp -v utmp") != std::string::npos; }),
-            "Chapter 7 setup should retain chgrp commands");
+                { return command == "install -d /home/tester"; }),
+            "Chapter 7 setup should remove unmapped ownership options from install");
+    require(std::none_of(
+                lfs_plan.chroot_setup_commands.begin(),
+                lfs_plan.chroot_setup_commands.end(),
+                [](const std::string &command)
+                { return command.starts_with("chgrp ") ||
+                         command.starts_with("chown "); }),
+            "Chapter 7 setup should filter unmapped chgrp and chown commands");
+    require(std::any_of(
+                lfs_plan.chroot_setup_commands.begin(),
+                lfs_plan.chroot_setup_commands.end(),
+                [](const std::string &command)
+                { return command == "chmod -v 664 /var/log/lastlog"; }),
+            "Chapter 7 setup should retain chmod commands after ownership filtering");
     require(std::any_of(
                 lfs_plan.chroot_setup_commands.begin(),
                 lfs_plan.chroot_setup_commands.end(),
