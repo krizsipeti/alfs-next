@@ -1,17 +1,71 @@
 #include "alfs/runner/NamespaceJail.hpp"
+#include "test_chroot_environment.hpp"
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace
+{
+    /// @brief Fails the test immediately when a sandbox condition is not met.
+    ///
+    /// @param condition Whether the checked condition holds.
+    /// @param message Explanation reported for a failed condition.
+    /// @return None.
+    /// @throws std::runtime_error If the condition is false.
+    void require(bool condition, const char *message)
+    {
+        if (!condition)
+            throw std::runtime_error(message);
+    }
+
+    /// @brief Compiles the dynamically linked ownership regression probe.
+    ///
+    /// @param source C source file containing the ownership calls.
+    /// @param output Destination for the compiled probe executable.
+    /// @return True when the system C compiler exits successfully.
+    /// @throws std::runtime_error If process creation or waiting fails.
+    bool compile_ownership_probe(
+        const std::filesystem::path &source,
+        const std::filesystem::path &output)
+    {
+        const pid_t child = fork();
+        if (child < 0)
+            throw std::runtime_error(
+                "Unable to start the ownership regression compiler.");
+        if (child == 0)
+        {
+            execlp(
+                "cc", "cc", "-std=c11", "-Wall", "-Wextra",
+                "-Wpedantic", "-o", output.c_str(), source.c_str(),
+                static_cast<char *>(nullptr));
+            _exit(127);
+        }
+
+        int status = 0;
+        while (waitpid(child, &status, 0) < 0)
+        {
+            if (errno != EINTR)
+                throw std::runtime_error(
+                    "Unable to wait for the ownership regression compiler.");
+        }
+        return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    }
+} // namespace
 
 /// @brief Verifies sandbox isolation arguments and quiet/verbose output capture.
 ///
 /// @return Zero when all sandbox checks pass.
+/// @throws std::runtime_error If ownership probe compilation or file setup fails.
 int main()
 {
     namespace fs = std::filesystem;
@@ -28,15 +82,73 @@ int main()
         "test ! -w /etc/hostname && "
         "tmpdir=$(mktemp -d /tmp/alfs-next-sandbox.XXXXXX) && "
         "printf temporary > \"$tmpdir/result\" && "
-        "test -f \"$tmpdir/result\" && rmdir \"$tmpdir\" && "
+        "test -f \"$tmpdir/result\" && rm \"$tmpdir/result\" && "
+        "rmdir \"$tmpdir\" && "
         "printf isolated > \"$LFS/etc/sandbox-result\"",
         {}, rootfs / "sources");
-    assert(status == 0);
+    require(status == 0, "HostCrossUser temporary directory setup failed.");
 
     std::ifstream result(rootfs / "etc" / "sandbox-result");
     std::string contents;
     result >> contents;
-    assert(contents == "isolated");
+    require(contents == "isolated", "HostCrossUser rootfs write failed.");
+
+    const auto ownership_root = temp_root / "ownership-shim";
+    const auto ownership_rootfs = ownership_root / "rootfs";
+    test_helpers::prepare_chroot_bash(ownership_rootfs);
+    const auto ownership_source = temp_root / "ownership-probe.c";
+    const auto ownership_binary = ownership_rootfs / "bin" / "ownership-probe";
+    {
+        std::ofstream source(ownership_source);
+        source << R"c(
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+int main(void)
+{
+    const char *path = "/ownership-target";
+    const char *link_path = "/ownership-link";
+    const int descriptor = open(path, O_CREAT | O_RDWR | O_TRUNC, 0600);
+    if (descriptor < 0)
+        return 2;
+    if (symlink(path, link_path) != 0)
+        return 3;
+
+    errno = 0;
+    if (chown(path, 0, 5) != 0 || errno != 0)
+        return 4;
+    errno = 0;
+    if (fchown(descriptor, 0, 5) != 0 || errno != 0)
+        return 5;
+    errno = 0;
+    if (lchown(link_path, 0, 5) != 0 || errno != 0)
+        return 6;
+    errno = 0;
+    if (fchownat(AT_FDCWD, path, 0, 5, 0) != 0 || errno != 0)
+        return 7;
+
+    close(descriptor);
+    return 0;
+}
+)c";
+        source.close();
+        if (!source)
+            throw std::runtime_error(
+                "Unable to write the ownership regression probe.");
+    }
+    require(
+        compile_ownership_probe(ownership_source, ownership_binary),
+        "Unable to compile the ownership regression probe.");
+    alfs::runner::NamespaceJail ownership_sandbox(ownership_rootfs);
+    const int ownership_status = ownership_sandbox.run_in_context(
+        alfs::core::ExecContext::ChrootRoot,
+        "/bin/ownership-probe", {}, {});
+    require(
+        ownership_status == 0,
+        "ChrootRoot ownership calls to unmapped GID 5 should succeed.");
 
     // Verify bwrap --uid / --gid arguments across execution contexts using a PATH shim
     const auto shim_dir = temp_root / "bin";
