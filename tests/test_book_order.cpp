@@ -1250,6 +1250,70 @@ EOF</userinput></screen>
                 grouped_admonition->artifacts.front().url == "https://right.test/lib/realpkg-1.0.tar.xz",
             "Grouped package parsing must ignore base URLs and filenames inside admonitions");
 
+    // Test <prompt> heredoc conversion, <replaceable> expansion, and <screen><prompt> ignoring
+    const auto prompt_pkg = blfs_loader->parse_package_xml(R"(
+<sect1 id="prompt-test">
+  <title>Prompt Test</title>
+  <sect2 role="installation">
+    <screen><userinput>kdb5_util create -s
+<prompt>Enter master key:</prompt> <replaceable>&lt;password&gt;</replaceable>
+<prompt>Re-enter master key:</prompt> <replaceable>&lt;password&gt;</replaceable></userinput></screen>
+    <screen><userinput>export XORG_PREFIX="<replaceable>&lt;PREFIX&gt;</replaceable>" &amp;&amp; usermod -a -G kvm <replaceable>&lt;username&gt;</replaceable> &amp;&amp; echo <replaceable>&lt;CUSTOM_REALM&gt;</replaceable></userinput></screen>
+    <screen><prompt>Common Name:</prompt></screen>
+  </sect2>
+</sect1>)");
+    require(prompt_pkg.has_value(), "Prompt test package should parse");
+    require(prompt_pkg->steps.size() == 2,
+            "Documentation-only <screen><prompt> without <userinput> must be ignored");
+    require(prompt_pkg->steps[0].commands.front().find("<< \"ALFS_PROMPT_EOF\"") != std::string::npos,
+            "<prompt> inside <userinput> must be converted to ALFS_PROMPT_EOF heredoc");
+    require(prompt_pkg->steps[0].commands.front().find("alfs-default\nalfs-default\nALFS_PROMPT_EOF") != std::string::npos,
+            "<password> prompt responses must expand to alfs-default");
+    require(prompt_pkg->steps[1].commands.front() ==
+                "export XORG_PREFIX=\"/usr\" && usermod -a -G kvm tester && echo CUSTOM_REALM",
+            "<replaceable> placeholders must expand without leaving angle brackets");
+
+    // Test BookLoader::load_custom_packages + DependencyResolver integration
+    const fs::path custom_toml = temp_root / "custom_packages.toml";
+    {
+        std::ofstream out(custom_toml, std::ios::trunc);
+        out << R"(
+[[package]]
+id = "my-tool"
+name = "My Custom Tool"
+version = "1.0.0"
+menu_path = ["Custom", "Tools"]
+required = [")" << lfs_nodes.front().node_id << R"("]
+commands = ["make install"]
+
+[[package.artifacts]]
+url = "https://example.test/my-tool-1.0.0.tar.xz"
+filename = "my-tool-1.0.0.tar.xz"
+hash_algo = "sha256"
+checksum = "0123456789abcdef"
+)";
+    }
+    const auto custom_nodes =
+        alfs::parser::BookLoader::load_custom_packages(custom_toml);
+    require(custom_nodes.size() == 1 &&
+                custom_nodes[0].node_id == "custom:my-tool" &&
+                custom_nodes[0].book == alfs::core::BookSource::Custom &&
+                custom_nodes[0].artifacts.size() == 1 &&
+                custom_nodes[0].menu_path == std::vector<std::string>({"Custom", "Tools"}),
+            "BookLoader::load_custom_packages should parse [[package]] and [[package.artifacts]]");
+
+    std::vector<alfs::core::PackageNode> custom_all = lfs_nodes;
+    custom_all.insert(custom_all.end(), custom_nodes.begin(), custom_nodes.end());
+    alfs::core::DistroConfig custom_cfg = config;
+    custom_cfg.profile = "lfs";
+    custom_cfg.selected_packages = {"custom:my-tool"};
+    const alfs::core::BuildPlan custom_plan =
+        resolver.resolve(custom_all, custom_cfg);
+    require(std::find(custom_plan.execution_order.begin(),
+                      custom_plan.execution_order.end(),
+                      "custom:my-tool") != custom_plan.execution_order.end(),
+            "DependencyResolver should include selected custom:my-tool in execution_order");
+
     fs::remove_all(temp_root);
     std::cout << "Book order test passed!\n";
     return 0;

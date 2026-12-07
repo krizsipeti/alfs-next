@@ -259,6 +259,23 @@ int main()
     assert(nav_state.breadcrumb(blfs_book) == saved_breadcrumb);
     assert(nav_state.selected_indexes[blfs_book] == 1);
 
+    // BookSource::Custom appears under book index 5 (6:CUSTOM) and can be toggled.
+    PackageNode custom_pkg;
+    custom_pkg.node_id = "custom:my-tool";
+    custom_pkg.xml_id = "my-tool";
+    custom_pkg.name = "My Custom Tool";
+    custom_pkg.book = BookSource::Custom;
+    custom_pkg.buildable = true;
+    custom_pkg.menu_path = {"Custom"};
+    const std::vector<PackageNode> custom_packages = {custom_pkg};
+    PackageBrowserState custom_state(custom_packages, {}, false, false);
+    assert(custom_state.book_tab_labels.size() == 6);
+    assert(custom_state.book_tab_labels[5].starts_with("6:CUSTOM"));
+    custom_state.open_selected_folder(5);
+    assert(custom_state.menu_entries[5].size() == 2);
+    custom_state.toggle_package(custom_pkg);
+    assert(custom_state.is_explicitly_selected("custom:my-tool"));
+
     std::cout << "All package browser state tests passed!\n";
     return 0;
 }

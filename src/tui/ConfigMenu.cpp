@@ -388,7 +388,10 @@ namespace alfs::tui
             std::vector<std::string>{"systemd", "sysv"}, &selected_init_system,
             mc_radiobox_option());
         auto name_input = Input(&distro_name, "Distribution name", mc_input_option());
+        std::string custom_file = config.custom_file;
         auto architecture_input = Input(&target_arch, "Target architecture", mc_input_option());
+        auto custom_file_input = Input(
+            &custom_file, "Optional custom_packages.toml", mc_input_option());
         auto jobs_input = Input(&jobs_text, "Jobs", mc_input_option());
         auto cache_dir_input = Input(
             &cache_dir, "Optional source cache directory", mc_input_option());
@@ -879,6 +882,7 @@ namespace alfs::tui
             profile_selector,
             name_input,
             architecture_input,
+            custom_file_input,
             init_system_selector});
         auto distribution_page = Renderer(distribution_page_content, [&]
                                           {
@@ -890,6 +894,7 @@ namespace alfs::tui
                        profile_selector->Render(),
                        render_input_row("Distribution name:", name_input),
                        render_input_row("Target architecture:", architecture_input),
+                       render_input_row("Custom packages TOML:", custom_file_input),
                        text("Init system"),
                        init_system_selector->Render(),
                        text("The selected profile automatically includes its ordered LFS or MLFS base; MLFS uses the multilib branch.") | dim}) |
@@ -1033,8 +1038,8 @@ namespace alfs::tui
             return vbox({
                        render_input_row("Search:", search_box),
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                       text("Book: " + std::array<std::string, 5>{
-                           "LFS", "MLFS", "BLFS", "GLFS", "SLFS"}[
+                       text("Book: " + std::array<std::string, 6>{
+                           "LFS", "MLFS", "BLFS", "GLFS", "SLFS", "CUSTOM"}[
                            static_cast<size_t>(active_book)]) |
                            color(Color::Yellow) | bold,
                        package_tabs->Render() | flex | kMcPanelBackground,
@@ -1047,7 +1052,7 @@ namespace alfs::tui
             &active_main_page);
 
         const Components text_inputs = {
-            search_box, name_input, architecture_input, jobs_input,
+            search_box, name_input, architecture_input, custom_file_input, jobs_input,
             cache_dir_input, package_dir_input, optimization_cflags_input,
             optimization_cxxflags_input, optimization_ldflags_input,
             optimization_rustflags_input,
@@ -1129,6 +1134,7 @@ namespace alfs::tui
             }
             config.name = distro_name;
             config.target_arch = target_arch;
+            config.custom_file = custom_file;
             config.jobs = jobs;
             config.cache_dir = cache_dir;
             config.optimize_preset = optimization_presets[
@@ -1218,7 +1224,7 @@ namespace alfs::tui
                                       browser.selected_estimated_disk_mb()) +
                                   " disk  ")}) |
                            kMcPanelBackground | xflex,
-                       hbox({text(" 1-5 Books  / Search  Space Toggle  a/n Dir All/None  g Jump  ? Info  h/j/k/l/G Nav  s Selected  F10 Save "),
+                       hbox({text(" 1-6 Books  / Search  Space Toggle  a/n Dir All/None  g Jump  ? Info  h/j/k/l/G Nav  s Selected  F10 Save "),
                              filler()}) |
                            color(Color::White) | kMcPanelBackground | xflex}) |
                    flex | color(Color::White) | kMcPanelBackground | kMcFrame;
@@ -1380,6 +1386,9 @@ namespace alfs::tui
             else if (event == Event::F3) requested_book = 2;
             else if (event == Event::F4) requested_book = 3;
             else if (event == Event::F5) requested_book = 4;
+            else if (event == Event::F6) requested_book = 5;
+            else if (!text_input_focused() && event == Event::Character('6'))
+                requested_book = 5;
             else if (!text_input_focused())
             {
                 if (event == Event::Character('1')) requested_book = 0;

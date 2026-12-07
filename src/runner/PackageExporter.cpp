@@ -599,11 +599,11 @@ namespace alfs::runner
                           "--owner=0",
                           "--group=0",
                           "--no-recursion",
+                          "-C",
+                          data_root.string(),
                           "--null",
                           "-T",
                           list_file.string(),
-                          "-C",
-                          data_root.string(),
                           "-cf",
                           raw_tar.string()}) != 0)
         {

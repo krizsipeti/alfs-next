@@ -24,6 +24,7 @@ lfs_branch = ""
 blfs_branch = ""
 glfs_branch = ""
 slfs_branch = ""
+custom_file = "" # Optional TOML file defining custom packages (custom:<id>)
 
 [dependencies]
 include_recommended = true

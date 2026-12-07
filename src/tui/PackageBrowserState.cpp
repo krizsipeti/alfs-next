@@ -9,14 +9,15 @@ namespace alfs::tui
 {
 namespace
 {
-    constexpr std::array<core::BookSource, 5> kBookSources = {
+    constexpr std::array<core::BookSource, 6> kBookSources = {
         core::BookSource::LFS,
         core::BookSource::MLFS,
         core::BookSource::BLFS,
         core::BookSource::GLFS,
-        core::BookSource::SLFS};
-    constexpr std::array<std::string_view, 5> kBookNames = {
-        "LFS", "MLFS", "BLFS", "GLFS", "SLFS"};
+        core::BookSource::SLFS,
+        core::BookSource::Custom};
+    constexpr std::array<std::string_view, 6> kBookNames = {
+        "LFS", "MLFS", "BLFS", "GLFS", "SLFS", "CUSTOM"};
 
     /// @brief Identifies a virtual server-mail dependency reference.
     ///
@@ -762,7 +763,7 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
 void PackageBrowserState::rebuild_lists()
 {
     recompute_implied();
-    std::array<std::size_t, 5> selected_counts = {};
+    std::array<std::size_t, 6> selected_counts = {};
     for (const core::PackageNode &package : available_packages_)
     {
         if (!selected_set.contains(package.node_id) ||

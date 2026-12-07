@@ -245,6 +245,12 @@ or run `pack`:
 ./build/alfs-builder pack --plan build-plan --rootfs /mnt/lfs --logs ./logs --format deb --out ./packages
 ```
 
+To add custom packages alongside book packages, set `[books].custom_file` in
+`distro.toml` to a TOML file containing `[[package]]` entries (`id`, `commands`,
+and optional `name`, `version`, `context`, `menu_path`, `required`,
+`recommended`, `optional`, and `[[package.artifacts]]`), which are loaded as
+`custom:<id>`.
+
 The `[build]` optimization settings provide `optimize_preset = "none"`,
 `"safe"`, `"native"`, or `"custom"`. The safe preset uses `-O2 -pipe`; native
 uses `-O3 -pipe -march=native`; custom reads `cflags`, `cxxflags`, `ldflags`,

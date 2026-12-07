@@ -57,6 +57,7 @@ namespace alfs::core
             read_value(*books, "blfs_branch", cfg.blfs_branch);
             read_value(*books, "glfs_branch", cfg.glfs_branch);
             read_value(*books, "slfs_branch", cfg.slfs_branch);
+            read_value(*books, "custom_file", cfg.custom_file);
         }
 
         if (auto deps = tbl["dependencies"].as_table())
@@ -175,7 +176,8 @@ namespace alfs::core
                           {"lfs_branch", lfs_branch},
                           {"blfs_branch", blfs_branch},
                           {"glfs_branch", glfs_branch},
-                          {"slfs_branch", slfs_branch}}},
+                          {"slfs_branch", slfs_branch},
+                          {"custom_file", custom_file}}},
             {"dependencies", toml::table{
                                  {"include_recommended", include_recommended},
                                  {"include_optional", include_optional},

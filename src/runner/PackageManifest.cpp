@@ -393,6 +393,15 @@ namespace alfs::runner
 
             if (entry.type == "dir")
             {
+                static const std::set<std::string> kProtectedSystemDirs = {
+                    "/bin", "/boot", "/dev", "/etc", "/home", "/lib",
+                    "/lib64", "/mnt", "/opt", "/proc", "/root", "/run",
+                    "/sbin", "/srv", "/sys", "/usr", "/usr/bin",
+                    "/usr/include", "/usr/lib", "/usr/lib64", "/usr/local",
+                    "/usr/local/bin", "/usr/local/lib", "/usr/sbin",
+                    "/usr/share", "/var", "/var/lib", "/var/log"};
+                if (kProtectedSystemDirs.contains(entry.path))
+                    continue;
                 if (!std::filesystem::is_directory(st))
                     continue;
                 if (!std::filesystem::is_empty(target, ec))

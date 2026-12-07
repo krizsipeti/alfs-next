@@ -247,6 +247,13 @@ int main(int argc, char **argv)
                 auto loaded = loader->load_book_directory(dir);
                 all_pkgs.insert(all_pkgs.end(), loaded.begin(), loaded.end());
             }
+            if (!cfg.custom_file.empty())
+            {
+                auto custom_pkgs =
+                    alfs::parser::BookLoader::load_custom_packages(cfg.custom_file);
+                all_pkgs.insert(
+                    all_pkgs.end(), custom_pkgs.begin(), custom_pkgs.end());
+            }
             if (alfs::tui::ConfigMenu::run(cfg, all_pkgs))
             {
                 cfg.save_to_file(cfg_path);
@@ -276,6 +283,13 @@ int main(int argc, char **argv)
                     src, cfg.init_system, cfg.paper_size);
                 auto loaded = loader->load_book_directory(dir);
                 all_pkgs.insert(all_pkgs.end(), loaded.begin(), loaded.end());
+            }
+            if (!cfg.custom_file.empty())
+            {
+                auto custom_pkgs =
+                    alfs::parser::BookLoader::load_custom_packages(cfg.custom_file);
+                all_pkgs.insert(
+                    all_pkgs.end(), custom_pkgs.begin(), custom_pkgs.end());
             }
             alfs::parser::DependencyResolver resolver;
             resolver.load_cycle_breakers(rules_path);

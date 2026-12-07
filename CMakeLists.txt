@@ -42,6 +42,7 @@ add_library(alfs_core STATIC
     src/parser/BlfsPolicy.cpp
     src/parser/GlfsPolicy.cpp
     src/parser/SlfsPolicy.cpp
+    src/parser/CustomPolicy.cpp
     src/parser/DependencyResolver.cpp
     src/parser/DocBookXml.cpp
     src/parser/BookArtifactHelpers.cpp

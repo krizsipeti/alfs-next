@@ -4,6 +4,7 @@
 #include "alfs/parser/LfsPolicy.hpp"
 #include "alfs/parser/MlfsPolicy.hpp"
 #include "alfs/parser/SlfsPolicy.hpp"
+#include "alfs/parser/CustomPolicy.hpp"
 
 #include <stdexcept>
 #include <utility>
@@ -34,7 +35,8 @@ std::unique_ptr<BookLoader> make_book_loader(
         return std::make_unique<BookLoader>(
             std::make_unique<SlfsPolicy>(), std::move(init_system), std::move(paper_size));
     case core::BookSource::Custom:
-        throw std::invalid_argument("Custom books require an explicit BookPolicy");
+        return std::make_unique<BookLoader>(
+            std::make_unique<CustomPolicy>(), std::move(init_system), std::move(paper_size));
     }
     throw std::invalid_argument("Unknown book source");
 }

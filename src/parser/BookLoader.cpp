@@ -1,4 +1,5 @@
 #include "alfs/parser/BookLoader.hpp"
+#include <toml++/toml.hpp>
 #include "alfs/parser/BookArtifactHelpers.hpp"
 #include "alfs/parser/BootstrapSetup.hpp"
 #include "alfs/parser/DocBookXml.hpp"
@@ -1848,6 +1849,200 @@ namespace alfs::parser
             }
             return files;
         }
+        /// @brief Trims leading and trailing ASCII whitespace from a string_view.
+        ///
+        /// @param sv Input string view.
+        /// @return Trimmed copy.
+        /// @throws None.
+        std::string trim_copy(std::string_view sv)
+        {
+            std::size_t first = 0;
+            while (first < sv.size() &&
+                   std::isspace(static_cast<unsigned char>(sv[first])))
+                ++first;
+            std::size_t last = sv.size();
+            while (last > first &&
+                   std::isspace(static_cast<unsigned char>(sv[last - 1])))
+                --last;
+            return std::string(sv.substr(first, last - first));
+        }
+
+        /// @brief Expands a DocBook <replaceable> placeholder into a safe shell value.
+        ///
+        /// @param raw_inner Raw text inside `<replaceable>...</replaceable>`.
+        /// @param paper_size Configured paper size (defaults to "A4" if empty).
+        /// @return Expanded value with outer `<` and `>` stripped.
+        /// @throws None.
+        std::string expand_replaceable_placeholder(
+            std::string_view raw_inner,
+            std::string_view paper_size)
+        {
+            std::string inner = trim_copy(raw_inner);
+            if (inner.size() >= 2 && inner.front() == '<' && inner.back() == '>')
+                inner = trim_copy(inner.substr(1, inner.size() - 2));
+
+            std::string lower;
+            lower.reserve(inner.size());
+            for (const unsigned char ch : inner)
+                lower.push_back(static_cast<char>(std::tolower(ch)));
+
+            if (inner == "paper_size")
+                return paper_size.empty() ? "A4" : std::string(paper_size);
+            if (inner == "PREFIX")
+                return "/usr";
+            if (lower == "username" || lower == "user running xorg")
+                return "tester";
+            if (inner == "N" || inner == "4")
+                return "4";
+            if (lower.find("password") != std::string::npos ||
+                lower.find("secret") != std::string::npos ||
+                lower.find("passphrase") != std::string::npos)
+                return "alfs-default";
+            return inner;
+        }
+
+        /// @brief Recursively collects `<userinput>` text while expanding `<replaceable>` nodes.
+        ///
+        /// @param node Current XML node.
+        /// @param init_system Active init system filter.
+        /// @param paper_size Configured paper size.
+        /// @param out Output string buffer.
+        /// @throws None.
+        void collect_userinput_text(
+            const pugi::xml_node &node,
+            const std::string &init_system,
+            const std::string &paper_size,
+            std::string &out)
+        {
+            for (pugi::xml_node child : node.children())
+            {
+                if (child.type() == pugi::node_pcdata ||
+                    child.type() == pugi::node_cdata)
+                {
+                    out += child.value();
+                    continue;
+                }
+                if (child.type() != pugi::node_element)
+                    continue;
+                if (!matches_revision(child, init_system))
+                    continue;
+                const std::string_view name = child.name();
+                if (DocBookXml::is_admonition_element(name))
+                    continue;
+                if (name == "replaceable")
+                {
+                    std::string inner;
+                    collect_text_recursive(child, init_system, inner);
+                    out += expand_replaceable_placeholder(inner, paper_size);
+                    continue;
+                }
+                collect_userinput_text(child, init_system, paper_size, out);
+            }
+        }
+
+        /// @brief Renders a `<screen><userinput>` node, converting `<prompt>` sequences into heredocs.
+        ///
+        /// @param ui_node The `<userinput>` XML node.
+        /// @param init_system Active init system filter.
+        /// @param paper_size Configured paper size.
+        /// @return Rendered shell command block.
+        /// @throws None.
+        std::string render_userinput_commands(
+            const pugi::xml_node &ui_node,
+            const std::string &init_system,
+            const std::string &paper_size)
+        {
+            bool has_prompt = false;
+            for (const pugi::xpath_node &p : ui_node.select_nodes(".//prompt"))
+            {
+                if (matches_revision(p.node(), init_system) &&
+                    !DocBookXml::is_in_admonition(p.node(), ui_node))
+                {
+                    has_prompt = true;
+                    break;
+                }
+            }
+            if (!has_prompt)
+            {
+                std::string cmd_block;
+                collect_userinput_text(ui_node, init_system, paper_size, cmd_block);
+                return cmd_block;
+            }
+
+            std::string command_part;
+            std::vector<std::pair<std::string, std::string>> prompt_responses;
+            bool seen_prompt = false;
+
+            for (pugi::xml_node child : ui_node.children())
+            {
+                if (child.type() == pugi::node_pcdata ||
+                    child.type() == pugi::node_cdata)
+                {
+                    if (!seen_prompt)
+                        command_part += child.value();
+                    else
+                        prompt_responses.back().second += child.value();
+                    continue;
+                }
+                if (child.type() != pugi::node_element ||
+                    !matches_revision(child, init_system) ||
+                    DocBookXml::is_in_admonition(child, ui_node))
+                    continue;
+
+                const std::string_view name = child.name();
+                if (name == "prompt")
+                {
+                    seen_prompt = true;
+                    std::string prompt_text;
+                    collect_text_recursive(child, init_system, prompt_text);
+                    prompt_responses.emplace_back(std::move(prompt_text), std::string{});
+                }
+                else
+                {
+                    std::string piece;
+                    if (name == "replaceable")
+                    {
+                        std::string inner;
+                        collect_text_recursive(child, init_system, inner);
+                        piece = expand_replaceable_placeholder(inner, paper_size);
+                    }
+                    else
+                    {
+                        collect_userinput_text(child, init_system, paper_size, piece);
+                    }
+                    if (!seen_prompt)
+                        command_part += piece;
+                    else
+                        prompt_responses.back().second += piece;
+                }
+            }
+
+            while (!command_part.empty() &&
+                   (command_part.back() == '\n' || command_part.back() == '\r' ||
+                    command_part.back() == ' ' || command_part.back() == '\t'))
+            {
+                command_part.pop_back();
+            }
+
+            std::string out = command_part + " << \"ALFS_PROMPT_EOF\"\n";
+            for (const auto &[prompt_text, raw_resp] : prompt_responses)
+            {
+                std::string resp = trim_copy(raw_resp);
+                if (resp.empty())
+                {
+                    std::string lower_prompt;
+                    lower_prompt.reserve(prompt_text.size());
+                    for (const unsigned char ch : prompt_text)
+                        lower_prompt.push_back(static_cast<char>(std::tolower(ch)));
+                    if (lower_prompt.find("password") != std::string::npos ||
+                        lower_prompt.find("passphrase") != std::string::npos)
+                        resp = "alfs-default";
+                }
+                out += resp + "\n";
+            }
+            out += "ALFS_PROMPT_EOF";
+            return out;
+        }
     } // namespace
 
     BookLoader::BookLoader(std::unique_ptr<const BookPolicy> policy,
@@ -2079,8 +2274,8 @@ namespace alfs::parser
                 step.role = map_remap_to_role(ui_node.attribute("remap").as_string());
                 step.allow_failure = (step.role == CommandRole::Test);
 
-                std::string cmd_block;
-                collect_text_recursive(ui_node, init_system_, cmd_block);
+                std::string cmd_block = render_userinput_commands(
+                    ui_node, init_system_, paper_size_);
                 replace_all(
                     cmd_block, "<paper_size>",
                     paper_size_.empty() ? "A4" : paper_size_);
@@ -2469,5 +2664,129 @@ namespace alfs::parser
             node.dependency_sections.clear();
         }
         return results;
+    }
+
+    std::vector<core::PackageNode> BookLoader::load_custom_packages(
+        const std::filesystem::path &toml_path)
+    {
+        std::vector<core::PackageNode> nodes;
+        if (toml_path.empty())
+            return nodes;
+        if (!std::filesystem::exists(toml_path))
+            throw std::runtime_error(
+                "Custom packages file not found: " + toml_path.string());
+
+        toml::table root;
+        try
+        {
+            root = toml::parse_file(toml_path.string());
+        }
+        catch (const toml::parse_error &err)
+        {
+            throw std::runtime_error(
+                "Failed to parse custom packages TOML '" + toml_path.string() +
+                "': " + std::string(err.description()));
+        }
+
+        const toml::array *packages = root["package"].as_array();
+        if (!packages)
+            return nodes;
+
+        auto read_string_array = [](const toml::table &tbl,
+                                    std::string_view key)
+        {
+            std::vector<std::string> out;
+            if (const toml::array *arr = tbl[key].as_array())
+            {
+                for (const toml::node &elem : *arr)
+                {
+                    if (const auto s = elem.value<std::string>())
+                        out.push_back(*s);
+                }
+            }
+            return out;
+        };
+
+        for (const toml::node &item : *packages)
+        {
+            const toml::table *tbl = item.as_table();
+            if (!tbl)
+                throw std::runtime_error(
+                    "Invalid [[package]] entry in " + toml_path.string());
+
+            const auto id = (*tbl)["id"].value<std::string>();
+            if (!id || id->empty())
+                throw std::runtime_error(
+                    "Custom [[package]] entry missing required 'id' in " +
+                    toml_path.string());
+
+            const std::vector<std::string> commands =
+                read_string_array(*tbl, "commands");
+            if (commands.empty())
+                throw std::runtime_error(
+                    "Custom package '" + *id +
+                    "' missing required non-empty 'commands' array");
+
+            core::PackageNode node;
+            node.xml_id = *id;
+            node.node_id = "custom:" + *id;
+            node.book = core::BookSource::Custom;
+            node.buildable = true;
+            node.auto_schedule = false;
+            node.name = (*tbl)["name"].value_or(*id);
+            node.version = (*tbl)["version"].value_or(std::string{});
+
+            const std::string ctx_str =
+                (*tbl)["context"].value_or(std::string("chroot_root"));
+            if (ctx_str == "chroot_root")
+                node.context = core::ExecContext::ChrootRoot;
+            else if (ctx_str == "chroot_unprivileged")
+                node.context = core::ExecContext::ChrootUnprivileged;
+            else if (ctx_str == "host_cross_user")
+                node.context = core::ExecContext::HostCrossUser;
+            else
+                throw std::runtime_error(
+                    "Invalid context '" + ctx_str + "' for custom package '" +
+                    *id + "'");
+
+            node.menu_path = read_string_array(*tbl, "menu_path");
+            if (node.menu_path.empty())
+                node.menu_path = {"Custom"};
+
+            node.dependencies.required = read_string_array(*tbl, "required");
+            node.dependencies.recommended =
+                read_string_array(*tbl, "recommended");
+            node.dependencies.optional = read_string_array(*tbl, "optional");
+            node.estimated_sbu = (*tbl)["estimated_sbu"].value_or(0.0);
+            node.estimated_disk_mb = (*tbl)["estimated_disk_mb"].value_or(0.0);
+
+            if (const toml::array *arts = (*tbl)["artifacts"].as_array())
+            {
+                for (const toml::node &art_node : *arts)
+                {
+                    const toml::table *art_tbl = art_node.as_table();
+                    if (!art_tbl)
+                        continue;
+                    core::SourceArtifact art;
+                    art.url = (*art_tbl)["url"].value_or(std::string{});
+                    art.filename =
+                        (*art_tbl)["filename"].value_or(std::string{});
+                    art.hash_algo =
+                        (*art_tbl)["hash_algo"].value_or(std::string{});
+                    art.checksum =
+                        (*art_tbl)["checksum"].value_or(std::string{});
+                    art.is_patch = (*art_tbl)["is_patch"].value_or(false);
+                    node.artifacts.push_back(std::move(art));
+                }
+            }
+
+            core::BuildStep step;
+            step.role = core::CommandRole::Build;
+            step.commands = commands;
+            node.steps.push_back(std::move(step));
+            nodes.push_back(std::move(node));
+        }
+
+        return nodes;
     }
 } // namespace alfs::parser

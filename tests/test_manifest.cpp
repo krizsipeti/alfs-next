@@ -259,6 +259,9 @@ int main()
         alfs::core::BuildStep{alfs::core::CommandRole::Install, {"echo installed > /installed.txt"}}};
 
     alfs::core::BuildPlan plan;
+    plan.profile = "lfs";
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
     plan.nodes[host_node.node_id] = host_node;
     plan.nodes[chroot_node.node_id] = chroot_node;
     plan.execution_order = {host_node.node_id, chroot_node.node_id};
@@ -271,7 +274,8 @@ int main()
     opts.track_files = true;
 
     Executor executor(opts);
-    assert(executor.execute_plan(plan));
+    if (!executor.execute_plan(plan))
+        throw std::runtime_error("Executor::execute_plan failed in test_manifest");
 
     assert(!fs::exists(exec_logs / "manifests" / "lfs-host-tool.json"));
     const fs::path chroot_manifest_path =
@@ -340,7 +344,15 @@ int main()
         alfs::core::CommandRole::Install,
         {"echo v1 > /usr/bin/v1-only && echo common-a > /usr/bin/common"}}};
 
+    const auto init_test_plan = [](alfs::core::BuildPlan &p)
+    {
+        p.profile = "lfs";
+        p.host_requirements_book = "lfs";
+        p.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    };
+
     alfs::core::BuildPlan plan_a1;
+    init_test_plan(plan_a1);
     plan_a1.nodes[pkg_a.node_id] = pkg_a;
     plan_a1.execution_order = {pkg_a.node_id};
 
@@ -352,7 +364,8 @@ int main()
     rebuild_opts.track_files = true;
     rebuild_opts.resume = true;
 
-    assert(Executor(rebuild_opts).execute_plan(plan_a1));
+    if (!Executor(rebuild_opts).execute_plan(plan_a1))
+        throw std::runtime_error("plan_a1 execution failed");
     assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v1-only"));
     assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"));
 
@@ -360,9 +373,11 @@ int main()
         alfs::core::CommandRole::Install,
         {"echo v2 > /usr/bin/v2-only && echo common-a > /usr/bin/common"}}};
     alfs::core::BuildPlan plan_a2;
+    init_test_plan(plan_a2);
     plan_a2.nodes[pkg_a.node_id] = pkg_a;
     plan_a2.execution_order = {pkg_a.node_id};
-    assert(Executor(rebuild_opts).execute_plan(plan_a2));
+    if (!Executor(rebuild_opts).execute_plan(plan_a2))
+        throw std::runtime_error("plan_a2 execution failed");
 
     assert(!fs::exists(rebuild_rootfs / "usr" / "bin" / "v1-only"));
     assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-only"));
@@ -384,6 +399,7 @@ int main()
         alfs::core::CommandRole::Install,
         {"echo common-b > /usr/bin/common"}}};
     alfs::core::BuildPlan plan_b;
+    init_test_plan(plan_b);
     plan_b.nodes[pkg_b.node_id] = pkg_b;
     plan_b.execution_order = {pkg_b.node_id};
 

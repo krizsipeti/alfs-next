@@ -71,6 +71,8 @@ namespace alfs::core
         std::string blfs_branch = "";
         std::string glfs_branch = "";
         std::string slfs_branch = "";
+        /// @brief Optional TOML file defining custom packages (custom:<id>).
+        std::string custom_file = "";
 
         bool include_recommended = true;
         bool include_optional = false;

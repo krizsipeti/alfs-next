@@ -64,6 +64,14 @@ public:
     /// @return The configured init-system name.
     const std::string &init_system() const;
 
+    /// @brief Loads custom package recipes from a TOML file into BookSource::Custom PackageNodes.
+    ///
+    /// @param toml_path Path to the custom packages TOML file; returns empty vector if path is empty.
+    /// @return Vector of parsed custom PackageNode definitions.
+    /// @throws std::runtime_error If the file does not exist when specified, cannot be parsed, or has invalid fields.
+    [[nodiscard]] static std::vector<core::PackageNode> load_custom_packages(
+        const std::filesystem::path &toml_path);
+
 private:
     std::unique_ptr<const BookPolicy> policy_;
     std::string init_system_;

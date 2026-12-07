@@ -213,13 +213,13 @@ public:
     std::unordered_set<std::string> selected_set;
     std::unordered_set<std::string> implied_set;
     std::unordered_map<std::string, std::unordered_set<std::string>> required_by;
-    std::array<PackageMenuNode, 5> package_trees;
-    std::array<std::vector<const PackageMenuNode *>, 5> navigation_stacks;
-    std::array<std::vector<PackageMenuEntry>, 5> menu_entries;
-    std::array<std::vector<std::string>, 5> display_labels;
-    std::array<int, 5> selected_indexes = {};
+    std::array<PackageMenuNode, 6> package_trees;
+    std::array<std::vector<const PackageMenuNode *>, 6> navigation_stacks;
+    std::array<std::vector<PackageMenuEntry>, 6> menu_entries;
+    std::array<std::vector<std::string>, 6> display_labels;
+    std::array<int, 6> selected_indexes = {};
     std::vector<std::string> book_tab_labels = {
-        "1:LFS", "2:MLFS", "3:BLFS", "4:GLFS", "5:SLFS"};
+        "1:LFS", "2:MLFS", "3:BLFS", "4:GLFS", "5:SLFS", "6:CUSTOM"};
 
 private:
     const std::vector<core::PackageNode> &available_packages_;
@@ -228,8 +228,8 @@ private:
     std::string mta_;
     std::unordered_map<std::string, std::size_t> package_indexes_by_node_id_;
     std::unordered_map<std::string, std::vector<std::size_t>> package_indexes_by_xml_id_;
-    std::array<std::vector<const PackageMenuNode *>, 5> saved_navigation_stacks_;
-    std::array<int, 5> saved_selected_indexes_ = {};
+    std::array<std::vector<const PackageMenuNode *>, 6> saved_navigation_stacks_;
+    std::array<int, 6> saved_selected_indexes_ = {};
     bool search_navigation_saved_ = false;
 
     /// @brief Stores the hierarchy and package indexes for the supplied book.
