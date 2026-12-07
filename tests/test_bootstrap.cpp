@@ -191,6 +191,12 @@ int main()
                 lfs_plan.chroot_setup_commands.begin(),
                 lfs_plan.chroot_setup_commands.end(),
                 [](const std::string &command)
+                { return command == "ln -snfv /proc/self/mounts /etc/mtab"; }),
+            "Chapter 7 symbolic links should be force-replaced on retries");
+    require(std::any_of(
+                lfs_plan.chroot_setup_commands.begin(),
+                lfs_plan.chroot_setup_commands.end(),
+                [](const std::string &command)
                 { return command.find("/etc/passwd") != std::string::npos &&
                          command.find("tester:x:1000") != std::string::npos; }),
             "Chapter 7 setup should retain the passwd file including tester");

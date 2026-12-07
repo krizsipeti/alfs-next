@@ -265,6 +265,7 @@ void extract_bootstrap_setup(
                 std::string command;
                 DocBookXml::collect_text_recursive(
                     userinput, init_system, command);
+                replace_all(command, "ln -sv ", "ln -snfv ");
                 if (command.find("/etc/hosts") != std::string::npos)
                 {
                     const std::string hostname =
