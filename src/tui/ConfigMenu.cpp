@@ -66,6 +66,116 @@ namespace alfs::tui
             return output.str();
         }
 
+        /// @brief Builds readable package metadata and dependency details for the info overlay.
+        ///
+        /// @param browser Current package selection and dependency-closure state.
+        /// @param package Package whose symbol and source details are displayed.
+        /// @return Scrollable lines describing the package and its dependencies.
+        /// @throws None.
+        std::vector<std::string> format_package_info_lines(
+            const PackageBrowserState &browser,
+            const core::PackageNode &package)
+        {
+            std::vector<std::string> lines = {
+                PackageBrowserState::package_title(package),
+                "Node ID: " + package.node_id,
+                "Menu path: " +
+                    (PackageBrowserState::package_path(package).empty()
+                         ? std::string("(root)")
+                         : PackageBrowserState::package_path(package))};
+            switch (package.context)
+            {
+            case core::ExecContext::HostCrossUser:
+                lines.push_back("Execution context: HostCrossUser");
+                break;
+            case core::ExecContext::ChrootRoot:
+                lines.push_back("Execution context: ChrootRoot");
+                break;
+            case core::ExecContext::ChrootUnprivileged:
+                lines.push_back("Execution context: ChrootUnprivileged");
+                break;
+            }
+            lines.push_back(
+                "Estimated build time: " +
+                format_sbu_estimate(package.estimated_sbu) + " SBU");
+            lines.push_back(
+                "Estimated disk space: " +
+                format_disk_estimate(package.estimated_disk_mb));
+
+            if (browser.is_base_package(package))
+                lines.push_back("Selection: [BASE] included by profile");
+            else if (browser.is_explicitly_selected(package.node_id))
+                lines.push_back("Selection: [X] explicitly selected");
+            else if (browser.is_implied(package.node_id))
+                lines.push_back("Selection: [DEP] dependency");
+            else
+                lines.push_back("Selection: [ ] not selected");
+
+            lines.push_back("Dependency chains from selected packages:");
+            const auto paths = browser.dependency_paths_to(package.node_id);
+            if (paths.empty())
+            {
+                lines.push_back("  (none)");
+            }
+            else
+            {
+                for (const std::vector<std::string> &path : paths)
+                {
+                    std::string chain;
+                    for (const std::string &node_id : path)
+                    {
+                        if (!chain.empty())
+                            chain += " -> ";
+                        chain += node_id;
+                    }
+                    lines.push_back("  " + chain);
+                }
+            }
+
+            /// @brief Appends one direct-dependency category to the package details.
+            ///
+            /// @param label Category heading.
+            /// @param dependencies Direct dependency references to display.
+            /// @return None.
+            /// @throws None.
+            const auto append_dependency_group =
+                [&lines](std::string_view label,
+                         const std::vector<std::string> &dependencies)
+            {
+                lines.push_back(std::string(label) + ":");
+                if (dependencies.empty())
+                {
+                    lines.push_back("  (none)");
+                    return;
+                }
+                for (const std::string &dependency : dependencies)
+                    lines.push_back("  - " + dependency);
+            };
+            append_dependency_group("Required", package.dependencies.required);
+            append_dependency_group(
+                "Recommended", package.dependencies.recommended);
+            append_dependency_group("Optional", package.dependencies.optional);
+
+            lines.push_back("Sources and patches:");
+            if (package.artifacts.empty())
+            {
+                lines.push_back("  (none)");
+            }
+            else
+            {
+                for (const core::SourceArtifact &artifact : package.artifacts)
+                {
+                    lines.push_back(
+                        std::string(artifact.is_patch ? "  Patch: " : "  Source: ") +
+                        artifact.filename);
+                    lines.push_back(
+                        "    URL: " +
+                        (artifact.url.empty() ? std::string("(none)") : artifact.url));
+                }
+            }
+            return lines;
+        }
+
         /// @brief Renders package entries with distinct styles for implied dependencies.
         ///
         /// @param state FTXUI state and display label for the package entry.
@@ -210,6 +320,9 @@ namespace alfs::tui
         auto screen = ScreenInteractive::Fullscreen();
         bool saved = false;
         bool show_info_pane = Terminal::Size().dimx >= 100;
+        bool show_symbol_info = false;
+        std::vector<std::string> symbol_info_lines;
+        std::size_t symbol_info_scroll = 0;
         std::string distro_name = config.name;
         std::string target_arch = config.target_arch;
         std::string jobs_text = std::to_string(config.jobs);
@@ -845,7 +958,7 @@ namespace alfs::tui
                 ? text("")
                 : hbox({text(" " + config_error + " "), filler()}) |
                       bgcolor(Color::Red) | color(Color::White) | bold | xflex;
-            return vbox({
+            Element base_ui = vbox({
                        header,
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        error_banner,
@@ -864,10 +977,59 @@ namespace alfs::tui
                                       browser.selected_estimated_disk_mb()) +
                                   " disk  ")}) |
                            kMcPanelBackground | xflex,
-                       hbox({text(" 1-5 Books  / Search  Space Toggle  s/F6 Selected  i/F9 Info  Bksp Up  F10 Save "),
+                       hbox({text(" 1-5 Books  / Search  Space Toggle  a/n Dir All/None  g Jump  ? Info  h/j/k/l/G Nav  s Selected  F10 Save "),
                              filler()}) |
                            color(Color::White) | kMcPanelBackground | xflex}) |
-                   flex | color(Color::White) | kMcPanelBackground | kMcFrame; });
+                   flex | color(Color::White) | kMcPanelBackground | kMcFrame;
+            if (!show_symbol_info)
+                return base_ui;
+
+            const auto terminal_size = Terminal::Size();
+            const std::size_t visible_line_count = static_cast<std::size_t>(
+                std::max(1, terminal_size.dimy - 10));
+            const std::size_t maximum_scroll =
+                symbol_info_lines.size() > visible_line_count
+                    ? symbol_info_lines.size() - visible_line_count
+                    : 0;
+            symbol_info_scroll = std::min(symbol_info_scroll, maximum_scroll);
+            Elements visible_lines;
+            const std::size_t visible_end = std::min(
+                symbol_info_lines.size(),
+                symbol_info_scroll + visible_line_count);
+            for (std::size_t line_index = symbol_info_scroll;
+                 line_index < visible_end;
+                 ++line_index)
+            {
+                visible_lines.push_back(
+                    paragraph(symbol_info_lines[line_index]) |
+                    color(kMcLightCyan));
+            }
+            const std::string scroll_hint =
+                symbol_info_scroll == maximum_scroll
+                    ? "End"
+                    : std::to_string(symbol_info_scroll + 1) + "-" +
+                          std::to_string(visible_end) + " / " +
+                          std::to_string(symbol_info_lines.size());
+            Element symbol_info_modal =
+                vbox({
+                    hbox({
+                        text(" SYMBOL / PACKAGE INFO ") |
+                            bgcolor(kMcCyan) | color(Color::Black) | bold,
+                        filler(),
+                        text(" Esc / q / ? Close ") |
+                            bgcolor(kMcCyan) | color(Color::Black)}),
+                    separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                    vbox(std::move(visible_lines)) |
+                        vscroll_indicator | frame | flex,
+                    separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                    text(" Up/Down or j/k Scroll  |  " + scroll_hint) |
+                        color(Color::Yellow)}) |
+                borderStyled(LIGHT, kMcBorder) |
+                bgcolor(kMcBlue) |
+                size(WIDTH, LESS_THAN, std::max(12, terminal_size.dimx - 6)) |
+                size(HEIGHT, LESS_THAN, std::max(8, terminal_size.dimy - 4)) |
+                center;
+            return dbox({base_ui, symbol_info_modal | clear_under}) | flex; });
 
         /// @brief Handles global configurator shortcuts before forwarding other events.
         ///
@@ -876,6 +1038,37 @@ namespace alfs::tui
         /// @throws None.
         auto interactive = CatchEvent(renderer, [&](Event event)
                                       {
+            if (show_symbol_info)
+            {
+                if (event == Event::Escape ||
+                    event == Event::Character('q') ||
+                    event == Event::Character('?'))
+                {
+                    show_symbol_info = false;
+                    return true;
+                }
+
+                const std::size_t visible_line_count =
+                    static_cast<std::size_t>(
+                        std::max(1, Terminal::Size().dimy - 10));
+                const std::size_t maximum_scroll =
+                    symbol_info_lines.size() > visible_line_count
+                        ? symbol_info_lines.size() - visible_line_count
+                        : 0;
+                if (event == Event::ArrowDown ||
+                    event == Event::Character('j'))
+                {
+                    symbol_info_scroll =
+                        std::min(symbol_info_scroll + 1, maximum_scroll);
+                }
+                else if (event == Event::ArrowUp ||
+                         event == Event::Character('k'))
+                {
+                    if (symbol_info_scroll > 0)
+                        --symbol_info_scroll;
+                }
+                return true;
+            }
             if (event == Event::F10)
             {
                 save_and_exit();
@@ -968,6 +1161,103 @@ namespace alfs::tui
                 active_main_page = 0;
                 search_box->TakeFocus();
                 return true;
+            }
+            if (active_main_page == 0 && !text_input_focused() &&
+                event == Event::Character('?'))
+            {
+                const std::size_t book_index =
+                    static_cast<std::size_t>(active_book);
+                const int selected_index =
+                    browser.selected_indexes[book_index];
+                if (selected_index >= 0 &&
+                    selected_index <
+                        static_cast<int>(browser.menu_entries[book_index].size()))
+                {
+                    const PackageMenuEntry &entry =
+                        browser.menu_entries[book_index][
+                            static_cast<std::size_t>(selected_index)];
+                    if (!entry.is_back && !entry.is_submenu &&
+                        entry.package_index < available_packages.size())
+                    {
+                        symbol_info_lines = format_package_info_lines(
+                            browser, available_packages[entry.package_index]);
+                        symbol_info_scroll = 0;
+                        show_symbol_info = true;
+                        return true;
+                    }
+                }
+            }
+            if (active_main_page == 0 && !text_input_focused())
+            {
+                const std::size_t book_index =
+                    static_cast<std::size_t>(active_book);
+                if (event == Event::Character('a') ||
+                    event == Event::Character('n'))
+                {
+                    const bool select = event == Event::Character('a');
+                    (void)browser.set_folder_selected(book_index, select);
+                    return true;
+                }
+                if (event == Event::Character('g'))
+                {
+                    const int selected_index =
+                        browser.selected_indexes[book_index];
+                    if (selected_index >= 0 &&
+                        selected_index <
+                            static_cast<int>(
+                                browser.menu_entries[book_index].size()))
+                    {
+                        const PackageMenuEntry &entry =
+                            browser.menu_entries[book_index][
+                                static_cast<std::size_t>(selected_index)];
+                        if (!entry.is_back && !entry.is_submenu)
+                        {
+                            (void)browser.jump_to_package(
+                                book_index, entry.package_index);
+                        }
+                    }
+                    return true;
+                }
+                if (event == Event::Character('j') ||
+                    event == Event::Character('k'))
+                {
+                    const int entry_count = static_cast<int>(
+                        browser.display_labels[book_index].size());
+                    if (entry_count > 0)
+                    {
+                        const int delta =
+                            event == Event::Character('j') ? 1 : -1;
+                        browser.selected_indexes[book_index] = std::clamp(
+                            browser.selected_indexes[book_index] + delta,
+                            0,
+                            entry_count - 1);
+                    }
+                    return true;
+                }
+                if (event == Event::Character('l'))
+                {
+                    (void)browser.open_selected_folder(book_index);
+                    return true;
+                }
+                if (event == Event::Character('h'))
+                {
+                    if (browser.search_query.empty() &&
+                        !browser.show_selected_only &&
+                        !browser.navigation_stacks[book_index].empty())
+                    {
+                        browser.navigate_up(book_index);
+                    }
+                    return true;
+                }
+                if (event == Event::Character('G'))
+                {
+                    browser.selected_indexes[book_index] =
+                        browser.display_labels[book_index].empty()
+                            ? 0
+                            : static_cast<int>(
+                                  browser.display_labels[book_index].size() - 1);
+                    return true;
+                }
             }
             if (active_main_page == 0)
             {

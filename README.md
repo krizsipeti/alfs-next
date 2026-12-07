@@ -109,6 +109,12 @@ Search results are global across books and temporarily leave the hierarchical
 folder path. Clearing search, pressing Escape after editing, or pressing
 Backspace outside a text field restores the saved folder path and selection;
 selected-only mode can be combined with search filtering.
+In the package browser, `a`/`n` select or deselect every non-base package below
+the focused folder, and `g` opens the real folder containing a focused package
+from search or selected-only results. Use `h`/`j`/`k`/`l` to navigate folders
+and entries, and `G` to move to the last entry. Press `?` on a package for a
+scrollable package and dependency-chain inspector; Escape, `q`, or `?` closes
+it. `s` toggles selected-only mode, and F10 saves and exits.
 The package inspector shows documented estimated build time in SBU and
 installed disk space when available, and the status bar updates both totals as
 packages and recommended or optional dependencies are selected.

@@ -121,6 +121,36 @@ public:
     /// @throws None.
     bool open_selected_folder(std::size_t book_index);
 
+    /// @brief Selects or deselects every eligible package beneath the focused folder.
+    ///
+    /// Flat search and selected-only lists are not folder scopes and are left unchanged.
+    ///
+    /// @param book_index Index of the book tab containing the focused folder.
+    /// @param selected True to select packages, or false to deselect them.
+    /// @return Number of packages whose explicit selection state changed.
+    /// @throws None.
+    [[nodiscard]] std::size_t set_folder_selected(
+        std::size_t book_index,
+        bool selected);
+
+    /// @brief Opens a package's actual hierarchical location from a flat package list.
+    ///
+    /// @param book_index Index of the book tab containing the package.
+    /// @param package_index Index of the package in the available package list.
+    /// @return True when the package row was found and focused.
+    /// @throws None.
+    bool jump_to_package(std::size_t book_index, std::size_t package_index);
+
+    /// @brief Finds dependency chains from explicit selections to a target package.
+    ///
+    /// @param target_node_id Fully qualified target ID or resolvable XML ID.
+    /// @param max_paths Maximum number of distinct discovered chains to return.
+    /// @return Ordered paths from explicit roots through dependencies to the target.
+    /// @throws None.
+    [[nodiscard]] std::vector<std::vector<std::string>> dependency_paths_to(
+        std::string_view target_node_id,
+        std::size_t max_paths = 8) const;
+
     /// @brief Describes the active search, selected-only, or folder mode.
     /// @param book_index Index of the book tab.
     /// @return Breadcrumb text for rendering.

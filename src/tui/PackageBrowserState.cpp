@@ -348,6 +348,124 @@ bool PackageBrowserState::open_selected_folder(std::size_t book_index)
     return true;
 }
 
+/// @brief Applies an explicit selection change to all eligible descendants of a folder.
+///
+/// The package list is rebuilt after the change so markers and dependency closure stay current.
+///
+/// @param book_index Index of the book tab containing the focused row.
+/// @param selected Whether to select or deselect descendant packages.
+/// @return Number of packages whose selection state changed.
+/// @throws None.
+std::size_t PackageBrowserState::set_folder_selected(
+    std::size_t book_index,
+    bool selected)
+{
+    if (book_index >= menu_entries.size() || !search_query.empty() ||
+        show_selected_only)
+        return 0;
+
+    const int selected_index = selected_indexes[book_index];
+    if (selected_index < 0 ||
+        selected_index >= static_cast<int>(menu_entries[book_index].size()))
+        return 0;
+
+    const PackageMenuEntry &entry =
+        menu_entries[book_index][static_cast<std::size_t>(selected_index)];
+    if (!entry.is_submenu || entry.submenu == nullptr)
+        return 0;
+
+    std::size_t modified_count = 0;
+    std::vector<const PackageMenuNode *> pending = {entry.submenu};
+    while (!pending.empty())
+    {
+        const PackageMenuNode *folder = pending.back();
+        pending.pop_back();
+        for (const std::size_t package_index : folder->package_indexes)
+        {
+            if (package_index >= available_packages_.size())
+                continue;
+            const core::PackageNode &package =
+                available_packages_[package_index];
+            if (!package.buildable || is_base_package(package))
+                continue;
+
+            if (selected)
+                modified_count += selected_set.insert(package.node_id).second;
+            else
+                modified_count += selected_set.erase(package.node_id);
+        }
+        for (const PackageMenuNode &child : folder->children)
+            pending.push_back(&child);
+    }
+
+    rebuild_lists();
+    return modified_count;
+}
+
+/// @brief Opens the hierarchical folder containing a package from a flat list.
+///
+/// Search and selected-only state are cleared without restoring stale saved navigation.
+///
+/// @param book_index Index of the book tab containing the package.
+/// @param package_index Index of the package in the available package list.
+/// @return True when the package row is found and focused.
+/// @throws None.
+bool PackageBrowserState::jump_to_package(
+    std::size_t book_index,
+    std::size_t package_index)
+{
+    if (book_index >= navigation_stacks.size() ||
+        package_index >= available_packages_.size())
+        return false;
+
+    const core::PackageNode &package = available_packages_[package_index];
+    if (!package.buildable || package.book != kBookSources[book_index])
+        return false;
+
+    std::vector<const PackageMenuNode *> target_stack;
+    const PackageMenuNode *folder = &package_trees[book_index];
+    for (const std::string &title : package.menu_path)
+    {
+        const auto child = std::find_if(
+            folder->children.begin(), folder->children.end(),
+            [&title](const PackageMenuNode &candidate)
+            {
+                return candidate.title == title;
+            });
+        if (child == folder->children.end())
+            return false;
+        target_stack.push_back(&*child);
+        folder = &*child;
+    }
+    if (std::find(
+            folder->package_indexes.begin(),
+            folder->package_indexes.end(),
+            package_index) == folder->package_indexes.end())
+        return false;
+
+    search_query.clear();
+    show_selected_only = false;
+    saved_navigation_stacks_ = {};
+    saved_selected_indexes_ = {};
+    search_navigation_saved_ = false;
+    navigation_stacks[book_index] = std::move(target_stack);
+    rebuild_lists();
+
+    const auto target_entry = std::find_if(
+        menu_entries[book_index].begin(),
+        menu_entries[book_index].end(),
+        [package_index](const PackageMenuEntry &entry)
+        {
+            return !entry.is_back && !entry.is_submenu &&
+                   entry.package_index == package_index;
+        });
+    if (target_entry == menu_entries[book_index].end())
+        return false;
+    selected_indexes[book_index] = static_cast<int>(
+        std::distance(menu_entries[book_index].begin(), target_entry));
+    return true;
+}
+
 std::string PackageBrowserState::breadcrumb(std::size_t book_index) const
 {
     if (show_selected_only && !search_query.empty())
@@ -396,6 +514,98 @@ std::vector<std::string> PackageBrowserState::required_by_roots(
     parents.assign(requiring->second.begin(), requiring->second.end());
     std::sort(parents.begin(), parents.end());
     return parents;
+}
+
+/// @brief Enumerates dependency paths from explicit selected roots to a package.
+///
+/// Required dependencies are always followed; recommended and optional links obey
+/// the current browser settings. Cycles are excluded from each path.
+///
+/// @param target_node_id Fully qualified target ID or resolvable XML ID.
+/// @param max_paths Maximum number of dependency chains to return.
+/// @return Ordered paths from explicit roots to the target, capped at max_paths.
+/// @throws None.
+std::vector<std::vector<std::string>> PackageBrowserState::dependency_paths_to(
+    std::string_view target_node_id,
+    std::size_t max_paths) const
+{
+    std::vector<std::vector<std::string>> paths;
+    if (max_paths == 0)
+        return paths;
+
+    const core::PackageNode *target =
+        resolve_package_reference(target_node_id, nullptr);
+    if (target == nullptr)
+        return paths;
+
+    std::vector<std::string> selected_roots(
+        selected_set.begin(), selected_set.end());
+    std::sort(selected_roots.begin(), selected_roots.end());
+    std::unordered_set<std::string> unique_paths;
+
+    for (const std::string &selected_root : selected_roots)
+    {
+        if (paths.size() >= max_paths)
+            break;
+        const core::PackageNode *root =
+            resolve_package_reference(selected_root, nullptr);
+        if (root == nullptr)
+            continue;
+
+        std::vector<std::string> current_path;
+        std::unordered_set<std::size_t> on_path;
+        const std::size_t root_index =
+            package_indexes_by_node_id_.at(root->node_id);
+        const auto visit = [&](const auto &self, std::size_t package_index) -> void
+        {
+            if (paths.size() >= max_paths)
+                return;
+
+            const core::PackageNode &current =
+                available_packages_[package_index];
+            current_path.push_back(current.node_id);
+            if (current.node_id == target->node_id)
+            {
+                std::string path_key;
+                for (const std::string &node_id : current_path)
+                {
+                    path_key.append(node_id);
+                    path_key.push_back('\0');
+                }
+                if (unique_paths.insert(std::move(path_key)).second)
+                    paths.push_back(current_path);
+            }
+            else
+            {
+                on_path.insert(package_index);
+                const auto follow = [&](const std::vector<std::string> &references)
+                {
+                    for (const std::string &reference : references)
+                    {
+                        if (paths.size() >= max_paths)
+                            break;
+                        const core::PackageNode *dependency =
+                            resolve_package_reference(reference, &current);
+                        if (dependency == nullptr)
+                            continue;
+                        const std::size_t dependency_index =
+                            package_indexes_by_node_id_.at(dependency->node_id);
+                        if (!on_path.contains(dependency_index))
+                            self(self, dependency_index);
+                    }
+                };
+                follow(current.dependencies.required);
+                if (include_recommended_)
+                    follow(current.dependencies.recommended);
+                if (include_optional_)
+                    follow(current.dependencies.optional);
+                on_path.erase(package_index);
+            }
+            current_path.pop_back();
+        };
+        visit(visit, root_index);
+    }
+    return paths;
 }
 
 void PackageBrowserState::rebuild_book_list(std::size_t book_index)

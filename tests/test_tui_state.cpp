@@ -21,6 +21,7 @@ int main()
     base.buildable = true;
     base.estimated_sbu = 10.0;
     base.estimated_disk_mb = 1024.0;
+    base.menu_path = {"Core", "Toolchain"};
 
     PackageNode app;
     app.node_id = "blfs:app";
@@ -40,7 +41,7 @@ int main()
     required.buildable = true;
     required.estimated_sbu = 2.0;
     required.estimated_disk_mb = 40.0;
-    required.menu_path = {"Libraries", "Core"};
+    required.menu_path = {"Desktop", "Applications", "Support"};
 
     PackageNode recommended;
     recommended.node_id = "blfs:recommended";
@@ -50,6 +51,7 @@ int main()
     recommended.buildable = true;
     recommended.estimated_sbu = 4.0;
     recommended.estimated_disk_mb = 60.0;
+    recommended.menu_path = {"Desktop", "Applications", "Support", "Extras"};
 
     PackageNode optional;
     optional.node_id = "blfs:optional";
@@ -59,6 +61,8 @@ int main()
     optional.buildable = true;
     optional.estimated_sbu = 8.0;
     optional.estimated_disk_mb = 80.0;
+    optional.menu_path = {
+        "Desktop", "Applications", "Support", "Extras", "Tools"};
 
     app.dependencies.required = {"required"};
     required.dependencies.recommended = {"recommended"};
@@ -72,6 +76,10 @@ int main()
     assert(state.is_implied("blfs:required"));
     assert(!state.is_implied("blfs:recommended"));
     assert(!state.is_implied("blfs:optional"));
+    assert((state.dependency_paths_to("blfs:required") ==
+            std::vector<std::vector<std::string>>{
+                {"blfs:app", "blfs:required"}}));
+    assert(state.dependency_paths_to("blfs:recommended").empty());
     assert(state.selected_estimated_sbu() == 13.0);
     assert(state.selected_estimated_disk_mb() == 1084.0);
     assert(state.required_by_roots("blfs:required") ==
@@ -80,10 +88,18 @@ int main()
     state.set_include_recommended(true);
     assert(state.is_implied("blfs:recommended"));
     assert(!state.is_implied("blfs:optional"));
+    assert((state.dependency_paths_to("blfs:recommended") ==
+            std::vector<std::vector<std::string>>{
+                {"blfs:app", "blfs:required", "blfs:recommended"}}));
+    assert(state.dependency_paths_to("blfs:optional").empty());
     assert(state.selected_estimated_sbu() == 17.0);
     assert(state.selected_estimated_disk_mb() == 1144.0);
     state.set_include_optional(true);
     assert(state.is_implied("blfs:optional"));
+    assert((state.dependency_paths_to("blfs:optional") ==
+            std::vector<std::vector<std::string>>{
+                {"blfs:app", "blfs:required", "blfs:recommended",
+                 "blfs:optional"}}));
     assert(state.selected_estimated_sbu() == 25.0);
     assert(state.selected_estimated_disk_mb() == 1224.0);
     state.set_include_optional(false);
@@ -92,6 +108,7 @@ int main()
     state.set_include_recommended(false);
     assert(state.selected_estimated_sbu() == 13.0);
     assert(state.selected_estimated_disk_mb() == 1084.0);
+    assert(state.dependency_paths_to("blfs:optional").empty());
 
     assert(!state.toggle_package(base));
     assert(state.toggle_package(app));
@@ -112,6 +129,40 @@ int main()
     assert(state.breadcrumb(2) == "Desktop");
     state.navigate_up(2);
     assert(state.navigation_stacks[2].empty());
+
+    PackageBrowserState bulk_state(packages, {}, false, false);
+    bulk_state.selected_indexes[2] = 0;
+    assert(bulk_state.set_folder_selected(2, true) == 4);
+    assert(bulk_state.selected_set.size() == 4);
+    assert(!bulk_state.selected_set.contains("lfs:gcc"));
+    assert(bulk_state.set_folder_selected(2, false) == 4);
+    assert(bulk_state.selected_set.empty());
+    assert(bulk_state.set_folder_selected(2, false) == 0);
+
+    bulk_state.selected_indexes[0] = 0;
+    assert(bulk_state.set_folder_selected(0, true) == 0);
+    assert(!bulk_state.selected_set.contains("lfs:gcc"));
+    bulk_state.set_search_query("Example App");
+    assert(bulk_state.set_folder_selected(2, true) == 0);
+    bulk_state.clear_search();
+    bulk_state.show_selected_only = true;
+    bulk_state.rebuild_lists();
+    assert(bulk_state.set_folder_selected(2, true) == 0);
+
+    PackageBrowserState jump_state(packages, {"blfs:app"}, false, false);
+    jump_state.set_search_query("Required");
+    jump_state.show_selected_only = true;
+    jump_state.rebuild_lists();
+    assert(jump_state.jump_to_package(2, 2));
+    assert(jump_state.search_query.empty());
+    assert(!jump_state.show_selected_only);
+    assert(jump_state.breadcrumb(2) == "Desktop / Applications / Support");
+    const int jumped_index = jump_state.selected_indexes[2];
+    assert(jumped_index >= 0);
+    assert(jump_state.menu_entries[2][static_cast<std::size_t>(jumped_index)]
+               .package_index == 2);
+    jump_state.clear_search();
+    assert(jump_state.breadcrumb(2) == "Desktop / Applications / Support");
 
     state.set_search_query("library");
     assert(!state.display_labels[2].empty());
