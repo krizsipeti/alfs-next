@@ -71,6 +71,7 @@ namespace alfs::core
             read_value(*build, "run_tests", cfg.run_tests);
             read_value(*build, "cache_dir", cfg.cache_dir);
             read_value(*build, "del_la_files", cfg.del_la_files);
+            read_value(*build, "track_files", cfg.track_files);
             read_value(*build, "optimize_preset", cfg.optimize_preset);
             read_value(*build, "cflags", cfg.cflags);
             read_value(*build, "cxxflags", cfg.cxxflags);
@@ -172,6 +173,7 @@ namespace alfs::core
                           {"run_tests", run_tests},
                           {"cache_dir", cache_dir},
                           {"del_la_files", del_la_files},
+                          {"track_files", track_files},
                           {"optimize_preset", optimize_preset},
                           {"cflags", cflags},
                           {"cxxflags", cxxflags},

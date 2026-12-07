@@ -8,6 +8,7 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/BuildReport.hpp"
+#include "alfs/runner/PackageManifest.hpp"
 #include <CLI/CLI.hpp>
 #include <algorithm>
 #include <cctype>
@@ -100,6 +101,7 @@ int main(int argc, char **argv)
     alfs::runner::BuildOptions build_opts;
     int jobs_override = 0;
     bool no_cascade = false;
+    bool no_track_files = false;
     auto *build_cmd = app.add_subcommand("build", "Execute a build-plan directory inside isolated namespaces");
     build_cmd->add_option("-p,--plan", plan_in, "Input build-plan directory");
     build_cmd->add_option("-c,--config", cfg_path, "Optional build configuration for default options");
@@ -117,6 +119,9 @@ int main(int argc, char **argv)
     build_cmd->add_flag(
         "--del-la-files", build_opts.del_la_files,
         "Delete obsolete .la files after successful chroot package builds");
+    build_cmd->add_flag(
+        "--no-track-files", no_track_files,
+        "Disable per-package installed file tracking");
     build_cmd->add_flag("--dry-run", build_opts.dry_run, "Print commands without executing");
     build_cmd->add_flag("--verbose", build_opts.verbose,
                         "Stream full build command output to the terminal");
@@ -153,6 +158,24 @@ int main(int argc, char **argv)
     report_cmd->add_option("--logs", report_logs, "Directory containing build-state.json");
     report_cmd->add_flag("-a,--all", report_all_nodes,
                          "Show all nodes in execution order");
+
+    auto *files_cmd = app.add_subcommand(
+        "files", "List installed files recorded for a package");
+    std::string files_node_id;
+    std::string files_logs = "./logs";
+    bool files_json = false;
+    files_cmd->add_option("node_id", files_node_id, "Package node identifier")
+        ->required();
+    files_cmd->add_option("--logs", files_logs, "Directory containing manifests/");
+    files_cmd->add_flag("--json", files_json, "Print manifest as JSON");
+
+    auto *owner_cmd = app.add_subcommand(
+        "owner", "Find which package manifest owns a rootfs path");
+    std::string owner_path;
+    std::string owner_logs = "./logs";
+    owner_cmd->add_option("path", owner_path, "In-chroot file or directory path")
+        ->required();
+    owner_cmd->add_option("--logs", owner_logs, "Directory containing manifests/");
 
     CLI11_PARSE(app, argc, argv);
     build_opts.cascade_rebuild = !no_cascade;
@@ -291,6 +314,7 @@ int main(int argc, char **argv)
                 build_opts.run_tests = cfg.run_tests || build_opts.run_tests;
                 build_opts.del_la_files =
                     cfg.del_la_files || build_opts.del_la_files;
+                build_opts.track_files = cfg.track_files && !no_track_files;
                 const auto optimization = cfg.effective_optimization_flags();
                 build_opts.cflags = optimization.cflags;
                 build_opts.cxxflags = optimization.cxxflags;
@@ -301,9 +325,11 @@ int main(int argc, char **argv)
                     build_opts.cache_dir = cfg.cache_dir;
                 }
             }
-            else if (jobs_override > 0)
+            else
             {
-                build_opts.jobs = jobs_override;
+                if (jobs_override > 0)
+                    build_opts.jobs = jobs_override;
+                build_opts.track_files = !no_track_files;
             }
             auto plan = alfs::core::load_build_plan(plan_in);
             cfg.apply_system_overrides(plan.system);
@@ -335,6 +361,108 @@ int main(int argc, char **argv)
                 alfs::runner::generate_build_report(plan, build_opts);
             std::cout << alfs::runner::format_build_report(
                 report, report_all_nodes);
+        }
+        else if (*files_cmd)
+        {
+            const std::filesystem::path manifests_dir =
+                std::filesystem::path(files_logs) / "manifests";
+            std::optional<alfs::runner::PackageManifest> found_manifest;
+            if (std::filesystem::exists(manifests_dir))
+            {
+                std::vector<std::filesystem::path> manifest_paths;
+                for (const auto &entry :
+                     std::filesystem::directory_iterator(manifests_dir))
+                {
+                    if (entry.is_regular_file() &&
+                        entry.path().extension() == ".json")
+                        manifest_paths.push_back(entry.path());
+                }
+                std::sort(manifest_paths.begin(), manifest_paths.end());
+                for (const auto &path : manifest_paths)
+                {
+                    const auto candidate =
+                        alfs::runner::load_package_manifest(path);
+                    if (candidate.node_id == files_node_id)
+                    {
+                        found_manifest = candidate;
+                        break;
+                    }
+                }
+            }
+            if (!found_manifest)
+                throw std::runtime_error(
+                    "No manifest found for package: " + files_node_id);
+
+            if (files_json)
+            {
+                const nlohmann::json json_doc = *found_manifest;
+                std::cout << json_doc.dump(2) << '\n';
+            }
+            else
+            {
+                std::cout << "Package: " << found_manifest->node_id << " ("
+                          << found_manifest->files.size() << " entries)\n";
+                for (const auto &tracked : found_manifest->files)
+                {
+                    const char type_char =
+                        tracked.type == "dir"       ? 'd'
+                        : tracked.type == "symlink" ? 'l'
+                                                    : 'f';
+                    std::cout << type_char << ' '
+                              << std::oct << std::setw(4) << std::setfill('0')
+                              << tracked.mode << std::dec << ' '
+                              << tracked.uid << ':' << tracked.gid << ' '
+                              << std::setw(10) << std::setfill(' ')
+                              << tracked.size << ' ' << tracked.path;
+                    if (tracked.type == "symlink")
+                        std::cout << " -> " << tracked.symlink_target;
+                    std::cout << '\n';
+                }
+            }
+        }
+        else if (*owner_cmd)
+        {
+            std::string normalized = owner_path;
+            if (normalized.empty() || normalized.front() != '/')
+                normalized = "/" + normalized;
+            while (normalized.size() > 1 && normalized.back() == '/')
+                normalized.pop_back();
+
+            const std::filesystem::path manifests_dir =
+                std::filesystem::path(owner_logs) / "manifests";
+            bool any_owner = false;
+            if (std::filesystem::exists(manifests_dir))
+            {
+                std::vector<std::filesystem::path> manifest_paths;
+                for (const auto &entry :
+                     std::filesystem::directory_iterator(manifests_dir))
+                {
+                    if (entry.is_regular_file() &&
+                        entry.path().extension() == ".json")
+                        manifest_paths.push_back(entry.path());
+                }
+                std::sort(manifest_paths.begin(), manifest_paths.end());
+                for (const auto &path : manifest_paths)
+                {
+                    const auto manifest =
+                        alfs::runner::load_package_manifest(path);
+                    for (const auto &tracked : manifest.files)
+                    {
+                        if (tracked.path == normalized)
+                        {
+                            std::cout << manifest.node_id << ": "
+                                      << tracked.path << " (" << tracked.type
+                                      << ")\n";
+                            any_owner = true;
+                        }
+                    }
+                }
+            }
+            if (!any_owner)
+            {
+                std::cout << "No package manifest owns: " << normalized << '\n';
+                return 1;
+            }
         }
     }
     catch (const std::exception &ex)

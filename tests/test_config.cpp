@@ -251,6 +251,7 @@ packages = ["glfs:mesa"]
     assert(inferred_config.cache_dir.empty());
     assert(inferred_config.mta == "postfix");
     assert(!inferred_config.del_la_files);
+    assert(inferred_config.track_files);
     assert(inferred_config.optimize_preset == "none");
     assert(inferred_config.cflags.empty());
     assert(inferred_config.cxxflags.empty());
@@ -274,6 +275,11 @@ packages = ["glfs:mesa"]
     assert(!inferred_config.root_device_configured);
     assert(!inferred_config.root_fstype_configured);
     std::filesystem::remove(legacy_config_path);
+
+    config.track_files = false;
+    config.save_to_file(config_path.string());
+    auto reloaded_track = DistroConfig::load_from_file(config_path.string());
+    assert(!reloaded_track.track_files);
 
     std::filesystem::remove(config_path);
     std::cout << "All config tests passed!\n";

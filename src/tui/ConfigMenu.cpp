@@ -743,6 +743,10 @@ namespace alfs::tui
             "Delete .la libtool files after chroot builds",
             &config.del_la_files,
             mc_checkbox_option());
+        auto toggle_track_files = Checkbox(
+            "Track installed files per package",
+            &config.track_files,
+            mc_checkbox_option());
         bool updating_optimization_preset = false;
         /// @brief Populates optimization inputs when a built-in preset is selected.
         ///
@@ -943,7 +947,8 @@ namespace alfs::tui
             optimization_ldflags_input,
             optimization_rustflags_input,
             toggle_tests,
-            toggle_del_la_files});
+            toggle_del_la_files,
+            toggle_track_files});
         /// @brief Renders build, test, source-cache, and optimization settings.
         ///
         /// @return The Build settings page.
@@ -963,7 +968,8 @@ namespace alfs::tui
                        render_input_row("LDFLAGS:", optimization_ldflags_input),
                        render_input_row("RUSTFLAGS:", optimization_rustflags_input),
                        toggle_tests->Render(),
-                       toggle_del_la_files->Render()}) |
+                       toggle_del_la_files->Render(),
+                       toggle_track_files->Render()}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
         auto dependencies_page_content = Container::Vertical({

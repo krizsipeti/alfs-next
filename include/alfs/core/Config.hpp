@@ -79,6 +79,8 @@ namespace alfs::core
         bool run_tests = false;
         /// @brief Removes obsolete Libtool archive files after successful chroot package builds.
         bool del_la_files = false;
+        /// @brief Records per-package installed file manifests in logs/manifests/.
+        bool track_files = true;
         /// @brief Optimization preset applied to eligible chroot package builds.
         std::string optimize_preset = "none";
         /// @brief Custom C compiler flags used by the custom optimization preset.
