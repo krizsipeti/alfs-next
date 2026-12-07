@@ -48,4 +48,5 @@ add_test(NAME TuiPackageStateTest COMMAND test_tui_state)
 
 add_executable(test_manifest test_manifest.cpp)
 target_link_libraries(test_manifest PRIVATE alfs_core)
+target_compile_definitions(test_manifest PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_test(NAME PackageManifestTest COMMAND test_manifest)

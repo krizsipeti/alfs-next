@@ -220,6 +220,21 @@ Use `--del-la-files` to remove obsolete `.la` files from `/usr/lib` and
 `/usr/local/lib` after each successful chroot package build. `ImageMagick`
 subdirectories are excluded from cleanup.
 
+Per-package file tracking is enabled by default (`[build].track_files = true`;
+pass `--no-track-files` to disable). For each chroot package build, `alfs-builder`
+snapshots the rootfs before and after installation (excluding `/sources` and
+`/tmp`) and writes a manifest to `logs/manifests/<node-id>.json` recording
+permissions, ownership from `logs/ownership-map.tsv`, symlink targets, and
+SHA-256 digests. Before a full `[REBUILD]`, obsolete files from the package's
+previous manifest are automatically removed (preserving paths still owned by
+other packages), and `[WARN] File conflict` diagnostics are emitted to `stderr`
+if a package overwrites a file tracked by another package:
+
+```sh
+./build/alfs-builder files <node_id> --logs ./logs [--json]
+./build/alfs-builder owner <path> --logs ./logs
+```
+
 The `[build]` optimization settings provide `optimize_preset = "none"`,
 `"safe"`, `"native"`, or `"custom"`. The safe preset uses `-O2 -pipe`; native
 uses `-O3 -pipe -march=native`; custom reads `cflags`, `cxxflags`, `ldflags`,
@@ -331,3 +346,5 @@ the build `sources` directory.
 | `build` | Execute a build plan in the target root filesystem |
 | `status` | Inspect progress, preview `--resume` actions, and report total/remaining SBU and disk space (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |
 | `report` | Compare estimated and measured package time/SBU and rootfs disk deltas (`--plan`, `--rootfs`, `--logs`, `--all`) |
+| `files` | List installed files recorded for a package (`<node_id>`, `--logs`, `--json`) |
+| `owner` | Find which package manifest owns a rootfs path (`<path>`, `--logs`) |

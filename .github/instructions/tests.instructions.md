@@ -15,6 +15,7 @@ applyTo: "tests/**"
   - `test_resume.cpp` – Content-addressed `build-plan/` directory serialization, `logs/build-state.json` schema v7 resume, cascade rebuilds (`--no-cascade`), and grouped-recipe retries
   - `test_status.cpp` – Build progress inspection, resume action previews, setup phases, and grouped-recipe unit progress
   - `test_report.cpp` – Build timing, rootfs disk deltas, SBU calibration, legacy checkpoint metrics, and slowest-node reports
+  - `test_manifest.cpp` – Rootfs snapshot diffing, `PackageManifest` JSON serialization, `uninstall_package_manifest`, clean rebuilds, conflict warnings, and `files`/`owner` CLI subcommands
   - `test_artifact.cpp` – `.tar.zst` archive export, `ALFS-BUILD.json`, and `./sources` exclusion
   - `test_tui_state.cpp` – package hierarchy, navigation restoration, search/selected-only filtering, selection protection, tab counts, and dependency closure
 - Execute all filesystem operations inside isolated temporary directories (`std::filesystem::temp_directory_path()`) and clean them up before test exit.

@@ -10,7 +10,9 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <sys/wait.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace
@@ -34,6 +36,77 @@ namespace
             std::filesystem::remove_all(path, ec);
         }
     };
+
+    /// @brief Result of running a child CLI process.
+    struct CliResult
+    {
+        int exit_code = -1;
+        std::string stdout_text;
+        std::string stderr_text;
+    };
+
+    /// @brief Executes ALFS_BUILDER_PATH with arguments and captures stdout, stderr, and exit code.
+    ///
+    /// @param args Command-line arguments (excluding argv[0]).
+    /// @return Captured exit code, stdout, and stderr.
+    /// @throws std::runtime_error If pipe, fork, or waitpid fails.
+    CliResult run_cli(const std::vector<std::string> &args)
+    {
+        int out_pipe[2];
+        int err_pipe[2];
+        if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0)
+            throw std::runtime_error("pipe() failed in run_cli");
+
+        const pid_t pid = fork();
+        if (pid < 0)
+            throw std::runtime_error("fork() failed in run_cli");
+
+        if (pid == 0)
+        {
+            dup2(out_pipe[1], STDOUT_FILENO);
+            dup2(err_pipe[1], STDERR_FILENO);
+            close(out_pipe[0]);
+            close(out_pipe[1]);
+            close(err_pipe[0]);
+            close(err_pipe[1]);
+
+            std::vector<char *> argv;
+            argv.reserve(args.size() + 2);
+            std::string bin = ALFS_BUILDER_PATH;
+            argv.push_back(bin.data());
+            std::vector<std::string> mutable_args = args;
+            for (std::string &arg : mutable_args)
+                argv.push_back(arg.data());
+            argv.push_back(nullptr);
+
+            execv(bin.c_str(), argv.data());
+            _exit(127);
+        }
+
+        close(out_pipe[1]);
+        close(err_pipe[1]);
+
+        auto read_all = [](int fd)
+        {
+            std::string output;
+            char buffer[4096];
+            ssize_t n = 0;
+            while ((n = read(fd, buffer, sizeof(buffer))) > 0)
+                output.append(buffer, static_cast<std::size_t>(n));
+            close(fd);
+            return output;
+        };
+
+        CliResult result;
+        result.stdout_text = read_all(out_pipe[0]);
+        result.stderr_text = read_all(err_pipe[0]);
+
+        int status = 0;
+        if (waitpid(pid, &status, 0) < 0)
+            throw std::runtime_error("waitpid() failed in run_cli");
+        result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        return result;
+    }
 
     const alfs::runner::TrackedFile *find_entry(
         const alfs::runner::PackageManifest &manifest,
@@ -324,6 +397,45 @@ int main()
     assert(err_output.find("[WARN] File conflict:") != std::string::npos);
     assert(err_output.find("lfs:pkg-b") != std::string::npos);
     assert(err_output.find("lfs:pkg-a") != std::string::npos);
+
+    // CLI integration tests for `files` and `owner`
+    const CliResult files_ok = run_cli(
+        {"files", "lfs:pkg-a", "--logs", rebuild_logs.string()});
+    assert(files_ok.exit_code == 0);
+    assert(files_ok.stdout_text.find("Package: lfs:pkg-a") != std::string::npos);
+    assert(files_ok.stdout_text.find("/usr/bin/v2-only") != std::string::npos);
+    assert(files_ok.stdout_text.find("/usr/bin/common") != std::string::npos);
+    assert(files_ok.stdout_text.find("/usr/bin/v1-only") == std::string::npos);
+
+    const CliResult files_json = run_cli(
+        {"files", "lfs:pkg-a", "--logs", rebuild_logs.string(), "--json"});
+    assert(files_json.exit_code == 0);
+    const nlohmann::json parsed_files_json =
+        nlohmann::json::parse(files_json.stdout_text);
+    assert(parsed_files_json.at("node_id").get<std::string>() == "lfs:pkg-a");
+
+    const CliResult files_missing = run_cli(
+        {"files", "lfs:nonexistent", "--logs", rebuild_logs.string()});
+    assert(files_missing.exit_code == 1);
+
+    const CliResult owner_common = run_cli(
+        {"owner", "/usr/bin/common", "--logs", rebuild_logs.string()});
+    assert(owner_common.exit_code == 0);
+    assert(owner_common.stdout_text.find("lfs:pkg-a") != std::string::npos);
+    assert(owner_common.stdout_text.find("lfs:pkg-b") != std::string::npos);
+
+    const CliResult owner_norm = run_cli(
+        {"owner", "usr/bin/v2-only/", "--logs", rebuild_logs.string()});
+    assert(owner_norm.exit_code == 0);
+    assert(owner_norm.stdout_text.find("lfs:pkg-a: /usr/bin/v2-only (file)") !=
+           std::string::npos);
+
+    const CliResult owner_none = run_cli(
+        {"owner", "/usr/bin/unowned", "--logs", rebuild_logs.string()});
+    assert(owner_none.exit_code == 1);
+    assert(owner_none.stdout_text.find(
+               "No package manifest owns: /usr/bin/unowned") !=
+           std::string::npos);
 
     std::cout << "All package manifest tests passed!\n";
     return 0;
