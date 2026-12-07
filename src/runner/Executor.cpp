@@ -92,6 +92,72 @@ namespace alfs::runner
             }
         }
 
+        /// @brief Sums regular-file bytes under rootfs without following links or counting sources.
+        ///
+        /// @param rootfs Target root filesystem to measure.
+        /// @param sources Source tree excluded from the installed-rootfs measurement.
+        /// @return Total regular-file size in bytes.
+        /// @throws std::runtime_error If rootfs traversal or file-size inspection fails.
+        std::uintmax_t compute_rootfs_used_bytes(
+            const std::filesystem::path &rootfs,
+            const std::filesystem::path &sources)
+        {
+            const std::filesystem::path normalized_rootfs =
+                std::filesystem::absolute(rootfs).lexically_normal();
+            const std::filesystem::path normalized_sources =
+                std::filesystem::absolute(sources).lexically_normal();
+            std::error_code error;
+            std::filesystem::recursive_directory_iterator current(
+                normalized_rootfs, std::filesystem::directory_options::none, error);
+            if (error)
+            {
+                throw std::runtime_error(
+                    "Unable to inspect rootfs " + normalized_rootfs.string() +
+                    ": " + error.message());
+            }
+
+            const std::filesystem::recursive_directory_iterator end;
+            std::uintmax_t total_bytes = 0;
+            while (current != end)
+            {
+                const std::filesystem::path entry_path = current->path();
+                const std::filesystem::file_status status =
+                    current->symlink_status(error);
+                if (error)
+                {
+                    throw std::runtime_error(
+                        "Unable to inspect rootfs entry " + entry_path.string() +
+                        ": " + error.message());
+                }
+
+                if (entry_path == normalized_sources)
+                {
+                    if (std::filesystem::is_directory(status))
+                        current.disable_recursion_pending();
+                }
+                else if (std::filesystem::is_regular_file(status))
+                {
+                    const std::uintmax_t file_bytes = current->file_size(error);
+                    if (error)
+                    {
+                        throw std::runtime_error(
+                            "Unable to measure rootfs file " + entry_path.string() +
+                            ": " + error.message());
+                    }
+                    total_bytes += file_bytes;
+                }
+
+                current.increment(error);
+                if (error)
+                {
+                    throw std::runtime_error(
+                        "Unable to continue rootfs traversal at " +
+                        normalized_rootfs.string() + ": " + error.message());
+                }
+            }
+            return total_bytes;
+        }
+
         int run_command(const std::vector<std::string> &args)
         {
             pid_t pid = fork();
@@ -1898,7 +1964,31 @@ namespace alfs::runner
                 continue;
             }
 
+            const std::uintmax_t rootfs_bytes_before =
+                compute_rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir);
             const auto start = std::chrono::steady_clock::now();
+            /// @brief Records package duration and signed rootfs disk change in node state.
+            ///
+            /// @return Elapsed package duration in whole seconds.
+            /// @throws std::runtime_error If rootfs traversal fails.
+            const auto record_package_metrics = [&]()
+            {
+                const auto elapsed_seconds =
+                    std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+                const std::uintmax_t rootfs_bytes_after =
+                    compute_rootfs_used_bytes(
+                        opts_.rootfs_dir, opts_.sources_dir);
+                const double disk_delta_mb =
+                    (static_cast<long double>(rootfs_bytes_after) -
+                     static_cast<long double>(rootfs_bytes_before)) /
+                    (1024.0L * 1024.0L);
+                node_state["elapsed_seconds"] =
+                    static_cast<std::int64_t>(elapsed_seconds);
+                node_state["disk_delta_mb"] = disk_delta_mb;
+                return elapsed_seconds;
+            };
             const std::filesystem::path package_log_path =
                 opts_.log_dir / "packages" /
                 (sanitize_package_id(node.node_id) + ".log");
@@ -2062,6 +2152,7 @@ namespace alfs::runner
             const auto persist_failed_step = [&](const core::BuildStep &step)
             {
                 node_state["status"] = "failed";
+                record_package_metrics();
                 if (!step.resume_unit.empty())
                 {
                     const nlohmann::json failed_unit = {
@@ -2105,6 +2196,7 @@ namespace alfs::runner
                                   << " failed with exit code " << rc << "\n";
                         print_package_log_tail(package_log_path);
                         node_state["status"] = "failed";
+                        record_package_metrics();
                         persist_node_state();
                         return false;
                     }
@@ -2180,10 +2272,9 @@ namespace alfs::runner
                         extracted_source_dir->string() + ": " +
                         cleanup_error.message());
             }
-            const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
-                                     std::chrono::steady_clock::now() - start)
-                                     .count();
-            std::cout << "[OK]    " << node.node_id << " finished in " << elapsed << "s\n";
+            const auto elapsed_seconds = record_package_metrics();
+            std::cout << "[OK]    " << node.node_id << " finished in "
+                      << elapsed_seconds << "s\n";
             if (!opts_.dry_run)
             {
                 node_state["status"] = "completed";

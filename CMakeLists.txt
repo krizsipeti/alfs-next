@@ -48,6 +48,7 @@ add_library(alfs_core STATIC
     src/parser/BootstrapSetup.cpp
     src/runner/NamespaceJail.cpp
     src/runner/BuildStatus.cpp
+    src/runner/BuildReport.cpp
     src/runner/Executor.cpp
 )
 

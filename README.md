@@ -270,6 +270,20 @@ target rootfs, and checkpoint directory respectively. The report includes the
 plan's total estimated SBU and the remaining estimate for nodes that will build
 or rebuild, as well as total and remaining estimated installed disk space.
 
+Generate an actual-versus-estimated build report from the same checkpoint:
+
+```sh
+./build/alfs-builder report --plan build-plan --rootfs /mnt/lfs --logs ./logs
+```
+
+The report uses the recorded duration of the first completed LFS or MLFS
+`ch-tools-binutils-pass1` node as its measured 1 SBU baseline, then compares
+estimated and actual SBU and rootfs disk deltas. It also lists the ten slowest
+measured packages. Use `--all` to include every package in execution order;
+`--plan`, `--rootfs`, and `--logs` choose the plan, target rootfs, and checkpoint
+directory. Older schema-v7 checkpoints without timing or disk-delta fields
+remain readable, but those actual measurements are shown as unavailable.
+
 Build execution changes the target root filesystem and writes the output
 archive. Review the plan and commands before running it. The archive is
 intended to be extracted as root onto the installation mount point; it excludes
@@ -285,3 +299,4 @@ the build `sources` directory.
 | `plan` | Resolve selected packages and dependencies into a build plan and report total SBU and disk space |
 | `build` | Execute a build plan in the target root filesystem |
 | `status` | Inspect progress, preview `--resume` actions, and report total/remaining SBU and disk space (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |
+| `report` | Compare estimated and measured package time/SBU and rootfs disk deltas (`--plan`, `--rootfs`, `--logs`, `--all`) |

@@ -7,6 +7,7 @@
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/BuildStatus.hpp"
+#include "alfs/runner/BuildReport.hpp"
 #include <CLI/CLI.hpp>
 #include <algorithm>
 #include <cctype>
@@ -132,6 +133,17 @@ int main(int argc, char **argv)
                          "Preview without rebuilding dependent packages");
     status_cmd->add_flag("-v,--verbose", status_verbose,
                          "List all nodes, including skipped nodes");
+
+    std::string report_plan = "build-plan";
+    std::string report_logs = "./logs";
+    bool report_all_nodes = false;
+    auto *report_cmd = app.add_subcommand(
+        "report", "Generate an actual vs. estimated SBU and disk-space report from build logs");
+    report_cmd->add_option("-p,--plan", report_plan, "Input build-plan directory");
+    report_cmd->add_option("--rootfs", build_opts.rootfs_dir, "Target LFS rootfs directory");
+    report_cmd->add_option("--logs", report_logs, "Directory containing build-state.json");
+    report_cmd->add_flag("-a,--all", report_all_nodes,
+                         "Show all nodes in execution order");
 
     CLI11_PARSE(app, argc, argv);
     build_opts.cascade_rebuild = !no_cascade;
@@ -288,6 +300,15 @@ int main(int argc, char **argv)
             const auto plan = alfs::core::load_build_plan(status_plan);
             const auto report = alfs::runner::inspect_build_status(plan, build_opts);
             std::cout << alfs::runner::format_build_status(report, status_verbose);
+        }
+        else if (*report_cmd)
+        {
+            build_opts.log_dir = report_logs;
+            const auto plan = alfs::core::load_build_plan(report_plan);
+            const auto report =
+                alfs::runner::generate_build_report(plan, build_opts);
+            std::cout << alfs::runner::format_build_report(
+                report, report_all_nodes);
         }
     }
     catch (const std::exception &ex)
