@@ -327,6 +327,12 @@ namespace alfs::tui
         std::string target_arch = config.target_arch;
         std::string jobs_text = std::to_string(config.jobs);
         std::string cache_dir = config.cache_dir;
+        const core::OptimizationFlags initial_optimization =
+            config.effective_optimization_flags();
+        std::string optimization_cflags = initial_optimization.cflags;
+        std::string optimization_cxxflags = initial_optimization.cxxflags;
+        std::string optimization_ldflags = initial_optimization.ldflags;
+        std::string optimization_rustflags = initial_optimization.rustflags;
         std::string hostname = config.hostname;
         std::string timezone = config.timezone;
         std::string locale = config.locale;
@@ -351,6 +357,10 @@ namespace alfs::tui
         const std::array<std::string, 2> init_systems = {"systemd", "sysv"};
         const std::array<std::string, 4> mta_values = {
             "postfix", "sendmail", "exim", ""};
+        const std::array<std::string, 4> optimization_presets = {
+            "none", "safe", "native", "custom"};
+        const std::vector<std::string> optimization_preset_labels = {
+            "none", "safe (-O2)", "native (-O3 -march=native)", "custom"};
         const std::vector<std::string> mta_labels = {
             "postfix", "sendmail", "exim", "none"};
         const auto configured_profile = std::find(profiles.begin(), profiles.end(), config.profile);
@@ -364,6 +374,14 @@ namespace alfs::tui
                                ? 0
                                : static_cast<int>(
                                      configured_mta - mta_values.begin());
+        const auto configured_optimization = std::find(
+            optimization_presets.begin(), optimization_presets.end(),
+            config.optimize_preset);
+        int selected_optimization_preset =
+            configured_optimization == optimization_presets.end()
+                ? 0
+                : static_cast<int>(
+                      configured_optimization - optimization_presets.begin());
         auto profile_selector = Radiobox(
             profile_labels, &selected_profile, mc_radiobox_option());
         auto init_system_selector = Radiobox(
@@ -721,6 +739,59 @@ namespace alfs::tui
             "Delete .la libtool files after chroot builds",
             &config.del_la_files,
             mc_checkbox_option());
+        bool updating_optimization_preset = false;
+        /// @brief Populates optimization inputs when a built-in preset is selected.
+        ///
+        /// @return None.
+        /// @throws std::runtime_error If the preset is not supported.
+        auto update_optimization_preset = [&]
+        {
+            if (selected_optimization_preset < 0 ||
+                selected_optimization_preset >=
+                    static_cast<int>(optimization_presets.size()) ||
+                optimization_presets[static_cast<std::size_t>(
+                    selected_optimization_preset)] == "custom")
+                return;
+            updating_optimization_preset = true;
+            core::DistroConfig preset_config = config;
+            preset_config.optimize_preset =
+                optimization_presets[static_cast<std::size_t>(
+                    selected_optimization_preset)];
+            const core::OptimizationFlags flags =
+                preset_config.effective_optimization_flags();
+            optimization_cflags = flags.cflags;
+            optimization_cxxflags = flags.cxxflags;
+            optimization_ldflags = flags.ldflags;
+            optimization_rustflags = flags.rustflags;
+            updating_optimization_preset = false;
+        };
+        RadioboxOption optimization_preset_option = mc_radiobox_option();
+        optimization_preset_option.on_change = update_optimization_preset;
+        auto optimization_preset_selector = Radiobox(
+            optimization_preset_labels, &selected_optimization_preset,
+            optimization_preset_option);
+        InputOption optimization_input_option = mc_input_option();
+        /// @brief Switches the preset selection to custom when a flag is edited.
+        ///
+        /// @return None.
+        /// @throws None.
+        optimization_input_option.on_change = [&]
+        {
+            if (!updating_optimization_preset)
+                selected_optimization_preset = 3;
+        };
+        auto optimization_cflags_input = Input(
+            &optimization_cflags, "-O3 -pipe -march=native",
+            optimization_input_option);
+        auto optimization_cxxflags_input = Input(
+            &optimization_cxxflags, "-O3 -pipe -march=native",
+            optimization_input_option);
+        auto optimization_ldflags_input = Input(
+            &optimization_ldflags, "-Wl,-O1,--as-needed",
+            optimization_input_option);
+        auto optimization_rustflags_input = Input(
+            &optimization_rustflags, "-C target-cpu=native -C opt-level=3",
+            optimization_input_option);
 
         auto render_input_row = [](std::string_view label, const Component &input)
         {
@@ -861,9 +932,14 @@ namespace alfs::tui
             settings_back_menus[3],
             jobs_input,
             cache_dir_input,
+            optimization_preset_selector,
+            optimization_cflags_input,
+            optimization_cxxflags_input,
+            optimization_ldflags_input,
+            optimization_rustflags_input,
             toggle_tests,
             toggle_del_la_files});
-        /// @brief Renders build settings, including the optional persistent source cache path.
+        /// @brief Renders build, test, source-cache, and optimization settings.
         ///
         /// @return The Build settings page.
         /// @throws None.
@@ -875,6 +951,12 @@ namespace alfs::tui
                        settings_back_menus[3]->Render(),
                        render_input_row("Parallel jobs:", jobs_input),
                        render_input_row("Source cache directory:", cache_dir_input),
+                       text("Optimization preset"),
+                       optimization_preset_selector->Render(),
+                       render_input_row("CFLAGS:", optimization_cflags_input),
+                       render_input_row("CXXFLAGS:", optimization_cxxflags_input),
+                       render_input_row("LDFLAGS:", optimization_ldflags_input),
+                       render_input_row("RUSTFLAGS:", optimization_rustflags_input),
                        toggle_tests->Render(),
                        toggle_del_la_files->Render()}) |
                    flex | kMcPanelBackground | kMcFrame; });
@@ -923,7 +1005,9 @@ namespace alfs::tui
 
         const Components text_inputs = {
             search_box, name_input, architecture_input, jobs_input,
-            cache_dir_input,
+            cache_dir_input, optimization_cflags_input,
+            optimization_cxxflags_input, optimization_ldflags_input,
+            optimization_rustflags_input,
             hostname_input, timezone_input, locale_input, keymap_input,
             paper_size_input, kernel_config_input, root_device_input,
             root_fstype_input, network_device_input, ip_address_input,
@@ -952,6 +1036,29 @@ namespace alfs::tui
                 config_error = "MTA selection is invalid.";
                 return false;
             }
+            if (selected_optimization_preset < 0 ||
+                selected_optimization_preset >=
+                    static_cast<int>(optimization_presets.size()))
+            {
+                config_error = "Optimization preset selection is invalid.";
+                return false;
+            }
+            const std::array<std::string_view, 4> optimization_values = {
+                optimization_cflags, optimization_cxxflags,
+                optimization_ldflags, optimization_rustflags};
+            if (std::any_of(
+                    optimization_values.begin(), optimization_values.end(),
+                    [](std::string_view value)
+                    {
+                        return value.find_first_of("\r\n") !=
+                                   std::string_view::npos ||
+                               value.find('\0') != std::string_view::npos;
+                    }))
+            {
+                config_error =
+                    "Optimization flags must not contain newline or NUL characters.";
+                return false;
+            }
             int jobs = 0;
             const auto parsed_jobs = std::from_chars(
                 jobs_text.data(), jobs_text.data() + jobs_text.size(), jobs);
@@ -966,6 +1073,12 @@ namespace alfs::tui
             config.target_arch = target_arch;
             config.jobs = jobs;
             config.cache_dir = cache_dir;
+            config.optimize_preset = optimization_presets[
+                static_cast<std::size_t>(selected_optimization_preset)];
+            config.cflags = optimization_cflags;
+            config.cxxflags = optimization_cxxflags;
+            config.ldflags = optimization_ldflags;
+            config.rustflags = optimization_rustflags;
             config.mta = mta_values[static_cast<std::size_t>(selected_mta)];
             config.hostname = hostname;
             config.timezone = timezone;

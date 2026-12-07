@@ -1,7 +1,9 @@
 #include "alfs/runner/BuildStatus.hpp"
+#include "alfs/runner/Optimization.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -158,6 +160,8 @@ namespace alfs::runner
         opts.sources_dir = std::filesystem::absolute(opts.sources_dir).lexically_normal();
         opts.output_file = std::filesystem::absolute(opts.output_file).lexically_normal();
         opts.log_dir = std::filesystem::absolute(opts.log_dir).lexically_normal();
+        opts.opt_blacklist_path =
+            std::filesystem::absolute(opts.opt_blacklist_path).lexically_normal();
         if (!opts.cache_dir.empty())
         {
             opts.cache_dir = std::filesystem::absolute(opts.cache_dir).lexically_normal();
@@ -244,6 +248,7 @@ namespace alfs::runner
             normalized.rootfs_dir,
             normalized.sources_dir,
             plan);
+        const OptimizationPolicy optimization_policy(normalized);
 
         BuildStatusReport report;
         report.distro_name = plan.distro_name;
@@ -263,6 +268,10 @@ namespace alfs::runner
         for (const std::string &node_id : plan.execution_order)
         {
             const core::PackageNode &node = plan.nodes.at(node_id);
+            const std::optional<core::PackageNode> optimized_node =
+                optimization_policy.apply(node);
+            const core::PackageNode &effective_node =
+                optimized_node ? *optimized_node : node;
             const nlohmann::json previous_state =
                 saved_node_state(checkpoint.packages, node_id);
             const bool has_saved_node = checkpoint.packages.contains(node_id);
@@ -272,7 +281,8 @@ namespace alfs::runner
                 node.context == core::ExecContext::HostCrossUser
                     ? effective_env_preamble
                     : std::string{};
-            const std::string node_hash = node.compute_node_hash(inherited_env);
+            const std::string node_hash =
+                effective_node.compute_node_hash(inherited_env);
             const bool dependency_rebuilt = normalized.cascade_rebuild &&
                 std::any_of(
                     node.resolved_dependencies.begin(), node.resolved_dependencies.end(),
@@ -357,7 +367,7 @@ namespace alfs::runner
                 node_status.action != BuildNodeAction::Skip)
             {
                 node_status.completed_units = completed_unit_prefix(
-                    node, previous_state, inherited_env);
+                    effective_node, previous_state, inherited_env);
                 if (dependency_rebuilt || run_tests_enabled)
                 {
                     node_status.completed_units = 0;

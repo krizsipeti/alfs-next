@@ -34,6 +34,11 @@ mta = "postfix" # postfix, sendmail, exim, or "" to leave server-mail unresolved
 run_tests = false
 cache_dir = "" # Optional persistent cache for verified source archives and patches
 del_la_files = false # Remove obsolete .la files after successful chroot package builds
+optimize_preset = "none" # none, safe (-O2), native (-O3 -march=native), or custom
+cflags = "" # Custom preset only, e.g. "-O3 -pipe -march=native"
+cxxflags = "" # Custom preset only, e.g. "-O3 -pipe -march=native"
+ldflags = "" # Custom preset only, e.g. "-Wl,-O1,--as-needed"
+rustflags = "" # Custom preset only, e.g. "-C target-cpu=native -C opt-level=3"
 
 [system]
 hostname = "lfs"

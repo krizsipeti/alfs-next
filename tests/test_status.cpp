@@ -383,6 +383,52 @@ namespace
         }
         require(profile_rejected, "Profile mismatch must reject the checkpoint.");
     }
+
+    /// @brief Checks optimization changes rebuild only eligible chroot package nodes.
+    ///
+    /// @return No value.
+    /// @throws std::runtime_error If a status assertion fails.
+    void test_optimization_flags_hash_only_eligible_packages()
+    {
+        TemporaryDirectory temporary;
+        auto plan = make_plan({
+            {"lfs:host-tool", {}},
+            {"lfs:ch-system-glibc", {}},
+            {"blfs:sample", {}}});
+        plan.nodes.at("lfs:host-tool").context =
+            alfs::core::ExecContext::HostCrossUser;
+        plan.nodes.at("lfs:ch-system-glibc").context =
+            alfs::core::ExecContext::ChrootRoot;
+        plan.nodes.at("lfs:ch-system-glibc").xml_id =
+            "ch-system-glibc";
+        plan.nodes.at("blfs:sample").context =
+            alfs::core::ExecContext::ChrootRoot;
+        plan.nodes.at("blfs:sample").xml_id = "sample";
+
+        auto options = make_options(temporary.path);
+        options.cflags = "-O3 -march=native";
+        options.opt_blacklist_path = temporary.path / "opt_blacklist.toml";
+        {
+            std::ofstream blacklist(options.opt_blacklist_path);
+            blacklist << "packages = [\"ch-system-glibc\"]\n";
+        }
+
+        nlohmann::json packages = nlohmann::json::object();
+        for (const std::string &node_id : plan.execution_order)
+            packages[node_id] = package_state(plan.nodes.at(node_id));
+        write_checkpoint(options, plan, packages);
+
+        const auto report =
+            alfs::runner::inspect_build_status(plan, options);
+        require(
+            find_node(report, "lfs:host-tool").action ==
+                    alfs::runner::BuildNodeAction::Skip &&
+                find_node(report, "lfs:ch-system-glibc").action ==
+                    alfs::runner::BuildNodeAction::Skip &&
+                find_node(report, "blfs:sample").action ==
+                    alfs::runner::BuildNodeAction::Rebuild,
+            "Optimization changes must hash only eligible, non-blacklisted chroot packages.");
+    }
 } // namespace
 
 /// @brief Runs the build-status inspection tests.
@@ -396,6 +442,7 @@ int main()
     test_enabling_tests_is_a_rebuild_reason();
     test_grouped_recipe_unit_progress();
     test_checkpoint_environment_mismatch();
+    test_optimization_flags_hash_only_eligible_packages();
     std::cout << "Build status test passed!\n";
     return 0;
 }

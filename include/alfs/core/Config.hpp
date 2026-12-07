@@ -8,6 +8,19 @@ namespace alfs::core
     /// @brief Build-plan system settings type updated by explicit TOML overrides.
     struct SystemConfig;
 
+    /// @brief Compiler and linker flags resolved from a build optimization preset.
+    struct OptimizationFlags
+    {
+        /// @brief C compiler flags.
+        std::string cflags;
+        /// @brief C++ compiler flags.
+        std::string cxxflags;
+        /// @brief Linker flags.
+        std::string ldflags;
+        /// @brief Rust compiler flags.
+        std::string rustflags;
+    };
+
     /// @brief Checks whether a profile name is supported by the planner.
     ///
     /// @param profile Profile identifier to validate.
@@ -66,6 +79,16 @@ namespace alfs::core
         bool run_tests = false;
         /// @brief Removes obsolete Libtool archive files after successful chroot package builds.
         bool del_la_files = false;
+        /// @brief Optimization preset applied to eligible chroot package builds.
+        std::string optimize_preset = "none";
+        /// @brief Custom C compiler flags used by the custom optimization preset.
+        std::string cflags;
+        /// @brief Custom C++ compiler flags used by the custom optimization preset.
+        std::string cxxflags;
+        /// @brief Custom linker flags used by the custom optimization preset.
+        std::string ldflags;
+        /// @brief Custom Rust compiler flags used by the custom optimization preset.
+        std::string rustflags;
 
         std::string hostname = "lfs";
         std::string timezone = "UTC";
@@ -128,5 +151,11 @@ namespace alfs::core
         ///
         /// @param system System settings stored in the loaded build plan.
         void apply_system_overrides(SystemConfig &system) const;
+
+        /// @brief Resolves the selected optimization preset into four environment flags.
+        ///
+        /// @return Empty, safe, native, or user-supplied compiler and linker flags.
+        /// @throws std::runtime_error If optimize_preset is not a supported value.
+        [[nodiscard]] OptimizationFlags effective_optimization_flags() const;
     };
 } // namespace alfs::core

@@ -71,6 +71,11 @@ namespace alfs::core
             read_value(*build, "run_tests", cfg.run_tests);
             read_value(*build, "cache_dir", cfg.cache_dir);
             read_value(*build, "del_la_files", cfg.del_la_files);
+            read_value(*build, "optimize_preset", cfg.optimize_preset);
+            read_value(*build, "cflags", cfg.cflags);
+            read_value(*build, "cxxflags", cfg.cxxflags);
+            read_value(*build, "ldflags", cfg.ldflags);
+            read_value(*build, "rustflags", cfg.rustflags);
         }
 
         if (auto system = tbl["system"].as_table())
@@ -166,7 +171,12 @@ namespace alfs::core
             {"build", toml::table{
                           {"run_tests", run_tests},
                           {"cache_dir", cache_dir},
-                          {"del_la_files", del_la_files}}},
+                          {"del_la_files", del_la_files},
+                          {"optimize_preset", optimize_preset},
+                          {"cflags", cflags},
+                          {"cxxflags", cxxflags},
+                          {"ldflags", ldflags},
+                          {"rustflags", rustflags}}},
             {"system", toml::table{
                            {"hostname", hostname},
                            {"timezone", timezone},
@@ -220,5 +230,38 @@ namespace alfs::core
             system.dns_server = dns_server;
         if (domain_name_configured)
             system.domain_name = domain_name;
+    }
+
+    /// @brief Resolves the selected optimization preset into concrete environment flags.
+    ///
+    /// @return Flags for none, safe, native, or custom optimization.
+    /// @throws std::runtime_error If optimize_preset is not supported.
+    OptimizationFlags DistroConfig::effective_optimization_flags() const
+    {
+        if (optimize_preset == "none")
+            return {};
+        if (optimize_preset == "safe")
+        {
+            return {
+                "-O2 -pipe",
+                "-O2 -pipe",
+                "-Wl,-O1,--as-needed",
+                "-C opt-level=2"};
+        }
+        if (optimize_preset == "native")
+        {
+            return {
+                "-O3 -pipe -march=native",
+                "-O3 -pipe -march=native",
+                "-Wl,-O1,--as-needed",
+                "-C target-cpu=native -C opt-level=3"};
+        }
+        if (optimize_preset == "custom")
+        {
+            return {cflags, cxxflags, ldflags, rustflags};
+        }
+        throw std::runtime_error(
+            "Unsupported optimization preset '" + optimize_preset +
+            "'; expected none, safe, native, or custom.");
     }
 } // namespace alfs::core

@@ -2,6 +2,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include <filesystem>
+#include <string>
 
 namespace alfs::runner
 {
@@ -23,6 +24,16 @@ namespace alfs::runner
         bool cascade_rebuild = true;
         /// @brief Removes obsolete .la files after successful chroot-context packages.
         bool del_la_files = false;
+        /// @brief C compiler optimization flags for eligible chroot packages.
+        std::string cflags;
+        /// @brief C++ compiler optimization flags for eligible chroot packages.
+        std::string cxxflags;
+        /// @brief Linker optimization flags for eligible chroot packages.
+        std::string ldflags;
+        /// @brief Rust compiler optimization flags for eligible chroot packages.
+        std::string rustflags;
+        /// @brief TOML file listing packages that must use upstream default flags.
+        std::filesystem::path opt_blacklist_path = "rules/opt_blacklist.toml";
     };
 
     /// @brief Executes a build plan in isolated package and system environments.

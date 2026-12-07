@@ -107,6 +107,9 @@ int main(int argc, char **argv)
     auto *cache_dir_option = build_cmd->add_option(
         "--cache-dir", build_opts.cache_dir,
         "Optional directory for caching downloaded source archives");
+    build_cmd->add_option(
+        "--opt-blacklist", build_opts.opt_blacklist_path,
+        "TOML package list that disables optimization flags");
     build_cmd->add_option("--output", build_opts.output_file, "Output rootfs archive (.tar.zst)");
     build_cmd->add_option("-j,--jobs", jobs_override, "Parallel build jobs (overrides config)")
         ->check(CLI::PositiveNumber);
@@ -131,6 +134,9 @@ int main(int argc, char **argv)
     status_cmd->add_option("-c,--config", cfg_path, "Optional configuration for default run_tests");
     status_cmd->add_option("--rootfs", build_opts.rootfs_dir, "Target LFS rootfs directory");
     status_cmd->add_option("--logs", status_logs, "Directory containing build-state.json");
+    status_cmd->add_option(
+        "--opt-blacklist", build_opts.opt_blacklist_path,
+        "TOML package list that disables optimization flags");
     status_cmd->add_flag("--tests", build_opts.run_tests, "Preview with package tests enabled");
     status_cmd->add_flag("--no-cascade", no_cascade,
                          "Preview without rebuilding dependent packages");
@@ -285,6 +291,11 @@ int main(int argc, char **argv)
                 build_opts.run_tests = cfg.run_tests || build_opts.run_tests;
                 build_opts.del_la_files =
                     cfg.del_la_files || build_opts.del_la_files;
+                const auto optimization = cfg.effective_optimization_flags();
+                build_opts.cflags = optimization.cflags;
+                build_opts.cxxflags = optimization.cxxflags;
+                build_opts.ldflags = optimization.ldflags;
+                build_opts.rustflags = optimization.rustflags;
                 if (cache_dir_option->count() == 0)
                 {
                     build_opts.cache_dir = cfg.cache_dir;
@@ -305,6 +316,11 @@ int main(int argc, char **argv)
             {
                 const auto cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
                 build_opts.run_tests = cfg.run_tests || build_opts.run_tests;
+                const auto optimization = cfg.effective_optimization_flags();
+                build_opts.cflags = optimization.cflags;
+                build_opts.cxxflags = optimization.cxxflags;
+                build_opts.ldflags = optimization.ldflags;
+                build_opts.rustflags = optimization.rustflags;
             }
             build_opts.log_dir = status_logs;
             const auto plan = alfs::core::load_build_plan(status_plan);

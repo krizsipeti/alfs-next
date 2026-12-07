@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 
 /// @brief Verifies configuration parsing, source-cache round trips, and repository defaults.
 ///
@@ -33,6 +34,11 @@ profile = "glfs"
 run_tests = true
 cache_dir = "./test-source-cache"
 del_la_files = true
+optimize_preset = "custom"
+cflags = "-O3 -pipe -march=native"
+cxxflags = "-O3 -pipe -march=native"
+ldflags = "-Wl,-O1,--as-needed"
+rustflags = "-C target-cpu=native -C opt-level=3"
 [dependencies]
 include_recommended = true
 include_optional = false
@@ -71,6 +77,47 @@ glfs_branch = ""
     assert(config.run_tests);
     assert(config.cache_dir == "./test-source-cache");
     assert(config.del_la_files);
+    assert(config.optimize_preset == "custom");
+    assert(config.cflags == "-O3 -pipe -march=native");
+    assert(config.cxxflags == "-O3 -pipe -march=native");
+    assert(config.ldflags == "-Wl,-O1,--as-needed");
+    assert(config.rustflags == "-C target-cpu=native -C opt-level=3");
+    const OptimizationFlags custom_flags =
+        config.effective_optimization_flags();
+    assert(custom_flags.cflags == config.cflags);
+    assert(custom_flags.cxxflags == config.cxxflags);
+    assert(custom_flags.ldflags == config.ldflags);
+    assert(custom_flags.rustflags == config.rustflags);
+    DistroConfig preset_config;
+    const OptimizationFlags none_flags =
+        preset_config.effective_optimization_flags();
+    assert(none_flags.cflags.empty() && none_flags.cxxflags.empty() &&
+           none_flags.ldflags.empty() && none_flags.rustflags.empty());
+    preset_config.optimize_preset = "safe";
+    const OptimizationFlags safe_flags =
+        preset_config.effective_optimization_flags();
+    assert(safe_flags.cflags == "-O2 -pipe");
+    assert(safe_flags.cxxflags == "-O2 -pipe");
+    assert(safe_flags.ldflags == "-Wl,-O1,--as-needed");
+    assert(safe_flags.rustflags == "-C opt-level=2");
+    preset_config.optimize_preset = "native";
+    const OptimizationFlags native_flags =
+        preset_config.effective_optimization_flags();
+    assert(native_flags.cflags == "-O3 -pipe -march=native");
+    assert(native_flags.cxxflags == "-O3 -pipe -march=native");
+    assert(native_flags.ldflags == "-Wl,-O1,--as-needed");
+    assert(native_flags.rustflags == "-C target-cpu=native -C opt-level=3");
+    preset_config.optimize_preset = "invalid";
+    bool invalid_preset_rejected = false;
+    try
+    {
+        (void)preset_config.effective_optimization_flags();
+    }
+    catch (const std::runtime_error &)
+    {
+        invalid_preset_rejected = true;
+    }
+    assert(invalid_preset_rejected);
     assert(config.mta == "exim");
     assert(config.network_device == "enp0s3");
     assert(config.ip_address == "192.168.1.10/24");
@@ -134,6 +181,11 @@ glfs_branch = ""
     assert(saved_config.run_tests);
     assert(saved_config.cache_dir == "./test-source-cache");
     assert(saved_config.del_la_files);
+    assert(saved_config.optimize_preset == "custom");
+    assert(saved_config.cflags == "-O3 -pipe -march=native");
+    assert(saved_config.cxxflags == "-O3 -pipe -march=native");
+    assert(saved_config.ldflags == "-Wl,-O1,--as-needed");
+    assert(saved_config.rustflags == "-C target-cpu=native -C opt-level=3");
     assert(saved_config.mta == "exim");
     assert(saved_config.hostname == "builder-host");
     assert(saved_config.timezone == "Europe/Helsinki");
@@ -199,6 +251,11 @@ packages = ["glfs:mesa"]
     assert(inferred_config.cache_dir.empty());
     assert(inferred_config.mta == "postfix");
     assert(!inferred_config.del_la_files);
+    assert(inferred_config.optimize_preset == "none");
+    assert(inferred_config.cflags.empty());
+    assert(inferred_config.cxxflags.empty());
+    assert(inferred_config.ldflags.empty());
+    assert(inferred_config.rustflags.empty());
     assert(inferred_config.network_device.empty());
     assert(inferred_config.ip_address.empty());
     assert(inferred_config.gateway.empty());

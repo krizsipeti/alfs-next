@@ -1,0 +1,20 @@
+# Packages with sensitive toolchain or low-level behavior retain upstream defaults.
+# Match entries against either a node_id or an XML package ID.
+packages = [
+    "ch-tools-binutils-pass1",
+    "ch-tools-binutils-pass2",
+    "ch-tools-gcc-pass1",
+    "ch-tools-gcc-pass2",
+    "ch-tools-glibc",
+    "ch-system-binutils",
+    "ch-system-gcc",
+    "ch-system-glibc",
+    "ch-system-grub",
+    "ch-system-perl",
+    "binutils",
+    "gcc",
+    "glibc",
+    "grub",
+    "perl",
+    "valgrind",
+]

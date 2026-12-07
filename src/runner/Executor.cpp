@@ -1,5 +1,6 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/BuildStatus.hpp"
+#include "alfs/runner/Optimization.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/parser/HostRequirements.hpp"
 #include <curl/curl.h>
@@ -1902,6 +1903,7 @@ namespace alfs::runner
             progress = load_build_checkpoint(
                 checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan);
         }
+        const OptimizationPolicy optimization_policy(opts_);
 
         if (progress.host_requirements_passed)
         {
@@ -1974,6 +1976,10 @@ namespace alfs::runner
         {
             const auto &node_id = plan.execution_order[node_index];
             const auto &node = plan.nodes.at(node_id);
+            const std::optional<core::PackageNode> optimized_node =
+                optimization_policy.apply(node);
+            const core::PackageNode &effective_node =
+                optimized_node ? *optimized_node : node;
             const bool kernel_node = is_kernel_node(node);
 
             if (node.context != core::ExecContext::HostCrossUser)
@@ -2041,7 +2047,8 @@ namespace alfs::runner
                 node.context == core::ExecContext::HostCrossUser
                     ? effective_env_preamble
                     : std::string{};
-            const std::string node_hash = node.compute_node_hash(inherited_env);
+            const std::string node_hash =
+                effective_node.compute_node_hash(inherited_env);
             const bool unchanged_completed = has_saved_node &&
                 previous_state.value("status", std::string{}) == "completed" &&
                 previous_state.value("node_hash", std::string{}) == node_hash &&
@@ -2106,7 +2113,8 @@ namespace alfs::runner
                     const auto &step = node.steps[step_index];
                     if (step.resume_unit.empty())
                         continue;
-                    const std::string step_hash = node.compute_step_hash(step, inherited_env);
+                    const std::string step_hash =
+                        effective_node.compute_step_hash(step, inherited_env);
                     const auto &saved_units = node_state["units"];
                     const bool unit_is_complete =
                         saved_units.contains(step.resume_unit) &&
@@ -2316,7 +2324,7 @@ namespace alfs::runner
                 }
             }
 
-            auto env = node.env_overrides;
+            auto env = effective_node.env_overrides;
             env["MAKEFLAGS"] = "-j" + std::to_string(opts_.jobs);
             if (node.context == core::ExecContext::ChrootRoot ||
                 node.context == core::ExecContext::ChrootUnprivileged)
@@ -2400,7 +2408,8 @@ namespace alfs::runner
                 {
                     const nlohmann::json failed_unit = {
                         {"status", "failed"},
-                        {"node_hash", node.compute_step_hash(step, inherited_env)}};
+                        {"node_hash",
+                         effective_node.compute_step_hash(step, inherited_env)}};
                     node_state["units"][step.resume_unit] = failed_unit;
                     if (step.resume_unit.starts_with("package:"))
                         node_state["subpackages"][step.resume_unit] = failed_unit;
@@ -2495,7 +2504,8 @@ namespace alfs::runner
                     {
                         const nlohmann::json completed_unit = {
                             {"status", "completed"},
-                            {"node_hash", node.compute_step_hash(step, inherited_env)}};
+                            {"node_hash",
+                             effective_node.compute_step_hash(step, inherited_env)}};
                         node_state["units"][step.resume_unit] = completed_unit;
                         if (step.resume_unit.starts_with("package:"))
                             node_state["subpackages"][step.resume_unit] = completed_unit;

@@ -215,6 +215,16 @@ Use `--del-la-files` to remove obsolete `.la` files from `/usr/lib` and
 `/usr/local/lib` after each successful chroot package build. `ImageMagick`
 subdirectories are excluded from cleanup.
 
+The `[build]` optimization settings provide `optimize_preset = "none"`,
+`"safe"`, `"native"`, or `"custom"`. The safe preset uses `-O2 -pipe`; native
+uses `-O3 -pipe -march=native`; custom reads `cflags`, `cxxflags`, `ldflags`,
+and `rustflags`. Flags apply only to eligible chroot packages, never to
+Chapter 5–6 host-cross toolchain nodes. Packages listed in
+[`rules/opt_blacklist.toml`](./rules/opt_blacklist.toml)
+retain upstream defaults. The selected flags are included in eligible package
+hashes, so `--resume` rebuilds affected packages when they change. Override the
+blacklist file for both `build` and `status` with `--opt-blacklist`.
+
 Use `--verbose` to stream package command output while still writing it to the
 per-package log:
 

@@ -384,6 +384,28 @@ namespace
         return run_plan(temp_root, make_plan(node));
     }
 
+    /// @brief Executes a plan using caller-supplied sandbox and optimization options.
+    ///
+    /// @param temp_root Directory reserved for the build's rootfs and logs.
+    /// @param plan Build plan to execute.
+    /// @param options Options whose test-specific values are retained.
+    /// @return True when the build plan succeeds.
+    /// @throws std::runtime_error If the executor encounters an invalid plan or filesystem error.
+    bool run_plan_with_options(
+        const fs::path &temp_root,
+        const alfs::core::BuildPlan &plan,
+        alfs::runner::BuildOptions options)
+    {
+        const fs::path rootfs = temp_root / "rootfs";
+        fs::create_directories(rootfs / "sources");
+        options.rootfs_dir = rootfs;
+        options.sources_dir = rootfs / "sources";
+        options.log_dir = temp_root / "logs";
+        options.output_file = temp_root / "rootfs.tar.zst";
+        alfs::runner::Executor executor(options);
+        return executor.execute_plan(plan);
+    }
+
     alfs::core::PackageNode make_host_package(const std::string &id)
     {
         alfs::core::PackageNode node;
@@ -1659,6 +1681,66 @@ int main()
     require(multi_workdir ==
                 (multi_archive_sources / "main-package-1.0").string(),
             "Primary archive should match package XML ID instead of artifact order");
+
+    const fs::path optimization_root = temp_root / "optimization-flags";
+    const fs::path optimization_blacklist =
+        optimization_root / "opt_blacklist.toml";
+    fs::create_directories(optimization_root);
+    {
+        std::ofstream blacklist(optimization_blacklist);
+        blacklist << "packages = [\"ch-system-glibc\"]\n";
+    }
+    auto optimization_host = make_host_package("test:optimization-host");
+    optimization_host.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"if [[ -v CFLAGS || -v CXXFLAGS || -v LDFLAGS || -v RUSTFLAGS ]]; "
+         "then exit 31; fi"},
+        false});
+    auto optimization_plan = make_plan(optimization_host);
+    alfs::core::PackageNode blacklisted_package;
+    blacklisted_package.node_id = "lfs:ch-system-glibc";
+    blacklisted_package.xml_id = "ch-system-glibc";
+    blacklisted_package.name = "glibc";
+    blacklisted_package.context = alfs::core::ExecContext::ChrootRoot;
+    blacklisted_package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"if [[ -v CFLAGS || -v CXXFLAGS || -v LDFLAGS || -v RUSTFLAGS ]]; "
+         "then exit 32; fi"},
+        false});
+    optimization_plan.execution_order.push_back(
+        blacklisted_package.node_id);
+    optimization_plan.nodes.emplace(
+        blacklisted_package.node_id, blacklisted_package);
+    alfs::core::PackageNode optimized_package;
+    optimized_package.node_id = "test:optimization-target";
+    optimized_package.xml_id = "optimization-target";
+    optimized_package.name = "optimization-target";
+    optimized_package.context = alfs::core::ExecContext::ChrootRoot;
+    optimized_package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"test \"$CFLAGS\" = '-O3 -pipe -march=native' && "
+         "test \"$CXXFLAGS\" = '-O3 -pipe -march=native' && "
+         "test \"$LDFLAGS\" = '-Wl,-O1,--as-needed' && "
+         "test \"$RUSTFLAGS\" = '-C target-cpu=native -C opt-level=3'"},
+        false});
+    optimization_plan.execution_order.push_back(optimized_package.node_id);
+    optimization_plan.nodes.emplace(
+        optimized_package.node_id, optimized_package);
+
+    alfs::runner::BuildOptions optimization_options;
+    optimization_options.cflags = "-O3 -pipe -march=native";
+    optimization_options.cxxflags = "-O3 -pipe -march=native";
+    optimization_options.ldflags = "-Wl,-O1,--as-needed";
+    optimization_options.rustflags =
+        "-C target-cpu=native -C opt-level=3";
+    optimization_options.opt_blacklist_path = optimization_blacklist;
+    test_helpers::prepare_chroot_bash(
+        optimization_root / "build" / "rootfs");
+    require(
+        run_plan_with_options(
+            optimization_root / "build", optimization_plan,
+            optimization_options),
+        "Optimization flags should be absent for host and blacklisted builds and exported to eligible chroot builds");
 
     fs::remove_all(temp_root);
     std::cout << "Source artifact lifecycle test passed!\n";
