@@ -32,6 +32,11 @@ profile = "glfs"
 [build]
 run_tests = true
 cache_dir = "./test-source-cache"
+del_la_files = true
+[dependencies]
+include_recommended = true
+include_optional = false
+mta = "exim"
 [system]
 hostname = "builder-host"
 timezone = "Europe/Helsinki"
@@ -41,6 +46,11 @@ paper_size = "letter"
 kernel_config = "/home/tester/.config"
 root_device = "/dev/nvme0n1p2"
 root_fstype = "btrfs"
+network_device = "enp0s3"
+ip_address = "192.168.1.10/24"
+gateway = "192.168.1.1"
+dns_server = "1.1.1.1"
+domain_name = "localdomain"
 [books]
 lfs_dir = "./books/lfs"
 mlfs_dir = "./books/mlfs"
@@ -60,6 +70,18 @@ glfs_branch = ""
     assert(config.profile == "glfs");
     assert(config.run_tests);
     assert(config.cache_dir == "./test-source-cache");
+    assert(config.del_la_files);
+    assert(config.mta == "exim");
+    assert(config.network_device == "enp0s3");
+    assert(config.ip_address == "192.168.1.10/24");
+    assert(config.gateway == "192.168.1.1");
+    assert(config.dns_server == "1.1.1.1");
+    assert(config.domain_name == "localdomain");
+    assert(config.network_device_configured);
+    assert(config.ip_address_configured);
+    assert(config.gateway_configured);
+    assert(config.dns_server_configured);
+    assert(config.domain_name_configured);
     assert(config.hostname == "builder-host");
     assert(config.timezone == "Europe/Helsinki");
     assert(config.locale == "fi_FI.UTF-8");
@@ -87,6 +109,11 @@ glfs_branch = ""
     assert(build_system.kernel_config == "/home/tester/.config");
     assert(build_system.root_device == "/dev/nvme0n1p2");
     assert(build_system.root_fstype == "btrfs");
+    assert(build_system.network_device == "enp0s3");
+    assert(build_system.ip_address == "192.168.1.10/24");
+    assert(build_system.gateway == "192.168.1.1");
+    assert(build_system.dns_server == "1.1.1.1");
+    assert(build_system.domain_name == "localdomain");
     assert(build_system.paper_size == "A4");
     assert(config.mlfs_dir == "./books/mlfs");
     assert(config.mlfs_repo == "https://git.linuxfromscratch.org/lfs.git");
@@ -106,6 +133,8 @@ glfs_branch = ""
     assert(saved_config.slfs_branch == "test-branch");
     assert(saved_config.run_tests);
     assert(saved_config.cache_dir == "./test-source-cache");
+    assert(saved_config.del_la_files);
+    assert(saved_config.mta == "exim");
     assert(saved_config.hostname == "builder-host");
     assert(saved_config.timezone == "Europe/Helsinki");
     assert(saved_config.locale == "fi_FI.UTF-8");
@@ -114,6 +143,16 @@ glfs_branch = ""
     assert(saved_config.kernel_config == "/home/tester/.config");
     assert(saved_config.root_device == "/dev/nvme0n1p2");
     assert(saved_config.root_fstype == "btrfs");
+    assert(saved_config.network_device == "enp0s3");
+    assert(saved_config.ip_address == "192.168.1.10/24");
+    assert(saved_config.gateway == "192.168.1.1");
+    assert(saved_config.dns_server == "1.1.1.1");
+    assert(saved_config.domain_name == "localdomain");
+    assert(saved_config.network_device_configured);
+    assert(saved_config.ip_address_configured);
+    assert(saved_config.gateway_configured);
+    assert(saved_config.dns_server_configured);
+    assert(saved_config.domain_name_configured);
 
     const auto repos = alfs::parser::BookFetcher::default_repos(saved_config);
     assert(repos.size() == 5);
@@ -158,6 +197,18 @@ packages = ["glfs:mesa"]
     const auto inferred_config = DistroConfig::load_from_file(legacy_config_path);
     assert(inferred_config.profile == "glfs");
     assert(inferred_config.cache_dir.empty());
+    assert(inferred_config.mta == "postfix");
+    assert(!inferred_config.del_la_files);
+    assert(inferred_config.network_device.empty());
+    assert(inferred_config.ip_address.empty());
+    assert(inferred_config.gateway.empty());
+    assert(inferred_config.dns_server.empty());
+    assert(inferred_config.domain_name.empty());
+    assert(!inferred_config.network_device_configured);
+    assert(!inferred_config.ip_address_configured);
+    assert(!inferred_config.gateway_configured);
+    assert(!inferred_config.dns_server_configured);
+    assert(!inferred_config.domain_name_configured);
     assert(!inferred_config.hostname_configured);
     assert(!inferred_config.timezone_configured);
     assert(!inferred_config.locale_configured);

@@ -18,6 +18,19 @@ namespace alfs::parser
 {
     namespace
     {
+        /// @brief Identifies the virtual mail-provider dependency in all supported forms.
+        ///
+        /// @param reference Dependency reference extracted from a book.
+        /// @return True when the reference names the virtual server-mail section.
+        /// @throws None.
+        bool is_server_mail_reference(std::string_view reference)
+        {
+            return reference == "server-mail" ||
+                   reference == "blfs:server-mail" ||
+                   reference == "glfs:server-mail" ||
+                   reference == "slfs:server-mail";
+        }
+
         /// @brief Quotes a configure flag as one shell argument.
         ///
         /// @param flag Configure option to quote.
@@ -262,6 +275,10 @@ namespace alfs::parser
             throw std::runtime_error(
                 "Unsupported build profile '" + config.profile +
                 "'. Expected lfs, mlfs, glfs, blfs-lfs, blfs-mlfs, slfs-lfs, or slfs-mlfs.");
+        if (config.mta != "" && config.mta != "postfix" &&
+            config.mta != "sendmail" && config.mta != "exim")
+            throw std::runtime_error(
+                "MTA must be empty, postfix, sendmail, or exim.");
         if (std::any_of(config.selected_packages.begin(), config.selected_packages.end(),
                         [&](const std::string &package)
                         { return package.starts_with("glfs:") && config.profile != "glfs"; }))
@@ -341,6 +358,51 @@ namespace alfs::parser
 
         auto resolve_id = [&](const std::string &raw, const PackageNode *source = nullptr) -> std::string
         {
+            if (is_server_mail_reference(raw))
+            {
+                if (config.mta.empty())
+                    return "";
+
+                std::vector<std::string> candidate_ids;
+                const auto add_candidate = [&](std::string_view book_prefix)
+                {
+                    if (book_prefix.empty())
+                        return;
+                    const std::string candidate =
+                        std::string(book_prefix) + ":" + config.mta;
+                    if (std::find(
+                            candidate_ids.begin(), candidate_ids.end(),
+                            candidate) == candidate_ids.end())
+                        candidate_ids.push_back(candidate);
+                };
+                const std::size_t raw_separator = raw.find(':');
+                if (raw_separator != std::string::npos)
+                    add_candidate(std::string_view(raw).substr(0, raw_separator));
+                if (source)
+                {
+                    const std::size_t source_separator =
+                        source->node_id.find(':');
+                    if (source_separator != std::string::npos)
+                    {
+                        add_candidate(std::string_view(source->node_id)
+                                          .substr(0, source_separator));
+                    }
+                }
+                add_candidate("blfs");
+
+                std::string non_buildable_candidate;
+                for (const std::string &candidate : candidate_ids)
+                {
+                    const auto found = plan.nodes.find(candidate);
+                    if (found == plan.nodes.end())
+                        continue;
+                    if (found->second.buildable)
+                        return candidate;
+                    if (non_buildable_candidate.empty())
+                        non_buildable_candidate = candidate;
+                }
+                return non_buildable_candidate;
+            }
             if (plan.nodes.find(raw) != plan.nodes.end())
                 return raw;
             if (raw.find(':') != std::string::npos)
@@ -488,7 +550,9 @@ namespace alfs::parser
                     {
                         const std::string message = "Unresolved " + kind + " reference '" + dep +
                                                     "' from " + node.node_id;
-                        if (required)
+                        if (required &&
+                            !(config.mta.empty() &&
+                              is_server_mail_reference(dep)))
                             throw std::runtime_error(message);
                         plan.warnings.push_back(message);
                         continue;
@@ -523,7 +587,12 @@ namespace alfs::parser
             {
                 std::string dep = resolve_id(raw, &node);
                 if (dep.empty())
+                {
+                    if (config.mta.empty() &&
+                        is_server_mail_reference(raw))
+                        continue;
                     throw std::runtime_error("Unresolved dependency '" + raw + "' from " + node.node_id);
+                }
                 if (!plan.nodes.at(dep).buildable)
                     continue;
                 if (needed.count(dep) && dep != id)

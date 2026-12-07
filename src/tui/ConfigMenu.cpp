@@ -335,6 +335,11 @@ namespace alfs::tui
         std::string kernel_config = config.kernel_config;
         std::string root_device = config.root_device;
         std::string root_fstype = config.root_fstype;
+        std::string network_device = config.network_device;
+        std::string ip_address = config.ip_address;
+        std::string gateway = config.gateway;
+        std::string dns_server = config.dns_server;
+        std::string domain_name = config.domain_name;
         std::string config_error;
         const std::array<std::string, 7> profiles = {
             "lfs", "mlfs", "blfs-lfs", "blfs-mlfs", "glfs", "slfs-lfs", "slfs-mlfs"};
@@ -344,11 +349,21 @@ namespace alfs::tui
             "GLFS (MLFS base)",
             "SLFS (LFS base)", "SLFS (MLFS base)"};
         const std::array<std::string, 2> init_systems = {"systemd", "sysv"};
+        const std::array<std::string, 4> mta_values = {
+            "postfix", "sendmail", "exim", ""};
+        const std::vector<std::string> mta_labels = {
+            "postfix", "sendmail", "exim", "none"};
         const auto configured_profile = std::find(profiles.begin(), profiles.end(), config.profile);
         int selected_profile = configured_profile == profiles.end()
                                    ? 0
                                    : static_cast<int>(configured_profile - profiles.begin());
         int selected_init_system = config.init_system == "sysv" ? 1 : 0;
+        const auto configured_mta =
+            std::find(mta_values.begin(), mta_values.end(), config.mta);
+        int selected_mta = configured_mta == mta_values.end()
+                               ? 0
+                               : static_cast<int>(
+                                     configured_mta - mta_values.begin());
         auto profile_selector = Radiobox(
             profile_labels, &selected_profile, mc_radiobox_option());
         auto init_system_selector = Radiobox(
@@ -363,8 +378,16 @@ namespace alfs::tui
             available_packages,
             config.selected_packages,
             config.include_recommended,
-            config.include_optional);
+            config.include_optional,
+            config.mta);
         int active_book = 0;
+        RadioboxOption mta_option = mc_radiobox_option();
+        mta_option.on_change = [&]
+        {
+            browser.set_mta(
+                mta_values[static_cast<std::size_t>(selected_mta)]);
+        };
+        auto mta_selector = Radiobox(mta_labels, &selected_mta, mta_option);
 
         InputOption search_opt;
         search_opt.transform = mc_input_option().transform;
@@ -656,6 +679,16 @@ namespace alfs::tui
         auto locale_input = Input(&locale, "C.UTF-8", mc_input_option());
         auto keymap_input = Input(&keymap, "us", mc_input_option());
         auto paper_size_input = Input(&paper_size, "A4 or letter", mc_input_option());
+        auto network_device_input = Input(
+            &network_device, "enp0s3 or eth0", mc_input_option());
+        auto ip_address_input = Input(
+            &ip_address, "192.168.1.10/24", mc_input_option());
+        auto gateway_input = Input(
+            &gateway, "192.168.1.1", mc_input_option());
+        auto dns_server_input = Input(
+            &dns_server, "1.1.1.1", mc_input_option());
+        auto domain_name_input = Input(
+            &domain_name, "localdomain", mc_input_option());
         auto kernel_config_input = Input(
             &kernel_config, "/path/to/.config", mc_input_option());
         auto root_device_input = Input(&root_device, "/dev/sda2", mc_input_option());
@@ -684,6 +717,10 @@ namespace alfs::tui
             optional_option);
         auto toggle_tests = Checkbox(
             "Run package test suites", &config.run_tests, mc_checkbox_option());
+        auto toggle_del_la_files = Checkbox(
+            "Delete .la libtool files after chroot builds",
+            &config.del_la_files,
+            mc_checkbox_option());
 
         auto render_input_row = [](std::string_view label, const Component &input)
         {
@@ -757,7 +794,12 @@ namespace alfs::tui
             timezone_input,
             locale_input,
             keymap_input,
-            paper_size_input});
+            paper_size_input,
+            network_device_input,
+            ip_address_input,
+            gateway_input,
+            dns_server_input,
+            domain_name_input});
         auto system_page = Renderer(system_page_content, [&]
                                     {
             return vbox({
@@ -770,6 +812,11 @@ namespace alfs::tui
                        render_input_row("Locale:", locale_input),
                        render_input_row("Console keymap:", keymap_input),
                        render_input_row("Paper size:", paper_size_input),
+                       render_input_row("Network device:", network_device_input),
+                       render_input_row("IP address:", ip_address_input),
+                       render_input_row("Gateway:", gateway_input),
+                       render_input_row("DNS server:", dns_server_input),
+                       render_input_row("Domain name:", domain_name_input),
                        text("Paper size must be A4 or letter.") | dim}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
@@ -814,7 +861,8 @@ namespace alfs::tui
             settings_back_menus[3],
             jobs_input,
             cache_dir_input,
-            toggle_tests});
+            toggle_tests,
+            toggle_del_la_files});
         /// @brief Renders build settings, including the optional persistent source cache path.
         ///
         /// @return The Build settings page.
@@ -827,13 +875,15 @@ namespace alfs::tui
                        settings_back_menus[3]->Render(),
                        render_input_row("Parallel jobs:", jobs_input),
                        render_input_row("Source cache directory:", cache_dir_input),
-                       toggle_tests->Render()}) |
+                       toggle_tests->Render(),
+                       toggle_del_la_files->Render()}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
         auto dependencies_page_content = Container::Vertical({
             settings_back_menus[4],
             toggle_rec,
-            toggle_opt});
+            toggle_opt,
+            mta_selector});
         auto dependencies_page = Renderer(dependencies_page_content, [&]
                                           {
             return vbox({
@@ -841,7 +891,9 @@ namespace alfs::tui
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        settings_back_menus[4]->Render(),
                        toggle_rec->Render(),
-                       toggle_opt->Render()}) |
+                       toggle_opt->Render(),
+                       text("MTA (server-mail provider)"),
+                       mta_selector->Render()}) |
                    flex | kMcPanelBackground | kMcFrame; });
         auto settings_pages = Container::Tab(
             {distribution_page, system_page, kernel_page, build_page, dependencies_page},
@@ -874,7 +926,8 @@ namespace alfs::tui
             cache_dir_input,
             hostname_input, timezone_input, locale_input, keymap_input,
             paper_size_input, kernel_config_input, root_device_input,
-            root_fstype_input};
+            root_fstype_input, network_device_input, ip_address_input,
+            gateway_input, dns_server_input, domain_name_input};
         auto text_input_focused = [&]
         {
             return std::any_of(
@@ -893,6 +946,12 @@ namespace alfs::tui
                 config_error = "Paper size must be either A4 or letter.";
                 return false;
             }
+            if (selected_mta < 0 ||
+                selected_mta >= static_cast<int>(mta_values.size()))
+            {
+                config_error = "MTA selection is invalid.";
+                return false;
+            }
             int jobs = 0;
             const auto parsed_jobs = std::from_chars(
                 jobs_text.data(), jobs_text.data() + jobs_text.size(), jobs);
@@ -907,6 +966,7 @@ namespace alfs::tui
             config.target_arch = target_arch;
             config.jobs = jobs;
             config.cache_dir = cache_dir;
+            config.mta = mta_values[static_cast<std::size_t>(selected_mta)];
             config.hostname = hostname;
             config.timezone = timezone;
             config.locale = locale;
@@ -915,6 +975,16 @@ namespace alfs::tui
             config.kernel_config = kernel_config;
             config.root_device = root_device;
             config.root_fstype = root_fstype;
+            config.network_device = network_device;
+            config.ip_address = ip_address;
+            config.gateway = gateway;
+            config.dns_server = dns_server;
+            config.domain_name = domain_name;
+            config.network_device_configured = true;
+            config.ip_address_configured = true;
+            config.gateway_configured = true;
+            config.dns_server_configured = true;
+            config.domain_name_configured = true;
             config.init_system = init_systems[static_cast<size_t>(selected_init_system)];
             config.profile = profiles[static_cast<size_t>(selected_profile)];
             config.selected_packages.assign(

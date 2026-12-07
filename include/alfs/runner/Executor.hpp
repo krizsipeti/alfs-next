@@ -21,6 +21,8 @@ namespace alfs::runner
         bool verbose = false;
         bool resume = false;
         bool cascade_rebuild = true;
+        /// @brief Removes obsolete .la files after successful chroot-context packages.
+        bool del_la_files = false;
     };
 
     /// @brief Executes a build plan in isolated package and system environments.

@@ -111,6 +111,9 @@ int main(int argc, char **argv)
     build_cmd->add_option("-j,--jobs", jobs_override, "Parallel build jobs (overrides config)")
         ->check(CLI::PositiveNumber);
     build_cmd->add_flag("--tests", build_opts.run_tests, "Run package test suites");
+    build_cmd->add_flag(
+        "--del-la-files", build_opts.del_la_files,
+        "Delete obsolete .la files after successful chroot package builds");
     build_cmd->add_flag("--dry-run", build_opts.dry_run, "Print commands without executing");
     build_cmd->add_flag("--verbose", build_opts.verbose,
                         "Stream full build command output to the terminal");
@@ -234,6 +237,11 @@ int main(int argc, char **argv)
             plan.system.kernel_config = cfg.kernel_config;
             plan.system.root_device = cfg.root_device;
             plan.system.root_fstype = cfg.root_fstype;
+            plan.system.network_device = cfg.network_device;
+            plan.system.ip_address = cfg.ip_address;
+            plan.system.gateway = cfg.gateway;
+            plan.system.dns_server = cfg.dns_server;
+            plan.system.domain_name = cfg.domain_name;
             plan.host_requirements_book = use_mlfs_base ? "mlfs" : "lfs";
             plan.host_requirements_script =
                 alfs::parser::HostRequirements::extract_script(host_book);
@@ -275,6 +283,8 @@ int main(int argc, char **argv)
                 cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
                 build_opts.jobs = jobs_override > 0 ? jobs_override : cfg.jobs;
                 build_opts.run_tests = cfg.run_tests || build_opts.run_tests;
+                build_opts.del_la_files =
+                    cfg.del_la_files || build_opts.del_la_files;
                 if (cache_dir_option->count() == 0)
                 {
                     build_opts.cache_dir = cfg.cache_dir;

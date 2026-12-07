@@ -63,12 +63,14 @@ namespace alfs::core
         {
             read_value(*deps, "include_recommended", cfg.include_recommended);
             read_value(*deps, "include_optional", cfg.include_optional);
+            read_value(*deps, "mta", cfg.mta);
         }
 
         if (auto build = tbl["build"].as_table())
         {
             read_value(*build, "run_tests", cfg.run_tests);
             read_value(*build, "cache_dir", cfg.cache_dir);
+            read_value(*build, "del_la_files", cfg.del_la_files);
         }
 
         if (auto system = tbl["system"].as_table())
@@ -88,6 +90,17 @@ namespace alfs::core
             cfg.root_fstype_configured = system->get("root_fstype") != nullptr;
             read_value(*system, "root_device", cfg.root_device);
             read_value(*system, "root_fstype", cfg.root_fstype);
+            cfg.network_device_configured =
+                system->get("network_device") != nullptr;
+            cfg.ip_address_configured = system->get("ip_address") != nullptr;
+            cfg.gateway_configured = system->get("gateway") != nullptr;
+            cfg.dns_server_configured = system->get("dns_server") != nullptr;
+            cfg.domain_name_configured = system->get("domain_name") != nullptr;
+            read_value(*system, "network_device", cfg.network_device);
+            read_value(*system, "ip_address", cfg.ip_address);
+            read_value(*system, "gateway", cfg.gateway);
+            read_value(*system, "dns_server", cfg.dns_server);
+            read_value(*system, "domain_name", cfg.domain_name);
         }
 
         if (auto arr = tbl["selection"]["packages"].as_array())
@@ -146,8 +159,14 @@ namespace alfs::core
                           {"blfs_branch", blfs_branch},
                           {"glfs_branch", glfs_branch},
                           {"slfs_branch", slfs_branch}}},
-            {"dependencies", toml::table{{"include_recommended", include_recommended}, {"include_optional", include_optional}}},
-            {"build", toml::table{{"run_tests", run_tests}, {"cache_dir", cache_dir}}},
+            {"dependencies", toml::table{
+                                 {"include_recommended", include_recommended},
+                                 {"include_optional", include_optional},
+                                 {"mta", mta}}},
+            {"build", toml::table{
+                          {"run_tests", run_tests},
+                          {"cache_dir", cache_dir},
+                          {"del_la_files", del_la_files}}},
             {"system", toml::table{
                            {"hostname", hostname},
                            {"timezone", timezone},
@@ -156,7 +175,12 @@ namespace alfs::core
                            {"paper_size", paper_size},
                            {"kernel_config", kernel_config},
                            {"root_device", root_device},
-                           {"root_fstype", root_fstype}}},
+                           {"root_fstype", root_fstype},
+                           {"network_device", network_device},
+                           {"ip_address", ip_address},
+                           {"gateway", gateway},
+                           {"dns_server", dns_server},
+                           {"domain_name", domain_name}}},
             {"selection", toml::table{{"packages", std::move(pkgs)}}}};
 
         std::ofstream out(path);
@@ -186,5 +210,15 @@ namespace alfs::core
             system.root_device = root_device;
         if (root_fstype_configured)
             system.root_fstype = root_fstype;
+        if (network_device_configured)
+            system.network_device = network_device;
+        if (ip_address_configured)
+            system.ip_address = ip_address;
+        if (gateway_configured)
+            system.gateway = gateway;
+        if (dns_server_configured)
+            system.dns_server = dns_server;
+        if (domain_name_configured)
+            system.domain_name = domain_name;
     }
 } // namespace alfs::core

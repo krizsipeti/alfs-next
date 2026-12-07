@@ -183,6 +183,36 @@ int main()
     }
     assert(!has_unselected);
 
+    PackageNode mail_client;
+    mail_client.node_id = "blfs:mail-client";
+    mail_client.xml_id = "mail-client";
+    mail_client.name = "Mail Client";
+    mail_client.book = BookSource::BLFS;
+    mail_client.dependencies.required = {"server-mail"};
+    PackageNode postfix;
+    postfix.node_id = "blfs:postfix";
+    postfix.xml_id = "postfix";
+    postfix.book = BookSource::BLFS;
+    PackageNode exim;
+    exim.node_id = "blfs:exim";
+    exim.xml_id = "exim";
+    exim.book = BookSource::BLFS;
+    const std::vector<PackageNode> mail_packages = {
+        mail_client, postfix, exim};
+    PackageBrowserState mail_state(
+        mail_packages, {"blfs:mail-client"}, false, false, "exim");
+    assert(mail_state.is_implied("blfs:exim"));
+    assert(!mail_state.is_implied("blfs:postfix"));
+    assert((mail_state.dependency_paths_to("blfs:exim") ==
+            std::vector<std::vector<std::string>>{
+                {"blfs:mail-client", "blfs:exim"}}));
+    mail_state.set_mta("postfix");
+    assert(mail_state.is_implied("blfs:postfix"));
+    assert(!mail_state.is_implied("blfs:exim"));
+    mail_state.set_mta("");
+    assert(!mail_state.is_implied("blfs:postfix"));
+    assert(mail_state.dependency_paths_to("blfs:postfix").empty());
+
     std::cout << "All package browser state tests passed!\n";
     return 0;
 }

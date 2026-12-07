@@ -855,6 +855,51 @@ int main()
                 chroot_state["chroot_setup_completed"] == true,
             "Checkpoint v7 should persist completed Chapter 7 setup");
 
+    const fs::path la_cleanup_root = temp_root / "la-cleanup";
+    const fs::path la_cleanup_rootfs = la_cleanup_root / "rootfs";
+    test_helpers::prepare_chroot_bash(la_cleanup_rootfs);
+    fs::create_directories(la_cleanup_rootfs / "usr" / "lib");
+    fs::create_directories(la_cleanup_rootfs / "usr" / "local" / "lib");
+    fs::create_directories(
+        la_cleanup_rootfs / "usr" / "lib" / "ImageMagick-7.1.1" /
+        "modules-Q16HDRI" / "coders");
+    {
+        std::ofstream obsolete_la(
+            la_cleanup_rootfs / "usr" / "lib" / "libfoo.la");
+        obsolete_la << "obsolete\n";
+        std::ofstream local_obsolete_la(
+            la_cleanup_rootfs / "usr" / "local" / "lib" / "liblocal.la");
+        local_obsolete_la << "obsolete\n";
+        std::ofstream imagemagick_la(
+            la_cleanup_rootfs / "usr" / "lib" / "ImageMagick-7.1.1" /
+            "modules-Q16HDRI" / "coders" / "png.la");
+        imagemagick_la << "required module metadata\n";
+    }
+    auto la_cleanup_package = make_host_package("test:la-cleanup");
+    la_cleanup_package.context = alfs::core::ExecContext::ChrootRoot;
+    la_cleanup_package.steps.push_back({
+        alfs::core::CommandRole::Build, {"true"}, false});
+    const auto la_cleanup_plan = make_plan(la_cleanup_package);
+    alfs::runner::BuildOptions la_cleanup_options;
+    la_cleanup_options.rootfs_dir = la_cleanup_rootfs;
+    la_cleanup_options.sources_dir = la_cleanup_rootfs / "sources";
+    la_cleanup_options.log_dir = la_cleanup_root / "logs";
+    la_cleanup_options.output_file = la_cleanup_root / "rootfs.tar.zst";
+    la_cleanup_options.del_la_files = true;
+    alfs::runner::Executor la_cleanup_executor(la_cleanup_options);
+    require(la_cleanup_executor.execute_plan(la_cleanup_plan),
+            "Chroot package should finish with Libtool archive cleanup enabled");
+    require(!fs::exists(la_cleanup_rootfs / "usr" / "lib" / "libfoo.la") &&
+                !fs::exists(
+                    la_cleanup_rootfs / "usr" / "local" / "lib" /
+                    "liblocal.la"),
+            "Obsolete .la files should be removed from both library directories");
+    require(fs::is_regular_file(
+                la_cleanup_rootfs / "usr" / "lib" /
+                "ImageMagick-7.1.1" / "modules-Q16HDRI" / "coders" /
+                "png.la"),
+            "ImageMagick .la files should be preserved");
+
     const fs::path profile_root = temp_root / "profile-environment";
     const fs::path profile_rootfs = profile_root / "rootfs";
     test_helpers::prepare_chroot_bash(profile_rootfs);
@@ -1435,6 +1480,72 @@ int main()
         require(state["version"] == 7 &&
                     state["system_config_completed"] == true,
                 "Checkpoint v7 should persist completed system configuration");
+    }
+
+    const fs::path network_root = temp_root / "systemd-network";
+    const fs::path network_rootfs = network_root / "rootfs";
+    const fs::path network_directory =
+        network_rootfs / "etc" / "systemd" / "network";
+    fs::create_directories(network_directory);
+    {
+        std::ofstream example_network(
+            network_directory / "10-eth-static.network");
+        example_network << "[Match]\n"
+                        << "Name=<network-device-name>\n"
+                        << "[Network]\n"
+                        << "Address=192.168.0.2/24\n"
+                        << "Gateway=192.168.0.1\n";
+        std::ofstream custom_network(
+            network_directory / "50-custom.network");
+        custom_network << "[Match]\n"
+                       << "Name=custom0\n"
+                       << "[Network]\n"
+                       << "Address=10.0.0.2/24\n";
+        std::ofstream example_resolv(network_rootfs / "etc" / "resolv.conf");
+        example_resolv << "domain <Your Domain Name>\n"
+                       << "nameserver 192.168.0.1\n";
+    }
+    alfs::core::PackageNode network_kernel;
+    network_kernel.node_id = "lfs:ch-bootable-kernel";
+    network_kernel.xml_id = "ch-bootable-kernel";
+    network_kernel.name = "Network configuration trigger";
+    network_kernel.context = alfs::core::ExecContext::HostCrossUser;
+    network_kernel.steps.push_back({
+        alfs::core::CommandRole::Build, {"true"}, false});
+    auto network_plan = make_plan(network_kernel);
+    network_plan.system.network_device = "enp0s3";
+    network_plan.system.ip_address = "192.168.1.10/24";
+    network_plan.system.gateway = "192.168.1.1";
+    network_plan.system.dns_server = "1.1.1.1";
+    network_plan.system.domain_name = "localdomain";
+    require(run_plan(network_root, network_plan),
+            "Systemd kernel setup should apply network placeholder overrides");
+    {
+        std::ifstream configured_network(
+            network_directory / "10-eth-static.network");
+        const std::string contents(
+            (std::istreambuf_iterator<char>(configured_network)),
+            std::istreambuf_iterator<char>());
+        require(contents.find("Name=enp0s3") != std::string::npos &&
+                    contents.find("Address=192.168.1.10/24") !=
+                        std::string::npos &&
+                    contents.find("Gateway=192.168.1.1") != std::string::npos,
+                "Network interface, address, and gateway placeholders should be replaced");
+        std::ifstream untouched_network(
+            network_directory / "50-custom.network");
+        std::string custom_contents(
+            (std::istreambuf_iterator<char>(untouched_network)),
+            std::istreambuf_iterator<char>());
+        require(custom_contents ==
+                    "[Match]\nName=custom0\n[Network]\nAddress=10.0.0.2/24\n",
+                "Network files without standard placeholders should remain unchanged");
+        std::ifstream configured_resolv(network_rootfs / "etc" / "resolv.conf");
+        const std::string resolv_contents(
+            (std::istreambuf_iterator<char>(configured_resolv)),
+            std::istreambuf_iterator<char>());
+        require(resolv_contents ==
+                    "domain localdomain\nnameserver 1.1.1.1\n",
+                "DNS placeholders should be replaced in /etc/resolv.conf");
     }
 
     alfs::runner::BuildOptions kernel_dry_run_options;

@@ -61,7 +61,11 @@ namespace alfs::core
 
         bool include_recommended = true;
         bool include_optional = false;
+        /// @brief BLFS mail transfer agent selected for the virtual server-mail dependency.
+        std::string mta = "postfix";
         bool run_tests = false;
+        /// @brief Removes obsolete Libtool archive files after successful chroot package builds.
+        bool del_la_files = false;
 
         std::string hostname = "lfs";
         std::string timezone = "UTC";
@@ -84,6 +88,26 @@ namespace alfs::core
         bool root_fstype_configured = false;
         std::string root_device = "/dev/sda2";
         std::string root_fstype = "ext4";
+        /// @brief Optional systemd network interface name override.
+        std::string network_device;
+        /// @brief Optional static IPv4 address and prefix override.
+        std::string ip_address;
+        /// @brief Optional static network gateway override.
+        std::string gateway;
+        /// @brief Optional DNS server override.
+        std::string dns_server;
+        /// @brief Optional DNS domain-name override.
+        std::string domain_name;
+        /// @brief Whether network_device was explicitly present in the loaded TOML.
+        bool network_device_configured = false;
+        /// @brief Whether ip_address was explicitly present in the loaded TOML.
+        bool ip_address_configured = false;
+        /// @brief Whether gateway was explicitly present in the loaded TOML.
+        bool gateway_configured = false;
+        /// @brief Whether dns_server was explicitly present in the loaded TOML.
+        bool dns_server_configured = false;
+        /// @brief Whether domain_name was explicitly present in the loaded TOML.
+        bool domain_name_configured = false;
 
         std::vector<std::string> selected_packages;
 

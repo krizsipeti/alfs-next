@@ -119,9 +119,21 @@ The package inspector shows documented estimated build time in SBU and
 installed disk space when available, and the status bar updates both totals as
 packages and recommended or optional dependencies are selected.
 
+The `[dependencies]` section selects the `mta` provider for the virtual
+`server-mail` dependency (`postfix`, `sendmail`, `exim`, or `""` to leave it
+unresolved with a warning). The `[build]` section supports `del_la_files` to
+remove regular libtool `.la` files under `/usr/lib` and `/usr/local/lib` after
+successful chroot package builds; files in `ImageMagick` directories are
+preserved. The same setting can be enabled for a build with `--del-la-files`.
+
 The `[system]` section in `distro.toml` configures `hostname`, `timezone`,
 `locale`, `keymap`, `paper_size` (`A4` or `letter`), `kernel_config`,
-`root_device`, and `root_fstype`. At build time, `distro.toml`'s
+`root_device`, `root_fstype`, and optional systemd network overrides:
+`network_device`, `ip_address`, `gateway`, `dns_server`, and `domain_name`.
+Network overrides replace the standard LFS/MLFS example placeholders in
+generated systemd network and resolver files; existing customized files are
+left unchanged when they contain no recognized placeholder. At build time,
+`distro.toml`'s
 explicitly configured `hostname`, `timezone`, `locale`, `keymap`,
 `kernel_config`, `root_device`, and `root_fstype` values override their
 corresponding build-plan settings. This lets you change or clear `kernel_config`
@@ -198,6 +210,10 @@ or log directories:
 ```sh
 ./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --dry-run
 ```
+
+Use `--del-la-files` to remove obsolete `.la` files from `/usr/lib` and
+`/usr/local/lib` after each successful chroot package build. `ImageMagick`
+subdirectories are excluded from cleanup.
 
 Use `--verbose` to stream package command output while still writing it to the
 per-package log:

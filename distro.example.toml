@@ -28,10 +28,12 @@ slfs_branch = ""
 [dependencies]
 include_recommended = true
 include_optional = false
+mta = "postfix" # postfix, sendmail, exim, or "" to leave server-mail unresolved
 
 [build]
 run_tests = false
 cache_dir = "" # Optional persistent cache for verified source archives and patches
+del_la_files = false # Remove obsolete .la files after successful chroot package builds
 
 [system]
 hostname = "lfs"
@@ -42,6 +44,11 @@ paper_size = "A4" # "A4" or "letter"
 kernel_config = "" # Optional path to a host kernel .config; empty uses make defconfig
 root_device = "/dev/sda2"
 root_fstype = "ext4"
+network_device = "" # Optional systemd interface name, e.g. "enp0s3"
+ip_address = "" # Optional static address and prefix, e.g. "192.168.1.10/24"
+gateway = "" # Optional static gateway, e.g. "192.168.1.1"
+dns_server = "" # Optional DNS server, e.g. "1.1.1.1"
+domain_name = "" # Optional DNS domain, e.g. "localdomain"
 
 [selection]
 packages = [

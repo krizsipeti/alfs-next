@@ -18,6 +18,19 @@ namespace
     constexpr std::array<std::string_view, 5> kBookNames = {
         "LFS", "MLFS", "BLFS", "GLFS", "SLFS"};
 
+    /// @brief Identifies a virtual server-mail dependency reference.
+    ///
+    /// @param reference Fully qualified or unqualified book reference.
+    /// @return True when the reference names server-mail.
+    /// @throws None.
+    bool is_server_mail_reference(std::string_view reference)
+    {
+        return reference == "server-mail" ||
+               reference == "blfs:server-mail" ||
+               reference == "glfs:server-mail" ||
+               reference == "slfs:server-mail";
+    }
+
     /// @brief Performs an unsigned-character-safe case-insensitive substring search.
     /// @param text Text to inspect.
     /// @param query Query to find.
@@ -34,14 +47,25 @@ namespace
     }
 }
 
+/// @brief Builds package indexes and initializes navigation and dependency closure.
+///
+/// @param available_packages Package nodes loaded from the configured books.
+/// @param selected_packages Explicit package IDs from the distribution configuration.
+/// @param include_recommended Initial recommended-dependency option.
+/// @param include_optional Initial optional-dependency option.
+/// @param mta Provider used for virtual server-mail dependency references.
+/// @return No value.
+/// @throws None.
 PackageBrowserState::PackageBrowserState(
     const std::vector<core::PackageNode> &available_packages,
     const std::vector<std::string> &selected_packages,
     bool include_recommended,
-    bool include_optional)
+    bool include_optional,
+    std::string mta)
     : available_packages_(available_packages),
       include_recommended_(include_recommended),
-      include_optional_(include_optional)
+      include_optional_(include_optional),
+      mta_(std::move(mta))
 {
     for (const std::string &selected : selected_packages)
     {
@@ -95,6 +119,47 @@ const core::PackageNode *PackageBrowserState::resolve_package_reference(
     std::string_view reference,
     const core::PackageNode *source) const
 {
+    if (is_server_mail_reference(reference))
+    {
+        if (mta_.empty())
+            return nullptr;
+
+        std::vector<std::string> candidate_ids;
+        const auto add_candidate = [&](std::string_view book_prefix)
+        {
+            if (book_prefix.empty())
+                return;
+            const std::string candidate =
+                std::string(book_prefix) + ":" + mta_;
+            if (std::find(
+                    candidate_ids.begin(), candidate_ids.end(), candidate) ==
+                candidate_ids.end())
+                candidate_ids.push_back(candidate);
+        };
+        const std::size_t reference_separator = reference.find(':');
+        if (reference_separator != std::string_view::npos)
+        {
+            add_candidate(reference.substr(0, reference_separator));
+        }
+        if (source)
+        {
+            const std::size_t source_separator = source->node_id.find(':');
+            if (source_separator != std::string::npos)
+            {
+                add_candidate(
+                    std::string_view(source->node_id).substr(0, source_separator));
+            }
+        }
+        add_candidate("blfs");
+        for (const std::string &candidate : candidate_ids)
+        {
+            const auto mapped = package_indexes_by_node_id_.find(candidate);
+            if (mapped != package_indexes_by_node_id_.end())
+                return &available_packages_[mapped->second];
+        }
+        return nullptr;
+    }
+
     const auto node_match =
         package_indexes_by_node_id_.find(std::string(reference));
     if (node_match != package_indexes_by_node_id_.end())
@@ -182,6 +247,17 @@ void PackageBrowserState::set_include_recommended(bool enabled)
 void PackageBrowserState::set_include_optional(bool enabled)
 {
     include_optional_ = enabled;
+    rebuild_lists();
+}
+
+/// @brief Changes the virtual server-mail provider and refreshes dependency closure.
+///
+/// @param mta Provider package name, or empty when no provider is selected.
+/// @return No value.
+/// @throws None.
+void PackageBrowserState::set_mta(std::string mta)
+{
+    mta_ = std::move(mta);
     rebuild_lists();
 }
 

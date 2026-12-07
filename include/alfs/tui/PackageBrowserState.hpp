@@ -41,11 +41,15 @@ public:
     /// @param selected_packages Explicit package IDs from the distribution configuration.
     /// @param include_recommended Initial recommended-dependency option.
     /// @param include_optional Initial optional-dependency option.
+    /// @param mta Configured MTA provider for virtual server-mail references.
+    /// @return No value.
+    /// @throws None.
     PackageBrowserState(
         const std::vector<core::PackageNode> &available_packages,
         const std::vector<std::string> &selected_packages,
         bool include_recommended,
-        bool include_optional);
+        bool include_optional,
+        std::string mta = "postfix");
 
     /// @brief Recomputes dependencies and rebuilds every visible book list.
     /// @throws None.
@@ -64,6 +68,13 @@ public:
     /// @param enabled Whether optional dependencies should be followed.
     /// @throws None.
     void set_include_optional(bool enabled);
+
+    /// @brief Updates the provider used when resolving virtual server-mail dependencies.
+    ///
+    /// @param mta Provider name, or empty to leave server-mail unresolved.
+    /// @return No value.
+    /// @throws None.
+    void set_mta(std::string mta);
 
     /// @brief Updates search text and preserves/restores folder navigation around search mode.
     /// @param query New case-insensitive search query.
@@ -214,6 +225,7 @@ private:
     const std::vector<core::PackageNode> &available_packages_;
     bool include_recommended_;
     bool include_optional_;
+    std::string mta_;
     std::unordered_map<std::string, std::size_t> package_indexes_by_node_id_;
     std::unordered_map<std::string, std::vector<std::size_t>> package_indexes_by_xml_id_;
     std::array<std::vector<const PackageMenuNode *>, 5> saved_navigation_stacks_;

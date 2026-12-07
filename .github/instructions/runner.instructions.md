@@ -22,3 +22,5 @@ applyTo: "src/runner/**,include/alfs/runner/**"
   - Within grouped recipes, skip unchanged completed subpackages prior to the first changed or failed unit, and rebuild from that unit onward.
 - **Dry-Run Guarantee:** When `BuildOptions::dry_run` is `true`, print planned actions without modifying `rootfs_dir`, `logs/build-state.json`, or creating a `.tar.zst` archive.
 - **Final Artifact:** The output `.tar.zst` archive must include `ALFS-BUILD.json` and **exclude** `./sources`.
+- **Libtool Archive Cleanup:** When `BuildOptions::del_la_files` is enabled, remove regular `.la` files beneath the target `/usr/lib` and `/usr/local/lib` after successful non-skipped chroot package builds, preserving files in `ImageMagick` subdirectories. The `build --del-la-files` flag enables the behavior.
+- **Systemd Network Overrides:** Carry configured network-device, IP, gateway, DNS, and domain values into the plan. For systemd plans, replace known LFS/MLFS example placeholders in generated `.network` and `/etc/resolv.conf` files only; do not overwrite customized files that contain no placeholders.

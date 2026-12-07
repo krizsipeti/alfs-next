@@ -164,6 +164,84 @@ ninja install</userinput></screen>
     verify_book_profile("slfs-lfs", "slfs:sample", "lfs:base-first");
     verify_book_profile("slfs-mlfs", "slfs:sample", "mlfs:base-first");
 
+    PackageNode mail_client;
+    mail_client.node_id = "blfs:mail-client";
+    mail_client.xml_id = "mail-client";
+    mail_client.book = BookSource::BLFS;
+    mail_client.auto_schedule = false;
+    mail_client.dependencies.required = {"server-mail"};
+    mail_client.steps.push_back({CommandRole::Build, {"true"}, false});
+    PackageNode postfix;
+    postfix.node_id = "blfs:postfix";
+    postfix.xml_id = "postfix";
+    postfix.book = BookSource::BLFS;
+    postfix.auto_schedule = false;
+    postfix.steps.push_back({CommandRole::Build, {"true"}, false});
+    PackageNode exim;
+    exim.node_id = "blfs:exim";
+    exim.xml_id = "exim";
+    exim.book = BookSource::BLFS;
+    exim.auto_schedule = false;
+    exim.steps.push_back({CommandRole::Build, {"true"}, false});
+    const std::vector<PackageNode> mail_nodes = {
+        lfs_first, lfs_second, mail_client, postfix, exim};
+    DistroConfig postfix_config;
+    postfix_config.profile = "blfs-lfs";
+    postfix_config.selected_packages = {"blfs:mail-client"};
+    postfix_config.mta = "postfix";
+    const BuildPlan postfix_plan =
+        resolver.resolve(mail_nodes, postfix_config);
+    assert(std::find(
+               postfix_plan.execution_order.begin(),
+               postfix_plan.execution_order.end(), "blfs:postfix") !=
+           postfix_plan.execution_order.end());
+    assert(std::find(
+               postfix_plan.nodes.at("blfs:mail-client").resolved_dependencies.begin(),
+               postfix_plan.nodes.at("blfs:mail-client").resolved_dependencies.end(),
+               "blfs:postfix") !=
+           postfix_plan.nodes.at("blfs:mail-client").resolved_dependencies.end());
+    assert(std::none_of(
+        postfix_plan.warnings.begin(), postfix_plan.warnings.end(),
+        [](const std::string &warning)
+        {
+            return warning.find("server-mail") != std::string::npos;
+        }));
+
+    DistroConfig exim_config = postfix_config;
+    exim_config.mta = "exim";
+    const BuildPlan exim_plan = resolver.resolve(mail_nodes, exim_config);
+    assert(std::find(
+               exim_plan.execution_order.begin(),
+               exim_plan.execution_order.end(), "blfs:exim") !=
+           exim_plan.execution_order.end());
+    assert(std::find(
+               exim_plan.execution_order.begin(),
+               exim_plan.execution_order.end(), "blfs:postfix") ==
+           exim_plan.execution_order.end());
+
+    DistroConfig no_mta_config = postfix_config;
+    no_mta_config.mta.clear();
+    const BuildPlan no_mta_plan = resolver.resolve(mail_nodes, no_mta_config);
+    assert(std::any_of(
+        no_mta_plan.warnings.begin(), no_mta_plan.warnings.end(),
+        [](const std::string &warning)
+        {
+            return warning.find("server-mail") != std::string::npos;
+        }));
+
+    DistroConfig invalid_mta_config = postfix_config;
+    invalid_mta_config.mta = "invalid";
+    bool invalid_mta_rejected = false;
+    try
+    {
+        (void)resolver.resolve(mail_nodes, invalid_mta_config);
+    }
+    catch (const std::runtime_error &)
+    {
+        invalid_mta_rejected = true;
+    }
+    assert(invalid_mta_rejected);
+
     PackageNode blfs_checksum_source;
     blfs_checksum_source.node_id = "blfs:shared-source";
     blfs_checksum_source.xml_id = "shared-source";

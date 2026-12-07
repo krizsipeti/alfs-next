@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <map>
 #include <mutex>
@@ -156,6 +157,78 @@ namespace alfs::runner
                 }
             }
             return total_bytes;
+        }
+
+        /// @brief Removes regular .la files from standard library directories except ImageMagick.
+        ///
+        /// @param rootfs Target root filesystem whose libraries are pruned.
+        /// @return Number of removed Libtool archive files.
+        /// @throws std::runtime_error If a directory cannot be traversed or a file removed.
+        std::size_t remove_obsolete_libtool_archives(
+            const std::filesystem::path &rootfs)
+        {
+            std::size_t removed_count = 0;
+            for (const std::filesystem::path &library_directory : {
+                     rootfs / "usr" / "lib",
+                     rootfs / "usr" / "local" / "lib"})
+            {
+                std::error_code status_error;
+                const std::filesystem::file_status directory_status =
+                    std::filesystem::symlink_status(
+                        library_directory, status_error);
+                if (status_error == std::errc::no_such_file_or_directory)
+                    continue;
+                if (status_error)
+                    throw std::runtime_error(
+                        "Unable to inspect library directory " +
+                        library_directory.string() + ": " +
+                        status_error.message());
+                if (!std::filesystem::is_directory(directory_status))
+                    continue;
+
+                std::filesystem::recursive_directory_iterator current(
+                    library_directory,
+                    std::filesystem::directory_options::none,
+                    status_error);
+                if (status_error)
+                    throw std::runtime_error(
+                        "Unable to traverse library directory " +
+                        library_directory.string() + ": " +
+                        status_error.message());
+                const std::filesystem::recursive_directory_iterator end;
+                while (current != end)
+                {
+                    const std::filesystem::path entry_path = current->path();
+                    const std::filesystem::file_status entry_status =
+                        current->symlink_status(status_error);
+                    if (status_error)
+                        throw std::runtime_error(
+                            "Unable to inspect library file " +
+                            entry_path.string() + ": " + status_error.message());
+
+                    if (std::filesystem::is_regular_file(entry_status) &&
+                        entry_path.extension() == ".la" &&
+                        entry_path.string().find("ImageMagick") ==
+                            std::string::npos)
+                    {
+                        std::filesystem::remove(entry_path, status_error);
+                        if (status_error)
+                            throw std::runtime_error(
+                                "Unable to remove obsolete Libtool archive " +
+                                entry_path.string() + ": " +
+                                status_error.message());
+                        ++removed_count;
+                    }
+
+                    current.increment(status_error);
+                    if (status_error)
+                        throw std::runtime_error(
+                            "Unable to continue traversing library directory " +
+                            library_directory.string() + ": " +
+                            status_error.message());
+                }
+            }
+            return removed_count;
         }
 
         int run_command(const std::vector<std::string> &args)
@@ -1047,6 +1120,164 @@ namespace alfs::runner
                     "Failed while writing system configuration file " + path.string() + ".");
         }
 
+        /// @brief Replaces known template tokens in an existing regular configuration file.
+        ///
+        /// @param path File to inspect; symlinks and missing paths are left untouched.
+        /// @param replacements Ordered token and replacement string pairs.
+        /// @return True when the file contents were changed.
+        /// @throws std::runtime_error If the file cannot be read or rewritten.
+        bool replace_file_placeholders(
+            const std::filesystem::path &path,
+            const std::vector<std::pair<std::string, std::string>> &replacements)
+        {
+            std::error_code status_error;
+            const std::filesystem::file_status status =
+                std::filesystem::symlink_status(path, status_error);
+            if (status_error == std::errc::no_such_file_or_directory)
+                return false;
+            if (status_error)
+                throw std::runtime_error(
+                    "Unable to inspect network configuration file " +
+                    path.string() + ": " + status_error.message());
+            if (!std::filesystem::is_regular_file(status))
+                return false;
+
+            std::ifstream input(path, std::ios::binary);
+            if (!input)
+                throw std::runtime_error(
+                    "Unable to read network configuration file " +
+                    path.string() + ".");
+            std::string contents{
+                std::istreambuf_iterator<char>(input),
+                std::istreambuf_iterator<char>()};
+            if (input.bad())
+                throw std::runtime_error(
+                    "Failed while reading network configuration file " +
+                    path.string() + ".");
+
+            bool changed = false;
+            for (const auto &[placeholder, value] : replacements)
+            {
+                if (placeholder.empty() || value.empty())
+                    continue;
+                std::size_t position = 0;
+                while ((position = contents.find(placeholder, position)) !=
+                       std::string::npos)
+                {
+                    contents.replace(position, placeholder.size(), value);
+                    position += value.size();
+                    changed = true;
+                }
+            }
+            if (!changed)
+                return false;
+
+            std::ofstream output(
+                path, std::ios::binary | std::ios::trunc);
+            if (!output)
+                throw std::runtime_error(
+                    "Unable to update network configuration file " +
+                    path.string() + ".");
+            output.write(contents.data(),
+                         static_cast<std::streamsize>(contents.size()));
+            output.close();
+            if (!output)
+                throw std::runtime_error(
+                    "Failed while writing network configuration file " +
+                    path.string() + ".");
+            return true;
+        }
+
+        /// @brief Applies configured systemd network values to standard book placeholders.
+        ///
+        /// @param rootfs Target root filesystem containing generated network files.
+        /// @param plan Plan metadata and optional network values.
+        /// @return None.
+        /// @throws std::runtime_error If a target network file cannot be inspected or updated.
+        void apply_systemd_network_overrides(
+            const std::filesystem::path &rootfs,
+            const core::BuildPlan &plan)
+        {
+            if (plan.init_system != "systemd")
+                return;
+
+            const core::SystemConfig &system = plan.system;
+            std::vector<std::pair<std::string, std::string>> network_replacements;
+            if (!system.network_device.empty())
+                network_replacements.emplace_back(
+                    "<network-device-name>", system.network_device);
+            if (!system.ip_address.empty())
+            {
+                network_replacements.emplace_back(
+                    "192.168.0.2/24", system.ip_address);
+                network_replacements.emplace_back(
+                    "192.168.0.2", system.ip_address);
+            }
+            if (!system.gateway.empty())
+                network_replacements.emplace_back(
+                    "192.168.0.1", system.gateway);
+
+            if (!network_replacements.empty())
+            {
+                const std::filesystem::path network_directory =
+                    rootfs / "etc" / "systemd" / "network";
+                std::error_code directory_error;
+                const std::filesystem::file_status directory_status =
+                    std::filesystem::symlink_status(
+                        network_directory, directory_error);
+                if (directory_error != std::errc::no_such_file_or_directory &&
+                    directory_error)
+                {
+                    throw std::runtime_error(
+                        "Unable to inspect systemd network directory " +
+                        network_directory.string() + ": " +
+                        directory_error.message());
+                }
+                if (!directory_error &&
+                    std::filesystem::is_directory(directory_status))
+                {
+                    std::filesystem::directory_iterator current(
+                        network_directory,
+                        std::filesystem::directory_options::none,
+                        directory_error);
+                    if (directory_error)
+                        throw std::runtime_error(
+                            "Unable to list systemd network directory " +
+                            network_directory.string() + ": " +
+                            directory_error.message());
+                    const std::filesystem::directory_iterator end;
+                    while (current != end)
+                    {
+                        if (current->path().extension() == ".network")
+                        {
+                            (void)replace_file_placeholders(
+                                current->path(), network_replacements);
+                        }
+                        current.increment(directory_error);
+                        if (directory_error)
+                            throw std::runtime_error(
+                                "Unable to continue listing systemd network directory " +
+                                network_directory.string() + ": " +
+                                directory_error.message());
+                    }
+                }
+            }
+
+            std::vector<std::pair<std::string, std::string>> resolver_replacements;
+            if (!system.dns_server.empty())
+                resolver_replacements.emplace_back(
+                    "192.168.0.1", system.dns_server);
+            if (!system.domain_name.empty())
+                resolver_replacements.emplace_back(
+                    "<Your Domain Name>", system.domain_name);
+            if (!resolver_replacements.empty())
+            {
+                (void)replace_file_placeholders(
+                    rootfs / "etc" / "resolv.conf",
+                    resolver_replacements);
+            }
+        }
+
         bool is_default_hosts_file(
             const std::filesystem::path &path,
             const std::string &hostname)
@@ -1132,6 +1363,12 @@ namespace alfs::runner
             return escaped;
         }
 
+        /// @brief Creates missing Chapter 9-10 files and applies configured systemd network values.
+        ///
+        /// @param rootfs Target root filesystem being prepared.
+        /// @param plan Plan containing system identity and network settings.
+        /// @return None.
+        /// @throws std::runtime_error If configuration values are unsafe or files cannot be written.
         void write_system_configuration(
             const std::filesystem::path &rootfs,
             const core::BuildPlan &plan)
@@ -1167,7 +1404,12 @@ namespace alfs::runner
             for (const auto &[value, name] : {
                      std::pair<std::string_view, std::string_view>{hostname, "hostname"},
                      {timezone, "timezone"}, {locale, "locale"}, {keymap, "keymap"},
-                     {root_device, "root device"}, {root_fstype, "root filesystem type"}})
+                     {root_device, "root device"}, {root_fstype, "root filesystem type"},
+                     {system.network_device, "network device"},
+                     {system.ip_address, "IP address"},
+                     {system.gateway, "gateway"},
+                     {system.dns_server, "DNS server"},
+                     {system.domain_name, "domain name"}})
             {
                 if (value.find_first_of("\r\n") != std::string_view::npos)
                     throw std::runtime_error(
@@ -1261,6 +1503,7 @@ namespace alfs::runner
                     std::filesystem::path("/usr/share/zoneinfo") / timezone_relative,
                     localtime);
             }
+            apply_systemd_network_overrides(rootfs, plan);
         }
 
         bool is_kernel_node(const core::PackageNode &node)
@@ -2271,6 +2514,12 @@ namespace alfs::runner
                         "Package succeeded, but source cleanup failed for " +
                         extracted_source_dir->string() + ": " +
                         cleanup_error.message());
+            }
+            if (opts_.del_la_files && !opts_.dry_run &&
+                (node.context == core::ExecContext::ChrootRoot ||
+                 node.context == core::ExecContext::ChrootUnprivileged))
+            {
+                (void)remove_obsolete_libtool_archives(opts_.rootfs_dir);
             }
             const auto elapsed_seconds = record_package_metrics();
             std::cout << "[OK]    " << node.node_id << " finished in "
