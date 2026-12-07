@@ -213,6 +213,52 @@ int main()
     assert(!mail_state.is_implied("blfs:postfix"));
     assert(mail_state.dependency_paths_to("blfs:postfix").empty());
 
+    // Regression test: selected_indexes stays aligned with menu_entries across
+    // multi-entry folder transitions and search clearing.
+    PackageNode folder_a_pkg;
+    folder_a_pkg.node_id = "blfs:pkg-a";
+    folder_a_pkg.xml_id = "pkg-a";
+    folder_a_pkg.name = "Package A";
+    folder_a_pkg.book = BookSource::BLFS;
+    folder_a_pkg.menu_path = {"Folder A"};
+    PackageNode folder_b_pkg1;
+    folder_b_pkg1.node_id = "blfs:pkg-b1";
+    folder_b_pkg1.xml_id = "pkg-b1";
+    folder_b_pkg1.name = "Package B1";
+    folder_b_pkg1.book = BookSource::BLFS;
+    folder_b_pkg1.menu_path = {"Folder B"};
+    PackageNode folder_b_pkg2;
+    folder_b_pkg2.node_id = "blfs:pkg-b2";
+    folder_b_pkg2.xml_id = "pkg-b2";
+    folder_b_pkg2.name = "Package B2";
+    folder_b_pkg2.book = BookSource::BLFS;
+    folder_b_pkg2.menu_path = {"Folder B"};
+    const std::vector<PackageNode> nav_packages = {
+        folder_a_pkg, folder_b_pkg1, folder_b_pkg2};
+    PackageBrowserState nav_state(nav_packages, {}, false, false);
+    const size_t blfs_book = 2;
+    assert(nav_state.menu_entries[blfs_book].size() == 2);
+    assert(nav_state.menu_entries[blfs_book][0].submenu->title == "Folder A");
+    assert(nav_state.menu_entries[blfs_book][1].submenu->title == "Folder B");
+
+    nav_state.selected_indexes[blfs_book] = 1;
+    nav_state.open_selected_folder(blfs_book);
+    assert(nav_state.selected_indexes[blfs_book] == 0);
+    assert(nav_state.menu_entries[blfs_book][0].is_back);
+    assert(nav_state.menu_entries[blfs_book].size() == 3);
+
+    nav_state.selected_indexes[blfs_book] = 2;
+    nav_state.navigate_up(blfs_book);
+    assert(nav_state.selected_indexes[blfs_book] == 1);
+    assert(nav_state.menu_entries[blfs_book][1].is_submenu);
+    assert(nav_state.menu_entries[blfs_book][1].submenu->title == "Folder B");
+
+    const std::string saved_breadcrumb = nav_state.breadcrumb(blfs_book);
+    nav_state.set_search_query("Package B2");
+    nav_state.clear_search();
+    assert(nav_state.breadcrumb(blfs_book) == saved_breadcrumb);
+    assert(nav_state.selected_indexes[blfs_book] == 1);
+
     std::cout << "All package browser state tests passed!\n";
     return 0;
 }

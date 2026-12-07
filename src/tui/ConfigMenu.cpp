@@ -199,17 +199,17 @@ namespace alfs::tui
                               : dependency ? Color::CyanLight
                                           : kMcLightCyan;
             Color background = kMcBlue;
-            if (state.focused)
+            if (state.active)
             {
                 foreground = Color::Black;
-                background = kMcCyan;
+                background = state.focused ? kMcCyan : kMcLightCyan;
             }
 
             Element entry = hbox({text(state.label), filler()}) |
                             color(foreground) | bgcolor(background) | xflex;
-            if (state.focused || directory || checked || dependency)
+            if (state.active || directory || checked || dependency)
                 entry |= bold;
-            if (dependency && !state.focused)
+            if (dependency && !state.active)
                 entry |= dim;
             return entry;
         }
@@ -422,6 +422,7 @@ namespace alfs::tui
         for (size_t book_index = 0; book_index < browser.package_trees.size(); ++book_index)
         {
             MenuOption menu_opt;
+            menu_opt.focused_entry = &browser.selected_indexes[book_index];
             menu_opt.entries_option.transform = mc_menu_entry;
             menu_opt.on_enter = [&, book_index]
             {
@@ -659,12 +660,14 @@ namespace alfs::tui
 
         int focused_book = active_book;
         MenuOption book_tab_option = MenuOption::Horizontal();
+        book_tab_option.focused_entry = &focused_book;
         book_tab_option.entries_option.transform = [&](const EntryState &state)
         {
             EntryState tab_state = state;
             tab_state.active = state.index == active_book;
             return mc_book_tab(tab_state);
         };
+        book_tab_option.on_change = [&] { active_book = focused_book; };
         book_tab_option.on_enter = [&] { active_book = focused_book; };
         auto book_navigation = Menu(
             &browser.book_tab_labels, &focused_book, book_tab_option);
@@ -680,6 +683,7 @@ namespace alfs::tui
             "Build  --->",
             "Dependencies  --->"};
         MenuOption settings_menu_opt;
+        settings_menu_opt.focused_entry = &selected_settings_index;
         settings_menu_opt.entries_option.transform = mc_menu_entry;
         settings_menu_opt.on_enter = [&]
         {
@@ -823,6 +827,7 @@ namespace alfs::tui
         auto make_settings_back_menu = [&](size_t page_index)
         {
             MenuOption back_opt;
+            back_opt.focused_entry = &settings_back_indexes[page_index];
             back_opt.entries_option.transform = mc_menu_entry;
             back_opt.on_enter = [&]
             {
