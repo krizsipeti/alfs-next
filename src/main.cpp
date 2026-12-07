@@ -9,6 +9,7 @@
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+#include "alfs/runner/PackageExporter.hpp"
 #include <CLI/CLI.hpp>
 #include <algorithm>
 #include <cctype>
@@ -102,6 +103,8 @@ int main(int argc, char **argv)
     int jobs_override = 0;
     bool no_cascade = false;
     bool no_track_files = false;
+    std::string build_pkg_format;
+    std::string build_pkg_dir;
     auto *build_cmd = app.add_subcommand("build", "Execute a build-plan directory inside isolated namespaces");
     build_cmd->add_option("-p,--plan", plan_in, "Input build-plan directory");
     build_cmd->add_option("-c,--config", cfg_path, "Optional build configuration for default options");
@@ -122,6 +125,12 @@ int main(int argc, char **argv)
     build_cmd->add_flag(
         "--no-track-files", no_track_files,
         "Disable per-package installed file tracking");
+    auto *pkg_format_opt = build_cmd->add_option(
+        "--package-format", build_pkg_format,
+        "Binary package format (none, tar.zst, deb, pacman)");
+    auto *pkg_dir_opt = build_cmd->add_option(
+        "--package-dir", build_pkg_dir,
+        "Output directory for generated binary packages");
     build_cmd->add_flag("--dry-run", build_opts.dry_run, "Print commands without executing");
     build_cmd->add_flag("--verbose", build_opts.verbose,
                         "Stream full build command output to the terminal");
@@ -176,6 +185,20 @@ int main(int argc, char **argv)
     owner_cmd->add_option("path", owner_path, "In-chroot file or directory path")
         ->required();
     owner_cmd->add_option("--logs", owner_logs, "Directory containing manifests/");
+
+    auto *pack_cmd = app.add_subcommand(
+        "pack", "Export binary packages from saved package manifests");
+    std::string pack_plan = "build-plan";
+    std::string pack_logs = "./logs";
+    std::string pack_format = "tar.zst";
+    std::string pack_out = "./packages";
+    pack_cmd->add_option("-p,--plan", pack_plan, "Input build-plan directory");
+    pack_cmd->add_option("--rootfs", build_opts.rootfs_dir, "Target LFS rootfs directory");
+    pack_cmd->add_option("--logs", pack_logs, "Directory containing manifests/");
+    pack_cmd->add_option("-f,--format", pack_format,
+                         "Binary package format (tar.zst, deb, pacman)")
+        ->required();
+    pack_cmd->add_option("-o,--out", pack_out, "Output directory for binary packages");
 
     CLI11_PARSE(app, argc, argv);
     build_opts.cascade_rebuild = !no_cascade;
@@ -315,6 +338,13 @@ int main(int argc, char **argv)
                 build_opts.del_la_files =
                     cfg.del_la_files || build_opts.del_la_files;
                 build_opts.track_files = cfg.track_files && !no_track_files;
+                const std::string effective_pkg_fmt =
+                    pkg_format_opt->count() > 0 ? build_pkg_format
+                                                : cfg.package_format;
+                build_opts.package_format =
+                    alfs::runner::parse_package_format(effective_pkg_fmt);
+                build_opts.package_dir =
+                    pkg_dir_opt->count() > 0 ? build_pkg_dir : cfg.package_dir;
                 const auto optimization = cfg.effective_optimization_flags();
                 build_opts.cflags = optimization.cflags;
                 build_opts.cxxflags = optimization.cxxflags;
@@ -330,6 +360,11 @@ int main(int argc, char **argv)
                 if (jobs_override > 0)
                     build_opts.jobs = jobs_override;
                 build_opts.track_files = !no_track_files;
+                if (pkg_format_opt->count() > 0)
+                    build_opts.package_format =
+                        alfs::runner::parse_package_format(build_pkg_format);
+                if (pkg_dir_opt->count() > 0)
+                    build_opts.package_dir = build_pkg_dir;
             }
             auto plan = alfs::core::load_build_plan(plan_in);
             cfg.apply_system_overrides(plan.system);
@@ -462,6 +497,49 @@ int main(int argc, char **argv)
             {
                 std::cout << "No package manifest owns: " << normalized << '\n';
                 return 1;
+            }
+        }
+        else if (*pack_cmd)
+        {
+            const alfs::runner::PackageFormat fmt =
+                alfs::runner::parse_package_format(pack_format);
+            if (fmt == alfs::runner::PackageFormat::None)
+                throw std::runtime_error(
+                    "pack --format must be tar.zst, deb, or pacman");
+
+            const auto plan = alfs::core::load_build_plan(pack_plan);
+            alfs::runner::PackageExportOptions pkg_opts;
+            pkg_opts.format = fmt;
+            pkg_opts.output_dir = pack_out;
+            pkg_opts.target_arch = plan.target_arch;
+            pkg_opts.distro_name = plan.distro_name;
+
+            const std::filesystem::path manifests_dir =
+                std::filesystem::path(pack_logs) / "manifests";
+            for (const std::string &node_id : plan.execution_order)
+            {
+                const auto node_it = plan.nodes.find(node_id);
+                if (node_it == plan.nodes.end())
+                    continue;
+                std::string sanitized;
+                sanitized.reserve(node_id.size());
+                for (const unsigned char ch : node_id)
+                    sanitized.push_back(
+                        (std::isalnum(ch) || ch == '_' || ch == '-')
+                            ? static_cast<char>(ch)
+                            : '-');
+                const std::filesystem::path manifest_path =
+                    manifests_dir / (sanitized + ".json");
+                if (!std::filesystem::exists(manifest_path))
+                    continue;
+                const auto manifest =
+                    alfs::runner::load_package_manifest(manifest_path);
+                if (manifest.files.empty())
+                    continue;
+                const auto out_path = alfs::runner::export_binary_package(
+                    node_it->second, manifest, build_opts.rootfs_dir, pkg_opts);
+                std::cout << "[PKG]   Exported "
+                          << out_path.filename().string() << '\n';
             }
         }
     }

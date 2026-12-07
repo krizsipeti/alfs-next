@@ -277,9 +277,13 @@ packages = ["glfs:mesa"]
     std::filesystem::remove(legacy_config_path);
 
     config.track_files = false;
+    config.package_format = "deb";
+    config.package_dir = "./out-pkgs";
     config.save_to_file(config_path.string());
     auto reloaded_track = DistroConfig::load_from_file(config_path.string());
     assert(!reloaded_track.track_files);
+    assert(reloaded_track.package_format == "deb");
+    assert(reloaded_track.package_dir == "./out-pkgs");
 
     std::filesystem::remove(config_path);
     std::cout << "All config tests passed!\n";

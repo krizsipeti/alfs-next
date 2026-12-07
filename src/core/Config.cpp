@@ -72,6 +72,17 @@ namespace alfs::core
             read_value(*build, "cache_dir", cfg.cache_dir);
             read_value(*build, "del_la_files", cfg.del_la_files);
             read_value(*build, "track_files", cfg.track_files);
+            read_value(*build, "package_format", cfg.package_format);
+            read_value(*build, "package_dir", cfg.package_dir);
+            if (cfg.package_format != "none" &&
+                cfg.package_format != "tar.zst" &&
+                cfg.package_format != "deb" &&
+                cfg.package_format != "pacman")
+            {
+                throw std::runtime_error(
+                    "Invalid [build].package_format '" + cfg.package_format +
+                    "': expected none, tar.zst, deb, or pacman");
+            }
             read_value(*build, "optimize_preset", cfg.optimize_preset);
             read_value(*build, "cflags", cfg.cflags);
             read_value(*build, "cxxflags", cfg.cxxflags);
@@ -174,6 +185,8 @@ namespace alfs::core
                           {"cache_dir", cache_dir},
                           {"del_la_files", del_la_files},
                           {"track_files", track_files},
+                          {"package_format", package_format},
+                          {"package_dir", package_dir},
                           {"optimize_preset", optimize_preset},
                           {"cflags", cflags},
                           {"cxxflags", cxxflags},

@@ -1,6 +1,7 @@
 #pragma once
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
+#include "alfs/runner/PackageExporter.hpp"
 #include <filesystem>
 #include <string>
 
@@ -26,6 +27,10 @@ namespace alfs::runner
         bool del_la_files = false;
         /// @brief Tracks per-package installed files via rootfs snapshot diffing.
         bool track_files = true;
+        /// @brief Binary package format to export after chroot package builds.
+        PackageFormat package_format = PackageFormat::None;
+        /// @brief Output directory for generated binary packages.
+        std::filesystem::path package_dir = "./packages";
         /// @brief C compiler optimization flags for eligible chroot packages.
         std::string cflags;
         /// @brief C++ compiler optimization flags for eligible chroot packages.

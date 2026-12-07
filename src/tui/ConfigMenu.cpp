@@ -747,6 +747,33 @@ namespace alfs::tui
             "Track installed files per package",
             &config.track_files,
             mc_checkbox_option());
+        const std::vector<std::string> package_formats = {
+            "none", "tar.zst", "deb", "pacman"};
+        int selected_package_format = 0;
+        for (std::size_t i = 0; i < package_formats.size(); ++i)
+        {
+            if (package_formats[i] == config.package_format)
+            {
+                selected_package_format = static_cast<int>(i);
+                break;
+            }
+        }
+        auto pkg_fmt_opt = mc_radiobox_option();
+        pkg_fmt_opt.on_change = [&]
+        {
+            if (selected_package_format >= 0 &&
+                selected_package_format <
+                    static_cast<int>(package_formats.size()))
+            {
+                config.package_format =
+                    package_formats[static_cast<std::size_t>(
+                        selected_package_format)];
+            }
+        };
+        auto package_format_selector = Radiobox(
+            &package_formats, &selected_package_format, pkg_fmt_opt);
+        auto package_dir_input = Input(
+            &config.package_dir, "./packages", mc_input_option());
         bool updating_optimization_preset = false;
         /// @brief Populates optimization inputs when a built-in preset is selected.
         ///
@@ -948,7 +975,9 @@ namespace alfs::tui
             optimization_rustflags_input,
             toggle_tests,
             toggle_del_la_files,
-            toggle_track_files});
+            toggle_track_files,
+            package_format_selector,
+            package_dir_input});
         /// @brief Renders build, test, source-cache, and optimization settings.
         ///
         /// @return The Build settings page.
@@ -969,7 +998,10 @@ namespace alfs::tui
                        render_input_row("RUSTFLAGS:", optimization_rustflags_input),
                        toggle_tests->Render(),
                        toggle_del_la_files->Render(),
-                       toggle_track_files->Render()}) |
+                       toggle_track_files->Render(),
+                       text("Binary package format"),
+                       package_format_selector->Render(),
+                       render_input_row("Package output directory:", package_dir_input)}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
         auto dependencies_page_content = Container::Vertical({
@@ -1016,7 +1048,7 @@ namespace alfs::tui
 
         const Components text_inputs = {
             search_box, name_input, architecture_input, jobs_input,
-            cache_dir_input, optimization_cflags_input,
+            cache_dir_input, package_dir_input, optimization_cflags_input,
             optimization_cxxflags_input, optimization_ldflags_input,
             optimization_rustflags_input,
             hostname_input, timezone_input, locale_input, keymap_input,
@@ -1039,6 +1071,21 @@ namespace alfs::tui
             if (paper_size != "A4" && paper_size != "letter")
             {
                 config_error = "Paper size must be either A4 or letter.";
+                return false;
+            }
+            if (config.package_format != "none" &&
+                config.package_format != "tar.zst" &&
+                config.package_format != "deb" &&
+                config.package_format != "pacman")
+            {
+                config_error =
+                    "Package format must be none, tar.zst, deb, or pacman.";
+                return false;
+            }
+            if (config.package_format != "none" && !config.track_files)
+            {
+                config_error =
+                    "Binary package export requires 'Track installed files per package' to be enabled.";
                 return false;
             }
             if (selected_mta < 0 ||

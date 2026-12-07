@@ -81,6 +81,10 @@ namespace alfs::core
         bool del_la_files = false;
         /// @brief Records per-package installed file manifests in logs/manifests/.
         bool track_files = true;
+        /// @brief Binary package output format ("none", "tar.zst", "deb", or "pacman").
+        std::string package_format = "none";
+        /// @brief Output directory for generated binary packages.
+        std::string package_dir = "./packages";
         /// @brief Optimization preset applied to eligible chroot package builds.
         std::string optimize_preset = "none";
         /// @brief Custom C compiler flags used by the custom optimization preset.

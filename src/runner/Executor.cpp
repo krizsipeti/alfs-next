@@ -2648,6 +2648,9 @@ namespace alfs::runner
     /// @throws std::runtime_error If plan validation or a required filesystem operation fails.
     bool Executor::execute_plan(const core::BuildPlan &plan)
     {
+        if (opts_.package_format != PackageFormat::None && !opts_.track_files)
+            throw std::runtime_error(
+                "Binary package export requires track_files to be enabled.");
         if (!core::is_supported_profile(plan.profile))
             throw std::runtime_error("Build plan contains unsupported profile '" + plan.profile + "'.");
         const std::string expected_host_book =
@@ -3391,6 +3394,20 @@ namespace alfs::runner
                     }
                 }
                 save_package_manifest(manifest, manifest_path);
+                if (opts_.package_format != PackageFormat::None &&
+                    !manifest.files.empty())
+                {
+                    PackageExportOptions pkg_opts;
+                    pkg_opts.format = opts_.package_format;
+                    pkg_opts.output_dir = opts_.package_dir;
+                    pkg_opts.target_arch = plan.target_arch;
+                    pkg_opts.distro_name = plan.distro_name;
+                    const std::filesystem::path pkg_path =
+                        export_binary_package(
+                            node, manifest, opts_.rootfs_dir, pkg_opts);
+                    std::cout << "[PKG]   Exported "
+                              << pkg_path.filename().string() << '\n';
+                }
             }
             const auto elapsed_seconds = record_package_metrics();
             std::cout << "[OK]    " << node.node_id << " finished in "

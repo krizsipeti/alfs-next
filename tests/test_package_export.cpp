@@ -1,0 +1,268 @@
+#include "alfs/core/BuildPlan.hpp"
+#include "alfs/runner/Executor.hpp"
+#include "alfs/runner/PackageExporter.hpp"
+#include "alfs/runner/PackageManifest.hpp"
+#include "test_chroot_environment.hpp"
+
+#include <cassert>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+namespace
+{
+    /// @brief RAII guard for a unique temporary test directory.
+    struct TemporaryDirectory
+    {
+        std::filesystem::path path;
+
+        TemporaryDirectory()
+        {
+            const auto stamp =
+                std::chrono::steady_clock::now().time_since_epoch().count();
+            path = std::filesystem::temp_directory_path() /
+                   ("alfs-next-test-pkg-export-" + std::to_string(stamp));
+            std::filesystem::create_directories(path);
+        }
+
+        ~TemporaryDirectory()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    };
+
+    /// @brief Result of executing a child process.
+    struct CmdResult
+    {
+        int exit_code = -1;
+        std::string stdout_text;
+        std::string stderr_text;
+    };
+
+    /// @brief Runs an external command with `execvp` and captures stdout, stderr, and exit code.
+    ///
+    /// @param args Command and arguments.
+    /// @return Captured CmdResult.
+    /// @throws std::runtime_error If pipe, fork, or waitpid fails.
+    CmdResult run_cmd(const std::vector<std::string> &args)
+    {
+        int out_pipe[2];
+        int err_pipe[2];
+        if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0)
+            throw std::runtime_error("pipe() failed");
+
+        const pid_t pid = fork();
+        if (pid < 0)
+            throw std::runtime_error("fork() failed");
+        if (pid == 0)
+        {
+            dup2(out_pipe[1], STDOUT_FILENO);
+            dup2(err_pipe[1], STDERR_FILENO);
+            close(out_pipe[0]);
+            close(out_pipe[1]);
+            close(err_pipe[0]);
+            close(err_pipe[1]);
+
+            std::vector<char *> argv;
+            argv.reserve(args.size() + 1);
+            std::vector<std::string> mutable_args = args;
+            for (std::string &arg : mutable_args)
+                argv.push_back(arg.data());
+            argv.push_back(nullptr);
+            execvp(argv[0], argv.data());
+            _exit(127);
+        }
+
+        close(out_pipe[1]);
+        close(err_pipe[1]);
+
+        auto read_all = [](int fd)
+        {
+            std::string out;
+            char buf[4096];
+            ssize_t n = 0;
+            while ((n = read(fd, buf, sizeof(buf))) > 0)
+                out.append(buf, static_cast<std::size_t>(n));
+            close(fd);
+            return out;
+        };
+
+        CmdResult res;
+        res.stdout_text = read_all(out_pipe[0]);
+        res.stderr_text = read_all(err_pipe[0]);
+        int status = 0;
+        if (waitpid(pid, &status, 0) < 0)
+            throw std::runtime_error("waitpid() failed");
+        res.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        return res;
+    }
+
+    void write_file(const std::filesystem::path &p, const std::string &content)
+    {
+        std::filesystem::create_directories(p.parent_path());
+        std::ofstream out(p, std::ios::binary | std::ios::trunc);
+        assert(out.good());
+        out << content;
+        out.close();
+        assert(out.good());
+    }
+} // namespace
+
+int main()
+{
+    using namespace alfs::runner;
+    namespace fs = std::filesystem;
+
+    const TemporaryDirectory temp_dir;
+    const fs::path &root = temp_dir.path;
+    const fs::path rootfs = root / "rootfs";
+    const fs::path out_dir = root / "packages";
+
+    fs::create_directories(rootfs / "etc");
+    fs::create_directories(rootfs / "usr" / "bin");
+    fs::create_directories(rootfs / "usr" / "share" / "demo");
+    write_file(rootfs / "etc" / "passwd", "alice:x:1000:1000::/home/alice:/bin/sh\n");
+    write_file(rootfs / "etc" / "group", "alice:x:1000:\n");
+    write_file(rootfs / "usr" / "bin" / "demo", "#!/bin/sh\necho hi\n");
+    fs::create_symlink("demo", rootfs / "usr" / "bin" / "demo-link");
+
+    alfs::core::PackageNode node;
+    node.node_id = "blfs:demo";
+    node.xml_id = "demo";
+    node.name = "Demo App";
+    node.version = "1.2.3";
+    node.book = alfs::core::BookSource::BLFS;
+
+    PackageManifest manifest;
+    manifest.node_id = node.node_id;
+    manifest.node_hash = "hash123";
+    manifest.files = {
+        TrackedFile{"/usr/bin/demo", "file", 18, 0755, 1000, 1000, "deadbeef", ""},
+        TrackedFile{"/usr/bin/demo-link", "symlink", 0, 0777, 1000, 1000, "", "demo"},
+        TrackedFile{"/usr/share/demo", "dir", 0, 0755, 0, 0, "", ""}};
+
+    // 1. TarZst
+    {
+        PackageExportOptions opts;
+        opts.format = PackageFormat::TarZst;
+        opts.output_dir = out_dir;
+        opts.target_arch = "x86_64";
+        const fs::path tar_zst =
+            export_binary_package(node, manifest, rootfs, opts);
+        assert(fs::exists(tar_zst));
+        assert(tar_zst.filename() == "blfs-demo-1.2.3-x86_64.tar.zst");
+
+        const CmdResult list_res = run_cmd(
+            {"tar", "--zstd", "--numeric-owner", "-tvf", tar_zst.string()});
+        assert(list_res.exit_code == 0);
+        assert(list_res.stdout_text.find("1000/1000") != std::string::npos);
+        assert(list_res.stdout_text.find("usr/bin/demo") != std::string::npos);
+        assert(list_res.stdout_text.find("usr/bin/demo-link") != std::string::npos);
+    }
+
+    // 2. Deb
+    {
+        PackageExportOptions opts;
+        opts.format = PackageFormat::Deb;
+        opts.output_dir = out_dir;
+        opts.target_arch = "x86_64";
+        const fs::path deb_file =
+            export_binary_package(node, manifest, rootfs, opts);
+        assert(fs::exists(deb_file));
+        assert(deb_file.filename() == "blfs-demo_1.2.3_amd64.deb");
+
+        const CmdResult ar_res = run_cmd({"ar", "-t", deb_file.string()});
+        assert(ar_res.exit_code == 0);
+        assert(ar_res.stdout_text.find("debian-binary") != std::string::npos);
+        assert(ar_res.stdout_text.find("control.tar.zst") != std::string::npos);
+        assert(ar_res.stdout_text.find("data.tar.zst") != std::string::npos);
+    }
+
+    // 3. Pacman
+    {
+        PackageExportOptions opts;
+        opts.format = PackageFormat::Pacman;
+        opts.output_dir = out_dir;
+        opts.target_arch = "x86_64";
+        const fs::path pkg_file =
+            export_binary_package(node, manifest, rootfs, opts);
+        assert(fs::exists(pkg_file));
+        assert(pkg_file.filename() == "blfs-demo-1.2.3-1-x86_64.pkg.tar.zst");
+
+        const CmdResult list_res = run_cmd(
+            {"tar", "--zstd", "--numeric-owner", "-tvf", pkg_file.string()});
+        assert(list_res.exit_code == 0);
+        assert(list_res.stdout_text.find(".PKGINFO") != std::string::npos);
+        assert(list_res.stdout_text.find("1000/1000") != std::string::npos);
+        assert(list_res.stdout_text.find("usr/bin/demo") != std::string::npos);
+    }
+
+    // 4. Executor + pack CLI integration
+    const fs::path exec_root = root / "exec";
+    const fs::path exec_rootfs = exec_root / "rootfs";
+    const fs::path exec_sources = exec_rootfs / "sources";
+    const fs::path exec_logs = exec_root / "logs";
+    const fs::path exec_pkgs = exec_root / "pkgs";
+    const fs::path exec_plan_dir = exec_root / "plan";
+    fs::create_directories(exec_rootfs / "usr" / "bin");
+    fs::create_directories(exec_sources);
+    fs::create_directories(exec_logs);
+    test_helpers::prepare_chroot_bash(exec_rootfs);
+
+    alfs::core::PackageNode chroot_node;
+    chroot_node.node_id = "lfs:hello";
+    chroot_node.xml_id = "hello";
+    chroot_node.name = "Hello";
+    chroot_node.version = "2.12";
+    chroot_node.book = alfs::core::BookSource::LFS;
+    chroot_node.context = alfs::core::ExecContext::ChrootRoot;
+    chroot_node.buildable = true;
+    chroot_node.steps = {alfs::core::BuildStep{
+        alfs::core::CommandRole::Install,
+        {"echo hello > /usr/bin/hello"}}};
+
+    alfs::core::BuildPlan plan;
+    plan.target_arch = "x86_64";
+    plan.nodes[chroot_node.node_id] = chroot_node;
+    plan.execution_order = {chroot_node.node_id};
+    alfs::core::save_build_plan(plan, exec_plan_dir);
+
+    BuildOptions build_opts;
+    build_opts.rootfs_dir = exec_rootfs;
+    build_opts.sources_dir = exec_sources;
+    build_opts.output_file = exec_root / "out.tar.zst";
+    build_opts.log_dir = exec_logs;
+    build_opts.track_files = true;
+    build_opts.package_format = PackageFormat::Deb;
+    build_opts.package_dir = exec_pkgs;
+
+    assert(Executor(build_opts).execute_plan(plan));
+    assert(fs::exists(exec_pkgs / "lfs-hello_2.12_amd64.deb"));
+
+    const fs::path pack_out = exec_root / "pack-out";
+    const CmdResult pack_res = run_cmd({
+        ALFS_BUILDER_PATH,
+        "pack",
+        "--plan",
+        exec_plan_dir.string(),
+        "--rootfs",
+        exec_rootfs.string(),
+        "--logs",
+        exec_logs.string(),
+        "--format",
+        "pacman",
+        "--out",
+        pack_out.string()});
+    assert(pack_res.exit_code == 0);
+    assert(fs::exists(pack_out / "lfs-hello-2.12-1-x86_64.pkg.tar.zst"));
+
+    std::cout << "All package export tests passed!\n";
+    return 0;
+}

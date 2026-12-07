@@ -235,6 +235,16 @@ if a package overwrites a file tracked by another package:
 ./build/alfs-builder owner <path> --logs ./logs
 ```
 
+To also export per-package binary archives (`tar.zst`, `deb`, or `pacman`)
+during `build` or afterward from saved manifests, set `[build].package_format`
+(`"none"`, `"tar.zst"`, `"deb"`, or `"pacman"`) and `[build].package_dir`
+(default `"./packages"`), pass `--package-format` / `--package-dir` to `build`,
+or run `pack`:
+
+```sh
+./build/alfs-builder pack --plan build-plan --rootfs /mnt/lfs --logs ./logs --format deb --out ./packages
+```
+
 The `[build]` optimization settings provide `optimize_preset = "none"`,
 `"safe"`, `"native"`, or `"custom"`. The safe preset uses `-O2 -pipe`; native
 uses `-O3 -pipe -march=native`; custom reads `cflags`, `cxxflags`, `ldflags`,
@@ -348,3 +358,4 @@ the build `sources` directory.
 | `report` | Compare estimated and measured package time/SBU and rootfs disk deltas (`--plan`, `--rootfs`, `--logs`, `--all`) |
 | `files` | List installed files recorded for a package (`<node_id>`, `--logs`, `--json`) |
 | `owner` | Find which package manifest owns a rootfs path (`<path>`, `--logs`) |
+| `pack` | Export binary packages (`tar.zst`, `deb`, `pacman`) from saved manifests (`--plan`, `--rootfs`, `--logs`, `--format`, `--out`) |
