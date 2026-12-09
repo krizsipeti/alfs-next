@@ -1,5 +1,6 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/BuildStatus.hpp"
+#include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/Optimization.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
@@ -16,6 +17,7 @@
 #include <cerrno>
 #include <cctype>
 #include <cstdint>
+#include <ctime>
 #include <unordered_map>
 #include <filesystem>
 #include <exception>
@@ -358,6 +360,102 @@ for _alfs_directory in /usr/bin /usr/sbin /bin /sbin; do
     done < <(find "$_alfs_directory" -type f -perm /111 -print0)
 done
 )alfs";
+        }
+
+        /// @brief Formats the current wall-clock time as an ISO-8601 UTC timestamp.
+        ///
+        /// @return Timestamp in `YYYY-MM-DDTHH:MM:SSZ` form.
+        /// @throws std::runtime_error If UTC time conversion fails.
+        std::string current_utc_timestamp()
+        {
+            const std::time_t now = std::chrono::system_clock::to_time_t(
+                std::chrono::system_clock::now());
+            std::tm utc_time{};
+            if (gmtime_r(&now, &utc_time) == nullptr)
+                throw std::runtime_error("Unable to format the package installation timestamp.");
+            std::ostringstream timestamp;
+            timestamp << std::put_time(&utc_time, "%Y-%m-%dT%H:%M:%SZ");
+            return timestamp.str();
+        }
+
+        /// @brief Converts a package book enum to its stable lowercase database identifier.
+        ///
+        /// @param book Package source book.
+        /// @return Lowercase book identifier stored in the installed database.
+        /// @throws None.
+        std::string installed_book_name(core::BookSource book)
+        {
+            switch (book)
+            {
+            case core::BookSource::LFS:
+                return "lfs";
+            case core::BookSource::MLFS:
+                return "mlfs";
+            case core::BookSource::BLFS:
+                return "blfs";
+            case core::BookSource::GLFS:
+                return "glfs";
+            case core::BookSource::SLFS:
+                return "slfs";
+            case core::BookSource::Custom:
+                return "custom";
+            }
+            return "custom";
+        }
+
+        /// @brief Records a successfully completed node in the target-resident database.
+        ///
+        /// @param rootfs Target root filesystem containing the database.
+        /// @param database Mutable installed package state.
+        /// @param plan Build metadata associated with the installation.
+        /// @param node Completed package node.
+        /// @param node_hash Effective content hash used for this build.
+        /// @param explicit_install_packages User-requested package IDs.
+        /// @param preserve_timestamp Whether an existing record's install time should remain.
+        /// @throws std::runtime_error If timestamp creation or database persistence fails.
+        void record_installed_package(
+            const std::filesystem::path &rootfs,
+            InstalledDatabase &database,
+            const core::BuildPlan &plan,
+            const core::PackageNode &node,
+            const std::string &node_hash,
+            const std::vector<std::string> &explicit_install_packages,
+            bool preserve_timestamp)
+        {
+            const auto existing = database.packages.find(node.node_id);
+            const bool was_explicit =
+                existing != database.packages.end() &&
+                existing->second.explicit_install;
+            const bool explicitly_requested =
+                std::find(
+                    explicit_install_packages.begin(),
+                    explicit_install_packages.end(), node.node_id) !=
+                explicit_install_packages.end();
+            const bool is_base_package =
+                node.book == core::BookSource::LFS ||
+                node.book == core::BookSource::MLFS;
+
+            InstalledPackageRecord record;
+            record.node_id = node.node_id;
+            record.name = node.name;
+            record.version = infer_node_version(node);
+            record.book = installed_book_name(node.book);
+            record.node_hash = node_hash;
+            record.explicit_install =
+                was_explicit || (explicitly_requested && !is_base_package);
+            record.installed_at =
+                preserve_timestamp && existing != database.packages.end() &&
+                        !existing->second.installed_at.empty()
+                    ? existing->second.installed_at
+                    : current_utc_timestamp();
+
+            database.schema_version = 1;
+            database.distro_name = plan.distro_name;
+            database.profile = plan.profile;
+            database.target_arch = plan.target_arch;
+            database.init_system = plan.init_system;
+            database.packages.insert_or_assign(node.node_id, std::move(record));
+            save_installed_database(rootfs, database);
         }
 
         /// @brief Converts a string to lowercase using unsigned-character-safe classification.
@@ -2254,13 +2352,26 @@ done
             progress = load_build_checkpoint(
                 checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan);
         }
+        if (opts_.skip_setup)
+        {
+            progress.host_requirements_passed = true;
+            progress.bootstrap_completed = true;
+            progress.chroot_setup_completed = true;
+        }
+        InstalledDatabase installed_database;
+        if (!opts_.dry_run)
+            installed_database = load_installed_database(opts_.rootfs_dir);
         const OptimizationPolicy optimization_policy(opts_);
         const std::string effective_test_level =
             opts_.test_level == "none" && opts_.run_tests
                 ? "all"
                 : opts_.test_level;
 
-        if (progress.host_requirements_passed)
+        if (opts_.skip_setup)
+        {
+            std::cout << "[SKIP] Initial setup for existing target system\n";
+        }
+        else if (progress.host_requirements_passed)
         {
             std::cout << "[SKIP]  Host requirements check already passed\n";
         }
@@ -2279,7 +2390,7 @@ done
             progress.host_requirements_passed = true;
         }
 
-        if (opts_.dry_run)
+        if (opts_.dry_run && !opts_.skip_setup)
         {
             for (const std::string &command : plan.bootstrap_layout_commands)
                 std::cout << "[DRY-RUN BOOTSTRAP] " << command << "\n";
@@ -2358,7 +2469,7 @@ done
             {
                 if (opts_.dry_run)
                 {
-                    if (!dry_run_chroot_setup_logged)
+                    if (!opts_.skip_setup && !dry_run_chroot_setup_logged)
                     {
                         for (const std::string &command : plan.chroot_setup_commands)
                             std::cout << "[DRY-RUN CHROOT-SETUP] " << command << "\n";
@@ -2435,6 +2546,9 @@ done
                     { return rebuilt_nodes.contains(dependency); });
             const bool run_tests_enabled = has_saved_node &&
                 !previous_state.value("run_tests", false) && run_tests_for_node;
+            const bool force_reinstall = std::find(
+                opts_.reinstall_packages.begin(), opts_.reinstall_packages.end(),
+                node_id) != opts_.reinstall_packages.end();
             const std::string effective_env_preamble =
                 node.env_preamble.empty() ? plan.host_cross_env_script : node.env_preamble;
             const std::string inherited_env =
@@ -2448,9 +2562,16 @@ done
                 previous_state.value("node_hash", std::string{}) == node_hash &&
                 previous_state.value("run_tests", false) == run_tests_for_node;
 
-            if (opts_.resume && unchanged_completed && !dependency_rebuilt)
+            if (opts_.resume && unchanged_completed && !dependency_rebuilt &&
+                !force_reinstall)
             {
                 std::cout << "[SKIP]  " << node.node_id << " already completed\n";
+                if (!opts_.dry_run)
+                {
+                    record_installed_package(
+                        opts_.rootfs_dir, installed_database, plan, effective_node,
+                        node_hash, opts_.explicit_install_packages, true);
+                }
                 continue;
             }
 
@@ -2520,7 +2641,7 @@ done
                         break;
                     }
                 }
-                if (dependency_rebuilt || run_tests_enabled)
+                if (dependency_rebuilt || run_tests_enabled || force_reinstall)
                 {
                     const auto first_unit = std::find_if(
                         node.steps.begin(), node.steps.end(),
@@ -3033,6 +3154,9 @@ done
             {
                 node_state["status"] = "completed";
                 persist_node_state();
+                record_installed_package(
+                    opts_.rootfs_dir, installed_database, plan, effective_node,
+                    node_hash, opts_.explicit_install_packages, false);
             }
         }
         if (opts_.strip_binaries)
@@ -3056,7 +3180,7 @@ done
                 }
             }
         }
-        if (!opts_.dry_run)
+        if (!opts_.dry_run && !opts_.no_export)
             export_rootfs(
                 plan, opts_.rootfs_dir, opts_.output_file,
                 opts_.log_dir / "ownership-map.tsv");

@@ -408,6 +408,36 @@ target rootfs, and checkpoint directory respectively. The report includes the
 plan's total estimated SBU and the remaining estimate for nodes that will build
 or rebuild, as well as total and remaining estimated installed disk space.
 
+## Inspect installed packages and add packages
+
+Every package node completed by `build` or `add` is recorded in the target
+system at `/var/lib/alfs/installed.json`. The database travels with
+`alfs-rootfs.tar.zst` and generated disk images, and stores each node ID, name,
+version, source book, build hash, install time, and whether it was explicitly
+requested. Inspect the formatted list, print raw JSON, or show only explicit
+add-on selections with:
+
+```sh
+./build/alfs-builder installed --rootfs /mnt/lfs
+./build/alfs-builder installed --rootfs /mnt/lfs --json
+./build/alfs-builder installed --rootfs /mnt/lfs --explicit-only
+```
+
+Use `add` to resolve and install additional BLFS, GLFS, SLFS, or custom package
+IDs on top of an existing rootfs. It reuses explicitly installed packages as
+dependency roots, skips packages already present in the installed database,
+and records newly requested packages as explicit while recording their
+dependencies as implicit. By default it does not regenerate the full rootfs
+archive; pass `--output` to export one, or `--no-export` to suppress export
+even when an output path is supplied. `--reinstall` rebuilds already-recorded
+packages in the resolved add-on plan.
+
+```sh
+./build/alfs-builder add blfs:ffmpeg --config distro.toml --rootfs /mnt/lfs
+./build/alfs-builder add glfs:mangohud --config distro.toml --rootfs /mnt/lfs \
+  --logs ./logs --no-export
+```
+
 Generate an actual-versus-estimated build report from the same checkpoint:
 
 ```sh

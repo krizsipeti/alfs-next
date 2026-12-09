@@ -565,6 +565,11 @@ namespace alfs::tui
                     }
                     selected_selection_modal_entry = *selected_index;
                     selection_modal_trigger = *selector_component;
+                    /// @brief Applies the chosen value and returns focus to its selector row.
+                    ///
+                    /// @param choice_index Confirmed modal choice index.
+                    /// @return None.
+                    /// @throws None.
                     selection_modal_apply =
                         [&, label, values, display_values, on_selected,
                          selected_index, display_text](int choice_index)
@@ -607,13 +612,19 @@ namespace alfs::tui
         Component image_boot_selector;
         bool updating_optimization_preset = false;
         std::function<void()> update_optimization_preset;
+        /// @brief Locks the base-system choice whenever GLFS focus is selected.
+        ///
+        /// @return True when a base system can be selected independently.
+        /// @throws None.
+        const std::function<bool()> base_system_choice_enabled =
+            [&] { return selected_book_focus != 2; };
 
         make_choice_selector(
             "SELECT BASE SYSTEM", "Base system",
             base_system_values, base_system_labels, base_system_descriptions,
             selected_base_system, base_system_selector_text,
             {}, base_system_selector,
-            [&] { return selected_book_focus != 2; });
+            base_system_choice_enabled);
         /// @brief Forces the MLFS base whenever the user chooses the GLFS focus.
         ///
         /// @param selected Book-focus index confirmed in the modal.

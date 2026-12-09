@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace alfs::runner
 {
@@ -57,6 +58,14 @@ namespace alfs::runner
         std::filesystem::path opt_blacklist_path = "rules/opt_blacklist.toml";
         /// @brief Optional package node to stop before, preserving resumable progress.
         std::string break_at;
+        /// @brief Package nodes explicitly requested for installation by the caller.
+        std::vector<std::string> explicit_install_packages;
+        /// @brief Package nodes that must rebuild even when a checkpoint is unchanged.
+        std::vector<std::string> reinstall_packages;
+        /// @brief Reuses an existing system and skips host, Chapter 4, and Chapter 7 setup.
+        bool skip_setup = false;
+        /// @brief Skips regenerating the final rootfs archive after the package loop.
+        bool no_export = false;
     };
 
     /// @brief Executes a build plan in isolated package and system environments.

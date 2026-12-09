@@ -61,6 +61,14 @@ target_link_libraries(test_prefetch PRIVATE alfs_core)
 target_compile_definitions(test_prefetch PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_test(NAME SourcePrefetcherTest COMMAND test_prefetch)
 
+add_executable(test_installed_db test_installed_db.cpp)
+target_link_libraries(test_installed_db PRIVATE alfs_core)
+target_compile_definitions(test_installed_db PRIVATE
+    ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>"
+    ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_dependencies(test_installed_db alfs-builder)
+add_test(NAME InstalledDatabaseTest COMMAND test_installed_db)
+
 add_executable(test_image test_image.cpp)
 target_link_libraries(test_image PRIVATE alfs_core)
 target_compile_definitions(test_image PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")

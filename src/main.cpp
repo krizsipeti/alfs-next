@@ -6,6 +6,7 @@
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/PackageManifest.hpp"
@@ -13,6 +14,7 @@
 #include "alfs/runner/SourcePrefetcher.hpp"
 #include "alfs/runner/ImageBuilder.hpp"
 #include <CLI/CLI.hpp>
+#include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -22,6 +24,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -78,6 +81,39 @@ namespace
         for (const std::string &filename : failed_artifacts)
             std::cerr << "[PREFETCH] Failed artifact: " << filename << '\n';
         std::cout << std::flush;
+    }
+
+    /// @brief Loads all configured books and optional custom package definitions.
+    ///
+    /// @param config Distribution settings naming the book checkouts.
+    /// @return Parsed package nodes from every configured source.
+    /// @throws std::runtime_error If a repository or book XML file is invalid.
+    std::vector<alfs::core::PackageNode> load_configured_packages(
+        const alfs::core::DistroConfig &config)
+    {
+        alfs::parser::BookFetcher::validate_repositories(config);
+        std::vector<alfs::core::PackageNode> packages;
+        for (const auto &[directory, source] : {
+                 std::pair{config.lfs_dir, alfs::core::BookSource::LFS},
+                 std::pair{config.mlfs_dir, alfs::core::BookSource::MLFS},
+                 std::pair{config.blfs_dir, alfs::core::BookSource::BLFS},
+                 std::pair{config.glfs_dir, alfs::core::BookSource::GLFS},
+                 std::pair{config.slfs_dir, alfs::core::BookSource::SLFS}})
+        {
+            auto loader = alfs::parser::make_book_loader(
+                source, config.init_system, config.paper_size);
+            auto loaded = loader->load_book_directory(directory);
+            packages.insert(
+                packages.end(), loaded.begin(), loaded.end());
+        }
+        if (!config.custom_file.empty())
+        {
+            auto custom_packages =
+                alfs::parser::BookLoader::load_custom_packages(config.custom_file);
+            packages.insert(
+                packages.end(), custom_packages.begin(), custom_packages.end());
+        }
+        return packages;
     }
 }
 
@@ -206,6 +242,73 @@ int main(int argc, char **argv)
     status_cmd->add_flag("-v,--verbose", status_verbose,
                          "List all nodes, including skipped nodes");
 
+    std::filesystem::path installed_rootfs = "/mnt/lfs";
+    bool installed_json = false;
+    bool installed_explicit_only = false;
+    auto *installed_cmd = app.add_subcommand(
+        "installed", "List packages recorded in the target system database");
+    installed_cmd->add_option(
+        "--rootfs", installed_rootfs, "Target root filesystem directory");
+    installed_cmd->add_flag("--json", installed_json, "Print the database as raw JSON");
+    installed_cmd->add_flag(
+        "--explicit-only", installed_explicit_only,
+        "Show only explicitly requested add-on packages");
+
+    std::vector<std::string> add_packages;
+    std::string add_logs = "./logs";
+    int add_jobs_override = 0;
+    std::string add_package_format;
+    std::string add_package_dir;
+    bool add_no_export = false;
+    bool add_reinstall = false;
+    bool add_no_track_files = false;
+    auto *add_cmd = app.add_subcommand(
+        "add", "Install add-on packages into an existing target root filesystem");
+    add_cmd->add_option("packages", add_packages,
+                        "Explicit package node IDs to install")
+        ->required();
+    add_cmd->add_option("-c,--config", cfg_path, "Distribution configuration");
+    add_cmd->add_option("-r,--rules", rules_path, "Cycle breaker TOML rules");
+    add_cmd->add_option("--rootfs", build_opts.rootfs_dir,
+                        "Existing target root filesystem");
+    add_cmd->add_option("--logs", add_logs, "Build logs and resume checkpoint directory");
+    auto *add_cache_dir_option = add_cmd->add_option(
+        "--cache-dir", build_opts.cache_dir,
+        "Optional persistent source archive cache");
+    add_cmd->add_option(
+        "--opt-blacklist", build_opts.opt_blacklist_path,
+        "TOML package list that disables optimization flags");
+    auto *add_output_option = add_cmd->add_option(
+        "--output", build_opts.output_file,
+        "Optional final rootfs archive output (enables export)");
+    add_cmd->add_option("-j,--jobs", add_jobs_override,
+                        "Parallel package build jobs")
+        ->check(CLI::PositiveNumber);
+    auto *add_test_level_option = add_cmd->add_option(
+        "--test-level", build_opts.test_level,
+        "Package tests to run: none, critical, or all");
+    add_test_level_option->check(
+        CLI::IsMember(std::vector<std::string>{"none", "critical", "all"}));
+    add_cmd->add_flag("--del-la-files", build_opts.del_la_files,
+                      "Remove obsolete .la files after chroot builds");
+    add_cmd->add_flag("--strip", build_opts.strip_binaries,
+                      "Strip debug symbols after package builds");
+    add_cmd->add_flag("--no-track-files", add_no_track_files,
+                      "Disable installed-file tracking");
+    auto *add_package_format_option = add_cmd->add_option(
+        "--package-format", add_package_format,
+        "Binary package format (none, tar.zst, deb, pacman)");
+    add_cmd->add_option("--package-dir", add_package_dir,
+                        "Output directory for generated binary packages");
+    add_cmd->add_flag("--dry-run", build_opts.dry_run,
+                      "Print planned package commands without executing");
+    add_cmd->add_flag("--verbose", build_opts.verbose,
+                      "Stream full package command output");
+    add_cmd->add_flag("--no-export", add_no_export,
+                      "Do not regenerate the final rootfs archive");
+    add_cmd->add_flag("--reinstall", add_reinstall,
+                      "Rebuild packages already present in the installed database");
+
     std::string report_plan = "build-plan";
     std::string report_logs = "./logs";
     bool report_all_nodes = false;
@@ -304,7 +407,232 @@ int main(int argc, char **argv)
 
     try
     {
-        if (*check_cmd)
+        if (*installed_cmd)
+        {
+            alfs::runner::InstalledDatabase database =
+                alfs::runner::load_installed_database(installed_rootfs);
+            if (installed_explicit_only)
+            {
+                for (auto package = database.packages.begin();
+                     package != database.packages.end();)
+                {
+                    if (!package->second.explicit_install)
+                        package = database.packages.erase(package);
+                    else
+                        ++package;
+                }
+            }
+            if (installed_json)
+            {
+                std::cout << nlohmann::json(database).dump(2) << '\n';
+            }
+            else if (database.packages.empty())
+            {
+                std::cout << "No installed packages are recorded for "
+                          << installed_rootfs << ".\n";
+            }
+            else
+            {
+                std::cout << std::left
+                          << std::setw(34) << "NODE ID"
+                          << std::setw(16) << "VERSION"
+                          << std::setw(11) << "TYPE"
+                          << std::setw(22) << "INSTALLED AT"
+                          << "NAME\n";
+                std::cout << std::string(100, '-') << '\n';
+                for (const auto &[node_id, package] : database.packages)
+                {
+                    std::cout << std::left
+                              << std::setw(34) << node_id
+                              << std::setw(16) << package.version
+                              << std::setw(11)
+                              << (package.explicit_install ? "explicit" : "dep")
+                              << std::setw(22) << package.installed_at
+                              << package.name << '\n';
+                }
+            }
+        }
+        else if (*add_cmd)
+        {
+            alfs::core::DistroConfig config =
+                alfs::core::DistroConfig::load_from_file(cfg_path);
+            alfs::runner::InstalledDatabase database =
+                alfs::runner::load_installed_database(build_opts.rootfs_dir);
+            const std::string target_profile = database.profile.empty()
+                                                   ? config.profile
+                                                   : database.profile;
+            if (!alfs::core::is_supported_profile(target_profile))
+            {
+                throw std::runtime_error(
+                    "Installed database contains unsupported target profile '" +
+                    target_profile + "'.");
+            }
+
+            config.selected_packages.clear();
+            /// @brief Adds an explicit package ID without duplicating existing roots.
+            ///
+            /// @param destination Dependency resolver roots.
+            /// @param node_id Fully qualified requested package identifier.
+            /// @return None.
+            /// @throws None.
+            const auto append_unique_package =
+                [](std::vector<std::string> &destination,
+                   const std::string &node_id)
+            {
+                if (std::find(destination.begin(), destination.end(), node_id) ==
+                    destination.end())
+                {
+                    destination.push_back(node_id);
+                }
+            };
+            for (const auto &[node_id, package] : database.packages)
+            {
+                if (package.explicit_install)
+                    append_unique_package(config.selected_packages, node_id);
+            }
+            for (const std::string &package_id : add_packages)
+            {
+                if (package_id.starts_with("lfs:") ||
+                    package_id.starts_with("mlfs:"))
+                {
+                    throw std::runtime_error(
+                        "The add subcommand accepts add-on packages, not base-system nodes: " +
+                        package_id);
+                }
+                append_unique_package(config.selected_packages, package_id);
+            }
+            bool glfs_selected = false;
+            for (const std::string &node_id : config.selected_packages)
+            {
+                if (node_id.starts_with("glfs:"))
+                {
+                    glfs_selected = true;
+                    break;
+                }
+            }
+            const bool target_uses_mlfs =
+                alfs::core::profile_uses_mlfs_base(target_profile);
+            if (glfs_selected && !target_uses_mlfs)
+            {
+                throw std::runtime_error(
+                    "GLFS packages require an existing MLFS-based target system.");
+            }
+            config.profile = glfs_selected
+                                 ? "glfs"
+                                 : target_uses_mlfs ? "mlfs" : "lfs";
+
+            const std::vector<alfs::core::PackageNode> all_packages =
+                load_configured_packages(config);
+            alfs::parser::DependencyResolver resolver;
+            resolver.load_cycle_breakers(rules_path);
+            alfs::core::BuildPlan plan = resolver.resolve(all_packages, config);
+            const std::string host_book =
+                target_uses_mlfs ? config.mlfs_dir : config.lfs_dir;
+            plan.profile = target_profile;
+            plan.host_requirements_book = target_uses_mlfs ? "mlfs" : "lfs";
+            plan.host_requirements_script =
+                alfs::parser::HostRequirements::extract_script(host_book);
+            alfs::parser::BookLoader::extract_bootstrap_setup(
+                host_book, config.init_system, plan);
+            for (auto &[node_id, node] : plan.nodes)
+            {
+                (void)node_id;
+                if (node.context == alfs::core::ExecContext::HostCrossUser)
+                    node.env_preamble = plan.host_cross_env_script;
+            }
+            config.apply_system_overrides(plan.system);
+
+            std::vector<std::string> packages_to_build;
+            std::vector<std::string> packages_to_reinstall;
+            for (const std::string &node_id : plan.execution_order)
+            {
+                const alfs::core::PackageNode &node = plan.nodes.at(node_id);
+                const bool is_base_package =
+                    node.book == alfs::core::BookSource::LFS ||
+                    node.book == alfs::core::BookSource::MLFS;
+                if (is_base_package)
+                    continue;
+
+                const bool already_installed =
+                    database.packages.contains(node_id);
+                if (already_installed && !add_reinstall)
+                    continue;
+                packages_to_build.push_back(node_id);
+                if (already_installed)
+                    packages_to_reinstall.push_back(node_id);
+            }
+            plan.execution_order = packages_to_build;
+
+            for (const std::string &node_id : plan.execution_order)
+            {
+                const alfs::core::PackageNode &node = plan.nodes.at(node_id);
+                std::cout << "[ADD] " << node_id << " ("
+                          << alfs::runner::infer_node_version(node) << ")\n";
+            }
+
+            build_opts.log_dir = add_logs;
+            build_opts.jobs = add_jobs_override > 0
+                                  ? add_jobs_override
+                                  : config.jobs;
+            if (add_test_level_option->count() == 0)
+                build_opts.test_level = config.test_level;
+            build_opts.run_tests = build_opts.test_level != "none";
+            build_opts.del_la_files =
+                config.del_la_files || build_opts.del_la_files;
+            build_opts.strip_binaries =
+                config.strip_binaries || build_opts.strip_binaries;
+            build_opts.track_files =
+                config.track_files && !add_no_track_files;
+            build_opts.package_format = alfs::runner::parse_package_format(
+                add_package_format_option->count() > 0
+                    ? add_package_format
+                    : config.package_format);
+            build_opts.package_dir = add_package_dir.empty()
+                                         ? config.package_dir
+                                         : add_package_dir;
+            if (add_cache_dir_option->count() == 0)
+                build_opts.cache_dir = config.cache_dir;
+            build_opts.source_cache_dir = config.source_cache_dir;
+            build_opts.mirrors = config.mirrors;
+            build_opts.resume = true;
+            build_opts.save_temp_system = false;
+            build_opts.skip_setup = std::filesystem::exists(
+                build_opts.rootfs_dir / "etc" / "passwd");
+            build_opts.no_export = add_no_export || add_output_option->count() == 0;
+            build_opts.explicit_install_packages = add_packages;
+            build_opts.reinstall_packages = std::move(packages_to_reinstall);
+
+            alfs::runner::Executor executor(build_opts);
+            if (!executor.execute_plan(plan))
+                return 1;
+
+            if (!build_opts.dry_run)
+            {
+                alfs::runner::InstalledDatabase updated_database =
+                    alfs::runner::load_installed_database(build_opts.rootfs_dir);
+                bool explicit_flags_changed = false;
+                for (const std::string &package_id : add_packages)
+                {
+                    const auto package = updated_database.packages.find(package_id);
+                    if (package != updated_database.packages.end() &&
+                        !package->second.explicit_install)
+                    {
+                        package->second.explicit_install = true;
+                        explicit_flags_changed = true;
+                    }
+                }
+                if (explicit_flags_changed)
+                {
+                    updated_database.distro_name = plan.distro_name;
+                    updated_database.profile = plan.profile;
+                    updated_database.target_arch = plan.target_arch;
+                    updated_database.init_system = plan.init_system;
+                    alfs::runner::save_installed_database(
+                        build_opts.rootfs_dir, updated_database);
+                }
+            }
+        }
+        else if (*check_cmd)
         {
             alfs::core::DistroConfig cfg;
             if (std::filesystem::exists(cfg_path))
@@ -447,6 +775,7 @@ int main(int argc, char **argv)
             {
                 cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
                 build_opts.jobs = jobs_override > 0 ? jobs_override : cfg.jobs;
+                build_opts.explicit_install_packages = cfg.selected_packages;
                 if (build_test_level_option->count() == 0 &&
                     !build_tests_shorthand)
                 {
