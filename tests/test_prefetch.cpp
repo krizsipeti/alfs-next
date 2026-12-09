@@ -1,6 +1,8 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/runner/SourcePrefetcher.hpp"
 
+#include <arpa/inet.h>
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstdlib>
@@ -9,9 +11,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <netinet/in.h>
+#include <poll.h>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/socket.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -19,6 +26,9 @@
 namespace
 {
     namespace fs = std::filesystem;
+
+    /// @brief Payload bytes of the source artifact fixture used by the same tests.
+    constexpr std::string_view kPayload = "prefetch payload";
 
     /// @brief Digest of the `"prefetch payload"` fixture used by the offline tests.
     constexpr std::string_view kPayloadSha256 =
@@ -102,6 +112,217 @@ namespace
         return std::string(std::istreambuf_iterator<char>(input),
                            std::istreambuf_iterator<char>());
     }
+
+    /// @brief Serves exactly one scripted HTTP response over a loopback listener.
+    ///
+    /// The fixture binds `127.0.0.1` on an ephemeral port, answers the single
+    /// request the prefetcher issues, and records the request line and target so
+    /// the test can assert which candidate URL was actually contacted. No external
+    /// network interface is used and no DNS lookup is performed.
+    class SingleResponseHttpServer
+    {
+    public:
+        /// @brief Opens an ephemeral loopback port and starts the single-response worker.
+        ///
+        /// @param status_line Complete HTTP status line, for example `HTTP/1.1 200 OK`.
+        /// @param body Response body bytes, sent verbatim after the headers.
+        /// @throws std::runtime_error If the listener cannot be created, bound, or inspected.
+        SingleResponseHttpServer(std::string status_line, std::string body)
+            : status_line_(std::move(status_line)),
+              body_(std::move(body))
+        {
+            listener_ = socket(AF_INET, SOCK_STREAM, 0);
+            if (listener_ < 0)
+                throw std::runtime_error("Unable to create the test HTTP listener.");
+
+            try
+            {
+                sockaddr_in address{};
+                address.sin_family = AF_INET;
+                address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                address.sin_port = 0;
+                if (bind(
+                        listener_, reinterpret_cast<const sockaddr *>(&address),
+                        sizeof(address)) < 0)
+                {
+                    throw std::runtime_error("Unable to bind the test HTTP listener.");
+                }
+                if (listen(listener_, 1) < 0)
+                    throw std::runtime_error("Unable to listen on the test HTTP port.");
+
+                socklen_t address_length = sizeof(address);
+                if (getsockname(
+                        listener_, reinterpret_cast<sockaddr *>(&address),
+                        &address_length) < 0)
+                {
+                    throw std::runtime_error("Unable to inspect the test HTTP port.");
+                }
+                port_ = ntohs(address.sin_port);
+                worker_ = std::thread([this]
+                                      { serve(); });
+            }
+            catch (...)
+            {
+                close(listener_);
+                listener_ = -1;
+                throw;
+            }
+        }
+
+        /// @brief Stops the listener and joins its worker thread.
+        ///
+        /// @throws None.
+        ~SingleResponseHttpServer()
+        {
+            if (worker_.joinable())
+            {
+                shutdown(listener_, SHUT_RDWR);
+                worker_.join();
+            }
+            if (listener_ >= 0)
+                close(listener_);
+        }
+
+        SingleResponseHttpServer(const SingleResponseHttpServer &) = delete;
+        SingleResponseHttpServer &operator=(const SingleResponseHttpServer &) = delete;
+        SingleResponseHttpServer(SingleResponseHttpServer &&) = delete;
+        SingleResponseHttpServer &operator=(SingleResponseHttpServer &&) = delete;
+
+        /// @brief Returns the loopback base URL of this fixture without a trailing slash.
+        ///
+        /// @return `http://127.0.0.1:<port>` for the fixture's ephemeral port.
+        /// @throws None.
+        [[nodiscard]] std::string base_url() const
+        {
+            return "http://127.0.0.1:" + std::to_string(port_);
+        }
+
+        /// @brief Returns the request target observed by the server.
+        ///
+        /// @return Request target such as `/mirror/sample.tar.xz`, empty before a request.
+        /// @throws None.
+        [[nodiscard]] std::string request_target() const
+        {
+            return request_target_;
+        }
+
+        /// @brief Waits for the scripted request and rethrows any server-side failure.
+        ///
+        /// @throws std::runtime_error If the request was never served or a transfer failed.
+        void join_and_rethrow()
+        {
+            if (worker_.joinable())
+                worker_.join();
+            if (server_error_)
+                std::rethrow_exception(server_error_);
+            if (request_target_.empty())
+                throw std::runtime_error("The test HTTP server received no request.");
+        }
+
+    private:
+        /// @brief Accepts one request, records its target, and writes the scripted response.
+        ///
+        /// @return None.
+        /// @throws std::runtime_error If reading the request or sending the response fails.
+        void serve()
+        {
+            try
+            {
+                pollfd listener_poll{listener_, POLLIN, 0};
+                const int ready = poll(&listener_poll, 1, 15000);
+                if (ready <= 0 || (listener_poll.revents & POLLIN) == 0)
+                    throw std::runtime_error("Timed out waiting for a test HTTP request.");
+
+                const int client = accept(listener_, nullptr, nullptr);
+                if (client < 0)
+                    throw std::runtime_error("Unable to accept a test HTTP request.");
+                try
+                {
+                    const std::string request = read_request(client);
+                    const std::size_t line_end = request.find("\r\n");
+                    const std::size_t first_space = request.find(' ');
+                    const std::size_t second_space =
+                        first_space == std::string::npos
+                            ? std::string::npos
+                            : request.find(' ', first_space + 1);
+                    if (line_end == std::string::npos ||
+                        first_space == std::string::npos ||
+                        second_space == std::string::npos ||
+                        second_space > line_end)
+                    {
+                        throw std::runtime_error("The test HTTP request line is malformed.");
+                    }
+                    request_target_ = request.substr(
+                        first_space + 1, second_space - first_space - 1);
+
+                    const std::string headers =
+                        status_line_ + "\r\n" +
+                        "Content-Type: application/octet-stream\r\n"
+                        "Content-Length: " + std::to_string(body_.size()) + "\r\n"
+                        "Connection: close\r\n\r\n";
+                    send_all(client, headers);
+                    send_all(client, body_);
+                }
+                catch (...)
+                {
+                    close(client);
+                    throw;
+                }
+                close(client);
+            }
+            catch (...)
+            {
+                server_error_ = std::current_exception();
+            }
+        }
+
+        /// @brief Reads request headers from a connected client socket.
+        ///
+        /// @param client Accepted client socket.
+        /// @return Raw request text up to and including the blank line.
+        /// @throws std::runtime_error If the client disconnects or headers exceed 16 KiB.
+        static std::string read_request(int client)
+        {
+            std::string request;
+            std::array<char, 4096> buffer{};
+            while (request.find("\r\n\r\n") == std::string::npos)
+            {
+                if (request.size() >= 16384)
+                    throw std::runtime_error("Test HTTP request headers are too large.");
+                const ssize_t received = recv(client, buffer.data(), buffer.size(), 0);
+                if (received <= 0)
+                    throw std::runtime_error("Unable to read a test HTTP request.");
+                request.append(buffer.data(), static_cast<std::size_t>(received));
+            }
+            return request;
+        }
+
+        /// @brief Writes an entire buffer to a connected client socket.
+        ///
+        /// @param client Accepted client socket.
+        /// @param data Bytes to transmit.
+        /// @throws std::runtime_error If the socket rejects the transfer.
+        static void send_all(int client, std::string_view data)
+        {
+            std::size_t sent = 0;
+            while (sent < data.size())
+            {
+                const ssize_t count = send(
+                    client, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+                if (count <= 0)
+                    throw std::runtime_error("Unable to send a test HTTP response.");
+                sent += static_cast<std::size_t>(count);
+            }
+        }
+
+        std::string status_line_;
+        std::string body_;
+        int listener_ = -1;
+        unsigned short port_ = 0;
+        std::thread worker_;
+        std::string request_target_;
+        std::exception_ptr server_error_;
+    };
 
     /// @brief Builds a one-node plan that references the supplied artifacts.
     ///
@@ -419,9 +640,115 @@ namespace
         require(!fs::exists(sources / "sub"),
                 "A rejected separator filename must not create nested directories");
     }
+    /// @brief Verifies that a configured mirror prefix is used for a live download.
+    ///
+    /// @param root Isolated test directory for this scenario.
+    /// @return None.
+    /// @throws std::runtime_error If the mirror is bypassed or the payload is not staged.
+    void test_mirror_download(const fs::path &root)
+    {
+        const fs::path sources = root / "sources";
+        fs::create_directories(sources);
+
+        SingleResponseHttpServer mirror("HTTP/1.1 200 OK", std::string(kPayload));
+
+        // The upstream host name never resolves; only the mirror can supply the file.
+        alfs::core::SourceArtifact artifact;
+        artifact.url = "https://upstream.invalid/pub/sample.tar.xz";
+        artifact.filename = "sample.tar.xz";
+        artifact.hash_algo = "sha256";
+        artifact.checksum = kPayloadSha256;
+
+        alfs::runner::PrefetchOptions options;
+        options.sources_dir = sources;
+        options.mirrors.emplace("https://upstream.invalid/pub/",
+                                mirror.base_url() + "/mirror/");
+        options.parallel_jobs = 1;
+        options.quiet = true;
+
+        const alfs::runner::SourcePrefetcher prefetcher(options);
+        const alfs::runner::PrefetchSummary summary =
+            prefetcher.prefetch_plan(make_plan({artifact}));
+        mirror.join_and_rethrow();
+
+        require(summary.downloaded == 1,
+                "A mirror download must be counted as one downloaded artifact");
+        require(summary.failed == 0,
+                "A mirror that serves the valid payload must not fail");
+        require(mirror.request_target() == "/mirror/sample.tar.xz",
+                "The prefetcher must request the mirrored path, not the upstream URL");
+        require(read_file(sources / "sample.tar.xz") == std::string(kPayload),
+                "The mirrored payload must be staged verbatim in sources_dir");
+    }
+
+    /// @brief Verifies that a broken mirror falls back to the upstream URL.
+    ///
+    /// Covers both failure modes the prefetcher must absorb: an HTTP error status
+    /// from the mirror and a mirror payload whose SHA-256 digest does not match the
+    /// plan entry. In each case the upstream copy must win.
+    ///
+    /// @param root Isolated test directory for this scenario.
+    /// @return None.
+    /// @throws std::runtime_error If the fallback does not consult the upstream URL.
+    void test_mirror_fallback(const fs::path &root)
+    {
+        /// @brief One mirror failure mode exercised by the fallback test.
+        struct Scenario
+        {
+            std::string name;
+            std::string mirror_status_line;
+            std::string mirror_body;
+        };
+
+        const std::vector<Scenario> scenarios = {
+            {"http-404", "HTTP/1.1 404 Not Found", ""},
+            {"checksum-mismatch", "HTTP/1.1 200 OK", "corrupted mirror payload"}};
+
+        for (const Scenario &scenario : scenarios)
+        {
+            const fs::path case_root = root / scenario.name;
+            const fs::path sources = case_root / "sources";
+            fs::create_directories(sources);
+
+            SingleResponseHttpServer mirror(
+                scenario.mirror_status_line, scenario.mirror_body);
+            SingleResponseHttpServer upstream("HTTP/1.1 200 OK", std::string(kPayload));
+
+            alfs::core::SourceArtifact artifact;
+            artifact.url = upstream.base_url() + "/pub/sample.tar.xz";
+            artifact.filename = "sample.tar.xz";
+            artifact.hash_algo = "sha256";
+            artifact.checksum = kPayloadSha256;
+
+            alfs::runner::PrefetchOptions options;
+            options.sources_dir = sources;
+            options.mirrors.emplace(upstream.base_url() + "/pub/",
+                                    mirror.base_url() + "/mirror/");
+            options.parallel_jobs = 1;
+            options.quiet = true;
+
+            const alfs::runner::SourcePrefetcher prefetcher(options);
+            const alfs::runner::PrefetchSummary summary =
+                prefetcher.prefetch_plan(make_plan({artifact}));
+
+            mirror.join_and_rethrow();
+            upstream.join_and_rethrow();
+
+            require(mirror.request_target() == "/mirror/sample.tar.xz",
+                    "The prefetcher must try the mirror candidate first");
+            require(upstream.request_target() == "/pub/sample.tar.xz",
+                    "The prefetcher must fall back to the upstream URL");
+            require(summary.downloaded == 1,
+                    "A successful upstream fallback must be counted as downloaded");
+            require(summary.failed == 0,
+                    "An absorbed mirror failure must not fail the artifact");
+            require(read_file(sources / "sample.tar.xz") == std::string(kPayload),
+                    "The upstream payload must replace the rejected mirror copy");
+        }
+    }
 } // namespace
 
-/// @brief Verifies URL mirroring, offline cache recovery, and prefetch failure reporting.
+/// @brief Verifies mirror-first downloads, upstream fallback, cache recovery, and failures.
 ///
 /// @return Zero when every prefetch scenario passes.
 /// @throws std::runtime_error If a fixture, plan, or CLI invocation fails unexpectedly.
@@ -435,6 +762,8 @@ int main()
     test_verify_only_missing(root / "verify-only");
     test_reject_non_http_url(root / "non-http");
     test_reject_unsafe_filename(root / "unsafe-name");
+    test_mirror_download(root / "mirror-download");
+    test_mirror_fallback(root / "mirror-fallback");
 
     std::cout << "Source prefetcher test passed!\n";
     return 0;
