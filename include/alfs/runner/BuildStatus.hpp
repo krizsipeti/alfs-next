@@ -5,10 +5,21 @@
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace alfs::runner
 {
+    /// @brief Determines whether the selected test level runs a node's test steps.
+    ///
+    /// @param node Package whose book and XML identifier are inspected.
+    /// @param test_level Test selection: none, critical, or all.
+    /// @return True when test commands should run for the package node.
+    /// @throws std::runtime_error If test_level is not a supported value.
+    [[nodiscard]] bool should_run_tests_for_node(
+        const core::PackageNode &node,
+        std::string_view test_level);
+
     /// @brief Holds the validated schema-v7 checkpoint shared by execution and inspection.
     struct BuildCheckpoint
     {

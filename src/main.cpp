@@ -125,6 +125,8 @@ int main(int argc, char **argv)
     int jobs_override = 0;
     bool no_cascade = false;
     bool no_track_files = false;
+    bool build_tests_shorthand = false;
+    bool status_tests_shorthand = false;
     std::string build_pkg_format;
     std::string build_pkg_dir;
     auto *build_cmd = app.add_subcommand("build", "Execute a build-plan directory inside isolated namespaces");
@@ -140,9 +142,16 @@ int main(int argc, char **argv)
     build_cmd->add_option("--output", build_opts.output_file, "Output rootfs archive (.tar.zst)");
     build_cmd->add_option("--break-at", build_opts.break_at,
                           "Stop before this package node; resume later with --resume");
+    auto *build_test_level_option = build_cmd->add_option(
+        "--test-level", build_opts.test_level,
+        "Package tests to run: none, critical, or all");
+    build_test_level_option->check(
+        CLI::IsMember(std::vector<std::string>{"none", "critical", "all"}));
     build_cmd->add_option("-j,--jobs", jobs_override, "Parallel build jobs (overrides config)")
         ->check(CLI::PositiveNumber);
-    build_cmd->add_flag("--tests", build_opts.run_tests, "Run package test suites");
+    build_cmd->add_flag(
+        "--tests", build_tests_shorthand,
+        "Shorthand for --test-level all");
     build_cmd->add_flag(
         "--del-la-files", build_opts.del_la_files,
         "Delete obsolete .la files after successful chroot package builds");
@@ -169,13 +178,20 @@ int main(int argc, char **argv)
     auto *status_cmd = app.add_subcommand(
         "status", "Inspect build progress and preview --resume actions");
     status_cmd->add_option("-p,--plan", status_plan, "Input build-plan directory");
-    status_cmd->add_option("-c,--config", cfg_path, "Optional configuration for default run_tests");
+    status_cmd->add_option("-c,--config", cfg_path, "Optional configuration for default test level");
     status_cmd->add_option("--rootfs", build_opts.rootfs_dir, "Target LFS rootfs directory");
     status_cmd->add_option("--logs", status_logs, "Directory containing build-state.json");
     status_cmd->add_option(
         "--opt-blacklist", build_opts.opt_blacklist_path,
         "TOML package list that disables optimization flags");
-    status_cmd->add_flag("--tests", build_opts.run_tests, "Preview with package tests enabled");
+    auto *status_test_level_option = status_cmd->add_option(
+        "--test-level", build_opts.test_level,
+        "Preview package tests: none, critical, or all");
+    status_test_level_option->check(
+        CLI::IsMember(std::vector<std::string>{"none", "critical", "all"}));
+    status_cmd->add_flag(
+        "--tests", status_tests_shorthand,
+        "Shorthand for --test-level all");
     status_cmd->add_flag("--no-cascade", no_cascade,
                          "Preview without rebuilding dependent packages");
     status_cmd->add_flag("-v,--verbose", status_verbose,
@@ -422,7 +438,11 @@ int main(int argc, char **argv)
             {
                 cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
                 build_opts.jobs = jobs_override > 0 ? jobs_override : cfg.jobs;
-                build_opts.run_tests = cfg.run_tests || build_opts.run_tests;
+                if (build_test_level_option->count() == 0 &&
+                    !build_tests_shorthand)
+                {
+                    build_opts.test_level = cfg.test_level;
+                }
                 build_opts.del_la_files =
                     cfg.del_la_files || build_opts.del_la_files;
                 build_opts.track_files = cfg.track_files && !no_track_files;
@@ -456,6 +476,11 @@ int main(int argc, char **argv)
                 if (pkg_dir_opt->count() > 0)
                     build_opts.package_dir = build_pkg_dir;
             }
+            if (build_tests_shorthand)
+            {
+                build_opts.test_level = "all";
+            }
+            build_opts.run_tests = build_opts.test_level != "none";
             auto plan = alfs::core::load_build_plan(plan_in);
             cfg.apply_system_overrides(plan.system);
             alfs::runner::Executor exec(build_opts);
@@ -493,13 +518,22 @@ int main(int argc, char **argv)
             if (std::filesystem::exists(cfg_path))
             {
                 const auto cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
-                build_opts.run_tests = cfg.run_tests || build_opts.run_tests;
+                if (status_test_level_option->count() == 0 &&
+                    !status_tests_shorthand)
+                {
+                    build_opts.test_level = cfg.test_level;
+                }
                 const auto optimization = cfg.effective_optimization_flags();
                 build_opts.cflags = optimization.cflags;
                 build_opts.cxxflags = optimization.cxxflags;
                 build_opts.ldflags = optimization.ldflags;
                 build_opts.rustflags = optimization.rustflags;
             }
+            if (status_tests_shorthand)
+            {
+                build_opts.test_level = "all";
+            }
+            build_opts.run_tests = build_opts.test_level != "none";
             build_opts.log_dir = status_logs;
             const auto plan = alfs::core::load_build_plan(status_plan);
             const auto report = alfs::runner::inspect_build_status(plan, build_opts);

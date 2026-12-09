@@ -2204,6 +2204,10 @@ namespace alfs::runner
                 checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan);
         }
         const OptimizationPolicy optimization_policy(opts_);
+        const std::string effective_test_level =
+            opts_.test_level == "none" && opts_.run_tests
+                ? "all"
+                : opts_.test_level;
 
         if (progress.host_requirements_passed)
         {
@@ -2295,6 +2299,8 @@ namespace alfs::runner
                 optimization_policy.apply(node);
             const core::PackageNode &effective_node =
                 optimized_node ? *optimized_node : node;
+            const bool run_tests_for_node = should_run_tests_for_node(
+                effective_node, effective_test_level);
             const bool kernel_node = is_kernel_node(node);
 
             if (node.context != core::ExecContext::HostCrossUser)
@@ -2355,7 +2361,7 @@ namespace alfs::runner
                     [&](const std::string &dependency)
                     { return rebuilt_nodes.contains(dependency); });
             const bool run_tests_enabled = has_saved_node &&
-                !previous_state.value("run_tests", false) && opts_.run_tests;
+                !previous_state.value("run_tests", false) && run_tests_for_node;
             const std::string effective_env_preamble =
                 node.env_preamble.empty() ? plan.host_cross_env_script : node.env_preamble;
             const std::string inherited_env =
@@ -2367,7 +2373,7 @@ namespace alfs::runner
             const bool unchanged_completed = has_saved_node &&
                 previous_state.value("status", std::string{}) == "completed" &&
                 previous_state.value("node_hash", std::string{}) == node_hash &&
-                previous_state.value("run_tests", false) == opts_.run_tests;
+                previous_state.value("run_tests", false) == run_tests_for_node;
 
             if (opts_.resume && unchanged_completed && !dependency_rebuilt)
             {
@@ -2418,7 +2424,7 @@ namespace alfs::runner
                 node_state["subpackages"] = nlohmann::json::object();
             node_state["status"] = "building";
             node_state["node_hash"] = node_hash;
-            node_state["run_tests"] = opts_.run_tests;
+            node_state["run_tests"] = run_tests_for_node;
 
             size_t first_invalid_step = node.steps.size();
             if (has_resume_units)
@@ -2778,7 +2784,7 @@ namespace alfs::runner
                 std::string package_script;
                 for (const core::BuildStep &step : node.steps)
                 {
-                    if (step.role == core::CommandRole::Test && !opts_.run_tests)
+                    if (step.role == core::CommandRole::Test && !run_tests_for_node)
                         continue;
 
                     std::string step_script = compose_step_script(step);
@@ -2824,13 +2830,11 @@ namespace alfs::runner
                     }
 
                     const bool skip_tests =
-                        step.role == core::CommandRole::Test && !opts_.run_tests;
-                    if (skip_tests && step.resume_unit.empty())
+                        step.role == core::CommandRole::Test && !run_tests_for_node;
+                    if (skip_tests)
                         continue;
 
-                    std::string step_script;
-                    if (!skip_tests)
-                        step_script = compose_step_script(step);
+                    std::string step_script = compose_step_script(step);
                     if (!step_script.empty())
                     {
                         if (step.allow_failure)

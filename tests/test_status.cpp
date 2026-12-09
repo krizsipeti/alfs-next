@@ -306,6 +306,43 @@ namespace
                 "Turning tests on must rebuild and explain the changed test setting.");
     }
 
+    /// @brief Rebuilds critical toolchain packages without disturbing other nodes.
+    ///
+    /// @return No value.
+    /// @throws std::runtime_error If a status assertion fails.
+    void test_critical_test_level_selects_toolchain_packages()
+    {
+        TemporaryDirectory temporary;
+        auto plan = make_plan({
+            {"lfs:ch-system-gcc", {}},
+            {"lfs:ch-system-bash", {}}});
+        auto &gcc = plan.nodes.at("lfs:ch-system-gcc");
+        gcc.book = alfs::core::BookSource::LFS;
+        gcc.xml_id = "ch-system-gcc";
+        auto &bash = plan.nodes.at("lfs:ch-system-bash");
+        bash.book = alfs::core::BookSource::LFS;
+        bash.xml_id = "ch-system-bash";
+
+        auto options = make_options(temporary.path);
+        options.test_level = "critical";
+        nlohmann::json packages = nlohmann::json::object();
+        packages["lfs:ch-system-gcc"] = package_state(gcc);
+        packages["lfs:ch-system-bash"] = package_state(bash);
+        write_checkpoint(options, plan, packages);
+
+        const auto report = alfs::runner::inspect_build_status(plan, options);
+        require(
+            find_node(report, "lfs:ch-system-gcc").action ==
+                    alfs::runner::BuildNodeAction::Rebuild &&
+                find_node(report, "lfs:ch-system-gcc").reasons ==
+                    std::vector<std::string>{"tests enabled"},
+            "Critical test level must rebuild the GCC toolchain node to run tests.");
+        require(
+            find_node(report, "lfs:ch-system-bash").action ==
+                alfs::runner::BuildNodeAction::Skip,
+            "Critical test level must leave non-critical completed nodes skipped.");
+    }
+
     /// @brief Checks completed grouped units and the remaining unit count.
     ///
     /// @return No value.
@@ -440,6 +477,7 @@ int main()
     test_fresh_plan_reports_builds_and_pending_phases();
     test_partial_checkpoint_cascade_predictions();
     test_enabling_tests_is_a_rebuild_reason();
+    test_critical_test_level_selects_toolchain_packages();
     test_grouped_recipe_unit_progress();
     test_checkpoint_environment_mismatch();
     test_optimization_flags_hash_only_eligible_packages();

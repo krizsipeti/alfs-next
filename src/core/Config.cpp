@@ -70,6 +70,30 @@ namespace alfs::core
         if (auto build = tbl["build"].as_table())
         {
             read_value(*build, "run_tests", cfg.run_tests);
+            const auto *test_level_node = build->get("test_level");
+            const bool test_level_configured = test_level_node != nullptr;
+            if (test_level_node != nullptr)
+            {
+                const auto test_level = test_level_node->value<std::string>();
+                if (!test_level)
+                {
+                    throw std::runtime_error(
+                        "Invalid [build].test_level: expected a string value");
+                }
+                cfg.test_level = *test_level;
+            }
+            if (!test_level_configured && cfg.run_tests)
+            {
+                cfg.test_level = "all";
+            }
+            if (cfg.test_level != "none" && cfg.test_level != "critical" &&
+                cfg.test_level != "all")
+            {
+                throw std::runtime_error(
+                    "Invalid [build].test_level '" + cfg.test_level +
+                    "': expected none, critical, or all");
+            }
+            cfg.run_tests = cfg.test_level != "none";
             read_value(*build, "cache_dir", cfg.cache_dir);
             read_value(*build, "source_cache_dir", cfg.source_cache_dir);
             read_value(*build, "del_la_files", cfg.del_la_files);
@@ -174,12 +198,19 @@ namespace alfs::core
         return cfg;
     }
 
-    /// @brief Writes all current distribution settings to a TOML file.
+    /// @brief Writes all current distribution settings and synchronizes the legacy test flag.
     ///
     /// @param path Destination path for the configuration file.
-    /// @throws std::runtime_error If the file cannot be opened or written.
-    void DistroConfig::save_to_file(const std::string &path) const
+    /// @throws std::runtime_error If the test level is invalid or the file cannot be opened.
+    void DistroConfig::save_to_file(const std::string &path)
     {
+        if (test_level != "none" && test_level != "critical" && test_level != "all")
+        {
+            throw std::runtime_error(
+                "Invalid [build].test_level '" + test_level +
+                "': expected none, critical, or all");
+        }
+        run_tests = test_level != "none";
         toml::array pkgs;
         for (const auto &p : selected_packages)
         {
@@ -214,6 +245,7 @@ namespace alfs::core
                                  {"include_optional", include_optional},
                                  {"mta", mta}}},
             {"build", toml::table{
+                          {"test_level", test_level},
                           {"run_tests", run_tests},
                           {"cache_dir", cache_dir},
                           {"source_cache_dir", source_cache_dir},

@@ -748,8 +748,32 @@ namespace alfs::tui
         auto toggle_opt = Checkbox(
             "Include Optional Dependencies", &config.include_optional,
             optional_option);
-        auto toggle_tests = Checkbox(
-            "Run package test suites", &config.run_tests, mc_checkbox_option());
+        const std::vector<std::string> test_level_labels = {
+            "none", "critical (toolchain)", "all"};
+        int selected_test_level = config.test_level == "critical" ? 1 :
+                                  config.test_level == "all" ? 2 : 0;
+        RadioboxOption test_level_option = mc_radiobox_option();
+        /// @brief Copies the selected test-level radio option to the configuration.
+        ///
+        /// @return None.
+        /// @throws None.
+        test_level_option.on_change = [&]
+        {
+            if (selected_test_level == 1)
+            {
+                config.test_level = "critical";
+            }
+            else if (selected_test_level == 2)
+            {
+                config.test_level = "all";
+            }
+            else
+            {
+                config.test_level = "none";
+            }
+        };
+        auto test_level_selector = Radiobox(
+            &test_level_labels, &selected_test_level, test_level_option);
         auto toggle_del_la_files = Checkbox(
             "Delete .la libtool files after chroot builds",
             &config.del_la_files,
@@ -987,7 +1011,7 @@ namespace alfs::tui
             optimization_cxxflags_input,
             optimization_ldflags_input,
             optimization_rustflags_input,
-            toggle_tests,
+            test_level_selector,
             toggle_del_la_files,
             toggle_track_files,
             package_format_selector,
@@ -1011,7 +1035,8 @@ namespace alfs::tui
                        render_input_row("CXXFLAGS:", optimization_cxxflags_input),
                        render_input_row("LDFLAGS:", optimization_ldflags_input),
                        render_input_row("RUSTFLAGS:", optimization_rustflags_input),
-                       toggle_tests->Render(),
+                       text("Package test level"),
+                       test_level_selector->Render(),
                        toggle_del_la_files->Render(),
                        toggle_track_files->Render(),
                        text("Binary package format"),
@@ -1111,6 +1136,14 @@ namespace alfs::tui
         /// @throws None.
         auto save_configuration = [&]
         {
+            if (config.test_level != "none" && config.test_level != "critical" &&
+                config.test_level != "all")
+            {
+                config_error =
+                    "Package test level must be none, critical, or all.";
+                return false;
+            }
+            config.run_tests = config.test_level != "none";
             std::uint64_t parsed_esp_size = 0;
             const auto esp_parse = std::from_chars(image_esp_size_text.data(),
                 image_esp_size_text.data() + image_esp_size_text.size(), parsed_esp_size);

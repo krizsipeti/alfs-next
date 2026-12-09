@@ -1,6 +1,7 @@
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Optimization.hpp"
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <iomanip>
 #include <optional>
@@ -144,6 +145,54 @@ namespace alfs::runner
         }
     } // namespace
 
+    /// @brief Selects test commands according to the package's book and XML identifier.
+    ///
+    /// @param node Package whose test steps may be executed.
+    /// @param test_level Test selection: none, critical, or all.
+    /// @return True when the node's test commands should run.
+    /// @throws std::runtime_error If test_level is not none, critical, or all.
+    bool should_run_tests_for_node(
+        const core::PackageNode &node,
+        std::string_view test_level)
+    {
+        if (test_level == "none")
+        {
+            return false;
+        }
+        if (test_level == "all")
+        {
+            return true;
+        }
+        if (test_level != "critical")
+        {
+            throw std::runtime_error(
+                "Invalid test level '" + std::string(test_level) +
+                "': expected none, critical, or all");
+        }
+
+        if (node.book != core::BookSource::LFS &&
+            node.book != core::BookSource::MLFS)
+        {
+            return false;
+        }
+
+        const std::string_view xml_id(node.xml_id);
+        if (xml_id.find("-pass1") != std::string_view::npos ||
+            xml_id.find("-pass2") != std::string_view::npos)
+        {
+            return false;
+        }
+
+        constexpr std::array<std::string_view, 6> critical_packages = {
+            "glibc", "binutils", "gcc", "gmp", "mpfr", "mpc"};
+        return std::any_of(
+            critical_packages.begin(), critical_packages.end(),
+            [xml_id](std::string_view package)
+            {
+                return xml_id == package || xml_id.ends_with(package);
+            });
+    }
+
     /// @brief Normalizes build paths using the executor's rootfs and sources rules.
     ///
     /// @param opts Build options whose paths may be relative or use default sources.
@@ -254,6 +303,10 @@ namespace alfs::runner
             normalized.sources_dir,
             plan);
         const OptimizationPolicy optimization_policy(normalized);
+        const std::string effective_test_level =
+            normalized.test_level == "none" && normalized.run_tests
+                ? "all"
+                : normalized.test_level;
 
         BuildStatusReport report;
         report.distro_name = plan.distro_name;
@@ -277,6 +330,8 @@ namespace alfs::runner
                 optimization_policy.apply(node);
             const core::PackageNode &effective_node =
                 optimized_node ? *optimized_node : node;
+            const bool run_tests_for_node = should_run_tests_for_node(
+                effective_node, effective_test_level);
             const nlohmann::json previous_state =
                 saved_node_state(checkpoint.packages, node_id);
             const bool has_saved_node = checkpoint.packages.contains(node_id);
@@ -297,9 +352,9 @@ namespace alfs::runner
                                rebuilt_nodes.end();
                     });
             const bool run_tests_enabled = has_saved_node &&
-                !previous_state.value("run_tests", false) && normalized.run_tests;
+                !previous_state.value("run_tests", false) && run_tests_for_node;
             const bool unchanged_completed = has_saved_node &&
-                is_unchanged_completed(previous_state, node_hash, normalized.run_tests);
+                is_unchanged_completed(previous_state, node_hash, run_tests_for_node);
 
             BuildNodeStatus node_status;
             node_status.node_id = node_id;
@@ -344,7 +399,7 @@ namespace alfs::runner
                 {
                     node_status.reasons.emplace_back("tests enabled");
                 }
-                else if (previous_state.value("run_tests", false) != normalized.run_tests)
+                else if (previous_state.value("run_tests", false) != run_tests_for_node)
                 {
                     node_status.reasons.emplace_back("test setting changed");
                 }

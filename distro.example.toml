@@ -32,7 +32,7 @@ include_optional = false
 mta = "postfix" # postfix, sendmail, exim, or "" to leave server-mail unresolved
 
 [build]
-run_tests = false
+test_level = "none" # "none", "critical", or "all"
 cache_dir = "" # Optional persistent cache for verified source archives and patches
 source_cache_dir = "" # Optional host directory of prefetched sources used before downloading
 del_la_files = false # Remove obsolete .la files after successful chroot package builds

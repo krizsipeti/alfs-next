@@ -22,6 +22,9 @@ namespace alfs::runner
         /// @brief Original URL prefixes mapped to replacement mirror prefixes.
         std::map<std::string, std::string> mirrors;
         int jobs = 4;
+        /// @brief Package test selection: none, critical toolchain packages, or all packages.
+        std::string test_level = "none";
+        /// @brief Legacy shorthand retained for callers that enable all package tests.
         bool run_tests = false;
         bool dry_run = false;
         /// @brief Streams captured package command output to the terminal.

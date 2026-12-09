@@ -19,6 +19,10 @@ int main()
 {
     using namespace alfs::core;
 
+    const DistroConfig default_config;
+    assert(default_config.test_level == "none");
+    assert(!default_config.run_tests);
+
     const auto config_path = std::filesystem::temp_directory_path() /
                              ("alfs-next-config-" +
                               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
@@ -97,6 +101,7 @@ glfs_branch = ""
     assert(config.image_esp_size_mb == 512);
     assert(!config.image_generate_initramfs);
     assert(config.image_kernel_cmdline == "rw root=/dev/sda2");
+    assert(config.test_level == "all");
     assert(config.run_tests);
     assert(config.cache_dir == "./test-source-cache");
     assert(config.source_cache_dir == "/var/cache/alfs/prefetched");
@@ -207,6 +212,7 @@ glfs_branch = ""
     assert(saved_config.slfs_dir == "./custom/slfs");
     assert(saved_config.slfs_repo == "https://github.com/glfs-book/slfs");
     assert(saved_config.slfs_branch == "test-branch");
+    assert(saved_config.test_level == "all");
     assert(saved_config.run_tests);
     assert(saved_config.cache_dir == "./test-source-cache");
     assert(saved_config.source_cache_dir == "/var/cache/alfs/prefetched");
@@ -379,7 +385,40 @@ packages = ["glfs:mesa"]
     assert(reloaded_without_mirrors.mirrors.empty());
     assert(reloaded_without_mirrors.source_cache_dir == "./prefetched-sources");
 
+    config.test_level = "critical";
+    config.run_tests = false;
+    config.save_to_file(config_path.string());
+    assert(config.run_tests);
+    const auto reloaded_critical = DistroConfig::load_from_file(config_path.string());
+    assert(reloaded_critical.test_level == "critical");
+    assert(reloaded_critical.run_tests);
+
+    config.test_level = "none";
+    config.run_tests = true;
+    config.save_to_file(config_path.string());
+    assert(!config.run_tests);
+    const auto reloaded_none = DistroConfig::load_from_file(config_path.string());
+    assert(reloaded_none.test_level == "none");
+    assert(!reloaded_none.run_tests);
+
+    const auto invalid_test_level_path = config_path.string() + ".invalid";
+    {
+        std::ofstream invalid_config(invalid_test_level_path);
+        invalid_config << "[build]\ntest_level = \"sometimes\"\n";
+    }
+    bool invalid_test_level_rejected = false;
+    try
+    {
+        (void)DistroConfig::load_from_file(invalid_test_level_path);
+    }
+    catch (const std::runtime_error &)
+    {
+        invalid_test_level_rejected = true;
+    }
+    assert(invalid_test_level_rejected);
+
     std::filesystem::remove(config_path);
+    std::filesystem::remove(invalid_test_level_path);
     std::cout << "All config tests passed!\n";
     return 0;
 }

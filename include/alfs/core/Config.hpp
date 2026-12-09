@@ -93,6 +93,9 @@ namespace alfs::core
         bool include_optional = false;
         /// @brief BLFS mail transfer agent selected for the virtual server-mail dependency.
         std::string mta = "postfix";
+        /// @brief Package test selection: none, critical toolchain packages, or all packages.
+        std::string test_level = "none";
+        /// @brief Legacy mirror of test_level for callers that still use a boolean setting.
         bool run_tests = false;
         /// @brief Removes obsolete Libtool archive files after successful chroot package builds.
         bool del_la_files = false;
@@ -178,11 +181,11 @@ namespace alfs::core
         /// @throws std::runtime_error If the configuration cannot be parsed.
         static DistroConfig load_from_file(const std::string &path);
 
-        /// @brief Saves the current settings as a TOML file.
+        /// @brief Saves the current settings as TOML and synchronizes the legacy test flag.
         ///
         /// @param path Destination path for the configuration file.
-        /// @throws std::runtime_error If the file cannot be opened for writing.
-        void save_to_file(const std::string &path) const;
+        /// @throws std::runtime_error If test_level is invalid or the file cannot be opened.
+        void save_to_file(const std::string &path);
 
         /// @brief Applies explicitly configured system values to a build plan.
         ///
