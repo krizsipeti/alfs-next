@@ -33,6 +33,8 @@ namespace alfs::runner
         bool cascade_rebuild = true;
         /// @brief Removes obsolete .la files after successful chroot-context packages.
         bool del_la_files = false;
+        /// @brief Strips debug symbols from binaries and libraries after all packages build.
+        bool strip_binaries = false;
         /// @brief Tracks per-package installed files via rootfs snapshot diffing.
         bool track_files = true;
         /// @brief Binary package format to export after chroot package builds.

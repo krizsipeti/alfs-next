@@ -778,6 +778,10 @@ namespace alfs::tui
             "Delete .la libtool files after chroot builds",
             &config.del_la_files,
             mc_checkbox_option());
+        auto toggle_strip_binaries = Checkbox(
+            "Strip debug symbols from binaries and libraries",
+            &config.strip_binaries,
+            mc_checkbox_option());
         auto toggle_track_files = Checkbox(
             "Track installed files per package",
             &config.track_files,
@@ -1013,6 +1017,7 @@ namespace alfs::tui
             optimization_rustflags_input,
             test_level_selector,
             toggle_del_la_files,
+            toggle_strip_binaries,
             toggle_track_files,
             package_format_selector,
             package_dir_input});
@@ -1038,6 +1043,7 @@ namespace alfs::tui
                        text("Package test level"),
                        test_level_selector->Render(),
                        toggle_del_la_files->Render(),
+                       toggle_strip_binaries->Render(),
                        toggle_track_files->Render(),
                        text("Binary package format"),
                        package_format_selector->Render(),

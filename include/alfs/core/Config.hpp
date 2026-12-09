@@ -99,6 +99,8 @@ namespace alfs::core
         bool run_tests = false;
         /// @brief Removes obsolete Libtool archive files after successful chroot package builds.
         bool del_la_files = false;
+        /// @brief Strips debug symbols from binaries and libraries after the build completes.
+        bool strip_binaries = false;
         /// @brief Records per-package installed file manifests in logs/manifests/.
         bool track_files = true;
         /// @brief Binary package output format ("none", "tar.zst", "deb", or "pacman").

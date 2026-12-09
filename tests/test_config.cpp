@@ -22,6 +22,7 @@ int main()
     const DistroConfig default_config;
     assert(default_config.test_level == "none");
     assert(!default_config.run_tests);
+    assert(!default_config.strip_binaries);
 
     const auto config_path = std::filesystem::temp_directory_path() /
                              ("alfs-next-config-" +
@@ -39,6 +40,7 @@ int main()
 profile = "glfs"
 [build]
 run_tests = true
+strip = true
 cache_dir = "./test-source-cache"
 source_cache_dir = "/var/cache/alfs/prefetched"
 del_la_files = true
@@ -103,6 +105,7 @@ glfs_branch = ""
     assert(config.image_kernel_cmdline == "rw root=/dev/sda2");
     assert(config.test_level == "all");
     assert(config.run_tests);
+    assert(config.strip_binaries);
     assert(config.cache_dir == "./test-source-cache");
     assert(config.source_cache_dir == "/var/cache/alfs/prefetched");
     assert(config.mirrors.size() == 2);
@@ -214,6 +217,7 @@ glfs_branch = ""
     assert(saved_config.slfs_branch == "test-branch");
     assert(saved_config.test_level == "all");
     assert(saved_config.run_tests);
+    assert(saved_config.strip_binaries);
     assert(saved_config.cache_dir == "./test-source-cache");
     assert(saved_config.source_cache_dir == "/var/cache/alfs/prefetched");
     assert(saved_config.mirrors.size() == 2);

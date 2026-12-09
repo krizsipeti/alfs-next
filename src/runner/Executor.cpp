@@ -309,6 +309,56 @@ namespace alfs::runner
                 std::cerr << "  " << entry << '\n';
         }
 
+        /// @brief Builds the chroot shell routine for safe final debug-symbol stripping.
+        ///
+        /// @return Bash commands that preserve active files through same-directory replacement.
+        /// @throws None.
+        std::string make_debug_symbol_strip_script()
+        {
+            return R"alfs(
+if ! command -v strip >/dev/null 2>&1; then
+    printf '%s\n' '[WARN] strip is unavailable inside the chroot; skipping debug-symbol stripping.' >&2
+    exit 0
+fi
+
+_alfs_strip_copy_and_replace() {
+    local _alfs_target="$1"
+    local _alfs_mode="$2"
+    local _alfs_temporary="${_alfs_target}.alfs-strip.$$"
+    if ! cp -p -- "$_alfs_target" "$_alfs_temporary"; then
+        rm -f -- "$_alfs_temporary"
+        return 1
+    fi
+    if strip "$_alfs_mode" -- "$_alfs_temporary" >/dev/null 2>&1; then
+        mv -f -- "$_alfs_temporary" "$_alfs_target"
+    else
+        rm -f -- "$_alfs_temporary"
+    fi
+}
+
+for _alfs_directory in /usr/lib /usr/lib32 /usr/libx32 /lib /lib64; do
+    [[ -d "$_alfs_directory" ]] || continue
+    while IFS= read -r -d '' _alfs_file; do
+        strip --strip-debug -- "$_alfs_file"
+    done < <(find "$_alfs_directory" -type f -name '*.a' ! -name '*_g.a' -print0)
+done
+
+for _alfs_directory in /usr/lib /usr/lib32 /usr/libx32 /lib /lib64; do
+    [[ -d "$_alfs_directory" ]] || continue
+    while IFS= read -r -d '' _alfs_file; do
+        _alfs_strip_copy_and_replace "$_alfs_file" --strip-unneeded
+    done < <(find "$_alfs_directory" -type f -name '*.so*' -print0)
+done
+
+for _alfs_directory in /usr/bin /usr/sbin /bin /sbin; do
+    [[ -d "$_alfs_directory" ]] || continue
+    while IFS= read -r -d '' _alfs_file; do
+        _alfs_strip_copy_and_replace "$_alfs_file" --strip-unneeded
+    done < <(find "$_alfs_directory" -type f -perm /111 -print0)
+done
+)alfs";
+        }
+
         /// @brief Converts a string to lowercase using unsigned-character-safe classification.
         ///
         /// @param value String to normalize.
@@ -2960,6 +3010,27 @@ namespace alfs::runner
             {
                 node_state["status"] = "completed";
                 persist_node_state();
+            }
+        }
+        if (opts_.strip_binaries)
+        {
+            if (opts_.dry_run)
+            {
+                std::cout << "[DRY-RUN STRIP] Stripping debug symbols in ChrootRoot\n";
+            }
+            else
+            {
+                std::cout << "[STRIP] Stripping debug symbols from libraries and binaries...\n";
+                const int strip_result = jail_.run_in_context(
+                    core::ExecContext::ChrootRoot,
+                    make_debug_symbol_strip_script(), {},
+                    std::filesystem::path("/"));
+                if (strip_result != 0)
+                {
+                    std::cerr << "[ERROR] Debug-symbol stripping failed with exit code "
+                              << strip_result << "\n";
+                    return false;
+                }
             }
         }
         if (!opts_.dry_run)

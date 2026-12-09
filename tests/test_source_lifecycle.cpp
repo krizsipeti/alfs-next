@@ -414,6 +414,86 @@ namespace
         node.context = alfs::core::ExecContext::HostCrossUser;
         return node;
     }
+
+    /// @brief Checks dry-run stripping output and successful chroot handling without strip.
+    ///
+    /// @param test_root Temporary directory reserved for the stripping checks.
+    /// @return None.
+    /// @throws std::runtime_error If dry-run output or clean chroot completion is incorrect.
+    void test_optional_debug_symbol_stripping(const fs::path &test_root)
+    {
+        alfs::core::BuildPlan plan;
+        plan.host_requirements_book = "lfs";
+        plan.host_requirements_script =
+            "#!/bin/bash\nver_check() { :; }\ntrue\n";
+
+        const fs::path dry_run_directory = test_root / "strip-dry-run";
+        alfs::runner::BuildOptions dry_run_options;
+        dry_run_options.rootfs_dir = dry_run_directory / "rootfs";
+        dry_run_options.sources_dir = dry_run_options.rootfs_dir / "sources";
+        dry_run_options.log_dir = dry_run_directory / "logs";
+        dry_run_options.output_file = dry_run_directory / "rootfs.tar.zst";
+        dry_run_options.strip_binaries = true;
+        dry_run_options.dry_run = true;
+
+        std::ostringstream dry_run_output;
+        std::streambuf *original_output = std::cout.rdbuf(dry_run_output.rdbuf());
+        bool dry_run_succeeded = false;
+        try
+        {
+            alfs::runner::Executor executor(dry_run_options);
+            dry_run_succeeded = executor.execute_plan(plan);
+        }
+        catch (...)
+        {
+            std::cout.rdbuf(original_output);
+            throw;
+        }
+        std::cout.rdbuf(original_output);
+        require(dry_run_succeeded, "Strip dry-run should complete successfully");
+        require(
+            dry_run_output.str().find(
+                "[DRY-RUN STRIP] Stripping debug symbols in ChrootRoot\n") !=
+                std::string::npos,
+            "Strip dry-run should announce the planned ChrootRoot operation");
+        require(!fs::exists(dry_run_options.output_file),
+                "Strip dry-run must not export a rootfs archive");
+
+        const fs::path chroot_directory = test_root / "strip-unavailable";
+        alfs::runner::BuildOptions chroot_options;
+        chroot_options.rootfs_dir = chroot_directory / "rootfs";
+        chroot_options.sources_dir = chroot_options.rootfs_dir / "sources";
+        chroot_options.log_dir = chroot_directory / "logs";
+        chroot_options.output_file = chroot_directory / "rootfs.tar.zst";
+        chroot_options.strip_binaries = true;
+        test_helpers::prepare_chroot_bash(chroot_options.rootfs_dir);
+        require(!fs::exists(chroot_options.rootfs_dir / "usr" / "bin" / "strip"),
+                "The fixture should exercise the missing-strip warning path");
+
+        std::ostringstream chroot_output;
+        original_output = std::cout.rdbuf(chroot_output.rdbuf());
+        bool chroot_succeeded = false;
+        try
+        {
+            alfs::runner::Executor executor(chroot_options);
+            chroot_succeeded = executor.execute_plan(plan);
+        }
+        catch (...)
+        {
+            std::cout.rdbuf(original_output);
+            throw;
+        }
+        std::cout.rdbuf(original_output);
+        require(chroot_succeeded,
+                "A missing chroot strip command should not fail the build");
+        require(
+            chroot_output.str().find(
+                "[STRIP] Stripping debug symbols from libraries and binaries...\n") !=
+                std::string::npos,
+            "The non-dry-run build should invoke the final strip phase");
+        require(fs::is_regular_file(chroot_options.output_file),
+                "Build should export its rootfs after strip is unavailable");
+    }
 }
 
 /// @brief Verifies source downloads, persistent caching, extraction, cleanup, and checkpoints.
@@ -1741,6 +1821,8 @@ int main()
             optimization_root / "build", optimization_plan,
             optimization_options),
         "Optimization flags should be absent for host and blacklisted builds and exported to eligible chroot builds");
+
+    test_optional_debug_symbol_stripping(temp_root);
 
     fs::remove_all(temp_root);
     std::cout << "Source artifact lifecycle test passed!\n";
