@@ -101,10 +101,15 @@ init system, parallel job count, and whether to run package test suites. The
 profile-selected LFS or MLFS base is included automatically; the book tabs
 select additional content. Package menus follow the book's part and chapter
 titles, with package titles shown as selectable entries; grouped sections such
-as Xorg Input Drivers appear as nested menus. The package browser occupies the
-upper part of the menu, with Distribution, System & Locale (Ch. 8–9), Kernel
-& Storage (Ch. 10), Build, Dependencies, and Disk Image settings grouped below it;
-selecting a settings group opens its own submenu.
+as Xorg Input Drivers appear as nested menus. The top navigation provides
+`1:LFS` through `6:CUSTOM` plus a dedicated `7:SETTINGS` tab; `1`–`6` / `F1`–`F6`
+switch to a book, and `7` / `F7` opens Settings. The package browser and
+`PACKAGE INSPECTOR` fill the available height between the top navigation and
+the bottom action/status bar. Settings opens a jhalfs-style main menu organized
+as Book & Target, Build & Layout, and System & Image groups; selecting a category
+opens its own scrollable submenu with `(Top) -> Settings -> ...` breadcrumbs.
+Each submenu groups related controls, and `Esc`, `Backspace`, or its back entry
+returns to the Settings Main Menu.
 Search results are global across books and temporarily leave the hierarchical
 folder path. Clearing search, pressing Escape after editing, or pressing
 Backspace outside a text field restores the saved folder path and selection;

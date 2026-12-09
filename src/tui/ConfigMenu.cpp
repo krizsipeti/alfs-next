@@ -224,15 +224,15 @@ namespace alfs::tui
         {
             using namespace ftxui;
             Element label = hbox({
-                text(" " + state.label.substr(0, 1)) | color(Color::Yellow) | bold,
+                text(state.label.substr(0, 1)) | color(Color::Yellow) | bold,
                 text(state.label.substr(1))});
             if (state.focused)
-                return hbox({text(" [ "), label, text(" ] ")}) |
+                return hbox({text("["), label, text("]")}) |
                        bgcolor(kMcBlue) | color(Color::Yellow) | bold;
             if (state.active)
-                return hbox({text(" *"), label, text("* ")}) |
+                return hbox({text("*"), label, text("*")}) |
                        bgcolor(kMcActiveTab) | color(Color::White) | bold;
-            return hbox({text("  "), label, text("  ")}) |
+            return hbox({text(" "), label, text(" ")}) |
                    bgcolor(kMcCyan) | color(Color::Black);
         }
 
@@ -279,7 +279,7 @@ namespace alfs::tui
             {
                 using namespace ftxui;
                 Element entry = hbox({
-                    text(state.state ? "[X] " : "[ ] "),
+                    text(state.state ? "  [X] " : "  [ ] "),
                     text(state.label),
                     filler()});
                 entry |= color(state.focused ? Color::Black
@@ -932,44 +932,109 @@ namespace alfs::tui
                 return hbox({left_pane, info_pane}) | flex | kMcPanelBackground; }));
         }
 
+        int active_main_page = 0;
+        int active_settings_page = 0;
+        Component settings_main_menu;
+        Components settings_category_buttons;
+        std::function<void()> focus_settings_main_menu;
+        Component package_tabs;
+        Component settings_pages;
         int focused_book = active_book;
         MenuOption book_tab_option = MenuOption::Horizontal();
         book_tab_option.focused_entry = &focused_book;
         book_tab_option.entries_option.transform = [&](const EntryState &state)
         {
             EntryState tab_state = state;
-            tab_state.active = state.index == active_book;
+            tab_state.active = state.index == 6
+                                   ? active_main_page == 1
+                                   : state.index == active_book &&
+                                         active_main_page == 0;
             return mc_book_tab(tab_state);
         };
-        book_tab_option.on_change = [&] { active_book = focused_book; };
-        book_tab_option.on_enter = [&] { active_book = focused_book; };
-        auto book_navigation = Menu(
-            &browser.book_tab_labels, &focused_book, book_tab_option);
-        auto package_tabs = Container::Tab(std::move(package_pages), &active_book);
-
-        int active_main_page = 0;
-        int active_settings_page = 0;
-        int selected_settings_index = 0;
-        const std::vector<std::string> settings_labels = {
-            "Distribution  --->",
-            "System & Locale (Ch. 8-9)  --->",
-            "Kernel & Storage (Ch. 10)  --->",
-            "Build  --->",
-            "Dependencies  --->",
-            "Disk Image  --->"};
-        MenuOption settings_menu_opt;
-        settings_menu_opt.focused_entry = &selected_settings_index;
-        settings_menu_opt.entries_option.transform = mc_menu_entry;
-        settings_menu_opt.on_enter = [&]
+        /// @brief Updates the visible page as a top navigation tab changes.
+        ///
+        /// @return None.
+        /// @throws None.
+        auto activate_top_tab = [&]
         {
-            if (selected_settings_index < 0 ||
-                selected_settings_index >= static_cast<int>(settings_labels.size()))
-                return;
-            active_settings_page = selected_settings_index;
-            active_main_page = 1;
+            if (focused_book == 6)
+            {
+                active_main_page = 1;
+                active_settings_page = 0;
+            }
+            else
+            {
+                active_book = focused_book;
+                active_main_page = 0;
+            }
         };
-        auto settings_menu = Menu(
-            &settings_labels, &selected_settings_index, settings_menu_opt);
+        book_tab_option.on_change = activate_top_tab;
+        book_tab_option.on_enter = [&]
+        {
+            activate_top_tab();
+            if (focused_book == 6 && settings_main_menu)
+            {
+                if (focus_settings_main_menu)
+                    focus_settings_main_menu();
+                else
+                    settings_main_menu->TakeFocus();
+            }
+            else if (focused_book != 6 && package_tabs)
+                package_tabs->TakeFocus();
+        };
+        std::vector<std::string> top_navigation_labels = browser.book_tab_labels;
+        top_navigation_labels.push_back("7:SETTINGS");
+        auto book_navigation = Menu(
+            &top_navigation_labels, &focused_book, book_tab_option);
+        package_tabs = Container::Tab(std::move(package_pages), &active_book);
+
+        const std::vector<std::string> settings_category_labels = {
+            "  Book & Distribution  --->",
+            "  Dependencies  --->",
+            "  Build Settings  --->",
+            "  Build Layout & Sources  --->",
+            "  Optimization  --->",
+            "  System & Locale (Ch. 8-9)  --->",
+            "  Kernel & Storage (Ch. 10)  --->",
+            "  Disk Image  --->"};
+        /// @brief Creates a settings category button that selects and focuses its submenu.
+        ///
+        /// @param label Visible category entry.
+        /// @param page One-based settings page index.
+        /// @return Focusable button component for the category.
+        /// @throws None.
+        auto make_settings_category_button = [&](std::string label, int page)
+        {
+            ButtonOption option = mc_selector_option();
+            option.on_click = [&, page]
+            {
+                active_settings_page = page;
+                active_main_page = 1;
+                if (settings_pages)
+                    settings_pages->TakeFocus();
+            };
+            return Button(label, option.on_click, option);
+        };
+        for (std::size_t category = 0;
+             category < settings_category_labels.size();
+             ++category)
+        {
+            settings_category_buttons.push_back(make_settings_category_button(
+                settings_category_labels[category],
+                static_cast<int>(category + 1)));
+        }
+        settings_main_menu = Container::Vertical(settings_category_buttons);
+        /// @brief Focuses the first real category entry instead of a static heading.
+        ///
+        /// @return None.
+        /// @throws None.
+        focus_settings_main_menu = [&]
+        {
+            if (!settings_category_buttons.empty())
+                settings_category_buttons.front()->TakeFocus();
+            else if (settings_main_menu)
+                settings_main_menu->TakeFocus();
+        };
 
         auto hostname_input = Input(&hostname, "hostname", mc_input_option());
         auto timezone_input = Input(&timezone, "Region/City", mc_input_option());
@@ -1135,7 +1200,7 @@ namespace alfs::tui
         {
             using namespace ftxui;
             const bool focused = input->Focused();
-            Element label_element = text(" " + std::string(label) + " ") |
+            Element label_element = text("  " + std::string(label) + " ") |
                                    color(focused ? Color::Black : Color::White) |
                                    bgcolor(focused ? kMcCyan : kMcBlue);
             Element input_element = input->Render() |
@@ -1149,14 +1214,14 @@ namespace alfs::tui
             return hbox({label_element, input_element | flex}) | xflex;
         };
 
-        std::array<std::vector<std::string>, 6> settings_back_labels;
+        std::array<std::vector<std::string>, 8> settings_back_labels;
         for (auto &labels : settings_back_labels)
-            labels.push_back("[..] Back to package menu");
-        std::array<int, 6> settings_back_indexes = {};
-        /// @brief Creates a settings-page menu entry that returns focus to the settings selector.
+            labels.push_back("  [..] Back to settings menu");
+        std::array<int, 8> settings_back_indexes = {};
+        /// @brief Creates a submenu entry that returns to the Settings Main Menu.
         ///
         /// @param page_index Index of the settings page owning the back entry.
-        /// @return A menu component for returning to the package browser.
+        /// @return A menu component for returning to the settings categories.
         /// @throws None.
         auto make_settings_back_menu = [&](size_t page_index)
         {
@@ -1165,8 +1230,9 @@ namespace alfs::tui
             back_opt.entries_option.transform = mc_menu_entry;
             back_opt.on_enter = [&]
             {
-                active_main_page = 0;
-                settings_menu->TakeFocus();
+                active_main_page = 1;
+                active_settings_page = 0;
+                focus_settings_main_menu();
             };
             return Menu(
                 &settings_back_labels[page_index],
@@ -1177,94 +1243,262 @@ namespace alfs::tui
         for (size_t page_index = 0; page_index < settings_back_labels.size(); ++page_index)
             settings_back_menus.push_back(make_settings_back_menu(page_index));
 
-        auto distribution_page_content = Container::Vertical({
-            settings_back_menus[0],
-            base_system_selector,
-            book_focus_selector,
-            name_input,
-            architecture_input,
-            custom_file_input,
-            init_system_selector});
-        /// @brief Renders the decomposed base-system and book-focus selectors.
+        auto settings_main_page_content = Container::Vertical({settings_main_menu});
+        /// @brief Renders the categorized Settings Main Menu with its breadcrumb.
         ///
-        /// @return Scrollable distribution settings page.
+        /// @return Scrollable settings category list.
+        /// @throws None.
+        auto settings_main_page = Renderer(settings_main_page_content, [&]
+        {
+            Elements categories = {
+                text("  *** Book & Target ***") | color(Color::Yellow) | bold,
+                settings_category_buttons[0]->Render(),
+                settings_category_buttons[1]->Render(),
+                text("  *** Build & Layout ***") | color(Color::Yellow) | bold,
+                settings_category_buttons[2]->Render(),
+                settings_category_buttons[3]->Render(),
+                settings_category_buttons[4]->Render(),
+                text("  *** System & Image ***") | color(Color::Yellow) | bold,
+                settings_category_buttons[5]->Render(),
+                settings_category_buttons[6]->Render(),
+                settings_category_buttons[7]->Render()};
+            Element body = vbox(std::move(categories)) |
+                           vscroll_indicator | frame | flex | kMcPanelBackground;
+            return vbox({
+                       text("(Top) -> Settings") | color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                       text("Settings Main Menu") | color(Color::Cyan) | bold,
+                       body,
+                       text("Enter: open category  |  Esc: return to package browser") | dim}) |
+                   flex | kMcPanelBackground | kMcFrame;
+        });
+
+        auto distribution_page_content = Container::Vertical({
+            settings_back_menus[0], base_system_selector, book_focus_selector,
+            init_system_selector, name_input, architecture_input, custom_file_input});
+        /// @brief Renders profile, target, identity, and custom recipe settings.
+        ///
+        /// @return Scrollable Book & Distribution settings page.
         /// @throws None.
         auto distribution_page = Renderer(distribution_page_content, [&]
-                                          {
+        {
             Elements rows = {
                 settings_back_menus[0]->Render(),
+                text("  *** Profile & Base ***") | color(Color::Yellow) | bold,
                 base_system_selector->Render()};
             if (selected_book_focus == 2)
             {
                 rows.push_back(
-                    text("GLFS requires MLFS; the base system is locked to MLFS.") |
+                    text("  GLFS requires MLFS; the base system is locked to MLFS.") |
                     color(Color::Yellow) | dim);
             }
             rows.push_back(book_focus_selector->Render());
+            rows.push_back(init_system_selector->Render());
+            rows.push_back(text("  *** Identity & Custom Recipes ***") |
+                           color(Color::Yellow) | bold);
             rows.push_back(render_input_row("Distribution name:", name_input));
             rows.push_back(render_input_row("Target architecture:", architecture_input));
             rows.push_back(render_input_row("Custom packages TOML:", custom_file_input));
-            rows.push_back(init_system_selector->Render());
-            rows.push_back(text(
-                "The chosen base is included automatically; MLFS uses the multilib branch.") | dim);
             Element body = vbox(std::move(rows)) |
                            vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({
-                       text("Settings / Distribution") | color(Color::Yellow) | bold,
+                       text("(Top) -> Settings -> Book & Distribution") |
+                           color(Color::Yellow) | bold,
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        body}) |
-                   flex | kMcPanelBackground | kMcFrame; });
+                   flex | kMcPanelBackground | kMcFrame;
+        });
 
-        auto system_page_content = Container::Vertical({
-            settings_back_menus[1],
-            hostname_input,
-            timezone_input,
-            locale_input,
-            keymap_input,
-            paper_size_input,
-            network_device_input,
-            ip_address_input,
-            gateway_input,
-            dns_server_input,
-            domain_name_input});
-        /// @brief Renders locale and optional network settings in a scrollable body.
+        auto dependencies_page_content = Container::Vertical({
+            settings_back_menus[1], toggle_rec, toggle_opt, mta_selector});
+        /// @brief Renders dependency traversal and virtual-provider settings.
         ///
-        /// @return Scrollable system and locale settings page.
+        /// @return Scrollable Dependencies settings page.
         /// @throws None.
-        auto system_page = Renderer(system_page_content, [&]
-                                    {
+        auto dependencies_page = Renderer(dependencies_page_content, [&]
+        {
             Element body = vbox({
                        settings_back_menus[1]->Render(),
+                       text("  *** Dependency Traversal ***") |
+                           color(Color::Yellow) | bold,
+                       toggle_rec->Render(), toggle_opt->Render(),
+                       text("  *** Virtual Providers ***") |
+                           color(Color::Yellow) | bold,
+                       mta_selector->Render()}) |
+                       vscroll_indicator | frame | flex | kMcPanelBackground;
+            return vbox({
+                       text("(Top) -> Settings -> Dependencies") |
+                           color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                       body}) |
+                   flex | kMcPanelBackground | kMcFrame;
+        });
+
+        auto build_settings_page_content = Container::Vertical({
+            settings_back_menus[2], jobs_input, test_level_selector,
+            toggle_track_files, toggle_del_la_files, toggle_strip_binaries,
+            package_format_selector});
+        /// @brief Renders package build, test, tracking, and packaging controls.
+        ///
+        /// @return Scrollable Build Settings page.
+        /// @throws None.
+        auto build_settings_page = Renderer(build_settings_page_content, [&]
+        {
+            Element body = vbox({
+                       settings_back_menus[2]->Render(),
+                       text("  *** Compilation & Testing ***") |
+                           color(Color::Yellow) | bold,
+                       render_input_row("Parallel jobs:", jobs_input),
+                       test_level_selector->Render(),
+                       text("  *** Post-Build & Packaging ***") |
+                           color(Color::Yellow) | bold,
+                       toggle_track_files->Render(),
+                       toggle_del_la_files->Render(),
+                       toggle_strip_binaries->Render(),
+                       package_format_selector->Render()}) |
+                       vscroll_indicator | frame | flex | kMcPanelBackground;
+            return vbox({
+                       text("(Top) -> Settings -> Build Settings") |
+                           color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                       body}) |
+                   flex | kMcPanelBackground | kMcFrame;
+        });
+
+        auto package_dir_visible = Maybe(
+            package_dir_input,
+            [&] { return selected_package_format != 0; });
+        auto temp_system_output_visible = Maybe(
+            temp_system_output_input,
+            [&] { return config.save_temp_system; });
+        auto build_layout_page_content = Container::Vertical({
+            settings_back_menus[3], cache_dir_input, source_cache_dir_input,
+            toggle_save_temp_system, temp_system_output_visible,
+            package_dir_visible});
+        /// @brief Renders source caches, package output, and Chapter 7 snapshot paths.
+        ///
+        /// @return Scrollable Build Layout & Sources page.
+        /// @throws None.
+        auto build_layout_page = Renderer(build_layout_page_content, [&]
+        {
+            Elements rows = {
+                settings_back_menus[3]->Render(),
+                text("  *** Source Caches ***") | color(Color::Yellow) | bold,
+                render_input_row("Source cache directory:", cache_dir_input),
+                render_input_row("Prefetched source dir:", source_cache_dir_input),
+                text("  *** Outputs & Snapshots ***") |
+                    color(Color::Yellow) | bold,
+                toggle_save_temp_system->Render()};
+            if (config.save_temp_system)
+            {
+                rows.push_back(render_input_row(
+                    "Temp system snapshot path:", temp_system_output_input));
+            }
+            if (selected_package_format != 0)
+            {
+                rows.push_back(render_input_row(
+                    "Package output directory:", package_dir_input));
+            }
+            Element body = vbox(std::move(rows)) |
+                           vscroll_indicator | frame | flex | kMcPanelBackground;
+            return vbox({
+                       text("(Top) -> Settings -> Build Layout & Sources") |
+                           color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                       body}) |
+                   flex | kMcPanelBackground | kMcFrame;
+        });
+
+        auto optimization_cflags_visible = Maybe(
+            optimization_cflags_input,
+            [&] { return selected_optimization_preset == 3; });
+        auto optimization_cxxflags_visible = Maybe(
+            optimization_cxxflags_input,
+            [&] { return selected_optimization_preset == 3; });
+        auto optimization_ldflags_visible = Maybe(
+            optimization_ldflags_input,
+            [&] { return selected_optimization_preset == 3; });
+        auto optimization_rustflags_visible = Maybe(
+            optimization_rustflags_input,
+            [&] { return selected_optimization_preset == 3; });
+        auto optimization_page_content = Container::Vertical({
+            settings_back_menus[4], optimization_preset_selector,
+            optimization_cflags_visible, optimization_cxxflags_visible,
+            optimization_ldflags_visible, optimization_rustflags_visible});
+        /// @brief Renders the optimization preset and optional custom compiler flags.
+        ///
+        /// @return Scrollable Optimization settings page.
+        /// @throws None.
+        auto optimization_page = Renderer(optimization_page_content, [&]
+        {
+            Elements rows = {
+                settings_back_menus[4]->Render(),
+                text("  *** Compiler & Linker Optimization ***") |
+                    color(Color::Yellow) | bold,
+                optimization_preset_selector->Render()};
+            if (selected_optimization_preset == 3)
+            {
+                rows.push_back(render_input_row("CFLAGS:", optimization_cflags_input));
+                rows.push_back(render_input_row("CXXFLAGS:", optimization_cxxflags_input));
+                rows.push_back(render_input_row("LDFLAGS:", optimization_ldflags_input));
+                rows.push_back(render_input_row("RUSTFLAGS:", optimization_rustflags_input));
+            }
+            rows.push_back(text(
+                "  Flags apply only to eligible chroot packages not in opt_blacklist.toml.") |
+                dim);
+            Element body = vbox(std::move(rows)) |
+                           vscroll_indicator | frame | flex | kMcPanelBackground;
+            return vbox({
+                       text("(Top) -> Settings -> Optimization") |
+                           color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                       body}) |
+                   flex | kMcPanelBackground | kMcFrame;
+        });
+
+        auto system_page_content = Container::Vertical({
+            settings_back_menus[5], hostname_input, timezone_input, locale_input,
+            keymap_input, paper_size_input, network_device_input, ip_address_input,
+            gateway_input, dns_server_input, domain_name_input});
+        /// @brief Renders locale and optional network override controls.
+        ///
+        /// @return Scrollable System & Locale settings page.
+        /// @throws None.
+        auto system_page = Renderer(system_page_content, [&]
+        {
+            Element body = vbox({
+                       settings_back_menus[5]->Render(),
+                       text("  *** Host & Locale ***") | color(Color::Yellow) | bold,
                        render_input_row("Hostname:", hostname_input),
                        render_input_row("Timezone:", timezone_input),
                        render_input_row("Locale:", locale_input),
                        render_input_row("Console keymap:", keymap_input),
                        render_input_row("Paper size:", paper_size_input),
+                       text("  *** Network Overrides (systemd) ***") |
+                           color(Color::Yellow) | bold,
                        render_input_row("Network device:", network_device_input),
                        render_input_row("IP address:", ip_address_input),
                        render_input_row("Gateway:", gateway_input),
                        render_input_row("DNS server:", dns_server_input),
-                       render_input_row("Domain name:", domain_name_input),
-                       text("Paper size must be A4 or letter.") | dim}) |
+                       render_input_row("Domain name:", domain_name_input)}) |
                        vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({
-                       text("Settings / System & Locale (Chapters 8-9)") |
+                       text("(Top) -> Settings -> System & Locale (Ch. 8-9)") |
                            color(Color::Yellow) | bold,
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        body}) |
-                   flex | kMcPanelBackground | kMcFrame; });
+                   flex | kMcPanelBackground | kMcFrame;
+        });
 
         auto kernel_page_content = Container::Vertical({
-            settings_back_menus[2],
-            kernel_config_input,
-            root_device_input,
-            root_fstype_input});
-        /// @brief Renders kernel configuration and storage settings in a scrollable body.
+            settings_back_menus[6], kernel_config_input,
+            root_device_input, root_fstype_input});
+        /// @brief Renders kernel configuration status and root filesystem controls.
         ///
-        /// @return Scrollable kernel and storage settings page.
+        /// @return Scrollable Kernel & Storage settings page.
         /// @throws None.
         auto kernel_page = Renderer(kernel_page_content, [&]
-                                    {
+        {
             std::string kernel_status;
             bool kernel_config_valid = false;
             if (kernel_config.empty())
@@ -1282,123 +1516,26 @@ namespace alfs::tui
                     kernel_status = "Warning: kernel config file does not exist or is not a regular file.";
             }
             Element body = vbox({
-                       settings_back_menus[2]->Render(),
+                       settings_back_menus[6]->Render(),
+                       text("  *** Kernel Configuration ***") |
+                           color(Color::Yellow) | bold,
                        render_input_row("Kernel .config path:", kernel_config_input),
-                       text(kernel_status) |
+                       text("  " + kernel_status) |
                            (kernel_config.empty() || kernel_config_valid
                                 ? color(Color::Green)
                                 : color(Color::Red)),
+                       text("  *** Root Filesystem ***") | color(Color::Yellow) | bold,
                        render_input_row("Root device:", root_device_input),
                        render_input_row("Root filesystem type:", root_fstype_input)}) |
                        vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({
-                       text("Settings / Kernel & Storage (Chapter 10)") |
+                       text("(Top) -> Settings -> Kernel & Storage (Ch. 10)") |
                            color(Color::Yellow) | bold,
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        body}) |
-                   flex | kMcPanelBackground | kMcFrame; });
+                   flex | kMcPanelBackground | kMcFrame;
+        });
 
-        auto optimization_cflags_visible = Maybe(
-            optimization_cflags_input,
-            [&] { return selected_optimization_preset == 3; });
-        auto optimization_cxxflags_visible = Maybe(
-            optimization_cxxflags_input,
-            [&] { return selected_optimization_preset == 3; });
-        auto optimization_ldflags_visible = Maybe(
-            optimization_ldflags_input,
-            [&] { return selected_optimization_preset == 3; });
-        auto optimization_rustflags_visible = Maybe(
-            optimization_rustflags_input,
-            [&] { return selected_optimization_preset == 3; });
-        auto package_dir_visible = Maybe(
-            package_dir_input,
-            [&] { return selected_package_format != 0; });
-        auto temp_system_output_visible = Maybe(
-            temp_system_output_input,
-            [&] { return config.save_temp_system; });
-        auto build_page_content = Container::Vertical({
-            settings_back_menus[3],
-            jobs_input,
-            cache_dir_input,
-            source_cache_dir_input,
-            optimization_preset_selector,
-            optimization_cflags_visible,
-            optimization_cxxflags_visible,
-            optimization_ldflags_visible,
-            optimization_rustflags_visible,
-            test_level_selector,
-            toggle_del_la_files,
-            toggle_strip_binaries,
-            toggle_save_temp_system,
-            toggle_track_files,
-            package_format_selector,
-            package_dir_visible,
-            temp_system_output_visible});
-        /// @brief Renders build, test, source-cache, and optimization settings.
-        ///
-        /// @return The Build settings page.
-        /// @throws None.
-        auto build_page = Renderer(build_page_content, [&]
-                                   {
-            Elements rows = {
-                settings_back_menus[3]->Render(),
-                render_input_row("Parallel jobs:", jobs_input),
-                render_input_row("Source cache directory:", cache_dir_input),
-                render_input_row("Prefetched source dir:", source_cache_dir_input),
-                optimization_preset_selector->Render()};
-            if (selected_optimization_preset == 3)
-            {
-                rows.push_back(render_input_row("CFLAGS:", optimization_cflags_input));
-                rows.push_back(render_input_row("CXXFLAGS:", optimization_cxxflags_input));
-                rows.push_back(render_input_row("LDFLAGS:", optimization_ldflags_input));
-                rows.push_back(render_input_row("RUSTFLAGS:", optimization_rustflags_input));
-            }
-            rows.push_back(test_level_selector->Render());
-            rows.push_back(toggle_del_la_files->Render());
-            rows.push_back(toggle_strip_binaries->Render());
-            rows.push_back(toggle_save_temp_system->Render());
-            rows.push_back(toggle_track_files->Render());
-            rows.push_back(package_format_selector->Render());
-            if (selected_package_format != 0)
-            {
-                rows.push_back(render_input_row(
-                    "Package output directory:", package_dir_input));
-            }
-            if (config.save_temp_system)
-            {
-                rows.push_back(render_input_row(
-                    "Temp system snapshot path:", temp_system_output_input));
-            }
-            Element body = vbox(std::move(rows)) |
-                           vscroll_indicator | frame | flex | kMcPanelBackground;
-            return vbox({
-                       text("Settings / Build") | color(Color::Yellow) | bold,
-                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                       body}) |
-                   flex | kMcPanelBackground | kMcFrame; });
-
-        auto dependencies_page_content = Container::Vertical({
-            settings_back_menus[4],
-            toggle_rec,
-            toggle_opt,
-            mta_selector});
-        /// @brief Renders dependency toggles and the modal MTA selector.
-        ///
-        /// @return Scrollable dependency settings page.
-        /// @throws None.
-        auto dependencies_page = Renderer(dependencies_page_content, [&]
-                                          {
-            Element body = vbox({
-                       settings_back_menus[4]->Render(),
-                       toggle_rec->Render(),
-                       toggle_opt->Render(),
-                       mta_selector->Render()}) |
-                       vscroll_indicator | frame | flex | kMcPanelBackground;
-            return vbox({
-                       text("Settings / Dependencies") | color(Color::Yellow) | bold,
-                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                       body}) |
-                   flex | kMcPanelBackground | kMcFrame; });
         std::string image_esp_size_text = std::to_string(config.image_esp_size_mb);
         auto image_output_input = Input(&image_output, "./alfs-disk.img", mc_input_option());
         auto image_size_input = Input(&image_size, "auto, 4G, 8192M", mc_input_option());
@@ -1414,39 +1551,47 @@ namespace alfs::tui
             image_boot_modes, image_boot_modes, image_boot_descriptions,
             image_boot_mode_index, image_boot_selector_text,
             {}, image_boot_selector);
-        auto image_initramfs_checkbox = Checkbox("Generate initramfs if missing", &image_generate_initramfs, mc_checkbox_option());
-        auto image_page_content = Container::Vertical({settings_back_menus[5], image_output_input,
-            image_format_selector, image_boot_selector, image_size_input, image_esp_size_input,
-            image_cmdline_input, image_initramfs_checkbox});
-        /// @brief Renders disk-image settings with modal format and boot selectors.
+        auto image_initramfs_checkbox = Checkbox(
+            "Generate initramfs if missing", &image_generate_initramfs,
+            mc_checkbox_option());
+        auto image_page_content = Container::Vertical({
+            settings_back_menus[7], image_output_input,
+            image_format_selector, image_size_input, image_boot_selector,
+            image_esp_size_input, image_initramfs_checkbox,
+            image_cmdline_input});
+        /// @brief Renders output, boot, partition, and initramfs image settings.
         ///
-        /// @return Scrollable disk-image settings page.
+        /// @return Scrollable Disk Image settings page.
         /// @throws None.
         auto image_page = Renderer(image_page_content, [&]
         {
             Element body = vbox({
-                settings_back_menus[5]->Render(),
+                settings_back_menus[7]->Render(),
+                text("  *** Output & Format ***") | color(Color::Yellow) | bold,
                 render_input_row("Output path:", image_output_input),
                 image_format_selector->Render(),
-                image_boot_selector->Render(),
                 render_input_row("Disk size:", image_size_input),
+                text("  *** Boot & Partitions ***") | color(Color::Yellow) | bold,
+                image_boot_selector->Render(),
                 render_input_row("ESP size (MiB):", image_esp_size_input),
-                render_input_row("Kernel cmdline:", image_cmdline_input),
-                image_initramfs_checkbox->Render()}) |
+                image_initramfs_checkbox->Render(),
+                render_input_row("Kernel cmdline:", image_cmdline_input)}) |
                 vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({
-                text("Settings / Disk Image") | color(Color::Yellow) | bold,
+                text("(Top) -> Settings -> Disk Image") |
+                    color(Color::Yellow) | bold,
                 separator() | color(kMcBorder) | bgcolor(kMcBlue),
                 body}) | flex | kMcPanelBackground | kMcFrame;
         });
-        auto settings_pages = Container::Tab(
-            {distribution_page, system_page, kernel_page, build_page, dependencies_page, image_page},
+        settings_pages = Container::Tab(
+            {settings_main_page, distribution_page, dependencies_page,
+             build_settings_page, build_layout_page, optimization_page,
+             system_page, kernel_page, image_page},
             &active_settings_page);
 
         auto package_browser_content = Container::Vertical({
             search_box,
-            package_tabs,
-            settings_menu});
+            package_tabs});
         auto package_browser = Renderer(package_browser_content, [&]
                                         {
             return vbox({
@@ -1456,10 +1601,7 @@ namespace alfs::tui
                            "LFS", "MLFS", "BLFS", "GLFS", "SLFS", "CUSTOM"}[
                            static_cast<size_t>(active_book)]) |
                            color(Color::Yellow) | bold,
-                       package_tabs->Render() | flex | kMcPanelBackground,
-                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                       text("Settings") | color(Color::Yellow) | bold,
-                       settings_menu->Render()}) |
+                       package_tabs->Render() | flex | kMcPanelBackground}) |
                    flex | kMcPanelBackground | kMcFrame; });
         auto main_pages = Container::Tab(
             {package_browser, settings_pages},
@@ -1658,13 +1800,25 @@ namespace alfs::tui
             Maybe(selection_modal_events, &show_selection_modal),
             Container::Horizontal({btn_save, btn_quit})});
 
+        /// @brief Renders the full-height package browser, settings pages, and modal overlays.
+        ///
+        /// @return Complete configurator screen.
+        /// @throws None.
         auto renderer = Renderer(layout, [&]
                                  {
-            Element header = hbox({
-                text(" ALFS-NEXT ") |
-                    bgcolor(kMcCyan) | color(Color::Black) | bold,
-                book_navigation->Render(),
-                filler()}) |
+            for (std::size_t book_index = 0;
+                 book_index < browser.book_tab_labels.size();
+                 ++book_index)
+            {
+                top_navigation_labels[book_index] =
+                    browser.book_tab_labels[book_index];
+            }
+            Element header = vbox({
+                hbox({
+                    text(" ALFS-NEXT ") |
+                        bgcolor(kMcCyan) | color(Color::Black) | bold,
+                    filler()}) | bgcolor(kMcCyan) | xflex,
+                book_navigation->Render() | bgcolor(kMcCyan)}) |
                 bgcolor(kMcCyan) | xflex;
             Element error_banner = config_error.empty()
                 ? text("")
@@ -1697,7 +1851,7 @@ namespace alfs::tui
                                       browser.selected_estimated_disk_mb()) +
                                   " disk  ")}) |
                            kMcPanelBackground | xflex,
-                       hbox({text(" 1-6 Books  / Search  Space Toggle  a/n Dir All/None  g Jump  ? Info  h/j/k/l/G Nav  s Selected  F10 Save "),
+                       hbox({text(" 1-6 Books  7 Settings  / Search  Space Toggle  a/n Dir All/None  g Jump  ? Info  s Selected  F10 Save "),
                              filler()}) |
                            color(Color::White) | kMcPanelBackground | xflex}) |
                    flex | color(Color::White) | kMcPanelBackground | kMcFrame;
@@ -1839,8 +1993,17 @@ namespace alfs::tui
                 if ((event == Event::Escape || event == Event::Backspace) &&
                     !text_input_focused())
                 {
-                    active_main_page = 0;
-                    settings_menu->TakeFocus();
+                    if (active_settings_page > 0)
+                    {
+                        active_settings_page = 0;
+                        focus_settings_main_menu();
+                    }
+                    else
+                    {
+                        active_main_page = 0;
+                        focused_book = active_book;
+                        package_tabs->TakeFocus();
+                    }
                     return true;
                 }
                 if (event == Event::Escape || event == Event::Backspace)
@@ -1893,34 +2056,46 @@ namespace alfs::tui
                 return true;
             }
 
-            int requested_book = -1;
-            if (event == Event::F1) requested_book = 0;
-            else if (event == Event::F2) requested_book = 1;
-            else if (event == Event::F3) requested_book = 2;
-            else if (event == Event::F4) requested_book = 3;
-            else if (event == Event::F5) requested_book = 4;
-            else if (event == Event::F6) requested_book = 5;
-            else if (!text_input_focused() && event == Event::Character('6'))
-                requested_book = 5;
+            int requested_tab = -1;
+            if (event == Event::F1) requested_tab = 0;
+            else if (event == Event::F2) requested_tab = 1;
+            else if (event == Event::F3) requested_tab = 2;
+            else if (event == Event::F4) requested_tab = 3;
+            else if (event == Event::F5) requested_tab = 4;
+            else if (event == Event::F6) requested_tab = 5;
+            else if (event == Event::F7) requested_tab = 6;
+            else if (!text_input_focused() && event == Event::Character('7'))
+                requested_tab = 6;
             else if (!text_input_focused())
             {
-                if (event == Event::Character('1')) requested_book = 0;
-                else if (event == Event::Character('2')) requested_book = 1;
-                else if (event == Event::Character('3')) requested_book = 2;
-                else if (event == Event::Character('4')) requested_book = 3;
-                else if (event == Event::Character('5')) requested_book = 4;
+                if (event == Event::Character('1')) requested_tab = 0;
+                else if (event == Event::Character('2')) requested_tab = 1;
+                else if (event == Event::Character('3')) requested_tab = 2;
+                else if (event == Event::Character('4')) requested_tab = 3;
+                else if (event == Event::Character('5')) requested_tab = 4;
+                else if (event == Event::Character('6')) requested_tab = 5;
             }
 
-            if (requested_book >= 0)
+            if (requested_tab >= 0)
             {
-                active_book = requested_book;
-                focused_book = requested_book;
-                active_main_page = 0;
-                book_navigation->TakeFocus();
+                focused_book = requested_tab;
+                if (requested_tab == 6)
+                {
+                    active_main_page = 1;
+                    active_settings_page = 0;
+                    focus_settings_main_menu();
+                }
+                else
+                {
+                    active_book = requested_tab;
+                    active_main_page = 0;
+                    package_tabs->TakeFocus();
+                }
                 return true;
             }
             if (event == Event::Character('/') && !text_input_focused())
             {
+                focused_book = active_book;
                 active_main_page = 0;
                 search_box->TakeFocus();
                 return true;
@@ -2024,8 +2199,7 @@ namespace alfs::tui
             }
             if (active_main_page == 0)
             {
-                if (event == Event::F6 ||
-                    (event == Event::Character('s') && !text_input_focused()))
+                if (event == Event::Character('s') && !text_input_focused())
                 {
                     browser.show_selected_only = !browser.show_selected_only;
                     browser.rebuild_lists();
