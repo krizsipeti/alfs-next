@@ -31,6 +31,30 @@ struct PackageMenuEntry
     bool is_back = false;
 };
 
+/// @brief Separates a configured profile into its base system and add-on focus.
+struct ProfileComponents
+{
+    std::string base_system;
+    std::string book_focus;
+};
+
+/// @brief Decomposes a supported profile ID into its base system and book focus.
+///
+/// @param profile Profile ID such as `blfs-mlfs` or `glfs`.
+/// @return Base system (`lfs` or `mlfs`) and book focus (`base`, `blfs`, `glfs`, or `slfs`).
+/// @throws std::runtime_error If profile is not supported.
+[[nodiscard]] ProfileComponents decompose_profile(std::string_view profile);
+
+/// @brief Composes a valid profile ID and enforces the MLFS base for GLFS.
+///
+/// @param base_system Base system ID, either `lfs` or `mlfs`.
+/// @param book_focus Add-on focus ID, one of `base`, `blfs`, `glfs`, or `slfs`.
+/// @return Supported profile ID for DistroConfig.
+/// @throws std::runtime_error If either input is unsupported.
+[[nodiscard]] std::string compose_profile(
+    std::string_view base_system,
+    std::string_view book_focus);
+
 /// @brief Testable package-tree, navigation, filtering, selection, and dependency state.
 class PackageBrowserState
 {

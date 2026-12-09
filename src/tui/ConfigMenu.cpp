@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cctype>
 #include <filesystem>
+#include <functional>
 #include <iomanip>
 #include <iterator>
 #include <sstream>
@@ -251,20 +252,20 @@ namespace alfs::tui
             return option;
         }
 
-        ftxui::RadioboxOption mc_radiobox_option()
+        /// @brief Styles a compact selector row as an interactive Midnight Commander entry.
+        ///
+        /// @return Button options using the configurator's focused and idle colors.
+        /// @throws None.
+        ftxui::ButtonOption mc_selector_option()
         {
-            ftxui::RadioboxOption option;
+            ftxui::ButtonOption option = ftxui::ButtonOption::Simple();
             option.transform = [](const ftxui::EntryState &state)
             {
                 using namespace ftxui;
-                Element entry = hbox({
-                    text(state.state ? "(*) " : "( ) "),
-                    text(state.label),
-                    filler()});
-                entry |= color(state.focused ? Color::Black
-                                   : state.state ? Color::Yellow : Color::White);
+                Element entry = hbox({text(state.label), filler()});
+                entry |= color(state.focused ? Color::Black : Color::White);
                 entry |= bgcolor(state.focused ? kMcCyan : kMcBlue);
-                if (state.focused || state.state)
+                if (state.focused)
                     entry |= bold;
                 return entry;
             };
@@ -352,48 +353,292 @@ namespace alfs::tui
         std::string dns_server = config.dns_server;
         std::string domain_name = config.domain_name;
         std::string config_error;
-        const std::array<std::string, 7> profiles = {
-            "lfs", "mlfs", "blfs-lfs", "blfs-mlfs", "glfs", "slfs-lfs", "slfs-mlfs"};
-        const std::vector<std::string> profile_labels = {
-            "LFS", "MLFS (multilib)",
-            "BLFS (LFS base)", "BLFS (MLFS base)",
-            "GLFS (MLFS base)",
-            "SLFS (LFS base)", "SLFS (MLFS base)"};
-        const std::array<std::string, 2> init_systems = {"systemd", "sysv"};
-        const std::array<std::string, 4> mta_values = {
+        bool show_selection_modal = false;
+        std::string selection_modal_title;
+        std::vector<std::string> selection_modal_entries;
+        int selected_selection_modal_entry = 0;
+        Component selection_modal_trigger;
+        std::function<void(int)> selection_modal_apply;
+
+        const ProfileComponents initial_profile = decompose_profile(config.profile);
+        const std::vector<std::string> base_system_values = {"lfs", "mlfs"};
+        const std::vector<std::string> base_system_labels = {
+            "LFS (64-bit)", "MLFS (multilib)"};
+        const std::vector<std::string> base_system_descriptions = {
+            "Single-library 64-bit base system",
+            "Multilib base system for 32-bit compatibility"};
+        const std::vector<std::string> book_focus_values = {
+            "base", "blfs", "glfs", "slfs"};
+        const std::vector<std::string> book_focus_labels = {
+            "Base Only", "BLFS (Beyond LFS)",
+            "GLFS (Gaming LFS - requires MLFS)", "SLFS (Supplemental LFS)"};
+        const std::vector<std::string> book_focus_descriptions = {
+            "Build only the selected LFS or MLFS base",
+            "Add the Beyond Linux From Scratch book",
+            "Gaming-focused book; requires the MLFS base",
+            "Add the Supplemental Linux From Scratch book"};
+        const std::vector<std::string> init_systems = {"systemd", "sysv"};
+        const std::vector<std::string> init_system_descriptions = {
+            "System and service manager", "Classic SysV init scripts"};
+        const std::vector<std::string> mta_values = {
             "postfix", "sendmail", "exim", ""};
-        const std::array<std::string, 4> optimization_presets = {
-            "none", "safe", "native", "custom"};
         const std::vector<std::string> optimization_preset_labels = {
             "none", "safe (-O2)", "native (-O3 -march=native)", "custom"};
+        const std::vector<std::string> optimization_preset_values = {
+            "none", "safe", "native", "custom"};
+        const std::vector<std::string> optimization_preset_descriptions = {
+            "Keep upstream default compiler flags",
+            "Conservative -O2 optimization",
+            "Optimize for the current host processor",
+            "Edit CFLAGS, CXXFLAGS, LDFLAGS, and RUSTFLAGS below"};
+        const std::vector<std::string> test_level_values = {
+            "none", "critical", "all"};
+        const std::vector<std::string> test_level_labels = {
+            "none", "critical (toolchain)", "all"};
+        const std::vector<std::string> test_level_descriptions = {
+            "Skip package test suites",
+            "Test core LFS/MLFS toolchain packages",
+            "Run every package test suite"};
+        const std::vector<std::string> package_formats = {
+            "none", "tar.zst", "deb", "pacman"};
+        const std::vector<std::string> package_format_descriptions = {
+            "Do not create binary packages",
+            "Compressed tar package archives",
+            "Debian packages",
+            "Pacman packages"};
         const std::vector<std::string> mta_labels = {
             "postfix", "sendmail", "exim", "none"};
-        const auto configured_profile = std::find(profiles.begin(), profiles.end(), config.profile);
-        int selected_profile = configured_profile == profiles.end()
-                                   ? 0
-                                   : static_cast<int>(configured_profile - profiles.begin());
+        const std::vector<std::string> mta_descriptions = {
+            "Postfix mail transfer agent",
+            "Sendmail mail transfer agent",
+            "Exim mail transfer agent",
+            "Do not select a mail transfer agent"};
+        const std::vector<std::string> image_formats = {"raw", "qcow2"};
+        const std::vector<std::string> image_format_descriptions = {
+            "Raw disk image", "QEMU copy-on-write image"};
+        const std::vector<std::string> image_boot_modes = {
+            "hybrid", "uefi", "bios"};
+        const std::vector<std::string> image_boot_descriptions = {
+            "UEFI and legacy BIOS boot", "UEFI boot only", "Legacy BIOS boot only"};
+
+        /// @brief Finds the zero-based choice index or uses the first option as fallback.
+        ///
+        /// @param choices Ordered canonical choice values.
+        /// @param selected Currently configured value.
+        /// @return Matching choice index, or zero when no match exists.
+        /// @throws None.
+        const auto find_choice_index = [](
+            const std::vector<std::string> &choices,
+            std::string_view selected)
+        {
+            const auto found = std::find(choices.begin(), choices.end(), selected);
+            return found == choices.end()
+                       ? 0
+                       : static_cast<int>(std::distance(choices.begin(), found));
+        };
+        int selected_base_system =
+            find_choice_index(base_system_values, initial_profile.base_system);
+        int selected_book_focus =
+            find_choice_index(book_focus_values, initial_profile.book_focus);
         int selected_init_system = config.init_system == "sysv" ? 1 : 0;
-        const auto configured_mta =
-            std::find(mta_values.begin(), mta_values.end(), config.mta);
-        int selected_mta = configured_mta == mta_values.end()
-                               ? 0
-                               : static_cast<int>(
-                                     configured_mta - mta_values.begin());
-        const auto configured_optimization = std::find(
-            optimization_presets.begin(), optimization_presets.end(),
-            config.optimize_preset);
-        int selected_optimization_preset =
-            configured_optimization == optimization_presets.end()
-                ? 0
-                : static_cast<int>(
-                      configured_optimization - optimization_presets.begin());
-        auto profile_selector = Radiobox(
-            profile_labels, &selected_profile, mc_radiobox_option());
-        auto init_system_selector = Radiobox(
-            std::vector<std::string>{"systemd", "sysv"}, &selected_init_system,
-            mc_radiobox_option());
-        auto name_input = Input(&distro_name, "Distribution name", mc_input_option());
+        int selected_mta = find_choice_index(mta_values, config.mta);
+        int selected_optimization_preset = find_choice_index(
+            optimization_preset_values, config.optimize_preset);
+        int selected_test_level = find_choice_index(test_level_values, config.test_level);
+        int selected_package_format = find_choice_index(package_formats, config.package_format);
+        int image_format_index = find_choice_index(image_formats, config.image_format);
+        int image_boot_mode_index = find_choice_index(image_boot_modes, config.image_boot_mode);
+
+        /// @brief Returns a selector's fixed-width row text for the current choice.
+        ///
+        /// @param label Setting name shown before the value.
+        /// @param value Human-readable selected option.
+        /// @return Compact single-line selector content.
+        /// @throws None.
+        auto format_selector_row = [](std::string_view label, std::string_view value)
+        {
+            std::ostringstream row;
+            row << "  " << std::left << std::setw(24)
+                << (std::string(label) + ":")
+                << "[ " << value << "  ---> ]";
+            return row.str();
+        };
+
+        /// @brief Restores focus to the setting row after a selection dialog closes.
+        ///
+        /// @return None.
+        /// @throws None.
+        auto close_selection_modal = [&]
+        {
+            show_selection_modal = false;
+            selection_modal_apply = {};
+            const Component trigger = selection_modal_trigger;
+            selection_modal_trigger = nullptr;
+            if (trigger)
+                trigger->TakeFocus();
+        };
+
+        MenuOption selection_modal_menu_option = MenuOption::Vertical();
+        selection_modal_menu_option.focused_entry =
+            &selected_selection_modal_entry;
+        selection_modal_menu_option.entries_option.transform = mc_menu_entry;
+        /// @brief Applies the active modal choice when the menu receives Enter.
+        ///
+        /// @return None.
+        /// @throws None.
+        selection_modal_menu_option.on_enter = [&]
+        {
+            const std::function<void(int)> apply = selection_modal_apply;
+            if (apply)
+                apply(selected_selection_modal_entry);
+        };
+        auto selection_modal_menu = Menu(
+            &selection_modal_entries,
+            &selected_selection_modal_entry,
+            selection_modal_menu_option);
+        /// @brief Applies a modal choice with Space while preserving normal Menu events.
+        ///
+        /// @param event Keyboard event received by the modal menu.
+        /// @return True only when Space is consumed for selection.
+        /// @throws None.
+        auto selection_modal_events = CatchEvent(
+            selection_modal_menu,
+            [&](Event event)
+            {
+                if (event != Event::Character(' '))
+                    return false;
+                const std::function<void(int)> apply = selection_modal_apply;
+                if (apply)
+                    apply(selected_selection_modal_entry);
+                return true;
+            });
+
+        /// @brief Creates a focusable setting row that opens a described choice dialog.
+        ///
+        /// @param title Banner text shown in the modal dialog.
+        /// @param label Setting name rendered in the page.
+        /// @param values Canonical setting values corresponding to the choices.
+        /// @param display_values Human-readable values for the selector and menu.
+        /// @param descriptions Short explanations paired with each menu choice.
+        /// @param selected Current choice index, updated only after confirmation.
+        /// @param row_text Mutable displayed label for the selector button.
+        /// @param on_selected Side effects to run after a choice is confirmed.
+        /// @param selector Component receiving focus when the modal is closed.
+        /// @param enabled Predicate that disables opening when the row is locked.
+        /// @return None.
+        /// @throws None.
+        auto make_choice_selector = [&](std::string title,
+                                        std::string label,
+                                        std::vector<std::string> values,
+                                        std::vector<std::string> display_values,
+                                        std::vector<std::string> descriptions,
+                                        int &selected,
+                                        std::string &row_text,
+                                        std::function<void(int)> on_selected,
+                                        Component &selector,
+                                        std::function<bool()> enabled = {})
+        {
+            row_text = format_selector_row(
+                label, display_values[static_cast<std::size_t>(selected)]);
+            int *selected_index = &selected;
+            std::string *display_text = &row_text;
+            Component *selector_component = &selector;
+            selector = Button(
+                &row_text,
+                [&, title = std::move(title), label = std::move(label),
+                 values = std::move(values),
+                 display_values = std::move(display_values),
+                 descriptions = std::move(descriptions),
+                 on_selected = std::move(on_selected), enabled = std::move(enabled),
+                 selected_index, display_text, selector_component]
+                {
+                    if (enabled && !enabled())
+                        return;
+                    selection_modal_title = title;
+                    selection_modal_entries.clear();
+                    for (std::size_t index = 0;
+                         index < display_values.size();
+                         ++index)
+                    {
+                        selection_modal_entries.push_back(
+                            display_values[index] + "  —  " + descriptions[index]);
+                    }
+                    selected_selection_modal_entry = *selected_index;
+                    selection_modal_trigger = *selector_component;
+                    selection_modal_apply =
+                        [&, label, values, display_values, on_selected,
+                         selected_index, display_text](int choice_index)
+                    {
+                        if (choice_index < 0 ||
+                            choice_index >= static_cast<int>(values.size()))
+                            return;
+                        *selected_index = choice_index;
+                        if (on_selected)
+                            on_selected(choice_index);
+                        *display_text = format_selector_row(
+                            label,
+                            display_values[static_cast<std::size_t>(choice_index)]);
+                        close_selection_modal();
+                    };
+                    show_selection_modal = true;
+                    selection_modal_events->TakeFocus();
+                },
+                mc_selector_option());
+        };
+
+        std::string base_system_selector_text;
+        std::string book_focus_selector_text;
+        std::string init_system_selector_text;
+        std::string mta_selector_text;
+        std::string optimization_selector_text;
+        std::string test_level_selector_text;
+        std::string package_format_selector_text;
+        std::string image_format_selector_text;
+        std::string image_boot_selector_text;
         std::string custom_file = config.custom_file;
+        Component base_system_selector;
+        Component book_focus_selector;
+        Component init_system_selector;
+        Component mta_selector;
+        Component optimization_preset_selector;
+        Component test_level_selector;
+        Component package_format_selector;
+        Component image_format_selector;
+        Component image_boot_selector;
+        bool updating_optimization_preset = false;
+        std::function<void()> update_optimization_preset;
+
+        make_choice_selector(
+            "SELECT BASE SYSTEM", "Base system",
+            base_system_values, base_system_labels, base_system_descriptions,
+            selected_base_system, base_system_selector_text,
+            {}, base_system_selector,
+            [&] { return selected_book_focus != 2; });
+        /// @brief Forces the MLFS base whenever the user chooses the GLFS focus.
+        ///
+        /// @param selected Book-focus index confirmed in the modal.
+        /// @return None.
+        /// @throws None.
+        make_choice_selector(
+            "SELECT BOOK FOCUS", "Book focus",
+            book_focus_values, book_focus_labels, book_focus_descriptions,
+            selected_book_focus, book_focus_selector_text,
+            [&](int selected)
+            {
+                if (selected == 2)
+                {
+                    selected_base_system = 1;
+                    base_system_selector_text = format_selector_row(
+                        "Base system", base_system_labels[1]);
+                }
+            },
+            book_focus_selector);
+        make_choice_selector(
+            "SELECT INIT SYSTEM", "Init system",
+            init_systems, init_systems, init_system_descriptions,
+            selected_init_system, init_system_selector_text,
+            {}, init_system_selector);
+        auto name_input = Input(&distro_name, "Distribution name", mc_input_option());
         auto architecture_input = Input(&target_arch, "Target architecture", mc_input_option());
         auto custom_file_input = Input(
             &custom_file, "Optional custom_packages.toml", mc_input_option());
@@ -409,13 +654,21 @@ namespace alfs::tui
             config.include_optional,
             config.mta);
         int active_book = 0;
-        RadioboxOption mta_option = mc_radiobox_option();
-        mta_option.on_change = [&]
-        {
-            browser.set_mta(
-                mta_values[static_cast<std::size_t>(selected_mta)]);
-        };
-        auto mta_selector = Radiobox(mta_labels, &selected_mta, mta_option);
+        /// @brief Refreshes dependency closure after a different MTA is selected.
+        ///
+        /// @param selected MTA choice index confirmed in the modal.
+        /// @return None.
+        /// @throws None.
+        make_choice_selector(
+            "SELECT MTA PROVIDER", "MTA (server-mail provider)",
+            mta_values, mta_labels, mta_descriptions,
+            selected_mta, mta_selector_text,
+            [&](int selected)
+            {
+                browser.set_mta(
+                    mta_values[static_cast<std::size_t>(selected)]);
+            },
+            mta_selector);
 
         InputOption search_opt;
         search_opt.transform = mc_input_option().transform;
@@ -748,32 +1001,21 @@ namespace alfs::tui
         auto toggle_opt = Checkbox(
             "Include Optional Dependencies", &config.include_optional,
             optional_option);
-        const std::vector<std::string> test_level_labels = {
-            "none", "critical (toolchain)", "all"};
-        int selected_test_level = config.test_level == "critical" ? 1 :
-                                  config.test_level == "all" ? 2 : 0;
-        RadioboxOption test_level_option = mc_radiobox_option();
-        /// @brief Copies the selected test-level radio option to the configuration.
-        ///
-        /// @return None.
-        /// @throws None.
-        test_level_option.on_change = [&]
-        {
-            if (selected_test_level == 1)
+        make_choice_selector(
+            "SELECT PACKAGE TEST LEVEL", "Package test level",
+            test_level_values, test_level_labels, test_level_descriptions,
+            selected_test_level, test_level_selector_text,
+            /// @brief Stores the canonical test-level value selected by the user.
+            ///
+            /// @param selected Test-level choice index.
+            /// @return None.
+            /// @throws None.
+            [&](int selected)
             {
-                config.test_level = "critical";
-            }
-            else if (selected_test_level == 2)
-            {
-                config.test_level = "all";
-            }
-            else
-            {
-                config.test_level = "none";
-            }
-        };
-        auto test_level_selector = Radiobox(
-            &test_level_labels, &selected_test_level, test_level_option);
+                config.test_level =
+                    test_level_values[static_cast<std::size_t>(selected)];
+            },
+            test_level_selector);
         auto toggle_del_la_files = Checkbox(
             "Delete .la libtool files after chroot builds",
             &config.del_la_files,
@@ -790,53 +1032,42 @@ namespace alfs::tui
             "Track installed files per package",
             &config.track_files,
             mc_checkbox_option());
-        const std::vector<std::string> package_formats = {
-            "none", "tar.zst", "deb", "pacman"};
-        int selected_package_format = 0;
-        for (std::size_t i = 0; i < package_formats.size(); ++i)
-        {
-            if (package_formats[i] == config.package_format)
-            {
-                selected_package_format = static_cast<int>(i);
-                break;
-            }
-        }
-        auto pkg_fmt_opt = mc_radiobox_option();
-        pkg_fmt_opt.on_change = [&]
-        {
-            if (selected_package_format >= 0 &&
-                selected_package_format <
-                    static_cast<int>(package_formats.size()))
+        make_choice_selector(
+            "SELECT BINARY PACKAGE FORMAT", "Binary package format",
+            package_formats, package_formats, package_format_descriptions,
+            selected_package_format, package_format_selector_text,
+            /// @brief Stores the selected binary-package export format.
+            ///
+            /// @param selected Format choice index.
+            /// @return None.
+            /// @throws None.
+            [&](int selected)
             {
                 config.package_format =
-                    package_formats[static_cast<std::size_t>(
-                        selected_package_format)];
-            }
-        };
-        auto package_format_selector = Radiobox(
-            &package_formats, &selected_package_format, pkg_fmt_opt);
+                    package_formats[static_cast<std::size_t>(selected)];
+            },
+            package_format_selector);
         auto package_dir_input = Input(
             &config.package_dir, "./packages", mc_input_option());
         auto temp_system_output_input = Input(
             &config.temp_system_output, "./alfs-temp-system.tar.zst",
             mc_input_option());
-        bool updating_optimization_preset = false;
         /// @brief Populates optimization inputs when a built-in preset is selected.
         ///
         /// @return None.
         /// @throws std::runtime_error If the preset is not supported.
-        auto update_optimization_preset = [&]
+        update_optimization_preset = [&]
         {
             if (selected_optimization_preset < 0 ||
                 selected_optimization_preset >=
-                    static_cast<int>(optimization_presets.size()) ||
-                optimization_presets[static_cast<std::size_t>(
+                    static_cast<int>(optimization_preset_values.size()) ||
+                optimization_preset_values[static_cast<std::size_t>(
                     selected_optimization_preset)] == "custom")
                 return;
             updating_optimization_preset = true;
             core::DistroConfig preset_config = config;
             preset_config.optimize_preset =
-                optimization_presets[static_cast<std::size_t>(
+                optimization_preset_values[static_cast<std::size_t>(
                     selected_optimization_preset)];
             const core::OptimizationFlags flags =
                 preset_config.effective_optimization_flags();
@@ -846,11 +1077,22 @@ namespace alfs::tui
             optimization_rustflags = flags.rustflags;
             updating_optimization_preset = false;
         };
-        RadioboxOption optimization_preset_option = mc_radiobox_option();
-        optimization_preset_option.on_change = update_optimization_preset;
-        auto optimization_preset_selector = Radiobox(
-            optimization_preset_labels, &selected_optimization_preset,
-            optimization_preset_option);
+        make_choice_selector(
+            "SELECT OPTIMIZATION PRESET", "Optimization preset",
+            optimization_preset_values, optimization_preset_labels,
+            optimization_preset_descriptions,
+            selected_optimization_preset, optimization_selector_text,
+            /// @brief Reapplies built-in compiler flags after modal selection.
+            ///
+            /// @param selected Optimization preset index.
+            /// @return None.
+            /// @throws std::runtime_error If a preset cannot be resolved.
+            [&](int)
+            {
+                if (update_optimization_preset)
+                    update_optimization_preset();
+            },
+            optimization_preset_selector);
         InputOption optimization_input_option = mc_input_option();
         /// @brief Switches the preset selection to custom when a flag is edited.
         ///
@@ -859,7 +1101,11 @@ namespace alfs::tui
         optimization_input_option.on_change = [&]
         {
             if (!updating_optimization_preset)
+            {
                 selected_optimization_preset = 3;
+                optimization_selector_text = format_selector_row(
+                    "Optimization preset", optimization_preset_labels[3]);
+            }
         };
         auto optimization_cflags_input = Input(
             &optimization_cflags, "-O3 -pipe -march=native",
@@ -922,25 +1168,40 @@ namespace alfs::tui
 
         auto distribution_page_content = Container::Vertical({
             settings_back_menus[0],
-            profile_selector,
+            base_system_selector,
+            book_focus_selector,
             name_input,
             architecture_input,
             custom_file_input,
             init_system_selector});
+        /// @brief Renders the decomposed base-system and book-focus selectors.
+        ///
+        /// @return Scrollable distribution settings page.
+        /// @throws None.
         auto distribution_page = Renderer(distribution_page_content, [&]
                                           {
+            Elements rows = {
+                settings_back_menus[0]->Render(),
+                base_system_selector->Render()};
+            if (selected_book_focus == 2)
+            {
+                rows.push_back(
+                    text("GLFS requires MLFS; the base system is locked to MLFS.") |
+                    color(Color::Yellow) | dim);
+            }
+            rows.push_back(book_focus_selector->Render());
+            rows.push_back(render_input_row("Distribution name:", name_input));
+            rows.push_back(render_input_row("Target architecture:", architecture_input));
+            rows.push_back(render_input_row("Custom packages TOML:", custom_file_input));
+            rows.push_back(init_system_selector->Render());
+            rows.push_back(text(
+                "The chosen base is included automatically; MLFS uses the multilib branch.") | dim);
+            Element body = vbox(std::move(rows)) |
+                           vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({
                        text("Settings / Distribution") | color(Color::Yellow) | bold,
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                       settings_back_menus[0]->Render(),
-                       text("Base profile"),
-                       profile_selector->Render(),
-                       render_input_row("Distribution name:", name_input),
-                       render_input_row("Target architecture:", architecture_input),
-                       render_input_row("Custom packages TOML:", custom_file_input),
-                       text("Init system"),
-                       init_system_selector->Render(),
-                       text("The selected profile automatically includes its ordered LFS or MLFS base; MLFS uses the multilib branch.") | dim}) |
+                       body}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
         auto system_page_content = Container::Vertical({
@@ -955,12 +1216,13 @@ namespace alfs::tui
             gateway_input,
             dns_server_input,
             domain_name_input});
+        /// @brief Renders locale and optional network settings in a scrollable body.
+        ///
+        /// @return Scrollable system and locale settings page.
+        /// @throws None.
         auto system_page = Renderer(system_page_content, [&]
                                     {
-            return vbox({
-                       text("Settings / System & Locale (Chapters 8-9)") |
-                           color(Color::Yellow) | bold,
-                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+            Element body = vbox({
                        settings_back_menus[1]->Render(),
                        render_input_row("Hostname:", hostname_input),
                        render_input_row("Timezone:", timezone_input),
@@ -973,6 +1235,12 @@ namespace alfs::tui
                        render_input_row("DNS server:", dns_server_input),
                        render_input_row("Domain name:", domain_name_input),
                        text("Paper size must be A4 or letter.") | dim}) |
+                       vscroll_indicator | frame | flex | kMcPanelBackground;
+            return vbox({
+                       text("Settings / System & Locale (Chapters 8-9)") |
+                           color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                       body}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
         auto kernel_page_content = Container::Vertical({
@@ -980,6 +1248,10 @@ namespace alfs::tui
             kernel_config_input,
             root_device_input,
             root_fstype_input});
+        /// @brief Renders kernel configuration and storage settings in a scrollable body.
+        ///
+        /// @return Scrollable kernel and storage settings page.
+        /// @throws None.
         auto kernel_page = Renderer(kernel_page_content, [&]
                                     {
             std::string kernel_status;
@@ -998,10 +1270,7 @@ namespace alfs::tui
                 else
                     kernel_status = "Warning: kernel config file does not exist or is not a regular file.";
             }
-            return vbox({
-                       text("Settings / Kernel & Storage (Chapter 10)") |
-                           color(Color::Yellow) | bold,
-                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+            Element body = vbox({
                        settings_back_menus[2]->Render(),
                        render_input_row("Kernel .config path:", kernel_config_input),
                        text(kernel_status) |
@@ -1010,56 +1279,91 @@ namespace alfs::tui
                                 : color(Color::Red)),
                        render_input_row("Root device:", root_device_input),
                        render_input_row("Root filesystem type:", root_fstype_input)}) |
+                       vscroll_indicator | frame | flex | kMcPanelBackground;
+            return vbox({
+                       text("Settings / Kernel & Storage (Chapter 10)") |
+                           color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                       body}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
+        auto optimization_cflags_visible = Maybe(
+            optimization_cflags_input,
+            [&] { return selected_optimization_preset == 3; });
+        auto optimization_cxxflags_visible = Maybe(
+            optimization_cxxflags_input,
+            [&] { return selected_optimization_preset == 3; });
+        auto optimization_ldflags_visible = Maybe(
+            optimization_ldflags_input,
+            [&] { return selected_optimization_preset == 3; });
+        auto optimization_rustflags_visible = Maybe(
+            optimization_rustflags_input,
+            [&] { return selected_optimization_preset == 3; });
+        auto package_dir_visible = Maybe(
+            package_dir_input,
+            [&] { return selected_package_format != 0; });
+        auto temp_system_output_visible = Maybe(
+            temp_system_output_input,
+            [&] { return config.save_temp_system; });
         auto build_page_content = Container::Vertical({
             settings_back_menus[3],
             jobs_input,
             cache_dir_input,
             source_cache_dir_input,
             optimization_preset_selector,
-            optimization_cflags_input,
-            optimization_cxxflags_input,
-            optimization_ldflags_input,
-            optimization_rustflags_input,
+            optimization_cflags_visible,
+            optimization_cxxflags_visible,
+            optimization_ldflags_visible,
+            optimization_rustflags_visible,
             test_level_selector,
             toggle_del_la_files,
             toggle_strip_binaries,
             toggle_save_temp_system,
             toggle_track_files,
             package_format_selector,
-            package_dir_input,
-            temp_system_output_input});
+            package_dir_visible,
+            temp_system_output_visible});
         /// @brief Renders build, test, source-cache, and optimization settings.
         ///
         /// @return The Build settings page.
         /// @throws None.
         auto build_page = Renderer(build_page_content, [&]
                                    {
+            Elements rows = {
+                settings_back_menus[3]->Render(),
+                render_input_row("Parallel jobs:", jobs_input),
+                render_input_row("Source cache directory:", cache_dir_input),
+                render_input_row("Prefetched source dir:", source_cache_dir_input),
+                optimization_preset_selector->Render()};
+            if (selected_optimization_preset == 3)
+            {
+                rows.push_back(render_input_row("CFLAGS:", optimization_cflags_input));
+                rows.push_back(render_input_row("CXXFLAGS:", optimization_cxxflags_input));
+                rows.push_back(render_input_row("LDFLAGS:", optimization_ldflags_input));
+                rows.push_back(render_input_row("RUSTFLAGS:", optimization_rustflags_input));
+            }
+            rows.push_back(test_level_selector->Render());
+            rows.push_back(toggle_del_la_files->Render());
+            rows.push_back(toggle_strip_binaries->Render());
+            rows.push_back(toggle_save_temp_system->Render());
+            rows.push_back(toggle_track_files->Render());
+            rows.push_back(package_format_selector->Render());
+            if (selected_package_format != 0)
+            {
+                rows.push_back(render_input_row(
+                    "Package output directory:", package_dir_input));
+            }
+            if (config.save_temp_system)
+            {
+                rows.push_back(render_input_row(
+                    "Temp system snapshot path:", temp_system_output_input));
+            }
+            Element body = vbox(std::move(rows)) |
+                           vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({
                        text("Settings / Build") | color(Color::Yellow) | bold,
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                       settings_back_menus[3]->Render(),
-                       render_input_row("Parallel jobs:", jobs_input),
-                       render_input_row("Source cache directory:", cache_dir_input),
-                       render_input_row("Prefetched source dir:", source_cache_dir_input),
-                       text("Optimization preset"),
-                       optimization_preset_selector->Render(),
-                       render_input_row("CFLAGS:", optimization_cflags_input),
-                       render_input_row("CXXFLAGS:", optimization_cxxflags_input),
-                       render_input_row("LDFLAGS:", optimization_ldflags_input),
-                       render_input_row("RUSTFLAGS:", optimization_rustflags_input),
-                       text("Package test level"),
-                       test_level_selector->Render(),
-                       toggle_del_la_files->Render(),
-                       toggle_strip_binaries->Render(),
-                       toggle_save_temp_system->Render(),
-                       toggle_track_files->Render(),
-                       text("Binary package format"),
-                       package_format_selector->Render(),
-                       render_input_row("Package output directory:", package_dir_input),
-                       render_input_row("Temp system snapshot path:",
-                                        temp_system_output_input)}) |
+                       body}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
         auto dependencies_page_content = Container::Vertical({
@@ -1067,42 +1371,62 @@ namespace alfs::tui
             toggle_rec,
             toggle_opt,
             mta_selector});
+        /// @brief Renders dependency toggles and the modal MTA selector.
+        ///
+        /// @return Scrollable dependency settings page.
+        /// @throws None.
         auto dependencies_page = Renderer(dependencies_page_content, [&]
                                           {
-            return vbox({
-                       text("Settings / Dependencies") | color(Color::Yellow) | bold,
-                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+            Element body = vbox({
                        settings_back_menus[4]->Render(),
                        toggle_rec->Render(),
                        toggle_opt->Render(),
-                       text("MTA (server-mail provider)"),
                        mta_selector->Render()}) |
+                       vscroll_indicator | frame | flex | kMcPanelBackground;
+            return vbox({
+                       text("Settings / Dependencies") | color(Color::Yellow) | bold,
+                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                       body}) |
                    flex | kMcPanelBackground | kMcFrame; });
-        const std::vector<std::string> image_formats = {"raw", "qcow2"};
-        const std::vector<std::string> image_boot_modes = {"hybrid", "uefi", "bios"};
-        int image_format_index = config.image_format == "qcow2" ? 1 : 0;
-        int image_boot_mode_index = config.image_boot_mode == "uefi" ? 1 :
-                                    config.image_boot_mode == "bios" ? 2 : 0;
         std::string image_esp_size_text = std::to_string(config.image_esp_size_mb);
         auto image_output_input = Input(&image_output, "./alfs-disk.img", mc_input_option());
         auto image_size_input = Input(&image_size, "auto, 4G, 8192M", mc_input_option());
         auto image_esp_size_input = Input(&image_esp_size_text, "256", mc_input_option());
         auto image_cmdline_input = Input(&image_kernel_cmdline, "rw quiet", mc_input_option());
-        auto image_format_radio = Radiobox(&image_formats, &image_format_index, mc_radiobox_option());
-        auto image_boot_radio = Radiobox(&image_boot_modes, &image_boot_mode_index, mc_radiobox_option());
+        make_choice_selector(
+            "SELECT IMAGE FORMAT", "Image format",
+            image_formats, image_formats, image_format_descriptions,
+            image_format_index, image_format_selector_text,
+            {}, image_format_selector);
+        make_choice_selector(
+            "SELECT BOOT MODE", "Boot mode",
+            image_boot_modes, image_boot_modes, image_boot_descriptions,
+            image_boot_mode_index, image_boot_selector_text,
+            {}, image_boot_selector);
         auto image_initramfs_checkbox = Checkbox("Generate initramfs if missing", &image_generate_initramfs, mc_checkbox_option());
         auto image_page_content = Container::Vertical({settings_back_menus[5], image_output_input,
-            image_format_radio, image_boot_radio, image_size_input, image_esp_size_input,
+            image_format_selector, image_boot_selector, image_size_input, image_esp_size_input,
             image_cmdline_input, image_initramfs_checkbox});
+        /// @brief Renders disk-image settings with modal format and boot selectors.
+        ///
+        /// @return Scrollable disk-image settings page.
+        /// @throws None.
         auto image_page = Renderer(image_page_content, [&]
         {
-            return vbox({text("Settings / Disk Image") | color(Color::Yellow) | bold,
-                separator() | color(kMcBorder) | bgcolor(kMcBlue), settings_back_menus[5]->Render(),
-                render_input_row("Output path:", image_output_input), text("Image format"), image_format_radio->Render(),
-                text("Boot mode"), image_boot_radio->Render(), render_input_row("Disk size:", image_size_input),
+            Element body = vbox({
+                settings_back_menus[5]->Render(),
+                render_input_row("Output path:", image_output_input),
+                image_format_selector->Render(),
+                image_boot_selector->Render(),
+                render_input_row("Disk size:", image_size_input),
                 render_input_row("ESP size (MiB):", image_esp_size_input),
-                render_input_row("Kernel cmdline:", image_cmdline_input), image_initramfs_checkbox->Render()}) |
-                flex | kMcPanelBackground | kMcFrame;
+                render_input_row("Kernel cmdline:", image_cmdline_input),
+                image_initramfs_checkbox->Render()}) |
+                vscroll_indicator | frame | flex | kMcPanelBackground;
+            return vbox({
+                text("Settings / Disk Image") | color(Color::Yellow) | bold,
+                separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                body}) | flex | kMcPanelBackground | kMcFrame;
         });
         auto settings_pages = Container::Tab(
             {distribution_page, system_page, kernel_page, build_page, dependencies_page, image_page},
@@ -1220,7 +1544,7 @@ namespace alfs::tui
             }
             if (selected_optimization_preset < 0 ||
                 selected_optimization_preset >=
-                    static_cast<int>(optimization_presets.size()))
+                    static_cast<int>(optimization_preset_values.size()))
             {
                 config_error = "Optimization preset selection is invalid.";
                 return false;
@@ -1264,7 +1588,7 @@ namespace alfs::tui
             config.image_esp_size_mb = parsed_esp_size;
             config.image_generate_initramfs = image_generate_initramfs;
             config.image_kernel_cmdline = image_kernel_cmdline;
-            config.optimize_preset = optimization_presets[
+            config.optimize_preset = optimization_preset_values[
                 static_cast<std::size_t>(selected_optimization_preset)];
             config.cflags = optimization_cflags;
             config.cxxflags = optimization_cxxflags;
@@ -1290,7 +1614,9 @@ namespace alfs::tui
             config.dns_server_configured = true;
             config.domain_name_configured = true;
             config.init_system = init_systems[static_cast<size_t>(selected_init_system)];
-            config.profile = profiles[static_cast<size_t>(selected_profile)];
+            config.profile = compose_profile(
+                base_system_values[static_cast<std::size_t>(selected_base_system)],
+                book_focus_values[static_cast<std::size_t>(selected_book_focus)]);
             config.selected_packages.assign(
                 browser.selected_set.begin(), browser.selected_set.end());
             std::sort(config.selected_packages.begin(), config.selected_packages.end());
@@ -1318,6 +1644,7 @@ namespace alfs::tui
         auto layout = Container::Vertical({
             book_navigation,
             main_pages,
+            Maybe(selection_modal_events, &show_selection_modal),
             Container::Horizontal({btn_save, btn_quit})});
 
         auto renderer = Renderer(layout, [&]
@@ -1342,9 +1669,17 @@ namespace alfs::tui
                              text("  "),
                              btn_quit->Render(),
                              filler(),
-                             text("Profile: " + profiles[static_cast<size_t>(selected_profile)] +
-                                  "  |  Selected: " + std::to_string(browser.selected_set.size()) +
-                                  " packages  |  Est. ~" +
+                             text("Profile: " + compose_profile(
+                                      base_system_values[static_cast<std::size_t>(selected_base_system)],
+                                      book_focus_values[static_cast<std::size_t>(selected_book_focus)]) +
+                                  " (" +
+                                  (selected_base_system == 0 ? "LFS" : "MLFS") +
+                                  " + " +
+                                  (selected_book_focus == 0 ? "Base Only"
+                                   : selected_book_focus == 1 ? "BLFS"
+                                   : selected_book_focus == 2 ? "GLFS" : "SLFS") + ")" +
+                                  " | " + std::to_string(browser.selected_set.size()) +
+                                  " pkgs | ~" +
                                   format_sbu_estimate(browser.selected_estimated_sbu()) +
                                   " SBU, " +
                                   format_disk_estimate(
@@ -1355,6 +1690,30 @@ namespace alfs::tui
                              filler()}) |
                            color(Color::White) | kMcPanelBackground | xflex}) |
                    flex | color(Color::White) | kMcPanelBackground | kMcFrame;
+            if (show_selection_modal)
+            {
+                const auto terminal_size = Terminal::Size();
+                Element selection_modal =
+                    vbox({
+                        hbox({
+                            text(" " + selection_modal_title + " ") |
+                                bgcolor(kMcCyan) | color(Color::Black) | bold,
+                            filler()}),
+                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                        selection_modal_events->Render() |
+                            vscroll_indicator | frame | flex,
+                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                        text(" Enter Select  |  Esc / q Cancel ") |
+                            color(Color::Yellow)}) |
+                    borderStyled(LIGHT, kMcBorder) |
+                    bgcolor(kMcBlue) |
+                    size(WIDTH, LESS_THAN,
+                         std::max(28, terminal_size.dimx - 6)) |
+                    size(HEIGHT, LESS_THAN,
+                         std::max(9, terminal_size.dimy - 4)) |
+                    center;
+                return dbox({base_ui, selection_modal | clear_under}) | flex;
+            }
             if (!show_symbol_info)
                 return base_ui;
 
@@ -1412,6 +1771,22 @@ namespace alfs::tui
         /// @throws None.
         auto interactive = CatchEvent(renderer, [&](Event event)
                                       {
+            if (show_selection_modal)
+            {
+                if (event == Event::Escape || event == Event::Character('q'))
+                {
+                    close_selection_modal();
+                    return true;
+                }
+                if (event == Event::Character(' '))
+                {
+                    const std::function<void(int)> apply = selection_modal_apply;
+                    if (apply)
+                        apply(selected_selection_modal_entry);
+                    return true;
+                }
+                return false;
+            }
             if (show_symbol_info)
             {
                 if (event == Event::Escape ||

@@ -13,6 +13,25 @@ int main()
     using namespace alfs::core;
     using namespace alfs::tui;
 
+    const std::vector<std::pair<std::string, ProfileComponents>> profile_cases = {
+        {"lfs", {"lfs", "base"}},
+        {"mlfs", {"mlfs", "base"}},
+        {"blfs-lfs", {"lfs", "blfs"}},
+        {"blfs-mlfs", {"mlfs", "blfs"}},
+        {"glfs", {"mlfs", "glfs"}},
+        {"slfs-lfs", {"lfs", "slfs"}},
+        {"slfs-mlfs", {"mlfs", "slfs"}}};
+    for (const auto &[profile, expected] : profile_cases)
+    {
+        const ProfileComponents decomposed = decompose_profile(profile);
+        assert(decomposed.base_system == expected.base_system);
+        assert(decomposed.book_focus == expected.book_focus);
+        assert(compose_profile(decomposed.base_system, decomposed.book_focus) ==
+               profile);
+    }
+    assert(compose_profile("lfs", "glfs") == "glfs");
+    assert(compose_profile("mlfs", "glfs") == "glfs");
+
     PackageNode base;
     base.node_id = "lfs:gcc";
     base.xml_id = "gcc";

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <iterator>
+#include <stdexcept>
 #include <string_view>
 
 namespace alfs::tui
@@ -46,6 +47,51 @@ namespace
                        return std::tolower(left) == std::tolower(right);
                    }) != text.end();
     }
+}
+
+/// @brief Converts each supported profile spelling to its independent selections.
+///
+/// @param profile Profile ID from the configuration.
+/// @return Base system and add-on focus pair.
+/// @throws std::runtime_error If the profile ID is unsupported.
+ProfileComponents decompose_profile(std::string_view profile)
+{
+    if (profile == "lfs")
+        return {"lfs", "base"};
+    if (profile == "mlfs")
+        return {"mlfs", "base"};
+    if (profile == "glfs")
+        return {"mlfs", "glfs"};
+    if (profile == "blfs-lfs")
+        return {"lfs", "blfs"};
+    if (profile == "blfs-mlfs")
+        return {"mlfs", "blfs"};
+    if (profile == "slfs-lfs")
+        return {"lfs", "slfs"};
+    if (profile == "slfs-mlfs")
+        return {"mlfs", "slfs"};
+    throw std::runtime_error("Unsupported profile '" + std::string(profile) + "'.");
+}
+
+/// @brief Converts base-system and book-focus selections to a supported profile ID.
+///
+/// @param base_system Base system ID selected by the user.
+/// @param book_focus Book focus selected by the user.
+/// @return Supported profile ID, always using MLFS for GLFS.
+/// @throws std::runtime_error If either selection is unsupported.
+std::string compose_profile(
+    std::string_view base_system,
+    std::string_view book_focus)
+{
+    if (base_system != "lfs" && base_system != "mlfs")
+        throw std::runtime_error("Unsupported base system '" + std::string(base_system) + "'.");
+    if (book_focus == "base")
+        return std::string(base_system);
+    if (book_focus == "glfs")
+        return "glfs";
+    if (book_focus == "blfs" || book_focus == "slfs")
+        return std::string(book_focus) + "-" + std::string(base_system);
+    throw std::runtime_error("Unsupported book focus '" + std::string(book_focus) + "'.");
 }
 
 /// @brief Builds package indexes and initializes navigation and dependency closure.
