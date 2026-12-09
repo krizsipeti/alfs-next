@@ -34,6 +34,7 @@ mta = "postfix" # postfix, sendmail, exim, or "" to leave server-mail unresolved
 [build]
 run_tests = false
 cache_dir = "" # Optional persistent cache for verified source archives and patches
+source_cache_dir = "" # Optional host directory of prefetched sources used before downloading
 del_la_files = false # Remove obsolete .la files after successful chroot package builds
 track_files = true # Record per-package installed file manifests in logs/manifests/
 package_format = "none" # Binary package format: "none", "tar.zst", "deb", or "pacman"
@@ -67,3 +68,14 @@ packages = [
     "blfs:pipewire",
     "glfs:mesa"
 ]
+
+# Optional URL prefix rewrites applied before a source artifact is downloaded.
+# Keys are canonical URL prefixes from the book, values are replacement prefixes.
+# Mirrors are tried first and the original upstream URL is used automatically
+# when a mirror download or its checksum verification fails. The longest
+# matching key wins, and a key mapped to itself leaves the URL unchanged.
+# Applies to `alfs-builder prefetch` and to `alfs-builder build`.
+[mirrors]
+"https://ftp.gnu.org/gnu/" = "https://mirror.example.com/gnu/"
+"https://anduin.linuxfromscratch.org/LFS/" = "https://mirrors.example.net/lfs/"
+"https://www.kernel.org/pub/" = "https://www.kernel.org/pub/"

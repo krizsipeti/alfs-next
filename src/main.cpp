@@ -10,6 +10,7 @@
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 #include "alfs/runner/PackageExporter.hpp"
+#include "alfs/runner/SourcePrefetcher.hpp"
 #include <CLI/CLI.hpp>
 #include <algorithm>
 #include <cctype>
@@ -56,6 +57,25 @@ namespace
         std::cout << result.output;
         if (!result.passed)
             throw std::runtime_error(book_name + " host requirements check failed.");
+    }
+
+    /// @brief Prints a one-line summary of a source prefetch run.
+    ///
+    /// @param summary Counters collected while staging the plan's artifacts.
+    /// @param failed_artifacts Filenames that could not be provided or verified.
+    /// @return None.
+    /// @throws None.
+    void print_prefetch_summary(const alfs::runner::PrefetchSummary &summary,
+                                const std::vector<std::string> &failed_artifacts)
+    {
+        std::cout << "[PREFETCH] Total: " << summary.total_unique
+                  << ", Valid: " << summary.already_valid
+                  << ", Cache: " << summary.copied_from_cache
+                  << ", Downloaded: " << summary.downloaded
+                  << ", Failed: " << summary.failed << '\n';
+        for (const std::string &filename : failed_artifacts)
+            std::cerr << "[PREFETCH] Failed artifact: " << filename << '\n';
+        std::cout << std::flush;
     }
 }
 
@@ -199,6 +219,29 @@ int main(int argc, char **argv)
                          "Binary package format (tar.zst, deb, pacman)")
         ->required();
     pack_cmd->add_option("-o,--out", pack_out, "Output directory for binary packages");
+
+    std::string prefetch_plan_dir = "build-plan";
+    std::string prefetch_sources;
+    std::string prefetch_cache_dir;
+    std::size_t prefetch_jobs = 0;
+    bool prefetch_verify_only = false;
+    auto *prefetch_cmd = app.add_subcommand(
+        "prefetch",
+        "Download and checksum-verify every plan source artifact in parallel");
+    auto *prefetch_sources_opt = prefetch_cmd->add_option(
+        "-s,--sources", prefetch_sources,
+        "Directory that receives the source artifacts");
+    auto *prefetch_cache_opt = prefetch_cmd->add_option(
+        "--cache-dir", prefetch_cache_dir,
+        "Optional local source cache checked before downloading");
+    prefetch_cmd->add_option("-p,--plan", prefetch_plan_dir, "Input build-plan directory");
+    prefetch_cmd->add_option(
+        "-c,--config", cfg_path, "Optional configuration for source and mirror defaults");
+    prefetch_cmd->add_option("-j,--jobs", prefetch_jobs,
+                             "Parallel prefetch workers (1-16, default 4)")
+        ->check(CLI::PositiveNumber);
+    prefetch_cmd->add_flag("--verify-only", prefetch_verify_only,
+                           "Verify local sources and cache without downloading");
 
     CLI11_PARSE(app, argc, argv);
     build_opts.cascade_rebuild = !no_cascade;
@@ -368,6 +411,8 @@ int main(int argc, char **argv)
                 {
                     build_opts.cache_dir = cfg.cache_dir;
                 }
+                build_opts.source_cache_dir = cfg.source_cache_dir;
+                build_opts.mirrors = cfg.mirrors;
             }
             else
             {
@@ -511,6 +556,37 @@ int main(int argc, char **argv)
             {
                 std::cout << "No package manifest owns: " << normalized << '\n';
                 return 1;
+            }
+        }
+        else if (*prefetch_cmd)
+        {
+            alfs::core::DistroConfig cfg;
+            if (std::filesystem::exists(cfg_path))
+                cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
+
+            alfs::runner::PrefetchOptions prefetch_options;
+            if (prefetch_sources_opt->count() > 0)
+                prefetch_options.sources_dir = prefetch_sources;
+            prefetch_options.source_cache_dir =
+                prefetch_cache_opt->count() > 0
+                    ? std::filesystem::path(prefetch_cache_dir)
+                    : std::filesystem::path(cfg.source_cache_dir);
+            prefetch_options.mirrors = cfg.mirrors;
+            prefetch_options.verify_only = prefetch_verify_only;
+            prefetch_options.quiet = false;
+            if (prefetch_jobs > 0)
+                prefetch_options.parallel_jobs = prefetch_jobs;
+
+            const auto plan = alfs::core::load_build_plan(prefetch_plan_dir);
+            const alfs::runner::SourcePrefetcher prefetcher(prefetch_options);
+            const alfs::runner::PrefetchSummary summary =
+                prefetcher.prefetch_plan(plan);
+            print_prefetch_summary(summary, summary.failed_artifacts);
+            if (summary.failed > 0)
+            {
+                throw std::runtime_error(
+                    std::to_string(summary.failed) +
+                    " source artifact(s) could not be prefetched.");
             }
         }
         else if (*pack_cmd)

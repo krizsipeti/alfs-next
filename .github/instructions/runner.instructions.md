@@ -7,6 +7,13 @@ applyTo: "src/runner/**,include/alfs/runner/**"
   - Always pass `--unshare-all`, `--unshare-user`, `--disable-userns`, `--die-with-parent`, `--new-session`, and `--clearenv` to `bwrap`.
   - Execute commands via `/bin/bash --noprofile --norc -c` with `set -e` active.
   - In `HostCrossUser`, keep host `/` read-only and mount writable tmpfs filesystems at `/tmp` and `/dev/shm` before binding `rootfs_dir`; bind an external `workdir` after `/tmp` so temporary-rootfs builds remain writable.
+- **Parallel Source Prefetching (`SourcePrefetcher`):**
+  - Keep `alfs::runner::SourcePrefetcher` the single owner of mirror resolution (`resolve_artifact_urls`), checksum verification (`artifact_checksum_matches`), local source-cache restoration, and HTTP(S) downloads; the `prefetch` CLI subcommand (`SourcePrefetcher::fetch_single_artifact`) and `Executor::prepare_node_artifacts` must both reuse them.
+  - Collect artifacts across `BuildPlan::execution_order`, deduplicate by `SourceArtifact::filename`, and reject filenames containing `..` or path separators before touching the filesystem.
+  - Rewrite URLs through `[mirrors]` with longest-prefix matching, try the mirrored URL first, and fall back to the recorded upstream URL after a failed transfer **or** a failed checksum; never leave a `.part` file behind on failure.
+  - Restore `BuildOptions::source_cache_dir` (`[build].source_cache_dir`) entries only after checksum verification, copying them through a `.part` file plus an atomic rename.
+  - Keep `PrefetchOptions::parallel_jobs` clamped to `[1, 16]`, guard console output and `PrefetchSummary` updates with mutexes, and use an atomic work index.
+  - Honor `PrefetchOptions::verify_only` by never invoking `curl`; report missing artifacts through `PrefetchSummary::failed` so the CLI can exit non-zero.
 - **Source Archive Lifecycle:**
   - Prepare and checksum-verify only the current non-skipped package's artifacts immediately before extracting its primary archive and entering `NamespaceJail`; keep `bwrap` network isolation unchanged.
   - When a node is skipped by `--resume`, do not fetch or copy its artifacts from the persistent source cache.
@@ -14,6 +21,7 @@ applyTo: "src/runner/**,include/alfs/runner/**"
   - Extract single-package archives into `sources_dir`, explicitly `cd` into the extracted top-level directory before package commands, return to `sources/`, and **remove only that extracted directory upon successful build**.
   - **Retain the extracted source tree on failure** for post-mortem inspection.
   - An optional `BuildOptions::cache_dir` stores checksum-verified source archives and patches outside the rootfs for reuse across clean builds; invalid cached entries are evicted and downloaded again.
+  - An optional `BuildOptions::source_cache_dir` is a read-mostly host directory of prefetched artifacts checked before `cache_dir` and before any download; `BuildOptions::mirrors` supplies the mirror-first URL candidates used for the remaining downloads.
 - **Chapters 9–10 System Configuration:** Immediately before `ch-bootable-kernel`, generate any missing configuration files (`/etc/hostname`, `/etc/hosts`, `/etc/locale.conf`, `/etc/vconsole.conf`, `/etc/os-release`, `/etc/lsb-release`, `/etc/profile`, `/etc/shells`, `/etc/inputrc`, `/etc/fstab`, `/etc/localtime`).
 - **Kernel Configuration Override:** At build time, `distro.toml` `[system].kernel_config` overrides the value stored in `build-plan/manifest.json`. After `make mrproper`, copy the configured file to `.config` and run `make olddefconfig` (or run `make defconfig` when unconfigured).
 - **Content-Addressed Resume & Cascade (`logs/build-state.json`, schema v7):**

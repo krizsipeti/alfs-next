@@ -327,6 +327,7 @@ namespace alfs::tui
         std::string target_arch = config.target_arch;
         std::string jobs_text = std::to_string(config.jobs);
         std::string cache_dir = config.cache_dir;
+        std::string source_cache_dir = config.source_cache_dir;
         const core::OptimizationFlags initial_optimization =
             config.effective_optimization_flags();
         std::string optimization_cflags = initial_optimization.cflags;
@@ -395,6 +396,8 @@ namespace alfs::tui
         auto jobs_input = Input(&jobs_text, "Jobs", mc_input_option());
         auto cache_dir_input = Input(
             &cache_dir, "Optional source cache directory", mc_input_option());
+        auto source_cache_dir_input = Input(
+            &source_cache_dir, "Optional local source cache dir", mc_input_option());
         PackageBrowserState browser(
             available_packages,
             config.selected_packages,
@@ -973,6 +976,7 @@ namespace alfs::tui
             settings_back_menus[3],
             jobs_input,
             cache_dir_input,
+            source_cache_dir_input,
             optimization_preset_selector,
             optimization_cflags_input,
             optimization_cxxflags_input,
@@ -995,6 +999,7 @@ namespace alfs::tui
                        settings_back_menus[3]->Render(),
                        render_input_row("Parallel jobs:", jobs_input),
                        render_input_row("Source cache directory:", cache_dir_input),
+                       render_input_row("Prefetched source dir:", source_cache_dir_input),
                        text("Optimization preset"),
                        optimization_preset_selector->Render(),
                        render_input_row("CFLAGS:", optimization_cflags_input),
@@ -1053,7 +1058,8 @@ namespace alfs::tui
 
         const Components text_inputs = {
             search_box, name_input, architecture_input, custom_file_input, jobs_input,
-            cache_dir_input, package_dir_input, optimization_cflags_input,
+            cache_dir_input, source_cache_dir_input, package_dir_input,
+            optimization_cflags_input,
             optimization_cxxflags_input, optimization_ldflags_input,
             optimization_rustflags_input,
             hostname_input, timezone_input, locale_input, keymap_input,
@@ -1137,6 +1143,7 @@ namespace alfs::tui
             config.custom_file = custom_file;
             config.jobs = jobs;
             config.cache_dir = cache_dir;
+            config.source_cache_dir = source_cache_dir;
             config.optimize_preset = optimization_presets[
                 static_cast<std::size_t>(selected_optimization_preset)];
             config.cflags = optimization_cflags;

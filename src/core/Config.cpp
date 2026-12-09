@@ -71,6 +71,7 @@ namespace alfs::core
         {
             read_value(*build, "run_tests", cfg.run_tests);
             read_value(*build, "cache_dir", cfg.cache_dir);
+            read_value(*build, "source_cache_dir", cfg.source_cache_dir);
             read_value(*build, "del_la_files", cfg.del_la_files);
             read_value(*build, "track_files", cfg.track_files);
             read_value(*build, "package_format", cfg.package_format);
@@ -89,6 +90,20 @@ namespace alfs::core
             read_value(*build, "cxxflags", cfg.cxxflags);
             read_value(*build, "ldflags", cfg.ldflags);
             read_value(*build, "rustflags", cfg.rustflags);
+        }
+
+        if (auto mirrors_table = tbl["mirrors"].as_table())
+        {
+            cfg.mirrors.clear();
+            for (const auto &[suffix, node] : *mirrors_table)
+            {
+                if (const auto target = node.value<std::string>();
+                    target && !suffix.str().empty())
+                {
+                    cfg.mirrors.insert_or_assign(
+                        std::string(suffix.str()), *target);
+                }
+            }
         }
 
         if (auto system = tbl["system"].as_table())
@@ -185,6 +200,7 @@ namespace alfs::core
             {"build", toml::table{
                           {"run_tests", run_tests},
                           {"cache_dir", cache_dir},
+                          {"source_cache_dir", source_cache_dir},
                           {"del_la_files", del_la_files},
                           {"track_files", track_files},
                           {"package_format", package_format},
@@ -209,6 +225,18 @@ namespace alfs::core
                            {"dns_server", dns_server},
                            {"domain_name", domain_name}}},
             {"selection", toml::table{{"packages", std::move(pkgs)}}}};
+
+        if (!mirrors.empty())
+        {
+            toml::table mirror_table;
+            for (const auto &[prefix, replacement] : mirrors)
+            {
+                if (prefix.empty())
+                    continue;
+                mirror_table.insert(prefix, replacement);
+            }
+            root.insert("mirrors", std::move(mirror_table));
+        }
 
         std::ofstream out(path);
         if (!out)

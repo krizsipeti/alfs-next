@@ -2,6 +2,7 @@
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Optimization.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+#include "alfs/runner/SourcePrefetcher.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/parser/HostRequirements.hpp"
 #include <curl/curl.h>
@@ -46,6 +47,9 @@ namespace alfs::runner
 {
     namespace
     {
+        /// @brief Maximum workers used to download one package's missing artifacts.
+        constexpr std::size_t kMaxPackageDownloadWorkers = 4;
+
         /// @brief Atomically saves setup and package-level build state.
         ///
         /// @param checkpoint_path Path to the JSON state file.
@@ -722,10 +726,11 @@ namespace alfs::runner
                     curl_easy_strerror(init_result));
         }
 
-        /// @brief Downloads one source artifact with bounded retries and backoff.
+        /// @brief Downloads one source artifact from a candidate URL with bounded retries.
         ///
         /// @param node Package referencing the source artifact.
-        /// @param artifact Source URL and filename to download.
+        /// @param artifact Source artifact whose filename and label describe the transfer.
+        /// @param url Candidate download URL, either a mirror or the upstream location.
         /// @param part_path Temporary destination for the download.
         /// @param output_mutex Mutex protecting shared terminal progress output.
         /// @param completed_count Atomic counter for artifacts whose transfers completed.
@@ -734,6 +739,7 @@ namespace alfs::runner
         /// @throws std::runtime_error If the transfer or temporary-file operation fails.
         void download_artifact(const core::PackageNode &node,
                                const core::SourceArtifact &artifact,
+                               const std::string &url,
                                const std::filesystem::path &part_path,
                                std::mutex &output_mutex,
                                std::atomic_size_t &completed_count,
@@ -803,7 +809,7 @@ namespace alfs::runner
                 progress.last_percent = -1;
                 progress.last_dlnow = -1;
 
-                curl_easy_setopt(curl.get(), CURLOPT_URL, artifact.url.c_str());
+                curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
                 curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
                 curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
                 curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
@@ -2373,8 +2379,13 @@ namespace alfs::runner
 
         /// @brief Verifies, restores, or downloads only the artifacts needed by one package.
         ///
+        /// Existing files are checksum-verified, verified `source_cache_dir` entries are
+        /// copied in before the persistent download cache is consulted, and remaining
+        /// artifacts are fetched concurrently. Each download tries mirror prefixes from
+        /// `BuildOptions::mirrors` first and falls back to the recorded upstream URL.
+        ///
         /// @param node Package whose source artifacts must be prepared before sandbox execution.
-        /// @param options Normalized source and cache paths for this build.
+        /// @param options Normalized source, cache, and mirror settings for this build.
         /// @return None.
         /// @throws std::runtime_error If filenames are unsafe, checksums fail, or source
         /// preparation fails.
@@ -2416,6 +2427,45 @@ namespace alfs::runner
                         verify_artifact_checksum(*artifact, destination);
                     }
                     continue;
+                }
+
+                if (!options.source_cache_dir.empty())
+                {
+                    const std::filesystem::path prefetched_path =
+                        options.source_cache_dir / filename;
+                    std::error_code prefetched_error;
+                    const bool prefetched_exists =
+                        std::filesystem::is_regular_file(
+                            prefetched_path, prefetched_error) &&
+                        !prefetched_error;
+                    if (prefetched_exists)
+                    {
+                        std::string invalid_reason;
+                        try
+                        {
+                            for (const core::SourceArtifact *artifact : references)
+                            {
+                                verify_artifact_checksum(*artifact, prefetched_path);
+                            }
+                        }
+                        catch (const std::runtime_error &error)
+                        {
+                            invalid_reason = error.what();
+                        }
+
+                        if (invalid_reason.empty())
+                        {
+                            copy_file_atomically(
+                                prefetched_path, destination,
+                                destination.string() + ".part");
+                            std::cout << "[CACHE] Using prefetched " << filename
+                                      << '\n' << std::flush;
+                            continue;
+                        }
+                        std::cout << "[CACHE] Ignoring checksum-invalid prefetched "
+                                  << filename << " (" << invalid_reason << ")\n"
+                                  << std::flush;
+                    }
                 }
 
                 if (!options.cache_dir.empty())
@@ -2567,10 +2617,44 @@ namespace alfs::runner
                                     "Missing source file with no download URL: " +
                                     filename);
                             }
-                            download_artifact(
-                                node, **source_reference, part_path,
-                                download_output_mutex, completed_count,
-                                missing_artifacts.size());
+                            const std::vector<std::string> candidate_urls =
+                                resolve_artifact_urls(
+                                    (*source_reference)->url, options.mirrors);
+                            std::string last_candidate_error;
+                            bool downloaded_any_candidate = false;
+                            for (const std::string &candidate_url : candidate_urls)
+                            {
+                                try
+                                {
+                                    download_artifact(
+                                        node, **source_reference, candidate_url,
+                                        part_path, download_output_mutex,
+                                        completed_count, missing_artifacts.size());
+                                    downloaded_any_candidate = true;
+                                    break;
+                                }
+                                catch (const std::runtime_error &candidate_error)
+                                {
+                                    last_candidate_error = candidate_error.what();
+                                    std::error_code remove_error;
+                                    std::filesystem::remove(part_path, remove_error);
+                                    if (candidate_url != candidate_urls.back())
+                                    {
+                                        std::lock_guard lock(download_output_mutex);
+                                        std::cout << "[FETCH] Mirror failed for "
+                                                  << filename
+                                                  << "; retrying upstream URL\n"
+                                                  << std::flush;
+                                    }
+                                }
+                            }
+                            if (!downloaded_any_candidate)
+                            {
+                                throw std::runtime_error(
+                                    last_candidate_error.empty()
+                                        ? "Unable to download " + filename + "."
+                                        : last_candidate_error);
+                            }
                             if (!std::filesystem::is_regular_file(part_path))
                             {
                                 throw std::runtime_error(
