@@ -138,6 +138,8 @@ int main(int argc, char **argv)
         "--opt-blacklist", build_opts.opt_blacklist_path,
         "TOML package list that disables optimization flags");
     build_cmd->add_option("--output", build_opts.output_file, "Output rootfs archive (.tar.zst)");
+    build_cmd->add_option("--break-at", build_opts.break_at,
+                          "Stop before this package node; resume later with --resume");
     build_cmd->add_option("-j,--jobs", jobs_override, "Parallel build jobs (overrides config)")
         ->check(CLI::PositiveNumber);
     build_cmd->add_flag("--tests", build_opts.run_tests, "Run package test suites");

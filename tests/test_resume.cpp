@@ -384,6 +384,72 @@ namespace
         require(resumed.second.find("[SKIP]  test:group/package:three") == std::string::npos,
                 "Subpackages after the failed one must be rebuilt");
     }
+
+    /// @brief Stops before a selected node and resumes the remaining plan later.
+    void test_breakpoint_resumes_from_checkpoint()
+    {
+        TemporaryDirectory temporary;
+        auto options = make_options(temporary.path);
+        const auto plan = make_plan({
+            {"test:first", "printf first >> \"$LFS/build-log\""},
+            {"test:second", "printf second >> \"$LFS/build-log\""},
+            {"test:third", "printf third >> \"$LFS/build-log\""}});
+
+        options.break_at = "test:missing";
+        bool unknown_breakpoint_threw = false;
+        try
+        {
+            alfs::runner::Executor executor(options);
+            (void)executor.execute_plan(plan);
+        }
+        catch (const std::runtime_error &)
+        {
+            unknown_breakpoint_threw = true;
+        }
+        require(unknown_breakpoint_threw,
+                "An unknown breakpoint node should throw std::runtime_error");
+        require(!std::filesystem::exists(options.log_dir),
+                "An unknown breakpoint should be rejected before build setup");
+
+        options.break_at = "test:second";
+        options.dry_run = true;
+        const auto dry_run = run_build(options, plan);
+        require(dry_run.first &&
+                    dry_run.second.find(
+                        "[DRY-RUN BREAK] Stopping before test:second\n") !=
+                        std::string::npos,
+                "Dry-run should stop and identify the selected breakpoint");
+
+        options.dry_run = false;
+        const auto interrupted = run_build(options, plan);
+        require(interrupted.first, "Stopping at a breakpoint should exit cleanly");
+        require(interrupted.second.find(
+                    "[BREAK] Stopping before test:second as requested\n") !=
+                    std::string::npos,
+                "Breakpoint should print the requested stop message");
+        std::ifstream build_log(options.rootfs_dir / "build-log");
+        std::string first_run;
+        build_log >> first_run;
+        require(first_run == "first",
+                "Only the package before the breakpoint should execute");
+        require(!std::filesystem::exists(options.output_file),
+                "Breakpoint should skip creating the final rootfs archive");
+
+        options.resume = true;
+        options.break_at.clear();
+        const auto resumed = run_build(options, plan);
+        require(resumed.first, "Resuming from a breakpoint should complete successfully");
+        require_status(resumed.second, "SKIP", "test:first");
+        require_status(resumed.second, "BUILD", "test:second");
+        require_status(resumed.second, "BUILD", "test:third");
+        std::ifstream completed_log(options.rootfs_dir / "build-log");
+        std::string completed;
+        completed_log >> completed;
+        require(completed == "firstsecondthird",
+                "Resume should preserve the first node and execute the remaining nodes");
+        require(std::filesystem::is_regular_file(options.output_file),
+                "Completed resume should generate the final rootfs archive");
+    }
 }
 
 /// @brief Runs package-level resume and dependency-cascade tests.
@@ -397,6 +463,7 @@ int main()
     test_resume_skips_missing_source_artifacts();
     test_enabling_tests_rebuilds_completed_node();
     test_grouped_recipe_retries_failed_suffix();
+    test_breakpoint_resumes_from_checkpoint();
     std::cout << "Build resume test passed!\n";
     return 0;
 }

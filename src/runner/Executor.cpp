@@ -2166,6 +2166,13 @@ namespace alfs::runner
     /// @throws std::runtime_error If plan validation or a required filesystem operation fails.
     bool Executor::execute_plan(const core::BuildPlan &plan)
     {
+        if (!opts_.break_at.empty() &&
+            std::find(plan.execution_order.begin(), plan.execution_order.end(),
+                      opts_.break_at) == plan.execution_order.end())
+        {
+            throw std::runtime_error(
+                "Breakpoint node '" + opts_.break_at + "' was not found in the build plan.");
+        }
         if (opts_.package_format != PackageFormat::None && !opts_.track_files)
             throw std::runtime_error(
                 "Binary package export requires track_files to be enabled.");
@@ -2268,6 +2275,21 @@ namespace alfs::runner
         for (size_t node_index = 0; node_index < plan.execution_order.size(); ++node_index)
         {
             const auto &node_id = plan.execution_order[node_index];
+            if (!opts_.break_at.empty() && node_id == opts_.break_at)
+            {
+                if (opts_.dry_run)
+                {
+                    std::cout << "[DRY-RUN BREAK] Stopping before " << node_id << '\n';
+                }
+                else
+                {
+                    save_build_progress(checkpoint_path, opts_.rootfs_dir,
+                                        opts_.sources_dir, plan, progress);
+                    std::cout << "[BREAK] Stopping before " << node_id
+                              << " as requested\n";
+                }
+                return true;
+            }
             const auto &node = plan.nodes.at(node_id);
             const std::optional<core::PackageNode> optimized_node =
                 optimization_policy.apply(node);

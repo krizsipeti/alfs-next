@@ -46,6 +46,8 @@ namespace alfs::runner
         std::string rustflags;
         /// @brief TOML file listing packages that must use upstream default flags.
         std::filesystem::path opt_blacklist_path = "rules/opt_blacklist.toml";
+        /// @brief Optional package node to stop before, preserving resumable progress.
+        std::string break_at;
     };
 
     /// @brief Executes a build plan in isolated package and system environments.
