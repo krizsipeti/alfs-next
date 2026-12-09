@@ -236,6 +236,39 @@ namespace alfs::tui
                    bgcolor(kMcCyan) | color(Color::Black);
         }
 
+        /// @brief Renders one compact blfs-tool-style scroll indicator row.
+        ///
+        /// The returned row always renders exactly one terminal line so that the
+        /// package list keeps a stable height above and below the visible window.
+        ///
+        /// @param active Whether entries are hidden beyond this edge of the list.
+        /// @param arrows Arrow run rendered when entries are hidden (for example `^^^^^^^^^^^`).
+        /// @return Yellow bold arrow row, or an empty dim placeholder row.
+        /// @throws None.
+        ftxui::Element render_scroll_indicator(
+            bool active,
+            std::string_view arrows)
+        {
+            using namespace ftxui;
+            if (!active)
+                return text("  ") | dim;
+            return text("  " + std::string(arrows)) | color(Color::Yellow) | bold;
+        }
+
+        /// @brief Returns the short book name shown in the package browser header.
+        ///
+        /// @param book_index Zero-based book tab index.
+        /// @return Upper-case book name (`LFS`, `MLFS`, `BLFS`, `GLFS`, `SLFS`, or `CUSTOM`).
+        /// @throws None.
+        std::string book_display_name(int book_index)
+        {
+            const std::array<std::string, 6> book_names = {
+                "LFS", "MLFS", "BLFS", "GLFS", "SLFS", "CUSTOM"};
+            if (book_index < 0 || book_index >= static_cast<int>(book_names.size()))
+                return "UNKNOWN";
+            return book_names[static_cast<std::size_t>(book_index)];
+        }
+
         ftxui::InputOption mc_input_option()
         {
             ftxui::InputOption option;
@@ -325,6 +358,7 @@ namespace alfs::tui
         bool saved = false;
         bool show_info_pane = Terminal::Size().dimx >= 100;
         bool show_symbol_info = false;
+        bool show_search_modal = false;
         std::vector<std::string> symbol_info_lines;
         std::size_t symbol_info_scroll = 0;
         std::string distro_name = config.name;
@@ -692,7 +726,7 @@ namespace alfs::tui
         };
         auto search_box = Input(
             &browser.search_query,
-            "Filter packages in all books...",
+            "Type to filter packages...",
             search_opt);
 
         Components package_pages;
@@ -774,10 +808,34 @@ namespace alfs::tui
                                    kMcPanelBackground;
                 }
 
-                Element left_pane = vbox({
-                    text(breadcrumb) | color(Color::Yellow) | bold,
-                    separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                    list_content | flex}) |
+                // Vertical chrome around the list: window frame (2), top bar (1),
+                // separator (1), error banner (1), bottom separator (1), action row (1),
+                // hint row (1), package-browser frame (2), and book header (1). The two
+                // scroll indicator rows are only subtracted when they are rendered.
+                const int entry_count =
+                    static_cast<int>(browser.display_labels[book_index].size());
+                const int terminal_height = Terminal::Size().dimy;
+                const int fitting_rows = std::max(1, terminal_height - 11);
+                const bool list_overflows = entry_count > fitting_rows;
+                const int visible_rows =
+                    list_overflows ? std::max(1, terminal_height - 13)
+                                   : fitting_rows;
+                const int window_start = std::clamp(
+                    browser.selected_indexes[book_index] - visible_rows + 1,
+                    0,
+                    std::max(0, entry_count - visible_rows));
+                const bool has_entries_above = list_overflows && window_start > 0;
+                const bool has_entries_below =
+                    list_overflows && window_start + visible_rows < entry_count;
+                if (list_overflows)
+                {
+                    list_content = vbox({
+                        render_scroll_indicator(has_entries_above, "^^^^^^^^^^^"),
+                        list_content | flex,
+                        render_scroll_indicator(has_entries_below, "vvvvvvvvvvv")});
+                }
+
+                Element left_pane = vbox({list_content | flex}) |
                     flex_grow_factor(show_info_pane ? 3 : 1) | flex_shrink |
                     kMcPanelBackground;
                 if (!show_info_pane)
@@ -1607,13 +1665,26 @@ namespace alfs::tui
             package_tabs});
         auto package_browser = Renderer(package_browser_content, [&]
                                         {
+            const std::size_t book_index = static_cast<std::size_t>(active_book);
+            Elements header_rows = {
+                text(" Book: " + book_display_name(active_book)) |
+                    color(Color::Yellow) | bold};
+            const std::string breadcrumb = browser.breadcrumb(book_index);
+            if (!breadcrumb.empty())
+            {
+                header_rows.push_back(
+                    text("  " + breadcrumb) | color(Color::Yellow));
+            }
+            if (!show_search_modal && !browser.search_query.empty())
+            {
+                header_rows.push_back(
+                    text("  [Filter: \"" + browser.search_query +
+                         "\" - Esc/Backspace to clear]") |
+                    bgcolor(kMcActiveTab) | color(Color::White) | bold);
+            }
+            header_rows.push_back(filler());
             return vbox({
-                       render_input_row("Search:", search_box),
-                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                       text("Book: " + std::array<std::string, 6>{
-                           "LFS", "MLFS", "BLFS", "GLFS", "SLFS", "CUSTOM"}[
-                           static_cast<size_t>(active_book)]) |
-                           color(Color::Yellow) | bold,
+                       hbox(std::move(header_rows)) | xflex | kMcPanelBackground,
                        package_tabs->Render() | flex | kMcPanelBackground}) |
                    flex | kMcPanelBackground | kMcFrame; });
         auto main_pages = Container::Tab(
@@ -1826,12 +1897,12 @@ namespace alfs::tui
                 top_navigation_labels[book_index] =
                     browser.book_tab_labels[book_index];
             }
-            Element header = vbox({
+            Element header =
                 hbox({
                     text(" ALFS-NEXT ") |
                         bgcolor(kMcCyan) | color(Color::Black) | bold,
-                    filler()}) | bgcolor(kMcCyan) | xflex,
-                book_navigation->Render() | bgcolor(kMcCyan)}) |
+                    text(" "),
+                    book_navigation->Render() | flex}) |
                 bgcolor(kMcCyan) | xflex;
             Element error_banner = config_error.empty()
                 ? text("")
@@ -1868,6 +1939,42 @@ namespace alfs::tui
                              filler()}) |
                            color(Color::White) | kMcPanelBackground | xflex}) |
                    flex | color(Color::White) | kMcPanelBackground | kMcFrame;
+            if (show_search_modal)
+            {
+                const auto terminal_size = Terminal::Size();
+                const std::size_t match_count =
+                    browser.display_labels[static_cast<std::size_t>(active_book)].size();
+                const std::string match_label =
+                    std::to_string(match_count) +
+                    (match_count == 1 ? " match" : " matches");
+                Element search_modal =
+                    vbox({
+                        hbox({
+                            text(" SEARCH PACKAGES ") |
+                                bgcolor(kMcCyan) | color(Color::Black) | bold,
+                            filler()}),
+                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                        hbox({
+                            text(" Filter: ") | color(Color::White),
+                            search_box->Render() | flex}) |
+                            kMcPanelBackground,
+                        text(" " + match_label + " in " +
+                             book_display_name(active_book)) |
+                            color(Color::CyanLight),
+                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                        text(" Enter Apply  |  Esc Clear & Close ") |
+                            color(Color::Yellow)}) |
+                    borderStyled(LIGHT, kMcBorder) |
+                    bgcolor(kMcBlue) |
+                    size(WIDTH, EQUAL,
+                         std::max(28, std::min(56, terminal_size.dimx - 8))) |
+                    size(HEIGHT, LESS_THAN, 8);
+                Element search_overlay = vbox({
+                    text(""),
+                    search_modal | clear_under | hcenter,
+                    filler()});
+                return dbox({base_ui, search_overlay}) | flex;
+            }
             if (show_selection_modal)
             {
                 const auto terminal_size = Terminal::Size();
@@ -1965,6 +2072,26 @@ namespace alfs::tui
                 }
                 return false;
             }
+            if (show_search_modal)
+            {
+                if (event == Event::Escape)
+                {
+                    browser.clear_search();
+                    show_search_modal = false;
+                    package_tabs->TakeFocus();
+                    return true;
+                }
+                if (event == Event::Return || event == Event::ArrowDown)
+                {
+                    show_search_modal = false;
+                    browser.selected_indexes[static_cast<std::size_t>(active_book)] = 0;
+                    package_tabs->TakeFocus();
+                    return true;
+                }
+                if (event == Event::Tab || event == Event::TabReverse)
+                    return true;
+                return false;
+            }
             if (show_symbol_info)
             {
                 if (event == Event::Escape ||
@@ -2021,13 +2148,6 @@ namespace alfs::tui
                 }
                 if (event == Event::Escape || event == Event::Backspace)
                     return false;
-            }
-            if (active_main_page == 0 && search_box->Focused() &&
-                (event == Event::ArrowDown || event == Event::Return))
-            {
-                browser.selected_indexes[static_cast<size_t>(active_book)] = 0;
-                package_tabs->TakeFocus();
-                return true;
             }
             if (event == Event::Escape)
             {
@@ -2111,6 +2231,7 @@ namespace alfs::tui
             {
                 focused_book = active_book;
                 active_main_page = 0;
+                show_search_modal = true;
                 search_box->TakeFocus();
                 return true;
             }
