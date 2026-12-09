@@ -272,6 +272,10 @@ namespace alfs::tui
             return option;
         }
 
+        /// @brief Styles checkbox states without highlighting unfocused checked labels.
+        ///
+        /// @return Checkbox options using the focused and idle Midnight Commander colors.
+        /// @throws None.
         ftxui::CheckboxOption mc_checkbox_option()
         {
             ftxui::CheckboxOption option;
@@ -282,10 +286,9 @@ namespace alfs::tui
                     text(state.state ? "  [X] " : "  [ ] "),
                     text(state.label),
                     filler()});
-                entry |= color(state.focused ? Color::Black
-                                   : state.state ? Color::Yellow : Color::White);
+                entry |= color(state.focused ? Color::Black : Color::White);
                 entry |= bgcolor(state.focused ? kMcCyan : kMcBlue);
-                if (state.focused || state.state)
+                if (state.focused)
                     entry |= bold;
                 return entry;
             };
@@ -934,6 +937,7 @@ namespace alfs::tui
 
         int active_main_page = 0;
         int active_settings_page = 0;
+        int last_settings_category = 0;
         Component settings_main_menu;
         Components settings_category_buttons;
         std::function<void()> focus_settings_main_menu;
@@ -959,6 +963,7 @@ namespace alfs::tui
         {
             if (focused_book == 6)
             {
+                last_settings_category = 0;
                 active_main_page = 1;
                 active_settings_page = 0;
             }
@@ -1008,6 +1013,7 @@ namespace alfs::tui
             ButtonOption option = mc_selector_option();
             option.on_click = [&, page]
             {
+                last_settings_category = page - 1;
                 active_settings_page = page;
                 active_main_page = 1;
                 if (settings_pages)
@@ -1031,7 +1037,14 @@ namespace alfs::tui
         focus_settings_main_menu = [&]
         {
             if (!settings_category_buttons.empty())
-                settings_category_buttons.front()->TakeFocus();
+            {
+                const int maximum_index =
+                    static_cast<int>(settings_category_buttons.size()) - 1;
+                const int category_index =
+                    std::clamp(last_settings_category, 0, maximum_index);
+                settings_category_buttons[
+                    static_cast<std::size_t>(category_index)]->TakeFocus();
+            }
             else if (settings_main_menu)
                 settings_main_menu->TakeFocus();
         };
@@ -2081,6 +2094,7 @@ namespace alfs::tui
                 focused_book = requested_tab;
                 if (requested_tab == 6)
                 {
+                    last_settings_category = 0;
                     active_main_page = 1;
                     active_settings_page = 0;
                     focus_settings_main_menu();
