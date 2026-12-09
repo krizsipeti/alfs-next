@@ -3,6 +3,8 @@ applyTo: "src/runner/**,include/alfs/runner/**"
 ---
 # Executor and NamespaceJail (Bubblewrap) Guidelines
 
+- **Rootless Disk Images (`ImageBuilder`):** Stage rootfs data in an RAII temporary directory, exclude `sources/` and `tmp/`, use stable RFC-4122 partition identifiers, and invoke host tools only through explicit argv (never `system()`/`popen()`). Keep GPT/ext4/ESP work on image files without loop devices or elevated privileges; preserve target ownership with `debugfs` and `logs/ownership-map.tsv`. `image --dry-run` must not mutate the rootfs, logs, or output image.
+
 - **Sandbox Isolation (`NamespaceJail::run_in_context`):**
   - Always pass `--unshare-all`, `--unshare-user`, `--disable-userns`, `--die-with-parent`, `--new-session`, and `--clearenv` to `bwrap`.
   - Execute commands via `/bin/bash --noprofile --norc -c` with `set -e` active.

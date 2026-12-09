@@ -18,6 +18,7 @@ applyTo: "tests/**"
   - `test_manifest.cpp` – Rootfs snapshot diffing, `PackageManifest` JSON serialization, `uninstall_package_manifest`, clean rebuilds, conflict warnings, and `files`/`owner` CLI subcommands
   - `test_package_export.cpp` – Binary package export (`tar.zst`, `deb`, `pacman`), `Executor` auto-export, and `pack` CLI subcommand
   - `test_prefetch.cpp` – `SourcePrefetcher` mirror resolution with upstream fallback, offline `source_cache_dir` restoration replacing corrupt files, `--verify-only` failure accounting, `file://` rejection without invoking `curl`, and the `prefetch` CLI exit status
+  - `test_image.cpp` – disk size/format/boot parsing, newc initramfs structure, dry-run GPT layouts, and optional rootless GPT/ESP/ext4/ownership integration when host tooling is available
   - `test_artifact.cpp` – `.tar.zst` archive export, `ALFS-BUILD.json`, and `./sources` exclusion
   - `test_tui_state.cpp` – package hierarchy, navigation restoration, search/selected-only filtering, selection protection, tab counts, and dependency closure
 - Execute all filesystem operations inside isolated temporary directories (`std::filesystem::temp_directory_path()`) and clean them up before test exit.

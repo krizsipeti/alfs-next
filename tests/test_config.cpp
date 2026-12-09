@@ -2,11 +2,14 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/parser/BookFetcher.hpp"
 #include <cassert>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 /// @brief Verifies configuration parsing, source-cache round trips, and repository defaults.
 ///
@@ -58,6 +61,14 @@ ip_address = "192.168.1.10/24"
 gateway = "192.168.1.1"
 dns_server = "1.1.1.1"
 domain_name = "localdomain"
+[image]
+output = "./test-disk.img"
+format = "qcow2"
+boot_mode = "uefi"
+size = "4G"
+esp_size_mb = 512
+generate_initramfs = false
+kernel_cmdline = "rw root=/dev/sda2"
 [books]
 lfs_dir = "./books/lfs"
 mlfs_dir = "./books/mlfs"
@@ -79,6 +90,13 @@ glfs_branch = ""
 
     auto config = DistroConfig::load_from_file(config_path.string());
     assert(config.profile == "glfs");
+    assert(config.image_output == "./test-disk.img");
+    assert(config.image_format == "qcow2");
+    assert(config.image_boot_mode == "uefi");
+    assert(config.image_size == "4G");
+    assert(config.image_esp_size_mb == 512);
+    assert(!config.image_generate_initramfs);
+    assert(config.image_kernel_cmdline == "rw root=/dev/sda2");
     assert(config.run_tests);
     assert(config.cache_dir == "./test-source-cache");
     assert(config.source_cache_dir == "/var/cache/alfs/prefetched");
@@ -293,7 +311,35 @@ packages = ["glfs:mesa"]
     assert(!inferred_config.kernel_config_configured);
     assert(!inferred_config.root_device_configured);
     assert(!inferred_config.root_fstype_configured);
+    assert(inferred_config.image_output == "./alfs-disk.img");
+    assert(inferred_config.image_format == "raw");
+    assert(inferred_config.image_boot_mode == "hybrid");
+    assert(inferred_config.image_size == "auto");
+    assert(inferred_config.image_esp_size_mb == 256);
+    assert(inferred_config.image_generate_initramfs);
+    assert(inferred_config.image_kernel_cmdline == "rw quiet");
     std::filesystem::remove(legacy_config_path);
+
+    const auto invalid_image_path = config_path.string() + ".invalid";
+    for (const auto &[key, value] : std::array<std::pair<std::string, std::string>, 2>{
+             std::pair{"format", "invalid"}, std::pair{"boot_mode", "invalid"}})
+    {
+        {
+            std::ofstream invalid_file(invalid_image_path);
+            invalid_file << "[image]\n" << key << " = \"" << value << "\"\n";
+        }
+        bool rejected = false;
+        try
+        {
+            (void)DistroConfig::load_from_file(invalid_image_path);
+        }
+        catch (const std::runtime_error &)
+        {
+            rejected = true;
+        }
+        assert(rejected);
+    }
+    std::filesystem::remove(invalid_image_path);
 
     config.track_files = false;
     config.package_format = "deb";
@@ -301,6 +347,13 @@ packages = ["glfs:mesa"]
     config.custom_file = "./custom_packages.toml";
     config.save_to_file(config_path.string());
     auto reloaded_track = DistroConfig::load_from_file(config_path.string());
+    assert(reloaded_track.image_output == "./test-disk.img");
+    assert(reloaded_track.image_format == "qcow2");
+    assert(reloaded_track.image_boot_mode == "uefi");
+    assert(reloaded_track.image_size == "4G");
+    assert(reloaded_track.image_esp_size_mb == 512);
+    assert(!reloaded_track.image_generate_initramfs);
+    assert(reloaded_track.image_kernel_cmdline == "rw root=/dev/sda2");
     assert(!reloaded_track.track_files);
     assert(reloaded_track.package_format == "deb");
     assert(reloaded_track.package_dir == "./out-pkgs");

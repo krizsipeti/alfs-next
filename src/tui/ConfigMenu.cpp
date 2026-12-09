@@ -328,6 +328,10 @@ namespace alfs::tui
         std::string jobs_text = std::to_string(config.jobs);
         std::string cache_dir = config.cache_dir;
         std::string source_cache_dir = config.source_cache_dir;
+        std::string image_output = config.image_output;
+        std::string image_size = config.image_size;
+        std::string image_kernel_cmdline = config.image_kernel_cmdline;
+        bool image_generate_initramfs = config.image_generate_initramfs;
         const core::OptimizationFlags initial_optimization =
             config.effective_optimization_flags();
         std::string optimization_cflags = initial_optimization.cflags;
@@ -687,7 +691,8 @@ namespace alfs::tui
             "System & Locale (Ch. 8-9)  --->",
             "Kernel & Storage (Ch. 10)  --->",
             "Build  --->",
-            "Dependencies  --->"};
+            "Dependencies  --->",
+            "Disk Image  --->"};
         MenuOption settings_menu_opt;
         settings_menu_opt.focused_entry = &selected_settings_index;
         settings_menu_opt.entries_option.transform = mc_menu_entry;
@@ -852,10 +857,10 @@ namespace alfs::tui
             return hbox({label_element, input_element | flex}) | xflex;
         };
 
-        std::array<std::vector<std::string>, 5> settings_back_labels;
+        std::array<std::vector<std::string>, 6> settings_back_labels;
         for (auto &labels : settings_back_labels)
             labels.push_back("[..] Back to package menu");
-        std::array<int, 5> settings_back_indexes = {};
+        std::array<int, 6> settings_back_indexes = {};
         /// @brief Creates a settings-page menu entry that returns focus to the settings selector.
         ///
         /// @param page_index Index of the settings page owning the back entry.
@@ -1030,8 +1035,34 @@ namespace alfs::tui
                        text("MTA (server-mail provider)"),
                        mta_selector->Render()}) |
                    flex | kMcPanelBackground | kMcFrame; });
+        const std::vector<std::string> image_formats = {"raw", "qcow2"};
+        const std::vector<std::string> image_boot_modes = {"hybrid", "uefi", "bios"};
+        int image_format_index = config.image_format == "qcow2" ? 1 : 0;
+        int image_boot_mode_index = config.image_boot_mode == "uefi" ? 1 :
+                                    config.image_boot_mode == "bios" ? 2 : 0;
+        std::string image_esp_size_text = std::to_string(config.image_esp_size_mb);
+        auto image_output_input = Input(&image_output, "./alfs-disk.img", mc_input_option());
+        auto image_size_input = Input(&image_size, "auto, 4G, 8192M", mc_input_option());
+        auto image_esp_size_input = Input(&image_esp_size_text, "256", mc_input_option());
+        auto image_cmdline_input = Input(&image_kernel_cmdline, "rw quiet", mc_input_option());
+        auto image_format_radio = Radiobox(&image_formats, &image_format_index, mc_radiobox_option());
+        auto image_boot_radio = Radiobox(&image_boot_modes, &image_boot_mode_index, mc_radiobox_option());
+        auto image_initramfs_checkbox = Checkbox("Generate initramfs if missing", &image_generate_initramfs, mc_checkbox_option());
+        auto image_page_content = Container::Vertical({settings_back_menus[5], image_output_input,
+            image_format_radio, image_boot_radio, image_size_input, image_esp_size_input,
+            image_cmdline_input, image_initramfs_checkbox});
+        auto image_page = Renderer(image_page_content, [&]
+        {
+            return vbox({text("Settings / Disk Image") | color(Color::Yellow) | bold,
+                separator() | color(kMcBorder) | bgcolor(kMcBlue), settings_back_menus[5]->Render(),
+                render_input_row("Output path:", image_output_input), text("Image format"), image_format_radio->Render(),
+                text("Boot mode"), image_boot_radio->Render(), render_input_row("Disk size:", image_size_input),
+                render_input_row("ESP size (MiB):", image_esp_size_input),
+                render_input_row("Kernel cmdline:", image_cmdline_input), image_initramfs_checkbox->Render()}) |
+                flex | kMcPanelBackground | kMcFrame;
+        });
         auto settings_pages = Container::Tab(
-            {distribution_page, system_page, kernel_page, build_page, dependencies_page},
+            {distribution_page, system_page, kernel_page, build_page, dependencies_page, image_page},
             &active_settings_page);
 
         auto package_browser_content = Container::Vertical({
@@ -1065,7 +1096,8 @@ namespace alfs::tui
             hostname_input, timezone_input, locale_input, keymap_input,
             paper_size_input, kernel_config_input, root_device_input,
             root_fstype_input, network_device_input, ip_address_input,
-            gateway_input, dns_server_input, domain_name_input};
+            gateway_input, dns_server_input, domain_name_input,
+            image_output_input, image_size_input, image_esp_size_input, image_cmdline_input};
         auto text_input_focused = [&]
         {
             return std::any_of(
@@ -1079,6 +1111,30 @@ namespace alfs::tui
         /// @throws None.
         auto save_configuration = [&]
         {
+            std::uint64_t parsed_esp_size = 0;
+            const auto esp_parse = std::from_chars(image_esp_size_text.data(),
+                image_esp_size_text.data() + image_esp_size_text.size(), parsed_esp_size);
+            if (esp_parse.ec != std::errc{} || esp_parse.ptr != image_esp_size_text.data() + image_esp_size_text.size() || parsed_esp_size < 32)
+            {
+                config_error = "ESP size must be a whole number of at least 32 MiB.";
+                return false;
+            }
+            if (image_format_index < 0 || image_format_index >= static_cast<int>(image_formats.size()) ||
+                image_boot_mode_index < 0 || image_boot_mode_index >= static_cast<int>(image_boot_modes.size()))
+            {
+                config_error = "Disk image format or boot mode selection is invalid.";
+                return false;
+            }
+            if (image_kernel_cmdline.find_first_of("\r\n") != std::string::npos || image_kernel_cmdline.find('\0') != std::string::npos)
+            {
+                config_error = "Kernel command line must not contain newline or NUL characters.";
+                return false;
+            }
+            if (image_output.empty() || image_size.empty())
+            {
+                config_error = "Disk image output path and size must not be empty.";
+                return false;
+            }
             if (paper_size != "A4" && paper_size != "letter")
             {
                 config_error = "Paper size must be either A4 or letter.";
@@ -1144,6 +1200,13 @@ namespace alfs::tui
             config.jobs = jobs;
             config.cache_dir = cache_dir;
             config.source_cache_dir = source_cache_dir;
+            config.image_output = image_output;
+            config.image_format = image_formats[static_cast<std::size_t>(image_format_index)];
+            config.image_boot_mode = image_boot_modes[static_cast<std::size_t>(image_boot_mode_index)];
+            config.image_size = image_size;
+            config.image_esp_size_mb = parsed_esp_size;
+            config.image_generate_initramfs = image_generate_initramfs;
+            config.image_kernel_cmdline = image_kernel_cmdline;
             config.optimize_preset = optimization_presets[
                 static_cast<std::size_t>(selected_optimization_preset)];
             config.cflags = optimization_cflags;

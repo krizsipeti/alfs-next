@@ -1,0 +1,299 @@
+#include "alfs/runner/ImageBuilder.hpp"
+#include <array>
+#include <algorithm>
+#include <cassert>
+#include <cctype>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace
+{
+    /// @brief Returns whether a host executable is available through PATH.
+    /// @param name Executable basename to locate.
+    /// @return True when an executable file can be found.
+    /// @throws None.
+    bool has_tool(const std::string &name)
+    {
+        const char *path = std::getenv("PATH");
+        if (path == nullptr)
+            return false;
+        std::stringstream paths(path);
+        std::string directory;
+        while (std::getline(paths, directory, ':'))
+            if (::access((std::filesystem::path(directory) / name).c_str(), X_OK) == 0)
+                return true;
+        return false;
+    }
+
+    /// @brief Executes a tool with explicit argv values and captures standard output.
+    /// @param args Executable followed by arguments.
+    /// @param output Receives captured standard output.
+    /// @return Child exit code, or a failure status.
+    /// @throws None.
+    int run_tool(const std::vector<std::string> &args, std::string &output)
+    {
+        int descriptors[2];
+        if (::pipe(descriptors) != 0)
+            return 127;
+        const pid_t child = ::fork();
+        if (child == 0)
+        {
+            ::close(descriptors[0]);
+            ::dup2(descriptors[1], STDOUT_FILENO);
+            ::close(descriptors[1]);
+            std::vector<char *> argv;
+            for (const auto &arg : args)
+                argv.push_back(const_cast<char *>(arg.c_str()));
+            argv.push_back(nullptr);
+            ::execvp(argv[0], argv.data());
+            _exit(127);
+        }
+        ::close(descriptors[1]);
+        std::array<char, 4096> buffer{};
+        ssize_t count = 0;
+        while ((count = ::read(descriptors[0], buffer.data(), buffer.size())) > 0)
+            output.append(buffer.data(), static_cast<std::size_t>(count));
+        ::close(descriptors[0]);
+        int status = 0;
+        if (child < 0 || ::waitpid(child, &status, 0) < 0)
+            return 127;
+        return WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+    }
+
+    /// @brief Builds a unique temporary directory for image fixtures.
+    /// @return An isolated test directory.
+    /// @throws std::filesystem::filesystem_error If the directory cannot be created.
+    std::filesystem::path make_temp_dir()
+    {
+        const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto path = std::filesystem::temp_directory_path() /
+                          ("alfs-image-test-" + std::to_string(now));
+        std::filesystem::create_directories(path);
+        return path;
+    }
+}
+
+/// @brief Verifies image option parsing, initramfs archives, dry runs, and optional host-tool images.
+/// @return Zero when all checks pass.
+/// @throws std::runtime_error If image generation fails unexpectedly.
+int main()
+{
+    using namespace alfs::runner;
+    assert(parse_disk_size_bytes("4G") == 4ULL * 1024ULL * 1024ULL * 1024ULL);
+    assert(parse_disk_size_bytes("512M") == 512ULL * 1024ULL * 1024ULL);
+    assert(parse_disk_size_bytes("auto") == 0);
+    assert(parse_image_format("qcow2") == ImageFormat::Qcow2);
+    assert(parse_boot_mode("bios") == BootMode::Bios);
+    for (const auto &invalid : {"", "0M", "5T", "4.5G", "-1G"})
+    {
+        bool rejected = false;
+        try
+        {
+            (void)parse_disk_size_bytes(invalid);
+        }
+        catch (const std::runtime_error &)
+        {
+            rejected = true;
+        }
+        assert(rejected);
+    }
+    for (const auto &invalid : {"vhd", "qcow"})
+    {
+        bool rejected = false;
+        try
+        {
+            (void)parse_image_format(invalid);
+        }
+        catch (const std::runtime_error &)
+        {
+            rejected = true;
+        }
+        assert(rejected);
+    }
+    for (const auto &invalid : {"legacy", "secureboot"})
+    {
+        bool rejected = false;
+        try
+        {
+            (void)parse_boot_mode(invalid);
+        }
+        catch (const std::runtime_error &)
+        {
+            rejected = true;
+        }
+        assert(rejected);
+    }
+
+    const auto temporary = make_temp_dir();
+    try
+    {
+        const auto cpio_tree = temporary / "cpio-tree";
+        std::filesystem::create_directories(cpio_tree / "bin");
+        {
+            std::ofstream init(cpio_tree / "init");
+            init << "#!/bin/sh\nexec switch_root /newroot /sbin/init\n";
+        }
+        std::filesystem::permissions(cpio_tree / "init",
+            std::filesystem::perms::owner_exec | std::filesystem::perms::owner_read |
+                std::filesystem::perms::owner_write);
+        const auto cpio_path = temporary / "test.cpio";
+        ImageBuilder::write_newc_archive(cpio_tree, cpio_path);
+        std::ifstream cpio(cpio_path, std::ios::binary);
+        const std::string archive(std::istreambuf_iterator<char>(cpio), {});
+        assert(archive.starts_with("070701"));
+        assert(archive.find("TRAILER!!!") != std::string::npos);
+        assert(archive.find("exec switch_root /newroot /sbin/init") != std::string::npos);
+
+        const auto rootfs = temporary / "rootfs";
+        std::filesystem::create_directories(rootfs / "boot");
+        std::filesystem::create_directories(rootfs / "etc");
+        std::filesystem::create_directories(rootfs / "sources");
+        const auto custom_sources = rootfs / "cache/prefetched";
+        std::filesystem::create_directories(custom_sources);
+        std::ofstream(custom_sources / "large-source.tar").close();
+        std::filesystem::resize_file(custom_sources / "large-source.tar", 3ULL * 1024ULL * 1024ULL * 1024ULL);
+        std::ofstream(rootfs / "boot/vmlinuz-test") << "fake kernel fixture";
+        std::ofstream(rootfs / "etc/machine-id") << "test";
+        std::ofstream(rootfs / "sources/excluded") << "large sources are excluded";
+        const auto staged_rootfs = temporary / "staged-rootfs";
+        ImageBuilder::stage_rootfs(rootfs, staged_rootfs, custom_sources);
+        assert(std::filesystem::is_regular_file(staged_rootfs / "etc/machine-id"));
+        assert(!std::filesystem::exists(staged_rootfs / "sources/excluded"));
+        assert(!std::filesystem::exists(staged_rootfs / "cache/prefetched/large-source.tar"));
+        const auto generated_initramfs = temporary / "generated-initramfs.img";
+        ImageBuilder::create_newc_initramfs(rootfs, "test", generated_initramfs, "12345678-1234-4234-8234-123456789abc");
+        std::ifstream compressed(generated_initramfs, std::ios::binary);
+        std::array<unsigned char, 4> magic{};
+        compressed.read(reinterpret_cast<char *>(magic.data()), static_cast<std::streamsize>(magic.size()));
+        std::string initramfs_archive;
+        if (magic[0] == 0x1f && magic[1] == 0x8b)
+            assert(run_tool({"gzip", "-dc", generated_initramfs.string()}, initramfs_archive) == 0);
+        else if (magic[0] == 0x28 && magic[1] == 0xb5 && magic[2] == 0x2f && magic[3] == 0xfd)
+            assert(run_tool({"zstd", "-dc", generated_initramfs.string()}, initramfs_archive) == 0);
+        else
+        {
+            std::ifstream raw(generated_initramfs, std::ios::binary);
+            initramfs_archive.assign(std::istreambuf_iterator<char>(raw), {});
+        }
+        assert(initramfs_archive.starts_with("070701"));
+        assert(initramfs_archive.find("exec switch_root /newroot /sbin/init") != std::string::npos);
+        alfs::core::BuildPlan plan;
+        plan.distro_name = "image-test";
+        ImageBuilder builder;
+        for (const BootMode mode : {BootMode::Hybrid, BootMode::Uefi, BootMode::Bios})
+        {
+            ImageBuildOptions options;
+            options.rootfs_dir = rootfs;
+            options.sources_dir = custom_sources;
+            options.output_file = temporary / (mode == BootMode::Hybrid ? "hybrid.img" : mode == BootMode::Uefi ? "uefi.img" : "bios.img");
+            options.disk_size = "4G";
+            options.boot_mode = mode;
+            options.dry_run = true;
+            std::ostringstream output;
+            auto *previous = std::cout.rdbuf(output.rdbuf());
+            builder.build(plan, options);
+            std::cout.rdbuf(previous);
+            assert(output.str().find("GPT disk UUID") != std::string::npos);
+            assert(output.str().find("Root partition") != std::string::npos);
+            assert(output.str().find("Boot mode") != std::string::npos);
+            assert(!std::filesystem::exists(options.output_file));
+        }
+
+        ImageBuildOptions automatic_size_options;
+        automatic_size_options.rootfs_dir = rootfs;
+        automatic_size_options.sources_dir = custom_sources;
+        automatic_size_options.output_file = temporary / "automatic-size.img";
+        automatic_size_options.dry_run = true;
+        std::ostringstream automatic_size_output;
+        auto *previous = std::cout.rdbuf(automatic_size_output.rdbuf());
+        builder.build(plan, automatic_size_options);
+        std::cout.rdbuf(previous);
+        assert(automatic_size_output.str().find("Size: 2147483648 bytes") != std::string::npos);
+
+        const auto plan_directory = temporary / "plan";
+        alfs::core::save_build_plan(plan, plan_directory);
+        std::string cli_output;
+        const auto inferred_qcow_output = temporary / "inferred.qcow2";
+        assert(run_tool({ALFS_BUILDER_PATH, "image", "--plan", plan_directory.string(),
+                         "--config", (temporary / "absent.toml").string(),
+                         "--rootfs", rootfs.string(), "--output", inferred_qcow_output.string(),
+                         "--size", "4G", "--boot", "uefi",
+                         "--dry-run"}, cli_output) == 0);
+        assert(cli_output.find("Boot mode: uefi") != std::string::npos);
+        assert(cli_output.find("Format: qcow2") != std::string::npos);
+        assert(!std::filesystem::exists(inferred_qcow_output));
+
+        const bool available = has_tool("sfdisk") && has_tool("mkfs.vfat") &&
+                               has_tool("mcopy") && has_tool("mmd") &&
+                               has_tool("mdir") && has_tool("mkfs.ext4") && has_tool("debugfs") &&
+                               has_tool("dd") && has_tool("grub-mkimage") &&
+                               (has_tool("grub-bios-setup") || has_tool("grub-install")) &&
+                               (std::filesystem::is_regular_file("/usr/lib/grub/i386-pc/boot.img") ||
+                                std::filesystem::is_regular_file("/usr/lib64/grub/i386-pc/boot.img"));
+        if (available)
+        {
+            const auto efi = rootfs / "boot/efi/EFI/BOOT";
+            std::filesystem::create_directories(efi);
+            std::ofstream(efi / "BOOTX64.EFI") << "fixture EFI application";
+            const auto logs = temporary / "logs";
+            std::filesystem::create_directories(logs);
+            std::ofstream(logs / "ownership-map.tsv") << "/etc/machine-id\t123\t456\n";
+            ImageBuildOptions options;
+            options.rootfs_dir = rootfs;
+            options.sources_dir = custom_sources;
+            options.log_dir = logs;
+            options.output_file = temporary / "e2e.img";
+            options.disk_size = "512M";
+            options.boot_mode = BootMode::Hybrid;
+            options.generate_initramfs = false;
+            builder.build(plan, options);
+            std::string output;
+            assert(run_tool({"sfdisk", "-l", options.output_file.string()}, output) == 0);
+            assert(output.find("BIOS boot") != std::string::npos);
+            assert(output.find("EFI System") != std::string::npos);
+            assert(output.find("Linux filesystem") != std::string::npos || output.find("Linux root") != std::string::npos);
+            output.clear();
+            assert(run_tool({"sfdisk", "--dump", options.output_file.string()}, output) == 0);
+            std::transform(output.begin(), output.end(), output.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+            assert(output.find("21686148-6449-6E6F-744E-656564454649") != std::string::npos);
+            assert(output.find("C12A7328-F81F-11D2-BA4B-00A0C93EC93B") != std::string::npos);
+            assert(output.find("4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709") != std::string::npos);
+            output.clear();
+            assert(run_tool({"mdir", "-i", options.output_file.string() + "@@" +
+                std::to_string(4096ULL * 512ULL), "::/EFI/BOOT"}, output) == 0);
+            assert(output.find("BOOTX64.EFI") != std::string::npos);
+            const auto root_partition = temporary / "root-partition.ext4";
+            output.clear();
+            assert(run_tool({"dd", "if=" + options.output_file.string(),
+                "of=" + root_partition.string(), "bs=512", "skip=528384", "count=518144",
+                "conv=sparse", "status=none"}, output) == 0);
+            output.clear();
+            assert(run_tool({"debugfs", "-R", "stat /etc/machine-id", root_partition.string()}, output) == 0);
+            assert(output.find("User: 123 Group: 456") != std::string::npos);
+            output.clear();
+            assert(run_tool({"debugfs", "-R", "stat /cache/prefetched/large-source.tar",
+                             root_partition.string()}, output) == 0);
+            assert(output.find("Inode:") == std::string::npos);
+        }
+    }
+    catch (...)
+    {
+        std::filesystem::remove_all(temporary);
+        throw;
+    }
+    std::filesystem::remove_all(temporary);
+    std::cout << "All image tests passed.\n";
+    return 0;
+}

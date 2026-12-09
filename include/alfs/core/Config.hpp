@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
@@ -111,6 +112,20 @@ namespace alfs::core
         std::string ldflags;
         /// @brief Custom Rust compiler flags used by the custom optimization preset.
         std::string rustflags;
+        /// @brief Output path for the generated disk image.
+        std::string image_output = "./alfs-disk.img";
+        /// @brief Disk image format, either raw or qcow2.
+        std::string image_format = "raw";
+        /// @brief Boot mode, either hybrid, uefi, or bios.
+        std::string image_boot_mode = "hybrid";
+        /// @brief Disk image size, such as auto, 4G, or 8192M.
+        std::string image_size = "auto";
+        /// @brief EFI System Partition size in MiB.
+        std::uint64_t image_esp_size_mb = 256;
+        /// @brief Whether to generate an initramfs when one is missing.
+        bool image_generate_initramfs = true;
+        /// @brief Kernel command line used for the generated image.
+        std::string image_kernel_cmdline = "rw quiet";
 
         std::string hostname = "lfs";
         std::string timezone = "UTC";

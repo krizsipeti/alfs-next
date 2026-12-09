@@ -69,6 +69,16 @@ packages = [
     "glfs:mesa"
 ]
 
+# Disk image generation defaults.
+[image]
+output = "./alfs-disk.img"
+format = "raw" # "raw" or "qcow2"
+boot_mode = "hybrid" # "hybrid", "uefi", or "bios"
+size = "auto" # e.g. "auto", "4G", or "8192M"
+esp_size_mb = 256
+generate_initramfs = true
+kernel_cmdline = "rw quiet"
+
 # Optional URL prefix rewrites applied before a source artifact is downloaded.
 # Keys are canonical URL prefixes from the book, values are replacement prefixes.
 # Mirrors are tried first and the original upstream URL is used automatically

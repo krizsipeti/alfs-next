@@ -136,6 +136,22 @@ namespace alfs::core
             read_value(*system, "domain_name", cfg.domain_name);
         }
 
+        if (auto image = tbl["image"].as_table())
+        {
+            read_value(*image, "output", cfg.image_output);
+            read_value(*image, "format", cfg.image_format);
+            read_value(*image, "boot_mode", cfg.image_boot_mode);
+            read_value(*image, "size", cfg.image_size);
+            read_value(*image, "esp_size_mb", cfg.image_esp_size_mb);
+            read_value(*image, "generate_initramfs", cfg.image_generate_initramfs);
+            read_value(*image, "kernel_cmdline", cfg.image_kernel_cmdline);
+            if (cfg.image_format != "raw" && cfg.image_format != "qcow2")
+                throw std::runtime_error("Image format must be raw or qcow2.");
+            if (cfg.image_boot_mode != "hybrid" && cfg.image_boot_mode != "uefi" &&
+                cfg.image_boot_mode != "bios")
+                throw std::runtime_error("Image boot mode must be hybrid, uefi, or bios.");
+        }
+
         if (auto arr = tbl["selection"]["packages"].as_array())
         {
             cfg.selected_packages.clear();
@@ -224,6 +240,11 @@ namespace alfs::core
                            {"gateway", gateway},
                            {"dns_server", dns_server},
                            {"domain_name", domain_name}}},
+            {"image", toml::table{{"output", image_output}, {"format", image_format},
+                                   {"boot_mode", image_boot_mode}, {"size", image_size},
+                                   {"esp_size_mb", static_cast<std::int64_t>(image_esp_size_mb)},
+                                   {"generate_initramfs", image_generate_initramfs},
+                                   {"kernel_cmdline", image_kernel_cmdline}}},
             {"selection", toml::table{{"packages", std::move(pkgs)}}}};
 
         if (!mirrors.empty())

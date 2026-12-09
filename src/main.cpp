@@ -11,9 +11,11 @@
 #include "alfs/runner/PackageManifest.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/SourcePrefetcher.hpp"
+#include "alfs/runner/ImageBuilder.hpp"
 #include <CLI/CLI.hpp>
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -243,6 +245,33 @@ int main(int argc, char **argv)
     prefetch_cmd->add_flag("--verify-only", prefetch_verify_only,
                            "Verify local sources and cache without downloading");
 
+    std::string image_plan_path = "build-plan";
+    std::string image_rootfs = "/mnt/lfs";
+    std::string image_logs = "./logs";
+    std::string image_output;
+    std::string image_format;
+    std::string image_boot;
+    std::string image_size;
+    std::string image_cmdline;
+    std::uint64_t image_esp_size = 0;
+    bool image_no_initramfs = false;
+    bool image_dry_run = false;
+    auto *image_cmd = app.add_subcommand("image", "Create a rootless bootable disk image from a built rootfs");
+    image_cmd->add_option("-p,--plan", image_plan_path, "Input build-plan directory");
+    image_cmd->add_option("-c,--config", cfg_path, "Optional distro configuration");
+    image_cmd->add_option("--rootfs", image_rootfs, "Built target root filesystem");
+    image_cmd->add_option("--logs", image_logs, "Build logs and ownership-map directory");
+    auto *image_output_option = image_cmd->add_option("-o,--output", image_output, "Output disk image file");
+    auto *image_format_option = image_cmd->add_option("-f,--format", image_format, "Image format: raw or qcow2")
+        ->check(CLI::IsMember(std::vector<std::string>{"raw", "qcow2"}));
+    auto *image_boot_option = image_cmd->add_option("--boot", image_boot, "Boot mode: hybrid, uefi, or bios")
+        ->check(CLI::IsMember(std::vector<std::string>{"hybrid", "uefi", "bios"}));
+    image_cmd->add_flag("--no-initramfs", image_no_initramfs, "Do not generate an initramfs when none exists");
+    image_cmd->add_option("--size", image_size, "Disk size, for example auto, 4G, or 8192M");
+    image_cmd->add_option("--esp-size", image_esp_size, "EFI System Partition size in MiB")->check(CLI::PositiveNumber);
+    image_cmd->add_option("--cmdline", image_cmdline, "Kernel command line for the generated image");
+    image_cmd->add_flag("--dry-run", image_dry_run, "Print the planned image layout without writing files");
+
     CLI11_PARSE(app, argc, argv);
     build_opts.cascade_rebuild = !no_cascade;
 
@@ -429,6 +458,33 @@ int main(int argc, char **argv)
             cfg.apply_system_overrides(plan.system);
             alfs::runner::Executor exec(build_opts);
             return exec.execute_plan(plan) ? 0 : 1;
+        }
+        else if (*image_cmd)
+        {
+            alfs::core::DistroConfig cfg;
+            if (std::filesystem::exists(cfg_path))
+                cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
+            const auto plan = alfs::core::load_build_plan(image_plan_path);
+            alfs::runner::ImageBuildOptions image_options;
+            image_options.rootfs_dir = image_rootfs;
+            image_options.sources_dir = std::filesystem::path(image_rootfs) / "sources";
+            image_options.log_dir = image_logs;
+            image_options.output_file = image_output_option->count() > 0
+                                            ? std::filesystem::path(image_output)
+                                            : std::filesystem::path(cfg.image_output);
+            image_options.format = alfs::runner::parse_image_format(
+                image_format_option->count() > 0 ? image_format : cfg.image_format);
+            image_options.format_explicit = image_format_option->count() > 0;
+            image_options.boot_mode = alfs::runner::parse_boot_mode(
+                image_boot_option->count() > 0 ? image_boot : cfg.image_boot_mode);
+            image_options.generate_initramfs = cfg.image_generate_initramfs && !image_no_initramfs;
+            image_options.disk_size = image_size.empty() ? cfg.image_size : image_size;
+            image_options.esp_size_mb = image_esp_size == 0 ? cfg.image_esp_size_mb : image_esp_size;
+            image_options.kernel_cmdline = image_cmdline.empty() ? cfg.image_kernel_cmdline : image_cmdline;
+            image_options.target_arch = plan.target_arch.empty() ? cfg.target_arch : plan.target_arch;
+            image_options.root_fstype = cfg.root_fstype;
+            image_options.dry_run = image_dry_run;
+            alfs::runner::ImageBuilder{}.build(plan, image_options);
         }
         else if (*status_cmd)
         {

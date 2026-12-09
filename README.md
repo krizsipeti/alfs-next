@@ -103,7 +103,7 @@ select additional content. Package menus follow the book's part and chapter
 titles, with package titles shown as selectable entries; grouped sections such
 as Xorg Input Drivers appear as nested menus. The package browser occupies the
 upper part of the menu, with Distribution, System & Locale (Ch. 8–9), Kernel
-& Storage (Ch. 10), Build, and Dependencies settings grouped below it;
+& Storage (Ch. 10), Build, Dependencies, and Disk Image settings grouped below it;
 selecting a settings group opens its own submenu.
 Search results are global across books and temporarily leave the hierarchical
 folder path. Clearing search, pressing Escape after editing, or pressing
@@ -393,6 +393,22 @@ measured packages. Use `--all` to include every package in execution order;
 directory. Older schema-v7 checkpoints without timing or disk-delta fields
 remain readable, but those actual measurements are shown as unavailable.
 
+The `[image]` table configures the image output path and format (`raw` or
+`qcow2`), boot mode (`hybrid`, `uefi`, or `bios`), disk size (`auto`, e.g.
+`4G` or `8192M`), ESP size in MiB, initramfs generation, and kernel command
+line. The `image` command stages the built rootfs without `sources/` or `tmp/`,
+creates a GPT disk image, and applies recorded target ownership without host
+root privileges:
+
+```sh
+./build/alfs-builder image --plan build-plan --rootfs /mnt/lfs --logs ./logs \
+    --output ./alfs-disk.img --boot hybrid --dry-run
+```
+
+Use `--format`, `--boot`, `--size`, `--esp-size`, `--cmdline`, and
+`--no-initramfs` to override `[image]`; `--dry-run` prints the planned GPT
+layout without writing disk or rootfs data.
+
 Build execution changes the target root filesystem and writes the output
 archive. Review the plan and commands before running it. The archive is
 intended to be extracted as root onto the installation mount point; it excludes
@@ -413,3 +429,4 @@ the build `sources` directory.
 | `files` | List installed files recorded for a package (`<node_id>`, `--logs`, `--json`) |
 | `owner` | Find which package manifest owns a rootfs path (`<path>`, `--logs`) |
 | `pack` | Export binary packages (`tar.zst`, `deb`, `pacman`) from saved manifests (`--plan`, `--rootfs`, `--logs`, `--format`, `--out`) |
+| `image` | Create a rootless bootable GPT disk image from a built rootfs (`--plan`, `--rootfs`, `--logs`, `--output`, `--format`, `--boot`, `--size`, `--esp-size`, `--cmdline`, `--no-initramfs`, `--dry-run`) |
