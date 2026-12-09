@@ -159,6 +159,12 @@ int main(int argc, char **argv)
         "--strip", build_opts.strip_binaries,
         "Strip debug symbols from binaries and libraries after the build");
     build_cmd->add_flag(
+        "--save-temp-system", build_opts.save_temp_system,
+        "Save a temporary rootfs archive after Chapter 7 chroot setup");
+    auto *temp_system_output_option = build_cmd->add_option(
+        "--temp-system-output", build_opts.temp_system_output,
+        "Output path for the temporary Chapter 7 system archive");
+    build_cmd->add_flag(
         "--no-track-files", no_track_files,
         "Disable per-package installed file tracking");
     auto *pkg_format_opt = build_cmd->add_option(
@@ -450,6 +456,12 @@ int main(int argc, char **argv)
                     cfg.del_la_files || build_opts.del_la_files;
                 build_opts.strip_binaries =
                     cfg.strip_binaries || build_opts.strip_binaries;
+                build_opts.save_temp_system =
+                    cfg.save_temp_system || build_opts.save_temp_system;
+                if (temp_system_output_option->count() == 0)
+                {
+                    build_opts.temp_system_output = cfg.temp_system_output;
+                }
                 build_opts.track_files = cfg.track_files && !no_track_files;
                 const std::string effective_pkg_fmt =
                     pkg_format_opt->count() > 0 ? build_pkg_format

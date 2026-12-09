@@ -98,6 +98,8 @@ namespace alfs::core
             read_value(*build, "source_cache_dir", cfg.source_cache_dir);
             read_value(*build, "del_la_files", cfg.del_la_files);
             read_value(*build, "strip", cfg.strip_binaries);
+            read_value(*build, "save_temp_system", cfg.save_temp_system);
+            read_value(*build, "temp_system_output", cfg.temp_system_output);
             read_value(*build, "track_files", cfg.track_files);
             read_value(*build, "package_format", cfg.package_format);
             read_value(*build, "package_dir", cfg.package_dir);
@@ -252,6 +254,8 @@ namespace alfs::core
                           {"source_cache_dir", source_cache_dir},
                           {"del_la_files", del_la_files},
                           {"strip", strip_binaries},
+                          {"save_temp_system", save_temp_system},
+                          {"temp_system_output", temp_system_output},
                           {"track_files", track_files},
                           {"package_format", package_format},
                           {"package_dir", package_dir},

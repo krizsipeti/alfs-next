@@ -247,8 +247,12 @@ machine with network access and built later from the local cache only.
 Use `--output` to choose another `.tar.zst` artifact path. The archive includes
 an `ALFS-BUILD.json` manifest with the profile and source-book revisions. To
 print commands without executing them, use `--dry-run`; dry runs do not create
-an artifact or change resume state. Package test suites are skipped unless
-enabled in the config or with `--tests`. Build command output is captured in
+an artifact or change resume state. Package test suites are skipped by default.
+Set `[build].test_level` to `"none"`, `"critical"`, or `"all"`; the same values
+are accepted by `--test-level`, while `--tests` remains shorthand for `all`.
+The `critical` level runs tests only for core LFS/MLFS toolchain packages
+(glibc, binutils, GCC, GMP, MPFR, and MPC), excluding pass-1/pass-2 cross-tools.
+Build command output is captured in
 `logs/packages/<node-id>.log`; by default the terminal shows concise status
 lines and the final 40 log lines on failure. Pass `--verbose` to also stream
 full command output to the terminal. Dry runs do not create package log files
@@ -266,6 +270,13 @@ as `root:root`; `/sources` and `/tmp` ownership entries are excluded.
 Use `--del-la-files` to remove obsolete `.la` files from `/usr/lib` and
 `/usr/local/lib` after each successful chroot package build. `ImageMagick`
 subdirectories are excluded from cleanup.
+
+Use `--strip` (or `[build].strip = true`) to strip debug symbols from static
+libraries, shared libraries, and executable files after all packages finish.
+Shared libraries and executables are copied and stripped beside their targets
+before being atomically replaced, so active files are not modified in place.
+If `strip` is not installed inside the target system, the build warns and
+continues without stripping.
 
 Per-package file tracking is enabled by default (`[build].track_files = true`;
 pass `--no-track-files` to disable). For each chroot package build, `alfs-builder`
@@ -339,6 +350,14 @@ readable `/etc/profile.d/*.sh` files so add-on environment setup such as
 `xorg-env` persists across packages; host-cross-toolchain (`HostCrossUser`)
 steps do not source host profile scripts.
 
+Use `--save-temp-system` (or `[build].save_temp_system = true`) to archive the
+rootfs immediately after Chapter 7 setup and before the first chroot package.
+The default path is `./alfs-temp-system.tar.zst`; override it with
+`--temp-system-output` or `[build].temp_system_output`. This snapshot uses the
+normal rootfs exporter (including `ALFS-BUILD.json` and ownership mapping,
+excluding `/sources`) and its checkpoint marker prevents regeneration on
+subsequent `--resume` runs.
+
 Before `ch-bootable-kernel`, the build creates missing Chapters 9–10
 configuration files: `/etc/hostname`, `/etc/hosts`, `/etc/locale.conf`,
 `/etc/vconsole.conf`, `/etc/os-release`, `/etc/lsb-release`, `/etc/profile`,
@@ -363,6 +382,16 @@ settings must still match:
 ./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --resume
 ```
 
+To stop cleanly before a specific package and continue later, pass
+`--break-at <node_id>`. All earlier package progress is checkpointed; the
+selected package is not run and the final rootfs archive is not exported until
+a later `--resume` build without `--break-at`:
+
+```sh
+./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --break-at lfs:ch-system-gcc
+./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --resume
+```
+
 Inspect the saved progress and preview the actions a resumed build would take
 without changing the root filesystem or checkpoint:
 
@@ -371,8 +400,8 @@ without changing the root filesystem or checkpoint:
 ```
 
 `status` reads `distro.toml` when it exists to apply the configured default for
-package tests. Use `--config` to choose another config file, `--tests` to force
-test suites on for the preview, `--no-cascade` to omit transitive dependent
+package tests. Use `--config` to choose another config file, `--test-level` (or
+the `--tests` shorthand) to select tests for the preview, `--no-cascade` to omit transitive dependent
 rebuilds, and `--verbose` to list skipped nodes as well as nodes that will
 build or rebuild. `--plan`, `--rootfs`, and `--logs` select the plan directory,
 target rootfs, and checkpoint directory respectively. The report includes the

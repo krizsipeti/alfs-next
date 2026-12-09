@@ -28,6 +28,8 @@ namespace alfs::runner
         bool bootstrap_completed = false;
         bool chroot_setup_completed = false;
         bool system_config_completed = false;
+        /// @brief Whether the configured temporary Chapter 7 system archive was exported.
+        bool temp_system_saved = false;
         nlohmann::json packages = nlohmann::json::object();
     };
 

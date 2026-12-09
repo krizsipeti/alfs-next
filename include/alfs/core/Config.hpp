@@ -101,6 +101,10 @@ namespace alfs::core
         bool del_la_files = false;
         /// @brief Strips debug symbols from binaries and libraries after the build completes.
         bool strip_binaries = false;
+        /// @brief Saves a rootfs archive immediately after Chapter 7 setup completes.
+        bool save_temp_system = false;
+        /// @brief Destination path for the temporary Chapter 7 rootfs snapshot.
+        std::string temp_system_output = "./alfs-temp-system.tar.zst";
         /// @brief Records per-package installed file manifests in logs/manifests/.
         bool track_files = true;
         /// @brief Binary package output format ("none", "tar.zst", "deb", or "pacman").

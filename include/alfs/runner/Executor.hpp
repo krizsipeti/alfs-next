@@ -35,6 +35,10 @@ namespace alfs::runner
         bool del_la_files = false;
         /// @brief Strips debug symbols from binaries and libraries after all packages build.
         bool strip_binaries = false;
+        /// @brief Saves a rootfs archive immediately after Chapter 7 setup completes.
+        bool save_temp_system = false;
+        /// @brief Destination path for the temporary Chapter 7 rootfs snapshot.
+        std::filesystem::path temp_system_output = "./alfs-temp-system.tar.zst";
         /// @brief Tracks per-package installed files via rootfs snapshot diffing.
         bool track_files = true;
         /// @brief Binary package format to export after chroot package builds.

@@ -782,6 +782,10 @@ namespace alfs::tui
             "Strip debug symbols from binaries and libraries",
             &config.strip_binaries,
             mc_checkbox_option());
+        auto toggle_save_temp_system = Checkbox(
+            "Save temporary system snapshot after Chapter 7 setup",
+            &config.save_temp_system,
+            mc_checkbox_option());
         auto toggle_track_files = Checkbox(
             "Track installed files per package",
             &config.track_files,
@@ -813,6 +817,9 @@ namespace alfs::tui
             &package_formats, &selected_package_format, pkg_fmt_opt);
         auto package_dir_input = Input(
             &config.package_dir, "./packages", mc_input_option());
+        auto temp_system_output_input = Input(
+            &config.temp_system_output, "./alfs-temp-system.tar.zst",
+            mc_input_option());
         bool updating_optimization_preset = false;
         /// @brief Populates optimization inputs when a built-in preset is selected.
         ///
@@ -1018,9 +1025,11 @@ namespace alfs::tui
             test_level_selector,
             toggle_del_la_files,
             toggle_strip_binaries,
+            toggle_save_temp_system,
             toggle_track_files,
             package_format_selector,
-            package_dir_input});
+            package_dir_input,
+            temp_system_output_input});
         /// @brief Renders build, test, source-cache, and optimization settings.
         ///
         /// @return The Build settings page.
@@ -1044,10 +1053,13 @@ namespace alfs::tui
                        test_level_selector->Render(),
                        toggle_del_la_files->Render(),
                        toggle_strip_binaries->Render(),
+                       toggle_save_temp_system->Render(),
                        toggle_track_files->Render(),
                        text("Binary package format"),
                        package_format_selector->Render(),
-                       render_input_row("Package output directory:", package_dir_input)}) |
+                       render_input_row("Package output directory:", package_dir_input),
+                       render_input_row("Temp system snapshot path:",
+                                        temp_system_output_input)}) |
                    flex | kMcPanelBackground | kMcFrame; });
 
         auto dependencies_page_content = Container::Vertical({
@@ -1124,6 +1136,7 @@ namespace alfs::tui
             optimization_cflags_input,
             optimization_cxxflags_input, optimization_ldflags_input,
             optimization_rustflags_input,
+            temp_system_output_input,
             hostname_input, timezone_input, locale_input, keymap_input,
             paper_size_input, kernel_config_input, root_device_input,
             root_fstype_input, network_device_input, ip_address_input,
@@ -1150,6 +1163,11 @@ namespace alfs::tui
                 return false;
             }
             config.run_tests = config.test_level != "none";
+            if (config.temp_system_output.empty())
+            {
+                config_error = "Temporary system snapshot path must not be empty.";
+                return false;
+            }
             std::uint64_t parsed_esp_size = 0;
             const auto esp_parse = std::from_chars(image_esp_size_text.data(),
                 image_esp_size_text.data() + image_esp_size_text.size(), parsed_esp_size);

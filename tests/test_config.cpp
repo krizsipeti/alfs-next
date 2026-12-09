@@ -23,6 +23,8 @@ int main()
     assert(default_config.test_level == "none");
     assert(!default_config.run_tests);
     assert(!default_config.strip_binaries);
+    assert(!default_config.save_temp_system);
+    assert(default_config.temp_system_output == "./alfs-temp-system.tar.zst");
 
     const auto config_path = std::filesystem::temp_directory_path() /
                              ("alfs-next-config-" +
@@ -41,6 +43,8 @@ profile = "glfs"
 [build]
 run_tests = true
 strip = true
+save_temp_system = true
+temp_system_output = "./test-temp-system.tar.zst"
 cache_dir = "./test-source-cache"
 source_cache_dir = "/var/cache/alfs/prefetched"
 del_la_files = true
@@ -106,6 +110,8 @@ glfs_branch = ""
     assert(config.test_level == "all");
     assert(config.run_tests);
     assert(config.strip_binaries);
+    assert(config.save_temp_system);
+    assert(config.temp_system_output == "./test-temp-system.tar.zst");
     assert(config.cache_dir == "./test-source-cache");
     assert(config.source_cache_dir == "/var/cache/alfs/prefetched");
     assert(config.mirrors.size() == 2);
@@ -218,6 +224,8 @@ glfs_branch = ""
     assert(saved_config.test_level == "all");
     assert(saved_config.run_tests);
     assert(saved_config.strip_binaries);
+    assert(saved_config.save_temp_system);
+    assert(saved_config.temp_system_output == "./test-temp-system.tar.zst");
     assert(saved_config.cache_dir == "./test-source-cache");
     assert(saved_config.source_cache_dir == "/var/cache/alfs/prefetched");
     assert(saved_config.mirrors.size() == 2);

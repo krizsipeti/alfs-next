@@ -211,6 +211,8 @@ namespace alfs::runner
         opts.log_dir = std::filesystem::absolute(opts.log_dir).lexically_normal();
         opts.opt_blacklist_path =
             std::filesystem::absolute(opts.opt_blacklist_path).lexically_normal();
+        opts.temp_system_output =
+            std::filesystem::absolute(opts.temp_system_output).lexically_normal();
         if (!opts.cache_dir.empty())
         {
             opts.cache_dir = std::filesystem::absolute(opts.cache_dir).lexically_normal();
@@ -282,6 +284,7 @@ namespace alfs::runner
             checkpoint.at("chroot_setup_completed").get<bool>();
         progress.system_config_completed =
             checkpoint.at("system_config_completed").get<bool>();
+        progress.temp_system_saved = checkpoint.value("temp_system_saved", false);
         progress.packages = checkpoint.at("packages");
         return progress;
     }

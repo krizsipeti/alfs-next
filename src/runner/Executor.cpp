@@ -83,6 +83,7 @@ namespace alfs::runner
                 {"bootstrap_completed", progress.bootstrap_completed},
                 {"chroot_setup_completed", progress.chroot_setup_completed},
                 {"system_config_completed", progress.system_config_completed},
+                {"temp_system_saved", progress.temp_system_saved},
                 {"packages", progress.packages}};
             output << checkpoint.dump(2) << '\n';
             output.close();
@@ -2381,6 +2382,28 @@ done
                     progress.chroot_setup_completed = true;
                     save_build_progress(checkpoint_path, opts_.rootfs_dir,
                                         opts_.sources_dir, plan, progress);
+                }
+
+                if (opts_.save_temp_system && !progress.temp_system_saved)
+                {
+                    if (opts_.dry_run)
+                    {
+                        std::cout << "[DRY-RUN SNAPSHOT] Saving temporary system archive to "
+                                  << opts_.temp_system_output << '\n';
+                        progress.temp_system_saved = true;
+                    }
+                    else
+                    {
+                        std::cout << "[SNAPSHOT] Saving temporary system archive to "
+                                  << opts_.temp_system_output << "...\n";
+                        export_rootfs(
+                            plan, opts_.rootfs_dir, opts_.temp_system_output,
+                            opts_.log_dir / "ownership-map.tsv");
+                        progress.temp_system_saved = true;
+                        save_build_progress(
+                            checkpoint_path, opts_.rootfs_dir,
+                            opts_.sources_dir, plan, progress);
+                    }
                 }
             }
 

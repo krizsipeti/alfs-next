@@ -494,6 +494,73 @@ namespace
         require(fs::is_regular_file(chroot_options.output_file),
                 "Build should export its rootfs after strip is unavailable");
     }
+
+    /// @brief Saves the Chapter 7 snapshot once and reuses it on resume.
+    ///
+    /// @param test_root Temporary directory reserved for the snapshot test.
+    /// @return None.
+    /// @throws std::runtime_error If setup, package execution, checkpointing, or export fails.
+    void test_temp_system_snapshot_after_chroot_setup(const fs::path &test_root)
+    {
+        const fs::path snapshot_directory = test_root / "temp-system-snapshot";
+        alfs::core::BuildPlan plan;
+        plan.host_requirements_book = "lfs";
+        plan.host_requirements_script =
+            "#!/bin/bash\nver_check() { :; }\ntrue\n";
+        plan.chroot_setup_commands = {
+            "printf 'chapter7-ready\\n' > /chapter7-ready"};
+
+        alfs::core::PackageNode package;
+        package.node_id = "test:after-chapter-7";
+        package.name = package.node_id;
+        package.context = alfs::core::ExecContext::ChrootRoot;
+        package.steps.push_back({
+            alfs::core::CommandRole::Build,
+            {"test -f /chapter7-ready && printf 'package-ran\\n' > /package-ran"},
+            false});
+        plan.execution_order.push_back(package.node_id);
+        plan.nodes.emplace(package.node_id, package);
+
+        alfs::runner::BuildOptions options;
+        options.rootfs_dir = snapshot_directory / "rootfs";
+        options.sources_dir = options.rootfs_dir / "sources";
+        options.log_dir = snapshot_directory / "logs";
+        options.output_file = snapshot_directory / "rootfs.tar.zst";
+        options.save_temp_system = true;
+        options.temp_system_output =
+            snapshot_directory / "alfs-temp-system.tar.zst";
+        test_helpers::prepare_chroot_bash(options.rootfs_dir);
+
+        alfs::runner::Executor executor(options);
+        require(executor.execute_plan(plan),
+                "Build should complete after saving the temporary system snapshot");
+        require(fs::is_regular_file(options.temp_system_output),
+                "Chapter 7 setup should produce the temporary system archive");
+        require(fs::is_regular_file(options.rootfs_dir / "chapter7-ready") &&
+                    fs::is_regular_file(options.rootfs_dir / "package-ran"),
+                "Chroot setup must complete before the package executes");
+
+        nlohmann::json checkpoint;
+        {
+            std::ifstream checkpoint_file(options.log_dir / "build-state.json");
+            checkpoint_file >> checkpoint;
+        }
+        require(checkpoint["chroot_setup_completed"] == true &&
+                    checkpoint["temp_system_saved"] == true,
+                "Checkpoint should mark Chapter 7 setup and snapshot export complete");
+
+        const auto old_timestamp =
+            fs::file_time_type::clock::now() - std::chrono::hours(2);
+        fs::last_write_time(options.temp_system_output, old_timestamp);
+        const auto snapshot_timestamp =
+            fs::last_write_time(options.temp_system_output);
+        options.resume = true;
+        alfs::runner::Executor resumed_executor(options);
+        require(resumed_executor.execute_plan(plan),
+                "Resuming should complete without regenerating the saved snapshot");
+        require(fs::last_write_time(options.temp_system_output) == snapshot_timestamp,
+                "Resume must not regenerate an already-saved temporary system archive");
+    }
 }
 
 /// @brief Verifies source downloads, persistent caching, extraction, cleanup, and checkpoints.
@@ -1823,6 +1890,7 @@ int main()
         "Optimization flags should be absent for host and blacklisted builds and exported to eligible chroot builds");
 
     test_optional_debug_symbol_stripping(temp_root);
+    test_temp_system_snapshot_after_chroot_setup(temp_root);
 
     fs::remove_all(temp_root);
     std::cout << "Source artifact lifecycle test passed!\n";
