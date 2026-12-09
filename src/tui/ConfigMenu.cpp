@@ -720,6 +720,8 @@ namespace alfs::tui
 
         InputOption search_opt;
         search_opt.transform = mc_input_option().transform;
+        // The search filter is a single-line field; never let Return insert a newline.
+        search_opt.multiline = false;
         search_opt.on_change = [&]
         {
             browser.set_search_query(browser.search_query);
@@ -1660,9 +1662,7 @@ namespace alfs::tui
              system_page, kernel_page, image_page},
             &active_settings_page);
 
-        auto package_browser_content = Container::Vertical({
-            search_box,
-            package_tabs});
+        auto package_browser_content = Container::Vertical({package_tabs});
         auto package_browser = Renderer(package_browser_content, [&]
                                         {
             const std::size_t book_index = static_cast<std::size_t>(active_book);
@@ -1692,7 +1692,7 @@ namespace alfs::tui
             &active_main_page);
 
         const Components text_inputs = {
-            search_box, name_input, architecture_input, custom_file_input, jobs_input,
+            name_input, architecture_input, custom_file_input, jobs_input,
             cache_dir_input, source_cache_dir_input, package_dir_input,
             optimization_cflags_input,
             optimization_cxxflags_input, optimization_ldflags_input,
@@ -1881,6 +1881,7 @@ namespace alfs::tui
         auto layout = Container::Vertical({
             book_navigation,
             main_pages,
+            Maybe(search_box, &show_search_modal),
             Maybe(selection_modal_events, &show_selection_modal),
             Container::Horizontal({btn_save, btn_quit})});
 
