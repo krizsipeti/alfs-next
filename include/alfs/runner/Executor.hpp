@@ -3,6 +3,7 @@
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include <filesystem>
+#include <map>
 #include <string>
 
 namespace alfs::runner
@@ -16,6 +17,10 @@ namespace alfs::runner
         std::filesystem::path log_dir = "./logs";
         /// @brief Optional persistent directory for downloaded source artifacts.
         std::filesystem::path cache_dir;
+        /// @brief Optional host directory of prefetched sources checked before downloads.
+        std::filesystem::path source_cache_dir;
+        /// @brief Original URL prefixes mapped to replacement mirror prefixes.
+        std::map<std::string, std::string> mirrors;
         int jobs = 4;
         bool run_tests = false;
         bool dry_run = false;

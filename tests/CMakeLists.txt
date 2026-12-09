@@ -55,3 +55,8 @@ add_executable(test_package_export test_package_export.cpp)
 target_link_libraries(test_package_export PRIVATE alfs_core)
 target_compile_definitions(test_package_export PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_test(NAME PackageExportTest COMMAND test_package_export)
+
+add_executable(test_prefetch test_prefetch.cpp)
+target_link_libraries(test_prefetch PRIVATE alfs_core)
+target_compile_definitions(test_prefetch PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
+add_test(NAME SourcePrefetcherTest COMMAND test_prefetch)

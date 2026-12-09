@@ -166,6 +166,11 @@ namespace alfs::runner
         {
             opts.cache_dir = std::filesystem::absolute(opts.cache_dir).lexically_normal();
         }
+        if (!opts.source_cache_dir.empty())
+        {
+            opts.source_cache_dir =
+                std::filesystem::absolute(opts.source_cache_dir).lexically_normal();
+        }
         return opts;
     }
 

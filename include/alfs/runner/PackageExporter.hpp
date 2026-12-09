@@ -67,6 +67,14 @@ namespace alfs::runner
 
     /// @brief Rewrites POSIX/PAX tar headers in `input_tar` with ownership from `ownership` and `account_names`.
     ///
+    /// Archive member headers are decoded with octal and GNU base-256 numeric
+    /// fields, and PAX (`x`), GNU long-name (`L`) and GNU long-link (`K`)
+    /// extension headers are carried over so the member path is resolved before
+    /// ownership lookup. Rewritten members receive octal `uid`/`gid` fields,
+    /// 32-byte `uname`/`gname` names resolved from `account_names`, and a PAX
+    /// ownership extension injecting `uid`, `gid`, `uname` and `gname` records so
+    /// archives stay correct for IDs that overflow the header fields.
+    ///
     /// @param input_tar Path to the input POSIX tar archive.
     /// @param output_tar Path to the output ownership-rewritten tar archive.
     /// @param ownership Map from normalized in-chroot path to ArchiveOwnership.

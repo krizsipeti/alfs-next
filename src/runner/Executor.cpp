@@ -1,7 +1,9 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Optimization.hpp"
+#include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+#include "alfs/runner/SourcePrefetcher.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/parser/HostRequirements.hpp"
 #include <curl/curl.h>
@@ -46,6 +48,9 @@ namespace alfs::runner
 {
     namespace
     {
+        /// @brief Maximum workers used to download one package's missing artifacts.
+        constexpr std::size_t kMaxPackageDownloadWorkers = 4;
+
         /// @brief Atomically saves setup and package-level build state.
         ///
         /// @param checkpoint_path Path to the JSON state file.
@@ -722,10 +727,11 @@ namespace alfs::runner
                     curl_easy_strerror(init_result));
         }
 
-        /// @brief Downloads one source artifact with bounded retries and backoff.
+        /// @brief Downloads one source artifact from a candidate URL with bounded retries.
         ///
         /// @param node Package referencing the source artifact.
-        /// @param artifact Source URL and filename to download.
+        /// @param artifact Source artifact whose filename and label describe the transfer.
+        /// @param url Candidate download URL, either a mirror or the upstream location.
         /// @param part_path Temporary destination for the download.
         /// @param output_mutex Mutex protecting shared terminal progress output.
         /// @param completed_count Atomic counter for artifacts whose transfers completed.
@@ -734,6 +740,7 @@ namespace alfs::runner
         /// @throws std::runtime_error If the transfer or temporary-file operation fails.
         void download_artifact(const core::PackageNode &node,
                                const core::SourceArtifact &artifact,
+                               const std::string &url,
                                const std::filesystem::path &part_path,
                                std::mutex &output_mutex,
                                std::atomic_size_t &completed_count,
@@ -803,7 +810,7 @@ namespace alfs::runner
                 progress.last_percent = -1;
                 progress.last_dlnow = -1;
 
-                curl_easy_setopt(curl.get(), CURLOPT_URL, artifact.url.c_str());
+                curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
                 curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
                 curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
                 curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
@@ -1529,166 +1536,6 @@ namespace alfs::runner
                     std::isspace(static_cast<unsigned char>(trimmed[4])));
         }
 
-        constexpr std::size_t kTarBlockSize = 512;
-
-        /// @brief Stores the numeric ownership to apply to one archive path.
-        struct ArchiveOwnership
-        {
-            std::uint64_t uid = 0;
-            std::uint64_t gid = 0;
-        };
-
-        /// @brief Holds account names used to populate POSIX tar owner fields.
-        struct ArchiveAccountNames
-        {
-            std::map<std::uint64_t, std::string> users;
-            std::map<std::uint64_t, std::string> groups;
-        };
-
-        /// @brief Preserves an extended tar header until its member path is known.
-        struct PendingTarExtension
-        {
-            std::vector<char> bytes;
-        };
-
-        /// @brief Reads one fixed-size tar block.
-        ///
-        /// @param input Input tar stream.
-        /// @param block Destination block.
-        /// @return True when a complete block was read, false at clean EOF.
-        /// @throws std::runtime_error If the archive ends in a partial block.
-        bool read_tar_block(
-            std::istream &input,
-            std::array<char, kTarBlockSize> &block)
-        {
-            input.read(block.data(), static_cast<std::streamsize>(block.size()));
-            if (input.gcount() == 0 && input.eof())
-                return false;
-            if (input.gcount() != static_cast<std::streamsize>(block.size()))
-                throw std::runtime_error("Truncated tar archive header.");
-            return true;
-        }
-
-        /// @brief Decodes a POSIX octal or positive base-256 tar number.
-        ///
-        /// @param field Numeric field bytes.
-        /// @param width Number of bytes in the field.
-        /// @return Decoded unsigned value.
-        /// @throws std::runtime_error If the field is malformed or overflows.
-        std::uint64_t parse_tar_number(const char *field, std::size_t width)
-        {
-            if (width == 0)
-                throw std::runtime_error("Invalid zero-width tar number.");
-            if ((static_cast<unsigned char>(field[0]) & 0x80U) != 0)
-            {
-                std::uint64_t value =
-                    static_cast<unsigned char>(field[0]) & 0x7fU;
-                for (std::size_t index = 1; index < width; ++index)
-                {
-                    if (value >
-                        (std::numeric_limits<std::uint64_t>::max() >> 8U))
-                        throw std::runtime_error("Tar numeric field overflows.");
-                    value = (value << 8U) |
-                            static_cast<unsigned char>(field[index]);
-                }
-                return value;
-            }
-
-            std::uint64_t value = 0;
-            bool found_digit = false;
-            for (std::size_t index = 0; index < width; ++index)
-            {
-                const unsigned char character =
-                    static_cast<unsigned char>(field[index]);
-                if (character == '\0' || character == ' ')
-                {
-                    if (found_digit)
-                        break;
-                    continue;
-                }
-                if (character < '0' || character > '7')
-                    throw std::runtime_error("Malformed octal tar number.");
-                found_digit = true;
-                if (value >
-                    (std::numeric_limits<std::uint64_t>::max() -
-                     static_cast<std::uint64_t>(character - '0')) /
-                        8U)
-                    throw std::runtime_error("Tar numeric field overflows.");
-                value = value * 8U + static_cast<std::uint64_t>(character - '0');
-            }
-            return value;
-        }
-
-        /// @brief Writes an unsigned value as a POSIX tar numeric field.
-        ///
-        /// @param field Destination field.
-        /// @param width Number of bytes in the field.
-        /// @param value Unsigned value to encode.
-        /// @throws std::runtime_error If the value cannot fit the tar field.
-        void write_tar_number(char *field, std::size_t width, std::uint64_t value)
-        {
-            if (width < 2)
-                throw std::runtime_error("Invalid tar numeric field width.");
-            const unsigned int octal_bits =
-                static_cast<unsigned int>((width - 1) * 3);
-            const std::uint64_t max_octal =
-                octal_bits >= 64
-                    ? std::numeric_limits<std::uint64_t>::max()
-                    : (std::uint64_t{1} << octal_bits) - 1;
-            std::fill(field, field + width, '\0');
-            if (value <= max_octal)
-            {
-                std::size_t position = width - 1;
-                while (position > 0)
-                {
-                    field[--position] =
-                        static_cast<char>('0' + (value & std::uint64_t{7}));
-                    value >>= 3U;
-                }
-                return;
-            }
-
-            std::fill(field, field + width, '\0');
-            for (std::size_t position = width; position > 1; --position)
-            {
-                field[position - 1] = static_cast<char>(value & 0xffU);
-                value >>= 8U;
-            }
-            if (value > 0x7fU)
-                throw std::runtime_error("Ownership value exceeds tar field capacity.");
-            field[0] = static_cast<char>(0x80U | value);
-        }
-
-        /// @brief Decodes a NUL-terminated tar header string.
-        ///
-        /// @param field String field in a tar header.
-        /// @param width Field capacity.
-        /// @return Decoded field contents.
-        /// @throws None.
-        std::string tar_header_string(const char *field, std::size_t width)
-        {
-            std::size_t length = 0;
-            while (length < width && field[length] != '\0')
-                ++length;
-            while (length > 0 && field[length - 1] == ' ')
-                --length;
-            return std::string(field, length);
-        }
-
-        /// @brief Combines the name and prefix fields of a POSIX tar header.
-        ///
-        /// @param header Tar header block.
-        /// @return Relative member name represented by the header.
-        /// @throws None.
-        std::string tar_header_path(const std::array<char, kTarBlockSize> &header)
-        {
-            const std::string name = tar_header_string(header.data(), 100);
-            const std::string prefix = tar_header_string(header.data() + 345, 155);
-            if (prefix.empty())
-                return name;
-            return prefix + "/" + name;
-        }
-
         /// @brief Converts a tar member name or chroot path to an absolute rootfs key.
         ///
         /// @param path Archive member path or in-chroot path.
@@ -1849,413 +1696,6 @@ namespace alfs::runner
             return ownership;
         }
 
-        /// @brief Loads passwd or group account names keyed by their numeric IDs.
-        ///
-        /// @param account_file Rootfs account database.
-        /// @param id_field Zero-based colon-delimited field containing the numeric ID.
-        /// @param names Destination map of numeric IDs to account names.
-        /// @throws std::runtime_error If an existing database cannot be read.
-        void load_account_names(
-            const std::filesystem::path &account_file,
-            std::size_t id_field,
-            std::map<std::uint64_t, std::string> &names)
-        {
-            std::error_code exists_error;
-            if (!std::filesystem::exists(account_file, exists_error))
-            {
-                if (exists_error)
-                    throw std::runtime_error(
-                        "Unable to inspect account database " +
-                        account_file.string() + ": " +
-                        exists_error.message());
-                return;
-            }
-
-            std::ifstream input(account_file);
-            if (!input)
-                throw std::runtime_error(
-                    "Unable to read account database " +
-                    account_file.string());
-            std::string line;
-            while (std::getline(input, line))
-            {
-                std::vector<std::string_view> fields;
-                std::string_view remaining(line);
-                while (true)
-                {
-                    const std::size_t separator = remaining.find(':');
-                    fields.push_back(remaining.substr(0, separator));
-                    if (separator == std::string_view::npos)
-                        break;
-                    remaining.remove_prefix(separator + 1);
-                }
-                if (fields.size() <= id_field || fields.empty())
-                    continue;
-                std::uint64_t id = 0;
-                if (parse_decimal_id(fields[id_field], id))
-                    names.insert_or_assign(id, std::string(fields.front()));
-            }
-            if (input.bad())
-                throw std::runtime_error(
-                    "Failed while reading account database " +
-                    account_file.string());
-        }
-
-        /// @brief Loads rootfs account names for POSIX tar uname and gname fields.
-        ///
-        /// @param rootfs Target root filesystem.
-        /// @return User and group names indexed by numeric ID.
-        /// @throws std::runtime_error If account files exist but cannot be read.
-        ArchiveAccountNames load_archive_account_names(
-            const std::filesystem::path &rootfs)
-        {
-            ArchiveAccountNames names;
-            load_account_names(rootfs / "etc" / "passwd", 2, names.users);
-            load_account_names(rootfs / "etc" / "group", 2, names.groups);
-            return names;
-        }
-
-        /// @brief Reads a tar member payload and its block padding for a pending extension.
-        ///
-        /// @param input Input tar stream positioned after the extension header.
-        /// @param header Extension header block.
-        /// @param size Extension payload byte count.
-        /// @return Complete raw extension, including header and padded body.
-        /// @throws std::runtime_error If the payload is truncated or too large.
-        std::vector<char> read_tar_extension(
-            std::istream &input,
-            const std::array<char, kTarBlockSize> &header,
-            std::uint64_t size)
-        {
-            if (size > std::numeric_limits<std::size_t>::max() -
-                           (kTarBlockSize * 2))
-                throw std::runtime_error("Tar extension is too large to process.");
-            const std::uint64_t padded_size =
-                ((size + kTarBlockSize - 1) / kTarBlockSize) * kTarBlockSize;
-            if (padded_size > std::numeric_limits<std::size_t>::max() -
-                                  kTarBlockSize ||
-                padded_size > static_cast<std::uint64_t>(
-                                  std::numeric_limits<std::streamsize>::max()))
-                throw std::runtime_error("Tar extension exceeds stream capacity.");
-            std::vector<char> bytes(
-                kTarBlockSize + static_cast<std::size_t>(padded_size));
-            std::copy(header.begin(), header.end(), bytes.begin());
-            if (padded_size != 0)
-            {
-                input.read(
-                    bytes.data() + kTarBlockSize,
-                    static_cast<std::streamsize>(padded_size));
-                if (input.gcount() != static_cast<std::streamsize>(padded_size))
-                    throw std::runtime_error("Truncated tar extension payload.");
-            }
-            return bytes;
-        }
-
-        /// @brief Extracts the path override from a POSIX extended header.
-        ///
-        /// @param extension Raw extended header bytes.
-        /// @param payload_size Exact unpadded PAX payload length.
-        /// @return Last valid path attribute, or an empty string when absent.
-        /// @throws std::runtime_error If a PAX record length is malformed.
-        std::string pax_path_override(
-            const std::vector<char> &extension,
-            std::uint64_t payload_size)
-        {
-            const std::string_view payload(
-                extension.data() + kTarBlockSize,
-                static_cast<std::size_t>(payload_size));
-            std::string path;
-            std::size_t position = 0;
-            while (position < payload.size())
-            {
-                const std::size_t space = payload.find(' ', position);
-                if (space == std::string_view::npos)
-                    throw std::runtime_error("Malformed PAX record length.");
-                std::size_t record_size = 0;
-                const auto parsed = std::from_chars(
-                    payload.data() + position,
-                    payload.data() + space,
-                    record_size);
-                if (parsed.ec != std::errc{} ||
-                    parsed.ptr != payload.data() + space ||
-                    record_size == 0 ||
-                    record_size > payload.size() - position)
-                    throw std::runtime_error("Invalid PAX record length.");
-                const std::size_t body_start = space + 1;
-                const std::size_t record_end = position + record_size;
-                const std::size_t equals =
-                    payload.find('=', body_start);
-                if (equals == std::string_view::npos || equals >= record_end)
-                    throw std::runtime_error("Malformed PAX key/value record.");
-                if (payload.substr(body_start, equals - body_start) == "path")
-                {
-                    std::size_t value_end = record_end;
-                    if (value_end > equals + 1 &&
-                        payload[value_end - 1] == '\n')
-                        --value_end;
-                    path.assign(
-                        payload.substr(equals + 1, value_end - equals - 1));
-                }
-                position = record_end;
-            }
-            return path;
-        }
-
-        /// @brief Adds a correctly sized POSIX extended-header record.
-        ///
-        /// @param key PAX attribute key.
-        /// @param value Attribute value.
-        /// @param payload Output payload receiving the record.
-        /// @throws None.
-        void append_pax_record(
-            std::string_view key,
-            std::string_view value,
-            std::string &payload)
-        {
-            const std::string body =
-                std::string(key) + "=" + std::string(value) + "\n";
-            std::size_t record_size = body.size() + 2;
-            while (true)
-            {
-                const std::size_t updated_size =
-                    body.size() + std::to_string(record_size).size() + 1;
-                if (updated_size == record_size)
-                    break;
-                record_size = updated_size;
-            }
-            payload += std::to_string(record_size) + " " + body;
-        }
-
-        /// @brief Recomputes a tar header checksum after field modification.
-        ///
-        /// @param header Header to update in place.
-        /// @throws None.
-        void update_tar_header_checksum(
-            std::array<char, kTarBlockSize> &header)
-        {
-            std::fill(header.begin() + 148, header.begin() + 156, ' ');
-            unsigned long checksum = 0;
-            for (const unsigned char byte : header)
-                checksum += byte;
-            std::snprintf(
-                header.data() + 148, 7, "%06lo", checksum);
-            header[154] = '\0';
-            header[155] = ' ';
-        }
-
-        /// @brief Creates a PAX extension that overrides numeric and account ownership.
-        ///
-        /// @param ownership Numeric UID/GID to set for the following member.
-        /// @param names Rootfs account names used when available.
-        /// @return Complete padded PAX header and payload.
-        /// @throws std::runtime_error If the ownership values exceed tar field limits.
-        std::vector<char> make_ownership_pax_extension(
-            const ArchiveOwnership &ownership,
-            const ArchiveAccountNames &names)
-        {
-            std::string payload;
-            append_pax_record("uid", std::to_string(ownership.uid), payload);
-            append_pax_record("gid", std::to_string(ownership.gid), payload);
-            const auto user = names.users.find(ownership.uid);
-            if (user != names.users.end())
-                append_pax_record("uname", user->second, payload);
-            const auto group = names.groups.find(ownership.gid);
-            if (group != names.groups.end())
-                append_pax_record("gname", group->second, payload);
-
-            const std::uint64_t padded_size =
-                ((payload.size() + kTarBlockSize - 1) / kTarBlockSize) *
-                kTarBlockSize;
-            std::vector<char> bytes(
-                kTarBlockSize + static_cast<std::size_t>(padded_size), '\0');
-            std::array<char, kTarBlockSize> header{};
-            const std::string name = "PaxHeaders/ALFS-ownership";
-            std::copy(name.begin(), name.end(), header.begin());
-            write_tar_number(header.data() + 100, 8, 0644);
-            write_tar_number(header.data() + 108, 8, 0);
-            write_tar_number(header.data() + 116, 8, 0);
-            write_tar_number(header.data() + 124, 12, payload.size());
-            write_tar_number(header.data() + 136, 12, 0);
-            header[156] = 'x';
-            std::memcpy(header.data() + 257, "ustar", 5);
-            header[262] = '\0';
-            std::memcpy(header.data() + 263, "00", 2);
-            update_tar_header_checksum(header);
-            std::copy(header.begin(), header.end(), bytes.begin());
-            std::copy(
-                payload.begin(), payload.end(), bytes.begin() + kTarBlockSize);
-            return bytes;
-        }
-
-        /// @brief Writes a complete buffer and reports archive output failures.
-        ///
-        /// @param output Destination tar stream.
-        /// @param data Bytes to write.
-        /// @param size Number of bytes to write.
-        /// @throws std::runtime_error If the destination stream fails.
-        void write_tar_bytes(
-            std::ostream &output,
-            const char *data,
-            std::size_t size)
-        {
-            output.write(data, static_cast<std::streamsize>(size));
-            if (!output)
-                throw std::runtime_error("Failed while writing rewritten tar archive.");
-        }
-
-        /// @brief Copies a tar member body and block padding without buffering the file.
-        ///
-        /// @param input Input tar stream.
-        /// @param output Rewritten tar stream.
-        /// @param size Exact member payload size.
-        /// @throws std::runtime_error If the body is truncated or the output fails.
-        void copy_tar_member_body(
-            std::istream &input,
-            std::ostream &output,
-            std::uint64_t size)
-        {
-            if (size > std::numeric_limits<std::uint64_t>::max() -
-                           (kTarBlockSize - 1))
-                throw std::runtime_error("Tar member size overflows.");
-            const std::uint64_t padded_size =
-                ((size + kTarBlockSize - 1) / kTarBlockSize) *
-                kTarBlockSize;
-            std::array<char, 64 * 1024> buffer{};
-            std::uint64_t remaining = padded_size;
-            while (remaining > 0)
-            {
-                const std::size_t chunk = static_cast<std::size_t>(
-                    std::min<std::uint64_t>(remaining, buffer.size()));
-                input.read(
-                    buffer.data(), static_cast<std::streamsize>(chunk));
-                if (input.gcount() != static_cast<std::streamsize>(chunk))
-                    throw std::runtime_error("Truncated tar member payload.");
-                write_tar_bytes(output, buffer.data(), chunk);
-                remaining -= chunk;
-            }
-        }
-
-        /// @brief Rewrites member ownership while preserving tar data and other metadata.
-        ///
-        /// @param input_path Uncompressed input archive from GNU tar.
-        /// @param output_path Uncompressed archive receiving rewritten headers.
-        /// @param ownership Per-path ownership map filtered to existing rootfs entries.
-        /// @param names Account names from rootfs passwd and group databases.
-        /// @throws std::runtime_error If the archive is malformed or cannot be rewritten.
-        void rewrite_tar_ownership(
-            const std::filesystem::path &input_path,
-            const std::filesystem::path &output_path,
-            const std::map<std::string, ArchiveOwnership> &ownership,
-            const ArchiveAccountNames &names)
-        {
-            std::ifstream input(input_path, std::ios::binary);
-            std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
-            if (!input || !output)
-                throw std::runtime_error(
-                    "Unable to open temporary tar files for ownership rewriting.");
-
-            std::vector<PendingTarExtension> pending_extensions;
-            std::string pax_path;
-            std::string long_name;
-            std::array<char, kTarBlockSize> header{};
-            while (read_tar_block(input, header))
-            {
-                const std::uint64_t size =
-                    parse_tar_number(header.data() + 124, 12);
-                const char type = header[156];
-                if (type == 'g')
-                {
-                    write_tar_bytes(output, header.data(), header.size());
-                    copy_tar_member_body(input, output, size);
-                    continue;
-                }
-                if (type == 'x' || type == 'L' || type == 'K')
-                {
-                    std::vector<char> extension =
-                        read_tar_extension(input, header, size);
-                    PendingTarExtension pending;
-                    pending.bytes = std::move(extension);
-                    if (type == 'x')
-                    {
-                        const std::string path_override =
-                            pax_path_override(pending.bytes, size);
-                        if (!path_override.empty())
-                            pax_path = path_override;
-                    }
-                    else if (type == 'L')
-                    {
-                        const std::size_t payload_size =
-                            static_cast<std::size_t>(size);
-                        std::string name(
-                            pending.bytes.data() + kTarBlockSize,
-                            payload_size);
-                        while (!name.empty() &&
-                               (name.back() == '\0' || name.back() == '\n'))
-                            name.pop_back();
-                        long_name = std::move(name);
-                    }
-                    pending_extensions.push_back(std::move(pending));
-                    continue;
-                }
-
-                const std::string member_path =
-                    !pax_path.empty()
-                        ? pax_path
-                        : (!long_name.empty()
-                               ? long_name
-                               : tar_header_path(header));
-                const std::string normalized_path =
-                    normalize_archive_path(member_path);
-                const auto entry = ownership.find(normalized_path);
-                for (const PendingTarExtension &pending : pending_extensions)
-                    write_tar_bytes(
-                        output, pending.bytes.data(), pending.bytes.size());
-                if (entry != ownership.end())
-                {
-                    write_tar_number(header.data() + 108, 8, entry->second.uid);
-                    write_tar_number(header.data() + 116, 8, entry->second.gid);
-                    const auto user = names.users.find(entry->second.uid);
-                    if (user != names.users.end())
-                    {
-                        std::fill(header.begin() + 265, header.begin() + 297, '\0');
-                            std::copy_n(
-                                user->second.begin(),
-                                std::min(user->second.size(), std::size_t{32}),
-                                header.begin() + 265);
-                    }
-                    const auto group = names.groups.find(entry->second.gid);
-                    if (group != names.groups.end())
-                    {
-                        std::fill(header.begin() + 297, header.begin() + 329, '\0');
-                        std::copy_n(
-                            group->second.begin(),
-                            std::min(group->second.size(), std::size_t{32}),
-                            header.begin() + 297);
-                    }
-                    update_tar_header_checksum(header);
-                    const std::vector<char> pax_extension =
-                        make_ownership_pax_extension(entry->second, names);
-                    write_tar_bytes(
-                        output, pax_extension.data(), pax_extension.size());
-                }
-                write_tar_bytes(output, header.data(), header.size());
-                copy_tar_member_body(input, output, size);
-                pending_extensions.clear();
-                pax_path.clear();
-                long_name.clear();
-            }
-            if (!pending_extensions.empty())
-            {
-                for (const PendingTarExtension &pending : pending_extensions)
-                    write_tar_bytes(
-                        output, pending.bytes.data(), pending.bytes.size());
-            }
-            output.close();
-            if (!output)
-                throw std::runtime_error(
-                    "Failed while finishing rewritten tar archive.");
-        }
-
         /// @brief Packages rootfs and rewrites archive owners from the rootless ownership map.
         ///
         /// @param plan Build metadata embedded in the resulting archive.
@@ -2373,8 +1813,13 @@ namespace alfs::runner
 
         /// @brief Verifies, restores, or downloads only the artifacts needed by one package.
         ///
+        /// Existing files are checksum-verified, verified `source_cache_dir` entries are
+        /// copied in before the persistent download cache is consulted, and remaining
+        /// artifacts are fetched concurrently. Each download tries mirror prefixes from
+        /// `BuildOptions::mirrors` first and falls back to the recorded upstream URL.
+        ///
         /// @param node Package whose source artifacts must be prepared before sandbox execution.
-        /// @param options Normalized source and cache paths for this build.
+        /// @param options Normalized source, cache, and mirror settings for this build.
         /// @return None.
         /// @throws std::runtime_error If filenames are unsafe, checksums fail, or source
         /// preparation fails.
@@ -2416,6 +1861,45 @@ namespace alfs::runner
                         verify_artifact_checksum(*artifact, destination);
                     }
                     continue;
+                }
+
+                if (!options.source_cache_dir.empty())
+                {
+                    const std::filesystem::path prefetched_path =
+                        options.source_cache_dir / filename;
+                    std::error_code prefetched_error;
+                    const bool prefetched_exists =
+                        std::filesystem::is_regular_file(
+                            prefetched_path, prefetched_error) &&
+                        !prefetched_error;
+                    if (prefetched_exists)
+                    {
+                        std::string invalid_reason;
+                        try
+                        {
+                            for (const core::SourceArtifact *artifact : references)
+                            {
+                                verify_artifact_checksum(*artifact, prefetched_path);
+                            }
+                        }
+                        catch (const std::runtime_error &error)
+                        {
+                            invalid_reason = error.what();
+                        }
+
+                        if (invalid_reason.empty())
+                        {
+                            copy_file_atomically(
+                                prefetched_path, destination,
+                                destination.string() + ".part");
+                            std::cout << "[CACHE] Using prefetched " << filename
+                                      << '\n' << std::flush;
+                            continue;
+                        }
+                        std::cout << "[CACHE] Ignoring checksum-invalid prefetched "
+                                  << filename << " (" << invalid_reason << ")\n"
+                                  << std::flush;
+                    }
                 }
 
                 if (!options.cache_dir.empty())
@@ -2567,10 +2051,44 @@ namespace alfs::runner
                                     "Missing source file with no download URL: " +
                                     filename);
                             }
-                            download_artifact(
-                                node, **source_reference, part_path,
-                                download_output_mutex, completed_count,
-                                missing_artifacts.size());
+                            const std::vector<std::string> candidate_urls =
+                                resolve_artifact_urls(
+                                    (*source_reference)->url, options.mirrors);
+                            std::string last_candidate_error;
+                            bool downloaded_any_candidate = false;
+                            for (const std::string &candidate_url : candidate_urls)
+                            {
+                                try
+                                {
+                                    download_artifact(
+                                        node, **source_reference, candidate_url,
+                                        part_path, download_output_mutex,
+                                        completed_count, missing_artifacts.size());
+                                    downloaded_any_candidate = true;
+                                    break;
+                                }
+                                catch (const std::runtime_error &candidate_error)
+                                {
+                                    last_candidate_error = candidate_error.what();
+                                    std::error_code remove_error;
+                                    std::filesystem::remove(part_path, remove_error);
+                                    if (candidate_url != candidate_urls.back())
+                                    {
+                                        std::lock_guard lock(download_output_mutex);
+                                        std::cout << "[FETCH] Mirror failed for "
+                                                  << filename
+                                                  << "; retrying upstream URL\n"
+                                                  << std::flush;
+                                    }
+                                }
+                            }
+                            if (!downloaded_any_candidate)
+                            {
+                                throw std::runtime_error(
+                                    last_candidate_error.empty()
+                                        ? "Unable to download " + filename + "."
+                                        : last_candidate_error);
+                            }
                             if (!std::filesystem::is_regular_file(part_path))
                             {
                                 throw std::runtime_error(

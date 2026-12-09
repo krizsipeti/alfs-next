@@ -33,6 +33,7 @@ profile = "glfs"
 [build]
 run_tests = true
 cache_dir = "./test-source-cache"
+source_cache_dir = "/var/cache/alfs/prefetched"
 del_la_files = true
 optimize_preset = "custom"
 cflags = "-O3 -pipe -march=native"
@@ -69,6 +70,10 @@ glfs_repo = "https://github.com/glfs-book/glfs"
 lfs_branch = ""
 blfs_branch = ""
 glfs_branch = ""
+
+[mirrors]
+"https://ftp.gnu.org/gnu/" = "https://mirror.example.com/gnu/"
+"https://www.kernel.org/pub/" = "https://mirrors.example.net/kernel/"
 )";
     }
 
@@ -76,6 +81,12 @@ glfs_branch = ""
     assert(config.profile == "glfs");
     assert(config.run_tests);
     assert(config.cache_dir == "./test-source-cache");
+    assert(config.source_cache_dir == "/var/cache/alfs/prefetched");
+    assert(config.mirrors.size() == 2);
+    assert(config.mirrors.at("https://ftp.gnu.org/gnu/") ==
+           "https://mirror.example.com/gnu/");
+    assert(config.mirrors.at("https://www.kernel.org/pub/") ==
+           "https://mirrors.example.net/kernel/");
     assert(config.del_la_files);
     assert(config.optimize_preset == "custom");
     assert(config.cflags == "-O3 -pipe -march=native");
@@ -180,6 +191,12 @@ glfs_branch = ""
     assert(saved_config.slfs_branch == "test-branch");
     assert(saved_config.run_tests);
     assert(saved_config.cache_dir == "./test-source-cache");
+    assert(saved_config.source_cache_dir == "/var/cache/alfs/prefetched");
+    assert(saved_config.mirrors.size() == 2);
+    assert(saved_config.mirrors.at("https://ftp.gnu.org/gnu/") ==
+           "https://mirror.example.com/gnu/");
+    assert(saved_config.mirrors.at("https://www.kernel.org/pub/") ==
+           "https://mirrors.example.net/kernel/");
     assert(saved_config.del_la_files);
     assert(saved_config.optimize_preset == "custom");
     assert(saved_config.cflags == "-O3 -pipe -march=native");
@@ -249,6 +266,8 @@ packages = ["glfs:mesa"]
     const auto inferred_config = DistroConfig::load_from_file(legacy_config_path);
     assert(inferred_config.profile == "glfs");
     assert(inferred_config.cache_dir.empty());
+    assert(inferred_config.source_cache_dir.empty());
+    assert(inferred_config.mirrors.empty());
     assert(inferred_config.mta == "postfix");
     assert(!inferred_config.del_la_files);
     assert(inferred_config.track_files);
@@ -286,6 +305,26 @@ packages = ["glfs:mesa"]
     assert(reloaded_track.package_format == "deb");
     assert(reloaded_track.package_dir == "./out-pkgs");
     assert(reloaded_track.custom_file == "./custom_packages.toml");
+    assert(reloaded_track.source_cache_dir == "/var/cache/alfs/prefetched");
+    assert(reloaded_track.mirrors.size() == 2);
+
+    config.source_cache_dir = "./prefetched-sources";
+    config.mirrors.clear();
+    config.mirrors["https://example.org/sources/"] =
+        "https://cdn.example.net/sources/";
+    config.save_to_file(config_path.string());
+    const auto reloaded_prefetch = DistroConfig::load_from_file(config_path.string());
+    assert(reloaded_prefetch.source_cache_dir == "./prefetched-sources");
+    assert(reloaded_prefetch.mirrors.size() == 1);
+    assert(reloaded_prefetch.mirrors.at("https://example.org/sources/") ==
+           "https://cdn.example.net/sources/");
+
+    config.mirrors.clear();
+    config.save_to_file(config_path.string());
+    const auto reloaded_without_mirrors =
+        DistroConfig::load_from_file(config_path.string());
+    assert(reloaded_without_mirrors.mirrors.empty());
+    assert(reloaded_without_mirrors.source_cache_dir == "./prefetched-sources");
 
     std::filesystem::remove(config_path);
     std::cout << "All config tests passed!\n";

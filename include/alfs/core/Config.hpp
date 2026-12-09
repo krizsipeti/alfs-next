@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,6 +53,19 @@ namespace alfs::core
         int jobs = 8;
         /// @brief Optional persistent directory for verified downloaded source artifacts.
         std::string cache_dir;
+        /// @brief Optional host directory of prefetched sources checked before any download.
+        ///
+        /// The directory is a local mirror of the sources directory (comparable to the
+        /// `SRC_ARCHIVE` variable of `jhalfs`): every entry is checksum-verified before
+        /// it is copied into the sources directory.
+        std::string source_cache_dir;
+
+        /// @brief Original URL prefixes mapped to replacement mirror prefixes.
+        ///
+        /// Keys are canonical URL prefixes recorded in the build plan, values are the
+        /// replacement prefixes used first. A failed mirror falls back to the original
+        /// upstream URL automatically, and the longest matching key wins.
+        std::map<std::string, std::string> mirrors;
 
         // Local directories
         std::string lfs_dir = "./books/lfs";

@@ -53,6 +53,7 @@ add_library(alfs_core STATIC
     src/runner/BuildReport.cpp
     src/runner/PackageManifest.cpp
     src/runner/PackageExporter.cpp
+    src/runner/SourcePrefetcher.cpp
     src/runner/Executor.cpp
 )
 

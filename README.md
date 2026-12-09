@@ -197,6 +197,53 @@ entries are discarded and downloaded again:
 ./build/alfs-builder build --config distro.toml --cache-dir /var/cache/alfs/sources
 ```
 
+## Prefetch sources before building
+
+`prefetch` stages every source archive and patch referenced by a build plan
+without running any package command. It verifies files already present in the
+sources directory, restores checksum-valid entries from an optional local
+source cache, and downloads the rest in parallel:
+
+```sh
+./build/alfs-builder prefetch --plan build-plan \
+    --sources /mnt/lfs/sources --cache-dir /var/cache/alfs/prefetched -j 8
+```
+
+`-p,--plan` selects the build-plan directory, `-s,--sources` the directory that
+receives the artifacts (default `/mnt/lfs/sources`), and `-j,--jobs` the worker
+count, which is clamped to `1`–`16`. Pass `--verify-only` to check the sources
+directory and cache offline; no network transfer is attempted and any missing
+or checksum-invalid artifact fails the run. The final line summarizes the run:
+
+```
+[PREFETCH] Total: 412, Valid: 390, Cache: 6, Downloaded: 16, Failed: 0
+```
+
+Any failure exits with status `1` and lists the affected filenames on stderr.
+The command reads `distro.toml` when it exists, so `[build].source_cache_dir`
+and `[mirrors]` provide defaults that the CLI flags override.
+
+`[build].source_cache_dir` is an optional host directory of prefetched source
+files, comparable to `jhalfs`' `SRC_ARCHIVE`. It is checked before any network
+download by both `prefetch` and `build`, and entries are copied into the
+sources directory only after their checksum succeeds. The optional `[mirrors]`
+table rewrites URL prefixes before downloading, tries mirrors first, and falls
+back to the original upstream URL automatically when a mirror transfer or its
+checksum verification fails. The longest matching key wins, and a key mapped to
+itself leaves the URL unchanged:
+
+```toml
+[build]
+source_cache_dir = "/var/cache/alfs/prefetched"
+
+[mirrors]
+"https://ftp.gnu.org/gnu/" = "https://mirror.example.com/gnu/"
+"https://www.kernel.org/pub/" = "https://www.kernel.org/pub/"
+```
+
+`prefetch` and `build` both apply these settings, so a plan can be staged on a
+machine with network access and built later from the local cache only.
+
 Use `--output` to choose another `.tar.zst` artifact path. The archive includes
 an `ALFS-BUILD.json` manifest with the profile and source-book revisions. To
 print commands without executing them, use `--dry-run`; dry runs do not create
@@ -360,6 +407,7 @@ the build `sources` directory.
 | `check` | Run only the selected LFS or MLFS host requirements script (`--book`) |
 | `plan` | Resolve selected packages and dependencies into a build plan and report total SBU and disk space |
 | `build` | Execute a build plan in the target root filesystem |
+| `prefetch` | Download and checksum-verify every plan source artifact (`--plan`, `--sources`, `--cache-dir`, `-j`, `--verify-only`) |
 | `status` | Inspect progress, preview `--resume` actions, and report total/remaining SBU and disk space (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |
 | `report` | Compare estimated and measured package time/SBU and rootfs disk deltas (`--plan`, `--rootfs`, `--logs`, `--all`) |
 | `files` | List installed files recorded for a package (`<node_id>`, `--logs`, `--json`) |
