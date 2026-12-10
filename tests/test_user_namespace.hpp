@@ -1,69 +1,57 @@
 #pragma once
 
 #include <cerrno>
-#include <cstddef>
 #include <filesystem>
-#include <string>
 
 #include <fcntl.h>
-#include <sched.h>
-#include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 namespace test_helpers
 {
-    /// @brief Writes a complete value to a procfs control file, retrying interrupted writes.
+    /// @brief Checks whether bwrap can provide a host view with a mapped root user.
     ///
-    /// @param path Procfs control file to update.
-    /// @param value Text value to write.
-    /// @return True when the entire value was written successfully.
-    /// @throws None.
-    inline bool write_proc_control(const char *path, const std::string &value)
-    {
-        const int fd = open(path, O_WRONLY | O_CLOEXEC);
-        if (fd < 0)
-            return false;
-
-        std::size_t written = 0;
-        while (written < value.size())
-        {
-            const ssize_t count = write(fd, value.data() + written,
-                                        value.size() - written);
-            if (count < 0 && errno == EINTR)
-                continue;
-            if (count <= 0)
-            {
-                close(fd);
-                return false;
-            }
-            written += static_cast<std::size_t>(count);
-        }
-        close(fd);
-        return true;
-    }
-
-    /// @brief Checks whether an unprivileged child can install the invoking user's UID and GID maps.
+    /// Probes `bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / --proc /proc --dev /dev -- /bin/true`
+    /// in a forked child so tests detect the same fallback path used by `PackageManifest`, including
+    /// hosts where `kernel.apparmor_restrict_unprivileged_userns=1` restricts the test binary but not
+    /// the AppArmor-profiled `/usr/bin/bwrap`.
     ///
-    /// @return True when CLONE_NEWUSER, setgroups denial, and both procfs mappings succeed.
+    /// @return True when bwrap is installed and the probe exits with status 0.
     /// @throws None.
     [[nodiscard]] inline bool user_namespace_mapping_available()
     {
-        const uid_t host_uid = geteuid();
-        const gid_t host_gid = getegid();
         const pid_t child = fork();
         if (child < 0)
             return false;
         if (child == 0)
         {
-            if (unshare(CLONE_NEWUSER) != 0 ||
-                !write_proc_control("/proc/self/setgroups", "deny") ||
-                !write_proc_control("/proc/self/uid_map",
-                                    "0 " + std::to_string(host_uid) + " 1\n") ||
-                !write_proc_control("/proc/self/gid_map",
-                                    "0 " + std::to_string(host_gid) + " 1\n"))
-                _exit(1);
-            _exit(0);
+            const int null_fd = open("/dev/null", O_WRONLY | O_CLOEXEC);
+            if (null_fd >= 0)
+            {
+                dup2(null_fd, STDERR_FILENO);
+                if (null_fd != STDERR_FILENO)
+                    close(null_fd);
+            }
+
+            char bwrap[] = "bwrap";
+            char unshare_user[] = "--unshare-user";
+            char uid[] = "--uid";
+            char uid_value[] = "0";
+            char gid[] = "--gid";
+            char gid_value[] = "0";
+            char ro_bind[] = "--ro-bind";
+            char root[] = "/";
+            char proc[] = "--proc";
+            char proc_path[] = "/proc";
+            char dev[] = "--dev";
+            char dev_path[] = "/dev";
+            char separator[] = "--";
+            char true_path[] = "/bin/true";
+            char *argv[] = {bwrap, unshare_user, uid, uid_value, gid, gid_value,
+                            ro_bind, root, root, proc, proc_path, dev, dev_path,
+                            separator, true_path, nullptr};
+            execvp(argv[0], argv);
+            _exit(127);
         }
 
         int status = 0;

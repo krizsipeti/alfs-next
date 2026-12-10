@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -21,7 +22,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
-#include <sched.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -106,136 +107,109 @@ namespace alfs::runner
             return true;
         }
 
-        /// @brief Writes a procfs mapping control file from a child user namespace.
+        /// @brief Spawns a bwrap host-view reader streaming a regular file to stdout.
         ///
-        /// @param path Procfs control file path.
-        /// @param value Mapping text to write.
-        /// @return True when the complete value was written.
-        /// @throws None.
-        bool write_proc_value(const char *path, const std::string &value)
-        {
-            const int fd = open(path, O_WRONLY | O_CLOEXEC);
-            if (fd < 0)
-                return false;
-            const bool success = write_all(fd, value.data(), value.size());
-            close(fd);
-            return success;
-        }
-
-        /// @brief Enters a single-user namespace mapped to the invoking host UID and GID.
+        /// The child runs `bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / --proc /proc --dev /dev
+        /// --die-with-parent --new-session -- cat -- <normalized_abs_path>` via `execvp` (no shell), so
+        /// bwrap resolves `cat` through `PATH`; child stderr is redirected to `/dev/null` so bwrap or cat
+        /// errors never pollute the terminal. Symlinks and non-regular files are refused before spawning
+        /// via `lstat`.
         ///
-        /// @param host_uid Effective UID captured before fork.
-        /// @param host_gid Effective GID captured before fork.
-        /// @return True when setgroups and both ID mappings are installed.
-        /// @throws None.
-        bool enter_mapped_user_namespace(uid_t host_uid, gid_t host_gid)
+        /// @param file_path Path to the regular file to stream; normalized to an absolute path.
+        /// @param child_pid Output parameter receiving the child process ID on success.
+        /// @return Read end of the pipe connected to the child's stdout, or -1 when the path is not a regular file.
+        /// @throws std::runtime_error If pipe() or fork() fails.
+        [[nodiscard]] int spawn_bwrap_cat(const std::filesystem::path &file_path, pid_t &child_pid)
         {
-            return unshare(CLONE_NEWUSER) == 0 &&
-                   write_proc_value("/proc/self/setgroups", "deny") &&
-                   write_proc_value("/proc/self/uid_map", "0 " + std::to_string(host_uid) + " 1\n") &&
-                   write_proc_value("/proc/self/gid_map", "0 " + std::to_string(host_gid) + " 1\n");
-        }
-
-        /// @brief Hashes inaccessible paths in one child mapped as the invoking host user.
-        ///
-        /// @param rootfs Root filesystem containing the requested paths.
-        /// @param paths Relative paths to hash, in result order.
-        /// @param host_uid Effective UID captured before fork.
-        /// @param host_gid Effective GID captured before fork.
-        /// @return One digest per input path; empty values indicate a failed fallback read.
-        /// @throws std::runtime_error If pipe or process management fails.
-        std::vector<std::string> hash_in_user_namespace(
-            const std::filesystem::path &rootfs,
-            const std::vector<std::string> &paths,
-            uid_t host_uid,
-            gid_t host_gid)
-        {
-            struct ResultRecord
+            std::error_code ec;
+            const std::filesystem::path normalized =
+                std::filesystem::absolute(file_path, ec).lexically_normal();
+            if (ec)
+                return -1;
+            struct stat status
             {
-                std::uint32_t index;
-                std::int32_t status;
-                char digest[65];
             };
+            if (lstat(normalized.c_str(), &status) != 0 || !S_ISREG(status.st_mode))
+                return -1;
+            const std::string target = normalized.string();
+            std::vector<std::string> args = {
+                "bwrap",
+                "--unshare-user",
+                "--uid",
+                "0",
+                "--gid",
+                "0",
+                "--ro-bind",
+                "/",
+                "/",
+                "--proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--die-with-parent",
+                "--new-session",
+                "--",
+                "cat",
+                "--",
+                target};
+            std::vector<char *> argv;
+            argv.reserve(args.size() + 1);
+            for (std::string &arg : args)
+                argv.push_back(arg.data());
+            argv.push_back(nullptr);
+
             int pipe_fds[2];
             if (pipe(pipe_fds) != 0)
-                throw std::runtime_error("pipe() failed for namespace SHA-256 fallback");
+                throw std::runtime_error("pipe() failed for bwrap host-view reader");
             const pid_t child = fork();
             if (child < 0)
             {
                 close(pipe_fds[0]);
                 close(pipe_fds[1]);
-                throw std::runtime_error("fork() failed for namespace SHA-256 fallback");
+                throw std::runtime_error("fork() failed for bwrap host-view reader");
             }
             if (child == 0)
             {
                 close(pipe_fds[0]);
-                if (!enter_mapped_user_namespace(host_uid, host_gid))
-                    _exit(1);
+                if (dup2(pipe_fds[1], STDOUT_FILENO) < 0)
+                    _exit(127);
+                if (pipe_fds[1] != STDOUT_FILENO)
+                    close(pipe_fds[1]);
+                const int null_fd = open("/dev/null", O_WRONLY | O_CLOEXEC);
+                if (null_fd < 0)
+                    _exit(127);
+                if (dup2(null_fd, STDERR_FILENO) < 0)
+                    _exit(127);
+                if (null_fd != STDERR_FILENO)
+                    close(null_fd);
 
-                for (std::size_t index = 0; index < paths.size(); ++index)
-                {
-                    ResultRecord record{};
-                    record.index = static_cast<std::uint32_t>(index);
-                    const int fd = open((rootfs / paths[index]).c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-                    if (fd >= 0)
-                    {
-                        try
-                        {
-                            const std::string digest = compute_fd_sha256(fd);
-                            if (digest.size() < sizeof(record.digest))
-                            {
-                                std::copy(digest.begin(), digest.end(), record.digest);
-                                record.digest[digest.size()] = '\0';
-                                record.status = 0;
-                            }
-                            else
-                                record.status = 1;
-                        }
-                        catch (const std::exception &)
-                        {
-                            record.status = 1;
-                        }
-                        close(fd);
-                    }
-                    else
-                        record.status = 1;
-                    if (!write_all(pipe_fds[1], &record, sizeof(record)))
-                        _exit(2);
-                }
-                close(pipe_fds[1]);
-                _exit(0);
+                execvp(argv.front(), argv.data());
+                _exit(127);
             }
 
             close(pipe_fds[1]);
-            std::vector<std::string> digests(paths.size());
-            ResultRecord record{};
-            std::size_t received = 0;
-            auto *record_bytes = reinterpret_cast<unsigned char *>(&record);
-            while (received < sizeof(record))
-            {
-                const ssize_t count = read(pipe_fds[0], record_bytes + received, sizeof(record) - received);
-                if (count < 0 && errno == EINTR)
-                    continue;
-                if (count <= 0)
-                    break;
-                received += static_cast<std::size_t>(count);
-                if (received == sizeof(record))
-                {
-                    if (record.index < digests.size() && record.status == 0)
-                        digests[record.index] = std::string(record.digest);
-                    received = 0;
-                }
-            }
-            close(pipe_fds[0]);
+            child_pid = child;
+            return pipe_fds[0];
+        }
+
+        /// @brief Waits for a bwrap host-view child and reports whether it exited successfully.
+        ///
+        /// Retries `waitpid` when it is interrupted by a signal. Only a normal exit with status 0 counts
+        /// as success, so signals, non-zero exits, and unreadable child output never yield a digest or a
+        /// copied file.
+        ///
+        /// @param child_pid Process ID returned by `spawn_bwrap_cat`.
+        /// @return True when the child terminated normally with exit status 0.
+        /// @throws std::runtime_error If `waitpid` fails with an error other than `EINTR`.
+        [[nodiscard]] bool wait_for_bwrap_success(pid_t child_pid)
+        {
             int status = 0;
-            while (waitpid(child, &status, 0) < 0)
+            while (waitpid(child_pid, &status, 0) < 0)
             {
                 if (errno != EINTR)
-                    throw std::runtime_error("waitpid() failed for namespace SHA-256 fallback");
+                    throw std::runtime_error("waitpid() failed for bwrap host-view reader");
             }
-            if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
-                std::fill(digests.begin(), digests.end(), std::string{});
-            return digests;
+            return WIFEXITED(status) && WEXITSTATUS(status) == 0;
         }
 
         /// @brief Loads ownership overrides from ownership-map.tsv (last entry wins).
@@ -334,8 +308,6 @@ namespace alfs::runner
         const std::filesystem::path &source,
         const std::filesystem::path &destination)
     {
-        const uid_t host_uid = geteuid();
-        const gid_t host_gid = getegid();
         const int output = open(destination.c_str(),
                                 O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
                                 0600);
@@ -343,60 +315,33 @@ namespace alfs::runner
             throw std::runtime_error("Unable to create staged file: " + destination.string() +
                                      ": " + std::strerror(errno));
 
-        int pipe_fds[2];
-        if (pipe(pipe_fds) != 0)
+        pid_t child_pid = -1;
+        int pipe_read_fd = -1;
+        try
         {
-            close(output);
-            throw std::runtime_error("pipe() failed for user-namespace file copy");
+            pipe_read_fd = spawn_bwrap_cat(source, child_pid);
         }
-        const pid_t child = fork();
-        if (child < 0)
+        catch (...)
         {
-            close(pipe_fds[0]);
-            close(pipe_fds[1]);
             close(output);
-            throw std::runtime_error("fork() failed for user-namespace file copy");
+            std::error_code ec;
+            std::filesystem::remove(destination, ec);
+            throw;
         }
-        if (child == 0)
+        if (pipe_read_fd < 0)
         {
-            close(pipe_fds[0]);
             close(output);
-            if (!enter_mapped_user_namespace(host_uid, host_gid))
-                _exit(1);
-            const int input = open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-            if (input < 0)
-                _exit(2);
-            std::array<unsigned char, 65536> buffer{};
-            for (;;)
-            {
-                const ssize_t count = read(input, buffer.data(), buffer.size());
-                if (count == 0)
-                    break;
-                if (count < 0)
-                {
-                    if (errno == EINTR)
-                        continue;
-                    close(input);
-                    _exit(3);
-                }
-                if (!write_all(pipe_fds[1], buffer.data(), static_cast<std::size_t>(count)))
-                {
-                    close(input);
-                    _exit(4);
-                }
-            }
-            close(input);
-            close(pipe_fds[1]);
-            _exit(0);
+            std::error_code ec;
+            std::filesystem::remove(destination, ec);
+            return false;
         }
 
-        close(pipe_fds[1]);
         bool read_success = true;
         bool destination_success = true;
         std::array<unsigned char, 65536> buffer{};
         for (;;)
         {
-            const ssize_t count = read(pipe_fds[0], buffer.data(), buffer.size());
+            const ssize_t count = read(pipe_read_fd, buffer.data(), buffer.size());
             if (count == 0)
                 break;
             if (count < 0)
@@ -412,21 +357,13 @@ namespace alfs::runner
                 break;
             }
         }
-        close(pipe_fds[0]);
+        close(pipe_read_fd);
         close(output);
-        int status = 0;
-        while (waitpid(child, &status, 0) < 0)
-        {
-            if (errno != EINTR)
-                throw std::runtime_error("waitpid() failed for user-namespace file copy");
-        }
-        const bool child_success = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        const bool child_success = wait_for_bwrap_success(child_pid);
         if (!read_success || !child_success || !destination_success)
         {
             std::error_code ec;
             std::filesystem::remove(destination, ec);
-            if (!destination_success)
-                throw std::runtime_error("Unable to write staged file: " + destination.string());
             return false;
         }
         return true;
@@ -607,18 +544,39 @@ namespace alfs::runner
             manifest.files.push_back(std::move(tracked));
         }
 
-        if (!inaccessible_paths.empty())
+        for (std::size_t index = 0; index < inaccessible_paths.size(); ++index)
         {
-            const std::vector<std::string> digests = hash_in_user_namespace(
-                norm_rootfs, inaccessible_paths, geteuid(), getegid());
-            for (std::size_t index = 0; index < digests.size(); ++index)
+            TrackedFile &tracked = manifest.files[inaccessible_indices[index]];
+            pid_t child_pid = -1;
+            const int pipe_read_fd =
+                spawn_bwrap_cat(norm_rootfs / inaccessible_paths[index], child_pid);
+            if (pipe_read_fd < 0)
             {
-                TrackedFile &tracked = manifest.files[inaccessible_indices[index]];
-                tracked.sha256 = digests[index];
-                if (tracked.sha256.empty())
-                    std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
-                              << tracked.path << '\n';
+                std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
+                          << tracked.path << '\n';
+                continue;
             }
+            std::string digest;
+            std::exception_ptr hash_error;
+            try
+            {
+                digest = compute_fd_sha256(pipe_read_fd);
+            }
+            catch (...)
+            {
+                hash_error = std::current_exception();
+            }
+            close(pipe_read_fd);
+            const bool child_success = wait_for_bwrap_success(child_pid);
+            if (hash_error)
+                std::rethrow_exception(hash_error);
+            if (!child_success)
+            {
+                std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
+                          << tracked.path << '\n';
+                continue;
+            }
+            tracked.sha256 = digest;
         }
 
         std::sort(
