@@ -331,10 +331,12 @@ namespace alfs::parser
     ///
     /// @param content Entity declaration text to parse.
     /// @param base_dir Directory used to resolve external entity paths.
+    /// @param mode Controls unconditional vs. conditional section evaluation.
     /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
     void EntityResolver::parse_ent_content(
         const std::string &content,
-        const fs::path &base_dir)
+        const fs::path &base_dir,
+        ParseMode mode)
     {
         const std::string_view source(content);
         std::size_t position = 0;
@@ -366,15 +368,19 @@ namespace alfs::parser
                     return;
                 }
 
-                const std::string condition = uppercase_ascii(trim_ascii(
-                    expand(std::string(
-                        source.substr(condition_start, delimiter - condition_start)))));
-                if (condition == "INCLUDE")
+                if (mode != ParseMode::UnconditionalOnly)
                 {
-                    parse_ent_content(
-                        std::string(source.substr(
-                            delimiter + 1, section_end - delimiter - 1)),
-                        base_dir);
+                    const std::string condition = uppercase_ascii(trim_ascii(
+                        expand(std::string(
+                            source.substr(condition_start, delimiter - condition_start)))));
+                    if (condition == "INCLUDE")
+                    {
+                        parse_ent_content(
+                            std::string(source.substr(
+                                delimiter + 1, section_end - delimiter - 1)),
+                            base_dir,
+                            ParseMode::All);
+                    }
                 }
                 position = section_end + 3;
                 continue;
@@ -443,10 +449,17 @@ namespace alfs::parser
                         declaration.find(quote, path_quote + 1);
                     if (path_end != std::string::npos)
                     {
-                        load_ent_file(base_dir / declaration.substr(
-                            path_quote + 1, path_end - path_quote - 1));
+                        load_ent_file(
+                            base_dir / declaration.substr(
+                                path_quote + 1, path_end - path_quote - 1),
+                            mode);
                     }
                 }
+                continue;
+            }
+
+            if (mode == ParseMode::ConditionalsOnly)
+            {
                 continue;
             }
 
@@ -469,8 +482,11 @@ namespace alfs::parser
     /// @brief Loads entity declarations from one external entity file.
     ///
     /// @param ent_path Entity file to parse; missing files are ignored.
+    /// @param mode Controls unconditional vs. conditional section evaluation.
     /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
-    void EntityResolver::load_ent_file(const std::filesystem::path &ent_path)
+    void EntityResolver::load_ent_file(
+        const std::filesystem::path &ent_path,
+        ParseMode mode)
     {
         if (!fs::exists(ent_path) || !fs::is_regular_file(ent_path))
         {
@@ -480,7 +496,7 @@ namespace alfs::parser
         std::ifstream input(ent_path);
         std::stringstream buffer;
         buffer << input.rdbuf();
-        parse_ent_content(buffer.str(), ent_path.parent_path());
+        parse_ent_content(buffer.str(), ent_path.parent_path(), mode);
     }
 
     /// @brief Loads declarations from an XML document's internal DOCTYPE subset.
@@ -510,10 +526,10 @@ namespace alfs::parser
         {
             return;
         }
-        parse_ent_content(
-            std::string(source.substr(
-                subset_start + 1, subset_end - subset_start - 1)),
-            base_dir);
+        const std::string subset(
+            source.substr(subset_start + 1, subset_end - subset_start - 1));
+        parse_ent_content(subset, base_dir, ParseMode::UnconditionalOnly);
+        parse_ent_content(subset, base_dir, ParseMode::ConditionalsOnly);
     }
 
     /// @brief Loads all entity files beneath a book root in deterministic order.
@@ -538,7 +554,11 @@ namespace alfs::parser
         std::sort(entity_paths.begin(), entity_paths.end());
         for (const fs::path &entity_path : entity_paths)
         {
-            load_ent_file(entity_path);
+            load_ent_file(entity_path, ParseMode::UnconditionalOnly);
+        }
+        for (const fs::path &entity_path : entity_paths)
+        {
+            load_ent_file(entity_path, ParseMode::ConditionalsOnly);
         }
     }
 

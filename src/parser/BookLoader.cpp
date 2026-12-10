@@ -2043,6 +2043,33 @@ namespace alfs::parser
             out += "ALFS_PROMPT_EOF";
             return out;
         }
+
+        /// @brief Finds the first unexpanded non-predefined XML entity reference in a command.
+        ///
+        /// @param command Rendered shell command block to validate.
+        /// @return Entity reference such as `&version;`, or no value when none remain.
+        /// @throws None.
+        [[nodiscard]] std::optional<std::string> find_unexpanded_entity(
+            std::string_view command)
+        {
+            static const std::regex entity_pattern(
+                R"(&([A-Za-z][A-Za-z0-9._-]*);)");
+            const std::string text(command);
+            const auto begin = std::sregex_iterator(
+                text.begin(), text.end(), entity_pattern);
+            const auto end = std::sregex_iterator();
+            for (auto match = begin; match != end; ++match)
+            {
+                const std::string name = (*match)[1].str();
+                if (name == "amp" || name == "lt" || name == "gt" ||
+                    name == "quot" || name == "apos")
+                {
+                    continue;
+                }
+                return match->str();
+            }
+            return std::nullopt;
+        }
     } // namespace
 
     BookLoader::BookLoader(std::unique_ptr<const BookPolicy> policy,
@@ -2280,6 +2307,12 @@ namespace alfs::parser
                     cmd_block, "<paper_size>",
                     paper_size_.empty() ? "A4" : paper_size_);
                 replace_all(cmd_block, "<PREFIX>", "/usr");
+                if (const auto unexpanded = find_unexpanded_entity(cmd_block))
+                {
+                    throw std::runtime_error(
+                        "Unexpanded XML entity '" + *unexpanded +
+                        "' in build command for " + node.node_id + ".");
+                }
 
                 if (!cmd_block.empty())
                 {

@@ -58,6 +58,35 @@ int main()
     assert(expanded_patch_url.find("0.0") == std::string::npos);
     assert(conditional_entities.expand("%relnum;") == "11.3");
 
+    const auto two_pass_root = temp_root / "two-pass-entities";
+    fs::create_directories(two_pass_root);
+    {
+        std::ofstream general(two_pass_root / "general.ent");
+        general << R"ENTITY(<![ %development; [
+  <!ENTITY version "systemd">
+]]>
+)ENTITY";
+        std::ofstream version(two_pass_root / "version.ent");
+        version << R"ENTITY(<!ENTITY % development "INCLUDE">
+)ENTITY";
+    }
+    alfs::parser::EntityResolver two_pass_entities;
+    two_pass_entities.load_book_entities(two_pass_root);
+    assert(two_pass_entities.expand("&version;") == "systemd");
+
+    const auto default_dev_root = temp_root / "default-dev-entities";
+    fs::create_directories(default_dev_root);
+    {
+        std::ofstream general(default_dev_root / "general.ent");
+        general << R"ENTITY(<![ %development; [
+  <!ENTITY version "dev-test">
+]]>
+)ENTITY";
+    }
+    alfs::parser::EntityResolver default_dev_entities;
+    default_dev_entities.load_book_entities(default_dev_root);
+    assert(default_dev_entities.expand("&version;") == "dev-test");
+
     {
         std::ofstream index(temp_root / "index.xml");
         index << R"(<book xmlns:xi="http://www.w3.org/2001/XInclude">
@@ -1272,6 +1301,27 @@ EOF</userinput></screen>
     require(prompt_pkg->steps[1].commands.front() ==
                 "export XORG_PREFIX=\"/usr\" && usermod -a -G kvm tester && echo CUSTOM_REALM",
             "<replaceable> placeholders must expand without leaving angle brackets");
+
+    bool unexpanded_entity_rejected = false;
+    try
+    {
+        (void)blfs_loader->parse_package_xml(R"(
+<sect1 id="unexpanded-entity-test">
+  <title>Unexpanded Entity Test</title>
+  <sect2 role="installation">
+    <screen><userinput>echo &amp;unknown-entity;</userinput></screen>
+  </sect2>
+</sect1>)");
+    }
+    catch (const std::runtime_error &error)
+    {
+        const std::string message = error.what();
+        unexpanded_entity_rejected =
+            message.find("blfs:unexpanded-entity-test") != std::string::npos &&
+            message.find("&unknown-entity;") != std::string::npos;
+    }
+    require(unexpanded_entity_rejected,
+            "Unexpanded XML entities in <userinput> must be rejected");
 
     // Test BookLoader::load_custom_packages + DependencyResolver integration
     const fs::path custom_toml = temp_root / "custom_packages.toml";

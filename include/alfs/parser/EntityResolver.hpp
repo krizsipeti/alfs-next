@@ -9,11 +9,22 @@ namespace alfs::parser
     class EntityResolver
     {
     public:
+        /// @brief Controls which declarations are processed while parsing entity text.
+        enum class ParseMode
+        {
+            UnconditionalOnly,
+            ConditionalsOnly,
+            All
+        };
+
         /// @brief Loads entity declarations from one external entity file.
         ///
         /// @param ent_path Entity file to parse; missing files are ignored.
+        /// @param mode Controls unconditional vs. conditional section evaluation.
         /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
-        void load_ent_file(const std::filesystem::path &ent_path);
+        void load_ent_file(
+            const std::filesystem::path &ent_path,
+            ParseMode mode = ParseMode::All);
 
         /// @brief Loads all entity files beneath a book root in deterministic order.
         ///
@@ -42,14 +53,18 @@ namespace alfs::parser
         ///
         /// @param content Entity declaration text to parse.
         /// @param base_dir Directory used to resolve external entity paths.
+        /// @param mode Controls unconditional vs. conditional section evaluation.
         /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
         void parse_ent_content(
             const std::string &content,
-            const std::filesystem::path &base_dir);
+            const std::filesystem::path &base_dir,
+            ParseMode mode = ParseMode::All);
 
-        /// @brief Maps entity names to values, with defaults for common init revisions.
+        /// @brief Maps entity names to values, with defaults for init and branch revisions.
         std::unordered_map<std::string, std::string> entities_{
             {"%systemd", "INCLUDE"},
-            {"%sysv", "IGNORE"}};
+            {"%sysv", "IGNORE"},
+            {"%development", "INCLUDE"},
+            {"%release", "IGNORE"}};
     };
 } // namespace alfs::parser
