@@ -3,6 +3,7 @@
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 #include "test_chroot_environment.hpp"
+#include "test_user_namespace.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -17,7 +18,6 @@
 
 namespace
 {
-    /// @brief RAII guard for a unique temporary test directory.
     struct TemporaryDirectory
     {
         std::filesystem::path path;
@@ -131,6 +131,11 @@ int main()
     write_file(rootfs / "etc" / "passwd", "alice:x:1000:1000::/home/alice:/bin/sh\n");
     write_file(rootfs / "etc" / "group", "alice:x:1000:\n");
     write_file(rootfs / "usr" / "bin" / "demo", "#!/bin/sh\necho hi\n");
+    write_file(rootfs / "usr" / "share" / "demo" / "unreadable", "archive bytes\n");
+    const fs::path unreadable_path = rootfs / "usr" / "share" / "demo" / "unreadable";
+    fs::permissions(unreadable_path, fs::perms::none, fs::perm_options::replace);
+    const bool readable_on_host = test_helpers::host_can_read(unreadable_path);
+    const bool namespace_mapping_available = test_helpers::user_namespace_mapping_available();
     fs::create_symlink("demo", rootfs / "usr" / "bin" / "demo-link");
 
     alfs::core::PackageNode node;
@@ -146,7 +151,8 @@ int main()
     manifest.files = {
         TrackedFile{"/usr/bin/demo", "file", 18, 0755, 1000, 1000, "deadbeef", ""},
         TrackedFile{"/usr/bin/demo-link", "symlink", 0, 0777, 1000, 1000, "", "demo"},
-        TrackedFile{"/usr/share/demo", "dir", 0, 0755, 0, 0, "", ""}};
+        TrackedFile{"/usr/share/demo", "dir", 0, 0755, 0, 0, "", ""},
+        TrackedFile{"/usr/share/demo/unreadable", "file", 14, 0000, 1000, 1000, "", ""}};
 
     // 1. TarZst
     {
@@ -165,6 +171,17 @@ int main()
         assert(list_res.stdout_text.find("1000/1000") != std::string::npos);
         assert(list_res.stdout_text.find("usr/bin/demo") != std::string::npos);
         assert(list_res.stdout_text.find("usr/bin/demo-link") != std::string::npos);
+        const CmdResult unreadable_content = run_cmd(
+            {"tar", "--zstd", "-xOf", tar_zst.string(), "./usr/share/demo/unreadable"});
+        if (readable_on_host || namespace_mapping_available)
+        {
+            assert(unreadable_content.exit_code == 0);
+            assert(unreadable_content.stdout_text == "archive bytes\n");
+            assert(list_res.stdout_text.find("----------") != std::string::npos);
+        }
+        else
+            assert(unreadable_content.exit_code != 0);
+        assert(fs::status(unreadable_path).permissions() == fs::perms::none);
     }
 
     // 2. Deb

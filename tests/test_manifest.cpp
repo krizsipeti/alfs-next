@@ -1,8 +1,10 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 #include "test_chroot_environment.hpp"
+#include "test_user_namespace.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -10,10 +12,12 @@
 #include <iostream>
 #include <sstream>
 #include <string>
-#include <sys/wait.h>
+#include <string_view>
 #include <thread>
-#include <unistd.h>
+#include <utility>
 #include <vector>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace
 {
@@ -151,8 +155,11 @@ int main()
 
     write_text_file(rootfs / "etc" / "untouched", "same\n");
     write_text_file(rootfs / "etc" / "existing", "before\n");
+    write_text_file(rootfs / "usr" / "share" / "unreadable", "namespace bytes\n");
 
     const RootfsSnapshot before = take_rootfs_snapshot(rootfs, sources);
+    fs::permissions(rootfs / "usr" / "share" / "unreadable", fs::perms::none,
+                    fs::perm_options::replace);
 
     // Ensure mtime advances on filesystems with coarse timestamp resolution.
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -197,6 +204,20 @@ int main()
     assert(hello->gid == 1000);
     assert(hello->sha256 ==
            "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03");
+
+    const TrackedFile *unreadable = find_entry(manifest, "/usr/share/unreadable");
+    assert(unreadable != nullptr);
+    assert(unreadable->mode == 0000);
+    const fs::path unreadable_path = rootfs / "usr" / "share" / "unreadable";
+    const bool readable_on_host = test_helpers::host_can_read(unreadable_path);
+    const bool namespace_mapping_available = test_helpers::user_namespace_mapping_available();
+    if (readable_on_host || namespace_mapping_available)
+        assert(unreadable->sha256 ==
+               "26ded3202523d27b16fb1a0ae836f867e363d98e4c3a574628932d3e96fed698");
+    else
+        assert(unreadable->sha256.empty());
+    assert(fs::status(rootfs / "usr" / "share" / "unreadable").permissions() ==
+           fs::perms::none);
 
     const TrackedFile *hi = find_entry(manifest, "/usr/bin/hi");
     assert(hi != nullptr);
@@ -395,24 +416,67 @@ int main()
     pkg_b.book = alfs::core::BookSource::LFS;
     pkg_b.context = alfs::core::ExecContext::ChrootRoot;
     pkg_b.buildable = true;
+    PackageManifest pkg_a_with_usr_aliases =
+        load_package_manifest(rebuild_logs / "manifests" / "lfs-pkg-a.json");
+    for (const std::string path : {"/bin", "/lib", "/lib64", "/sbin"})
+        pkg_a_with_usr_aliases.files.push_back(
+            TrackedFile{path, "symlink", 0, 0777, 0, 0, "", "usr"});
+    save_package_manifest(
+        pkg_a_with_usr_aliases,
+        rebuild_logs / "manifests" / "lfs-pkg-a.json");
+
     pkg_b.steps = {alfs::core::BuildStep{
         alfs::core::CommandRole::Install,
-        {"echo common-b > /usr/bin/common"}}};
+        {"echo ready > /root/aliases-ready; "
+         "while [ ! -e /root/aliases-continue ]; do :; done; "
+         "echo common-b > /usr/bin/common"}}};
     alfs::core::BuildPlan plan_b;
     init_test_plan(plan_b);
     plan_b.nodes[pkg_b.node_id] = pkg_b;
     plan_b.execution_order = {pkg_b.node_id};
 
+    const std::array<std::pair<std::string, std::string>, 4> merged_usr_aliases = {{
+        {"bin", "usr/bin"},
+        {"lib", "usr/lib"},
+        {"lib64", "usr/lib64"},
+        {"sbin", "usr/sbin"}}};
+    bool aliases_installed = false;
+    std::thread alias_setup([&]()
+    {
+        const fs::path ready = rebuild_rootfs / "root" / "aliases-ready";
+        const fs::path proceed = rebuild_rootfs / "root" / "aliases-continue";
+        for (int attempt = 0; attempt < 1000 && !fs::exists(ready); ++attempt)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if (!fs::exists(ready))
+        {
+            write_text_file(proceed, "continue\n");
+            return;
+        }
+        for (const auto &[alias, target] : merged_usr_aliases)
+        {
+            std::error_code ec;
+            fs::remove_all(rebuild_rootfs / alias, ec);
+            fs::create_symlink(target, rebuild_rootfs / alias);
+        }
+        aliases_installed = true;
+        write_text_file(proceed, "continue\n");
+    });
+
     std::ostringstream captured_cerr;
     std::streambuf *old_cerr = std::cerr.rdbuf(captured_cerr.rdbuf());
     const bool pkg_b_ok = Executor(rebuild_opts).execute_plan(plan_b);
     std::cerr.rdbuf(old_cerr);
+    alias_setup.join();
     assert(pkg_b_ok);
+    assert(aliases_installed);
 
     const std::string err_output = captured_cerr.str();
     assert(err_output.find("[WARN] File conflict:") != std::string::npos);
     assert(err_output.find("lfs:pkg-b") != std::string::npos);
     assert(err_output.find("lfs:pkg-a") != std::string::npos);
+    for (const std::string_view alias : {"/bin", "/lib", "/lib64", "/sbin"})
+        assert(err_output.find("File conflict: " + std::string(alias)) ==
+               std::string::npos);
 
     // CLI integration tests for `files` and `owner`
     const CliResult files_ok = run_cli(

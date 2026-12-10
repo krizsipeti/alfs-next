@@ -3121,6 +3121,10 @@ done
                         if (tracked.type != "file" &&
                             tracked.type != "symlink")
                             continue;
+                        if (tracked.type == "symlink" &&
+                            (tracked.path == "/bin" || tracked.path == "/lib" ||
+                             tracked.path == "/lib64" || tracked.path == "/sbin"))
+                            continue;
                         if (const auto owner_it = existing_owners.find(tracked.path);
                             owner_it != existing_owners.end())
                         {

@@ -1,5 +1,7 @@
 #include "alfs/runner/PackageExporter.hpp"
 
+#include <openssl/evp.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -10,15 +12,17 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
-#include <openssl/evp.h>
+#include <iostream>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <sys/wait.h>
 #include <system_error>
-#include <unistd.h>
 #include <vector>
+
+#include <cerrno>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace alfs::runner
 {
@@ -878,6 +882,84 @@ namespace alfs::runner
                 "Failed while finishing rewritten tar archive.");
     }
 
+    namespace
+    {
+        /// @brief Rewrites staged archive member modes while preserving payloads and extensions.
+        ///
+        /// @param input_path Archive produced from readable staging files.
+        /// @param output_path Destination archive with manifest modes encoded.
+        /// @param modes Mapping from normalized archive paths to POSIX modes.
+        /// @throws std::runtime_error If the archive cannot be read or rewritten.
+        void rewrite_tar_modes(
+            const std::filesystem::path &input_path,
+            const std::filesystem::path &output_path,
+            const std::map<std::string, std::uint32_t> &modes)
+        {
+            std::ifstream input(input_path, std::ios::binary);
+            std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
+            if (!input || !output)
+                throw std::runtime_error("Unable to open temporary tar files for mode rewriting.");
+            std::vector<PendingTarExtension> pending_extensions;
+            std::string pax_path;
+            std::string long_name;
+            std::array<char, kTarBlockSize> header{};
+            while (read_tar_block(input, header))
+            {
+                const std::uint64_t size = parse_tar_octal(header.data() + 124, 12);
+                const char type = header[156];
+                if (type == 'g')
+                {
+                    write_tar_bytes(output, header.data(), header.size());
+                    copy_tar_member_body(input, output, size);
+                    continue;
+                }
+                if (type == 'x' || type == 'L' || type == 'K')
+                {
+                    std::vector<char> extension = read_tar_extension(input, header, size);
+                    PendingTarExtension pending;
+                    pending.bytes = std::move(extension);
+                    if (type == 'x')
+                    {
+                        const std::string override_path = pax_path_override(pending.bytes, size);
+                        if (!override_path.empty())
+                            pax_path = override_path;
+                    }
+                    else if (type == 'L')
+                    {
+                        std::string name(pending.bytes.data() + kTarBlockSize,
+                                         static_cast<std::size_t>(size));
+                        while (!name.empty() && (name.back() == '\0' || name.back() == '\n'))
+                            name.pop_back();
+                        long_name = std::move(name);
+                    }
+                    pending_extensions.push_back(std::move(pending));
+                    continue;
+                }
+                const std::string member_path = !pax_path.empty()
+                    ? pax_path
+                    : (!long_name.empty() ? long_name : tar_header_path(header));
+                const auto mode = modes.find(normalize_archive_path(member_path));
+                for (const PendingTarExtension &pending : pending_extensions)
+                    write_tar_bytes(output, pending.bytes.data(), pending.bytes.size());
+                if (mode != modes.end())
+                {
+                    write_tar_octal(header.data() + 100, 8, mode->second);
+                    update_tar_header_checksum(header);
+                }
+                write_tar_bytes(output, header.data(), header.size());
+                copy_tar_member_body(input, output, size);
+                pending_extensions.clear();
+                pax_path.clear();
+                long_name.clear();
+            }
+            for (const PendingTarExtension &pending : pending_extensions)
+                write_tar_bytes(output, pending.bytes.data(), pending.bytes.size());
+            output.close();
+            if (!output)
+                throw std::runtime_error("Failed while finishing tar mode rewriting.");
+        }
+    } // namespace
+
     std::filesystem::path export_binary_package(
         const core::PackageNode &node,
         const PackageManifest &manifest,
@@ -900,6 +982,7 @@ namespace alfs::runner
         fs::create_directories(data_root);
 
         std::map<std::string, ArchiveOwnership> ownership;
+        std::map<std::string, std::uint32_t> archive_modes;
         std::vector<std::string> staged_rel_paths;
         std::uint64_t total_size_bytes = 0;
 
@@ -927,8 +1010,9 @@ namespace alfs::runner
             if (entry.type == "dir")
             {
                 fs::create_directories(dst);
-                fs::permissions(dst, static_cast<fs::perms>(entry.mode),
-                                fs::perm_options::replace, ec);
+                const fs::perms staging_mode = static_cast<fs::perms>(entry.mode) |
+                                               fs::perms::owner_all;
+                fs::permissions(dst, staging_mode, fs::perm_options::replace, ec);
             }
             else if (entry.type == "symlink")
             {
@@ -937,9 +1021,25 @@ namespace alfs::runner
             }
             else if (entry.type == "file")
             {
-                fs::copy_file(src, dst, fs::copy_options::overwrite_existing);
-                fs::permissions(dst, static_cast<fs::perms>(entry.mode),
-                                fs::perm_options::replace, ec);
+                fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+                if (ec)
+                {
+                    const int copy_error = ec.value();
+                    if (copy_error != EACCES && copy_error != EPERM)
+                        throw fs::filesystem_error("Unable to stage tracked package file", src, dst, ec);
+                    ec.clear();
+                    if (!copy_file_in_user_namespace(src, dst))
+                    {
+                        std::cerr << "[WARN] Unable to read tracked file for package export: "
+                                  << entry.path << '\n';
+                        continue;
+                    }
+                }
+                const fs::perms readable_mode = static_cast<fs::perms>(entry.mode) |
+                                                fs::perms::owner_read;
+                fs::permissions(dst, readable_mode, fs::perm_options::replace, ec);
+                if (ec)
+                    throw fs::filesystem_error("Unable to set staged package file mode", dst, ec);
                 total_size_bytes += entry.size;
             }
             else
@@ -953,6 +1053,7 @@ namespace alfs::runner
                 continue;
             ownership[normalized_path] =
                 ArchiveOwnership{entry.uid, entry.gid};
+            archive_modes[normalized_path] = entry.mode;
             staged_rel_paths.push_back("./" + rel);
         }
 
@@ -993,13 +1094,47 @@ namespace alfs::runner
         const ArchiveAccountNames account_names =
             load_archive_account_names(norm_rootfs);
         rewrite_tar_ownership(raw_tar, owned_tar, ownership, account_names);
+        const fs::path final_tar = staging.path / "final.tar";
+        rewrite_tar_modes(owned_tar, final_tar, archive_modes);
+        std::map<std::string, std::string> staged_md5sums;
+        for (const TrackedFile &entry : manifest.files)
+        {
+            if (entry.type != "file")
+                continue;
+            const std::string rel =
+                entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
+            const fs::path staged_path = data_root / rel;
+            if (!fs::exists(staged_path))
+                continue;
+            if (options.format == PackageFormat::Deb)
+                staged_md5sums[rel] = compute_file_md5(staged_path);
+            std::error_code mode_error;
+            fs::permissions(staged_path, static_cast<fs::perms>(entry.mode),
+                            fs::perm_options::replace, mode_error);
+            if (mode_error)
+                throw fs::filesystem_error("Unable to apply tracked package mode", staged_path, mode_error);
+        }
+        for (auto entry = manifest.files.rbegin(); entry != manifest.files.rend(); ++entry)
+        {
+            if (entry->type != "dir")
+                continue;
+            const std::string rel = entry->path.front() == '/'
+                ? entry->path.substr(1)
+                : entry->path;
+            const fs::path staged_path = data_root / rel;
+            std::error_code mode_error;
+            fs::permissions(staged_path, static_cast<fs::perms>(entry->mode),
+                            fs::perm_options::replace, mode_error);
+            if (mode_error)
+                throw fs::filesystem_error("Unable to apply tracked package mode", staged_path, mode_error);
+        }
 
         if (options.format == PackageFormat::TarZst)
         {
             const fs::path out_file =
                 options.output_dir /
                 (pkg_name + "-" + version + "-" + options.target_arch + ".tar.zst");
-            if (run_external({"zstd", "-q", "-f", owned_tar.string(), "-o",
+            if (run_external({"zstd", "-q", "-f", final_tar.string(), "-o",
                               out_file.string()}) != 0)
                 throw std::runtime_error("zstd failed for " + out_file.string());
             return out_file;
@@ -1032,9 +1167,9 @@ namespace alfs::runner
                         continue;
                     const std::string rel =
                         entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
-                    const fs::path file_on_disk = data_root / rel;
-                    if (fs::exists(file_on_disk))
-                        md5s << compute_file_md5(file_on_disk) << "  " << rel << '\n';
+                    const auto digest = staged_md5sums.find(rel);
+                    if (digest != staged_md5sums.end())
+                        md5s << digest->second << "  " << rel << '\n';
                 }
             }
 
@@ -1049,7 +1184,7 @@ namespace alfs::runner
             const fs::path data_zst = staging.path / "data.tar.zst";
             if (run_external({"zstd", "-q", "-f", control_tar.string(), "-o",
                               control_zst.string()}) != 0 ||
-                run_external({"zstd", "-q", "-f", owned_tar.string(), "-o",
+                run_external({"zstd", "-q", "-f", final_tar.string(), "-o",
                               data_zst.string()}) != 0)
                 throw std::runtime_error("zstd failed creating .deb payloads");
 
@@ -1097,7 +1232,7 @@ namespace alfs::runner
                           ".PKGINFO"}) != 0 ||
             run_external({"tar", "--concatenate",
                           "--file=" + pacman_tar.string(),
-                          owned_tar.string()}) != 0)
+                          final_tar.string()}) != 0)
             throw std::runtime_error("tar failed creating pacman archive");
 
         const fs::path out_file =

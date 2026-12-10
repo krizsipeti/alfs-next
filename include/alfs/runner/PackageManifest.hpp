@@ -75,6 +75,24 @@ namespace alfs::runner
         const std::filesystem::path &rootfs,
         const std::filesystem::path &sources);
 
+    /// @brief Computes the lowercase hexadecimal SHA-256 digest of a file.
+    ///
+    /// @param file_path Path to the file whose bytes should be hashed.
+    /// @return Lowercase hexadecimal SHA-256 digest.
+    /// @throws std::runtime_error If the file cannot be opened or read, or hashing fails.
+    [[nodiscard]] std::string compute_file_sha256(
+        const std::filesystem::path &file_path);
+
+    /// @brief Copies a host-unreadable file through a mapped single-user namespace.
+    ///
+    /// @param source Source file opened without following its final symlink.
+    /// @param destination Destination file created or truncated with owner-only access.
+    /// @return True when the complete file was copied, or false when namespace setup or reading fails.
+    /// @throws std::runtime_error If pipe, process management, or destination I/O fails.
+    [[nodiscard]] bool copy_file_in_user_namespace(
+        const std::filesystem::path &source,
+        const std::filesystem::path &destination);
+
     /// @brief Computes a PackageManifest by diffing two rootfs snapshots.
     ///
     /// @param node_id Package node identifier.

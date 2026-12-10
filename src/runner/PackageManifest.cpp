@@ -1,12 +1,15 @@
 #include "alfs/runner/PackageManifest.hpp"
 
+#include <openssl/evp.h>
+
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
-#include <openssl/evp.h>
+#include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -15,40 +18,49 @@
 #include <utility>
 #include <vector>
 
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <sched.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 namespace alfs::runner
 {
     namespace
     {
-        /// @brief Computes the lowercase hex SHA-256 digest of a regular file.
+        /// @brief Computes the lowercase hexadecimal SHA-256 digest from an open descriptor.
         ///
-        /// @param file_path Path to the regular file to hash.
-        /// @return Lowercase hexadecimal SHA-256 digest string.
-        /// @throws std::runtime_error If opening or hashing the file fails.
-        std::string compute_file_sha256(const std::filesystem::path &file_path)
+        /// @param fd Readable descriptor positioned at the beginning of the file.
+        /// @return Lowercase hexadecimal SHA-256 digest.
+        /// @throws std::runtime_error If reading or hashing fails.
+        std::string compute_fd_sha256(int fd)
         {
-            std::ifstream stream(file_path, std::ios::binary);
-            if (!stream)
-                throw std::runtime_error(
-                    "Failed to open file for SHA-256: " + file_path.string());
-
             EVP_MD_CTX *ctx = EVP_MD_CTX_new();
             if (!ctx)
                 throw std::runtime_error("Failed to allocate EVP_MD_CTX");
-
             if (EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr) != 1)
             {
                 EVP_MD_CTX_free(ctx);
                 throw std::runtime_error("Failed to initialize EVP_sha256");
             }
 
-            std::vector<char> buffer(65536);
-            while (stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) ||
-                   stream.gcount() > 0)
+            std::array<unsigned char, 65536> buffer{};
+            for (;;)
             {
-                if (EVP_DigestUpdate(
-                        ctx,
-                        buffer.data(),
-                        static_cast<std::size_t>(stream.gcount())) != 1)
+                const ssize_t count = read(fd, buffer.data(), buffer.size());
+                if (count == 0)
+                    break;
+                if (count < 0)
+                {
+                    if (errno == EINTR)
+                        continue;
+                    EVP_MD_CTX_free(ctx);
+                    throw std::runtime_error("Failed to read file for SHA-256: " +
+                                             std::string(std::strerror(errno)));
+                }
+                if (EVP_DigestUpdate(ctx, buffer.data(), static_cast<std::size_t>(count)) != 1)
                 {
                     EVP_MD_CTX_free(ctx);
                     throw std::runtime_error("Failed to update EVP_sha256");
@@ -66,9 +78,164 @@ namespace alfs::runner
 
             std::ostringstream hex;
             hex << std::hex << std::setfill('0');
-            for (unsigned int i = 0; i < digest_len; ++i)
-                hex << std::setw(2) << static_cast<unsigned int>(digest[i]);
+            for (unsigned int index = 0; index < digest_len; ++index)
+                hex << std::setw(2) << static_cast<unsigned int>(digest[index]);
             return hex.str();
+        }
+
+        /// @brief Writes a complete buffer to a descriptor, retrying interrupted writes.
+        ///
+        /// @param fd Destination descriptor.
+        /// @param data Buffer to write.
+        /// @param size Number of bytes to write.
+        /// @return True when every byte was written.
+        /// @throws None.
+        bool write_all(int fd, const void *data, std::size_t size)
+        {
+            const auto *bytes = static_cast<const unsigned char *>(data);
+            std::size_t written = 0;
+            while (written < size)
+            {
+                const ssize_t count = write(fd, bytes + written, size - written);
+                if (count < 0 && errno == EINTR)
+                    continue;
+                if (count <= 0)
+                    return false;
+                written += static_cast<std::size_t>(count);
+            }
+            return true;
+        }
+
+        /// @brief Writes a procfs mapping control file from a child user namespace.
+        ///
+        /// @param path Procfs control file path.
+        /// @param value Mapping text to write.
+        /// @return True when the complete value was written.
+        /// @throws None.
+        bool write_proc_value(const char *path, const std::string &value)
+        {
+            const int fd = open(path, O_WRONLY | O_CLOEXEC);
+            if (fd < 0)
+                return false;
+            const bool success = write_all(fd, value.data(), value.size());
+            close(fd);
+            return success;
+        }
+
+        /// @brief Enters a single-user namespace mapped to the invoking host UID and GID.
+        ///
+        /// @param host_uid Effective UID captured before fork.
+        /// @param host_gid Effective GID captured before fork.
+        /// @return True when setgroups and both ID mappings are installed.
+        /// @throws None.
+        bool enter_mapped_user_namespace(uid_t host_uid, gid_t host_gid)
+        {
+            return unshare(CLONE_NEWUSER) == 0 &&
+                   write_proc_value("/proc/self/setgroups", "deny") &&
+                   write_proc_value("/proc/self/uid_map", "0 " + std::to_string(host_uid) + " 1\n") &&
+                   write_proc_value("/proc/self/gid_map", "0 " + std::to_string(host_gid) + " 1\n");
+        }
+
+        /// @brief Hashes inaccessible paths in one child mapped as the invoking host user.
+        ///
+        /// @param rootfs Root filesystem containing the requested paths.
+        /// @param paths Relative paths to hash, in result order.
+        /// @param host_uid Effective UID captured before fork.
+        /// @param host_gid Effective GID captured before fork.
+        /// @return One digest per input path; empty values indicate a failed fallback read.
+        /// @throws std::runtime_error If pipe or process management fails.
+        std::vector<std::string> hash_in_user_namespace(
+            const std::filesystem::path &rootfs,
+            const std::vector<std::string> &paths,
+            uid_t host_uid,
+            gid_t host_gid)
+        {
+            struct ResultRecord
+            {
+                std::uint32_t index;
+                std::int32_t status;
+                char digest[65];
+            };
+            int pipe_fds[2];
+            if (pipe(pipe_fds) != 0)
+                throw std::runtime_error("pipe() failed for namespace SHA-256 fallback");
+            const pid_t child = fork();
+            if (child < 0)
+            {
+                close(pipe_fds[0]);
+                close(pipe_fds[1]);
+                throw std::runtime_error("fork() failed for namespace SHA-256 fallback");
+            }
+            if (child == 0)
+            {
+                close(pipe_fds[0]);
+                if (!enter_mapped_user_namespace(host_uid, host_gid))
+                    _exit(1);
+
+                for (std::size_t index = 0; index < paths.size(); ++index)
+                {
+                    ResultRecord record{};
+                    record.index = static_cast<std::uint32_t>(index);
+                    const int fd = open((rootfs / paths[index]).c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+                    if (fd >= 0)
+                    {
+                        try
+                        {
+                            const std::string digest = compute_fd_sha256(fd);
+                            if (digest.size() < sizeof(record.digest))
+                            {
+                                std::copy(digest.begin(), digest.end(), record.digest);
+                                record.digest[digest.size()] = '\0';
+                                record.status = 0;
+                            }
+                            else
+                                record.status = 1;
+                        }
+                        catch (const std::exception &)
+                        {
+                            record.status = 1;
+                        }
+                        close(fd);
+                    }
+                    else
+                        record.status = 1;
+                    if (!write_all(pipe_fds[1], &record, sizeof(record)))
+                        _exit(2);
+                }
+                close(pipe_fds[1]);
+                _exit(0);
+            }
+
+            close(pipe_fds[1]);
+            std::vector<std::string> digests(paths.size());
+            ResultRecord record{};
+            std::size_t received = 0;
+            auto *record_bytes = reinterpret_cast<unsigned char *>(&record);
+            while (received < sizeof(record))
+            {
+                const ssize_t count = read(pipe_fds[0], record_bytes + received, sizeof(record) - received);
+                if (count < 0 && errno == EINTR)
+                    continue;
+                if (count <= 0)
+                    break;
+                received += static_cast<std::size_t>(count);
+                if (received == sizeof(record))
+                {
+                    if (record.index < digests.size() && record.status == 0)
+                        digests[record.index] = std::string(record.digest);
+                    received = 0;
+                }
+            }
+            close(pipe_fds[0]);
+            int status = 0;
+            while (waitpid(child, &status, 0) < 0)
+            {
+                if (errno != EINTR)
+                    throw std::runtime_error("waitpid() failed for namespace SHA-256 fallback");
+            }
+            if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+                std::fill(digests.begin(), digests.end(), std::string{});
+            return digests;
         }
 
         /// @brief Loads ownership overrides from ownership-map.tsv (last entry wins).
@@ -143,6 +310,127 @@ namespace alfs::runner
             return true;
         }
     } // namespace
+
+    std::string compute_file_sha256(const std::filesystem::path &file_path)
+    {
+        const int fd = open(file_path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0)
+            throw std::runtime_error("Failed to open file for SHA-256: " + file_path.string() +
+                                     ": " + std::strerror(errno));
+        try
+        {
+            const std::string digest = compute_fd_sha256(fd);
+            close(fd);
+            return digest;
+        }
+        catch (...)
+        {
+            close(fd);
+            throw;
+        }
+    }
+
+    bool copy_file_in_user_namespace(
+        const std::filesystem::path &source,
+        const std::filesystem::path &destination)
+    {
+        const uid_t host_uid = geteuid();
+        const gid_t host_gid = getegid();
+        const int output = open(destination.c_str(),
+                                O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+                                0600);
+        if (output < 0)
+            throw std::runtime_error("Unable to create staged file: " + destination.string() +
+                                     ": " + std::strerror(errno));
+
+        int pipe_fds[2];
+        if (pipe(pipe_fds) != 0)
+        {
+            close(output);
+            throw std::runtime_error("pipe() failed for user-namespace file copy");
+        }
+        const pid_t child = fork();
+        if (child < 0)
+        {
+            close(pipe_fds[0]);
+            close(pipe_fds[1]);
+            close(output);
+            throw std::runtime_error("fork() failed for user-namespace file copy");
+        }
+        if (child == 0)
+        {
+            close(pipe_fds[0]);
+            close(output);
+            if (!enter_mapped_user_namespace(host_uid, host_gid))
+                _exit(1);
+            const int input = open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+            if (input < 0)
+                _exit(2);
+            std::array<unsigned char, 65536> buffer{};
+            for (;;)
+            {
+                const ssize_t count = read(input, buffer.data(), buffer.size());
+                if (count == 0)
+                    break;
+                if (count < 0)
+                {
+                    if (errno == EINTR)
+                        continue;
+                    close(input);
+                    _exit(3);
+                }
+                if (!write_all(pipe_fds[1], buffer.data(), static_cast<std::size_t>(count)))
+                {
+                    close(input);
+                    _exit(4);
+                }
+            }
+            close(input);
+            close(pipe_fds[1]);
+            _exit(0);
+        }
+
+        close(pipe_fds[1]);
+        bool read_success = true;
+        bool destination_success = true;
+        std::array<unsigned char, 65536> buffer{};
+        for (;;)
+        {
+            const ssize_t count = read(pipe_fds[0], buffer.data(), buffer.size());
+            if (count == 0)
+                break;
+            if (count < 0)
+            {
+                if (errno == EINTR)
+                    continue;
+                read_success = false;
+                break;
+            }
+            if (!write_all(output, buffer.data(), static_cast<std::size_t>(count)))
+            {
+                destination_success = false;
+                break;
+            }
+        }
+        close(pipe_fds[0]);
+        close(output);
+        int status = 0;
+        while (waitpid(child, &status, 0) < 0)
+        {
+            if (errno != EINTR)
+                throw std::runtime_error("waitpid() failed for user-namespace file copy");
+        }
+        const bool child_success = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        if (!read_success || !child_success || !destination_success)
+        {
+            std::error_code ec;
+            std::filesystem::remove(destination, ec);
+            if (!destination_success)
+                throw std::runtime_error("Unable to write staged file: " + destination.string());
+            return false;
+        }
+        return true;
+    }
 
     RootfsSnapshot take_rootfs_snapshot(
         const std::filesystem::path &rootfs,
@@ -257,6 +545,8 @@ namespace alfs::runner
 
         const auto ownership_map = load_ownership_map(ownership_log);
         const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
+        std::vector<std::size_t> inaccessible_indices;
+        std::vector<std::string> inaccessible_paths;
 
         for (const auto &[path, after_entry] : after)
         {
@@ -288,10 +578,47 @@ namespace alfs::runner
             {
                 const std::string rel =
                     (!path.empty() && path.front() == '/') ? path.substr(1) : path;
-                tracked.sha256 = compute_file_sha256(norm_rootfs / rel);
+                const int fd = open((norm_rootfs / rel).c_str(),
+                                    O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+                if (fd < 0)
+                {
+                    const int open_error = errno;
+                    if (open_error != EACCES && open_error != EPERM)
+                        throw std::runtime_error("Failed to open tracked file for SHA-256: " +
+                                                 path + ": " + std::strerror(open_error));
+                    inaccessible_indices.push_back(manifest.files.size());
+                    inaccessible_paths.push_back(rel);
+                }
+                else
+                {
+                    try
+                    {
+                        tracked.sha256 = compute_fd_sha256(fd);
+                        close(fd);
+                    }
+                    catch (...)
+                    {
+                        close(fd);
+                        throw;
+                    }
+                }
             }
 
             manifest.files.push_back(std::move(tracked));
+        }
+
+        if (!inaccessible_paths.empty())
+        {
+            const std::vector<std::string> digests = hash_in_user_namespace(
+                norm_rootfs, inaccessible_paths, geteuid(), getegid());
+            for (std::size_t index = 0; index < digests.size(); ++index)
+            {
+                TrackedFile &tracked = manifest.files[inaccessible_indices[index]];
+                tracked.sha256 = digests[index];
+                if (tracked.sha256.empty())
+                    std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
+                              << tracked.path << '\n';
+            }
         }
 
         std::sort(
