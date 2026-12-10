@@ -86,6 +86,50 @@ int main()
     alfs::parser::EntityResolver default_dev_entities;
     default_dev_entities.load_book_entities(default_dev_root);
     assert(default_dev_entities.expand("&version;") == "dev-test");
+    assert(default_dev_entities.expand("&versiond;") == "dev-test");
+    assert(default_dev_entities.expand("&releasedate;") == "development");
+    assert(default_dev_entities.expand("&copyrightdate;") == "1999-2026");
+
+    const auto missing_version_ent_root = temp_root / "missing-version-ent";
+    fs::create_directories(missing_version_ent_root);
+    {
+        std::ofstream general(missing_version_ent_root / "general.ent");
+        general << "<!ENTITY dummy \"ok\">\n";
+    }
+    alfs::parser::EntityResolver systemd_fallback_entities;
+    systemd_fallback_entities.load_book_entities(missing_version_ent_root);
+    assert(systemd_fallback_entities.expand("&version;") == "systemd");
+    assert(systemd_fallback_entities.expand("&versiond;") == "systemd");
+    assert(systemd_fallback_entities.expand("&releasedate;") == "development");
+    assert(systemd_fallback_entities.expand("&copyrightdate;") == "1999-2026");
+
+    const auto sysv_fallback_root = temp_root / "sysv-fallback-ent";
+    fs::create_directories(sysv_fallback_root);
+    {
+        std::ofstream general(sysv_fallback_root / "general.ent");
+        general << R"ENTITY(<!ENTITY % systemd "IGNORE">
+<!ENTITY % sysv "INCLUDE">
+)ENTITY";
+    }
+    alfs::parser::EntityResolver sysv_fallback_entities;
+    sysv_fallback_entities.load_book_entities(sysv_fallback_root);
+    assert(sysv_fallback_entities.expand("&version;") == "sysv");
+    assert(sysv_fallback_entities.expand("&versiond;") == "sysv");
+
+    const auto explicit_version_root = temp_root / "explicit-version-ent";
+    fs::create_directories(explicit_version_root);
+    {
+        std::ofstream version(explicit_version_root / "version.ent");
+        version << R"ENTITY(<!ENTITY version "12.3-systemd">
+<!ENTITY versiond "12.3-systemd">
+<!ENTITY releasedate "March 1st, 2025">
+<!ENTITY copyrightdate "1999-2025">
+)ENTITY";
+    }
+    alfs::parser::EntityResolver explicit_version_entities;
+    explicit_version_entities.load_book_entities(explicit_version_root);
+    assert(explicit_version_entities.expand("&version;") == "12.3-systemd");
+    assert(explicit_version_entities.expand("&releasedate;") == "March 1st, 2025");
 
     {
         std::ofstream index(temp_root / "index.xml");

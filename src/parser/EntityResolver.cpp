@@ -535,6 +535,7 @@ namespace alfs::parser
     /// @brief Loads all entity files beneath a book root in deterministic order.
     ///
     /// @param book_root Directory containing DocBook entity files.
+    /// @return None.
     /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
     void EntityResolver::load_book_entities(const std::filesystem::path &book_root)
     {
@@ -559,6 +560,19 @@ namespace alfs::parser
         for (const fs::path &entity_path : entity_paths)
         {
             load_ent_file(entity_path, ParseMode::ConditionalsOnly);
+        }
+
+        if (!entities_.contains("version"))
+        {
+            const auto systemd_it = entities_.find("%systemd");
+            const std::string fallback_version =
+                (systemd_it != entities_.end() && systemd_it->second == "INCLUDE")
+                    ? "systemd"
+                    : "sysv";
+            entities_.emplace("version", fallback_version);
+            entities_.emplace("versiond", fallback_version);
+            entities_.emplace("releasedate", "development");
+            entities_.emplace("copyrightdate", "1999-2026");
         }
     }
 
