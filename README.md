@@ -381,6 +381,26 @@ configured zoneinfo file exists). After `make mrproper`, it copies a configured
 `kernel_config` to the kernel tree's `.config` and runs `make olddefconfig`;
 without a configured file, it runs `make defconfig`.
 
+When a kernel `.config` is configured (or present in the build), the build
+automatically detects `CONFIG_EXTRA_FIRMWARE` and
+`CONFIG_EXTRA_FIRMWARE_DIR` before `ch-bootable-kernel` and stages the declared
+blobs into the rootfs on the host (never inside the network-isolated sandbox).
+Missing blobs are fetched from official upstream repositories —
+`intel-ucode/...` blobs prefer Intel’s raw microcode repository at
+`https://raw.githubusercontent.com/intel/Intel-Linux-Processor-Microcode-Data-Files/main/<rel_path>`
+and fall back to
+`https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/<rel_path>`;
+all other blobs prefer the same kernel.org linux-firmware raw endpoint and fall
+back to `https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/<rel_path>`.
+Downloads are cached under `<source_cache_dir>/firmware/<rel_path>` with
+atomic temp-file plus rename writes, refusing zero-byte downloads. Cached blobs are copied into the target
+rootfs with mode `0644` (mapping `/lib/firmware` to `usr/lib/firmware` when
+`lib -> usr/lib`), and dry runs log `[DRY-RUN FIRMWARE] Would ensure ...`
+without downloading or writing files. If a blob cannot be fetched from any
+upstream, the build fails with the attempted URLs; clear
+`CONFIG_EXTRA_FIRMWARE` in the kernel `.config` when the blob is not
+redistributable.
+
 Use `--resume` to checkpoint a successful host requirements check, completed
 Chapter 4 setup, Chapter 7 chroot setup, Chapters 9–10 system configuration,
 and each package's SHA-256, status, test-suite setting, and grouped-recipe

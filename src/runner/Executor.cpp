@@ -1,6 +1,7 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
+#include "alfs/runner/KernelFirmware.hpp"
 #include "alfs/runner/Optimization.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
@@ -2727,6 +2728,32 @@ done
                             log_kernel_configuration();
                     }
                 }
+                if (kernel_node)
+                {
+                    std::optional<std::filesystem::path> firmware_config_path;
+                    if (configured_kernel)
+                        firmware_config_path = configured_kernel;
+                    else if (primary_archive)
+                    {
+                        const std::filesystem::path candidate =
+                            opts_.sources_dir /
+                            archive_stem(primary_archive->filename) / ".config";
+                        std::error_code candidate_error;
+                        if (std::filesystem::is_regular_file(candidate, candidate_error) &&
+                            !candidate_error)
+                            firmware_config_path = candidate;
+                    }
+                    if (firmware_config_path)
+                    {
+                        const ExtraFirmwareConfig firmware_config =
+                            parse_extra_firmware_config(*firmware_config_path);
+                        FirmwareStagingOptions firmware_options;
+                        firmware_options.rootfs_dir = opts_.rootfs_dir;
+                        firmware_options.source_cache_dir = opts_.source_cache_dir;
+                        firmware_options.dry_run = true;
+                        ensure_kernel_firmware(firmware_config, firmware_options);
+                    }
+                }
                 continue;
             }
 
@@ -2798,6 +2825,33 @@ done
                 if (removed > 0)
                     std::cout << "[CLEAN] Removed " << removed
                               << " previous files for " << node.node_id << '\n';
+            }
+
+            if (kernel_node)
+            {
+                std::optional<std::filesystem::path> firmware_config_path;
+                if (configured_kernel)
+                    firmware_config_path = configured_kernel;
+                else if (primary_archive)
+                {
+                    const std::filesystem::path candidate =
+                        opts_.sources_dir /
+                        archive_stem(primary_archive->filename) / ".config";
+                    std::error_code candidate_error;
+                    if (std::filesystem::is_regular_file(candidate, candidate_error) &&
+                        !candidate_error)
+                        firmware_config_path = candidate;
+                }
+                if (firmware_config_path)
+                {
+                    const ExtraFirmwareConfig firmware_config =
+                        parse_extra_firmware_config(*firmware_config_path);
+                    FirmwareStagingOptions firmware_options;
+                    firmware_options.rootfs_dir = opts_.rootfs_dir;
+                    firmware_options.source_cache_dir = opts_.source_cache_dir;
+                    firmware_options.dry_run = false;
+                    ensure_kernel_firmware(firmware_config, firmware_options);
+                }
             }
 
             const bool should_track_files =

@@ -56,6 +56,7 @@ add_library(alfs_core STATIC
     src/runner/PackageExporter.cpp
     src/runner/SourcePrefetcher.cpp
     src/runner/ImageBuilder.cpp
+    src/runner/KernelFirmware.cpp
     src/runner/Executor.cpp
 )
 
