@@ -1,7 +1,6 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 #include "test_chroot_environment.hpp"
-#include "test_user_namespace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,6 +15,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -158,8 +158,15 @@ int main()
     write_text_file(rootfs / "usr" / "share" / "unreadable", "namespace bytes\n");
 
     const RootfsSnapshot before = take_rootfs_snapshot(rootfs, sources);
-    fs::permissions(rootfs / "usr" / "share" / "unreadable", fs::perms::none,
-                    fs::perm_options::replace);
+    fs::permissions(rootfs / "usr" / "share" / "unreadable",
+                    static_cast<fs::perms>(04110), fs::perm_options::replace);
+    struct stat unreadable_status
+    {
+    };
+    assert(stat((rootfs / "usr" / "share" / "unreadable").c_str(),
+                &unreadable_status) == 0);
+    assert(unreadable_status.st_uid == geteuid());
+    assert((unreadable_status.st_mode & 07777) == 04110);
 
     // Ensure mtime advances on filesystems with coarse timestamp resolution.
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -207,17 +214,12 @@ int main()
 
     const TrackedFile *unreadable = find_entry(manifest, "/usr/share/unreadable");
     assert(unreadable != nullptr);
-    assert(unreadable->mode == 0000);
+    assert(unreadable->mode == 04110);
     const fs::path unreadable_path = rootfs / "usr" / "share" / "unreadable";
-    const bool readable_on_host = test_helpers::host_can_read(unreadable_path);
-    const bool namespace_mapping_available = test_helpers::user_namespace_mapping_available();
-    if (readable_on_host || namespace_mapping_available)
-        assert(unreadable->sha256 ==
-               "26ded3202523d27b16fb1a0ae836f867e363d98e4c3a574628932d3e96fed698");
-    else
-        assert(unreadable->sha256.empty());
-    assert(fs::status(rootfs / "usr" / "share" / "unreadable").permissions() ==
-           fs::perms::none);
+    assert(unreadable->sha256 ==
+           "26ded3202523d27b16fb1a0ae836f867e363d98e4c3a574628932d3e96fed698");
+    assert((static_cast<unsigned int>(fs::status(unreadable_path).permissions()) & 07777U) ==
+           04110U);
 
     const TrackedFile *hi = find_entry(manifest, "/usr/bin/hi");
     assert(hi != nullptr);
@@ -267,7 +269,7 @@ int main()
     host_node.book = alfs::core::BookSource::LFS;
     host_node.context = alfs::core::ExecContext::HostCrossUser;
     host_node.buildable = true;
-    host_node.steps = {alfs::core::BuildStep{alfs::core::CommandRole::Install, {"true"}}};
+    host_node.steps = {alfs::core::BuildStep{alfs::core::CommandRole::Install, {"true"}, false, {}}};
 
     alfs::core::PackageNode chroot_node;
     chroot_node.node_id = "lfs:chroot-tool";
@@ -277,7 +279,7 @@ int main()
     chroot_node.context = alfs::core::ExecContext::ChrootRoot;
     chroot_node.buildable = true;
     chroot_node.steps = {
-        alfs::core::BuildStep{alfs::core::CommandRole::Install, {"echo installed > /installed.txt"}}};
+        alfs::core::BuildStep{alfs::core::CommandRole::Install, {"echo installed > /installed.txt"}, false, {}}};
 
     alfs::core::BuildPlan plan;
     plan.profile = "lfs";
@@ -363,7 +365,7 @@ int main()
     pkg_a.buildable = true;
     pkg_a.steps = {alfs::core::BuildStep{
         alfs::core::CommandRole::Install,
-        {"echo v1 > /usr/bin/v1-only && echo common-a > /usr/bin/common"}}};
+        {"echo v1 > /usr/bin/v1-only && echo common-a > /usr/bin/common"}, false, {}}};
 
     const auto init_test_plan = [](alfs::core::BuildPlan &p)
     {
@@ -392,7 +394,7 @@ int main()
 
     pkg_a.steps = {alfs::core::BuildStep{
         alfs::core::CommandRole::Install,
-        {"echo v2 > /usr/bin/v2-only && echo common-a > /usr/bin/common"}}};
+        {"echo v2 > /usr/bin/v2-only && echo common-a > /usr/bin/common"}, false, {}}};
     alfs::core::BuildPlan plan_a2;
     init_test_plan(plan_a2);
     plan_a2.nodes[pkg_a.node_id] = pkg_a;
@@ -429,7 +431,7 @@ int main()
         alfs::core::CommandRole::Install,
         {"echo ready > /root/aliases-ready; "
          "while [ ! -e /root/aliases-continue ]; do :; done; "
-         "echo common-b > /usr/bin/common"}}};
+         "echo common-b > /usr/bin/common"}, false, {}}};
     alfs::core::BuildPlan plan_b;
     init_test_plan(plan_b);
     plan_b.nodes[pkg_b.node_id] = pkg_b;

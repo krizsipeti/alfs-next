@@ -1028,7 +1028,7 @@ namespace alfs::runner
                     if (copy_error != EACCES && copy_error != EPERM)
                         throw fs::filesystem_error("Unable to stage tracked package file", src, dst, ec);
                     ec.clear();
-                    if (!copy_file_in_user_namespace(src, dst))
+                    if (!copy_unreadable_file(src, dst))
                     {
                         std::cerr << "[WARN] Unable to read tracked file for package export: "
                                   << entry.path << '\n';

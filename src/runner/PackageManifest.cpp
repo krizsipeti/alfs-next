@@ -24,7 +24,6 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 namespace alfs::runner
@@ -107,109 +106,121 @@ namespace alfs::runner
             return true;
         }
 
-        /// @brief Spawns a bwrap host-view reader streaming a regular file to stdout.
-        ///
-        /// The child runs `bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / --proc /proc --dev /dev
-        /// --die-with-parent --new-session -- cat -- <normalized_abs_path>` via `execvp` (no shell), so
-        /// bwrap resolves `cat` through `PATH`; child stderr is redirected to `/dev/null` so bwrap or cat
-        /// errors never pollute the terminal. Symlinks and non-regular files are refused before spawning
-        /// via `lstat`.
-        ///
-        /// @param file_path Path to the regular file to stream; normalized to an absolute path.
-        /// @param child_pid Output parameter receiving the child process ID on success.
-        /// @return Read end of the pipe connected to the child's stdout, or -1 when the path is not a regular file.
-        /// @throws std::runtime_error If pipe() or fork() fails.
-        [[nodiscard]] int spawn_bwrap_cat(const std::filesystem::path &file_path, pid_t &child_pid)
+        /// @brief Owns a descriptor and restores the regular file's original mode on destruction.
+        class TemporaryOwnerReadFile
         {
-            std::error_code ec;
-            const std::filesystem::path normalized =
-                std::filesystem::absolute(file_path, ec).lexically_normal();
-            if (ec)
-                return -1;
-            struct stat status
+        public:
+            /// @brief Opens a regular file after temporarily granting its owner read access.
+            ///
+            /// @param path Path to inspect without following a final symlink.
+            /// @return No value; an invalid descriptor indicates failure.
+            /// @throws None.
+            explicit TemporaryOwnerReadFile(const std::filesystem::path &path)
+                : path_(path)
             {
-            };
-            if (lstat(normalized.c_str(), &status) != 0 || !S_ISREG(status.st_mode))
-                return -1;
-            const std::string target = normalized.string();
-            std::vector<std::string> args = {
-                "bwrap",
-                "--unshare-user",
-                "--uid",
-                "0",
-                "--gid",
-                "0",
-                "--ro-bind",
-                "/",
-                "/",
-                "--proc",
-                "/proc",
-                "--dev",
-                "/dev",
-                "--die-with-parent",
-                "--new-session",
-                "--",
-                "cat",
-                "--",
-                target};
-            std::vector<char *> argv;
-            argv.reserve(args.size() + 1);
-            for (std::string &arg : args)
-                argv.push_back(arg.data());
-            argv.push_back(nullptr);
+                struct stat status
+                {
+                };
+                if (lstat(path_.c_str(), &status) != 0 || !S_ISREG(status.st_mode))
+                    return;
 
-            int pipe_fds[2];
-            if (pipe(pipe_fds) != 0)
-                throw std::runtime_error("pipe() failed for bwrap host-view reader");
-            const pid_t child = fork();
-            if (child < 0)
-            {
-                close(pipe_fds[0]);
-                close(pipe_fds[1]);
-                throw std::runtime_error("fork() failed for bwrap host-view reader");
-            }
-            if (child == 0)
-            {
-                close(pipe_fds[0]);
-                if (dup2(pipe_fds[1], STDOUT_FILENO) < 0)
-                    _exit(127);
-                if (pipe_fds[1] != STDOUT_FILENO)
-                    close(pipe_fds[1]);
-                const int null_fd = open("/dev/null", O_WRONLY | O_CLOEXEC);
-                if (null_fd < 0)
-                    _exit(127);
-                if (dup2(null_fd, STDERR_FILENO) < 0)
-                    _exit(127);
-                if (null_fd != STDERR_FILENO)
-                    close(null_fd);
-
-                execvp(argv.front(), argv.data());
-                _exit(127);
+                const mode_t original_mode = status.st_mode & 07777;
+                original_mode_ = original_mode;
+                if (chmod(path_.c_str(), original_mode | S_IRUSR) != 0)
+                    return;
+                mode_changed_ = true;
+                fd_ = open(path_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
             }
 
-            close(pipe_fds[1]);
-            child_pid = child;
-            return pipe_fds[0];
-        }
+            /// @brief Transfers ownership of the descriptor and mode restoration.
+            ///
+            /// @param other Guard being moved.
+            /// @return No value.
+            /// @throws None.
+            TemporaryOwnerReadFile(TemporaryOwnerReadFile &&other) noexcept
+                : path_(std::move(other.path_)),
+                  original_mode_(other.original_mode_),
+                  fd_(other.fd_),
+                  mode_changed_(other.mode_changed_)
+            {
+                other.fd_ = -1;
+                other.mode_changed_ = false;
+            }
 
-        /// @brief Waits for a bwrap host-view child and reports whether it exited successfully.
+            TemporaryOwnerReadFile(const TemporaryOwnerReadFile &) = delete;
+            TemporaryOwnerReadFile &operator=(const TemporaryOwnerReadFile &) = delete;
+            TemporaryOwnerReadFile &operator=(TemporaryOwnerReadFile &&) = delete;
+
+            /// @brief Restores the original mode, warns on failure, and closes the descriptor.
+            /// @throws None.
+            ~TemporaryOwnerReadFile() noexcept
+            {
+                if (mode_changed_)
+                {
+                    int restore_result = -1;
+                    if (fd_ >= 0)
+                    {
+                        restore_result = fchmod(fd_, original_mode_);
+                        if (restore_result != 0)
+                            restore_result = chmod(path_.c_str(), original_mode_);
+                    }
+                    else
+                    {
+                        restore_result = chmod(path_.c_str(), original_mode_);
+                    }
+
+                    if (restore_result != 0)
+                    {
+                        const int restore_error = errno;
+                        try
+                        {
+                            std::cerr << "[WARN] Unable to restore mode for "
+                                      << path_.c_str() << ": "
+                                      << std::strerror(restore_error) << '\n';
+                        }
+                        catch (...)
+                        {
+                        }
+                    }
+                }
+                if (fd_ >= 0)
+                    close(fd_);
+            }
+
+            /// @brief Returns whether the file was successfully opened.
+            ///
+            /// @return True when the descriptor is valid.
+            /// @throws None.
+            [[nodiscard]] explicit operator bool() const noexcept
+            {
+                return fd_ >= 0;
+            }
+
+            /// @brief Returns the opened file descriptor.
+            ///
+            /// @return Readable descriptor, or -1 when opening failed.
+            /// @throws None.
+            [[nodiscard]] int fd() const noexcept
+            {
+                return fd_;
+            }
+
+        private:
+            std::filesystem::path path_;
+            mode_t original_mode_ = 0;
+            int fd_ = -1;
+            bool mode_changed_ = false;
+        };
+
+        /// @brief Opens a regular file while temporarily granting owner-read permission.
         ///
-        /// Retries `waitpid` when it is interrupted by a signal. Only a normal exit with status 0 counts
-        /// as success, so signals, non-zero exits, and unreadable child output never yield a digest or a
-        /// copied file.
-        ///
-        /// @param child_pid Process ID returned by `spawn_bwrap_cat`.
-        /// @return True when the child terminated normally with exit status 0.
-        /// @throws std::runtime_error If `waitpid` fails with an error other than `EINTR`.
-        [[nodiscard]] bool wait_for_bwrap_success(pid_t child_pid)
+        /// @param path File path; symlinks and non-regular files are rejected.
+        /// @return RAII handle that restores the full original permission and special-bit mode.
+        /// @throws None.
+        [[nodiscard]] TemporaryOwnerReadFile open_with_temporary_owner_read(
+            const std::filesystem::path &path)
         {
-            int status = 0;
-            while (waitpid(child_pid, &status, 0) < 0)
-            {
-                if (errno != EINTR)
-                    throw std::runtime_error("waitpid() failed for bwrap host-view reader");
-            }
-            return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+            return TemporaryOwnerReadFile(path);
         }
 
         /// @brief Loads ownership overrides from ownership-map.tsv (last entry wins).
@@ -304,69 +315,60 @@ namespace alfs::runner
         }
     }
 
-    bool copy_file_in_user_namespace(
+    /// @brief Copies a file that cannot be directly read into a staging destination.
+    ///
+    /// @param source Regular source file opened with temporary owner-read permission.
+    /// @param destination Staging file created with owner-only access.
+    /// @return True after a complete copy, or false with the destination removed on failure.
+    /// @throws None.
+    bool copy_unreadable_file(
         const std::filesystem::path &source,
         const std::filesystem::path &destination)
     {
+        auto remove_destination = [&destination]()
+        {
+            std::error_code ec;
+            std::filesystem::remove(destination, ec);
+        };
+
+        const TemporaryOwnerReadFile input = open_with_temporary_owner_read(source);
+        if (!input)
+            return false;
+
         const int output = open(destination.c_str(),
                                 O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
                                 0600);
         if (output < 0)
-            throw std::runtime_error("Unable to create staged file: " + destination.string() +
-                                     ": " + std::strerror(errno));
-
-        pid_t child_pid = -1;
-        int pipe_read_fd = -1;
-        try
         {
-            pipe_read_fd = spawn_bwrap_cat(source, child_pid);
-        }
-        catch (...)
-        {
-            close(output);
-            std::error_code ec;
-            std::filesystem::remove(destination, ec);
-            throw;
-        }
-        if (pipe_read_fd < 0)
-        {
-            close(output);
-            std::error_code ec;
-            std::filesystem::remove(destination, ec);
+            remove_destination();
             return false;
         }
 
-        bool read_success = true;
-        bool destination_success = true;
+        bool copied = true;
         std::array<unsigned char, 65536> buffer{};
         for (;;)
         {
-            const ssize_t count = read(pipe_read_fd, buffer.data(), buffer.size());
+            const ssize_t count = read(input.fd(), buffer.data(), buffer.size());
             if (count == 0)
                 break;
             if (count < 0)
             {
                 if (errno == EINTR)
                     continue;
-                read_success = false;
+                copied = false;
                 break;
             }
             if (!write_all(output, buffer.data(), static_cast<std::size_t>(count)))
             {
-                destination_success = false;
+                copied = false;
                 break;
             }
         }
-        close(pipe_read_fd);
-        close(output);
-        const bool child_success = wait_for_bwrap_success(child_pid);
-        if (!read_success || !child_success || !destination_success)
-        {
-            std::error_code ec;
-            std::filesystem::remove(destination, ec);
-            return false;
-        }
-        return true;
+        if (close(output) != 0)
+            copied = false;
+        if (!copied)
+            remove_destination();
+        return copied;
     }
 
     RootfsSnapshot take_rootfs_snapshot(
@@ -468,6 +470,16 @@ namespace alfs::runner
         return snapshot;
     }
 
+    /// @brief Builds a package manifest and hashes changed regular files.
+    ///
+    /// @param node_id Package node identifier.
+    /// @param node_hash Content hash for the package node.
+    /// @param rootfs Root filesystem containing the changed files.
+    /// @param before Snapshot captured before the package build.
+    /// @param after Snapshot captured after the package build.
+    /// @param ownership_log Optional ownership mapping file.
+    /// @return Changed entries sorted by normalized in-root path.
+    /// @throws std::runtime_error If a directly readable file cannot be hashed or inspected.
     PackageManifest compute_package_manifest(
         std::string_view node_id,
         std::string_view node_hash,
@@ -482,8 +494,6 @@ namespace alfs::runner
 
         const auto ownership_map = load_ownership_map(ownership_log);
         const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
-        std::vector<std::size_t> inaccessible_indices;
-        std::vector<std::string> inaccessible_paths;
 
         for (const auto &[path, after_entry] : after)
         {
@@ -523,8 +533,24 @@ namespace alfs::runner
                     if (open_error != EACCES && open_error != EPERM)
                         throw std::runtime_error("Failed to open tracked file for SHA-256: " +
                                                  path + ": " + std::strerror(open_error));
-                    inaccessible_indices.push_back(manifest.files.size());
-                    inaccessible_paths.push_back(rel);
+                    auto readable_file = open_with_temporary_owner_read(norm_rootfs / rel);
+                    if (readable_file)
+                    {
+                        try
+                        {
+                            tracked.sha256 = compute_fd_sha256(readable_file.fd());
+                        }
+                        catch (const std::exception &)
+                        {
+                            std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
+                                      << path << '\n';
+                        }
+                    }
+                    else
+                    {
+                        std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
+                                  << path << '\n';
+                    }
                 }
                 else
                 {
@@ -542,41 +568,6 @@ namespace alfs::runner
             }
 
             manifest.files.push_back(std::move(tracked));
-        }
-
-        for (std::size_t index = 0; index < inaccessible_paths.size(); ++index)
-        {
-            TrackedFile &tracked = manifest.files[inaccessible_indices[index]];
-            pid_t child_pid = -1;
-            const int pipe_read_fd =
-                spawn_bwrap_cat(norm_rootfs / inaccessible_paths[index], child_pid);
-            if (pipe_read_fd < 0)
-            {
-                std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
-                          << tracked.path << '\n';
-                continue;
-            }
-            std::string digest;
-            std::exception_ptr hash_error;
-            try
-            {
-                digest = compute_fd_sha256(pipe_read_fd);
-            }
-            catch (...)
-            {
-                hash_error = std::current_exception();
-            }
-            close(pipe_read_fd);
-            const bool child_success = wait_for_bwrap_success(child_pid);
-            if (hash_error)
-                std::rethrow_exception(hash_error);
-            if (!child_success)
-            {
-                std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
-                          << tracked.path << '\n';
-                continue;
-            }
-            tracked.sha256 = digest;
         }
 
         std::sort(

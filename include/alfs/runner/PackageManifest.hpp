@@ -83,13 +83,15 @@ namespace alfs::runner
     [[nodiscard]] std::string compute_file_sha256(
         const std::filesystem::path &file_path);
 
-    /// @brief Copies a host-unreadable file through a mapped single-user namespace.
+    /// @brief Copies a host-unreadable regular file into a staging destination.
+    ///
+    /// Temporarily grants owner-read permission to the source and restores its complete original mode.
     ///
     /// @param source Source file opened without following its final symlink.
     /// @param destination Destination file created or truncated with owner-only access.
-    /// @return True when the complete file was copied, or false when namespace setup or reading fails.
-    /// @throws std::runtime_error If pipe, process management, or destination I/O fails.
-    [[nodiscard]] bool copy_file_in_user_namespace(
+    /// @return True when the complete file was copied; false when reading or writing fails.
+    /// @throws None.
+    [[nodiscard]] bool copy_unreadable_file(
         const std::filesystem::path &source,
         const std::filesystem::path &destination);
 

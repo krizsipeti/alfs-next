@@ -3,7 +3,6 @@
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 #include "test_chroot_environment.hpp"
-#include "test_user_namespace.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -12,6 +11,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -133,9 +133,14 @@ int main()
     write_file(rootfs / "usr" / "bin" / "demo", "#!/bin/sh\necho hi\n");
     write_file(rootfs / "usr" / "share" / "demo" / "unreadable", "archive bytes\n");
     const fs::path unreadable_path = rootfs / "usr" / "share" / "demo" / "unreadable";
-    fs::permissions(unreadable_path, fs::perms::none, fs::perm_options::replace);
-    const bool readable_on_host = test_helpers::host_can_read(unreadable_path);
-    const bool namespace_mapping_available = test_helpers::user_namespace_mapping_available();
+    fs::permissions(unreadable_path, static_cast<fs::perms>(04110),
+                    fs::perm_options::replace);
+    struct stat unreadable_status
+    {
+    };
+    assert(stat(unreadable_path.c_str(), &unreadable_status) == 0);
+    assert(unreadable_status.st_uid == geteuid());
+    assert((unreadable_status.st_mode & 07777) == 04110);
     fs::create_symlink("demo", rootfs / "usr" / "bin" / "demo-link");
 
     alfs::core::PackageNode node;
@@ -152,7 +157,8 @@ int main()
         TrackedFile{"/usr/bin/demo", "file", 18, 0755, 1000, 1000, "deadbeef", ""},
         TrackedFile{"/usr/bin/demo-link", "symlink", 0, 0777, 1000, 1000, "", "demo"},
         TrackedFile{"/usr/share/demo", "dir", 0, 0755, 0, 0, "", ""},
-        TrackedFile{"/usr/share/demo/unreadable", "file", 14, 0000, 1000, 1000, "", ""}};
+        TrackedFile{"/usr/share/demo/unreadable", "file", 14, 04110, 1000, 1000,
+                    "4284d5e21e6a78d72014002b7b3273b8fb3bbe3b6920e7776261bc6ee2f7c754", ""}};
 
     // 1. TarZst
     {
@@ -173,15 +179,11 @@ int main()
         assert(list_res.stdout_text.find("usr/bin/demo-link") != std::string::npos);
         const CmdResult unreadable_content = run_cmd(
             {"tar", "--zstd", "-xOf", tar_zst.string(), "./usr/share/demo/unreadable"});
-        if (readable_on_host || namespace_mapping_available)
-        {
-            assert(unreadable_content.exit_code == 0);
-            assert(unreadable_content.stdout_text == "archive bytes\n");
-            assert(list_res.stdout_text.find("----------") != std::string::npos);
-        }
-        else
-            assert(unreadable_content.exit_code != 0);
-        assert(fs::status(unreadable_path).permissions() == fs::perms::none);
+        assert(unreadable_content.exit_code == 0);
+        assert(unreadable_content.stdout_text == "archive bytes\n");
+        assert(list_res.stdout_text.find("---s--x---") != std::string::npos);
+        assert((static_cast<unsigned int>(fs::status(unreadable_path).permissions()) & 07777U) ==
+               04110U);
     }
 
     // 2. Deb
@@ -243,7 +245,7 @@ int main()
     chroot_node.buildable = true;
     chroot_node.steps = {alfs::core::BuildStep{
         alfs::core::CommandRole::Install,
-        {"echo hello > /usr/bin/hello"}}};
+        {"echo hello > /usr/bin/hello"}, false, {}}};
 
     alfs::core::BuildPlan plan;
     plan.target_arch = "x86_64";
