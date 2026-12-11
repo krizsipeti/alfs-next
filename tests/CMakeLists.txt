@@ -75,6 +75,11 @@ target_compile_definitions(test_image PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:a
 add_dependencies(test_image alfs-builder)
 add_test(NAME ImageBuilderTest COMMAND test_image)
 
+add_executable(test_optional_flags test_optional_flags.cpp)
+target_link_libraries(test_optional_flags PRIVATE alfs_core)
+target_compile_definitions(test_optional_flags PRIVATE ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME OptionalFlagsTest COMMAND test_optional_flags)
+
 add_executable(test_kernel_firmware test_kernel_firmware.cpp)
 target_link_libraries(test_kernel_firmware PRIVATE alfs_core)
 add_test(NAME KernelFirmwareTest COMMAND test_kernel_firmware)

@@ -2983,8 +2983,49 @@ done
             const auto compose_step_script = [&](const core::BuildStep &step)
             {
                 std::string script;
-                for (const std::string &command : step.commands)
+                for (const std::string &original_command : step.commands)
                 {
+                    std::string command = original_command;
+                    if (step.role == core::CommandRole::Build &&
+                        node.context != core::ExecContext::HostCrossUser)
+                    {
+                        std::size_t pos = 0;
+                        while ((pos = command.find("meson setup", pos)) != std::string::npos)
+                        {
+                            const bool left_boundary = pos == 0 || std::string(" \t\r\n;&|(").find(command[pos - 1]) != std::string::npos;
+                            const std::size_t token_end = pos + 11;
+                            const bool right_boundary = token_end == command.size() || std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
+                            if (!left_boundary || !right_boundary) { pos = token_end; continue; }
+                            const std::size_t end = command.find_first_of(";&\n", pos);
+                            const std::size_t limit = end == std::string::npos ? command.size() : end;
+                            if (command.substr(pos, limit - pos).find("--wrap-mode") == std::string::npos)
+                            {
+                                command.insert(pos + 11, " --wrap-mode=nodownload");
+                                pos += 33;
+                            }
+                            else pos = limit;
+                        }
+                        pos = 0;
+                        while ((pos = command.find("cmake", pos)) != std::string::npos)
+                        {
+                            const bool left_boundary = pos == 0 || std::string(" \t\r\n;&|(").find(command[pos - 1]) != std::string::npos;
+                            const std::size_t token_end = pos + 5;
+                            const bool right_boundary = token_end == command.size() || std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
+                            if (!left_boundary || !right_boundary) { pos = token_end; continue; }
+                            const std::size_t end = command.find_first_of(";&\n", pos);
+                            const std::size_t limit = end == std::string::npos ? command.size() : end;
+                            const std::string segment = command.substr(pos, limit - pos);
+                            if (segment.find("-DFETCHCONTENT_FULLY_DISCONNECTED") == std::string::npos &&
+                                segment.find("cmake --") != 0 && segment.find("cmake -E") != 0 &&
+                                segment.find("cmake -P") != 0 && segment.find("cmake -L") != 0 &&
+                                segment.find("cmake -N") != 0)
+                            {
+                                command.insert(pos + 5, " -DFETCHCONTENT_FULLY_DISCONNECTED=ON");
+                                pos += 39;
+                            }
+                            else pos = limit;
+                        }
+                    }
                     const bool make_command =
                         kernel_node && is_make_command(command);
                     const bool mrproper_command =

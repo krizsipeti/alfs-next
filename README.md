@@ -1,5 +1,12 @@
 # alfs-next
 
+## Offline optional dependency handling
+
+Chroot package build commands automatically use Meson's `--wrap-mode=nodownload` for `meson setup` and CMake's `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` for configure invocations unless the command already supplies the setting. These defaults prevent configure steps from trying to fetch optional projects in the network-isolated build environment.
+
+Cycle-breaker TOML entries accept `configure_target = "primary"` (the default) to apply configure flags only to the first configure invocation in a pass-1 recipe, or `configure_target = "all"` to apply them to every matching invocation. `rules/optional_flags.toml` records conditional optional-dependency fallbacks for BLFS packages.
+
+
 `alfs-next` is a C++20 command-line tool for selecting packages from the Linux
 From Scratch (LFS), Multilib Linux From Scratch (MLFS), Beyond Linux From
 Scratch (BLFS), Gaming Linux From Scratch (GLFS), and Supplemental Linux From

@@ -1,6 +1,7 @@
 #pragma once
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/Config.hpp"
+#include "alfs/core/OptionalFlagRules.hpp"
 #include <filesystem>
 #include <map>
 #include <string>
@@ -26,6 +27,8 @@ namespace alfs::parser
         std::vector<std::string> cmake_flags;
         /// @brief Legacy flags used when the detected tool has no specific flags.
         std::vector<std::string> extra_configure_flags;
+        /// @brief Selects whether configure flags apply to the primary or every invocation.
+        std::string configure_target = "primary";
     };
 
     /// @brief Resolves cross-book dependencies and produces deterministic package order.
@@ -37,6 +40,11 @@ namespace alfs::parser
         /// @param toml_path Path to the cycle-breaker rules file.
         /// @throws std::runtime_error If the rules file cannot be parsed.
         void load_cycle_breakers(const std::filesystem::path &toml_path);
+
+        /// @brief Loads conditional optional-dependency configure rules.
+        /// @param toml_path TOML rules file path.
+        /// @throws std::runtime_error If the file contains invalid TOML or settings.
+        void load_optional_flag_rules(const std::filesystem::path &toml_path);
 
         /// @brief Resolves dependencies and produces a topological build plan.
         ///
@@ -50,6 +58,7 @@ namespace alfs::parser
 
     private:
         std::vector<CycleBreakRule> cycle_rules_;
+        alfs::core::OptionalFlagRules optional_flag_rules_;
     };
 
 } // namespace alfs::parser

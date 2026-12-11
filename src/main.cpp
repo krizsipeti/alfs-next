@@ -150,10 +150,12 @@ int main(int argc, char **argv)
 
     std::string plan_out = "build-plan";
     std::string rules_path = "rules/cycle_breakers.toml";
+    std::string optional_flags_path;
     auto *plan_cmd = app.add_subcommand("plan", "Resolve multi-book XML into a content-addressed build-plan directory");
     plan_cmd->add_option("-c,--config", cfg_path, "Input distro.toml");
     plan_cmd->add_option("-o,--out", plan_out, "Output build-plan directory");
     plan_cmd->add_option("-r,--rules", rules_path, "Cycle breaker TOML rules");
+    plan_cmd->add_option("--optional-flags", optional_flags_path, "Optional dependency flags TOML");
     plan_cmd->add_flag("--fetch-books", fetch_books, "Clone missing XML books before resolving plan");
 
     std::string plan_in = "build-plan";
@@ -269,6 +271,7 @@ int main(int argc, char **argv)
         ->required();
     add_cmd->add_option("-c,--config", cfg_path, "Distribution configuration");
     add_cmd->add_option("-r,--rules", rules_path, "Cycle breaker TOML rules");
+    add_cmd->add_option("--optional-flags", optional_flags_path, "Optional dependency flags TOML");
     add_cmd->add_option("--rootfs", build_opts.rootfs_dir,
                         "Existing target root filesystem");
     add_cmd->add_option("--logs", add_logs, "Build logs and resume checkpoint directory");
@@ -525,6 +528,10 @@ int main(int argc, char **argv)
                 load_configured_packages(config);
             alfs::parser::DependencyResolver resolver;
             resolver.load_cycle_breakers(rules_path);
+            const std::filesystem::path effective_optional_flags = optional_flags_path.empty()
+                ? std::filesystem::path(rules_path).parent_path() / "optional_flags.toml"
+                : std::filesystem::path(optional_flags_path);
+            resolver.load_optional_flag_rules(effective_optional_flags);
             alfs::core::BuildPlan plan = resolver.resolve(all_packages, config);
             const std::string host_book =
                 target_uses_mlfs ? config.mlfs_dir : config.lfs_dir;
@@ -720,6 +727,10 @@ int main(int argc, char **argv)
             }
             alfs::parser::DependencyResolver resolver;
             resolver.load_cycle_breakers(rules_path);
+            const std::filesystem::path effective_optional_flags = optional_flags_path.empty()
+                ? std::filesystem::path(rules_path).parent_path() / "optional_flags.toml"
+                : std::filesystem::path(optional_flags_path);
+            resolver.load_optional_flag_rules(effective_optional_flags);
             auto plan = resolver.resolve(all_pkgs, cfg);
             plan.system.hostname = cfg.hostname;
             plan.system.timezone = cfg.timezone;

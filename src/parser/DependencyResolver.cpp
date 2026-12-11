@@ -212,6 +212,15 @@ namespace alfs::parser
 
     using namespace alfs::core;
 
+    /// @brief Loads conditional optional-dependency configure rules.
+    /// @param toml_path Path to the optional flag rules file.
+    /// @return None.
+    /// @throws std::runtime_error If the file contains invalid TOML or settings.
+    void DependencyResolver::load_optional_flag_rules(const std::filesystem::path &toml_path)
+    {
+        optional_flag_rules_ = core::OptionalFlagRules::load_from_file(toml_path);
+    }
+
     /// @brief Loads two-pass dependency rules from a TOML file.
     ///
     /// @param toml_path Path to the cycle-breaker rules file.
@@ -233,6 +242,9 @@ namespace alfs::parser
                     rule.target = (*t)["target"].value_or("");
                     rule.before = (*t)["before"].value_or("");
                     rule.pass1_id = (*t)["pass1_id"].value_or("");
+                    rule.configure_target = (*t)["configure_target"].value_or("primary");
+                    if (rule.configure_target != "primary" && rule.configure_target != "all")
+                        throw std::runtime_error("configure_target must be 'primary' or 'all'");
                     const auto read_flags =
                         [&](const char *key, std::vector<std::string> &destination)
                     {
@@ -451,11 +463,17 @@ namespace alfs::parser
                 pass1.node_id = rule.pass1_id;
                 pass1.pass = 1;
 
+                bool injected_primary = false;
                 for (auto &step : pass1.steps)
                 {
                     for (auto &command : step.commands)
                     {
-                        inject_configure_flags(command, rule);
+                        if (rule.configure_target == "all" || !injected_primary)
+                        {
+                            const std::string original = command;
+                            inject_configure_flags(command, rule);
+                            injected_primary = injected_primary || command != original;
+                        }
                     }
                 }
 
@@ -848,6 +866,7 @@ namespace alfs::parser
             filtered_nodes[id] = std::move(plan.nodes[id]);
         }
         plan.nodes = std::move(filtered_nodes);
+        optional_flag_rules_.apply(plan);
         return plan;
     }
 } // namespace alfs::parser

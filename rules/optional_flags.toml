@@ -1,0 +1,69 @@
+[[rule]]
+package = "blfs:glib2"
+when_missing = "blfs:gi-docgen"
+meson_flags = ["-Ddocumentation=false"]
+
+[[rule]]
+package = "blfs:gtk-vnc"
+when_missing = "blfs:vala"
+meson_flags = ["-Dwith-vala=disabled"]
+
+[[rule]]
+package = "blfs:gtk4"
+when_missing = "blfs:vulkan-loader"
+meson_flags = ["-Dvulkan=disabled"]
+
+[[rule]]
+package = "blfs:colord-gtk"
+when_missing = "blfs:vala"
+meson_flags = ["-Dvapi=false"]
+
+[[rule]]
+package = "blfs:colord-gtk"
+when_missing = "blfs:gtk4"
+meson_flags = ["-Dgtk4=false"]
+
+[[rule]]
+package = "blfs:xdg-desktop-portal-gtk"
+when_missing = "blfs:gnome-desktop"
+meson_flags = ["-Dwallpaper=disabled"]
+
+[[rule]]
+package = "blfs:freeglut"
+when_missing = "blfs:glu"
+cmake_flags = ["-DFREEGLUT_GLES=ON"]
+
+[[rule]]
+package = "blfs:polkit"
+when_missing = "blfs:linux-pam"
+meson_flags = ["-Dauthfw=shadow"]
+
+[[rule]]
+package = "blfs:polkit"
+when_missing = "blfs:libxslt"
+meson_flags = ["-Dman=false"]
+
+[[rule]]
+package = "blfs:gnutls"
+when_missing = "blfs:p11-kit"
+configure_flags = ["--without-p11-kit"]
+
+[[rule]]
+package = "blfs:gnutls"
+when_missing = "blfs:libunistring"
+configure_flags = ["--with-included-unistring"]
+
+[[rule]]
+package = "blfs:gpgme"
+when_missing = "blfs:gnupg2"
+configure_flags = ["--disable-gpg-test"]
+
+[[rule]]
+package = "blfs:xwayland"
+when_missing = "blfs:libtirpc"
+meson_flags = ["-Dsecure-rpc=false"]
+
+[[rule]]
+package = "blfs:xorg-server"
+when_missing = "blfs:libtirpc"
+meson_flags = ["-Dsecure-rpc=false"]
