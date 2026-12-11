@@ -208,6 +208,51 @@ namespace alfs::parser
                 command.insert(insertion, " " + flags_to_insert);
             }
         }
+
+        /// @brief Detects whether a shell command references an Xorg environment variable.
+        ///
+        /// @param command Shell command text to inspect.
+        /// @return True when the command references XORG_PREFIX or XORG_CONFIG.
+        /// @throws None.
+        bool command_references_xorg_environment(std::string_view command)
+        {
+            auto references_name = [&](std::string_view name)
+            {
+                std::size_t position = 0;
+                while ((position = command.find(name, position)) !=
+                       std::string_view::npos)
+                {
+                    if (position > 0 && command[position - 1] == '$')
+                        return true;
+                    if (position > 1 && command[position - 2] == '$' &&
+                        command[position - 1] == '{')
+                        return true;
+                    ++position;
+                }
+                return false;
+            };
+
+            return references_name("XORG_PREFIX") ||
+                   references_name("XORG_CONFIG");
+        }
+
+        /// @brief Detects whether any build step references an Xorg environment variable.
+        ///
+        /// @param node Package node whose commands are scanned.
+        /// @return True when any step command references XORG_PREFIX or XORG_CONFIG.
+        /// @throws None.
+        bool node_references_xorg_environment(const core::PackageNode &node)
+        {
+            for (const auto &step : node.steps)
+            {
+                for (const auto &command : step.commands)
+                {
+                    if (command_references_xorg_environment(command))
+                        return true;
+                }
+            }
+            return false;
+        }
     } // namespace
 
     using namespace alfs::core;
@@ -513,6 +558,54 @@ namespace alfs::parser
         std::unordered_set<std::string> needed;
         std::queue<std::string> worklist;
 
+        auto enqueue_dependencies =
+            [&](const PackageNode &node, std::queue<std::string> &queue)
+        {
+            auto enqueue_list = [&](const std::vector<std::string> &list,
+                                    const std::string &kind,
+                                    bool required)
+            {
+                for (const auto &dep : list)
+                {
+                    std::string resolved = resolve_id(dep, &node);
+                    if (resolved.empty())
+                    {
+                        const std::string message =
+                            "Unresolved " + kind + " reference '" + dep +
+                            "' from " + node.node_id;
+                        if (required &&
+                            !(config.mta.empty() &&
+                              is_server_mail_reference(dep)))
+                            throw std::runtime_error(message);
+                        plan.warnings.push_back(message);
+                        continue;
+                    }
+                    if (!plan.nodes.at(resolved).buildable)
+                    {
+                        plan.warnings.push_back(
+                            "Dependency reference '" + dep + "' from " +
+                            node.node_id +
+                            " points to a non-buildable book section and was not scheduled.");
+                        continue;
+                    }
+                    if (needed.find(resolved) == needed.end())
+                        queue.push(resolved);
+                }
+            };
+
+            enqueue_list(node.dependencies.required, "required dependency", true);
+            if (config.include_recommended)
+                enqueue_list(
+                    node.dependencies.recommended,
+                    "recommended dependency",
+                    false);
+            if (config.include_optional)
+                enqueue_list(
+                    node.dependencies.optional,
+                    "optional dependency",
+                    false);
+        };
+
         {
             bool found_base = false;
             for (const auto &node : all_nodes)
@@ -557,40 +650,82 @@ namespace alfs::parser
                 continue;
 
             const auto &node = plan.nodes.at(curr);
-            auto enqueue_list = [&](const std::vector<std::string> &list,
-                                    const std::string &kind,
-                                    bool required)
-            {
-                for (const auto &dep : list)
-                {
-                    std::string resolved = resolve_id(dep, &node);
-                    if (resolved.empty())
-                    {
-                        const std::string message = "Unresolved " + kind + " reference '" + dep +
-                                                    "' from " + node.node_id;
-                        if (required &&
-                            !(config.mta.empty() &&
-                              is_server_mail_reference(dep)))
-                            throw std::runtime_error(message);
-                        plan.warnings.push_back(message);
-                        continue;
-                    }
-                    if (!plan.nodes.at(resolved).buildable)
-                    {
-                        plan.warnings.push_back("Dependency reference '" + dep + "' from " + node.node_id +
-                                                " points to a non-buildable book section and was not scheduled.");
-                        continue;
-                    }
-                    if (needed.find(resolved) == needed.end())
-                        worklist.push(resolved);
-                }
-            };
+            enqueue_dependencies(node, worklist);
+        }
 
-            enqueue_list(node.dependencies.required, "required dependency", true);
-            if (config.include_recommended)
-                enqueue_list(node.dependencies.recommended, "recommended dependency", false);
-            if (config.include_optional)
-                enqueue_list(node.dependencies.optional, "optional dependency", false);
+        const std::string xorg_env_id = "blfs:xorg-env";
+        const auto xorg_node_it = plan.nodes.find(xorg_env_id);
+        const bool xorg_env_available =
+            xorg_node_it != plan.nodes.end() && xorg_node_it->second.buildable;
+        bool inject_xorg_env_dependency = false;
+        if (xorg_env_available)
+        {
+            for (const auto &id : needed)
+            {
+                if (id == xorg_env_id)
+                    continue;
+                const auto node_it = plan.nodes.find(id);
+                if (node_it == plan.nodes.end())
+                    continue;
+                if (node_references_xorg_environment(node_it->second))
+                {
+                    inject_xorg_env_dependency = true;
+                    break;
+                }
+            }
+        }
+
+        if (inject_xorg_env_dependency)
+        {
+            if (needed.insert(xorg_env_id).second)
+            {
+                std::queue<std::string> xorg_worklist;
+                const auto &xorg_node = plan.nodes.at(xorg_env_id);
+                enqueue_dependencies(xorg_node, xorg_worklist);
+                while (!xorg_worklist.empty())
+                {
+                    std::string curr = xorg_worklist.front();
+                    xorg_worklist.pop();
+                    if (!needed.insert(curr).second)
+                        continue;
+                    const auto curr_it = plan.nodes.find(curr);
+                    if (curr_it == plan.nodes.end())
+                        continue;
+                    enqueue_dependencies(curr_it->second, xorg_worklist);
+                }
+            }
+
+            if (needed.count("blfs:sudo") == 0)
+            {
+                auto &xorg_node = plan.nodes.at(xorg_env_id);
+                for (auto &step : xorg_node.steps)
+                {
+                    const bool writes_sudoers_dropin = std::any_of(
+                        step.commands.begin(),
+                        step.commands.end(),
+                        [](const std::string &command)
+                        {
+                            return command.find("/etc/sudoers.d") !=
+                                   std::string::npos;
+                        });
+                    if (!writes_sudoers_dropin)
+                        continue;
+
+                    const bool already_creates_dir = std::any_of(
+                        step.commands.begin(),
+                        step.commands.end(),
+                        [](const std::string &command)
+                        {
+                            return command.find("mkdir -p /etc/sudoers.d") !=
+                                   std::string::npos;
+                        });
+                    if (!already_creates_dir)
+                    {
+                        step.commands.insert(
+                            step.commands.begin(), "mkdir -p /etc/sudoers.d");
+                    }
+                }
+            }
         }
 
         // 3. Build adjacency graph (dep -> dependent)
@@ -601,6 +736,11 @@ namespace alfs::parser
         for (const auto &id : needed)
         {
             const auto &node = plan.nodes.at(id);
+            if (inject_xorg_env_dependency && id != xorg_env_id &&
+                node_references_xorg_environment(node))
+            {
+                hard_deps[id].insert(xorg_env_id);
+            }
             for (const auto &raw : node.dependencies.required)
             {
                 std::string dep = resolve_id(raw, &node);

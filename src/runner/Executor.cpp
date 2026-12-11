@@ -2299,6 +2299,42 @@ done
         }
     } // namespace
 
+    namespace
+    {
+        /// @brief Removes temporary step-environment state files on scope exit.
+        class ScopedEnvStateFile
+        {
+        public:
+            /// @brief Stores and clears any stale temporary step-environment state files.
+            ///
+            /// @param path Host-side path of the temporary environment state file.
+            /// @throws None.
+            explicit ScopedEnvStateFile(std::filesystem::path path)
+                : path_(std::move(path))
+            {
+                std::error_code error;
+                std::filesystem::remove(path_, error);
+            }
+
+            /// @brief Removes temporary environment state files if they exist.
+            ///
+            /// @throws None.
+            ~ScopedEnvStateFile()
+            {
+                std::error_code error;
+                std::filesystem::remove(path_, error);
+            }
+
+            ScopedEnvStateFile(const ScopedEnvStateFile &) = delete;
+            ScopedEnvStateFile &operator=(const ScopedEnvStateFile &) = delete;
+            ScopedEnvStateFile(ScopedEnvStateFile &&) = delete;
+            ScopedEnvStateFile &operator=(ScopedEnvStateFile &&) = delete;
+
+        private:
+            std::filesystem::path path_;
+        };
+    } // namespace
+
     /// @brief Normalizes build paths and initializes the sandbox.
     ///
     /// @param opts Build paths and execution options; relative paths become absolute.
@@ -2682,6 +2718,59 @@ done
                 prepare_node_artifacts(node, opts_);
             }
 
+            /// @brief Applies offline-safe meson/cmake flags to a build command.
+            ///
+            /// @param step Build step owning the command.
+            /// @param command Original command text.
+            /// @return Command with offline flags injected when applicable.
+            /// @throws None.
+            const auto apply_offline_build_wrapping =
+                [&](const core::BuildStep &step, std::string command)
+            {
+                if (step.role != core::CommandRole::Build ||
+                    node.context == core::ExecContext::HostCrossUser)
+                {
+                    return command;
+                }
+                std::size_t pos = 0;
+                while ((pos = command.find("meson setup", pos)) != std::string::npos)
+                {
+                    const bool left_boundary = pos == 0 || std::string(" \t\r\n;&|(").find(command[pos - 1]) != std::string::npos;
+                    const std::size_t token_end = pos + 11;
+                    const bool right_boundary = token_end == command.size() || std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
+                    if (!left_boundary || !right_boundary) { pos = token_end; continue; }
+                    const std::size_t end = command.find_first_of(";&\n", pos);
+                    const std::size_t limit = end == std::string::npos ? command.size() : end;
+                    if (command.substr(pos, limit - pos).find("--wrap-mode") == std::string::npos)
+                    {
+                        command.insert(pos + 11, " --wrap-mode=nodownload");
+                        pos += 33;
+                    }
+                    else pos = limit;
+                }
+                pos = 0;
+                while ((pos = command.find("cmake", pos)) != std::string::npos)
+                {
+                    const bool left_boundary = pos == 0 || std::string(" \t\r\n;&|(").find(command[pos - 1]) != std::string::npos;
+                    const std::size_t token_end = pos + 5;
+                    const bool right_boundary = token_end == command.size() || std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
+                    if (!left_boundary || !right_boundary) { pos = token_end; continue; }
+                    const std::size_t end = command.find_first_of(";&\n", pos);
+                    const std::size_t limit = end == std::string::npos ? command.size() : end;
+                    const std::string segment = command.substr(pos, limit - pos);
+                    if (segment.find("-DFETCHCONTENT_FULLY_DISCONNECTED") == std::string::npos &&
+                        segment.find("cmake --") != 0 && segment.find("cmake -E") != 0 &&
+                        segment.find("cmake -P") != 0 && segment.find("cmake -L") != 0 &&
+                        segment.find("cmake -N") != 0)
+                    {
+                        command.insert(pos + 5, " -DFETCHCONTENT_FULLY_DISCONNECTED=ON");
+                        pos += 39;
+                    }
+                    else pos = limit;
+                }
+                return command;
+            };
+
             if (opts_.dry_run)
             {
                 if (primary_archive)
@@ -2719,12 +2808,14 @@ done
                     }
                     for (const auto &cmd : step.commands)
                     {
-                        if (kernel_node && is_make_command(cmd) &&
-                            cmd.find("mrproper") == std::string::npos)
+                        const std::string display_command =
+                            apply_offline_build_wrapping(step, cmd);
+                        if (kernel_node && is_make_command(display_command) &&
+                            display_command.find("mrproper") == std::string::npos)
                             log_kernel_configuration();
-                        std::cout << "  $ " << cmd << "\n";
-                        if (kernel_node && is_make_command(cmd) &&
-                            cmd.find("mrproper") != std::string::npos)
+                        std::cout << "  $ " << display_command << "\n";
+                        if (kernel_node && is_make_command(display_command) &&
+                            display_command.find("mrproper") != std::string::npos)
                             log_kernel_configuration();
                     }
                 }
@@ -2980,52 +3071,16 @@ done
                     script.push_back('\n');
                 script.append(command);
             };
+            const std::string chroot_profile_source =
+                "for _alfs_prof in /etc/profile.d/*.sh; do "
+                "[ -r \"$_alfs_prof\" ] && . \"$_alfs_prof\"; done";
             const auto compose_step_script = [&](const core::BuildStep &step)
             {
                 std::string script;
                 for (const std::string &original_command : step.commands)
                 {
-                    std::string command = original_command;
-                    if (step.role == core::CommandRole::Build &&
-                        node.context != core::ExecContext::HostCrossUser)
-                    {
-                        std::size_t pos = 0;
-                        while ((pos = command.find("meson setup", pos)) != std::string::npos)
-                        {
-                            const bool left_boundary = pos == 0 || std::string(" \t\r\n;&|(").find(command[pos - 1]) != std::string::npos;
-                            const std::size_t token_end = pos + 11;
-                            const bool right_boundary = token_end == command.size() || std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
-                            if (!left_boundary || !right_boundary) { pos = token_end; continue; }
-                            const std::size_t end = command.find_first_of(";&\n", pos);
-                            const std::size_t limit = end == std::string::npos ? command.size() : end;
-                            if (command.substr(pos, limit - pos).find("--wrap-mode") == std::string::npos)
-                            {
-                                command.insert(pos + 11, " --wrap-mode=nodownload");
-                                pos += 33;
-                            }
-                            else pos = limit;
-                        }
-                        pos = 0;
-                        while ((pos = command.find("cmake", pos)) != std::string::npos)
-                        {
-                            const bool left_boundary = pos == 0 || std::string(" \t\r\n;&|(").find(command[pos - 1]) != std::string::npos;
-                            const std::size_t token_end = pos + 5;
-                            const bool right_boundary = token_end == command.size() || std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
-                            if (!left_boundary || !right_boundary) { pos = token_end; continue; }
-                            const std::size_t end = command.find_first_of(";&\n", pos);
-                            const std::size_t limit = end == std::string::npos ? command.size() : end;
-                            const std::string segment = command.substr(pos, limit - pos);
-                            if (segment.find("-DFETCHCONTENT_FULLY_DISCONNECTED") == std::string::npos &&
-                                segment.find("cmake --") != 0 && segment.find("cmake -E") != 0 &&
-                                segment.find("cmake -P") != 0 && segment.find("cmake -L") != 0 &&
-                                segment.find("cmake -N") != 0)
-                            {
-                                command.insert(pos + 5, " -DFETCHCONTENT_FULLY_DISCONNECTED=ON");
-                                pos += 39;
-                            }
-                            else pos = limit;
-                        }
-                    }
+                    std::string command =
+                        apply_offline_build_wrapping(step, original_command);
                     const bool make_command =
                         kernel_node && is_make_command(command);
                     const bool mrproper_command =
@@ -3044,6 +3099,12 @@ done
                                 kernel_configuration_command())
                             append_script(script, *config_command);
                     }
+                }
+                if (!script.empty() &&
+                    (node.context == core::ExecContext::ChrootRoot ||
+                     node.context == core::ExecContext::ChrootUnprivileged))
+                {
+                    script = chroot_profile_source + "\n" + script;
                 }
                 return script;
             };
@@ -3068,6 +3129,57 @@ done
                 persist_node_state();
             };
 
+            const bool persist_step_environment_across_steps =
+                has_resume_units && node.steps.size() > 1;
+            const std::filesystem::path env_state_host_path =
+                opts_.sources_dir /
+                (".alfs-env-" + sanitize_package_id(node.node_id) + ".sh");
+            std::optional<ScopedEnvStateFile> env_state_cleanup_guard;
+            const std::string env_state_sandbox_path =
+                node.context == core::ExecContext::HostCrossUser
+                    ? env_state_host_path.string()
+                    : ("/sources/" + env_state_host_path.filename().string());
+            const std::string env_state_source =
+                "_alfs_env_state=" + shell_quote(env_state_sandbox_path) + "\n" +
+                "if [ -r \"$_alfs_env_state\" ]; then . \"$_alfs_env_state\"; fi\n";
+            const std::string env_state_trap =
+                "trap '_alfs_rc=$?; export -p | while IFS= read -r _alfs_line; do "
+                "case \"$_alfs_line\" in "
+                "\"declare -\"*BASHOPTS=*|\"declare -\"*EUID=*|\"declare -\"*PPID=*|"
+                "\"declare -\"*SHELLOPTS=*|\"declare -\"*UID=*|"
+                "\"export BASHOPTS=\"*|\"export EUID=\"*|\"export PPID=\"*|"
+                "\"export SHELLOPTS=\"*|\"export UID=\"*) ;; "
+                "*) printf \"%s\\n\" \"$_alfs_line\" ;; "
+                "esac; done > \"$_alfs_env_state\"; exit \"$_alfs_rc\"' EXIT\n";
+            const auto persist_step_environment =
+                [&](const std::string &script)
+            {
+                std::string body;
+                if (script.rfind(chroot_profile_source, 0) == 0)
+                {
+                    body = chroot_profile_source;
+                    append_script(body, env_state_source);
+                    append_script(body, env_state_trap);
+                    std::string rest =
+                        script.substr(chroot_profile_source.size());
+                    if (!rest.empty() && rest.front() == '\n')
+                        rest.erase(rest.begin());
+                    if (!rest.empty())
+                        append_script(body, rest);
+                }
+                else
+                {
+                    body = env_state_source;
+                    append_script(body, env_state_trap);
+                    append_script(body, script);
+                }
+                return "(\n" + body + "\n)";
+            };
+            if (persist_step_environment_across_steps)
+            {
+                env_state_cleanup_guard.emplace(env_state_host_path);
+            }
+
             if (!has_resume_units)
             {
                 std::string package_script;
@@ -3079,6 +3191,8 @@ done
                     std::string step_script = compose_step_script(step);
                     if (step_script.empty())
                         continue;
+                    // Single-session package_script already executes every step
+                    // sequentially in one shell session, preserving exports and cwd.
                     if (step.allow_failure)
                         step_script = allow_failure_script(step_script);
                     append_script(package_script, step_script);
@@ -3126,6 +3240,8 @@ done
                     std::string step_script = compose_step_script(step);
                     if (!step_script.empty())
                     {
+                        if (persist_step_environment_across_steps)
+                            step_script = persist_step_environment(step_script);
                         if (step.allow_failure)
                             step_script = allow_failure_script(step_script);
                         if (extracted_source_dir)

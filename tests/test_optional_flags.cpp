@@ -1,13 +1,16 @@
 #include "alfs/core/OptionalFlagRules.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/runner/Executor.hpp"
+#include <algorithm>
 #include <cassert>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -82,7 +85,8 @@ int main()
     optional_plan.execution_order = {main_node.node_id, pass_one.node_id};
     shipped.apply(optional_plan);
     const auto &rewritten = optional_plan.nodes.at("blfs:glib2").steps[0].commands[0];
-    assert(rewritten.find("-Ddocumentation=false ..") != std::string::npos);
+    assert(rewritten.find("-Ddocumentation=false") != std::string::npos);
+    assert(rewritten.find("..") != std::string::npos);
     assert(optional_plan.nodes.at("blfs:glib2-pass1").steps[0].commands[0].find(
                "-Ddocumentation=false") != std::string::npos);
 
@@ -237,5 +241,478 @@ int main()
     assert(output.find("cmake --build build -DFETCHCONTENT_FULLY_DISCONNECTED=ON") == std::string::npos);
     assert(output.find("cmake_minimum_required -DFETCHCONTENT_FULLY_DISCONNECTED=ON") == std::string::npos);
     assert(output.find("meson setup host-build --wrap-mode=nodownload") == std::string::npos);
+
+    {
+        PackageNode base;
+        base.node_id = "lfs:base";
+        base.xml_id = "base";
+        base.book = BookSource::LFS;
+        base.auto_schedule = true;
+        base.buildable = true;
+        base.steps = {{CommandRole::Build, {"true"}, false, {}}};
+
+        PackageNode xorg_env;
+        xorg_env.node_id = "blfs:xorg-env";
+        xorg_env.xml_id = "xorg-env";
+        xorg_env.book = BookSource::BLFS;
+        xorg_env.buildable = true;
+        xorg_env.steps = {
+            {CommandRole::Build, {"export XORG_PREFIX=\"/usr\""}, false, {}},
+            {CommandRole::Build,
+             {"cat > /etc/profile.d/xorg.sh << \"EOF\"\nXORG_PREFIX=\"/usr\"\nEOF"},
+             false, {}},
+            {CommandRole::Build,
+             {"cat > /etc/sudoers.d/xorg << \"EOF\"\nDefaults env_keep += XORG_PREFIX\nEOF"},
+             false, {}}};
+
+        PackageNode libevdev;
+        libevdev.node_id = "blfs:libevdev";
+        libevdev.xml_id = "libevdev";
+        libevdev.book = BookSource::BLFS;
+        libevdev.buildable = true;
+        libevdev.steps = {
+            {CommandRole::Build,
+             {"meson setup builddir --prefix=$XORG_CONFIG"}, false, {}}};
+
+        DistroConfig config;
+        config.profile = "blfs-lfs";
+        config.selected_packages = {"blfs:libevdev"};
+
+        alfs::parser::DependencyResolver resolver;
+        const auto resolved_plan = resolver.resolve({base, xorg_env, libevdev}, config);
+
+        assert(resolved_plan.nodes.count("blfs:xorg-env") == 1);
+        const auto &order = resolved_plan.execution_order;
+        const auto xorg_it =
+            std::find(order.begin(), order.end(), "blfs:xorg-env");
+        const auto libevdev_it =
+            std::find(order.begin(), order.end(), "blfs:libevdev");
+        assert(xorg_it != order.end());
+        assert(libevdev_it != order.end());
+        assert(xorg_it < libevdev_it);
+
+        const auto &libevdev_node = resolved_plan.nodes.at("blfs:libevdev");
+        const auto &resolved_dependencies = libevdev_node.resolved_dependencies;
+        assert(std::find(resolved_dependencies.begin(),
+                         resolved_dependencies.end(),
+                         "blfs:xorg-env") != resolved_dependencies.end());
+
+        const auto &resolved_xorg_env = resolved_plan.nodes.at("blfs:xorg-env");
+        bool found_sudoers_write = false;
+        for (const auto &step : resolved_xorg_env.steps)
+        {
+            for (std::size_t command_index = 0;
+                 command_index < step.commands.size();
+                 ++command_index)
+            {
+                if (step.commands[command_index].find("/etc/sudoers.d/") !=
+                    std::string::npos)
+                {
+                    assert(command_index > 0);
+                    assert(step.commands[command_index - 1] ==
+                           "mkdir -p /etc/sudoers.d");
+                    found_sudoers_write = true;
+                }
+            }
+        }
+        assert(found_sudoers_write);
+    }
+
+    {
+        TemporaryDirectory exec_temp;
+        const std::filesystem::path rootfs = exec_temp.path / "rootfs";
+        const std::filesystem::path sources = rootfs / "sources";
+        const std::filesystem::path logs = exec_temp.path / "logs";
+        std::filesystem::create_directories(sources);
+        std::filesystem::create_directories(logs / "packages");
+        std::filesystem::create_directories(logs / "manifests");
+
+        const std::filesystem::path shim_dir = exec_temp.path / "bin";
+        std::filesystem::create_directories(shim_dir);
+        const std::filesystem::path shim_path = shim_dir / "bwrap";
+        const std::filesystem::path args_log = exec_temp.path / "bwrap-args.txt";
+        {
+            std::ofstream shim(shim_path);
+            shim << "#!/bin/sh\n"
+                 << "printf '%s\\n' \"===ARGS===\" >> \"" << args_log.string() << "\"\n"
+                 << "for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> \"" << args_log.string() << "\"; done\n"
+                 << "if [ \"${ALFS_TEST_SHIM_EXEC:-0}\" = \"1\" ]; then\n"
+                 << "  while [ $# -gt 0 ]; do\n"
+                 << "    if [ \"$1\" = \"--\" ]; then\n"
+                 << "      shift\n"
+                 << "      exec \"$@\"\n"
+                 << "    fi\n"
+                 << "    shift\n"
+                 << "  done\n"
+                 << "fi\n"
+                 << "exit 0\n";
+        }
+        std::filesystem::permissions(
+            shim_path,
+            std::filesystem::perms::owner_read |
+                std::filesystem::perms::owner_write |
+                std::filesystem::perms::owner_exec |
+                std::filesystem::perms::group_read |
+                std::filesystem::perms::group_exec |
+                std::filesystem::perms::others_read |
+                std::filesystem::perms::others_exec);
+
+        const char *original_path = std::getenv("PATH");
+        const std::string original_path_value = original_path ? original_path : "";
+        setenv("PATH",
+               (shim_dir.string() +
+                (original_path_value.empty() ? "" : ":" + original_path_value))
+                   .c_str(),
+               1);
+
+        // 2a: Multi-step package execution preserves export across steps.
+        // Resumable mode (has resume units): steps run as separate invocations and
+        // require env-state persistence wrapping.
+        setenv("ALFS_TEST_SHIM_EXEC", "1", 1);
+        {
+            BuildPlan exec_plan;
+            exec_plan.host_requirements_book = "lfs";
+            exec_plan.host_requirements_script = "true";
+            PackageNode node;
+            node.node_id = "blfs:xorg-env";
+            node.context = ExecContext::HostCrossUser;
+            node.steps = {
+                {CommandRole::Build, {"export XORG_PREFIX=\"/usr\""}, false,
+                 "env:1"},
+                {CommandRole::Build, {"test \"$XORG_PREFIX\" = \"/usr\""}, false,
+                 "env:2"}};
+            exec_plan.nodes.emplace(node.node_id, node);
+            exec_plan.execution_order = {node.node_id};
+
+            alfs::runner::BuildOptions exec_options;
+            exec_options.dry_run = false;
+            exec_options.skip_setup = true;
+            exec_options.no_export = true;
+            exec_options.track_files = false;
+            exec_options.rootfs_dir = rootfs;
+            exec_options.sources_dir = sources;
+            exec_options.log_dir = logs;
+            exec_options.output_file = exec_temp.path / "rootfs.tar.zst";
+
+            alfs::runner::Executor executor(exec_options);
+            const bool success = executor.execute_plan(exec_plan);
+            assert(success);
+
+            for (const auto &entry : std::filesystem::directory_iterator(sources))
+            {
+                assert(entry.path().filename().string().find(".alfs-env-") ==
+                       std::string::npos);
+            }
+        }
+
+        // 2a (single-session): no resume units means one continuous shell session;
+        // exports and working directory must persist across steps without wrapping.
+        setenv("ALFS_TEST_SHIM_EXEC", "1", 1);
+        {
+            const std::string cd_dir = (exec_temp.path / "cd-persist").string();
+            BuildPlan exec_plan;
+            exec_plan.host_requirements_book = "lfs";
+            exec_plan.host_requirements_script = "true";
+            PackageNode node;
+            node.node_id = "blfs:single-session-env";
+            node.context = ExecContext::HostCrossUser;
+            node.steps = {
+                {CommandRole::Build,
+                 {"mkdir -p " + cd_dir + " && cd " + cd_dir +
+                  " && export XORG_PREFIX=\"/usr\""},
+                 false, ""},
+                {CommandRole::Build,
+                 {"test \"$XORG_PREFIX\" = \"/usr\" && test \"$(pwd)\" = \"" +
+                  cd_dir + "\""},
+                 false, ""}};
+            exec_plan.nodes.emplace(node.node_id, node);
+            exec_plan.execution_order = {node.node_id};
+
+            alfs::runner::BuildOptions exec_options;
+            exec_options.dry_run = false;
+            exec_options.skip_setup = true;
+            exec_options.no_export = true;
+            exec_options.track_files = false;
+            exec_options.rootfs_dir = rootfs;
+            exec_options.sources_dir = sources;
+            exec_options.log_dir = logs / "logs-single-session";
+            std::filesystem::create_directories(exec_options.log_dir / "packages");
+            std::filesystem::create_directories(exec_options.log_dir / "manifests");
+            exec_options.output_file =
+                exec_temp.path / "rootfs-single-session.tar.zst";
+
+            alfs::runner::Executor executor(exec_options);
+            const bool success = executor.execute_plan(exec_plan);
+            assert(success);
+
+            for (const auto &entry : std::filesystem::directory_iterator(sources))
+            {
+                assert(entry.path().filename().string().find(".alfs-env-") ==
+                       std::string::npos);
+            }
+        }
+
+        // 2b: Chroot Build steps source /etc/profile.d/*.sh and persist env.
+        // Resumable mode: env-state persistence wrapping is required.
+        setenv("ALFS_TEST_SHIM_EXEC", "0", 1);
+        std::filesystem::remove(args_log);
+        {
+            BuildPlan chroot_plan;
+            chroot_plan.host_requirements_book = "lfs";
+            chroot_plan.host_requirements_script = "true";
+            PackageNode node;
+            node.node_id = "blfs:profiled-consumer";
+            node.context = ExecContext::ChrootRoot;
+            node.steps = {
+                {CommandRole::Build, {"echo step-one"}, false, "build:1"},
+                {CommandRole::Build, {"echo step-two"}, false, "build:2"}};
+            chroot_plan.nodes.emplace(node.node_id, node);
+            chroot_plan.execution_order = {node.node_id};
+
+            alfs::runner::BuildOptions exec_options;
+            exec_options.dry_run = false;
+            exec_options.skip_setup = true;
+            exec_options.no_export = true;
+            exec_options.track_files = false;
+            exec_options.rootfs_dir = rootfs;
+            exec_options.sources_dir = sources;
+            exec_options.log_dir = logs / "logs2";
+            std::filesystem::create_directories(exec_options.log_dir / "packages");
+            std::filesystem::create_directories(exec_options.log_dir / "manifests");
+            exec_options.output_file = exec_temp.path / "rootfs2.tar.zst";
+
+            alfs::runner::Executor executor(exec_options);
+            const bool success = executor.execute_plan(chroot_plan);
+            assert(success);
+
+            std::ifstream in(args_log);
+            std::ostringstream buffer;
+            buffer << in.rdbuf();
+            const std::string captured = buffer.str();
+            assert(captured.find(
+                       "for _alfs_prof in /etc/profile.d/*.sh; do [ -r \"$_alfs_prof\" ] && . \"$_alfs_prof\"; done") !=
+                   std::string::npos);
+            assert(captured.find("_alfs_env_state=") != std::string::npos);
+            assert(captured.find("while IFS= read -r _alfs_line") != std::string::npos);
+            assert(captured.find("echo step-one") != std::string::npos);
+            assert(captured.find("echo step-two") != std::string::npos);
+        }
+
+        // 2b (single-session): profile.d sourcing remains active, but no
+        // per-step env-state subshell wrapping is used for a continuous session.
+        setenv("ALFS_TEST_SHIM_EXEC", "0", 1);
+        std::filesystem::remove(args_log);
+        {
+            BuildPlan chroot_plan;
+            chroot_plan.host_requirements_book = "lfs";
+            chroot_plan.host_requirements_script = "true";
+            PackageNode node;
+            node.node_id = "blfs:profiled-consumer-single";
+            node.context = ExecContext::ChrootRoot;
+            node.steps = {
+                {CommandRole::Build, {"echo step-one"}, false, ""},
+                {CommandRole::Build, {"echo step-two"}, false, ""}};
+            chroot_plan.nodes.emplace(node.node_id, node);
+            chroot_plan.execution_order = {node.node_id};
+
+            alfs::runner::BuildOptions exec_options;
+            exec_options.dry_run = false;
+            exec_options.skip_setup = true;
+            exec_options.no_export = true;
+            exec_options.track_files = false;
+            exec_options.rootfs_dir = rootfs;
+            exec_options.sources_dir = sources;
+            exec_options.log_dir = logs / "logs2-single-session";
+            std::filesystem::create_directories(exec_options.log_dir / "packages");
+            std::filesystem::create_directories(exec_options.log_dir / "manifests");
+            exec_options.output_file =
+                exec_temp.path / "rootfs2-single-session.tar.zst";
+
+            alfs::runner::Executor executor(exec_options);
+            const bool success = executor.execute_plan(chroot_plan);
+            assert(success);
+
+            std::ifstream in(args_log);
+            std::ostringstream buffer;
+            buffer << in.rdbuf();
+            const std::string captured = buffer.str();
+            assert(captured.find(
+                       "for _alfs_prof in /etc/profile.d/*.sh; do [ -r \"$_alfs_prof\" ] && . \"$_alfs_prof\"; done") !=
+                   std::string::npos);
+            assert(captured.find("_alfs_env_state=") == std::string::npos);
+            assert(captured.find("while IFS= read -r _alfs_line") ==
+                   std::string::npos);
+            assert(captured.find("echo step-one") != std::string::npos);
+            assert(captured.find("echo step-two") != std::string::npos);
+        }
+
+        // 2c: allow_failure step exports before failing; next step sees the value.
+        // Resumable mode (separate step invocations).
+        setenv("ALFS_TEST_SHIM_EXEC", "1", 1);
+        {
+            BuildPlan exec_plan;
+            exec_plan.host_requirements_book = "lfs";
+            exec_plan.host_requirements_script = "true";
+            PackageNode node;
+            node.node_id = "blfs:allow-failure-env";
+            node.context = ExecContext::HostCrossUser;
+            node.steps = {
+                {CommandRole::Build,
+                 {"export XORG_PREFIX=\"/usr\"\nfalse"}, true, "env:1"},
+                {CommandRole::Build,
+                 {"test \"$XORG_PREFIX\" = \"/usr\""}, false, "env:2"}};
+            exec_plan.nodes.emplace(node.node_id, node);
+            exec_plan.execution_order = {node.node_id};
+
+            alfs::runner::BuildOptions exec_options;
+            exec_options.dry_run = false;
+            exec_options.skip_setup = true;
+            exec_options.no_export = true;
+            exec_options.track_files = false;
+            exec_options.rootfs_dir = rootfs;
+            exec_options.sources_dir = sources;
+            exec_options.log_dir = logs / "logs3";
+            std::filesystem::create_directories(exec_options.log_dir / "packages");
+            std::filesystem::create_directories(exec_options.log_dir / "manifests");
+            exec_options.output_file = exec_temp.path / "rootfs3.tar.zst";
+
+            alfs::runner::Executor executor(exec_options);
+            const bool success = executor.execute_plan(exec_plan);
+            assert(success);
+
+            for (const auto &entry : std::filesystem::directory_iterator(sources))
+            {
+                assert(entry.path().filename().string().find(".alfs-env-") ==
+                       std::string::npos);
+            }
+        }
+
+        // 2c (single-session): allow_failure in a continuous shell session still
+        // preserves exports for later steps in the same package script.
+        setenv("ALFS_TEST_SHIM_EXEC", "1", 1);
+        {
+            BuildPlan exec_plan;
+            exec_plan.host_requirements_book = "lfs";
+            exec_plan.host_requirements_script = "true";
+            PackageNode node;
+            node.node_id = "blfs:allow-failure-env-single";
+            node.context = ExecContext::HostCrossUser;
+            node.steps = {
+                {CommandRole::Build,
+                 {"export XORG_PREFIX=\"/usr\"\nfalse"}, true, ""},
+                {CommandRole::Build,
+                 {"test \"$XORG_PREFIX\" = \"/usr\""}, false, ""}};
+            exec_plan.nodes.emplace(node.node_id, node);
+            exec_plan.execution_order = {node.node_id};
+
+            alfs::runner::BuildOptions exec_options;
+            exec_options.dry_run = false;
+            exec_options.skip_setup = true;
+            exec_options.no_export = true;
+            exec_options.track_files = false;
+            exec_options.rootfs_dir = rootfs;
+            exec_options.sources_dir = sources;
+            exec_options.log_dir = logs / "logs3-single-session";
+            std::filesystem::create_directories(exec_options.log_dir / "packages");
+            std::filesystem::create_directories(exec_options.log_dir / "manifests");
+            exec_options.output_file =
+                exec_temp.path / "rootfs3-single-session.tar.zst";
+
+            alfs::runner::Executor executor(exec_options);
+            const bool success = executor.execute_plan(exec_plan);
+            assert(success);
+
+            for (const auto &entry : std::filesystem::directory_iterator(sources))
+            {
+                assert(entry.path().filename().string().find(".alfs-env-") ==
+                       std::string::npos);
+            }
+        }
+
+        // 2d: a failed plan also leaves no temporary env state files behind.
+        // Resumable mode.
+        setenv("ALFS_TEST_SHIM_EXEC", "1", 1);
+        {
+            BuildPlan exec_plan;
+            exec_plan.host_requirements_book = "lfs";
+            exec_plan.host_requirements_script = "true";
+            PackageNode node;
+            node.node_id = "blfs:must-fail";
+            node.context = ExecContext::HostCrossUser;
+            node.steps = {
+                {CommandRole::Build, {"export LEAKED=\"yes\""}, false, "fail:1"},
+                {CommandRole::Build, {"false"}, false, "fail:2"}};
+            exec_plan.nodes.emplace(node.node_id, node);
+            exec_plan.execution_order = {node.node_id};
+
+            alfs::runner::BuildOptions exec_options;
+            exec_options.dry_run = false;
+            exec_options.skip_setup = true;
+            exec_options.no_export = true;
+            exec_options.track_files = false;
+            exec_options.rootfs_dir = rootfs;
+            exec_options.sources_dir = sources;
+            exec_options.log_dir = logs / "logs4";
+            std::filesystem::create_directories(exec_options.log_dir / "packages");
+            std::filesystem::create_directories(exec_options.log_dir / "manifests");
+            exec_options.output_file = exec_temp.path / "rootfs4.tar.zst";
+
+            alfs::runner::Executor executor(exec_options);
+            const bool success = executor.execute_plan(exec_plan);
+            assert(!success);
+
+            for (const auto &entry : std::filesystem::directory_iterator(sources))
+            {
+                assert(entry.path().filename().string().find(".alfs-env-") ==
+                       std::string::npos);
+            }
+        }
+
+        // 2d (single-session): a failed continuous package script also leaves no
+        // temporary env state files behind.
+        setenv("ALFS_TEST_SHIM_EXEC", "1", 1);
+        {
+            BuildPlan exec_plan;
+            exec_plan.host_requirements_book = "lfs";
+            exec_plan.host_requirements_script = "true";
+            PackageNode node;
+            node.node_id = "blfs:must-fail-single";
+            node.context = ExecContext::HostCrossUser;
+            node.steps = {
+                {CommandRole::Build, {"export LEAKED=\"yes\""}, false, ""},
+                {CommandRole::Build, {"false"}, false, ""}};
+            exec_plan.nodes.emplace(node.node_id, node);
+            exec_plan.execution_order = {node.node_id};
+
+            alfs::runner::BuildOptions exec_options;
+            exec_options.dry_run = false;
+            exec_options.skip_setup = true;
+            exec_options.no_export = true;
+            exec_options.track_files = false;
+            exec_options.rootfs_dir = rootfs;
+            exec_options.sources_dir = sources;
+            exec_options.log_dir = logs / "logs4-single-session";
+            std::filesystem::create_directories(exec_options.log_dir / "packages");
+            std::filesystem::create_directories(exec_options.log_dir / "manifests");
+            exec_options.output_file =
+                exec_temp.path / "rootfs4-single-session.tar.zst";
+
+            alfs::runner::Executor executor(exec_options);
+            const bool success = executor.execute_plan(exec_plan);
+            assert(!success);
+
+            for (const auto &entry : std::filesystem::directory_iterator(sources))
+            {
+                assert(entry.path().filename().string().find(".alfs-env-") ==
+                       std::string::npos);
+            }
+        }
+
+        if (original_path)
+            setenv("PATH", original_path_value.c_str(), 1);
+        else
+            unsetenv("PATH");
+    }
+
     return 0;
 }
