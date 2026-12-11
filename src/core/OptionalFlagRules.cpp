@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <stdexcept>
+#include <string_view>
+#include <utility>
 
 namespace alfs::core
 {
@@ -23,29 +25,17 @@ namespace alfs::core
             return result;
         }
 
-        /// @brief Adds configure flags to the first matching command in a shell string.
-        /// @param command Shell command text to update.
-        /// @param tool Configure-tool command marker.
-        /// @param flags Flags to append after the tool invocation.
-        /// @return True if the command was changed.
+        /// @brief Finds the next shell command boundary outside quotes and continuations.
+        /// @param command Full shell command text.
+        /// @param start First character to inspect.
+        /// @return Position of the next separator, or the command length.
         /// @throws None.
-        bool inject(std::string &command, const std::string &tool,
-                    const std::vector<std::string> &flags)
+        std::size_t find_command_boundary(const std::string &command, std::size_t start)
         {
-            if (flags.empty())
-            {
-                return false;
-            }
-            const auto pos = command.find(tool);
-            if (pos == std::string::npos)
-            {
-                return false;
-            }
-            std::size_t boundary = command.size();
             bool single_quoted = false;
             bool double_quoted = false;
             bool escaped = false;
-            for (std::size_t index = pos; index < command.size(); ++index)
+            for (std::size_t index = start; index < command.size(); ++index)
             {
                 const char character = command[index];
                 if (escaped)
@@ -87,10 +77,215 @@ namespace alfs::core
                     (character == '&' && index + 1 < command.size() &&
                      command[index + 1] == '&'))
                 {
-                    boundary = index;
-                    break;
+                    return index;
                 }
             }
+            return command.size();
+        }
+
+        /// @brief Extracts Meson define assignments from rule flag strings.
+        /// @param flags Rule flags which may contain attached or separated -D options.
+        /// @return Ordered key/value assignments found in the flags.
+        /// @throws None.
+        std::vector<std::pair<std::string, std::string>> meson_definitions(
+            const std::vector<std::string> &flags)
+        {
+            std::vector<std::pair<std::string, std::string>> definitions;
+            for (const auto &flag_string : flags)
+            {
+                std::size_t cursor = 0;
+                while (cursor < flag_string.size())
+                {
+                    while (cursor < flag_string.size() &&
+                           std::isspace(static_cast<unsigned char>(flag_string[cursor])))
+                    {
+                        ++cursor;
+                    }
+                    const std::size_t token_start = cursor;
+                    while (cursor < flag_string.size() &&
+                           !std::isspace(static_cast<unsigned char>(flag_string[cursor])))
+                    {
+                        ++cursor;
+                    }
+                    if (token_start == cursor)
+                    {
+                        continue;
+                    }
+                    const std::string_view token(flag_string.data() + token_start,
+                                                 cursor - token_start);
+                    std::string_view assignment;
+                    if (token == "-D")
+                    {
+                        while (cursor < flag_string.size() &&
+                               std::isspace(static_cast<unsigned char>(flag_string[cursor])))
+                        {
+                            ++cursor;
+                        }
+                        const std::size_t value_start = cursor;
+                        while (cursor < flag_string.size() &&
+                               !std::isspace(static_cast<unsigned char>(flag_string[cursor])))
+                        {
+                            ++cursor;
+                        }
+                        assignment = std::string_view(flag_string.data() + value_start,
+                                                      cursor - value_start);
+                    }
+                    else if (token.starts_with("-D"))
+                    {
+                        assignment = token.substr(2);
+                    }
+                    const std::size_t equals = assignment.find('=');
+                    if (equals != std::string_view::npos && equals > 0)
+                    {
+                        definitions.emplace_back(std::string(assignment.substr(0, equals)),
+                                                 std::string(assignment.substr(equals + 1)));
+                    }
+                }
+            }
+            return definitions;
+        }
+
+        /// @brief Replaces matching Meson define values in a configure command segment.
+        /// @param command Full shell command text to update.
+        /// @param begin First character of the segment.
+        /// @param end One past the segment's final character.
+        /// @param definitions Rule key/value assignments to apply.
+        /// @return True if at least one existing value was replaced.
+        /// @throws None.
+        bool replace_meson_configure_definitions(
+            std::string &command, std::size_t begin, std::size_t end,
+            const std::vector<std::pair<std::string, std::string>> &definitions)
+        {
+            const std::string_view segment(command.data() + begin, end - begin);
+            const std::size_t marker = segment.find("meson configure");
+            if (marker == std::string_view::npos)
+            {
+                return false;
+            }
+            std::size_t cursor = begin + marker + std::string_view("meson configure").size();
+            bool changed = false;
+            while (cursor < end)
+            {
+                if (command.compare(cursor, 2, "-D") != 0 ||
+                    (cursor > begin && !std::isspace(static_cast<unsigned char>(command[cursor - 1]))))
+                {
+                    ++cursor;
+                    continue;
+                }
+                std::size_t assignment_start = cursor + 2;
+                while (assignment_start < end &&
+                       std::isspace(static_cast<unsigned char>(command[assignment_start])))
+                {
+                    ++assignment_start;
+                }
+                const std::size_t equals = command.find('=', assignment_start);
+                if (equals == std::string::npos || equals >= end)
+                {
+                    cursor += 2;
+                    continue;
+                }
+                std::string key = command.substr(assignment_start, equals - assignment_start);
+                while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back())))
+                {
+                    key.pop_back();
+                }
+                std::size_t value_start = equals + 1;
+                std::size_t value_end = value_start;
+                char quote = '\0';
+                if (value_start < end && (command[value_start] == '\'' || command[value_start] == '"'))
+                {
+                    quote = command[value_start];
+                    ++value_start;
+                    value_end = value_start;
+                    while (value_end < end && command[value_end] != quote)
+                    {
+                        ++value_end;
+                    }
+                }
+                else
+                {
+                    value_end = value_start;
+                    while (value_end < end &&
+                           !std::isspace(static_cast<unsigned char>(command[value_end])))
+                    {
+                        ++value_end;
+                    }
+                }
+                const auto matching = std::find_if(definitions.begin(), definitions.end(),
+                    [&key](const auto &definition) { return definition.first == key; });
+                if (!key.empty() && matching != definitions.end())
+                {
+                    command.replace(value_start, value_end - value_start, matching->second);
+                    const std::ptrdiff_t delta = static_cast<std::ptrdiff_t>(matching->second.size()) -
+                                                 static_cast<std::ptrdiff_t>(value_end - value_start);
+                    end = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(end) + delta);
+                    cursor = value_start + matching->second.size() + (quote == '\0' ? 0U : 1U);
+                    changed = true;
+                }
+                else
+                {
+                    cursor = value_end + (quote == '\0' ? 0U : 1U);
+                }
+            }
+            return changed;
+        }
+
+        /// @brief Rewrites matching Meson definitions in every configure segment of a command.
+        /// @param command Shell command text to update.
+        /// @param definitions Rule key/value assignments to apply.
+        /// @return True if any configure segment changed.
+        /// @throws None.
+        bool rewrite_meson_configure(std::string &command,
+            const std::vector<std::pair<std::string, std::string>> &definitions)
+        {
+            if (definitions.empty())
+            {
+                return false;
+            }
+            std::vector<std::pair<std::size_t, std::size_t>> segments;
+            std::size_t begin = 0;
+            while (begin < command.size())
+            {
+                const std::size_t end = find_command_boundary(command, begin);
+                segments.emplace_back(begin, end);
+                if (end == command.size())
+                {
+                    break;
+                }
+                begin = end + 1;
+                if (command[end] == '&' && begin < command.size() && command[begin] == '&')
+                {
+                    ++begin;
+                }
+            }
+            bool changed = false;
+            for (auto segment = segments.rbegin(); segment != segments.rend(); ++segment)
+            {
+                changed = replace_meson_configure_definitions(
+                    command, segment->first, segment->second, definitions) || changed;
+            }
+            return changed;
+        }
+
+        /// @brief Adds configure flags to the first matching command in a shell string.
+        /// @param command Shell command text to update.
+        /// @param tool Configure-tool command marker.
+        /// @param flags Flags to append after the tool invocation.
+        /// @return True if the command was changed.
+        /// @throws None.
+        bool inject(std::string &command, const std::string &tool,
+                    const std::vector<std::string> &flags)
+        {
+            if (flags.empty())
+            {
+                return false;
+            }
+            const auto pos = command.find(tool);
+            if (pos == std::string::npos)
+            {
+                return false;
+            }
+            const std::size_t boundary = find_command_boundary(command, pos);
 
             std::size_t insert_at = boundary;
             while (insert_at > pos &&
@@ -205,6 +400,18 @@ namespace alfs::core
                         if (changed) done = true;
                         if (done && rule.configure_target == "primary") break;
                     }
+                const auto definitions = meson_definitions(rule.meson_flags);
+                for (auto &step : found->second.steps)
+                {
+                    if (step.role != CommandRole::Build)
+                    {
+                        continue;
+                    }
+                    for (auto &command : step.commands)
+                    {
+                        (void)rewrite_meson_configure(command, definitions);
+                    }
+                }
             }
         }
     }

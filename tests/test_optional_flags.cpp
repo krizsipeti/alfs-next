@@ -109,6 +109,47 @@ int main()
            "                --prefix=/usr \\\n"
            "                --buildtype=release -Ddocumentation=false");
 
+    BuildPlan missing_docgen_plan;
+    for (const std::string package_id : {"blfs:glib2", "blfs:glib2-pass1"})
+    {
+        PackageNode node;
+        node.node_id = package_id;
+        node.steps.push_back(BuildStep{CommandRole::Configure,
+            {"meson setup .. --prefix=/usr -D introspection=disabled"}, false, {}});
+        node.steps.push_back(BuildStep{CommandRole::Build,
+            {"meson configure -D documentation=true && ninja"}, false, {}});
+        missing_docgen_plan.nodes.emplace(package_id, std::move(node));
+        missing_docgen_plan.execution_order.push_back(package_id);
+    }
+    custom.apply(missing_docgen_plan);
+    for (const std::string package_id : {"blfs:glib2", "blfs:glib2-pass1"})
+    {
+        const auto &node = missing_docgen_plan.nodes.at(package_id);
+        assert(node.steps[0].commands[0].find("-Ddocumentation=false") != std::string::npos);
+        assert(node.steps[1].commands[0] ==
+               "meson configure -D documentation=false && ninja");
+    }
+
+    BuildPlan present_docgen_plan;
+    for (const std::string package_id : {"blfs:glib2", "blfs:glib2-pass1"})
+    {
+        PackageNode node;
+        node.node_id = package_id;
+        node.steps.push_back(BuildStep{CommandRole::Configure,
+            {"meson setup .. --prefix=/usr -D introspection=disabled"}, false, {}});
+        node.steps.push_back(BuildStep{CommandRole::Build,
+            {"meson configure -D documentation=true && ninja"}, false, {}});
+        present_docgen_plan.nodes.emplace(package_id, std::move(node));
+        present_docgen_plan.execution_order.push_back(package_id);
+    }
+    present_docgen_plan.execution_order.push_back("blfs:gi-docgen");
+    custom.apply(present_docgen_plan);
+    for (const std::string package_id : {"blfs:glib2", "blfs:glib2-pass1"})
+    {
+        assert(present_docgen_plan.nodes.at(package_id).steps[1].commands[0] ==
+               "meson configure -D documentation=true && ninja");
+    }
+
     optional_plan.execution_order.push_back("blfs:gi-docgen");
     optional_plan.nodes.at("blfs:glib2").steps[0].commands[0] = "meson setup build";
     custom.apply(optional_plan);
