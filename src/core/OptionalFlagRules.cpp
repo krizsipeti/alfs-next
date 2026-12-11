@@ -32,27 +32,117 @@ namespace alfs::core
         bool inject(std::string &command, const std::string &tool,
                     const std::vector<std::string> &flags)
         {
-            if (flags.empty()) return false;
+            if (flags.empty())
+            {
+                return false;
+            }
             const auto pos = command.find(tool);
-            if (pos == std::string::npos) return false;
-            const auto boundary = command.find_first_of(";&\n", pos);
-            std::size_t insert_at = boundary == std::string::npos ? command.size() : boundary;
-            std::string additions;
+            if (pos == std::string::npos)
+            {
+                return false;
+            }
+            std::size_t boundary = command.size();
+            bool single_quoted = false;
+            bool double_quoted = false;
+            bool escaped = false;
+            for (std::size_t index = pos; index < command.size(); ++index)
+            {
+                const char character = command[index];
+                if (escaped)
+                {
+                    escaped = false;
+                    continue;
+                }
+                if (character == '\\' && !single_quoted)
+                {
+                    if (index + 1 < command.size() && command[index + 1] == '\n')
+                    {
+                        ++index;
+                        continue;
+                    }
+                    if (index + 2 < command.size() && command[index + 1] == '\r' &&
+                        command[index + 2] == '\n')
+                    {
+                        index += 2;
+                        continue;
+                    }
+                    escaped = true;
+                    continue;
+                }
+                if (character == '\'' && !double_quoted)
+                {
+                    single_quoted = !single_quoted;
+                    continue;
+                }
+                if (character == '"' && !single_quoted)
+                {
+                    double_quoted = !double_quoted;
+                    continue;
+                }
+                if (single_quoted || double_quoted)
+                {
+                    continue;
+                }
+                if (character == '\n' || character == ';' ||
+                    (character == '&' && index + 1 < command.size() &&
+                     command[index + 1] == '&'))
+                {
+                    boundary = index;
+                    break;
+                }
+            }
+
+            std::size_t insert_at = boundary;
+            while (insert_at > pos &&
+                   (command[insert_at - 1] == ' ' || command[insert_at - 1] == '\t' ||
+                    command[insert_at - 1] == '\r'))
+            {
+                --insert_at;
+            }
+
+            std::string flags_to_insert;
             for (const auto &flag : flags)
-                if (command.substr(pos, insert_at - pos).find(flag) == std::string::npos)
-                    additions += " " + flag;
-            if (additions.empty()) return false;
+            {
+                if (command.substr(pos, insert_at - pos).find(flag) != std::string::npos)
+                {
+                    continue;
+                }
+                if (!flags_to_insert.empty())
+                {
+                    flags_to_insert += ' ';
+                }
+                flags_to_insert += flag;
+            }
+            if (flags_to_insert.empty())
+            {
+                return false;
+            }
             if (tool == "meson setup")
             {
                 std::size_t token_end = insert_at;
-                while (token_end > pos && std::isspace(static_cast<unsigned char>(command[token_end - 1])))
+                while (token_end > pos &&
+                       std::isspace(static_cast<unsigned char>(command[token_end - 1])))
+                {
                     --token_end;
+                }
                 if (token_end >= pos + 2 && command.compare(token_end - 2, 2, "..") == 0 &&
                     token_end - 2 > pos &&
                     std::isspace(static_cast<unsigned char>(command[token_end - 3])))
+                {
                     insert_at = token_end - 2;
+                }
             }
-            command.insert(insert_at, additions);
+
+            if (boundary == command.size() && insert_at > pos &&
+                command[insert_at - 1] == '\\')
+            {
+                // Keep a trailing continuation marker adjacent to the newline it escapes.
+                command.insert(insert_at, "\n    " + flags_to_insert);
+            }
+            else
+            {
+                command.insert(insert_at, " " + flags_to_insert);
+            }
             return true;
         }
     }

@@ -72,8 +72,9 @@ int main()
     PackageNode main_node;
     main_node.node_id = "blfs:glib2";
     main_node.steps.push_back(BuildStep{CommandRole::Configure,
-                                       {"meson setup --prefix=/usr .."}});
-    main_node.steps.push_back(BuildStep{CommandRole::Build, {"meson setup embedded"}});
+                                       {"meson setup --prefix=/usr .."}, false, {}});
+    main_node.steps.push_back(BuildStep{CommandRole::Build,
+                                       {"meson setup embedded"}, false, {}});
     PackageNode pass_one = main_node;
     pass_one.node_id = "blfs:glib2-pass1";
     optional_plan.nodes.emplace(main_node.node_id, main_node);
@@ -92,6 +93,22 @@ int main()
                "meson_flags=['-Ddocumentation=false']\n";
     }
     auto custom = OptionalFlagRules::load_from_file(custom_path);
+    BuildPlan continuation_plan;
+    PackageNode continuation_node;
+    continuation_node.node_id = "blfs:glib2";
+    continuation_node.steps.push_back(BuildStep{CommandRole::Configure,
+        {"meson setup gi-build \\\n"
+         "                --prefix=/usr \\\n"
+         "                --buildtype=release"}, false, {}});
+    continuation_plan.nodes.emplace(continuation_node.node_id, continuation_node);
+    continuation_plan.execution_order = {continuation_node.node_id};
+    custom.apply(continuation_plan);
+    const auto &continued_command = continuation_plan.nodes.at("blfs:glib2").steps[0].commands[0];
+    assert(continued_command ==
+           "meson setup gi-build \\\n"
+           "                --prefix=/usr \\\n"
+           "                --buildtype=release -Ddocumentation=false");
+
     optional_plan.execution_order.push_back("blfs:gi-docgen");
     optional_plan.nodes.at("blfs:glib2").steps[0].commands[0] = "meson setup build";
     custom.apply(optional_plan);
@@ -113,18 +130,19 @@ int main()
         base.book = BookSource::LFS;
         base.auto_schedule = true;
         base.buildable = true;
-        base.steps = {{CommandRole::Build, {"true"}, false}};
+        base.steps = {{CommandRole::Build, {"true"}, false, {}}};
         PackageNode target;
         target.node_id = "lfs:target";
         target.xml_id = "target";
         target.dependencies.required = {"before"};
-        target.steps.push_back(BuildStep{CommandRole::Configure, {"meson setup target"}});
+        target.steps.push_back(BuildStep{CommandRole::Configure,
+                                         {"meson setup target"}, false, {}});
         PackageNode before;
         before.node_id = "lfs:before";
         before.xml_id = "before";
         before.dependencies.required = {"target"};
         before.steps.push_back(BuildStep{CommandRole::Configure,
-                                         {"meson setup primary", "meson setup embedded"}});
+                                         {"meson setup primary", "meson setup embedded"}, false, {}});
         DistroConfig config;
         config.selected_packages = {"lfs:target"};
         alfs::parser::DependencyResolver resolver;
@@ -152,11 +170,12 @@ int main()
          "meson configure -Dintrospection=enabled",
          "cmake -B build -G Ninja",
          "cmake --build build && cmake --install build",
-         "echo cmake_minimum_required"}});
+         "echo cmake_minimum_required"}, false, {}});
     PackageNode host_node;
     host_node.node_id = "lfs:host-meson";
     host_node.context = ExecContext::HostCrossUser;
-    host_node.steps.push_back(BuildStep{CommandRole::Build, {"meson setup host-build"}});
+    host_node.steps.push_back(BuildStep{CommandRole::Build,
+                                       {"meson setup host-build"}, false, {}});
     executor_plan.nodes.emplace(chroot_node.node_id, chroot_node);
     executor_plan.nodes.emplace(host_node.node_id, host_node);
     executor_plan.execution_order = {chroot_node.node_id, host_node.node_id};
