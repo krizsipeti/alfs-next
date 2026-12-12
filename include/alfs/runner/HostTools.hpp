@@ -17,15 +17,13 @@ namespace alfs::runner
         Overlay,
         /// @brief fetch: book repositories.
         Fetch,
-        /// @brief prefetch and kernel firmware downloads.
-        Download,
         /// @brief image: bootable disk images.
         Image,
         /// @brief add/remove --live on the running system.
         Live
     };
 
-    /// @brief Parses a feature name (core, overlay, fetch, download, image, live).
+    /// @brief Parses a feature name (core, overlay, fetch, image, live).
     /// @param name Feature name.
     /// @return Parsed feature.
     /// @throws std::runtime_error For an unknown name.
@@ -113,7 +111,7 @@ namespace alfs::runner
     {
         /// @brief Features to check.
         std::set<ToolFeature> features = {ToolFeature::Core, ToolFeature::Overlay,
-                                          ToolFeature::Fetch, ToolFeature::Download};
+                                          ToolFeature::Fetch};
         /// @brief Also run bwrap to test user namespaces and overlays.
         bool functional = true;
         /// @brief Rootless sandbox (staged targets) rather than live mode.

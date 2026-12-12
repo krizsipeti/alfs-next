@@ -15,9 +15,14 @@ dependencies into a build plan, and executing that plan.
 
 ## Requirements
 
-Building alfs-next needs Linux, a C++20 compiler (tested with GCC 13), CMake
-3.20 or newer, and the OpenSSL (libcrypto) and libcurl development files.
+Building alfs-next needs Linux, a C11 and C++20 compiler (tested with GCC 13),
+CMake 3.20 or newer, and the OpenSSL (libcrypto) and libcurl development files.
 FTXUI, pugixml, nlohmann/json, toml++, and CLI11 are bundled in `third_party/`.
+All downloads (builds, `prefetch`, kernel firmware) go through the linked
+libcurl, and the rootless ownership recorder (`libalfs_chown_shim.so`, an
+`LD_PRELOAD` library that records `chown` calls of staged chroot steps) is
+built together with `alfs-builder`, so neither the `curl` program nor a C
+compiler is needed at run time.
 
 At run time alfs-next uses these host programs; `alfs-builder doctor` checks
 them, their versions, and the kernel features (`--all` for every feature,
@@ -32,11 +37,10 @@ before they change anything (`--skip-tool-check` skips them).
 | core | GNU `tar` | 1.31 | sources and archives (`--xattrs`, `--acls`, `.tar.zst`) |
 | core | `xz`, `gzip`, `bzip2`, `zstd` | 5.0, 1.3, 1.0, 1.3 | compressed sources, rootfs and package archives, initramfs |
 | core | `bash` | 3.2 | the book's host-requirement script, host-side build steps |
-| core (recommended) | `cc` | any | rootless ownership recorder; without it staged files are owned by root |
+| core (recommended) | `libalfs_chown_shim.so` | built with alfs-next | rootless ownership recorder, found next to `alfs-builder`, in `../libexec/alfs-next/`, or via `ALFS_CHOWN_SHIM`; without it staged files are owned by root |
 | overlay (recommended) | Linux kernel | 5.11 | overlay mounts in user namespaces |
 | overlay (recommended) | `bwrap` | 0.10.0 | `--overlay` for precise file tracking (snapshots otherwise) |
 | fetch | `git` | 2.23 | cloning and updating the books |
-| download | `curl` | 7.19 | `prefetch` and kernel firmware (builds use libcurl) |
 | image | `sfdisk` (util-linux) | 2.26 | GPT partition table |
 | image | `mkfs.ext4`, `debugfs` (e2fsprogs) | 1.43 | root filesystem (`mkfs.ext4 -d`) and its ownership |
 | image | `mkfs.vfat` (dosfstools), `mmd`, `mcopy` (mtools) | 3.0, 4.0 | EFI system partition |
@@ -84,8 +88,12 @@ ctest --test-dir build --output-on-failure
 
 Without an explicit `-DCMAKE_BUILD_TYPE`, an optimized `RelWithDebInfo` build
 is configured, because unoptimized builds parse the books several times slower.
-The CLI executable is `build/alfs-builder`. Display available commands and
-options with:
+The CLI executable is `build/alfs-builder`, with the ownership recorder
+`build/libalfs_chown_shim.so` next to it. `cmake --install build` installs
+`bin/alfs-builder` and `libexec/alfs-next/libalfs_chown_shim.so` under the
+install prefix (`--prefix` or `CMAKE_INSTALL_PREFIX`); keep the two together
+when copying the program elsewhere. Display available commands and options
+with:
 
 ```sh
 ./build/alfs-builder --help

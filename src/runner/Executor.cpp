@@ -1,4 +1,5 @@
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/KernelFirmware.hpp"
@@ -809,14 +810,7 @@ done
 
         void ensure_curl_initialized()
         {
-            static std::once_flag init_flag;
-            static CURLcode init_result = CURLE_OK;
-            std::call_once(init_flag, []()
-                           { init_result = curl_global_init(CURL_GLOBAL_DEFAULT); });
-            if (init_result != CURLE_OK)
-                throw std::runtime_error(
-                    std::string("Unable to initialize libcurl: ") +
-                    curl_easy_strerror(init_result));
+            ensure_libcurl_initialized();
         }
 
         /// @brief Downloads one source artifact from a candidate URL with bounded retries.

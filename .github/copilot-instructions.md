@@ -13,7 +13,7 @@
   ctest --test-dir build --output-on-failure
   ```
 - **Coding Standard & Documentation:** Follow `.github/instructions/cpp-coding-standard.instructions.md`. **Every new or modified function, method, class, and non-trivial struct must include English Doxygen (`/// @brief`, `@param`, `@return`, `@throws`) documentation.**
-- **External Runtime Dependencies:** Git, OpenSSL, libcurl, `bwrap` (Bubblewrap), `tar`, `zstd`.
+- **External Runtime Dependencies:** OpenSSL and libcurl (linked; every download uses `HttpDownload`/libcurl, never the `curl` program), plus the host programs listed in `HostTools::host_tool_requirements()` and checked by `alfs-builder doctor` (Bubblewrap, GNU tar, xz, gzip, bzip2, zstd, bash, Git, image tools). The rootless ownership recorder `libalfs_chown_shim.so` is built from `src/runner/chown_shim.c` with the project and located by `ownership_recorder_path()`; never compile code at run time. Keep the requirement table, `doctor`, and README in sync when adding an external program.
 
 ## 2. Module Architecture & Dependency Direction
 - `include/alfs/core/` & `src/core/` (`DistroConfig`, `BuildPlan`, `PackageNode`, `BookSource`, `ExecContext`): Core data models, SHA-256 node hashing, and serialization. **Must not depend** on `parser`, `runner`, or `tui`.

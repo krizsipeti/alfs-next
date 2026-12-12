@@ -19,6 +19,19 @@ namespace alfs::runner
         std::string destination;
     };
 
+    /// @brief File name of the prebuilt rootless ownership recorder (LD_PRELOAD library).
+    inline constexpr const char *kOwnershipRecorderName = "libalfs_chown_shim.so";
+
+    /// @brief Finds the prebuilt ownership recorder library.
+    ///
+    /// @details Looks at $ALFS_CHOWN_SHIM, next to the running executable, in
+    /// `../libexec/alfs-next/` and `../lib/alfs-next/` relative to it, at the
+    /// configured install location, and in the build tree.
+    ///
+    /// @return Absolute library path, or an empty path when none exists.
+    /// @throws None.
+    [[nodiscard]] std::filesystem::path ownership_recorder_path();
+
     /// @brief Runs build commands inside isolated Bubblewrap namespaces.
     class NamespaceJail
     {

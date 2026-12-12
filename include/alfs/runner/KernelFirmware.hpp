@@ -20,7 +20,7 @@ namespace alfs::runner
     ///
     /// The callback must write the blob bytes to @p part_path and return true on
     /// success, or return false when the transfer failed. An empty callback selects
-    /// the host curl downloader used by the source prefetcher.
+    /// the libcurl downloader shared with the source prefetcher.
     using FirmwareDownloader =
         std::function<bool(const std::string &url, const std::filesystem::path &part_path)>;
 

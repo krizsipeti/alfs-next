@@ -15,7 +15,7 @@ applyTo: "src/runner/**,include/alfs/runner/**"
   - Rewrite URLs through `[mirrors]` with longest-prefix matching, try the mirrored URL first, and fall back to the recorded upstream URL after a failed transfer **or** a failed checksum; never leave a `.part` file behind on failure.
   - Restore `BuildOptions::source_cache_dir` (`[build].source_cache_dir`) entries only after checksum verification, copying them through a `.part` file plus an atomic rename.
   - Keep `PrefetchOptions::parallel_jobs` clamped to `[1, 16]`, guard console output and `PrefetchSummary` updates with mutexes, and use an atomic work index.
-  - Honor `PrefetchOptions::verify_only` by never invoking `curl`; report missing artifacts through `PrefetchSummary::failed` so the CLI can exit non-zero.
+  - Honor `PrefetchOptions::verify_only` by never downloading; report missing artifacts through `PrefetchSummary::failed` so the CLI can exit non-zero.
 - **Source Archive Lifecycle:**
   - Prepare and checksum-verify only the current non-skipped package's artifacts immediately before extracting its primary archive and entering `NamespaceJail`; keep `bwrap` network isolation unchanged.
   - When a node is skipped by `--resume`, do not fetch or copy its artifacts from the persistent source cache.

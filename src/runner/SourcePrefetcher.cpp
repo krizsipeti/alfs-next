@@ -1,5 +1,6 @@
 #include "alfs/runner/SourcePrefetcher.hpp"
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/runner/HttpDownload.hpp"
 #include <openssl/evp.h>
 #include <algorithm>
 #include <array>
@@ -8,7 +9,6 @@
 #include <cctype>
 #include <cstddef>
 #include <cstring>
-#include <fcntl.h>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -24,7 +24,6 @@
 #include <utility>
 #include <vector>
 #include <sys/types.h>
-#include <sys/wait.h>
 
 namespace alfs::runner
 {
@@ -34,9 +33,9 @@ namespace alfs::runner
         constexpr std::size_t kMinParallelJobs = 1;
         /// @brief Highest permitted worker count for a parallel prefetch run.
         constexpr std::size_t kMaxParallelJobs = 16;
-        /// @brief Number of seconds curl may spend establishing a connection.
+        /// @brief Number of seconds a download may spend establishing a connection.
         constexpr long kConnectTimeoutSeconds = 30;
-        /// @brief Number of retries curl performs for transient transfer errors.
+        /// @brief Number of retries for transient transfer errors.
         constexpr long kDownloadRetries = 2;
         /// @brief Size of the buffer used while hashing file contents.
         constexpr std::size_t kHashBufferSize = 32768;
@@ -200,59 +199,18 @@ namespace alfs::runner
             return true;
         }
 
-        /// @brief Runs curl for one candidate URL without invoking a shell.
-        ///
-        /// The child process redirects stdout and stderr to `/dev/null` so parallel
-        /// downloads cannot interleave progress meters. The parent only waits for the
-        /// exit status and never reads child output.
+        /// @brief Downloads one candidate URL with libcurl.
         ///
         /// @param url Candidate download URL.
         /// @param part_path Temporary file receiving the transfer.
-        /// @return True when curl exited with status zero.
-        /// @throws std::runtime_error If the child process cannot be created.
-        bool run_curl(const std::string &url, const std::filesystem::path &part_path)
+        /// @return True when the transfer succeeded.
+        /// @throws std::runtime_error If libcurl cannot be initialized.
+        bool download_candidate(const std::string &url, const std::filesystem::path &part_path)
         {
-            const std::string connect_timeout =
-                std::to_string(kConnectTimeoutSeconds);
-            const std::string retries = std::to_string(kDownloadRetries);
-            std::vector<std::string> arguments = {
-                "curl", "-fsSL",
-                "--connect-timeout", connect_timeout,
-                "--retry", retries,
-                "-o", part_path.string(),
-                url};
-
-            const pid_t child = fork();
-            if (child < 0)
-                throw std::runtime_error(
-                    "Unable to start curl for " + url + ": " +
-                    std::strerror(errno));
-            if (child == 0)
-            {
-                const int dev_null = open("/dev/null", O_WRONLY);
-                if (dev_null >= 0)
-                {
-                    (void)dup2(dev_null, STDOUT_FILENO);
-                    (void)dup2(dev_null, STDERR_FILENO);
-                    close(dev_null);
-                }
-                std::vector<char *> argv;
-                argv.reserve(arguments.size() + 1);
-                for (std::string &argument : arguments)
-                    argv.push_back(argument.data());
-                argv.push_back(nullptr);
-                execvp(argv[0], argv.data());
-                _exit(127);
-            }
-
-            int status = 0;
-            while (waitpid(child, &status, 0) < 0)
-            {
-                if (errno == EINTR)
-                    continue;
-                return false;
-            }
-            return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+            HttpDownloadOptions options;
+            options.connect_timeout_seconds = kConnectTimeoutSeconds;
+            options.retries = static_cast<int>(kDownloadRetries);
+            return http_download(url, part_path, options).ok;
         }
 
         /// @brief Clamps a requested worker count into the supported range.
@@ -402,7 +360,7 @@ namespace alfs::runner
                 bool downloaded = false;
                 try
                 {
-                    downloaded = run_curl(candidate, part_path) &&
+                    downloaded = download_candidate(candidate, part_path) &&
                                  std::filesystem::is_regular_file(part_path) &&
                                  artifact_checksum_matches(artifact, part_path);
                 }

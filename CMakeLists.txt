@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
-project(alfs-next VERSION 0.1.0 LANGUAGES CXX)
+project(alfs-next VERSION 0.1.0 LANGUAGES C CXX)
+include(GNUInstallDirs)
 
 # Book parsing is several times slower without optimization; default to an
 # optimized build unless the caller chose a build type explicitly.
@@ -33,7 +34,22 @@ find_package(OpenSSL REQUIRED)
 find_package(CURL REQUIRED)
 find_package(Threads REQUIRED)
 
-# --- 3. Core Engine Library ---
+# --- 3. Rootless Ownership Recorder ---
+# LD_PRELOAD library bound into staged chroot steps; it records chown calls
+# that cannot take effect inside a user namespace. Built here so no compiler
+# is needed when alfs-builder runs. It sits next to alfs-builder in the build
+# tree and in ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next when installed.
+add_library(alfs_chown_shim SHARED src/runner/chown_shim.c)
+set_target_properties(alfs_chown_shim PROPERTIES
+    OUTPUT_NAME alfs_chown_shim
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+target_compile_options(alfs_chown_shim PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(alfs_chown_shim PRIVATE ${CMAKE_DL_LIBS})
+
+# --- 4. Core Engine Library ---
 add_library(alfs_core STATIC
     src/core/Config.cpp
     src/core/PackageNode.cpp
@@ -64,6 +80,7 @@ add_library(alfs_core STATIC
     src/runner/TargetSystem.cpp
     src/runner/OverlayTracking.cpp
     src/runner/HostTools.cpp
+    src/runner/HttpDownload.cpp
     src/runner/PackageExporter.cpp
     src/runner/SourcePrefetcher.cpp
     src/runner/ImageBuilder.cpp
@@ -85,8 +102,12 @@ target_link_libraries(alfs_core
 )
 
 target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_definitions(alfs_core PRIVATE
+    ALFS_CHOWN_SHIM_BUILD_PATH="$<TARGET_FILE:alfs_chown_shim>"
+    ALFS_CHOWN_SHIM_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/libalfs_chown_shim.so")
+add_dependencies(alfs_core alfs_chown_shim)
 
-# --- 4. Terminal User Interface Library ---
+# --- 5. Terminal User Interface Library ---
 add_library(alfs_tui STATIC
     src/tui/ConfigMenu.cpp
     src/tui/PackageBrowserState.cpp
@@ -98,12 +119,15 @@ target_link_libraries(alfs_tui
 )
 target_compile_options(alfs_tui PRIVATE -Wall -Wextra -Wpedantic)
 
-# --- 5. Main CLI Executable ---
+# --- 6. Main CLI Executable ---
 add_executable(alfs-builder src/main.cpp)
 target_link_libraries(alfs-builder PRIVATE alfs_core alfs_tui)
 target_compile_options(alfs-builder PRIVATE -Wall -Wextra -Wpedantic)
 
-# --- 6. Unit Tests ---
+install(TARGETS alfs-builder RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS alfs_chown_shim LIBRARY DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next)
+
+# --- 7. Unit Tests ---
 option(BUILD_TESTS "Build unit tests" ON)
 if(BUILD_TESTS)
     enable_testing()

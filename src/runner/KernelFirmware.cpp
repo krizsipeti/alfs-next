@@ -1,4 +1,5 @@
 #include "alfs/runner/KernelFirmware.hpp"
+#include "alfs/runner/HttpDownload.hpp"
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -14,8 +15,6 @@
 #include <system_error>
 #include <utility>
 #include <vector>
-#include <fcntl.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 namespace alfs::runner
@@ -24,7 +23,7 @@ namespace alfs::runner
     {
         /// @brief Default in-chroot firmware directory used when the config omits it.
         constexpr std::string_view kDefaultFirmwareDir = "/lib/firmware";
-        /// @brief Number of seconds curl may spend establishing a connection.
+        /// @brief Number of seconds a download may spend establishing a connection.
         constexpr long kConnectTimeoutSeconds = 30;
         /// @brief Intel's official microcode release repository (raw file endpoint).
         constexpr std::string_view kIntelMicrocodeRaw =
@@ -301,59 +300,20 @@ namespace alfs::runner
             }
         }
 
-        /// @brief Downloads a firmware candidate with the existing host curl workflow.
-        ///
-        /// Runs curl outside the namespace jail with HTTP errors rejected and
-        /// retries enabled, writing the transfer to a temporary cache file.
+        /// @brief Downloads a firmware candidate with libcurl.
         ///
         /// @param url Candidate download URL.
         /// @param part_path Temporary destination for the download.
-        /// @return True when curl exits successfully.
-        /// @throws std::runtime_error If curl cannot be started.
+        /// @return True when the transfer succeeded.
+        /// @throws std::runtime_error If libcurl cannot be initialized.
         bool download_firmware_url(
             const std::string &url,
             const std::filesystem::path &part_path)
         {
-            const std::string connect_timeout =
-                std::to_string(kConnectTimeoutSeconds);
-            std::vector<std::string> arguments = {
-                "curl", "-fsSL",
-                "--connect-timeout", connect_timeout,
-                "--retry", "2",
-                "-o", part_path.string(),
-                url};
-
-            const pid_t child = fork();
-            if (child < 0)
-                throw std::runtime_error(
-                    "Unable to start curl for " + url + ": " +
-                    std::strerror(errno));
-            if (child == 0)
-            {
-                const int dev_null = open("/dev/null", O_WRONLY);
-                if (dev_null >= 0)
-                {
-                    (void)dup2(dev_null, STDOUT_FILENO);
-                    (void)dup2(dev_null, STDERR_FILENO);
-                    close(dev_null);
-                }
-                std::vector<char *> argv;
-                argv.reserve(arguments.size() + 1);
-                for (std::string &argument : arguments)
-                    argv.push_back(argument.data());
-                argv.push_back(nullptr);
-                execvp(argv[0], argv.data());
-                _exit(127);
-            }
-
-            int status = 0;
-            while (waitpid(child, &status, 0) < 0)
-            {
-                if (errno == EINTR)
-                    continue;
-                return false;
-            }
-            return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+            HttpDownloadOptions options;
+            options.connect_timeout_seconds = kConnectTimeoutSeconds;
+            options.retries = 2;
+            return http_download(url, part_path, options).ok;
         }
 
         /// @brief Tries upstream firmware URLs and atomically installs the first non-empty download.

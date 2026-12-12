@@ -1,4 +1,5 @@
 #include "alfs/runner/HostTools.hpp"
+#include "alfs/runner/NamespaceJail.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -25,12 +26,12 @@ namespace alfs::runner
     {
         static const std::map<std::string_view, ToolFeature> kFeatures = {
             {"core", ToolFeature::Core},       {"overlay", ToolFeature::Overlay},
-            {"fetch", ToolFeature::Fetch},     {"download", ToolFeature::Download},
-            {"image", ToolFeature::Image},     {"live", ToolFeature::Live}};
+            {"fetch", ToolFeature::Fetch},     {"image", ToolFeature::Image},
+            {"live", ToolFeature::Live}};
         const auto found = kFeatures.find(name);
         if (found == kFeatures.end())
             throw std::runtime_error("Unknown tool feature '" + std::string(name) +
-                                     "'; expected core, overlay, fetch, download, image, or live.");
+                                     "'; expected core, overlay, fetch, image, or live.");
         return found->second;
     }
 
@@ -44,8 +45,6 @@ namespace alfs::runner
             return "overlay";
         case ToolFeature::Fetch:
             return "fetch";
-        case ToolFeature::Download:
-            return "download";
         case ToolFeature::Image:
             return "image";
         case ToolFeature::Live:
@@ -72,9 +71,6 @@ namespace alfs::runner
              "rootfs and package archives, .tar.zst sources, initramfs"},
             {"Bash", {"bash"}, {"--version"}, "3.2", "", ToolFeature::Core, true,
              "book host-requirement script and host-side build steps"},
-            {"C compiler", {"cc", "gcc", "clang"}, {"--version"}, "", "", ToolFeature::Core,
-             false,
-             "rootless chown recorder; without it every staged file is owned by root"},
             // Overlay file tracking.
             {"Bubblewrap (overlays)", {"bwrap"}, {"--version"}, "0.10.0", "",
              ToolFeature::Overlay, false,
@@ -82,9 +78,6 @@ namespace alfs::runner
             // Book checkouts.
             {"Git", {"git"}, {"--version"}, "2.23", "", ToolFeature::Fetch, true,
              "fetch: clone/update books (git switch)"},
-            // Downloads outside the build (the build itself uses libcurl).
-            {"curl", {"curl"}, {"--version"}, "7.19", "", ToolFeature::Download, true,
-             "prefetch and kernel firmware downloads"},
             // Disk images.
             {"sfdisk (util-linux)", {"sfdisk"}, {"--version"}, "2.26", "", ToolFeature::Image,
              true, "GPT partition table"},
@@ -421,6 +414,27 @@ namespace alfs::runner
             return result;
         }
 
+        /// @brief Checks that the prebuilt rootless ownership recorder is installed.
+        HostCheckResult check_ownership_recorder()
+        {
+            HostCheckResult result;
+            result.label = "Ownership recorder";
+            result.feature = ToolFeature::Core;
+            const std::filesystem::path path = ownership_recorder_path();
+            if (path.empty())
+            {
+                result.status = CheckStatus::Warning;
+                result.detail = std::string(kOwnershipRecorderName) +
+                                " not found next to alfs-builder or in libexec/alfs-next "
+                                "(reinstall, or set ALFS_CHOWN_SHIM); staged files would be "
+                                "owned by root";
+                return result;
+            }
+            result.found = path.string();
+            result.detail = "records chown calls of rootless builds";
+            return result;
+        }
+
         /// @brief Explains common reasons why unprivileged user namespaces fail.
         std::string user_namespace_hints()
         {
@@ -531,7 +545,7 @@ namespace alfs::runner
         const auto selected = [&](ToolFeature feature)
         { return options.features.contains(feature); };
         for (ToolFeature feature : {ToolFeature::Core, ToolFeature::Overlay, ToolFeature::Fetch,
-                                    ToolFeature::Download, ToolFeature::Image, ToolFeature::Live})
+                                    ToolFeature::Image, ToolFeature::Live})
         {
             if (!selected(feature))
                 continue;
@@ -547,6 +561,8 @@ namespace alfs::runner
                 if (requirement.feature == feature)
                     results.push_back(check_tool(requirement, search_path));
             }
+            if (feature == ToolFeature::Core && options.rootless)
+                results.push_back(check_ownership_recorder());
             if (!options.functional)
                 continue;
             const std::filesystem::path bwrap = find_program("bwrap", search_path);

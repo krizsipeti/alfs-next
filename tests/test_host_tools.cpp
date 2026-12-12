@@ -97,8 +97,8 @@ int main()
                 "requirements explain themselves");
         programs.insert(programs.end(), requirement.programs.begin(), requirement.programs.end());
     }
-    for (const char *program : {"bwrap", "tar", "xz", "gzip", "bzip2", "zstd", "bash", "cc", "git",
-                                "curl", "sfdisk", "mkfs.ext4", "debugfs", "mkfs.vfat", "mmd",
+    for (const char *program : {"bwrap", "tar", "xz", "gzip", "bzip2", "zstd", "bash", "git",
+                                "sfdisk", "mkfs.ext4", "debugfs", "mkfs.vfat", "mmd",
                                 "mcopy", "grub-mkstandalone", "grub-mkimage", "grub-bios-setup",
                                 "qemu-img", "setpriv"})
         require(std::find(programs.begin(), programs.end(), program) != programs.end(),
@@ -141,8 +141,16 @@ int main()
             "BusyBox tar is not GNU tar");
     require(result_for(results, "bzip2", ToolFeature::Core).status == CheckStatus::Failed,
             "a missing required program fails");
-    require(result_for(results, "C compiler", ToolFeature::Core).status == CheckStatus::Warning,
-            "a missing C compiler is only a warning");
+    // Downloads use the linked libcurl and the ownership recorder is built
+    // with alfs-builder: neither curl nor a C compiler is a host requirement.
+    for (const char *program : {"curl", "cc", "gcc", "clang"})
+        require(std::find(programs.begin(), programs.end(), program) == programs.end(),
+                std::string("no host requirement for ") + program);
+    const HostCheckResult &recorder =
+        result_for(results, "Ownership recorder", ToolFeature::Core);
+    require(recorder.status == CheckStatus::Ok &&
+                fs::path(recorder.found).filename() == "libalfs_chown_shim.so",
+            "the prebuilt ownership recorder is found in the build tree");
     require(result_for(results, "Git", ToolFeature::Fetch).status == CheckStatus::Failed,
             "git older than 2.23 cannot switch branches");
     require(result_for(results, "Zstandard", ToolFeature::Core).status == CheckStatus::Ok,

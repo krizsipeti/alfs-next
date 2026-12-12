@@ -189,10 +189,10 @@ int main(int argc, char **argv)
     auto *doctor_cmd = app.add_subcommand(
         "doctor", "Check the host programs, versions, and kernel features alfs-next needs");
     doctor_cmd->add_option("--feature", doctor_features,
-                           "Feature to check: core, overlay, fetch, download, image, live "
-                           "(default: core, overlay, fetch, download)")
+                           "Feature to check: core, overlay, fetch, image, live "
+                           "(default: core, overlay, fetch)")
         ->check(CLI::IsMember(std::vector<std::string>{
-            "core", "overlay", "fetch", "download", "image", "live"}));
+            "core", "overlay", "fetch", "image", "live"}));
     doctor_cmd->add_flag("--all", doctor_all, "Check every feature");
     doctor_cmd->add_flag("--live", doctor_live,
                          "Check for live mode (running system, root) instead of rootless builds");
@@ -838,7 +838,6 @@ int main(int argc, char **argv)
                 options.features = {alfs::runner::ToolFeature::Core,
                                     alfs::runner::ToolFeature::Overlay,
                                     alfs::runner::ToolFeature::Fetch,
-                                    alfs::runner::ToolFeature::Download,
                                     alfs::runner::ToolFeature::Image,
                                     alfs::runner::ToolFeature::Live};
             else if (!doctor_features.empty())
