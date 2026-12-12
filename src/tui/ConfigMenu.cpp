@@ -17,6 +17,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace alfs::tui
@@ -65,6 +66,45 @@ namespace alfs::tui
                        << estimate_mb << " MB";
             }
             return output.str();
+        }
+
+        /// @brief Describes how one dependency reference relates to the current selection.
+        struct DependencyStatus
+        {
+            /// @brief Four-character marker such as `[X] `, `[D] `, `[ ] `, or `[?] `.
+            std::string marker;
+            /// @brief Resolved node ID, or the raw reference when unresolved.
+            std::string label;
+            /// @brief Display colour that matches the package list styling.
+            ftxui::Color color = ftxui::Color::White;
+        };
+
+        /// @brief Resolves a dependency reference and classifies its selection state.
+        ///
+        /// @param browser Current package selection and dependency-closure state.
+        /// @param reference Raw dependency reference from the book.
+        /// @param source Package that declares the dependency.
+        /// @return Marker, resolved label, and colour for the inspector.
+        /// @throws None.
+        DependencyStatus classify_dependency(
+            const PackageBrowserState &browser,
+            const std::string &reference,
+            const core::PackageNode &source)
+        {
+            const core::PackageNode *dependency =
+                browser.resolve_package_reference(reference, &source);
+            if (dependency == nullptr)
+                return {"[?] ", reference + " (not buildable here)", ftxui::Color::GrayLight};
+            const std::string label =
+                dependency->node_id +
+                (dependency->name.empty() ? std::string() : "  " + dependency->name);
+            if (browser.is_base_package(*dependency))
+                return {"[B] ", label, ftxui::Color::White};
+            if (browser.is_explicitly_selected(dependency->node_id))
+                return {"[X] ", label, ftxui::Color::Yellow};
+            if (browser.is_implied(dependency->node_id))
+                return {"[D] ", label, ftxui::Color::CyanLight};
+            return {"[ ] ", label, kMcLightCyan};
         }
 
         /// @brief Builds readable package metadata and dependency details for the info overlay.
@@ -140,9 +180,12 @@ namespace alfs::tui
             /// @return None.
             /// @throws None.
             const auto append_dependency_group =
-                [&lines](std::string_view label,
-                         const std::vector<std::string> &dependencies)
+                [&](std::string_view label,
+                    const std::vector<std::string> &dependencies,
+                    bool show_when_empty)
             {
+                if (dependencies.empty() && !show_when_empty)
+                    return;
                 lines.push_back(std::string(label) + ":");
                 if (dependencies.empty())
                 {
@@ -150,12 +193,27 @@ namespace alfs::tui
                     return;
                 }
                 for (const std::string &dependency : dependencies)
-                    lines.push_back("  - " + dependency);
+                {
+                    const DependencyStatus status =
+                        classify_dependency(browser, dependency, package);
+                    lines.push_back("  " + status.marker + status.label);
+                }
             };
-            append_dependency_group("Required", package.dependencies.required);
+            lines.push_back(
+                "Legend: [X] selected  [D] pulled in  [B] base  [ ] not selected  [?] unresolved");
+            append_dependency_group("Required", package.dependencies.required, true);
             append_dependency_group(
-                "Recommended", package.dependencies.recommended);
-            append_dependency_group("Optional", package.dependencies.optional);
+                "Recommended", package.dependencies.recommended, true);
+            append_dependency_group("Optional", package.dependencies.optional, true);
+            append_dependency_group(
+                "Runtime (install afterwards), required",
+                package.dependencies.runtime_required, false);
+            append_dependency_group(
+                "Runtime (install afterwards), recommended",
+                package.dependencies.runtime_recommended, false);
+            append_dependency_group(
+                "Runtime (install afterwards), optional",
+                package.dependencies.runtime_optional, false);
 
             lines.push_back("Sources and patches:");
             if (package.artifacts.empty())
@@ -242,7 +300,7 @@ namespace alfs::tui
         /// package list keeps a stable height above and below the visible window.
         ///
         /// @param active Whether entries are hidden beyond this edge of the list.
-        /// @param arrows Arrow run rendered when entries are hidden (for example `^^^^^^^^^^^`).
+        /// @param arrows Arrow run rendered when entries are hidden (for example a run of `▲` or `▼` triangles).
         /// @return Yellow bold arrow row, or an empty dim placeholder row.
         /// @throws None.
         ftxui::Element render_scroll_indicator(
@@ -267,6 +325,33 @@ namespace alfs::tui
             if (book_index < 0 || book_index >= static_cast<int>(book_names.size()))
                 return "UNKNOWN";
             return book_names[static_cast<std::size_t>(book_index)];
+        }
+
+        /// @brief Renders a compact key-hint bar (`Key Action` pairs, keys highlighted).
+        ///
+        /// @param hints Ordered key and action pairs for the current context.
+        /// @return One-line element; text beyond the terminal width is clipped.
+        /// @throws None.
+        ftxui::Element render_key_hints(
+            const std::vector<std::pair<std::string, std::string>> &hints)
+        {
+            using namespace ftxui;
+            // Show only the hints that fit completely (the list is ordered by
+            // importance) instead of letting FTXUI squeeze every label.
+            const int available_width = std::max(10, Terminal::Size().dimx - 2);
+            int used_width = 0;
+            Elements parts;
+            for (const auto &[key, action] : hints)
+            {
+                const int width = static_cast<int>(key.size() + action.size()) + 3;
+                if (used_width + width > available_width)
+                    break;
+                used_width += width;
+                parts.push_back(text(" " + key) | color(Color::Yellow) | bold);
+                parts.push_back(text(" " + action + " ") | color(Color::White));
+            }
+            parts.push_back(filler());
+            return hbox(std::move(parts)) | kMcPanelBackground | xflex;
         }
 
         ftxui::InputOption mc_input_option()
@@ -356,9 +441,25 @@ namespace alfs::tui
         using namespace ftxui;
         auto screen = ScreenInteractive::Fullscreen();
         bool saved = false;
-        bool show_info_pane = Terminal::Size().dimx >= 100;
+        // The inspector follows the terminal width (shown from 100 columns)
+        // until the user toggles it with `i`/F9; from then on the choice sticks.
+        bool show_info_pane = true;
+        bool info_pane_auto = true;
+        const auto info_pane_visible = [&]
+        {
+            return info_pane_auto ? Terminal::Size().dimx >= 100 : show_info_pane;
+        };
+        // Last rendered box of the scrollable package-details lines.
+        Box symbol_info_box{};
+        const auto symbol_info_visible_lines = [&]() -> std::size_t
+        {
+            const int measured = symbol_info_box.y_max - symbol_info_box.y_min + 1;
+            return static_cast<std::size_t>(
+                measured > 0 ? measured : std::max(1, Terminal::Size().dimy - 10));
+        };
         bool show_symbol_info = false;
         bool show_search_modal = false;
+        bool show_quit_confirm = false;
         std::vector<std::string> symbol_info_lines;
         std::size_t symbol_info_scroll = 0;
         std::string distro_name = config.name;
@@ -732,6 +833,9 @@ namespace alfs::tui
             search_opt);
 
         Components package_pages;
+        // Last rendered size of each book's list pane; used to size the
+        // scroll window exactly instead of guessing the surrounding chrome.
+        std::array<Box, 6> list_pane_boxes{};
         for (size_t book_index = 0; book_index < browser.package_trees.size(); ++book_index)
         {
             MenuOption menu_opt;
@@ -810,20 +914,25 @@ namespace alfs::tui
                                    kMcPanelBackground;
                 }
 
-                // Vertical chrome around the list: window frame (2), top bar (1),
-                // separator (1), error banner (1), bottom separator (1), action row (1),
-                // hint row (1), package-browser frame (2), and book header (1). The two
-                // scroll indicator rows are only subtracted when they are rendered.
+                // The pane height comes from the previous frame (reflect); before
+                // the first frame, fall back to the fixed chrome around the list:
+                // window frame (2), top bar (1), action row (1), hint row (1),
+                // bottom separator (1), package-browser frame (2), book header (1).
+                // The two scroll indicator rows are subtracted only when shown.
                 const int entry_count =
                     static_cast<int>(browser.display_labels[book_index].size());
-                const int terminal_height = Terminal::Size().dimy;
-                const int fitting_rows = std::max(1, terminal_height - 11);
+                const Box &pane_box = list_pane_boxes[book_index];
+                const int measured_rows = pane_box.y_max - pane_box.y_min + 1;
+                const int fitting_rows = measured_rows > 0
+                    ? measured_rows
+                    : std::max(1, Terminal::Size().dimy - 9);
                 const bool list_overflows = entry_count > fitting_rows;
                 const int visible_rows =
-                    list_overflows ? std::max(1, terminal_height - 13)
-                                   : fitting_rows;
+                    list_overflows ? std::max(1, fitting_rows - 2) : fitting_rows;
+                // FTXUI's frame keeps the focused row centred (clamped at both
+                // ends); mirror that so the scroll indicators match the view.
                 const int window_start = std::clamp(
-                    browser.selected_indexes[book_index] - visible_rows + 1,
+                    browser.selected_indexes[book_index] - (visible_rows - 1) / 2,
                     0,
                     std::max(0, entry_count - visible_rows));
                 const bool has_entries_above = list_overflows && window_start > 0;
@@ -832,15 +941,17 @@ namespace alfs::tui
                 if (list_overflows)
                 {
                     list_content = vbox({
-                        render_scroll_indicator(has_entries_above, "^^^^^^^^^^^"),
+                        render_scroll_indicator(has_entries_above,
+                                                "\u25B2\u25B2\u25B2\u25B2\u25B2\u25B2\u25B2\u25B2\u25B2\u25B2\u25B2"),
                         list_content | flex,
-                        render_scroll_indicator(has_entries_below, "vvvvvvvvvvv")});
+                        render_scroll_indicator(has_entries_below,
+                                                "\u25BC\u25BC\u25BC\u25BC\u25BC\u25BC\u25BC\u25BC\u25BC\u25BC\u25BC")});
                 }
 
                 Element left_pane = vbox({list_content | flex}) |
-                    flex_grow_factor(show_info_pane ? 3 : 1) | flex_shrink |
-                    kMcPanelBackground;
-                if (!show_info_pane)
+                    reflect(list_pane_boxes[book_index]) |
+                    flex | kMcPanelBackground;
+                if (!info_pane_visible())
                     return left_pane | flex | kMcPanelBackground;
 
                 Elements inspector_lines;
@@ -951,22 +1062,39 @@ namespace alfs::tui
                         /// @throws None.
                         auto append_dependency_group =
                             [&](std::string_view title,
-                                const std::vector<std::string> &dependencies)
+                                const std::vector<std::string> &dependencies,
+                                bool show_when_empty)
                         {
+                            if (dependencies.empty() && !show_when_empty)
+                                return;
                             inspector_lines.push_back(
-                                text(std::string(title) + ":") | bold);
+                                text(std::string(title) + " (" +
+                                     std::to_string(dependencies.size()) + "):") |
+                                bold);
                             if (dependencies.empty())
                             {
                                 inspector_lines.push_back(text("  (none)") | dim);
                                 return;
                             }
                             for (const auto &dependency : dependencies)
+                            {
+                                const DependencyStatus status =
+                                    classify_dependency(browser, dependency, pkg);
                                 inspector_lines.push_back(
-                                    paragraph("  - " + dependency));
+                                    hbox({text("  "),
+                                          text(status.marker) | bold,
+                                          paragraph(status.label)}) |
+                                    color(status.color));
+                            }
                         };
-                        append_dependency_group("Required", pkg.dependencies.required);
-                        append_dependency_group("Recommended", pkg.dependencies.recommended);
-                        append_dependency_group("Optional", pkg.dependencies.optional);
+                        append_dependency_group("Required", pkg.dependencies.required, true);
+                        append_dependency_group("Recommended", pkg.dependencies.recommended, true);
+                        append_dependency_group("Optional", pkg.dependencies.optional, false);
+                        append_dependency_group(
+                            "Runtime", pkg.dependencies.runtime_required, false);
+                        append_dependency_group(
+                            "Runtime (recommended)",
+                            pkg.dependencies.runtime_recommended, false);
 
                         inspector_lines.push_back(text("Sources and patches:") | bold);
                         if (pkg.artifacts.empty())
@@ -991,7 +1119,10 @@ namespace alfs::tui
                     separator() | color(kMcBorder) | bgcolor(kMcBlue),
                     vbox(std::move(inspector_lines)) | vscroll_indicator | frame | flex}) |
                     borderStyled(LIGHT, kMcBorder) |
-                    flex_grow_factor(2) | flex_shrink | kMcPanelBackground;
+                    // ~40% of the width, but never cramped nor wastefully wide.
+                    size(WIDTH, EQUAL,
+                         std::clamp(Terminal::Size().dimx * 2 / 5, 36, 72)) |
+                    kMcPanelBackground;
                 return hbox({left_pane, info_pane}) | flex | kMcPanelBackground; }));
         }
 
@@ -1273,7 +1404,14 @@ namespace alfs::tui
         {
             using namespace ftxui;
             const bool focused = input->Focused();
-            Element label_element = text("  " + std::string(label) + " ") |
+            // Pad labels to one column so the inputs line up; narrow terminals
+            // get a narrower label column.
+            const std::size_t label_width = static_cast<std::size_t>(
+                std::clamp(Terminal::Size().dimx / 4, 14, 26));
+            std::string padded(label);
+            if (padded.size() < label_width)
+                padded.resize(label_width, ' ');
+            Element label_element = text("  " + padded + " ") |
                                    color(focused ? Color::Black : Color::White) |
                                    bgcolor(focused ? kMcCyan : kMcBlue);
             Element input_element = input->Render() |
@@ -1872,11 +2010,13 @@ namespace alfs::tui
             screen.ExitLoopClosure()();
         };
 
+        std::string save_button_label = "Save & Exit [F10]";
+        std::string quit_button_label = "Cancel [Esc]";
         auto btn_save = Button(
-            "Save & Exit [F10]", save_and_exit, mc_action_button_option());
+            &save_button_label, save_and_exit, mc_action_button_option());
 
         auto btn_quit = Button(
-            "Cancel [Esc]", cancel_and_exit, mc_action_button_option());
+            &quit_button_label, cancel_and_exit, mc_action_button_option());
 
         auto layout = Container::Vertical({
             book_navigation,
@@ -1889,6 +2029,48 @@ namespace alfs::tui
         ///
         /// @return Complete configurator screen.
         /// @throws None.
+        /// @brief Builds the status-bar summary, shortened to fit the terminal width.
+        ///
+        /// @param width Current terminal width in columns.
+        /// @return Profile, selection counts, and SBU/disk totals in the longest
+        ///         form that leaves room for the action buttons.
+        /// @throws None.
+        const auto status_summary = [&](int width) -> std::string
+        {
+            const std::string profile = compose_profile(
+                base_system_values[static_cast<std::size_t>(selected_base_system)],
+                book_focus_values[static_cast<std::size_t>(selected_book_focus)]);
+            const std::string description =
+                std::string(selected_base_system == 0 ? "LFS" : "MLFS") + " + " +
+                (selected_book_focus == 0   ? "Base Only"
+                 : selected_book_focus == 1 ? "BLFS"
+                 : selected_book_focus == 2 ? "GLFS"
+                                            : "SLFS");
+            const std::string selected = std::to_string(browser.selected_set.size());
+            const std::string dependencies = std::to_string(std::count_if(
+                browser.implied_set.begin(), browser.implied_set.end(),
+                [](const std::string &node_id)
+                { return !node_id.starts_with("lfs:") && !node_id.starts_with("mlfs:"); }));
+            const std::string sbu = format_sbu_estimate(browser.selected_estimated_sbu());
+            const std::string disk = format_disk_estimate(browser.selected_estimated_disk_mb());
+            const std::vector<std::string> variants = {
+                "Profile: " + profile + " (" + description + ") | " + selected +
+                    " selected + " + dependencies + " deps | ~" + sbu + " SBU, " +
+                    disk + " disk",
+                profile + " | " + selected + " sel + " + dependencies + " deps | ~" +
+                    sbu + " SBU, " + disk,
+                selected + "+" + dependencies + " pkgs | ~" + sbu + " SBU",
+                selected + "+" + dependencies + " pkgs"};
+            // Roughly 34 columns are taken by the two buttons and spacing.
+            const std::size_t room = static_cast<std::size_t>(std::max(0, width - 34));
+            for (const std::string &variant : variants)
+            {
+                if (variant.size() <= room)
+                    return variant;
+            }
+            return variants.back();
+        };
+
         auto renderer = Renderer(layout, [&]
                                  {
             for (std::size_t book_index = 0;
@@ -1898,20 +2080,43 @@ namespace alfs::tui
                 top_navigation_labels[book_index] =
                     browser.book_tab_labels[book_index];
             }
+            const auto screen_size = Terminal::Size();
+            const bool compact = screen_size.dimx < 100;
+            const bool narrow = screen_size.dimx < 80;
+            save_button_label = narrow ? "Save [F10]" : "Save & Exit [F10]";
+            quit_button_label = narrow ? "Quit [Esc]" : "Cancel [Esc]";
+            if (screen_size.dimx < 60 || screen_size.dimy < 16)
+            {
+                return vbox({
+                           filler(),
+                           text("Terminal too small") | bold | color(Color::Yellow) | hcenter,
+                           text(std::to_string(screen_size.dimx) + "x" +
+                                std::to_string(screen_size.dimy) +
+                                " (needs at least 60x16)") | hcenter,
+                           text(show_quit_confirm
+                                    ? "Quit without saving? Y discard, S save, N keep editing"
+                                    : "Enlarge the window, or press F10 to save / Esc to quit.") |
+                               dim | hcenter,
+                           filler()}) |
+                       flex | color(Color::White) | kMcPanelBackground;
+            }
             Element header =
                 hbox({
-                    text(" ALFS-NEXT ") |
-                        bgcolor(kMcCyan) | color(Color::Black) | bold,
-                    text(" "),
+                    compact ? emptyElement()
+                            : text(" ALFS-NEXT ") |
+                                  bgcolor(kMcCyan) | color(Color::Black) | bold,
+                    compact ? emptyElement() : text(" "),
                     book_navigation->Render() | flex}) |
                 bgcolor(kMcCyan) | xflex;
+            // The error banner takes a row only while there is an error, and the
+            // page frame directly below the cyan top bar needs no extra
+            // separator, so the package list gets the full height.
             Element error_banner = config_error.empty()
-                ? text("")
+                ? emptyElement()
                 : hbox({text(" " + config_error + " "), filler()}) |
                       bgcolor(Color::Red) | color(Color::White) | bold | xflex;
             Element base_ui = vbox({
                        header,
-                       separator() | color(kMcBorder) | bgcolor(kMcBlue),
                        error_banner,
                        main_pages->Render() | flex | kMcPanelBackground,
                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
@@ -1919,27 +2124,45 @@ namespace alfs::tui
                              text("  "),
                              btn_quit->Render(),
                              filler(),
-                             text("Profile: " + compose_profile(
-                                      base_system_values[static_cast<std::size_t>(selected_base_system)],
-                                      book_focus_values[static_cast<std::size_t>(selected_book_focus)]) +
-                                  " (" +
-                                  (selected_base_system == 0 ? "LFS" : "MLFS") +
-                                  " + " +
-                                  (selected_book_focus == 0 ? "Base Only"
-                                   : selected_book_focus == 1 ? "BLFS"
-                                   : selected_book_focus == 2 ? "GLFS" : "SLFS") + ")" +
-                                  " | " + std::to_string(browser.selected_set.size()) +
-                                  " pkgs | ~" +
-                                  format_sbu_estimate(browser.selected_estimated_sbu()) +
-                                  " SBU, " +
-                                  format_disk_estimate(
-                                      browser.selected_estimated_disk_mb()) +
-                                  " disk  ")}) |
+                             text(status_summary(screen_size.dimx) + "  ")}) |
                            kMcPanelBackground | xflex,
-                       hbox({text(" 1-6 Books  7 Settings  / Search  Space Toggle  a/n Dir All/None  g Jump  ? Info  s Selected  F10 Save "),
-                             filler()}) |
-                           color(Color::White) | kMcPanelBackground | xflex}) |
+                       render_key_hints(
+                           active_main_page == 0
+                               ? std::vector<std::pair<std::string, std::string>>{
+                                     {"Space", "Toggle"}, {"Enter", "Open"},
+                                     {"/", "Search"}, {"?", "Details"},
+                                     {"i", "Inspector"}, {"s", "Selected only"},
+                                     {"a/n", "All/None"}, {"g", "Go to folder"},
+                                     {"1-6", "Books"}, {"7", "Settings"},
+                                     {"F10", "Save"}, {"Esc", "Back/Quit"}}
+                               : std::vector<std::pair<std::string, std::string>>{
+                                     {"Up/Down", "Move"}, {"Enter", "Select/Edit"},
+                                     {"Space", "Toggle"}, {"Esc", "Back"},
+                                     {"1-6", "Books"}, {"F10", "Save"}})}) |
                    flex | color(Color::White) | kMcPanelBackground | kMcFrame;
+            if (show_quit_confirm)
+            {
+                Element quit_modal =
+                    vbox({
+                        hbox({text(" QUIT WITHOUT SAVING? ") |
+                                  bgcolor(Color::Red) | color(Color::White) | bold,
+                              filler()}),
+                        separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                        paragraph(" Changes to the package selection and settings "
+                                  "made in this session will be lost.") |
+                            color(kMcLightCyan),
+                        text(""),
+                        hbox({text(" "),
+                              text(" Y ") | bgcolor(kMcCyan) | color(Color::Black) | bold,
+                              text(" Discard  "),
+                              text(" S ") | bgcolor(kMcCyan) | color(Color::Black) | bold,
+                              text(" Save & exit  "),
+                              text(" N ") | bgcolor(kMcCyan) | color(Color::Black) | bold,
+                              text(" Keep editing ")})}) |
+                    borderStyled(LIGHT, kMcBorder) | bgcolor(kMcBlue) |
+                    size(WIDTH, LESS_THAN, 64) | center;
+                return dbox({base_ui, quit_modal | clear_under}) | flex;
+            }
             if (show_search_modal)
             {
                 const auto terminal_size = Terminal::Size();
@@ -1968,11 +2191,14 @@ namespace alfs::tui
                     borderStyled(LIGHT, kMcBorder) |
                     bgcolor(kMcBlue) |
                     size(WIDTH, EQUAL,
-                         std::max(28, std::min(56, terminal_size.dimx - 8))) |
+                         std::max(30, std::min(40, terminal_size.dimx - 8))) |
                     size(HEIGHT, LESS_THAN, 8);
+                // Dock the dialog at the top-right corner (over the inspector
+                // header) so it never hides the result list on the left.
                 Element search_overlay = vbox({
                     text(""),
-                    search_modal | clear_under | hcenter,
+                    text(""),
+                    hbox({filler(), search_modal | clear_under, text("  ")}),
                     filler()});
                 return dbox({base_ui, search_overlay}) | flex;
             }
@@ -2004,8 +2230,7 @@ namespace alfs::tui
                 return base_ui;
 
             const auto terminal_size = Terminal::Size();
-            const std::size_t visible_line_count = static_cast<std::size_t>(
-                std::max(1, terminal_size.dimy - 10));
+            const std::size_t visible_line_count = symbol_info_visible_lines();
             const std::size_t maximum_scroll =
                 symbol_info_lines.size() > visible_line_count
                     ? symbol_info_lines.size() - visible_line_count
@@ -2039,7 +2264,7 @@ namespace alfs::tui
                             bgcolor(kMcCyan) | color(Color::Black)}),
                     separator() | color(kMcBorder) | bgcolor(kMcBlue),
                     vbox(std::move(visible_lines)) |
-                        vscroll_indicator | frame | flex,
+                        vscroll_indicator | frame | flex | reflect(symbol_info_box),
                     separator() | color(kMcBorder) | bgcolor(kMcBlue),
                     text(" Up/Down or j/k Scroll  |  " + scroll_hint) |
                         color(Color::Yellow)}) |
@@ -2057,6 +2282,28 @@ namespace alfs::tui
         /// @throws None.
         auto interactive = CatchEvent(renderer, [&](Event event)
                                       {
+            if (show_quit_confirm)
+            {
+                if (event == Event::Character('y') || event == Event::Character('Y'))
+                {
+                    show_quit_confirm = false;
+                    cancel_and_exit();
+                }
+                else if (event == Event::Character('s') ||
+                         event == Event::Character('S') || event == Event::F10 ||
+                         event == Event::Return)
+                {
+                    show_quit_confirm = false;
+                    save_and_exit();
+                }
+                else if (event == Event::Character('n') ||
+                         event == Event::Character('N') ||
+                         event == Event::Escape || event == Event::Character('q'))
+                {
+                    show_quit_confirm = false;
+                }
+                return true;
+            }
             if (show_selection_modal)
             {
                 if (event == Event::Escape || event == Event::Character('q'))
@@ -2103,9 +2350,7 @@ namespace alfs::tui
                     return true;
                 }
 
-                const std::size_t visible_line_count =
-                    static_cast<std::size_t>(
-                        std::max(1, Terminal::Size().dimy - 10));
+                const std::size_t visible_line_count = symbol_info_visible_lines();
                 const std::size_t maximum_scroll =
                     symbol_info_lines.size() > visible_line_count
                         ? symbol_info_lines.size() - visible_line_count
@@ -2164,7 +2409,7 @@ namespace alfs::tui
                 else if (!browser.navigation_stacks[static_cast<size_t>(active_book)].empty())
                     browser.navigate_up(static_cast<size_t>(active_book));
                 else
-                    cancel_and_exit();
+                    show_quit_confirm = true; // never discard work on a stray Esc
                 return true;
             }
             if (active_main_page == 0 && !text_input_focused() &&
@@ -2344,7 +2589,8 @@ namespace alfs::tui
                 if (event == Event::F9 ||
                     (event == Event::Character('i') && !text_input_focused()))
                 {
-                    show_info_pane = !show_info_pane;
+                    show_info_pane = !info_pane_visible();
+                    info_pane_auto = false;
                     return true;
                 }
             }

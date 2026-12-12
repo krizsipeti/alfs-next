@@ -62,6 +62,8 @@ namespace alfs::parser
             std::string preceding_text;
             bool valid = false;
             bool illustrative = false;
+            /// @brief Whether the link is marked `role="runtime"` (post-install).
+            bool runtime = false;
         };
 
         /// @brief Converts dependency prose to lowercase for case-insensitive matching.
@@ -302,6 +304,9 @@ namespace alfs::parser
                     DependencyLinkReference reference;
                     reference.preceding_text = preceding_text;
                     reference.illustrative = in_illustrative_clause;
+                    reference.runtime =
+                        std::string_view(child.attribute("role").as_string()) ==
+                        "runtime";
                     if (is_xref)
                     {
                         reference.dependency =
@@ -379,6 +384,7 @@ namespace alfs::parser
         /// @param init_system Active DocBook revision.
         /// @param include_external_links Whether URL links may resolve as dependencies.
         /// @param dependencies Destination dependency list.
+        /// @param runtime_only Select only `role="runtime"` links instead of build-time links.
         /// @return None.
         /// @throws None.
         void extract_dependency_scope(
@@ -387,7 +393,8 @@ namespace alfs::parser
             std::string_view role,
             std::string_view init_system,
             bool include_external_links,
-            std::vector<std::string> &dependencies);
+            std::vector<std::string> &dependencies,
+            bool runtime_only);
 
         /// @brief Processes nested paragraphs and list items without merging their prose.
         ///
@@ -397,6 +404,7 @@ namespace alfs::parser
         /// @param init_system Active DocBook revision.
         /// @param include_external_links Whether URL links may resolve as dependencies.
         /// @param dependencies Destination dependency list.
+        /// @param runtime_only Select only `role="runtime"` links instead of build-time links.
         /// @return None.
         /// @throws None.
         void extract_nested_dependency_scopes(
@@ -405,7 +413,8 @@ namespace alfs::parser
             std::string_view role,
             std::string_view init_system,
             bool include_external_links,
-            std::vector<std::string> &dependencies)
+            std::vector<std::string> &dependencies,
+            bool runtime_only)
         {
             for (pugi::xml_node child : node.children())
             {
@@ -426,7 +435,7 @@ namespace alfs::parser
                     {
                         extract_dependency_scope(
                             child, dependency_section, role, init_system,
-                            include_external_links, dependencies);
+                            include_external_links, dependencies, runtime_only);
                     }
                     continue;
                 }
@@ -442,14 +451,14 @@ namespace alfs::parser
                             extract_dependency_scope(
                                 list_item, dependency_section, role,
                                 init_system, include_external_links,
-                                dependencies);
+                                dependencies, runtime_only);
                         }
                     }
                     continue;
                 }
                 extract_nested_dependency_scopes(
                     child, dependency_section, role, init_system,
-                    include_external_links, dependencies);
+                    include_external_links, dependencies, runtime_only);
             }
         }
 
@@ -461,6 +470,7 @@ namespace alfs::parser
         /// @param init_system Active DocBook revision.
         /// @param include_external_links Whether URL links may resolve as dependencies.
         /// @param dependencies Destination dependency list.
+        /// @param runtime_only Select only `role="runtime"` links instead of build-time links.
         /// @return None.
         /// @throws None.
         void extract_dependency_scope(
@@ -469,7 +479,8 @@ namespace alfs::parser
             std::string_view role,
             std::string_view init_system,
             bool include_external_links,
-            std::vector<std::string> &dependencies)
+            std::vector<std::string> &dependencies,
+            bool runtime_only)
         {
             std::vector<DependencyLinkReference> links;
             std::string preceding_text;
@@ -531,7 +542,8 @@ namespace alfs::parser
                          ++alternative)
                     {
                         if (links[alternative].valid &&
-                            !links[alternative].illustrative)
+                            !links[alternative].illustrative &&
+                            links[alternative].runtime == runtime_only)
                         {
                             dependencies.push_back(
                                 links[alternative].dependency);
@@ -539,7 +551,8 @@ namespace alfs::parser
                         }
                     }
                 }
-                else if (links[index].valid && !links[index].illustrative)
+                else if (links[index].valid && !links[index].illustrative &&
+                         links[index].runtime == runtime_only)
                 {
                     dependencies.push_back(links[index].dependency);
                 }
@@ -548,7 +561,7 @@ namespace alfs::parser
 
             extract_nested_dependency_scopes(
                 scope, dependency_section, role, init_system,
-                include_external_links, dependencies);
+                include_external_links, dependencies, runtime_only);
         }
 
         /// @brief Extracts dependencies from role-tagged package-overview paragraphs.
@@ -557,13 +570,16 @@ namespace alfs::parser
         /// @param role Required, recommended, or optional dependency classification.
         /// @param init_system Active DocBook revision.
         /// @param include_external_links Whether URL links may resolve as dependencies.
+        /// @param runtime_only Return only `role="runtime"` (post-install) links;
+        ///        otherwise those links are excluded.
         /// @return Dependencies selected from active, non-admonition paragraphs.
         /// @throws None.
         std::vector<std::string> extract_dep_links(
             const pugi::xml_node &dependency_section,
             std::string_view role,
             std::string_view init_system,
-            bool include_external_links)
+            bool include_external_links,
+            bool runtime_only = false)
         {
             std::vector<std::string> dependencies;
             const std::string xpath =
@@ -597,7 +613,7 @@ namespace alfs::parser
                 {
                     extract_dependency_scope(
                         paragraph, dependency_section, role, init_system,
-                        include_external_links, dependencies);
+                        include_external_links, dependencies, runtime_only);
                 }
             }
             return dependencies;
@@ -1477,15 +1493,19 @@ namespace alfs::parser
 
                         std::string entry_text;
                         collect_text_recursive(entry, init_system, entry_text, true);
+                        static const std::regex material_sha256_expression(
+                            R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))");
+                        static const std::regex material_md5_expression(
+                            R"(MD5\s+sum:\s*([a-fA-F0-9]{32}))");
                         std::smatch checksum_match;
                         if (std::regex_search(entry_text, checksum_match,
-                                              std::regex(R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))")))
+                                              material_sha256_expression))
                         {
                             artifact.hash_algo = "sha256";
                             artifact.checksum = checksum_match[1].str();
                         }
                         else if (std::regex_search(entry_text, checksum_match,
-                                                   std::regex(R"(MD5\s+sum:\s*([a-fA-F0-9]{32}))")))
+                                                   material_md5_expression))
                         {
                             artifact.hash_algo = "md5";
                             artifact.checksum = checksum_match[1].str();
@@ -2113,7 +2133,8 @@ namespace alfs::parser
         ExecContext default_context) const
     {
         pugi::xml_document doc;
-        pugi::xml_parse_result res = doc.load_string(resolved_xml_content.c_str());
+        pugi::xml_parse_result res = doc.load_string(
+            resolved_xml_content.c_str(), pugi::parse_default | pugi::parse_pi);
         if (!res)
         {
             return std::nullopt;
@@ -2132,6 +2153,20 @@ namespace alfs::parser
             return std::nullopt;
 
         node.node_id = policy_->node_prefix() + node.xml_id;
+        for (pugi::xml_node child : section.children())
+        {
+            if (child.type() != pugi::node_pi ||
+                std::string_view(child.name()) != "dbhtml")
+                continue;
+            static const std::regex filename_pattern(
+                R"(filename\s*=\s*["']([^"'/]+)\.html?["'])");
+            std::smatch match;
+            const std::string value = child.value();
+            if (std::regex_search(value, match, filename_pattern) &&
+                match[1].str() != node.xml_id)
+                node.html_name = match[1].str();
+            break;
+        }
 
         std::string title_text;
         if (pugi::xml_node title_node = section.child("title"))
@@ -2172,6 +2207,15 @@ namespace alfs::parser
             dependency_sect, "recommended", init_system_, include_external_links);
         node.dependencies.optional = extract_dep_links(
             dependency_sect, "optional", init_system_, include_external_links);
+        // Links marked role="runtime" ("Required/Optional (Postinstall)") must
+        // be installed *after* the package; keeping them as build-time edges
+        // creates artificial cycles such as cups -> cups-filters -> cups.
+        node.dependencies.runtime_required = extract_dep_links(
+            dependency_sect, "required", init_system_, include_external_links, true);
+        node.dependencies.runtime_recommended = extract_dep_links(
+            dependency_sect, "recommended", init_system_, include_external_links, true);
+        node.dependencies.runtime_optional = extract_dep_links(
+            dependency_sect, "optional", init_system_, include_external_links, true);
         if (pkg_sect)
         {
             node.artifacts = extract_artifacts(pkg_sect, init_system_);
@@ -2218,8 +2262,13 @@ namespace alfs::parser
         {
             for (pugi::xml_node candidate : section.children())
             {
+                // The "Downloading ..." section is collected separately as
+                // download steps; treating it as an installation section too
+                // would replay its commands (including wget) inside the
+                // network-isolated sandbox.
                 if (!is_section_element(candidate.name()) ||
-                    !matches_revision(candidate, init_system_))
+                    !matches_revision(candidate, init_system_) ||
+                    candidate == download_sect)
                     continue;
 
                 const std::string_view role =
@@ -2314,6 +2363,19 @@ namespace alfs::parser
                         "' in build command for " + node.node_id + ".");
                 }
 
+                // A bare "grep ... *.log" only inspects test-suite logs (for
+                // example "grep -A9 summary *make_check.log" in the Xorg
+                // pages). Before any test ran it exits non-zero, so treat it
+                // as an optional, failure-tolerant test step.
+                {
+                    static const std::regex test_log_inspection(
+                        R"(^\s*grep\s[^\n|;&]*\.log\s*$)");
+                    if (std::regex_match(cmd_block, test_log_inspection))
+                    {
+                        step.role = CommandRole::Test;
+                        step.allow_failure = true;
+                    }
+                }
                 if (!cmd_block.empty())
                 {
                     step.commands.push_back(command_prefix + std::move(cmd_block));
@@ -2539,6 +2601,7 @@ namespace alfs::parser
             return results;
 
         EntityResolver entities;
+        entities.set_init_system(init_system_);
         entities.load_book_entities(book_root);
         std::unordered_set<std::string> known_node_ids;
 
@@ -2678,8 +2741,23 @@ namespace alfs::parser
                 const auto &section_dependencies = section->second->dependencies;
                 if (section_dependencies.required.empty() &&
                     section_dependencies.recommended.empty() &&
-                    section_dependencies.optional.empty())
+                    section_dependencies.optional.empty() &&
+                    section_dependencies.runtime_required.empty() &&
+                    section_dependencies.runtime_recommended.empty() &&
+                    section_dependencies.runtime_optional.empty())
                     continue;
+
+                const auto append = [](std::vector<std::string> &destination,
+                                       const std::vector<std::string> &source)
+                {
+                    destination.insert(destination.end(), source.begin(), source.end());
+                };
+                append(node.dependencies.runtime_required,
+                       section_dependencies.runtime_required);
+                append(node.dependencies.runtime_recommended,
+                       section_dependencies.runtime_recommended);
+                append(node.dependencies.runtime_optional,
+                       section_dependencies.runtime_optional);
 
                 node.dependencies.required.insert(
                     node.dependencies.required.end(),
@@ -2790,6 +2868,7 @@ namespace alfs::parser
             node.dependencies.recommended =
                 read_string_array(*tbl, "recommended");
             node.dependencies.optional = read_string_array(*tbl, "optional");
+            node.dependencies.runtime_required = read_string_array(*tbl, "runtime");
             node.estimated_sbu = (*tbl)["estimated_sbu"].value_or(0.0);
             node.estimated_disk_mb = (*tbl)["estimated_disk_mb"].value_or(0.0);
 

@@ -1,12 +1,31 @@
 #pragma once
 
 #include "alfs/core/PackageNode.hpp"
+#include <cstddef>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace alfs::core
 {
+    /// @brief Finds the next CMake *configure* invocation in a shell command.
+    ///
+    /// @details Matches `cmake` only as a standalone command word (start of the
+    /// text or after whitespace, `;`, `&`, `|`, `(` or a backquote) that is
+    /// followed by whitespace. Non-configure modes such as `cmake --build`,
+    /// `cmake --install`, `cmake -E`, `cmake -P`, `cmake --version` and
+    /// `cmake --help` are skipped, as are words such as `extra-cmake-modules`
+    /// and paths such as `/usr/lib/cmake`.
+    ///
+    /// @param command Shell command text to scan.
+    /// @param from First offset to inspect.
+    /// @return Offset of the matching `cmake` word, or `std::string_view::npos`.
+    /// @throws None.
+    [[nodiscard]] std::size_t find_cmake_configure_invocation(
+        std::string_view command,
+        std::size_t from = 0);
+
     /// @brief Declares configure flags to use when an optional package is absent.
     struct OptionalFlagRule
     {

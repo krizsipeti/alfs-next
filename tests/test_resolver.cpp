@@ -441,18 +441,43 @@ ninja install</userinput></screen>
     auto other_mesa = blfs_mesa;
     other_mesa.node_id = "glfs:mesa";
     other_mesa.book = BookSource::GLFS;
+    PackageNode companion_source;
+    companion_source.node_id = "slfs:companion";
+    companion_source.xml_id = "companion";
+    companion_source.book = BookSource::SLFS;
+    companion_source.dependencies.required = {"mesa"};
+    cfg.selected_packages = {"slfs:companion"};
+    {
+        // In the glfs profile GLFS is the preferred companion book.
+        const auto glfs_companion_plan = resolver.resolve(
+            {lfs_first, lfs_second, mlfs_first, mlfs_second, *glfs_node,
+             blfs_mesa, other_mesa, companion_source}, cfg);
+        assert(glfs_companion_plan.nodes.count("glfs:mesa") == 1);
+        assert(glfs_companion_plan.nodes.count("blfs:mesa") == 0);
+        // Outside the glfs profile GLFS candidates are never schedulable.
+        DistroConfig slfs_config = cfg;
+        slfs_config.profile = "slfs-lfs";
+        const auto slfs_companion_plan = resolver.resolve(
+            {lfs_first, lfs_second, mlfs_first, mlfs_second,
+             blfs_mesa, other_mesa, companion_source}, slfs_config);
+        assert(slfs_companion_plan.nodes.count("blfs:mesa") == 1);
+        assert(slfs_companion_plan.nodes.count("glfs:mesa") == 0);
+    }
+    auto slfs_mesa = blfs_mesa;
+    slfs_mesa.node_id = "slfs:mesa";
+    slfs_mesa.book = BookSource::SLFS;
     PackageNode ambiguous_source;
-    ambiguous_source.node_id = "slfs:ambiguous";
+    ambiguous_source.node_id = "custom:ambiguous";
     ambiguous_source.xml_id = "ambiguous";
-    ambiguous_source.book = BookSource::SLFS;
+    ambiguous_source.book = BookSource::Custom;
     ambiguous_source.dependencies.required = {"mesa"};
-    cfg.selected_packages = {"slfs:ambiguous"};
+    cfg.selected_packages = {"custom:ambiguous"};
     bool ambiguous_reference_rejected = false;
     try
     {
         resolver.resolve(
             {lfs_first, lfs_second, mlfs_first, mlfs_second, *glfs_node,
-             blfs_mesa, other_mesa, ambiguous_source}, cfg);
+             blfs_mesa, slfs_mesa, ambiguous_source}, cfg);
     }
     catch (const std::runtime_error &)
     {
@@ -508,11 +533,13 @@ ninja install</userinput></screen>
               << "before = \"lfs:cycle-before\"\n"
               << "pass1_id = \"lfs:cycle-before-pass1\"\n"
               << "extra_configure_flags = [\"-Dfeature=enabled\"]\n"
+              << "configure_target = \"all\"\n"
               << "[[break]]\n"
               << "target = \"lfs:cycle-target-second\"\n"
               << "before = \"lfs:cycle-before\"\n"
               << "pass1_id = \"lfs:cycle-before-pass1\"\n"
-              << "extra_configure_flags = [\"-Dfeature=enabled\"]\n";
+              << "extra_configure_flags = [\"-Dfeature=enabled\"]\n"
+              << "configure_target = \"all\"\n";
         std::ofstream tool_specific_flags(tool_specific_flags_path);
         tool_specific_flags << "[[break]]\n"
                             << "target = \"lfs:cycle-target\"\n"
@@ -521,13 +548,15 @@ ninja install</userinput></screen>
                             << "configure_flags = [\"--without-harfbuzz\"]\n"
                             << "meson_flags = [\"-Dharfbuzz=disabled\"]\n"
                             << "cmake_flags = [\"-DPROJECT_FEATURE=ON\"]\n"
-                            << "extra_configure_flags = [\"--legacy-fallback\"]\n";
+                            << "extra_configure_flags = [\"--legacy-fallback\"]\n"
+                            << "configure_target = \"all\"\n";
         std::ofstream fallback_flags(fallback_flags_path);
         fallback_flags << "[[break]]\n"
                        << "target = \"lfs:cycle-target\"\n"
                        << "before = \"lfs:cycle-before\"\n"
                        << "pass1_id = \"lfs:cycle-before-pass1\"\n"
-                       << "extra_configure_flags = [\"--legacy-fallback\"]\n";
+                       << "extra_configure_flags = [\"--legacy-fallback\"]\n"
+                       << "configure_target = \"all\"\n";
     }
     DistroConfig cycle_config;
     cycle_config.selected_packages = {
@@ -624,6 +653,80 @@ ninja install</userinput></screen>
         {
             return command.find("'--legacy-fallback'") != std::string::npos;
         }));
+    // Runtime (post-install) links schedule the package without a build edge.
+    {
+        PackageNode server;
+        server.node_id = "blfs:print-server";
+        server.xml_id = "print-server";
+        server.dependencies.required = {"print-filters"};
+        server.steps.push_back({CommandRole::Build, {"true"}, false});
+        PackageNode filters;
+        filters.node_id = "blfs:print-filters";
+        filters.xml_id = "print-filters";
+        filters.dependencies.runtime_required = {"print-server"};
+        filters.steps.push_back({CommandRole::Build, {"true"}, false});
+        DistroConfig runtime_config;
+        runtime_config.profile = "blfs-lfs";
+        runtime_config.selected_packages = {"blfs:print-filters"};
+        DependencyResolver runtime_resolver;
+        const auto runtime_plan = runtime_resolver.resolve(
+            {lfs_first, lfs_second, server, filters}, runtime_config);
+        const auto &order = runtime_plan.execution_order;
+        const auto position = [&](const std::string &id)
+        { return std::find(order.begin(), order.end(), id) - order.begin(); };
+        assert(position("blfs:print-server") < static_cast<long>(order.size()));
+        assert(position("blfs:print-filters") < position("blfs:print-server"));
+        assert(runtime_plan.nodes.at("blfs:print-filters").resolved_runtime_dependencies ==
+               std::vector<std::string>{"blfs:print-server"});
+    }
+
+    // Cycle rules fire only for active cycles, and the full package follows pass 1.
+    {
+        PackageNode font;
+        font.node_id = "blfs:font-lib";
+        font.xml_id = "font-lib";
+        font.dependencies.recommended = {"shaper"};
+        font.steps.push_back({CommandRole::Build, {"./configure --prefix=/usr && make"}, false});
+        PackageNode shaper;
+        shaper.node_id = "blfs:shaper";
+        shaper.xml_id = "shaper";
+        shaper.dependencies.recommended = {"font-lib"};
+        shaper.steps.push_back({CommandRole::Build, {"true"}, false});
+        const auto active_rules = rules_root.parent_path() /
+            ("alfs-next-active-rule-" +
+             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+             ".toml");
+        {
+            std::ofstream rule(active_rules);
+            rule << "[[break]]\ntarget = \"blfs:shaper\"\nbefore = \"blfs:font-lib\"\n"
+                 << "pass1_id = \"blfs:font-lib-pass1\"\n"
+                 << "configure_flags = [\"--without-shaper\"]\n";
+        }
+        DistroConfig active_config;
+        active_config.profile = "blfs-lfs";
+        active_config.include_recommended = true;
+        active_config.selected_packages = {"blfs:shaper"};
+        DependencyResolver active_resolver;
+        active_resolver.load_cycle_breakers(active_rules);
+        const auto active_plan = active_resolver.resolve(
+            {lfs_first, lfs_second, font, shaper}, active_config);
+        const auto &order = active_plan.execution_order;
+        const auto position = [&](const std::string &id)
+        { return std::find(order.begin(), order.end(), id) - order.begin(); };
+        assert(position("blfs:font-lib-pass1") < position("blfs:shaper"));
+        assert(position("blfs:shaper") < position("blfs:font-lib"));
+        assert(position("blfs:font-lib") < static_cast<long>(order.size()));
+        assert(active_plan.nodes.at("blfs:font-lib-pass1").steps.front().commands.front().find(
+                   "'--without-shaper'") != std::string::npos);
+
+        // Without recommended dependencies there is no cycle and no pass 1.
+        active_config.include_recommended = false;
+        const auto inactive_plan = active_resolver.resolve(
+            {lfs_first, lfs_second, font, shaper}, active_config);
+        assert(inactive_plan.nodes.count("blfs:font-lib-pass1") == 0);
+        std::filesystem::remove(active_rules);
+    }
+
     std::filesystem::remove_all(rules_root);
 
     std::cout << "All resolver tests passed!\n";

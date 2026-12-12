@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 project(alfs-next VERSION 0.1.0 LANGUAGES CXX)
 
+# Book parsing is several times slower without optimization; default to an
+# optimized build unless the caller chose a build type explicitly.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -54,6 +60,7 @@ add_library(alfs_core STATIC
     src/runner/BuildReport.cpp
     src/runner/PackageManifest.cpp
     src/runner/InstalledDatabase.cpp
+    src/runner/PackageRemoval.cpp
     src/runner/PackageExporter.cpp
     src/runner/SourcePrefetcher.cpp
     src/runner/ImageBuilder.cpp

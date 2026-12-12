@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace alfs::runner
 {
@@ -25,10 +26,17 @@ namespace alfs::runner
         std::string installed_at;
         /// @brief True when the user explicitly requested this package.
         bool explicit_install = false;
+        /// @brief Build-time dependencies resolved when the package was installed.
+        std::vector<std::string> dependencies;
+        /// @brief Post-install (runtime) dependencies resolved at installation.
+        std::vector<std::string> runtime_dependencies;
+        /// @brief True when `dependencies` were recorded (false for legacy records).
+        bool dependencies_recorded = false;
 
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
             InstalledPackageRecord, node_id, name, version, book, node_hash,
-            installed_at, explicit_install)
+            installed_at, explicit_install, dependencies, runtime_dependencies,
+            dependencies_recorded)
     };
 
     /// @brief Stores target identity and all known installed package records.

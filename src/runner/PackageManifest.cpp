@@ -511,6 +511,9 @@ namespace alfs::runner
             TrackedFile tracked;
             tracked.path = path;
             tracked.type = after_entry.type;
+            tracked.preexisting =
+                before_it != before.end() &&
+                before_it->second.type == after_entry.type;
             tracked.size = after_entry.size;
             tracked.mode = after_entry.mode;
             tracked.symlink_target = after_entry.symlink_target;
@@ -641,6 +644,8 @@ namespace alfs::runner
                 continue;
             if (protected_paths.contains(entry.path))
                 continue;
+            if (entry.preexisting && entry.type != "dir")
+                continue;
 
             const std::string rel_str =
                 entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
@@ -697,6 +702,34 @@ namespace alfs::runner
             }
             else
             {
+                // Never delete something that is no longer what the package
+                // installed: a directory now living at a file path, or a
+                // regular file whose contents changed after installation.
+                if (std::filesystem::is_directory(st))
+                    continue;
+                const bool real_digest =
+                    entry.sha256.size() == 64 &&
+                    entry.sha256.find_first_not_of("0123456789abcdef") ==
+                        std::string::npos;
+                if (entry.type == "file" && real_digest &&
+                    std::filesystem::is_regular_file(st))
+                {
+                    std::string current_digest;
+                    try
+                    {
+                        current_digest = compute_file_sha256(target);
+                    }
+                    catch (const std::exception &)
+                    {
+                        current_digest.clear();
+                    }
+                    if (!current_digest.empty() && current_digest != entry.sha256)
+                    {
+                        std::cerr << "[KEEP] " << entry.path
+                                  << " was modified after installation; not removed\n";
+                        continue;
+                    }
+                }
                 if (std::filesystem::remove(target, ec))
                     ++removed_count;
                 else if (ec && ec != std::errc::no_such_file_or_directory)

@@ -129,6 +129,24 @@ PackageBrowserState::PackageBrowserState(
         package_indexes_by_node_id_.emplace(package.node_id, package_index);
         package_indexes_by_xml_id_[package.xml_id].push_back(package_index);
     }
+    // Rendered page names (x7lib.html -> xorg7-lib) are what external ulink
+    // references use; register them unless a real section id already exists.
+    for (std::size_t package_index = 0;
+         package_index < available_packages_.size();
+         ++package_index)
+    {
+        const core::PackageNode &package = available_packages_[package_index];
+        if (!package.buildable || package.html_name.empty())
+            continue;
+        const auto existing = package_indexes_by_xml_id_.find(package.html_name);
+        const bool real_id_exists =
+            existing != package_indexes_by_xml_id_.end() &&
+            std::any_of(existing->second.begin(), existing->second.end(),
+                        [&](std::size_t index)
+                        { return available_packages_[index].xml_id == package.html_name; });
+        if (!real_id_exists)
+            package_indexes_by_xml_id_[package.html_name].push_back(package_index);
+    }
     for (std::size_t book_index = 0; book_index < kBookSources.size(); ++book_index)
         build_book_tree(book_index);
     rebuild_lists();
@@ -235,6 +253,13 @@ const core::PackageNode *PackageBrowserState::resolve_package_reference(
             candidate.book == core::BookSource::MLFS)
             return &candidate;
     }
+    // Mirror the resolver's companion-book preference: GLFS for packages of
+    // the GLFS book itself (handled above), otherwise BLFS.
+    for (const std::size_t index : xml_matches->second)
+    {
+        if (available_packages_[index].book == core::BookSource::BLFS)
+            return &available_packages_[index];
+    }
     return nullptr;
 }
 
@@ -277,10 +302,17 @@ void PackageBrowserState::recompute_implied()
                 }
             };
             follow_dependencies(current.dependencies.required);
+            follow_dependencies(current.dependencies.runtime_required);
             if (include_recommended_)
+            {
                 follow_dependencies(current.dependencies.recommended);
+                follow_dependencies(current.dependencies.runtime_recommended);
+            }
             if (include_optional_)
+            {
                 follow_dependencies(current.dependencies.optional);
+                follow_dependencies(current.dependencies.runtime_optional);
+            }
         }
     }
 }
@@ -718,10 +750,17 @@ std::vector<std::vector<std::string>> PackageBrowserState::dependency_paths_to(
                     }
                 };
                 follow(current.dependencies.required);
+                follow(current.dependencies.runtime_required);
                 if (include_recommended_)
+                {
                     follow(current.dependencies.recommended);
+                    follow(current.dependencies.runtime_recommended);
+                }
                 if (include_optional_)
+                {
                     follow(current.dependencies.optional);
+                    follow(current.dependencies.runtime_optional);
+                }
                 on_path.erase(package_index);
             }
             current_path.pop_back();

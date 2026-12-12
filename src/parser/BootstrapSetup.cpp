@@ -307,6 +307,7 @@ void extract_bootstrap_setup(
 {
     namespace fs = std::filesystem;
     EntityResolver entities;
+    entities.set_init_system(init_system);
     entities.load_book_entities(book_root);
 
     pugi::xml_document layout_document;

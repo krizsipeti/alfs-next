@@ -50,56 +50,68 @@ namespace alfs::parser
             return quoted;
         }
 
-        /// @brief Places cycle flags inside the selected configure invocation.
+        /// @brief Describes one configure invocation found in a command block.
+        struct ConfigureInvocation
+        {
+            /// @brief Offset of the invocation's first character.
+            std::size_t start = std::string::npos;
+            /// @brief Tool-specific flag list selected for this invocation.
+            const std::vector<std::string> *flags = nullptr;
+            /// @brief Whether the invocation is `meson setup`.
+            bool meson = false;
+        };
+
+        /// @brief Finds the earliest configure invocation at or after an offset.
         ///
-        /// @details Preserves continued lines and stops before a chained build command.
-        ///
-        /// @param command Shell command block containing a configure invocation.
-        /// @param rule Cycle-break rule supplying tool-specific or fallback flags.
-        /// @return None.
+        /// @param command Shell command block to scan.
+        /// @param from First offset to inspect.
+        /// @param rule Cycle-break rule supplying tool-specific flag lists.
+        /// @return The earliest `./configure`, `meson setup`, or CMake configure
+        ///         invocation; `start` is npos when none follows.
         /// @throws None.
-        void inject_configure_flags(
-            std::string &command,
+        ConfigureInvocation find_configure_invocation(
+            const std::string &command,
+            std::size_t from,
             const CycleBreakRule &rule)
         {
-            std::size_t invocation_start = std::string::npos;
-            const std::vector<std::string> *tool_specific_flags = nullptr;
-            bool meson_invocation = false;
-            const auto consider_invocation =
-                [&](std::string_view invocation,
+            ConfigureInvocation result;
+            const auto consider =
+                [&](std::size_t position,
                     const std::vector<std::string> &flags,
                     bool is_meson)
             {
-                const std::size_t position = command.find(invocation);
                 if (position != std::string::npos &&
-                    (invocation_start == std::string::npos ||
-                     position < invocation_start))
+                    (result.start == std::string::npos || position < result.start))
                 {
-                    invocation_start = position;
-                    tool_specific_flags = &flags;
-                    meson_invocation = is_meson;
+                    result.start = position;
+                    result.flags = &flags;
+                    result.meson = is_meson;
                 }
             };
-            consider_invocation("./configure", rule.configure_flags, false);
-            consider_invocation("meson setup", rule.meson_flags, true);
-            consider_invocation("cmake", rule.cmake_flags, false);
-            if (invocation_start == std::string::npos)
-                return;
+            consider(command.find("./configure", from), rule.configure_flags, false);
+            consider(command.find("meson setup", from), rule.meson_flags, true);
+            consider(core::find_cmake_configure_invocation(command, from),
+                     rule.cmake_flags, false);
+            return result;
+        }
 
-            const std::vector<std::string> &flags =
-                tool_specific_flags->empty()
-                    ? rule.extra_configure_flags
-                    : *tool_specific_flags;
-            if (flags.empty())
-                return;
-
-            std::size_t boundary = command.size();
+        /// @brief Finds the end of the simple command that starts at an offset.
+        ///
+        /// @details Honors quotes and backslash-newline continuations and stops
+        /// at an unquoted newline, `;`, `|`, or `&&`.
+        ///
+        /// @param command Shell command block.
+        /// @param start Offset of the invocation.
+        /// @return Offset of the separator, or the command length.
+        /// @throws None.
+        std::size_t find_invocation_boundary(
+            const std::string &command,
+            std::size_t start)
+        {
             bool single_quoted = false;
             bool double_quoted = false;
             bool escaped = false;
-            for (std::size_t index = invocation_start;
-                 index < command.size();
-                 ++index)
+            for (std::size_t index = start; index < command.size(); ++index)
             {
                 const char character = command[index];
                 if (escaped)
@@ -109,8 +121,7 @@ namespace alfs::parser
                 }
                 if (character == '\\' && !single_quoted)
                 {
-                    if (index + 1 < command.size() &&
-                        command[index + 1] == '\n')
+                    if (index + 1 < command.size() && command[index + 1] == '\n')
                     {
                         ++index;
                         continue;
@@ -137,14 +148,39 @@ namespace alfs::parser
                 }
                 if (single_quoted || double_quoted)
                     continue;
-                if (character == '\n' ||
+                if (character == '\n' || character == ';' || character == '|' ||
                     (character == '&' && index + 1 < command.size() &&
                      command[index + 1] == '&'))
                 {
-                    boundary = index;
-                    break;
+                    return index;
                 }
             }
+            return command.size();
+        }
+
+        /// @brief Places cycle flags inside one configure invocation.
+        ///
+        /// @details Preserves continued lines, keeps Meson's trailing `..`
+        /// source argument last, and skips flags that are already present.
+        ///
+        /// @param command Shell command block containing the invocation.
+        /// @param invocation Invocation located by find_configure_invocation().
+        /// @param rule Cycle-break rule supplying the fallback flag list.
+        /// @return Offset just past the (possibly extended) invocation.
+        /// @throws None.
+        std::size_t inject_into_invocation(
+            std::string &command,
+            const ConfigureInvocation &invocation,
+            const CycleBreakRule &rule)
+        {
+            const std::size_t invocation_start = invocation.start;
+            const std::size_t boundary =
+                find_invocation_boundary(command, invocation_start);
+            const std::vector<std::string> &flags =
+                invocation.flags->empty() ? rule.extra_configure_flags
+                                          : *invocation.flags;
+            if (flags.empty())
+                return boundary;
 
             const std::string_view invocation_command(
                 command.data() + invocation_start,
@@ -154,17 +190,15 @@ namespace alfs::parser
             {
                 const std::string quoted_flag = shell_quote(flag);
                 if (invocation_command.find(quoted_flag) != std::string_view::npos)
-                {
                     continue;
-                }
                 if (!flags_to_insert.empty())
                     flags_to_insert += ' ';
                 flags_to_insert += quoted_flag;
             }
             if (flags_to_insert.empty())
-                return;
+                return boundary;
 
-            if (meson_invocation)
+            if (invocation.meson)
             {
                 std::size_t source_end = boundary;
                 while (source_end > invocation_start &&
@@ -175,17 +209,15 @@ namespace alfs::parser
                 {
                     --source_end;
                 }
-                if (source_end >= invocation_start + 2 &&
+                if (source_end >= invocation_start + 3 &&
                     command.compare(source_end - 2, 2, "..") == 0 &&
-                    (source_end == invocation_start + 2 ||
-                     command[source_end - 3] == ' ' ||
+                    (command[source_end - 3] == ' ' ||
                      command[source_end - 3] == '\t' ||
                      command[source_end - 3] == '\r' ||
                      command[source_end - 3] == '\n'))
                 {
-                    command.insert(
-                        source_end - 2, flags_to_insert + " ");
-                    return;
+                    command.insert(source_end - 2, flags_to_insert + " ");
+                    return boundary + flags_to_insert.size() + 1;
                 }
             }
 
@@ -197,16 +229,67 @@ namespace alfs::parser
             {
                 --insertion;
             }
+            std::string inserted;
             if (boundary == command.size() &&
                 insertion > invocation_start &&
                 command[insertion - 1] == '\\')
             {
-                command.insert(insertion, "\n    " + flags_to_insert);
+                inserted = "\n    " + flags_to_insert;
             }
             else
             {
-                command.insert(insertion, " " + flags_to_insert);
+                inserted = " " + flags_to_insert;
             }
+            command.insert(insertion, inserted);
+            return boundary + inserted.size();
+        }
+
+        /// @brief Applies cycle flags to configure invocations in one command block.
+        ///
+        /// @param command Shell command block to update in place.
+        /// @param rule Cycle-break rule supplying tool-specific or fallback flags.
+        /// @param all_invocations When false, only the first invocation is edited.
+        /// @return True when the block contains at least one configure invocation.
+        /// @throws None.
+        bool inject_configure_flags(
+            std::string &command,
+            const CycleBreakRule &rule,
+            bool all_invocations)
+        {
+            bool found = false;
+            std::size_t cursor = 0;
+            while (cursor < command.size())
+            {
+                const ConfigureInvocation invocation =
+                    find_configure_invocation(command, cursor, rule);
+                if (invocation.start == std::string::npos)
+                    break;
+                found = true;
+                cursor = inject_into_invocation(command, invocation, rule);
+                if (!all_invocations)
+                    break;
+            }
+            return found;
+        }
+
+        /// @brief Tests whether a dependency list contains a reference to a node.
+        ///
+        /// @param dependencies Raw dependency references of one node.
+        /// @param target Fully qualified node ID to look for.
+        /// @param resolve Resolver for unqualified references.
+        /// @return True when any reference resolves to @p target.
+        /// @throws std::runtime_error If @p resolve throws for an ambiguous reference.
+        bool references_node(
+            const std::vector<std::string> &dependencies,
+            const std::string &target,
+            const std::function<std::string(const std::string &)> &resolve)
+        {
+            return std::any_of(
+                dependencies.begin(), dependencies.end(),
+                [&](const std::string &dependency)
+                {
+                    return dependency == target || resolve(dependency) == target;
+                });
         }
 
         /// @brief Detects whether a shell command references an Xorg environment variable.
@@ -375,6 +458,28 @@ namespace alfs::parser
                 (!plan.nodes.at(existing->second).buildable && node.buildable))
                 book_xml_to_node[key] = node.node_id;
         }
+        // External links (`ulink`) name rendered pages such as x7lib.html,
+        // whose basename can differ from the section id (xorg7-lib). Register
+        // those page names as aliases unless they collide with a real id.
+        for (const auto &node : all_nodes)
+        {
+            if (node.html_name.empty() || xml_to_nodes.count(node.html_name))
+                continue;
+            const auto key = std::make_pair(node.book, node.html_name);
+            if (!book_xml_to_node.count(key))
+                book_xml_to_node[key] = node.node_id;
+        }
+        for (const auto &node : all_nodes)
+        {
+            if (node.html_name.empty())
+                continue;
+            auto &candidates = xml_to_nodes[node.html_name];
+            if (std::find(candidates.begin(), candidates.end(), node.node_id) == candidates.end() &&
+                std::none_of(candidates.begin(), candidates.end(),
+                             [&](const std::string &candidate)
+                             { return plan.nodes.at(candidate).xml_id == node.html_name; }))
+                candidates.push_back(node.node_id);
+        }
 
         std::unordered_map<std::string, std::set<std::pair<std::string, std::string>>>
             blfs_checksum_by_filename;
@@ -484,6 +589,58 @@ namespace alfs::parser
                     });
                 if (base_candidate != it->second.end())
                     return *base_candidate;
+
+                // Narrow the remaining candidates by profile: the inactive
+                // LFS/MLFS base and (outside the glfs profile) GLFS can never
+                // be scheduled, so they must not make a reference ambiguous.
+                // Within the glfs profile GLFS is the preferred companion
+                // book; otherwise BLFS is.
+                std::vector<std::string> usable;
+                for (const auto &candidate : it->second)
+                {
+                    const auto node = plan.nodes.find(candidate);
+                    if (node == plan.nodes.end())
+                        continue;
+                    const BookSource book = node->second.book;
+                    if ((book == BookSource::LFS || book == BookSource::MLFS) &&
+                        book != base_book)
+                        continue;
+                    if (book == BookSource::GLFS && config.profile != "glfs")
+                        continue;
+                    usable.push_back(candidate);
+                }
+                if (usable.size() == 1)
+                    return usable.front();
+                const BookSource preferred_companion =
+                    config.profile == "glfs" ? BookSource::GLFS : BookSource::BLFS;
+                std::vector<std::string> preferred;
+                for (const auto &candidate : usable)
+                {
+                    const auto &node = plan.nodes.at(candidate);
+                    if (node.book == preferred_companion && node.buildable)
+                        preferred.push_back(candidate);
+                }
+                if (preferred.size() == 1)
+                    return preferred.front();
+                // Fall back to the only candidate that can actually be built.
+                std::vector<std::string> buildable;
+                for (const auto &candidate : usable)
+                {
+                    if (plan.nodes.at(candidate).buildable)
+                        buildable.push_back(candidate);
+                }
+                if (preferred.empty() && buildable.size() == 1)
+                    return buildable.front();
+                // Non-buildable sections (chapter intros, dependency lists) are
+                // never scheduled, so any of them yields the same warning.
+                if (buildable.empty() && !usable.empty())
+                {
+                    const auto companion = std::find_if(
+                        usable.begin(), usable.end(),
+                        [&](const std::string &candidate)
+                        { return plan.nodes.at(candidate).book == preferred_companion; });
+                    return companion != usable.end() ? *companion : usable.front();
+                }
                 std::ostringstream message;
                 message << "Ambiguous dependency reference '" << raw << "'";
                 if (source)
@@ -496,62 +653,109 @@ namespace alfs::parser
             return "";
         };
 
-        // 1. Apply explicit 2-pass cycle breaker rules from cycle_breakers.toml
+        // 1. Apply explicit 2-pass cycle breaker rules from cycle_breakers.toml.
+        //    A rule only fires when the cycle is actually active for the
+        //    configured dependency classes: `before` must reference `target`
+        //    through an enabled edge. Otherwise the rule would schedule a
+        //    needless reduced pass-1 build.
+        std::vector<std::pair<std::string, std::string>> active_cycle_splits;
         for (const auto &rule : cycle_rules_)
         {
-            if (plan.nodes.find(rule.target) != plan.nodes.end() &&
-                plan.nodes.find(rule.before) != plan.nodes.end())
-            {
-                PackageNode pass1 = plan.nodes.count(rule.pass1_id)
-                                        ? plan.nodes[rule.pass1_id]
-                                        : plan.nodes[rule.before];
-                pass1.node_id = rule.pass1_id;
-                pass1.pass = 1;
+            if (plan.nodes.find(rule.target) == plan.nodes.end() ||
+                plan.nodes.find(rule.before) == plan.nodes.end())
+                continue;
 
-                bool injected_primary = false;
-                for (auto &step : pass1.steps)
+            const PackageNode &original_before = plan.nodes.at(rule.before);
+            const auto resolve_from_before = [&](const std::string &dependency)
+            {
+                return resolve_id(dependency, &original_before);
+            };
+            const bool cycle_active =
+                references_node(original_before.dependencies.required,
+                                rule.target, resolve_from_before) ||
+                (config.include_recommended &&
+                 references_node(original_before.dependencies.recommended,
+                                 rule.target, resolve_from_before)) ||
+                (config.include_optional &&
+                 references_node(original_before.dependencies.optional,
+                                 rule.target, resolve_from_before));
+            // The rewrite below only redirects *direct* references from the
+            // target to the pass-1 node, so the rule is only meaningful when
+            // the target really references `before`. Without that edge there
+            // is no cycle, and stripping `target` from the pass-1 node would
+            // merely build a crippled copy of `before`.
+            const PackageNode &original_target = plan.nodes.at(rule.target);
+            const auto resolve_from_target = [&](const std::string &dependency)
+            {
+                return resolve_id(dependency, &original_target);
+            };
+            const bool target_needs_before =
+                references_node(original_target.dependencies.required,
+                                rule.before, resolve_from_target) ||
+                (config.include_recommended &&
+                 references_node(original_target.dependencies.recommended,
+                                 rule.before, resolve_from_target)) ||
+                (config.include_optional &&
+                 references_node(original_target.dependencies.optional,
+                                 rule.before, resolve_from_target)) ||
+                (plan.nodes.count(rule.pass1_id) &&
+                 references_node(original_target.dependencies.required,
+                                 rule.pass1_id, resolve_from_target));
+            if (!cycle_active || !target_needs_before)
+                continue;
+
+            PackageNode pass1 = plan.nodes.count(rule.pass1_id)
+                                    ? plan.nodes[rule.pass1_id]
+                                    : plan.nodes[rule.before];
+            pass1.node_id = rule.pass1_id;
+            pass1.pass = 1;
+
+            const bool all_invocations = rule.configure_target == "all";
+            bool primary_seen = false;
+            for (auto &step : pass1.steps)
+            {
+                for (auto &command : step.commands)
                 {
-                    for (auto &command : step.commands)
+                    if (primary_seen && !all_invocations)
+                        break;
+                    primary_seen =
+                        inject_configure_flags(command, rule, all_invocations) ||
+                        primary_seen;
+                }
+                if (primary_seen && !all_invocations)
+                    break;
+            }
+
+            const PackageNode &before_node = plan.nodes.at(rule.before);
+            auto matches_target = [&](const std::string &dep)
+            {
+                return dep == rule.target || resolve_id(dep, &before_node) == rule.target;
+            };
+
+            pass1.dependencies.required.erase(
+                std::remove_if(pass1.dependencies.required.begin(), pass1.dependencies.required.end(), matches_target),
+                pass1.dependencies.required.end());
+            pass1.dependencies.recommended.clear();
+            pass1.dependencies.optional.clear();
+
+            plan.nodes[pass1.node_id] = std::move(pass1);
+            auto &target_node = plan.nodes[rule.target];
+
+            auto rewrite_to_pass1 = [&](std::vector<std::string> &deps)
+            {
+                for (auto &dep : deps)
+                {
+                    if (dep == rule.before || resolve_id(dep, &target_node) == rule.before)
                     {
-                        if (rule.configure_target == "all" || !injected_primary)
-                        {
-                            const std::string original = command;
-                            inject_configure_flags(command, rule);
-                            injected_primary = injected_primary || command != original;
-                        }
+                        dep = rule.pass1_id;
                     }
                 }
+            };
 
-                const PackageNode &before_node = plan.nodes.at(rule.before);
-                auto matches_target = [&](const std::string &dep)
-                {
-                    return dep == rule.target || resolve_id(dep, &before_node) == rule.target;
-                };
-
-                pass1.dependencies.required.erase(
-                    std::remove_if(pass1.dependencies.required.begin(), pass1.dependencies.required.end(), matches_target),
-                    pass1.dependencies.required.end());
-                pass1.dependencies.recommended.clear();
-                pass1.dependencies.optional.clear();
-
-                plan.nodes[pass1.node_id] = std::move(pass1);
-                auto &target_node = plan.nodes[rule.target];
-
-                auto rewrite_to_pass1 = [&](std::vector<std::string> &deps)
-                {
-                    for (auto &dep : deps)
-                    {
-                        if (dep == rule.before || resolve_id(dep, &target_node) == rule.before)
-                        {
-                            dep = rule.pass1_id;
-                        }
-                    }
-                };
-
-                rewrite_to_pass1(target_node.dependencies.required);
-                rewrite_to_pass1(target_node.dependencies.recommended);
-                rewrite_to_pass1(target_node.dependencies.optional);
-            }
+            rewrite_to_pass1(target_node.dependencies.required);
+            rewrite_to_pass1(target_node.dependencies.recommended);
+            rewrite_to_pass1(target_node.dependencies.optional);
+            active_cycle_splits.emplace_back(rule.pass1_id, rule.before);
         }
 
         // 2. Collect transitive closure of needed packages
@@ -604,6 +808,16 @@ namespace alfs::parser
                     node.dependencies.optional,
                     "optional dependency",
                     false);
+            // Post-install (runtime) dependencies are scheduled with the same
+            // class rules but never add an ordering edge (see step 3).
+            enqueue_list(node.dependencies.runtime_required,
+                         "required runtime dependency", false);
+            if (config.include_recommended)
+                enqueue_list(node.dependencies.runtime_recommended,
+                             "recommended runtime dependency", false);
+            if (config.include_optional)
+                enqueue_list(node.dependencies.runtime_optional,
+                             "optional runtime dependency", false);
         };
 
         {
@@ -642,15 +856,38 @@ namespace alfs::parser
             worklist.push(resolved);
         }
 
-        while (!worklist.empty())
+        const auto drain_worklist = [&]()
         {
-            std::string curr = worklist.front();
-            worklist.pop();
-            if (!needed.insert(curr).second)
-                continue;
+            while (!worklist.empty())
+            {
+                std::string curr = worklist.front();
+                worklist.pop();
+                if (!needed.insert(curr).second)
+                    continue;
 
-            const auto &node = plan.nodes.at(curr);
-            enqueue_dependencies(node, worklist);
+                const auto &node = plan.nodes.at(curr);
+                enqueue_dependencies(node, worklist);
+            }
+        };
+        drain_worklist();
+
+        // A pass-1 node is a reduced bootstrap build. Whenever one is
+        // scheduled, the complete package must follow it so the final system
+        // does not silently keep the feature-reduced variant. Repeat until no
+        // further pass-1 node pulls in its full counterpart.
+        for (bool added = true; added;)
+        {
+            added = false;
+            for (const auto &[pass1_id, full_id] : active_cycle_splits)
+            {
+                if (needed.count(pass1_id) && !needed.count(full_id) &&
+                    plan.nodes.at(full_id).buildable)
+                {
+                    worklist.push(full_id);
+                    added = true;
+                }
+            }
+            drain_worklist();
         }
 
         const std::string xorg_env_id = "blfs:xorg-env";
@@ -732,6 +969,9 @@ namespace alfs::parser
         std::unordered_map<std::string, std::unordered_set<std::string>> adj;
         std::unordered_map<std::string, std::unordered_set<std::string>> hard_deps;
         std::unordered_map<std::string, std::unordered_set<std::string>> soft_deps;
+        // Soft edges that come only from optional references; these are the
+        // first ones dropped when a soft cycle has to be relaxed.
+        std::unordered_map<std::string, std::unordered_set<std::string>> optional_only_deps;
 
         for (const auto &id : needed)
         {
@@ -778,8 +1018,9 @@ namespace alfs::parser
                         continue;
                     if (!plan.nodes.at(dep).buildable)
                         continue;
-                    if (needed.count(dep) && dep != id && !hard_deps[id].count(dep))
-                        soft_deps[id].insert(dep);
+                    if (needed.count(dep) && dep != id && !hard_deps[id].count(dep) &&
+                        soft_deps[id].insert(dep).second)
+                        optional_only_deps[id].insert(dep);
                 }
             }
         }
@@ -899,19 +1140,32 @@ namespace alfs::parser
                 return false;
             };
 
-            for (const auto &id : remaining)
+            // Prefer relaxing optional edges before recommended ones so the
+            // stronger "recommended" ordering survives whenever possible.
+            for (const bool optional_pass : {true, false})
             {
-                std::vector<std::string> soft_dependencies(
-                    soft_deps[id].begin(), soft_deps[id].end());
-                std::sort(soft_dependencies.begin(), soft_dependencies.end());
-                for (const auto &dependency : soft_dependencies)
+                for (const auto &id : remaining)
                 {
-                    if (!emitted.count(dependency) && path_exists(id, dependency))
+                    std::vector<std::string> soft_dependencies;
+                    for (const auto &dependency : soft_deps[id])
                     {
-                        candidate = id;
-                        dependency_to_drop = dependency;
-                        break;
+                        const bool optional_edge =
+                            optional_only_deps[id].count(dependency) != 0;
+                        if (optional_edge == optional_pass)
+                            soft_dependencies.push_back(dependency);
                     }
+                    std::sort(soft_dependencies.begin(), soft_dependencies.end());
+                    for (const auto &dependency : soft_dependencies)
+                    {
+                        if (!emitted.count(dependency) && path_exists(id, dependency))
+                        {
+                            candidate = id;
+                            dependency_to_drop = dependency;
+                            break;
+                        }
+                    }
+                    if (!candidate.empty())
+                        break;
                 }
                 if (!candidate.empty())
                     break;
@@ -921,7 +1175,14 @@ namespace alfs::parser
                 // Only true hard-only cycles remain
                 break;
             }
+            plan.warnings.push_back(
+                "Dependency cycle relaxed: " + candidate + " is built before its " +
+                (optional_only_deps[candidate].count(dependency_to_drop)
+                     ? "optional"
+                     : "recommended") +
+                " dependency " + dependency_to_drop + ".");
             soft_deps[candidate].erase(dependency_to_drop);
+            optional_only_deps[candidate].erase(dependency_to_drop);
             adj[dependency_to_drop].erase(candidate);
             in_degree[candidate]--;
             if (in_degree[candidate] == 0)
@@ -931,26 +1192,92 @@ namespace alfs::parser
         }
         if (plan.execution_order.size() != needed.size())
         {
-            std::ostringstream oss;
-            oss << "Hard dependency cycle detected! Remaining nodes:\n";
-            for (const auto &[id, deg] : in_degree)
+            // Locate one concrete hard cycle among the blocked nodes so the
+            // message names the packages that need a cycle_breakers.toml rule
+            // instead of listing every node that is merely waiting behind it.
+            std::vector<std::string> blocked;
+            for (const auto &id : needed)
             {
-                if (deg > 0)
+                if (!emitted.count(id))
+                    blocked.push_back(id);
+            }
+            std::sort(blocked.begin(), blocked.end());
+            std::vector<std::string> cycle;
+            {
+                std::unordered_map<std::string, int> state;
+                std::vector<std::string> stack;
+                std::function<bool(const std::string &)> visit =
+                    [&](const std::string &id) -> bool
                 {
-                    oss << "  - " << id << " <- ";
-                    for (const auto &dep : hard_deps[id])
+                    state[id] = 1;
+                    stack.push_back(id);
+                    std::vector<std::string> dependencies(
+                        hard_deps[id].begin(), hard_deps[id].end());
+                    std::sort(dependencies.begin(), dependencies.end());
+                    for (const auto &dependency : dependencies)
                     {
-                        if (in_degree[dep] > 0)
-                            oss << dep << " ";
+                        if (emitted.count(dependency))
+                            continue;
+                        if (state[dependency] == 1)
+                        {
+                            const auto first =
+                                std::find(stack.begin(), stack.end(), dependency);
+                            cycle.assign(first, stack.end());
+                            cycle.push_back(dependency);
+                            return true;
+                        }
+                        if (state[dependency] == 0 && visit(dependency))
+                            return true;
                     }
-                    oss << "\n";
+                    stack.pop_back();
+                    state[id] = 2;
+                    return false;
+                };
+                for (const auto &id : blocked)
+                {
+                    if (state[id] == 0 && visit(id))
+                        break;
                 }
+            }
+
+            std::ostringstream oss;
+            oss << "Hard dependency cycle detected!";
+            if (!cycle.empty())
+            {
+                oss << "\n  Cycle (package -> required dependency): ";
+                for (std::size_t index = 0; index < cycle.size(); ++index)
+                    oss << (index == 0 ? "" : " -> ") << cycle[index];
+                oss << "\n  Add a [[break]] rule to rules/cycle_breakers.toml that builds "
+                       "one of these packages in a reduced pass 1 first.";
+            }
+            oss << "\nBlocked nodes:\n";
+            for (const auto &id : blocked)
+            {
+                oss << "  - " << id << " <- ";
+                std::vector<std::string> dependencies(
+                    hard_deps[id].begin(), hard_deps[id].end());
+                std::sort(dependencies.begin(), dependencies.end());
+                for (const auto &dep : dependencies)
+                {
+                    if (!emitted.count(dep))
+                        oss << dep << " ";
+                }
+                oss << "\n";
             }
             throw std::runtime_error(oss.str());
         }
 
+        // Every edge that survived cycle relaxation constrains the final
+        // order, so soft dependents must be considered as well: moving a
+        // selection behind an unselected package that recommends it would
+        // build that package without its recommended dependency.
         std::unordered_map<std::string, std::unordered_set<std::string>> hard_dependents;
         for (const auto &[dependent, dependencies] : hard_deps)
+        {
+            for (const auto &dependency : dependencies)
+                hard_dependents[dependency].insert(dependent);
+        }
+        for (const auto &[dependent, dependencies] : soft_deps)
         {
             for (const auto &dependency : dependencies)
                 hard_dependents[dependency].insert(dependent);
@@ -1003,6 +1330,26 @@ namespace alfs::parser
             resolved_dependencies.insert(soft_deps[id].begin(), soft_deps[id].end());
             plan.nodes.at(id).resolved_dependencies.assign(
                 resolved_dependencies.begin(), resolved_dependencies.end());
+            {
+                PackageNode &planned = plan.nodes.at(id);
+                std::set<std::string> runtime_dependencies;
+                const auto add_runtime = [&](const std::vector<std::string> &references)
+                {
+                    for (const auto &reference : references)
+                    {
+                        const std::string resolved = resolve_id(reference, &planned);
+                        if (!resolved.empty() && resolved != id && needed.count(resolved))
+                            runtime_dependencies.insert(resolved);
+                    }
+                };
+                add_runtime(planned.dependencies.runtime_required);
+                if (config.include_recommended)
+                    add_runtime(planned.dependencies.runtime_recommended);
+                if (config.include_optional)
+                    add_runtime(planned.dependencies.runtime_optional);
+                planned.resolved_runtime_dependencies.assign(
+                    runtime_dependencies.begin(), runtime_dependencies.end());
+            }
             filtered_nodes[id] = std::move(plan.nodes[id]);
         }
         plan.nodes = std::move(filtered_nodes);

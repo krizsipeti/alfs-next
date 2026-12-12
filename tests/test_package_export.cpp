@@ -249,6 +249,8 @@ int main()
 
     alfs::core::BuildPlan plan;
     plan.target_arch = "x86_64";
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script = "true";
     plan.nodes[chroot_node.node_id] = chroot_node;
     plan.execution_order = {chroot_node.node_id};
     alfs::core::save_build_plan(plan, exec_plan_dir);
@@ -261,6 +263,7 @@ int main()
     build_opts.track_files = true;
     build_opts.package_format = PackageFormat::Deb;
     build_opts.package_dir = exec_pkgs;
+    build_opts.skip_setup = true;
 
     assert(Executor(build_opts).execute_plan(plan));
     assert(fs::exists(exec_pkgs / "lfs-hello_2.12_amd64.deb"));

@@ -280,7 +280,9 @@ namespace alfs::core
             {
                 return false;
             }
-            const auto pos = command.find(tool);
+            const auto pos = tool == "cmake"
+                                 ? find_cmake_configure_invocation(command)
+                                 : command.find(tool);
             if (pos == std::string::npos)
             {
                 return false;
@@ -342,6 +344,53 @@ namespace alfs::core
         }
     }
 
+    /// @brief Finds the next standalone CMake configure invocation.
+    /// @param command Shell command text to scan.
+    /// @param from First offset to inspect.
+    /// @return Offset of `cmake`, or npos when no configure invocation follows.
+    /// @throws None.
+    std::size_t find_cmake_configure_invocation(std::string_view command, std::size_t from)
+    {
+        constexpr std::string_view kWord = "cmake";
+        std::size_t position = from;
+        while ((position = command.find(kWord, position)) != std::string_view::npos)
+        {
+            const std::size_t after = position + kWord.size();
+            const bool word_start =
+                position == 0 ||
+                std::string_view(" \t\r\n;&|(`").find(command[position - 1]) !=
+                    std::string_view::npos;
+            const bool word_end =
+                after < command.size() &&
+                std::isspace(static_cast<unsigned char>(command[after]));
+            if (!word_start || !word_end)
+            {
+                position = after;
+                continue;
+            }
+            std::size_t argument = after;
+            while (argument < command.size() &&
+                   (std::isspace(static_cast<unsigned char>(command[argument])) ||
+                    (command[argument] == '\\' && argument + 1 < command.size() &&
+                     (command[argument + 1] == '\n' || command[argument + 1] == '\r'))))
+            {
+                ++argument;
+            }
+            const std::string_view rest = command.substr(argument);
+            const bool non_configure_mode =
+                rest.starts_with("--build") || rest.starts_with("--install") ||
+                rest.starts_with("--version") || rest.starts_with("--help") ||
+                rest.starts_with("-E ") || rest.starts_with("-E\t") ||
+                rest.starts_with("-P ") || rest.starts_with("-P\t");
+            if (!non_configure_mode)
+            {
+                return position;
+            }
+            position = after;
+        }
+        return std::string_view::npos;
+    }
+
     /// @brief Parses optional flag entries from a TOML file.
     /// @param toml_path TOML file to read.
     /// @return Parsed rules, or an empty set if the file is absent.
@@ -385,21 +434,31 @@ namespace alfs::core
                 if (id != rule.package && !(rule.match_pass1 && id == rule.package + "-pass1")) continue;
                 auto found = plan.nodes.find(id);
                 if (found == plan.nodes.end()) continue;
-                bool done = false;
+                // "primary" means the first command that contains a configure
+                // invocation, even when that invocation already carries the
+                // flags; later commands (for example lib32 rebuilds) are left
+                // untouched so a re-applied rule cannot spill over into them.
+                bool primary_seen = false;
                 for (auto &step : found->second.steps)
+                {
                     for (auto &command : step.commands)
                     {
-                        if (done && rule.configure_target == "primary") continue;
-                        bool changed = false;
+                        if (primary_seen && rule.configure_target == "primary")
+                            break;
+                        bool has_invocation = true;
                         if (command.find("./configure") != std::string::npos)
-                            changed = inject(command, "./configure", rule.configure_flags);
+                            (void)inject(command, "./configure", rule.configure_flags);
                         else if (command.find("meson setup") != std::string::npos)
-                            changed = inject(command, "meson setup", rule.meson_flags);
-                        else if (command.find("cmake") != std::string::npos)
-                            changed = inject(command, "cmake", rule.cmake_flags);
-                        if (changed) done = true;
-                        if (done && rule.configure_target == "primary") break;
+                            (void)inject(command, "meson setup", rule.meson_flags);
+                        else if (find_cmake_configure_invocation(command) != std::string::npos)
+                            (void)inject(command, "cmake", rule.cmake_flags);
+                        else
+                            has_invocation = false;
+                        primary_seen = primary_seen || has_invocation;
                     }
+                    if (primary_seen && rule.configure_target == "primary")
+                        break;
+                }
                 const auto definitions = meson_definitions(rule.meson_flags);
                 for (auto &step : found->second.steps)
                 {

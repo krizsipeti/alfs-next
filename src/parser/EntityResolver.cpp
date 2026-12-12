@@ -475,6 +475,9 @@ namespace alfs::parser
             }
             std::string value =
                 declaration.substr(value_start + 1, value_end - value_start - 1);
+            if (is_parameter && init_system_pinned_ &&
+                (name == "sysv" || name == "systemd"))
+                continue;
             entities_[is_parameter ? "%" + name : name] = std::move(value);
         }
     }
@@ -532,6 +535,20 @@ namespace alfs::parser
         parse_ent_content(subset, base_dir, ParseMode::ConditionalsOnly);
     }
 
+    /// @brief Pins the init-system revision switches used by marked sections.
+    ///
+    /// @param init_system `sysv` or `systemd`; other values leave defaults intact.
+    /// @throws None.
+    void EntityResolver::set_init_system(std::string_view init_system)
+    {
+        if (init_system != "sysv" && init_system != "systemd")
+            return;
+        const bool sysv = init_system == "sysv";
+        entities_["%sysv"] = sysv ? "INCLUDE" : "IGNORE";
+        entities_["%systemd"] = sysv ? "IGNORE" : "INCLUDE";
+        init_system_pinned_ = true;
+    }
+
     /// @brief Loads all entity files beneath a book root in deterministic order.
     ///
     /// @param book_root Directory containing DocBook entity files.
@@ -562,6 +579,8 @@ namespace alfs::parser
             load_ent_file(entity_path, ParseMode::ConditionalsOnly);
         }
 
+        // git-version.sh normally generates these; fill in each missing one
+        // individually so a partially generated set stays usable.
         if (!entities_.contains("version"))
         {
             const auto systemd_it = entities_.find("%systemd");
@@ -570,10 +589,10 @@ namespace alfs::parser
                     ? "systemd"
                     : "sysv";
             entities_.emplace("version", fallback_version);
-            entities_.emplace("versiond", fallback_version);
-            entities_.emplace("releasedate", "development");
-            entities_.emplace("copyrightdate", "1999-2026");
         }
+        entities_.emplace("versiond", entities_.at("version"));
+        entities_.emplace("releasedate", "development");
+        entities_.emplace("copyrightdate", "1999-2026");
     }
 
     /// @brief Expands declared general and parameter entities in XML content.
@@ -583,52 +602,58 @@ namespace alfs::parser
     /// @throws None.
     std::string EntityResolver::expand(const std::string &raw_xml) const
     {
+        // Hand-written scanner equivalent to the pattern (&|%)([A-Za-z0-9._-]+);
+        // std::regex was the dominant cost of loading a book.
+        const auto is_name_character = [](char character)
+        {
+            return std::isalnum(static_cast<unsigned char>(character)) != 0 ||
+                   character == '.' || character == '_' || character == '-';
+        };
         std::string result = raw_xml;
-        const std::regex reference_expression(R"((&|%)([a-zA-Z0-9._-]+);)");
-
+        std::string key;
         for (int pass = 0; pass < 8; ++pass)
         {
             bool replaced = false;
             std::string next;
             next.reserve(result.size());
-            std::size_t last_position = 0;
-
-            const auto begin = std::sregex_iterator(
-                result.begin(), result.end(), reference_expression);
-            const auto end = std::sregex_iterator();
-            for (auto reference = begin; reference != end; ++reference)
+            std::size_t position = 0;
+            while (position < result.size())
             {
-                next.append(
-                    result,
-                    last_position,
-                    static_cast<std::size_t>(reference->position()) - last_position);
-                const std::string prefix = (*reference)[1].str();
-                const std::string name = (*reference)[2].str();
-                const std::string lookup_key =
-                    prefix == "%" ? "%" + name : name;
-
-                if (const auto found = entities_.find(lookup_key);
-                    found != entities_.end())
+                const std::size_t marker = result.find_first_of("&%", position);
+                if (marker == std::string::npos)
+                {
+                    next.append(result, position, std::string::npos);
+                    break;
+                }
+                next.append(result, position, marker - position);
+                std::size_t name_end = marker + 1;
+                while (name_end < result.size() && is_name_character(result[name_end]))
+                    ++name_end;
+                if (name_end == marker + 1 || name_end >= result.size() ||
+                    result[name_end] != ';')
+                {
+                    next.push_back(result[marker]);
+                    position = marker + 1;
+                    continue;
+                }
+                key.clear();
+                if (result[marker] == '%')
+                    key.push_back('%');
+                key.append(result, marker + 1, name_end - marker - 1);
+                if (const auto found = entities_.find(key); found != entities_.end())
                 {
                     next += found->second;
                     replaced = true;
                 }
                 else
                 {
-                    next += reference->str();
+                    next.append(result, marker, name_end + 1 - marker);
                 }
-                last_position = static_cast<std::size_t>(
-                    reference->position() + reference->length());
+                position = name_end + 1;
             }
-            next.append(
-                result,
-                last_position,
-                result.size() - last_position);
             result = std::move(next);
             if (!replaced)
-            {
                 break;
-            }
         }
         return result;
     }

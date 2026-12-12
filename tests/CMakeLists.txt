@@ -1,3 +1,6 @@
+# Tests rely on assert(); keep it active in optimized (NDEBUG) builds.
+add_compile_options(-UNDEBUG)
+
 add_executable(test_resolver test_resolver.cpp)
 target_link_libraries(test_resolver PRIVATE alfs_core)
 add_test(NAME DependencyResolverTest COMMAND test_resolver)
@@ -60,6 +63,10 @@ add_executable(test_prefetch test_prefetch.cpp)
 target_link_libraries(test_prefetch PRIVATE alfs_core)
 target_compile_definitions(test_prefetch PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_test(NAME SourcePrefetcherTest COMMAND test_prefetch)
+
+add_executable(test_package_removal test_package_removal.cpp)
+target_link_libraries(test_package_removal PRIVATE alfs_core)
+add_test(NAME PackageRemovalTest COMMAND test_package_removal)
 
 add_executable(test_installed_db test_installed_db.cpp)
 target_link_libraries(test_installed_db PRIVATE alfs_core)

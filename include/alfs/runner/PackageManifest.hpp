@@ -23,9 +23,13 @@ namespace alfs::runner
         std::uint64_t gid = 0;
         std::string sha256;
         std::string symlink_target;
+        /// @brief True when the path already existed (with the same type) before
+        ///        the package was installed, i.e. the package only modified it.
+        ///        Such entries (for example /etc/shells or /usr/share/info/dir)
+        ///        are never deleted on uninstall because other software owns them.
+        bool preexisting = false;
     };
-
-    NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(
+    NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
         TrackedFile,
         path,
         type,
@@ -34,7 +38,8 @@ namespace alfs::runner
         uid,
         gid,
         sha256,
-        symlink_target)
+        symlink_target,
+        preexisting)
 
     /// @brief Manifest of all files added or modified by a package build.
     struct PackageManifest
@@ -135,6 +140,10 @@ namespace alfs::runner
     /// Directories are only removed if they become empty and are not shared with other installed files.
     /// Regular files and symlinks are removed in reverse lexicographical path order.
     /// Paths under `/sources` or `/tmp` or escaping `rootfs` are never touched.
+    /// Entries marked `preexisting` (files the package merely modified) are kept,
+    /// as are regular files whose current SHA-256 no longer matches the manifest
+    /// (edited by the user or replaced by another package) and entries whose
+    /// on-disk type changed.
     ///
     /// @param manifest Previously recorded manifest for the package being replaced.
     /// @param rootfs Target root filesystem directory.

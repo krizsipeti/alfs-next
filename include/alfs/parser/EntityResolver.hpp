@@ -1,6 +1,7 @@
 #pragma once
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace alfs::parser
@@ -25,6 +26,19 @@ namespace alfs::parser
         void load_ent_file(
             const std::filesystem::path &ent_path,
             ParseMode mode = ParseMode::All);
+
+        /// @brief Pins the `%sysv` / `%systemd` revision switches to an init system.
+        ///
+        /// @details The books normally get these switches from a generated
+        /// `conditional.ent`; that file is usually absent from a plain checkout
+        /// or may be stale. Once pinned, later declarations of the two
+        /// parameter entities are ignored so the configured init system decides
+        /// which `<![ %sysv; [ ... ]]>` sections are active (for example the
+        /// `&version;` string written to /etc/os-release).
+        ///
+        /// @param init_system `sysv` or `systemd`; any other value is ignored.
+        /// @throws None.
+        void set_init_system(std::string_view init_system);
 
         /// @brief Loads all entity files beneath a book root in deterministic order.
         ///
@@ -59,6 +73,9 @@ namespace alfs::parser
             const std::string &content,
             const std::filesystem::path &base_dir,
             ParseMode mode = ParseMode::All);
+
+        /// @brief Whether set_init_system() pinned the init revision switches.
+        bool init_system_pinned_ = false;
 
         /// @brief Maps entity names to values, with defaults for init and branch revisions.
         std::unordered_map<std::string, std::string> entities_{

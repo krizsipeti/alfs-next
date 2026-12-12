@@ -31,6 +31,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -442,6 +443,9 @@ done
             record.version = infer_node_version(node);
             record.book = installed_book_name(node.book);
             record.node_hash = node_hash;
+            record.dependencies = node.resolved_dependencies;
+            record.runtime_dependencies = node.resolved_runtime_dependencies;
+            record.dependencies_recorded = true;
             record.explicit_install =
                 was_explicit || (explicitly_requested && !is_base_package);
             record.installed_at =
@@ -1178,6 +1182,102 @@ done
             return "cd -- " + shell_quote(sandbox_source_dir.string()) + "\n" +
                    std::string(command) + "\ncd -- " +
                    shell_quote(sandbox_sources_dir.string());
+        }
+
+        /// @brief Finds the end of one simple shell command, honoring continuations.
+        ///
+        /// @param command Shell command block.
+        /// @param start Offset of the command word.
+        /// @return Offset of the next unquoted newline, `;`, `|`, or `&&`, or the length.
+        /// @throws None.
+        std::size_t find_simple_command_end(std::string_view command, std::size_t start)
+        {
+            bool single_quoted = false;
+            bool double_quoted = false;
+            for (std::size_t index = start; index < command.size(); ++index)
+            {
+                const char character = command[index];
+                if (character == '\\' && !single_quoted)
+                {
+                    ++index;
+                    if (index < command.size() && command[index] == '\r' &&
+                        index + 1 < command.size() && command[index + 1] == '\n')
+                        ++index;
+                    continue;
+                }
+                if (character == '\'' && !double_quoted)
+                {
+                    single_quoted = !single_quoted;
+                    continue;
+                }
+                if (character == '"' && !single_quoted)
+                {
+                    double_quoted = !double_quoted;
+                    continue;
+                }
+                if (!single_quoted && !double_quoted &&
+                    (character == '\n' || character == ';' || character == '|' ||
+                     (character == '&' && index + 1 < command.size() &&
+                      command[index + 1] == '&')))
+                    return index;
+            }
+            return command.size();
+        }
+
+        /// @brief Replaces network downloads in a grouped "Downloading" step.
+        ///
+        /// @details Grouped BLFS/GLFS pages (Xorg libraries, applications,
+        /// fonts, KDE Frameworks, ...) download their tarballs with `wget`
+        /// into a subdirectory such as `/sources/lib`. Build steps run without
+        /// network access and the executor has already verified every
+        /// artifact into the sources directory, so the download command is
+        /// replaced by one that links (or copies) the verified files into that
+        /// subdirectory. Commands without `wget`/`curl` are returned unchanged.
+        ///
+        /// @param command Original download-step command.
+        /// @param node Package whose verified artifacts should be staged.
+        /// @return Offline-safe command text.
+        /// @throws None.
+        std::string stage_grouped_downloads_offline(
+            const std::string &command,
+            const core::PackageNode &node)
+        {
+            static const std::regex network_tool(R"((^|[\s|;&(])(wget|curl)\s)");
+            if (!std::regex_search(command, network_tool))
+                return command;
+
+            static const std::regex directory_pattern(
+                R"(mkdir(?:\s+-[[:alpha:]]+)*\s+([[:alnum:]_.-]+)\s*&&\s*cd\s+\1\b)");
+            std::smatch match;
+            std::string directory;
+            if (std::regex_search(command, match, directory_pattern))
+                directory = match[1].str();
+
+            std::vector<std::string> filenames;
+            for (const core::SourceArtifact &artifact : node.artifacts)
+            {
+                if (!artifact.filename.empty() &&
+                    std::find(filenames.begin(), filenames.end(), artifact.filename) ==
+                        filenames.end())
+                    filenames.push_back(artifact.filename);
+            }
+
+            std::string staged =
+                "# [alfs] Offline build: sources were verified by the executor; "
+                "the book's download command is replaced.\n";
+            if (directory.empty() || filenames.empty())
+                return staged + ":";
+
+            staged += "mkdir -p " + shell_quote(directory) + " &&\ncd " +
+                      shell_quote(directory) + " &&\nfor _alfs_src in";
+            for (const std::string &filename : filenames)
+                staged += " " + shell_quote(filename);
+            staged +=
+                "; do\n"
+                "  [ -e \"$_alfs_src\" ] || ln \"../$_alfs_src\" \"$_alfs_src\" 2>/dev/null ||"
+                " cp \"../$_alfs_src\" \"$_alfs_src\" || exit 1\n"
+                "done";
+            return staged;
         }
 
         /// @brief Normalizes a package or archive name for primary-source matching.
@@ -2739,9 +2839,10 @@ done
                     const std::size_t token_end = pos + 11;
                     const bool right_boundary = token_end == command.size() || std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
                     if (!left_boundary || !right_boundary) { pos = token_end; continue; }
-                    const std::size_t end = command.find_first_of(";&\n", pos);
-                    const std::size_t limit = end == std::string::npos ? command.size() : end;
-                    if (command.substr(pos, limit - pos).find("--wrap-mode") == std::string::npos)
+                    const std::size_t limit = find_simple_command_end(command, pos);
+                    const std::string meson_segment = command.substr(pos, limit - pos);
+                    if (meson_segment.find("--wrap-mode") == std::string::npos &&
+                        meson_segment.find("wrap_mode=") == std::string::npos)
                     {
                         command.insert(pos + 11, " --wrap-mode=nodownload");
                         pos += 33;
@@ -2755,8 +2856,7 @@ done
                     const std::size_t token_end = pos + 5;
                     const bool right_boundary = token_end == command.size() || std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
                     if (!left_boundary || !right_boundary) { pos = token_end; continue; }
-                    const std::size_t end = command.find_first_of(";&\n", pos);
-                    const std::size_t limit = end == std::string::npos ? command.size() : end;
+                    const std::size_t limit = find_simple_command_end(command, pos);
                     const std::string segment = command.substr(pos, limit - pos);
                     if (segment.find("-DFETCHCONTENT_FULLY_DISCONNECTED") == std::string::npos &&
                         segment.find("cmake --") != 0 && segment.find("cmake -E") != 0 &&
@@ -2809,7 +2909,9 @@ done
                     for (const auto &cmd : step.commands)
                     {
                         const std::string display_command =
-                            apply_offline_build_wrapping(step, cmd);
+                            step.resume_unit.starts_with("download:")
+                                ? stage_grouped_downloads_offline(cmd, node)
+                                : apply_offline_build_wrapping(step, cmd);
                         if (kernel_node && is_make_command(display_command) &&
                             display_command.find("mrproper") == std::string::npos)
                             log_kernel_configuration();
@@ -3080,7 +3182,9 @@ done
                 for (const std::string &original_command : step.commands)
                 {
                     std::string command =
-                        apply_offline_build_wrapping(step, original_command);
+                        step.resume_unit.starts_with("download:")
+                            ? stage_grouped_downloads_offline(original_command, node)
+                            : apply_offline_build_wrapping(step, original_command);
                     const bool make_command =
                         kernel_node && is_make_command(command);
                     const bool mrproper_command =
@@ -3111,6 +3215,30 @@ done
             const auto allow_failure_script = [](const std::string &script)
             {
                 return "( set -e\n" + script + "\n) || true";
+            };
+            /// @brief Wraps a failure-tolerant step for a shared shell session.
+            ///
+            /// @details The step still runs in a `set -e` subshell so its first
+            /// failing command ends it without failing the package, but its
+            /// exported variables are written out on exit and sourced back into
+            /// the parent session, so later steps keep settings such as
+            /// XORG_PREFIX.
+            const auto allow_failure_session_script =
+                [](const std::string &script)
+            {
+                return std::string(
+                           "_alfs_af_env=$(mktemp \"${TMPDIR:-/tmp}/.alfs-af.XXXXXX\") || "
+                           "_alfs_af_env=\n"
+                           "( set -e\n"
+                           "if [ -n \"$_alfs_af_env\" ]; then trap 'export -p | "
+                           "grep -v -E \"^(declare -[a-zA-Z-]* |export )"
+                           "(BASHOPTS|EUID|PPID|SHELLOPTS|UID)=\" > \"$_alfs_af_env\"; "
+                           "declare -fx >> \"$_alfs_af_env\" 2>/dev/null' EXIT; fi\n") +
+                       script +
+                       "\n) || true\n"
+                       "if [ -n \"$_alfs_af_env\" ]; then "
+                       "[ -s \"$_alfs_af_env\" ] && . \"$_alfs_af_env\"; "
+                       "rm -f \"$_alfs_af_env\"; fi; unset _alfs_af_env";
             };
             const auto persist_failed_step = [&](const core::BuildStep &step)
             {
@@ -3150,7 +3278,11 @@ done
                 "\"export BASHOPTS=\"*|\"export EUID=\"*|\"export PPID=\"*|"
                 "\"export SHELLOPTS=\"*|\"export UID=\"*) ;; "
                 "*) printf \"%s\\n\" \"$_alfs_line\" ;; "
-                "esac; done > \"$_alfs_env_state\"; exit \"$_alfs_rc\"' EXIT\n";
+                "esac; done > \"$_alfs_env_state\"; "
+                // Exported shell functions (e.g. the Xorg pages' `as_root`) must
+                // survive into later resume units as well.
+                "declare -fx >> \"$_alfs_env_state\" 2>/dev/null; "
+                "exit \"$_alfs_rc\"' EXIT\n";
             const auto persist_step_environment =
                 [&](const std::string &script)
             {
@@ -3194,7 +3326,7 @@ done
                     // Single-session package_script already executes every step
                     // sequentially in one shell session, preserving exports and cwd.
                     if (step.allow_failure)
-                        step_script = allow_failure_script(step_script);
+                        step_script = allow_failure_session_script(step_script);
                     append_script(package_script, step_script);
                 }
 
@@ -3235,7 +3367,20 @@ done
                     const bool skip_tests =
                         step.role == core::CommandRole::Test && !run_tests_for_node;
                     if (skip_tests)
+                    {
+                        // Record a skipped test unit as done; otherwise every
+                        // --resume would restart the group from this unit. A
+                        // later run with tests enabled re-runs it anyway.
+                        if (!step.resume_unit.empty())
+                        {
+                            node_state["units"][step.resume_unit] = {
+                                {"status", "completed"},
+                                {"node_hash",
+                                 effective_node.compute_step_hash(step, inherited_env)}};
+                            persist_node_state();
+                        }
                         continue;
+                    }
 
                     std::string step_script = compose_step_script(step);
                     if (!step_script.empty())

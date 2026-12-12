@@ -7,6 +7,7 @@
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
+#include "alfs/runner/PackageRemoval.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/PackageManifest.hpp"
@@ -312,6 +313,27 @@ int main(int argc, char **argv)
     add_cmd->add_flag("--reinstall", add_reinstall,
                       "Rebuild packages already present in the installed database");
 
+    std::vector<std::string> remove_packages;
+    std::filesystem::path remove_rootfs = "/mnt/lfs";
+    std::string remove_logs = "./logs";
+    alfs::runner::RemovalOptions remove_options;
+    auto *remove_cmd = app.add_subcommand(
+        "remove", "Uninstall packages from a target root filesystem using their file manifests");
+    remove_cmd->add_option("packages", remove_packages,
+                           "Package node IDs to remove")
+        ->required();
+    remove_cmd->add_option("--rootfs", remove_rootfs, "Target root filesystem directory");
+    remove_cmd->add_option("--logs", remove_logs,
+                           "Build logs directory containing manifests/ and build-state.json");
+    remove_cmd->add_flag("-r,--recursive", remove_options.recursive,
+                         "Also remove installed packages that depend on the given ones");
+    remove_cmd->add_flag("--autoremove", remove_options.autoremove,
+                         "Also remove implicitly installed dependencies that are no longer needed");
+    remove_cmd->add_flag("--force", remove_options.force,
+                         "Ignore reverse dependencies, missing manifests, and base-system guards");
+    remove_cmd->add_flag("--dry-run", remove_options.dry_run,
+                         "Show what would be removed without changing anything");
+
     std::string report_plan = "build-plan";
     std::string report_logs = "./logs";
     bool report_all_nodes = false;
@@ -520,7 +542,9 @@ int main(int argc, char **argv)
                 throw std::runtime_error(
                     "GLFS packages require an existing MLFS-based target system.");
             }
-            config.profile = glfs_selected
+            // Keep the glfs profile for GLFS targets so that shared references
+            // (cmake, mesa, ...) keep resolving to the GLFS packages installed there.
+            config.profile = glfs_selected || target_profile == "glfs"
                                  ? "glfs"
                                  : target_uses_mlfs ? "mlfs" : "lfs";
 
@@ -638,6 +662,39 @@ int main(int argc, char **argv)
                         build_opts.rootfs_dir, updated_database);
                 }
             }
+        }
+        else if (*remove_cmd)
+        {
+            remove_options.rootfs_dir = remove_rootfs;
+            remove_options.log_dir = remove_logs;
+            const alfs::runner::InstalledDatabase database =
+                alfs::runner::load_installed_database(remove_rootfs);
+            const alfs::runner::RemovalPlan removal =
+                alfs::runner::plan_package_removal(
+                    database, remove_packages, remove_options);
+            for (const std::string &warning : removal.warnings)
+                std::cerr << "[WARN] " << warning << '\n';
+            for (const auto &[target, dependents] : removal.blockers)
+            {
+                std::cerr << "[WARN] --force: " << target << " is still needed by";
+                for (const std::string &dependent : dependents)
+                    std::cerr << ' ' << dependent;
+                std::cerr << '\n';
+            }
+            for (const std::string &node_id : removal.cascaded)
+                std::cout << "[DEPENDENT] " << node_id << " will be removed too\n";
+            for (const std::string &node_id : removal.orphans)
+                std::cout << "[ORPHAN]    " << node_id << " is no longer needed\n";
+            const alfs::runner::RemovalResult removed =
+                alfs::runner::execute_package_removal(removal, remove_options);
+            std::cout << (remove_options.dry_run ? "Would remove " : "Removed ")
+                      << removed.removed.size() << " package(s)";
+            if (!remove_options.dry_run)
+                std::cout << " and " << removed.entries_removed << " filesystem entries";
+            std::cout << ".\n";
+            if (!remove_options.dry_run && !removed.removed.empty())
+                std::cout << "Run ldconfig inside the target system to refresh "
+                             "the shared-library cache.\n";
         }
         else if (*check_cmd)
         {

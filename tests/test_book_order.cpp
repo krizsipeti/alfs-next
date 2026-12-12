@@ -1180,10 +1180,14 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
     require(
         dependency_patterns->dependencies.required ==
             std::vector<std::string>{
-                "fuse3", "gdk-pixbuf", "json-glib", "pipewire", "dbus",
+                "fuse3", "gdk-pixbuf", "json-glib", "pipewire",
                 "required-primary"},
-        "Required dependencies should omit nodep, examples, admonitions, "
+        "Required dependencies should omit nodep, runtime, examples, admonitions, "
         "inactive revisions, and non-overview paragraphs");
+    require(
+        dependency_patterns->dependencies.runtime_required ==
+            std::vector<std::string>{"dbus"},
+        "role=\"runtime\" links should be recorded as post-install dependencies");
     require(
         dependency_patterns->dependencies.recommended ==
             std::vector<std::string>{

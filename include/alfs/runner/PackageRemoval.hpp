@@ -1,0 +1,102 @@
+#pragma once
+
+#include "alfs/runner/InstalledDatabase.hpp"
+#include <cstddef>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace alfs::runner
+{
+    /// @brief Controls how installed packages are removed from a target rootfs.
+    struct RemovalOptions
+    {
+        /// @brief Target root filesystem containing `/var/lib/alfs/installed.json`.
+        std::filesystem::path rootfs_dir = "/mnt/lfs";
+        /// @brief Build log directory holding `manifests/` and `build-state.json`.
+        std::filesystem::path log_dir = "./logs";
+        /// @brief Also remove installed packages that depend on the requested ones.
+        bool recursive = false;
+        /// @brief Also remove implicitly installed dependencies nothing needs anymore.
+        bool autoremove = false;
+        /// @brief Ignore reverse dependencies, missing manifests, and base-system guards.
+        bool force = false;
+        /// @brief Only report what would be removed.
+        bool dry_run = false;
+    };
+
+    /// @brief Describes a validated removal before anything is touched.
+    struct RemovalPlan
+    {
+        /// @brief Packages to remove, dependents before their dependencies.
+        std::vector<std::string> packages;
+        /// @brief Dependents added because `recursive` was requested.
+        std::vector<std::string> cascaded;
+        /// @brief Unneeded implicit dependencies added because `autoremove` was requested.
+        std::vector<std::string> orphans;
+        /// @brief Installed packages that still need a package of the removal set.
+        std::map<std::string, std::vector<std::string>> blockers;
+        /// @brief Packages in the removal set without a file manifest.
+        std::vector<std::string> missing_manifests;
+        /// @brief Non-fatal notes for the user.
+        std::vector<std::string> warnings;
+    };
+
+    /// @brief Summarizes an executed removal.
+    struct RemovalResult
+    {
+        /// @brief Packages whose files and records were removed, in order.
+        std::vector<std::string> removed;
+        /// @brief Total filesystem entries deleted from the rootfs.
+        std::size_t entries_removed = 0;
+    };
+
+    /// @brief Returns the manifest path the executor uses for a package node.
+    ///
+    /// @param log_dir Build log directory.
+    /// @param node_id Fully qualified package node ID.
+    /// @return `<log_dir>/manifests/<sanitized node id>.json`.
+    /// @throws None.
+    [[nodiscard]] std::filesystem::path package_manifest_path(
+        const std::filesystem::path &log_dir,
+        std::string_view node_id);
+
+    /// @brief Validates a removal request and computes the complete removal set.
+    ///
+    /// @details Requested packages must be recorded in the installed database.
+    /// Unless `force` is set, LFS/MLFS base packages are refused, packages
+    /// without a file manifest are refused, and the removal is refused while
+    /// other installed packages (build-time or runtime) still depend on a
+    /// package being removed; with `recursive`, those dependents are added to
+    /// the removal set instead. With `autoremove`, implicitly installed
+    /// non-base packages that nothing else needs any longer are added too.
+    ///
+    /// @param database Installed package database of the target.
+    /// @param requested Fully qualified package node IDs to remove.
+    /// @param options Removal settings.
+    /// @return Validated removal plan; `blockers` is empty unless `force` is set.
+    /// @throws std::runtime_error If the request cannot be satisfied safely.
+    [[nodiscard]] RemovalPlan plan_package_removal(
+        const InstalledDatabase &database,
+        const std::vector<std::string> &requested,
+        const RemovalOptions &options);
+
+    /// @brief Removes the planned packages' files, manifests, and records.
+    ///
+    /// @details Files still listed by another remaining manifest, files the
+    /// package only modified, and files changed after installation are kept.
+    /// Each removed package is dropped from `installed.json` and from the
+    /// resume checkpoint so a later `build --resume` or `add` reinstalls it.
+    /// With `dry_run` nothing is changed.
+    ///
+    /// @param plan Plan returned by plan_package_removal().
+    /// @param options Removal settings.
+    /// @return Summary of removed packages and filesystem entries.
+    /// @throws std::runtime_error If a manifest, the database, or the checkpoint
+    ///         cannot be read or written, or a manifest path escapes the rootfs.
+    RemovalResult execute_package_removal(
+        const RemovalPlan &plan,
+        const RemovalOptions &options);
+} // namespace alfs::runner

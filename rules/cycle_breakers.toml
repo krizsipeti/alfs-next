@@ -3,6 +3,14 @@
 # Optional configure flags: configure_flags for autotools, meson_flags for Meson,
 # cmake_flags for CMake. Legacy extra_configure_flags is used when the detected
 # configure tool has no non-empty tool-specific flag list.
+#
+# A rule only fires when the cycle is active for the configured dependency
+# classes: `before` must reference `target`, and `target` must reference
+# `before`, through required (or enabled recommended/optional) edges. Links the
+# books mark role="runtime" ("Postinstall") never create build-order edges, so
+# rules for such pairs stay inert with current books but remain for older,
+# pinned book revisions. Whenever a pass-1 node is scheduled, the complete
+# `before` package is scheduled as well and rebuilt after `target`.
 
 [[break]]
 target = "blfs:systemd"
@@ -22,13 +30,6 @@ before = "blfs:freetype2"
 pass1_id = "blfs:freetype2-pass1"
 configure_flags = ["--without-harfbuzz"]
 meson_flags = ["-Dharfbuzz=disabled"]
-
-[[break]]
-target = "blfs:libdrm"
-before = "blfs:libva"
-pass1_id = "blfs:libva-pass1"
-meson_flags = ["-Dwith_glx=no"]
-configure_flags = ["--disable-glx"]
 
 [[break]]
 target = "blfs:mesa"

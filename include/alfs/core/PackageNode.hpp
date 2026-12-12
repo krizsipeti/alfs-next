@@ -70,13 +70,27 @@ namespace alfs::core
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(BuildStep, role, commands, allow_failure, resume_unit)
     };
 
+    /// @brief Dependency references of one package, grouped by book classification.
+    ///
+    /// @details The `runtime_*` lists hold links marked `role="runtime"`
+    /// (BLFS "Postinstall" dependencies). They are scheduled with the package
+    /// but impose no build-order edge, because they only have to be present
+    /// once the package is installed.
     struct DependencySet
     {
         std::vector<std::string> required;
         std::vector<std::string> recommended;
         std::vector<std::string> optional;
+        /// @brief Required post-install (runtime) dependencies.
+        std::vector<std::string> runtime_required;
+        /// @brief Recommended post-install (runtime) dependencies.
+        std::vector<std::string> runtime_recommended;
+        /// @brief Optional post-install (runtime) dependencies.
+        std::vector<std::string> runtime_optional;
 
-        NLOHMANN_DEFINE_TYPE_INTRUSIVE(DependencySet, required, recommended, optional)
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
+            DependencySet, required, recommended, optional,
+            runtime_required, runtime_recommended, runtime_optional)
     };
 
     /// @brief Stores the build inputs and dependencies for a package node in a build plan.
@@ -84,6 +98,9 @@ namespace alfs::core
     {
         std::string node_id;
         std::string xml_id;
+        /// @brief Basename of the rendered HTML page (from `<?dbhtml filename?>`)
+        ///        when it differs from `xml_id`; external `ulink` references use it.
+        std::string html_name;
         std::string name;
         std::vector<std::string> menu_path;
         std::string version;
@@ -99,6 +116,9 @@ namespace alfs::core
         std::vector<std::string> dependency_sections;
         std::map<std::string, std::string> env_overrides;
         std::vector<std::string> resolved_dependencies;
+        /// @brief Scheduled post-install (runtime) dependencies; informational
+        ///        only, they are not part of the build hash or the build order.
+        std::vector<std::string> resolved_runtime_dependencies;
         std::vector<BuildStep> steps;
         std::string env_preamble;
 
@@ -127,9 +147,9 @@ namespace alfs::core
 
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
             PackageNode,
-            node_id, xml_id, name, menu_path, version, book, pass, buildable, auto_schedule,
+            node_id, xml_id, html_name, name, menu_path, version, book, pass, buildable, auto_schedule,
             context, artifacts, dependencies, dependency_sections, env_overrides,
-            resolved_dependencies, steps, env_preamble, estimated_disk_mb, estimated_sbu,
+            resolved_dependencies, resolved_runtime_dependencies, steps, env_preamble, estimated_disk_mb, estimated_sbu,
             create_snapshot_after)
     };
 

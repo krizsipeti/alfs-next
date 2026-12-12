@@ -4,7 +4,7 @@
 
 Chroot package build commands automatically use Meson's `--wrap-mode=nodownload` for `meson setup` and CMake's `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` for configure invocations unless the command already supplies the setting. These defaults prevent configure steps from trying to fetch optional projects in the network-isolated build environment.
 
-Cycle-breaker TOML entries accept `configure_target = "primary"` (the default) to apply configure flags only to the first configure invocation in a pass-1 recipe, or `configure_target = "all"` to apply them to every matching invocation. `rules/optional_flags.toml` records conditional optional-dependency fallbacks for BLFS packages.
+Cycle-breaker TOML entries accept `configure_target = "primary"` (the default) to apply configure flags only to the first command block that contains a configure invocation in a pass-1 recipe, or `configure_target = "all"` to apply them to every matching invocation. A rule only fires when the cycle is really active for the configured dependency classes (`before` references `target` and `target` references `before`); whenever a pass-1 node is scheduled, the complete package is scheduled too and rebuilt after the cycle partner. `rules/optional_flags.toml` records conditional optional-dependency fallbacks for BLFS packages. CMake flags are only injected into configure invocations, never into `cmake --build`, `cmake --install`, `cmake -E`, or `cmake -P`.
 
 
 `alfs-next` is a C++20 command-line tool for selecting packages from the Linux
@@ -54,6 +54,8 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
+Without an explicit `-DCMAKE_BUILD_TYPE`, an optimized `RelWithDebInfo` build
+is configured, because unoptimized builds parse the books several times slower.
 The CLI executable is `build/alfs-builder`. Display available commands and
 options with:
 
@@ -118,8 +120,8 @@ as Book & Target, Build & Layout, and System & Image groups; selecting a categor
 opens its own scrollable submenu with `(Top) -> Settings -> ...` breadcrumbs.
 Each submenu groups related controls, and `Esc`, `Backspace`, or its back entry
 returns to the Settings Main Menu.
-Pressing `/` in the package browser opens a compact `SEARCH PACKAGES` modal
-overlay without giving up a permanent search row: typing filters the list live,
+Pressing `/` in the package browser opens a compact `SEARCH PACKAGES` dialog
+docked at the top right (so it never hides the results) without giving up a permanent search row: typing filters the list live,
 `Enter` (or `ArrowDown`) applies the filter and returns to the list, and `Esc`
 clears the filter and closes the modal. While a filter is active, a
 `[Filter: "..."]` badge in the book/breadcrumb header shows the query, and
@@ -128,7 +130,7 @@ Search results are global across books and temporarily leave the hierarchical
 folder path. Clearing search, pressing Escape after editing, or pressing
 Backspace outside a text field restores the saved folder path and selection;
 selected-only mode can be combined with search filtering. When a package list
-is longer than the screen, `blfs-tool`-style `^^^^^^^^^^^` / `vvvvvvvvvvv`
+is longer than the screen, `▲▲▲▲▲▲▲▲▲▲▲` / `▼▼▼▼▼▼▼▼▼▼▼`
 indicator rows above and below the list show whether more entries exist in
 either direction.
 In the package browser, `a`/`n` select or deselect every non-base package below
@@ -136,7 +138,18 @@ the focused folder, and `g` opens the real folder containing a focused package
 from search or selected-only results. Use `h`/`j`/`k`/`l` to navigate folders
 and entries, and `G` to move to the last entry. Press `?` on a package for a
 scrollable package and dependency-chain inspector; Escape, `q`, or `?` closes
-it. `s` toggles selected-only mode, and F10 saves and exits.
+it. `s` toggles selected-only mode, `i` (or F9) toggles the inspector pane, and
+F10 saves and exits. The layout adapts to the terminal size: the inspector is
+shown automatically from 100 columns (about 40% of the width, 36–72 columns)
+until `i` overrides it; below 100 columns the title badge is hidden, the
+status summary and the key hints shorten to what fits, below 80 columns the
+buttons use short labels, settings inputs line up in one column, and windows
+smaller than 60x16 show a "Terminal too small" notice. The inspector and the `?` details list every dependency
+with its state (`[X]` selected, `[D]` pulled in, `[B]` base, `[ ]` not selected,
+`[?]` not buildable), including runtime (post-install) dependencies. The bottom
+bar shows context-sensitive key hints. Pressing Esc at the top level asks for
+confirmation (`Y` discard, `S` save & exit, `N` keep editing) instead of
+silently discarding the session.
 The package inspector shows documented estimated build time in SBU and
 installed disk space when available, and the status bar updates both totals as
 packages and recommended or optional dependencies are selected.
@@ -174,7 +187,14 @@ non-package sections with executable commands are scheduled when selected or
 referenced by a package. References to sections without executable commands
 are reported as warnings and are not scheduled.
 Package dependencies come only from `required`, `recommended`, and `optional`
-paragraphs in the package overview. The parser ignores admonitions, inactive
+paragraphs in the package overview. Links marked `role="runtime"` (the books'
+"Postinstall"/"runtime" dependencies such as `cups-filters` for CUPS or
+`harfbuzz` for FreeType) are scheduled with the package but add no build-order
+edge, which removes artificial cycles. External `ulink` references to rendered
+pages such as `x7lib.html` are mapped to their section (`xorg7-lib`) through the
+page's `<?dbhtml filename?>` instruction. When a short reference matches several
+books, the inactive LFS/MLFS base and (outside the `glfs` profile) GLFS are
+ignored, and the profile's companion book (GLFS for `glfs`, otherwise BLFS) wins. The parser ignores admonitions, inactive
 revisions, and `xref role="nodep"` links; illustrative links introduced by
 “such as”, “for example”, or “e.g.” are not scheduled. Nested itemized-list
 items are evaluated separately, and disjunctive `or`/`and/or` alternatives
@@ -356,6 +376,10 @@ verified cache or downloaded and checksum-verified; multiple missing artifacts
 for one package can download concurrently (up to four at a time). This
 just-in-time preparation happens before entering the network-isolated sandbox,
 and unchanged packages skipped by `--resume` do not fetch or copy artifacts.
+Grouped pages (Xorg libraries, applications, fonts, ...) download their
+tarballs with `wget` in their "Downloading" section; inside the network-less
+sandbox that command is replaced by one that links the already verified
+artifacts into the page's download directory (for example `/sources/lib`).
 Single-package source archives are extracted into the sources directory;
 package commands explicitly enter the extracted directory and return to
 `sources/` before successful cleanup. A failed package keeps its extracted
@@ -450,7 +474,7 @@ target rootfs, and checkpoint directory respectively. The report includes the
 plan's total estimated SBU and the remaining estimate for nodes that will build
 or rebuild, as well as total and remaining estimated installed disk space.
 
-## Inspect installed packages and add packages
+## Inspect, add, and remove installed packages
 
 Every package node completed by `build` or `add` is recorded in the target
 system at `/var/lib/alfs/installed.json`. The database travels with
@@ -478,6 +502,22 @@ packages in the resolved add-on plan.
 ./build/alfs-builder add blfs:ffmpeg --config distro.toml --rootfs /mnt/lfs
 ./build/alfs-builder add glfs:mangohud --config distro.toml --rootfs /mnt/lfs \
   --logs ./logs --no-export
+```
+
+Remove packages with `remove`. It uses the per-package file manifests in
+`logs/manifests/`, so file tracking must have been enabled when the packages
+were installed. Files still listed by another package's manifest, files the
+package only modified (for example `/etc/shells`), and files changed after
+installation are kept. Removal is refused while other installed packages still
+need a package (build-time or runtime dependency); `--recursive` removes those
+dependents too, `--autoremove` also removes implicitly installed dependencies
+nothing needs any longer, `--dry-run` only reports, and `--force` overrides the
+safety checks. Removed packages are dropped from `installed.json` and from the
+resume checkpoint, so `add` or `build --resume` installs them again later:
+
+```sh
+./build/alfs-builder remove blfs:xterm --rootfs /mnt/lfs --logs ./logs --dry-run
+./build/alfs-builder remove blfs:xterm --rootfs /mnt/lfs --logs ./logs --autoremove
 ```
 
 Generate an actual-versus-estimated build report from the same checkpoint:
@@ -528,6 +568,7 @@ the build `sources` directory.
 | `status` | Inspect progress, preview `--resume` actions, and report total/remaining SBU and disk space (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |
 | `report` | Compare estimated and measured package time/SBU and rootfs disk deltas (`--plan`, `--rootfs`, `--logs`, `--all`) |
 | `files` | List installed files recorded for a package (`<node_id>`, `--logs`, `--json`) |
+| `remove` | Uninstall packages using their manifests (`<node_id>...`, `--rootfs`, `--logs`, `--recursive`, `--autoremove`, `--force`, `--dry-run`) |
 | `owner` | Find which package manifest owns a rootfs path (`<path>`, `--logs`) |
 | `pack` | Export binary packages (`tar.zst`, `deb`, `pacman`) from saved manifests (`--plan`, `--rootfs`, `--logs`, `--format`, `--out`) |
 | `image` | Create a rootless bootable GPT disk image from a built rootfs (`--plan`, `--rootfs`, `--logs`, `--output`, `--format`, `--boot`, `--size`, `--esp-size`, `--cmdline`, `--no-initramfs`, `--dry-run`) |

@@ -163,7 +163,9 @@ std::string expand_installation_xincludes(
     const EntityResolver &entities)
 {
     pugi::xml_document doc;
-    if (!doc.load_string(xml.c_str()))
+    // Keep processing instructions such as <?dbhtml filename="x7lib.html"?>;
+    // the loader uses them to map rendered page names to section ids.
+    if (!doc.load_string(xml.c_str(), pugi::parse_default | pugi::parse_pi))
         return xml;
     std::set<std::filesystem::path> active_includes{
         std::filesystem::weakly_canonical(source_path)};
