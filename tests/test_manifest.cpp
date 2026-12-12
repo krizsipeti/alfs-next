@@ -434,7 +434,9 @@ int main()
     pkg_b.steps = {alfs::core::BuildStep{
         alfs::core::CommandRole::Install,
         {"echo ready > /root/aliases-ready; "
-         "while [ ! -e /root/aliases-continue ]; do :; done; "
+         // Bounded busy wait: the test chroot only has bash (no sleep).
+         "_alfs_wait=0; while [ ! -e /root/aliases-continue ] && "
+         "[ $_alfs_wait -lt 5000000 ]; do _alfs_wait=$((_alfs_wait + 1)); done; "
          "echo common-b > /usr/bin/common"}, false, {}}};
     alfs::core::BuildPlan plan_b;
     init_test_plan(plan_b);
@@ -470,7 +472,13 @@ int main()
 
     std::ostringstream captured_cerr;
     std::streambuf *old_cerr = std::cerr.rdbuf(captured_cerr.rdbuf());
-    const bool pkg_b_ok = Executor(rebuild_opts).execute_plan(plan_b);
+    // This scenario changes the rootfs from the host while the package runs
+    // (usr-merge aliases appear mid-build). Only snapshot tracking can observe
+    // that: an overlay deliberately isolates the package from such changes,
+    // and the host would never see /root/aliases-ready in its upper layer.
+    BuildOptions snapshot_opts = rebuild_opts;
+    snapshot_opts.tracking_method = TrackingMethod::Snapshot;
+    const bool pkg_b_ok = Executor(snapshot_opts).execute_plan(plan_b);
     std::cerr.rdbuf(old_cerr);
     alias_setup.join();
     assert(pkg_b_ok);
