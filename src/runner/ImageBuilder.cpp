@@ -1,4 +1,5 @@
 #include "alfs/runner/ImageBuilder.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include <algorithm>
 #include <array>
@@ -697,19 +698,8 @@ namespace alfs::runner
         write_newc(tree, raw_archive);
         if (!output_file.parent_path().empty())
             std::filesystem::create_directories(output_file.parent_path());
-        if (executable_exists("zstd"))
-        {
-            if (run_process({"zstd", "-q", "-f", raw_archive.string(), "-o", output_file.string()}) != 0)
-                throw std::runtime_error("zstd failed to compress the initramfs.");
-        }
-        else if (executable_exists("gzip"))
-        {
-            if (run_process({"gzip", "-f", raw_archive.string()}) != 0)
-                throw std::runtime_error("gzip failed to compress the initramfs.");
-            std::filesystem::rename(raw_archive.string() + ".gz", output_file);
-        }
-        else
-            throw std::runtime_error("Initramfs generation requires zstd or gzip on the host.");
+        // zstd-compressed initramfs images need Linux 5.9 or newer on the target.
+        compress_file_zstd(raw_archive, output_file);
     }
 
     /// @brief Stages a root filesystem and builds the requested disk layout.

@@ -1,4 +1,5 @@
 #include "alfs/runner/HostTools.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include <algorithm>
 #include <array>
@@ -59,16 +60,6 @@ namespace alfs::runner
             // Core: build, add, remove.
             {"Bubblewrap", {"bwrap"}, {"--version"}, "0.8.0", "", ToolFeature::Core, true,
              "build sandbox; --disable-userns needs 0.8.0"},
-            {"GNU tar", {"tar"}, {"--version"}, "1.31", "GNU tar", ToolFeature::Core, true,
-             "source unpacking and archives (--xattrs/--acls, .tar.zst detection)"},
-            {"XZ Utils", {"xz"}, {"--version"}, "5.0", "", ToolFeature::Core, true,
-             ".tar.xz sources"},
-            {"gzip", {"gzip"}, {"--version"}, "1.3", "", ToolFeature::Core, true,
-             ".tar.gz/.tgz sources, initramfs fallback"},
-            {"bzip2", {"bzip2"}, {"--version"}, "1.0", "", ToolFeature::Core, true,
-             ".tar.bz2 sources"},
-            {"Zstandard", {"zstd"}, {"--version"}, "1.3", "", ToolFeature::Core, true,
-             "rootfs and package archives, .tar.zst sources, initramfs"},
             {"Bash", {"bash"}, {"--version"}, "3.2", "", ToolFeature::Core, true,
              "book host-requirement script and host-side build steps"},
             // Overlay file tracking.
@@ -414,6 +405,29 @@ namespace alfs::runner
             return result;
         }
 
+        /// @brief Reports the linked libarchive and its compressors.
+        HostCheckResult check_archive_library()
+        {
+            HostCheckResult result;
+            result.label = "Archive library";
+            result.feature = ToolFeature::Core;
+            result.found = archive_library_version();
+            result.version = extract_version(result.found).value_or("");
+            const std::vector<std::string> missing = missing_archive_filters();
+            if (missing.empty())
+            {
+                result.detail = "sources, archives, and initramfs are handled in-process";
+                return result;
+            }
+            std::string names;
+            for (const std::string &name : missing)
+                names += (names.empty() ? "" : ", ") + name;
+            result.status = CheckStatus::Failed;
+            result.detail = "libarchive lacks built-in " + names +
+                            " support; rebuild with -DALFS_BUNDLED_ARCHIVE=ON";
+            return result;
+        }
+
         /// @brief Checks that the prebuilt rootless ownership recorder is installed.
         HostCheckResult check_ownership_recorder()
         {
@@ -561,6 +575,8 @@ namespace alfs::runner
                 if (requirement.feature == feature)
                     results.push_back(check_tool(requirement, search_path));
             }
+            if (feature == ToolFeature::Core)
+                results.push_back(check_archive_library());
             if (feature == ToolFeature::Core && options.rootless)
                 results.push_back(check_ownership_recorder());
             if (!options.functional)

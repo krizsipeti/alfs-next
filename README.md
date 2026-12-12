@@ -16,8 +16,16 @@ dependencies into a build plan, and executing that plan.
 ## Requirements
 
 Building alfs-next needs Linux, a C11 and C++20 compiler (tested with GCC 13),
-CMake 3.20 or newer, and the OpenSSL (libcrypto) and libcurl development files.
-FTXUI, pugixml, nlohmann/json, toml++, and CLI11 are bundled in `third_party/`.
+CMake 3.20 or newer, and the OpenSSL (libcrypto) and libcurl development
+files. FTXUI, pugixml, nlohmann/json, toml++, and CLI11 are bundled in
+`third_party/`, and so are libarchive 3.8.11, zlib 1.3.1, bzip2 1.0.8,
+xz/liblzma 5.8.5, and zstd 1.5.7: CMake builds them as static libraries (the first build takes a
+minute longer) and links them into `alfs-builder`. Unpacking sources and
+writing the rootfs archive, binary packages, and the initramfs all happen
+in-process, so the host needs no `tar`, `xz`, `gzip`, `bzip2`, or `zstd`
+program for alfs-next itself. `-DALFS_BUNDLED_ARCHIVE=OFF` uses the system
+libarchive instead (it must have built-in gzip, bzip2, xz, and zstd support;
+`doctor` checks that).
 All downloads (builds, `prefetch`, kernel firmware) go through the linked
 libcurl, and the rootless ownership recorder (`libalfs_chown_shim.so`, an
 `LD_PRELOAD` library that records `chown` calls of staged chroot steps) is
@@ -34,8 +42,7 @@ before they change anything (`--skip-tool-check` skips them).
 | --- | --- | --- | --- |
 | core | Linux kernel | 4.9 | rootless sandbox (`bwrap --disable-userns`); unprivileged user namespaces must be allowed |
 | core | `bwrap` (Bubblewrap) | 0.8.0 | build sandbox |
-| core | GNU `tar` | 1.31 | sources and archives (`--xattrs`, `--acls`, `.tar.zst`) |
-| core | `xz`, `gzip`, `bzip2`, `zstd` | 5.0, 1.3, 1.0, 1.3 | compressed sources, rootfs and package archives, initramfs |
+| core | libarchive (linked) | gzip, bzip2, xz, zstd built in | reported by `doctor` as "Archive library" |
 | core | `bash` | 3.2 | the book's host-requirement script, host-side build steps |
 | core (recommended) | `libalfs_chown_shim.so` | built with alfs-next | rootless ownership recorder, found next to `alfs-builder`, in `../libexec/alfs-next/`, or via `ALFS_CHOWN_SHIM`; without it staged files are owned by root |
 | overlay (recommended) | Linux kernel | 5.11 | overlay mounts in user namespaces |
@@ -49,7 +56,8 @@ before they change anything (`--skip-tool-check` skips them).
 | live | `setpriv` (util-linux) | 2.24 | unprivileged steps on the running system |
 
 The LFS/MLFS host requirements of the books themselves (compiler, binutils,
-coreutils, and so on, and the book's own minimum kernel) are a separate check:
+coreutils, `tar` and `xz` for the cross-toolchain chapters, and so on, and the
+book's own minimum kernel) are a separate check:
 `alfs-builder check --book lfs` runs the book's `version-check.sh`, and `build`
 runs it before the first package.
 
@@ -77,6 +85,13 @@ If you already cloned without submodules:
 ```sh
 git submodule update --init --recursive
 ```
+
+The archive libraries are pinned submodules under `third_party/`:
+`libarchive` (v3.8.11), `zlib` (v1.3.1), `bzip2` (bzip2-1.0.8, from
+sourceware.org; it ships only a Makefile, so `cmake/bzip2/CMakeLists.txt`
+builds its library), `xz` (v5.8.5), and `zstd` (v1.5.7).
+When updating one, check its release notes and keep the versions in this
+README and in `cmake/BundledArchive.cmake` in sync.
 
 ## Build and test
 

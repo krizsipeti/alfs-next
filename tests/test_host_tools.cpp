@@ -97,8 +97,7 @@ int main()
                 "requirements explain themselves");
         programs.insert(programs.end(), requirement.programs.begin(), requirement.programs.end());
     }
-    for (const char *program : {"bwrap", "tar", "xz", "gzip", "bzip2", "zstd", "bash", "git",
-                                "sfdisk", "mkfs.ext4", "debugfs", "mkfs.vfat", "mmd",
+    for (const char *program : {"bwrap", "bash", "git", "sfdisk", "mkfs.ext4", "debugfs", "mkfs.vfat", "mmd",
                                 "mcopy", "grub-mkstandalone", "grub-mkimage", "grub-bios-setup",
                                 "qemu-img", "setpriv"})
         require(std::find(programs.begin(), programs.end(), program) != programs.end(),
@@ -137,15 +136,24 @@ int main()
     require(result_for(results, "Bubblewrap (overlays)", ToolFeature::Overlay).status ==
                 CheckStatus::Warning,
             "bwrap 0.9.0 lacks --overlay");
-    require(result_for(results, "GNU tar", ToolFeature::Core).status == CheckStatus::Failed,
-            "BusyBox tar is not GNU tar");
-    require(result_for(results, "bzip2", ToolFeature::Core).status == CheckStatus::Failed,
-            "a missing required program fails");
+    // Archives and compression are handled in-process by the bundled
+    // libarchive: the host needs none of these programs.
+    for (const char *program : {"tar", "xz", "gzip", "bzip2", "zstd"})
+        require(std::find(programs.begin(), programs.end(), program) == programs.end(),
+                std::string("no host requirement for ") + program);
+    require(result_for(results, "Bash", ToolFeature::Core).status == CheckStatus::Ok,
+            "bash 5.2 is fine");
     // Downloads use the linked libcurl and the ownership recorder is built
     // with alfs-builder: neither curl nor a C compiler is a host requirement.
     for (const char *program : {"curl", "cc", "gcc", "clang"})
         require(std::find(programs.begin(), programs.end(), program) == programs.end(),
                 std::string("no host requirement for ") + program);
+    const HostCheckResult &archive_library =
+        result_for(results, "Archive library", ToolFeature::Core);
+    require(archive_library.status == CheckStatus::Ok &&
+                archive_library.found.find("libzstd") != std::string::npos &&
+                archive_library.found.find("liblzma") != std::string::npos,
+            "the linked libarchive brings its own compressors");
     const HostCheckResult &recorder =
         result_for(results, "Ownership recorder", ToolFeature::Core);
     require(recorder.status == CheckStatus::Ok &&
@@ -153,13 +161,11 @@ int main()
             "the prebuilt ownership recorder is found in the build tree");
     require(result_for(results, "Git", ToolFeature::Fetch).status == CheckStatus::Failed,
             "git older than 2.23 cannot switch branches");
-    require(result_for(results, "Zstandard", ToolFeature::Core).status == CheckStatus::Ok,
-            "zstd 1.5.5 is fine");
     require(!host_checks_passed(results), "failures fail the check");
     const std::string report = format_host_checks(results);
     require(report.find("[core]") != std::string::npos &&
-                report.find("FAIL  GNU tar") != std::string::npos &&
-                report.find("is not GNU tar") != std::string::npos,
+                report.find("FAIL  Git") != std::string::npos &&
+                report.find("older than 2.23") != std::string::npos,
             "the report names the problems");
 
     // Live mode has no user-namespace requirements but needs setpriv.

@@ -65,27 +65,6 @@ namespace alfs::runner
     [[nodiscard]] ArchiveAccountNames load_archive_account_names(
         const std::filesystem::path &rootfs);
 
-    /// @brief Rewrites POSIX/PAX tar headers in `input_tar` with ownership from `ownership` and `account_names`.
-    ///
-    /// Archive member headers are decoded with octal and GNU base-256 numeric
-    /// fields, and PAX (`x`), GNU long-name (`L`) and GNU long-link (`K`)
-    /// extension headers are carried over so the member path is resolved before
-    /// ownership lookup. Rewritten members receive octal `uid`/`gid` fields,
-    /// 32-byte `uname`/`gname` names resolved from `account_names`, and a PAX
-    /// ownership extension injecting `uid`, `gid`, `uname` and `gname` records so
-    /// archives stay correct for IDs that overflow the header fields.
-    ///
-    /// @param input_tar Path to the input POSIX tar archive.
-    /// @param output_tar Path to the output ownership-rewritten tar archive.
-    /// @param ownership Map from normalized in-chroot path to ArchiveOwnership.
-    /// @param account_names Map of numeric UIDs/GIDs to account names.
-    /// @throws std::runtime_error If reading, rewriting, or writing the tar archive fails.
-    void rewrite_tar_ownership(
-        const std::filesystem::path &input_tar,
-        const std::filesystem::path &output_tar,
-        const std::map<std::string, ArchiveOwnership> &ownership,
-        const ArchiveAccountNames &account_names);
-
     /// @brief Exports a binary package from a PackageManifest and rootfs.
     ///
     /// @param node PackageNode metadata for naming, version, and description.

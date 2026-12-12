@@ -1,4 +1,5 @@
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
@@ -179,32 +180,6 @@ namespace alfs::runner
                 }
             }
             return removed_count;
-        }
-
-        int run_command(const std::vector<std::string> &args)
-        {
-            pid_t pid = fork();
-            if (pid < 0)
-                throw std::runtime_error("Unable to start command '" + args.front() + "'.");
-            if (pid == 0)
-            {
-                std::vector<char *> argv;
-                argv.reserve(args.size() + 1);
-                for (const auto &arg : args)
-                    argv.push_back(const_cast<char *>(arg.c_str()));
-                argv.push_back(nullptr);
-                execvp(argv.front(), argv.data());
-                std::perror(args.front().c_str());
-                _exit(127);
-            }
-
-            int status = 0;
-            while (waitpid(pid, &status, 0) < 0)
-            {
-                if (errno != EINTR)
-                    throw std::runtime_error("Unable to wait for artifact exporter.");
-            }
-            return WIFEXITED(status) ? WEXITSTATUS(status) : 128;
         }
 
         /// @brief Creates a safe filename component from a package identifier.
@@ -1934,46 +1909,41 @@ done
             }
 
             const fs::path temporary_file = staging_dir / "rootfs.tar.zst";
-            const fs::path raw_tar_file = staging_dir / "rootfs.tar";
-            const fs::path rewritten_tar_file =
-                staging_dir / "rootfs-owned.tar";
-
-            const int rc = run_command({
-                "tar", "--format=posix", "--numeric-owner", "--owner=0",
-                "--group=0", "--xattrs", "--acls",
-                "--exclude=./sources", "--exclude=./var/lib/alfs/lock",
-                "--exclude=./var/lib/alfs/overlay",
-                "-cpf", raw_tar_file.string(),
-                "-C", rootfs.string(), ".",
-                "-C", staging_dir.string(), "ALFS-BUILD.json"});
-            if (rc != 0)
-            {
-                std::error_code ec;
-                fs::remove_all(staging_dir, ec);
-                throw std::runtime_error("Failed to create root filesystem archive (tar exit code " +
-                                         std::to_string(rc) + ").");
-            }
             try
             {
-                rewrite_tar_ownership(
-                    raw_tar_file, rewritten_tar_file, ownership, account_names);
+                // Owners come from the rootless ownership map (0:0 otherwise),
+                // names from the target's own passwd and group files.
+                const auto owner_of = [&](const std::string &path)
+                {
+                    ArchiveEntryOwner owner;
+                    if (const auto recorded = ownership.find(path); recorded != ownership.end())
+                    {
+                        owner.uid = recorded->second.uid;
+                        owner.gid = recorded->second.gid;
+                    }
+                    if (const auto user = account_names.users.find(owner.uid);
+                        user != account_names.users.end())
+                        owner.uname = user->second;
+                    if (const auto group = account_names.groups.find(owner.gid);
+                        group != account_names.groups.end())
+                        owner.gname = group->second;
+                    return owner;
+                };
+                const auto excluded = [](const std::string &path)
+                {
+                    return path == "/sources" || path == "/var/lib/alfs/lock" ||
+                           path == "/var/lib/alfs/overlay";
+                };
+                TarWriter writer(temporary_file, ArchiveCompression::Zstd);
+                writer.add_tree(rootfs, ".", excluded, owner_of);
+                writer.add_path(metadata_path, "ALFS-BUILD.json", ArchiveEntryOwner{});
+                writer.close();
             }
             catch (...)
             {
                 std::error_code cleanup_error;
                 fs::remove_all(staging_dir, cleanup_error);
                 throw;
-            }
-            const int compression_rc = run_command({
-                "zstd", "-q", "-f", "-o", temporary_file.string(),
-                rewritten_tar_file.string()});
-            if (compression_rc != 0)
-            {
-                std::error_code ec;
-                fs::remove_all(staging_dir, ec);
-                throw std::runtime_error(
-                    "Failed to compress the root filesystem archive (zstd exit code " +
-                    std::to_string(compression_rc) + ").");
             }
             if (!fs::is_regular_file(temporary_file) || fs::file_size(temporary_file) == 0)
             {
@@ -3199,13 +3169,15 @@ done
 
                     const std::filesystem::path archive_path =
                         opts_.sources_dir / primary_archive->filename;
-                    const int extract_rc = run_command({
-                        "tar", "-xf", archive_path.string(), "-C",
-                        opts_.sources_dir.string()});
-                    if (extract_rc != 0)
-                        throw std::runtime_error(
-                            "Unable to extract " + primary_archive->filename +
-                            " (tar exit code " + std::to_string(extract_rc) + ").");
+                    try
+                    {
+                        extract_archive(archive_path, opts_.sources_dir);
+                    }
+                    catch (const std::exception &error)
+                    {
+                        throw std::runtime_error("Unable to extract " +
+                                                 primary_archive->filename + ": " + error.what());
+                    }
 
                     std::vector<std::filesystem::path> new_directories;
                     for (const auto &entry :

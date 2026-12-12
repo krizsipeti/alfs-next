@@ -33,6 +33,7 @@ target_include_directories(CLI11 INTERFACE third_party/CLI11/include)
 find_package(OpenSSL REQUIRED)
 find_package(CURL REQUIRED)
 find_package(Threads REQUIRED)
+include(cmake/BundledArchive.cmake)
 
 # --- 3. Rootless Ownership Recorder ---
 # LD_PRELOAD library bound into staged chroot steps; it records chown calls
@@ -81,6 +82,7 @@ add_library(alfs_core STATIC
     src/runner/OverlayTracking.cpp
     src/runner/HostTools.cpp
     src/runner/HttpDownload.cpp
+    src/runner/ArchiveIO.cpp
     src/runner/PackageExporter.cpp
     src/runner/SourcePrefetcher.cpp
     src/runner/ImageBuilder.cpp
@@ -99,6 +101,8 @@ target_link_libraries(alfs_core
         OpenSSL::Crypto
         CURL::libcurl
         Threads::Threads
+    PRIVATE
+        alfs_archive
 )
 
 target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)

@@ -1,3 +1,4 @@
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/ImageBuilder.hpp"
 #include <array>
 #include <algorithm>
@@ -176,16 +177,9 @@ int main()
         std::ifstream compressed(generated_initramfs, std::ios::binary);
         std::array<unsigned char, 4> magic{};
         compressed.read(reinterpret_cast<char *>(magic.data()), static_cast<std::streamsize>(magic.size()));
-        std::string initramfs_archive;
-        if (magic[0] == 0x1f && magic[1] == 0x8b)
-            assert(run_tool({"gzip", "-dc", generated_initramfs.string()}, initramfs_archive) == 0);
-        else if (magic[0] == 0x28 && magic[1] == 0xb5 && magic[2] == 0x2f && magic[3] == 0xfd)
-            assert(run_tool({"zstd", "-dc", generated_initramfs.string()}, initramfs_archive) == 0);
-        else
-        {
-            std::ifstream raw(generated_initramfs, std::ios::binary);
-            initramfs_archive.assign(std::istreambuf_iterator<char>(raw), {});
-        }
+        // Always zstd now (in-process), no host compressor involved.
+        assert(magic[0] == 0x28 && magic[1] == 0xb5 && magic[2] == 0x2f && magic[3] == 0xfd);
+        const std::string initramfs_archive = alfs::runner::decompress_file(generated_initramfs);
         assert(initramfs_archive.starts_with("070701"));
         assert(initramfs_archive.find("exec switch_root /newroot /sbin/init") != std::string::npos);
         alfs::core::BuildPlan plan;

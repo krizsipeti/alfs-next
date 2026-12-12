@@ -1,0 +1,155 @@
+# Archive support for alfs-next: libarchive with zlib, liblzma, and zstd.
+#
+# ALFS_BUNDLED_ARCHIVE=ON (default) builds the pinned git submodules
+#   third_party/zlib, third_party/bzip2, third_party/xz, third_party/zstd,
+#   third_party/libarchive
+# as static, position-independent libraries with ExternalProject and links
+# them into alfs-builder, so no tar, xz, gzip, bzip2, or zstd program and no
+# compression development package is needed. bzip2 ships only a Makefile, so
+# cmake/bzip2/CMakeLists.txt builds its library.
+# ALFS_BUNDLED_ARCHIVE=OFF uses the system libarchive instead.
+#
+# Provides the interface target alfs_archive.
+
+option(ALFS_BUNDLED_ARCHIVE "Build libarchive and its compressors from third_party/" ON)
+
+add_library(alfs_archive INTERFACE)
+
+if(NOT ALFS_BUNDLED_ARCHIVE)
+    find_package(LibArchive 3.3 REQUIRED)
+    target_link_libraries(alfs_archive INTERFACE LibArchive::LibArchive)
+    return()
+endif()
+
+include(ExternalProject)
+
+set(ALFS_ARCHIVE_SOURCES ${PROJECT_SOURCE_DIR}/third_party)
+foreach(dependency zlib bzip2 xz zstd libarchive)
+    if(NOT EXISTS ${ALFS_ARCHIVE_SOURCES}/${dependency}/CMakeLists.txt AND
+       NOT EXISTS ${ALFS_ARCHIVE_SOURCES}/${dependency}/build/cmake/CMakeLists.txt AND
+       NOT EXISTS ${ALFS_ARCHIVE_SOURCES}/${dependency}/bzlib.c)
+        message(FATAL_ERROR
+            "third_party/${dependency} is missing. Run 'git submodule update --init "
+            "--recursive', or configure with -DALFS_BUNDLED_ARCHIVE=OFF to use the "
+            "system libarchive.")
+    endif()
+endforeach()
+
+set(ALFS_ARCHIVE_PREFIX ${CMAKE_BINARY_DIR}/third_party/archive)
+file(MAKE_DIRECTORY ${ALFS_ARCHIVE_PREFIX}/include)
+set(ALFS_ARCHIVE_LIBDIR ${ALFS_ARCHIVE_PREFIX}/lib)
+
+# Settings shared by every bundled build: static, PIC (alfs-builder is a PIE),
+# optimized, installed into one private prefix.
+set(ALFS_ARCHIVE_COMMON_ARGS
+    -DCMAKE_BUILD_TYPE=Release
+    -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+    -DCMAKE_INSTALL_PREFIX=${ALFS_ARCHIVE_PREFIX}
+    -DCMAKE_INSTALL_LIBDIR=lib
+    -DCMAKE_PREFIX_PATH=${ALFS_ARCHIVE_PREFIX}
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+    -DBUILD_SHARED_LIBS=OFF
+    -DBUILD_TESTING=OFF)
+
+ExternalProject_Add(alfs_ext_zlib
+    SOURCE_DIR ${ALFS_ARCHIVE_SOURCES}/zlib
+    CMAKE_ARGS ${ALFS_ARCHIVE_COMMON_ARGS}
+        -DZLIB_BUILD_EXAMPLES=OFF
+    BUILD_BYPRODUCTS ${ALFS_ARCHIVE_LIBDIR}/libz.a
+    UPDATE_COMMAND ""
+    INSTALL_DIR ${ALFS_ARCHIVE_PREFIX})
+
+ExternalProject_Add(alfs_ext_bzip2
+    SOURCE_DIR ${PROJECT_SOURCE_DIR}/cmake/bzip2
+    CMAKE_ARGS ${ALFS_ARCHIVE_COMMON_ARGS}
+        -DBZIP2_SOURCE_DIR=${ALFS_ARCHIVE_SOURCES}/bzip2
+    BUILD_BYPRODUCTS ${ALFS_ARCHIVE_LIBDIR}/libbz2.a
+    UPDATE_COMMAND ""
+    INSTALL_DIR ${ALFS_ARCHIVE_PREFIX})
+
+ExternalProject_Add(alfs_ext_xz
+    SOURCE_DIR ${ALFS_ARCHIVE_SOURCES}/xz
+    CMAKE_ARGS ${ALFS_ARCHIVE_COMMON_ARGS}
+        -DXZ_NLS=OFF
+        -DXZ_DOC=OFF
+        -DXZ_TOOL_XZ=OFF
+        -DXZ_TOOL_XZDEC=OFF
+        -DXZ_TOOL_LZMADEC=OFF
+        -DXZ_TOOL_LZMAINFO=OFF
+        -DXZ_TOOL_SCRIPTS=OFF
+        -DXZ_TOOL_SYMLINKS=OFF
+        -DXZ_TOOL_SYMLINKS_LZMA=OFF
+    BUILD_BYPRODUCTS ${ALFS_ARCHIVE_LIBDIR}/liblzma.a
+    UPDATE_COMMAND ""
+    INSTALL_DIR ${ALFS_ARCHIVE_PREFIX})
+
+ExternalProject_Add(alfs_ext_zstd
+    SOURCE_DIR ${ALFS_ARCHIVE_SOURCES}/zstd
+    SOURCE_SUBDIR build/cmake
+    CMAKE_ARGS ${ALFS_ARCHIVE_COMMON_ARGS}
+        -DZSTD_BUILD_STATIC=ON
+        -DZSTD_BUILD_SHARED=OFF
+        -DZSTD_BUILD_PROGRAMS=OFF
+        -DZSTD_BUILD_TESTS=OFF
+        -DZSTD_BUILD_CONTRIB=OFF
+        -DZSTD_LEGACY_SUPPORT=OFF
+        -DZSTD_MULTITHREAD_SUPPORT=ON
+    BUILD_BYPRODUCTS ${ALFS_ARCHIVE_LIBDIR}/libzstd.a
+    UPDATE_COMMAND ""
+    INSTALL_DIR ${ALFS_ARCHIVE_PREFIX})
+
+ExternalProject_Add(alfs_ext_libarchive
+    SOURCE_DIR ${ALFS_ARCHIVE_SOURCES}/libarchive
+    DEPENDS alfs_ext_zlib alfs_ext_bzip2 alfs_ext_xz alfs_ext_zstd
+    CMAKE_ARGS ${ALFS_ARCHIVE_COMMON_ARGS}
+        -DZLIB_ROOT=${ALFS_ARCHIVE_PREFIX}
+        -DZLIB_INCLUDE_DIR=${ALFS_ARCHIVE_PREFIX}/include
+        -DZLIB_LIBRARY=${ALFS_ARCHIVE_LIBDIR}/libz.a
+        -DLIBLZMA_INCLUDE_DIR=${ALFS_ARCHIVE_PREFIX}/include
+        -DLIBLZMA_LIBRARY=${ALFS_ARCHIVE_LIBDIR}/liblzma.a
+        -DZSTD_INCLUDE_DIR=${ALFS_ARCHIVE_PREFIX}/include
+        -DZSTD_LIBRARY=${ALFS_ARCHIVE_LIBDIR}/libzstd.a
+        -DBZIP2_INCLUDE_DIR=${ALFS_ARCHIVE_PREFIX}/include
+        -DBZIP2_LIBRARY=${ALFS_ARCHIVE_LIBDIR}/libbz2.a
+        -DBZIP2_LIBRARY_RELEASE=${ALFS_ARCHIVE_LIBDIR}/libbz2.a
+        -DENABLE_ZLIB=ON
+        -DENABLE_LZMA=ON
+        -DENABLE_ZSTD=ON
+        -DENABLE_BZip2=ON
+        -DENABLE_XATTR=ON
+        -DENABLE_ACL=OFF
+        -DENABLE_ICONV=ON
+        -DENABLE_OPENSSL=OFF
+        -DENABLE_MBEDTLS=OFF
+        -DENABLE_NETTLE=OFF
+        -DENABLE_MD=OFF
+        -DENABLE_LIBB2=OFF
+        -DENABLE_LZ4=OFF
+        -DENABLE_LZO=OFF
+        -DENABLE_LIBXML2=OFF
+        -DENABLE_BSDXML=OFF
+        -DENABLE_EXPAT=OFF
+        -DENABLE_PCREPOSIX=OFF
+        -DENABLE_PCRE2POSIX=OFF
+        -DENABLE_LIBGCC=OFF
+        -DENABLE_CNG=OFF
+        -DENABLE_TAR=OFF
+        -DENABLE_CPIO=OFF
+        -DENABLE_CAT=OFF
+        -DENABLE_UNZIP=OFF
+        -DENABLE_TEST=OFF
+        -DENABLE_WERROR=OFF
+        -DENABLE_INSTALL=ON
+    BUILD_BYPRODUCTS ${ALFS_ARCHIVE_LIBDIR}/libarchive.a
+    UPDATE_COMMAND ""
+    INSTALL_DIR ${ALFS_ARCHIVE_PREFIX})
+
+target_include_directories(alfs_archive INTERFACE ${ALFS_ARCHIVE_PREFIX}/include)
+target_link_libraries(alfs_archive INTERFACE
+    ${ALFS_ARCHIVE_LIBDIR}/libarchive.a
+    ${ALFS_ARCHIVE_LIBDIR}/libzstd.a
+    ${ALFS_ARCHIVE_LIBDIR}/liblzma.a
+    ${ALFS_ARCHIVE_LIBDIR}/libbz2.a
+    ${ALFS_ARCHIVE_LIBDIR}/libz.a
+    Threads::Threads)
+add_dependencies(alfs_archive alfs_ext_libarchive)

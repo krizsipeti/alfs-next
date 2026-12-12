@@ -1,3 +1,4 @@
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/Executor.hpp"
 #include <array>
 #include <cerrno>
@@ -24,71 +25,25 @@ namespace
             throw std::runtime_error(message);
     }
 
-    /// @brief Reads a verbose listing of a compressed tar archive.
+    /// @brief Lists a compressed tar archive like `tar -tv`, read in-process.
     ///
     /// @param archive Archive file to inspect.
-    /// @param numeric_owner Whether tar should display numeric UID/GID values.
-    /// @return Complete listing printed by tar.
-    /// @throws std::runtime_error If tar cannot be started or fails to read the archive.
+    /// @param numeric_owner Whether to show numeric UID/GID values instead of names.
+    /// @return One "owner name" line per member.
+    /// @throws std::runtime_error If the archive cannot be read.
     std::string read_tar_listing(
         const std::filesystem::path &archive,
         bool numeric_owner)
     {
-        int pipe_fds[2];
-        if (pipe(pipe_fds) != 0)
-            throw std::runtime_error("Unable to create the tar listing pipe.");
-        const pid_t child = fork();
-        if (child < 0)
-        {
-            close(pipe_fds[0]);
-            close(pipe_fds[1]);
-            throw std::runtime_error("Unable to start tar for archive inspection.");
-        }
-        if (child == 0)
-        {
-            close(pipe_fds[0]);
-            if (dup2(pipe_fds[1], STDOUT_FILENO) < 0)
-                _exit(126);
-            close(pipe_fds[1]);
-            if (numeric_owner)
-                execlp(
-                    "tar", "tar", "--zstd", "--numeric-owner", "-tvf",
-                    archive.c_str(), nullptr);
-            else
-                execlp(
-                    "tar", "tar", "--zstd", "-tvf",
-                    archive.c_str(), nullptr);
-            _exit(127);
-        }
-
-        close(pipe_fds[1]);
         std::string listing;
-        std::array<char, 1024> buffer{};
-        while (true)
+        for (const alfs::runner::ArchiveMemberInfo &member : alfs::runner::list_archive(archive))
         {
-            const ssize_t count =
-                read(pipe_fds[0], buffer.data(), buffer.size());
-            if (count > 0)
-            {
-                listing.append(buffer.data(), static_cast<std::size_t>(count));
-                continue;
-            }
-            if (count == 0)
-                break;
-            if (errno == EINTR)
-                continue;
-            close(pipe_fds[0]);
-            throw std::runtime_error("Unable to read the tar listing.");
+            const std::string owner =
+                numeric_owner || member.uname.empty() || member.gname.empty()
+                    ? std::to_string(member.uid) + "/" + std::to_string(member.gid)
+                    : member.uname + "/" + member.gname;
+            listing += owner + " " + member.name + "\n";
         }
-        close(pipe_fds[0]);
-        int status = 0;
-        while (waitpid(child, &status, 0) < 0)
-        {
-            if (errno != EINTR)
-                throw std::runtime_error("Unable to wait for tar inspection.");
-        }
-        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
-            throw std::runtime_error("Tar could not inspect the compressed archive.");
         return listing;
     }
 }

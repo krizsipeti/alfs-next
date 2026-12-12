@@ -1,4 +1,5 @@
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
@@ -51,6 +52,35 @@ namespace
     /// @param args Command and arguments.
     /// @return Captured CmdResult.
     /// @throws std::runtime_error If pipe, fork, or waitpid fails.
+    /// @brief Lists an archive like `tar --numeric-owner -tv` (mode, uid/gid, name).
+    ///
+    /// @param archive Archive to list (read in-process, any compression).
+    /// @return One line per member.
+    /// @throws std::runtime_error If the archive cannot be read.
+    std::string list_numeric(const std::filesystem::path &archive)
+    {
+        std::string listing;
+        for (const alfs::runner::ArchiveMemberInfo &member : alfs::runner::list_archive(archive))
+        {
+            std::string mode = "-rwxrwxrwx";
+            mode[0] = member.type == 'd' ? 'd' : member.type == 'l' ? 'l' : member.type == 'h' ? 'h' : '-';
+            for (int bit = 0; bit < 9; ++bit)
+            {
+                if ((member.mode & (0400U >> bit)) == 0)
+                    mode[static_cast<std::size_t>(1 + bit)] = '-';
+            }
+            if (member.mode & 04000U)
+                mode[3] = mode[3] == 'x' ? 's' : 'S';
+            if (member.mode & 02000U)
+                mode[6] = mode[6] == 'x' ? 's' : 'S';
+            if (member.mode & 01000U)
+                mode[9] = mode[9] == 'x' ? 't' : 'T';
+            listing += mode + " " + std::to_string(member.uid) + "/" +
+                       std::to_string(member.gid) + " " + member.name + "\n";
+        }
+        return listing;
+    }
+
     CmdResult run_cmd(const std::vector<std::string> &args)
     {
         int out_pipe[2];
@@ -171,17 +201,13 @@ int main()
         assert(fs::exists(tar_zst));
         assert(tar_zst.filename() == "blfs-demo-1.2.3-x86_64.tar.zst");
 
-        const CmdResult list_res = run_cmd(
-            {"tar", "--zstd", "--numeric-owner", "-tvf", tar_zst.string()});
-        assert(list_res.exit_code == 0);
-        assert(list_res.stdout_text.find("1000/1000") != std::string::npos);
-        assert(list_res.stdout_text.find("usr/bin/demo") != std::string::npos);
-        assert(list_res.stdout_text.find("usr/bin/demo-link") != std::string::npos);
-        const CmdResult unreadable_content = run_cmd(
-            {"tar", "--zstd", "-xOf", tar_zst.string(), "./usr/share/demo/unreadable"});
-        assert(unreadable_content.exit_code == 0);
-        assert(unreadable_content.stdout_text == "archive bytes\n");
-        assert(list_res.stdout_text.find("---s--x---") != std::string::npos);
+        const std::string listing = list_numeric(tar_zst);
+        assert(listing.find("1000/1000") != std::string::npos);
+        assert(listing.find("usr/bin/demo") != std::string::npos);
+        assert(listing.find("usr/bin/demo-link") != std::string::npos);
+        assert(alfs::runner::read_archive_member(tar_zst, "./usr/share/demo/unreadable") ==
+               "archive bytes\n");
+        assert(listing.find("---s--x---") != std::string::npos);
         assert((static_cast<unsigned int>(fs::status(unreadable_path).permissions()) & 07777U) ==
                04110U);
     }
@@ -215,12 +241,10 @@ int main()
         assert(fs::exists(pkg_file));
         assert(pkg_file.filename() == "blfs-demo-1.2.3-1-x86_64.pkg.tar.zst");
 
-        const CmdResult list_res = run_cmd(
-            {"tar", "--zstd", "--numeric-owner", "-tvf", pkg_file.string()});
-        assert(list_res.exit_code == 0);
-        assert(list_res.stdout_text.find(".PKGINFO") != std::string::npos);
-        assert(list_res.stdout_text.find("1000/1000") != std::string::npos);
-        assert(list_res.stdout_text.find("usr/bin/demo") != std::string::npos);
+        const std::string listing = list_numeric(pkg_file);
+        assert(listing.find(".PKGINFO") != std::string::npos);
+        assert(listing.find("1000/1000") != std::string::npos);
+        assert(listing.find("usr/bin/demo") != std::string::npos);
     }
 
     // 4. Executor + pack CLI integration
