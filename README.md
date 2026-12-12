@@ -355,17 +355,22 @@ continues without stripping.
 
 Per-package file tracking is enabled by default (`[build].track_files = true`;
 pass `--no-track-files` to disable). For each chroot package build, `alfs-builder`
-snapshots the rootfs before and after installation (excluding `/sources` and
-`/tmp`) and writes a manifest to `logs/manifests/<node-id>.json` recording
-permissions, ownership from `logs/ownership-map.tsv`, symlink targets, and
-SHA-256 digests. Before a full `[REBUILD]`, obsolete files from the package's
+snapshots the rootfs before and after installation and writes a manifest to
+`<rootfs>/var/lib/alfs/manifests/<node-id>.json`, next to `installed.json`, so
+the file lists travel with the system (archive, image, or the booted system
+itself). A manifest records permissions, ownership (from
+`logs/ownership-map.tsv` for a staged tree, the real owners on a live system),
+symlink targets, and SHA-256 digests. The snapshot never looks at `/sources`,
+`/tmp`, `/proc`, `/sys`, `/dev`, `/run`, or `/var/lib/alfs`; manifests from
+older releases in `logs/manifests/` are still read and are moved into the
+target the next time `build`, `add`, or `remove` changes it. Before a full `[REBUILD]`, obsolete files from the package's
 previous manifest are automatically removed (preserving paths still owned by
 other packages), and `[WARN] File conflict` diagnostics are emitted to `stderr`
 if a package overwrites a file tracked by another package:
 
 ```sh
-./build/alfs-builder files <node_id> --logs ./logs [--json]
-./build/alfs-builder owner <path> --logs ./logs
+./build/alfs-builder files <node_id> --rootfs /mnt/lfs [--json]
+./build/alfs-builder owner <path> --rootfs /mnt/lfs
 ```
 
 To also export per-package binary archives (`tar.zst`, `deb`, or `pacman`)
@@ -538,8 +543,8 @@ packages in the resolved add-on plan.
 ```
 
 Remove packages with `remove`. It uses the per-package file manifests in
-`logs/manifests/`, so file tracking must have been enabled when the packages
-were installed. Files still listed by another package's manifest, files the
+`<rootfs>/var/lib/alfs/manifests/` (and legacy ones in `logs/manifests/`), so
+file tracking must have been enabled when the packages were installed. Files still listed by another package's manifest, files the
 package only modified (for example `/etc/shells`), and files changed after
 installation are kept. Removal is refused while other installed packages still
 need a package (build-time or runtime dependency); `--recursive` removes those
@@ -551,6 +556,41 @@ resume checkpoint, so `add` or `build --resume` installs them again later:
 ```sh
 ./build/alfs-builder remove blfs:xterm --rootfs /mnt/lfs --logs ./logs --dry-run
 ./build/alfs-builder remove blfs:xterm --rootfs /mnt/lfs --logs ./logs --autoremove
+```
+
+### Staged target versus the running system
+
+alfs-next works on two kinds of targets, and every command that changes one
+says which it means:
+
+- **Staged** (default, `--rootfs /mnt/lfs`): a target tree on the build host.
+  `build` always creates one; `add` and `remove` can extend or shrink it later.
+  Everything runs rootless in a user namespace, ownership is recorded in
+  `logs/ownership-map.tsv` and applied when the archive or image is made. Using
+  the host's `/` as a staged target is refused.
+- **Live** (`add --live`, `remove --live`, as root): the running system itself,
+  for example the finished LFS after it has been booted. Only add-on packages
+  can be installed (no base setup, no cross-toolchain steps, no archive export,
+  `--strip` is ignored). The sandbox keeps the real root user (no user
+  namespace, so `chown` to system accounts really happens), has no network, and
+  hides the live `/tmp` and `/run`. Build trees live in
+  `/var/tmp/alfs-sources`, mounted at `/sources` inside the sandbox, so the
+  system's own `/sources` is never touched. File tracking also skips `/home`,
+  `/root`, `/media`, `/mnt`, `/lost+found`, and `/var/tmp`, and records only
+  directories below `/var/log`, `/var/cache`, `/var/spool`, and `/var/mail`,
+  so files other programs write while a package builds are not attributed to
+  it. The system needs `bwrap` (BLFS bubblewrap) and the book checkouts.
+
+`add` refuses a target that is neither an alfs-next system
+(`var/lib/alfs/installed.json`) nor any installed system (`etc/passwd`) instead
+of starting a fresh bootstrap there; a hand-built system without the database
+is accepted with a warning. `build`, `add`, and `remove` take an exclusive lock
+(`<rootfs>/var/lib/alfs/lock`), so two runs can never change the same target
+at the same time.
+
+```sh
+sudo ./build/alfs-builder add blfs:htop --config distro.toml --live
+sudo ./build/alfs-builder remove blfs:htop --live --dry-run
 ```
 
 Generate an actual-versus-estimated build report from the same checkpoint:
@@ -596,12 +636,13 @@ the build `sources` directory.
 | `menu` | Interactively select packages, inspect SBU and disk-space estimates, and save configuration |
 | `check` | Run only the selected LFS or MLFS host requirements script (`--book`) |
 | `plan` | Resolve selected packages and dependencies into a build plan and report total SBU and disk space |
-| `build` | Execute a build plan in the target root filesystem |
+| `build` | Execute a build plan in a staged target root filesystem |
+| `add` | Install add-on packages into an existing staged target or, with `--live` as root, the running system (`<node_id>...`, `--rootfs`, `--live`, `--logs`, `--reinstall`, `--dry-run`) |
 | `prefetch` | Download and checksum-verify every plan source artifact (`--plan`, `--sources`, `--cache-dir`, `-j`, `--verify-only`) |
 | `status` | Inspect progress, preview `--resume` actions, and report total/remaining SBU and disk space (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |
 | `report` | Compare estimated and measured package time/SBU and rootfs disk deltas (`--plan`, `--rootfs`, `--logs`, `--all`) |
-| `files` | List installed files recorded for a package (`<node_id>`, `--logs`, `--json`) |
-| `remove` | Uninstall packages using their manifests (`<node_id>...`, `--rootfs`, `--logs`, `--recursive`, `--autoremove`, `--force`, `--dry-run`) |
-| `owner` | Find which package manifest owns a rootfs path (`<path>`, `--logs`) |
+| `files` | List installed files recorded for a package (`<node_id>`, `--rootfs`, `--logs`, `--json`) |
+| `remove` | Uninstall packages using their manifests (`<node_id>...`, `--rootfs`, `--live`, `--logs`, `--recursive`, `--autoremove`, `--force`, `--dry-run`) |
+| `owner` | Find which package manifest owns a rootfs path (`<path>`, `--rootfs`, `--logs`) |
 | `pack` | Export binary packages (`tar.zst`, `deb`, `pacman`) from saved manifests (`--plan`, `--rootfs`, `--logs`, `--format`, `--out`) |
 | `image` | Create a rootless bootable GPT disk image from a built rootfs (`--plan`, `--rootfs`, `--logs`, `--output`, `--format`, `--boot`, `--size`, `--esp-size`, `--cmdline`, `--no-initramfs`, `--dry-run`) |

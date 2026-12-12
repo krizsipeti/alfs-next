@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alfs/runner/InstalledDatabase.hpp"
+#include "alfs/runner/PackageManifest.hpp"
 #include <cstddef>
 #include <filesystem>
 #include <map>
@@ -52,16 +53,6 @@ namespace alfs::runner
         /// @brief Total filesystem entries deleted from the rootfs.
         std::size_t entries_removed = 0;
     };
-
-    /// @brief Returns the manifest path the executor uses for a package node.
-    ///
-    /// @param log_dir Build log directory.
-    /// @param node_id Fully qualified package node ID.
-    /// @return `<log_dir>/manifests/<sanitized node id>.json`.
-    /// @throws None.
-    [[nodiscard]] std::filesystem::path package_manifest_path(
-        const std::filesystem::path &log_dir,
-        std::string_view node_id);
 
     /// @brief Validates a removal request and computes the complete removal set.
     ///

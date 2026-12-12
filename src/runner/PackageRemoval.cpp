@@ -14,25 +14,6 @@ namespace alfs::runner
 {
     namespace
     {
-        /// @brief Creates the executor's filename component for a node ID.
-        ///
-        /// @param node_id Package identifier to sanitize.
-        /// @return Identifier with every character except [A-Za-z0-9_-] replaced by '-'.
-        /// @throws None.
-        std::string sanitize_node_id(std::string_view node_id)
-        {
-            std::string result;
-            result.reserve(node_id.size());
-            for (const unsigned char character : node_id)
-            {
-                result.push_back(std::isalnum(character) != 0 ||
-                                         character == '-' || character == '_'
-                                     ? static_cast<char>(character)
-                                     : '-');
-            }
-            return result.empty() ? "package" : result;
-        }
-
         /// @brief Tells whether an installed record belongs to the LFS/MLFS base.
         ///
         /// @param record Installed package record.
@@ -108,13 +89,6 @@ namespace alfs::runner
             }
         }
     } // namespace
-
-    std::filesystem::path package_manifest_path(
-        const std::filesystem::path &log_dir,
-        std::string_view node_id)
-    {
-        return log_dir / "manifests" / (sanitize_node_id(node_id) + ".json");
-    }
 
     RemovalPlan plan_package_removal(
         const InstalledDatabase &database,
@@ -266,7 +240,7 @@ namespace alfs::runner
 
         for (const std::string &node_id : plan.packages)
         {
-            if (!std::filesystem::exists(package_manifest_path(options.log_dir, node_id)))
+            if (find_package_manifest(options.rootfs_dir, options.log_dir, node_id).empty())
                 plan.missing_manifests.push_back(node_id);
         }
         if (!plan.missing_manifests.empty() && !options.force)
@@ -287,13 +261,14 @@ namespace alfs::runner
     {
         RemovalResult result;
         InstalledDatabase database = load_installed_database(options.rootfs_dir);
-        const std::filesystem::path manifests_dir = options.log_dir / "manifests";
+        if (!options.dry_run)
+            (void)migrate_legacy_manifests(options.rootfs_dir, options.log_dir);
 
         for (const std::string &node_id : plan.packages)
         {
             const std::filesystem::path manifest_path =
-                package_manifest_path(options.log_dir, node_id);
-            const bool has_manifest = std::filesystem::exists(manifest_path);
+                find_package_manifest(options.rootfs_dir, options.log_dir, node_id);
+            const bool has_manifest = !manifest_path.empty();
 
             std::size_t removed_entries = 0;
             if (has_manifest)
@@ -309,19 +284,13 @@ namespace alfs::runner
 
                 // Paths listed by any other manifest that is still present stay.
                 std::set<std::string> protected_paths;
-                if (std::filesystem::exists(manifests_dir))
+                for (const auto &[other_id, other] :
+                     load_package_manifests(options.rootfs_dir, options.log_dir))
                 {
-                    for (const auto &entry :
-                         std::filesystem::directory_iterator(manifests_dir))
-                    {
-                        if (!entry.is_regular_file() ||
-                            entry.path().extension() != ".json" ||
-                            entry.path() == manifest_path)
-                            continue;
-                        const PackageManifest other = load_package_manifest(entry.path());
-                        for (const TrackedFile &tracked : other.files)
-                            protected_paths.insert(tracked.path);
-                    }
+                    if (other_id == node_id)
+                        continue;
+                    for (const TrackedFile &tracked : other.second.files)
+                        protected_paths.insert(tracked.path);
                 }
                 removed_entries = uninstall_package_manifest(
                     manifest, options.rootfs_dir, protected_paths);

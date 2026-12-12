@@ -61,6 +61,7 @@ add_library(alfs_core STATIC
     src/runner/PackageManifest.cpp
     src/runner/InstalledDatabase.cpp
     src/runner/PackageRemoval.cpp
+    src/runner/TargetSystem.cpp
     src/runner/PackageExporter.cpp
     src/runner/SourcePrefetcher.cpp
     src/runner/ImageBuilder.cpp

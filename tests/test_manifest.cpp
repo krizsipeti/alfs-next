@@ -300,15 +300,19 @@ int main()
     if (!executor.execute_plan(plan))
         throw std::runtime_error("Executor::execute_plan failed in test_manifest");
 
-    assert(!fs::exists(exec_logs / "manifests" / "lfs-host-tool.json"));
+    // Manifests are stored inside the target, next to installed.json.
+    assert(!fs::exists(package_manifest_path(exec_rootfs, "lfs:host-tool")));
+    assert(!fs::exists(exec_logs / "manifests"));
     const fs::path chroot_manifest_path =
-        exec_logs / "manifests" / "lfs-chroot-tool.json";
+        package_manifest_path(exec_rootfs, "lfs:chroot-tool");
     assert(fs::exists(chroot_manifest_path));
     const PackageManifest chroot_manifest =
         load_package_manifest(chroot_manifest_path);
     const TrackedFile *installed = find_entry(chroot_manifest, "/installed.txt");
     assert(installed != nullptr);
     assert(installed->type == "file");
+    for (const TrackedFile &tracked : chroot_manifest.files)
+        assert(!tracked.path.starts_with("/var/lib/alfs"));
 
     // Test uninstall_package_manifest
     const fs::path uninstall_rootfs = temp_root / "uninstall-rootfs";
@@ -406,7 +410,7 @@ int main()
     assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-only"));
     assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"));
     const PackageManifest pkg_a_v2_manifest =
-        load_package_manifest(rebuild_logs / "manifests" / "lfs-pkg-a.json");
+        load_package_manifest(package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
     assert(find_entry(pkg_a_v2_manifest, "/usr/bin/v1-only") == nullptr);
     assert(find_entry(pkg_a_v2_manifest, "/usr/bin/v2-only") != nullptr);
     assert(find_entry(pkg_a_v2_manifest, "/usr/bin/common") != nullptr);
@@ -419,13 +423,13 @@ int main()
     pkg_b.context = alfs::core::ExecContext::ChrootRoot;
     pkg_b.buildable = true;
     PackageManifest pkg_a_with_usr_aliases =
-        load_package_manifest(rebuild_logs / "manifests" / "lfs-pkg-a.json");
+        load_package_manifest(package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
     for (const std::string path : {"/bin", "/lib", "/lib64", "/sbin"})
         pkg_a_with_usr_aliases.files.push_back(
             TrackedFile{path, "symlink", 0, 0777, 0, 0, "", "usr"});
     save_package_manifest(
         pkg_a_with_usr_aliases,
-        rebuild_logs / "manifests" / "lfs-pkg-a.json");
+        package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
 
     pkg_b.steps = {alfs::core::BuildStep{
         alfs::core::CommandRole::Install,
@@ -482,7 +486,7 @@ int main()
 
     // CLI integration tests for `files` and `owner`
     const CliResult files_ok = run_cli(
-        {"files", "lfs:pkg-a", "--logs", rebuild_logs.string()});
+        {"files", "lfs:pkg-a", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string()});
     assert(files_ok.exit_code == 0);
     assert(files_ok.stdout_text.find("Package: lfs:pkg-a") != std::string::npos);
     assert(files_ok.stdout_text.find("/usr/bin/v2-only") != std::string::npos);
@@ -490,30 +494,30 @@ int main()
     assert(files_ok.stdout_text.find("/usr/bin/v1-only") == std::string::npos);
 
     const CliResult files_json = run_cli(
-        {"files", "lfs:pkg-a", "--logs", rebuild_logs.string(), "--json"});
+        {"files", "lfs:pkg-a", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string(), "--json"});
     assert(files_json.exit_code == 0);
     const nlohmann::json parsed_files_json =
         nlohmann::json::parse(files_json.stdout_text);
     assert(parsed_files_json.at("node_id").get<std::string>() == "lfs:pkg-a");
 
     const CliResult files_missing = run_cli(
-        {"files", "lfs:nonexistent", "--logs", rebuild_logs.string()});
+        {"files", "lfs:nonexistent", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string()});
     assert(files_missing.exit_code == 1);
 
     const CliResult owner_common = run_cli(
-        {"owner", "/usr/bin/common", "--logs", rebuild_logs.string()});
+        {"owner", "/usr/bin/common", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string()});
     assert(owner_common.exit_code == 0);
     assert(owner_common.stdout_text.find("lfs:pkg-a") != std::string::npos);
     assert(owner_common.stdout_text.find("lfs:pkg-b") != std::string::npos);
 
     const CliResult owner_norm = run_cli(
-        {"owner", "usr/bin/v2-only/", "--logs", rebuild_logs.string()});
+        {"owner", "usr/bin/v2-only/", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string()});
     assert(owner_norm.exit_code == 0);
     assert(owner_norm.stdout_text.find("lfs:pkg-a: /usr/bin/v2-only (file)") !=
            std::string::npos);
 
     const CliResult owner_none = run_cli(
-        {"owner", "/usr/bin/unowned", "--logs", rebuild_logs.string()});
+        {"owner", "/usr/bin/unowned", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string()});
     assert(owner_none.exit_code == 1);
     assert(owner_none.stdout_text.find(
                "No package manifest owns: /usr/bin/unowned") !=

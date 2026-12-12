@@ -202,7 +202,14 @@ namespace alfs::runner
     {
         opts.rootfs_dir = std::filesystem::absolute(opts.rootfs_dir).lexically_normal();
         if (opts.sources_dir == std::filesystem::path("/mnt/lfs/sources") &&
-            opts.rootfs_dir != std::filesystem::path("/mnt/lfs"))
+            opts.target_mode == TargetMode::Live)
+        {
+            // Keep build trees out of the live system's own /sources (it may
+            // hold the user's LFS sources); the sandbox binds this to /sources.
+            opts.sources_dir = opts.rootfs_dir / "var" / "tmp" / "alfs-sources";
+        }
+        else if (opts.sources_dir == std::filesystem::path("/mnt/lfs/sources") &&
+                 opts.rootfs_dir != std::filesystem::path("/mnt/lfs"))
         {
             opts.sources_dir = opts.rootfs_dir / "sources";
         }

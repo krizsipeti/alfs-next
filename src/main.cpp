@@ -14,11 +14,14 @@
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/SourcePrefetcher.hpp"
 #include "alfs/runner/ImageBuilder.hpp"
+#include "alfs/runner/TargetSystem.hpp"
 #include <CLI/CLI.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <optional>
+#include <unistd.h>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -273,8 +276,12 @@ int main(int argc, char **argv)
     add_cmd->add_option("-c,--config", cfg_path, "Distribution configuration");
     add_cmd->add_option("-r,--rules", rules_path, "Cycle breaker TOML rules");
     add_cmd->add_option("--optional-flags", optional_flags_path, "Optional dependency flags TOML");
-    add_cmd->add_option("--rootfs", build_opts.rootfs_dir,
+    auto *add_rootfs_option = add_cmd->add_option("--rootfs", build_opts.rootfs_dir,
                         "Existing target root filesystem");
+    bool add_live = false;
+    add_cmd->add_flag("--live", add_live,
+                      "Install into the running system itself (/), as root")
+        ->excludes(add_rootfs_option);
     add_cmd->add_option("--logs", add_logs, "Build logs and resume checkpoint directory");
     auto *add_cache_dir_option = add_cmd->add_option(
         "--cache-dir", build_opts.cache_dir,
@@ -322,7 +329,12 @@ int main(int argc, char **argv)
     remove_cmd->add_option("packages", remove_packages,
                            "Package node IDs to remove")
         ->required();
-    remove_cmd->add_option("--rootfs", remove_rootfs, "Target root filesystem directory");
+    auto *remove_rootfs_option =
+        remove_cmd->add_option("--rootfs", remove_rootfs, "Target root filesystem directory");
+    bool remove_live = false;
+    remove_cmd->add_flag("--live", remove_live,
+                         "Remove packages from the running system itself (/), as root")
+        ->excludes(remove_rootfs_option);
     remove_cmd->add_option("--logs", remove_logs,
                            "Build logs directory containing manifests/ and build-state.json");
     remove_cmd->add_flag("-r,--recursive", remove_options.recursive,
@@ -352,7 +364,11 @@ int main(int argc, char **argv)
     bool files_json = false;
     files_cmd->add_option("node_id", files_node_id, "Package node identifier")
         ->required();
-    files_cmd->add_option("--logs", files_logs, "Directory containing manifests/");
+    std::filesystem::path files_rootfs = "/mnt/lfs";
+    files_cmd->add_option("--rootfs", files_rootfs,
+                          "Target root filesystem (manifests in var/lib/alfs/manifests)");
+    files_cmd->add_option("--logs", files_logs,
+                          "Build logs directory with legacy manifests/");
     files_cmd->add_flag("--json", files_json, "Print manifest as JSON");
 
     auto *owner_cmd = app.add_subcommand(
@@ -361,7 +377,11 @@ int main(int argc, char **argv)
     std::string owner_logs = "./logs";
     owner_cmd->add_option("path", owner_path, "In-chroot file or directory path")
         ->required();
-    owner_cmd->add_option("--logs", owner_logs, "Directory containing manifests/");
+    std::filesystem::path owner_rootfs = "/mnt/lfs";
+    owner_cmd->add_option("--rootfs", owner_rootfs,
+                          "Target root filesystem (manifests in var/lib/alfs/manifests)");
+    owner_cmd->add_option("--logs", owner_logs,
+                          "Build logs directory with legacy manifests/");
 
     auto *pack_cmd = app.add_subcommand(
         "pack", "Export binary packages from saved package manifests");
@@ -371,7 +391,8 @@ int main(int argc, char **argv)
     std::string pack_out = "./packages";
     pack_cmd->add_option("-p,--plan", pack_plan, "Input build-plan directory");
     pack_cmd->add_option("--rootfs", build_opts.rootfs_dir, "Target LFS rootfs directory");
-    pack_cmd->add_option("--logs", pack_logs, "Directory containing manifests/");
+    pack_cmd->add_option("--logs", pack_logs,
+                         "Build logs directory with legacy manifests/");
     pack_cmd->add_option("-f,--format", pack_format,
                          "Binary package format (tar.zst, deb, pacman)")
         ->required();
@@ -479,6 +500,19 @@ int main(int argc, char **argv)
         }
         else if (*add_cmd)
         {
+            if (add_live)
+                build_opts.rootfs_dir = "/";
+            build_opts.target_mode =
+                alfs::runner::resolve_target_mode(build_opts.rootfs_dir, add_live);
+            if (add_live && !build_opts.dry_run)
+                alfs::runner::require_live_privileges(::geteuid());
+            if (!alfs::runner::require_existing_system(build_opts.rootfs_dir))
+                std::cerr << "[WARN] " << build_opts.rootfs_dir.string()
+                          << " has no alfs-next installed database; base-system "
+                             "packages are assumed to be present.\n";
+            std::optional<alfs::runner::TargetLock> target_lock;
+            if (!build_opts.dry_run)
+                target_lock.emplace(build_opts.rootfs_dir);
             alfs::core::DistroConfig config =
                 alfs::core::DistroConfig::load_from_file(cfg_path);
             alfs::runner::InstalledDatabase database =
@@ -649,8 +683,8 @@ int main(int argc, char **argv)
             build_opts.mirrors = config.mirrors;
             build_opts.resume = true;
             build_opts.save_temp_system = false;
-            build_opts.skip_setup = std::filesystem::exists(
-                build_opts.rootfs_dir / "etc" / "passwd");
+            // require_existing_system() guaranteed an installed system above.
+            build_opts.skip_setup = true;
             build_opts.no_export = add_no_export || add_output_option->count() == 0;
             build_opts.explicit_install_packages = add_packages;
             build_opts.reinstall_packages = std::move(packages_to_reinstall);
@@ -690,6 +724,14 @@ int main(int argc, char **argv)
         }
         else if (*remove_cmd)
         {
+            if (remove_live)
+                remove_rootfs = "/";
+            (void)alfs::runner::resolve_target_mode(remove_rootfs, remove_live);
+            if (remove_live && !remove_options.dry_run)
+                alfs::runner::require_live_privileges(::geteuid());
+            std::optional<alfs::runner::TargetLock> target_lock;
+            if (!remove_options.dry_run)
+                target_lock.emplace(remove_rootfs);
             remove_options.rootfs_dir = remove_rootfs;
             remove_options.log_dir = remove_logs;
             const alfs::runner::InstalledDatabase database =
@@ -920,6 +962,12 @@ int main(int argc, char **argv)
                 build_opts.test_level = "all";
             }
             build_opts.run_tests = build_opts.test_level != "none";
+            // A full build always creates a staged tree, never the running system.
+            build_opts.target_mode =
+                alfs::runner::resolve_target_mode(build_opts.rootfs_dir, false);
+            std::optional<alfs::runner::TargetLock> target_lock;
+            if (!build_opts.dry_run)
+                target_lock.emplace(build_opts.rootfs_dir);
             auto plan = alfs::core::load_build_plan(plan_in);
             cfg.apply_system_overrides(plan.system);
             alfs::runner::Executor exec(build_opts);
@@ -932,6 +980,7 @@ int main(int argc, char **argv)
                 cfg = alfs::core::DistroConfig::load_from_file(cfg_path);
             const auto plan = alfs::core::load_build_plan(image_plan_path);
             alfs::runner::ImageBuildOptions image_options;
+            (void)alfs::runner::resolve_target_mode(image_rootfs, false);
             image_options.rootfs_dir = image_rootfs;
             image_options.sources_dir = std::filesystem::path(image_rootfs) / "sources";
             image_options.log_dir = image_logs;
@@ -989,30 +1038,13 @@ int main(int argc, char **argv)
         }
         else if (*files_cmd)
         {
-            const std::filesystem::path manifests_dir =
-                std::filesystem::path(files_logs) / "manifests";
             std::optional<alfs::runner::PackageManifest> found_manifest;
-            if (std::filesystem::exists(manifests_dir))
             {
-                std::vector<std::filesystem::path> manifest_paths;
-                for (const auto &entry :
-                     std::filesystem::directory_iterator(manifests_dir))
-                {
-                    if (entry.is_regular_file() &&
-                        entry.path().extension() == ".json")
-                        manifest_paths.push_back(entry.path());
-                }
-                std::sort(manifest_paths.begin(), manifest_paths.end());
-                for (const auto &path : manifest_paths)
-                {
-                    const auto candidate =
-                        alfs::runner::load_package_manifest(path);
-                    if (candidate.node_id == files_node_id)
-                    {
-                        found_manifest = candidate;
-                        break;
-                    }
-                }
+                auto manifests = alfs::runner::load_package_manifests(
+                    files_rootfs, std::filesystem::path(files_logs));
+                if (const auto found = manifests.find(files_node_id);
+                    found != manifests.end())
+                    found_manifest = std::move(found->second.second);
             }
             if (!found_manifest)
                 throw std::runtime_error(
@@ -1053,33 +1085,17 @@ int main(int argc, char **argv)
             while (normalized.size() > 1 && normalized.back() == '/')
                 normalized.pop_back();
 
-            const std::filesystem::path manifests_dir =
-                std::filesystem::path(owner_logs) / "manifests";
             bool any_owner = false;
-            if (std::filesystem::exists(manifests_dir))
+            for (const auto &[node_id, entry] : alfs::runner::load_package_manifests(
+                     owner_rootfs, std::filesystem::path(owner_logs)))
             {
-                std::vector<std::filesystem::path> manifest_paths;
-                for (const auto &entry :
-                     std::filesystem::directory_iterator(manifests_dir))
+                for (const auto &tracked : entry.second.files)
                 {
-                    if (entry.is_regular_file() &&
-                        entry.path().extension() == ".json")
-                        manifest_paths.push_back(entry.path());
-                }
-                std::sort(manifest_paths.begin(), manifest_paths.end());
-                for (const auto &path : manifest_paths)
-                {
-                    const auto manifest =
-                        alfs::runner::load_package_manifest(path);
-                    for (const auto &tracked : manifest.files)
+                    if (tracked.path == normalized)
                     {
-                        if (tracked.path == normalized)
-                        {
-                            std::cout << manifest.node_id << ": "
-                                      << tracked.path << " (" << tracked.type
-                                      << ")\n";
-                            any_owner = true;
-                        }
+                        std::cout << node_id << ": " << tracked.path << " ("
+                                  << tracked.type << ")\n";
+                        any_owner = true;
                     }
                 }
             }
@@ -1135,26 +1151,17 @@ int main(int argc, char **argv)
             pkg_opts.target_arch = plan.target_arch;
             pkg_opts.distro_name = plan.distro_name;
 
-            const std::filesystem::path manifests_dir =
-                std::filesystem::path(pack_logs) / "manifests";
+            const auto manifests = alfs::runner::load_package_manifests(
+                build_opts.rootfs_dir, std::filesystem::path(pack_logs));
             for (const std::string &node_id : plan.execution_order)
             {
                 const auto node_it = plan.nodes.find(node_id);
                 if (node_it == plan.nodes.end())
                     continue;
-                std::string sanitized;
-                sanitized.reserve(node_id.size());
-                for (const unsigned char ch : node_id)
-                    sanitized.push_back(
-                        (std::isalnum(ch) || ch == '_' || ch == '-')
-                            ? static_cast<char>(ch)
-                            : '-');
-                const std::filesystem::path manifest_path =
-                    manifests_dir / (sanitized + ".json");
-                if (!std::filesystem::exists(manifest_path))
+                const auto stored = manifests.find(node_id);
+                if (stored == manifests.end())
                     continue;
-                const auto manifest =
-                    alfs::runner::load_package_manifest(manifest_path);
+                const auto &manifest = stored->second.second;
                 if (manifest.files.empty())
                     continue;
                 const auto out_path = alfs::runner::export_binary_package(

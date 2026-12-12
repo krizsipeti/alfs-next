@@ -1,7 +1,10 @@
 #include "alfs/runner/InstalledDatabase.hpp"
+#include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 #include "alfs/runner/PackageRemoval.hpp"
+#include "alfs/runner/TargetSystem.hpp"
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -10,6 +13,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 using namespace alfs::runner;
@@ -100,8 +105,15 @@ int main()
     app.files = {
         {"/usr/bin/app", "file", 3, 0755, 0, 0, sha("/usr/bin/app"), "", false},
         {"/usr/share/shared/file", "file", 6, 0644, 0, 0, sha("/usr/share/shared/file"), "", false}};
-    save_package_manifest(liba, package_manifest_path(logs, "blfs:liba"));
-    save_package_manifest(app, package_manifest_path(logs, "blfs:app"));
+    // liba still sits where older releases kept manifests (the build logs);
+    // app is already in the in-target store next to installed.json.
+    save_package_manifest(liba, legacy_package_manifest_path(logs, "blfs:liba"));
+    save_package_manifest(app, package_manifest_path(rootfs, "blfs:app"));
+    assert(package_manifest_path(rootfs, "blfs:app") ==
+           rootfs / "var/lib/alfs/manifests/blfs-app.json");
+    assert(find_package_manifest(rootfs, logs, "blfs:liba") ==
+           legacy_package_manifest_path(logs, "blfs:liba"));
+    assert(load_package_manifests(rootfs, logs).size() == 2);
 
     InstalledDatabase database;
     database.packages["lfs:base"] = record("lfs:base", false);
@@ -164,8 +176,10 @@ int main()
     assert(fs::exists(rootfs / "usr/share/a/edited"));
     assert(fs::exists(rootfs / "etc/shells"));
     assert(fs::exists(rootfs / "usr/lib/libbase.so"));
-    assert(!fs::exists(package_manifest_path(logs, "blfs:app")));
-    assert(!fs::exists(package_manifest_path(logs, "blfs:liba")));
+    assert(!fs::exists(package_manifest_path(rootfs, "blfs:app")));
+    assert(!fs::exists(package_manifest_path(rootfs, "blfs:liba")));
+    assert(!fs::exists(legacy_package_manifest_path(logs, "blfs:liba")));
+    assert(load_package_manifests(rootfs, logs).empty());
 
     const InstalledDatabase remaining = load_installed_database(rootfs);
     assert(remaining.packages.size() == 1 && remaining.packages.count("lfs:base"));
@@ -179,6 +193,115 @@ int main()
                                        {"mode", 420}, {"uid", 0}, {"gid", 0},
                                        {"sha256", ""}, {"symlink_target", ""}};
         assert(!legacy.get<TrackedFile>().preexisting);
+    }
+
+    // A store manifest wins over a stale legacy copy, which migration drops.
+    {
+        PackageManifest fresh{"blfs:dup", "new", {}};
+        PackageManifest stale{"blfs:dup", "old", {}};
+        save_package_manifest(fresh, package_manifest_path(rootfs, "blfs:dup"));
+        save_package_manifest(stale, legacy_package_manifest_path(logs, "blfs:dup"));
+        PackageManifest moved{"blfs:moved", "m", {}};
+        save_package_manifest(moved, legacy_package_manifest_path(logs, "blfs:moved"));
+        assert(load_package_manifests(rootfs, logs).at("blfs:dup").second.node_hash == "new");
+        assert(migrate_legacy_manifests(rootfs, logs) == 1);
+        assert(!fs::exists(legacy_package_manifest_path(logs, "blfs:dup")));
+        assert(load_package_manifest(package_manifest_path(rootfs, "blfs:dup")).node_hash == "new");
+        assert(fs::exists(package_manifest_path(rootfs, "blfs:moved")));
+    }
+
+    // Target modes: a staged target is never the host's /, live mode is only /.
+    {
+        assert(is_host_root_directory("/"));
+        assert(!is_host_root_directory(rootfs));
+        assert(resolve_target_mode(rootfs, false) == TargetMode::Staged);
+        assert(resolve_target_mode("/", true) == TargetMode::Live);
+        assert(throws([&] { (void)resolve_target_mode("/", false); }));
+        assert(throws([&] { (void)resolve_target_mode(rootfs, true); }));
+        assert(throws([&] { require_live_privileges(1000); }));
+        require_live_privileges(0);
+
+        // add/remove refuse empty or missing targets instead of bootstrapping them.
+        assert(require_existing_system(rootfs));
+        const fs::path empty = root / "empty";
+        fs::create_directories(empty);
+        assert(throws([&] { (void)require_existing_system(empty); }));
+        write_file(empty / "etc/passwd", "root:x:0:0::/root:/bin/bash\n");
+        assert(!require_existing_system(empty));
+
+        // One process at a time per target.
+        {
+            TargetLock first(rootfs);
+            assert(fs::exists(rootfs / "var/lib/alfs/lock"));
+            const pid_t child = fork();
+            if (child == 0)
+            {
+                bool refused = false;
+                try
+                {
+                    TargetLock second(rootfs);
+                }
+                catch (const std::runtime_error &)
+                {
+                    refused = true;
+                }
+                _exit(refused ? 0 : 1);
+            }
+            int status = 0;
+            waitpid(child, &status, 0);
+            assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        }
+        TargetLock again(rootfs);
+    }
+
+    // Live sandboxes keep real root (no user namespace); staged ones are rootless.
+    {
+        const NamespaceJail staged(rootfs, root / "ownership.tsv");
+        const auto staged_args = staged.namespace_arguments(alfs::core::ExecContext::ChrootRoot);
+        assert(std::find(staged_args.begin(), staged_args.end(), "--unshare-user") !=
+               staged_args.end());
+        const NamespaceJail live("/", {}, "/var/tmp/alfs-sources", true);
+        const auto live_args = live.namespace_arguments(alfs::core::ExecContext::ChrootRoot);
+        assert(std::find(live_args.begin(), live_args.end(), "--unshare-user") ==
+               live_args.end());
+        assert(std::find(live_args.begin(), live_args.end(), "--unshare-all") ==
+               live_args.end());
+        assert(std::find(live_args.begin(), live_args.end(), "--unshare-net") !=
+               live_args.end());
+        assert(throws([&]
+                      { (void)live.namespace_arguments(alfs::core::ExecContext::HostCrossUser); }));
+    }
+
+    // File tracking scope: pseudo/scratch trees and alfs state are never
+    // tracked; a live system also skips user data and records only
+    // directories below volatile trees such as /var/log.
+    {
+        const fs::path tree = root / "scope";
+        write_file(tree / "usr/bin/tool", "t");
+        write_file(tree / "proc/1/status", "x");
+        write_file(tree / "run/lock/x", "x");
+        write_file(tree / "var/lib/alfs/installed.json", "{}");
+        write_file(tree / "home/user/notes", "n");
+        write_file(tree / "var/log/messages", "log");
+        fs::create_directories(tree / "var/log/kea");
+        write_file(tree / "var/lib/pkg/state", "s");
+        const fs::path sources = tree / "sources";
+        write_file(sources / "pkg-1.0/configure", "c");
+
+        const RootfsSnapshot staged = take_rootfs_snapshot(tree, sources);
+        assert(staged.count("/usr/bin/tool") && staged.count("/proc") &&
+               !staged.count("/proc/1/status") && !staged.count("/run/lock/x") &&
+               !staged.count("/var/lib/alfs/installed.json") &&
+               staged.count("/home/user/notes") && staged.count("/var/log/messages") &&
+               !staged.count("/sources/pkg-1.0/configure"));
+
+        const RootfsSnapshot live =
+            take_rootfs_snapshot(tree, sources, snapshot_scope_for(true));
+        assert(live.count("/usr/bin/tool") && live.count("/home") &&
+               !live.count("/home/user/notes") && !live.count("/var/log/messages") &&
+               live.count("/var/log/kea") && live.count("/var/lib/pkg/state"));
+        assert(rootfs_used_bytes(tree, sources, snapshot_scope_for(true)) ==
+               fs::file_size(tree / "usr/bin/tool") + fs::file_size(tree / "var/lib/pkg/state"));
     }
 
     fs::remove_all(root);

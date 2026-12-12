@@ -3,6 +3,7 @@
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -371,55 +372,125 @@ namespace alfs::runner
         return copied;
     }
 
+    SnapshotScope snapshot_scope_for(bool live_system)
+    {
+        SnapshotScope scope;
+        scope.skipped = {"/proc", "/sys", "/dev", "/run", "/tmp", "/var/lib/alfs"};
+        if (live_system)
+        {
+            scope.skipped.insert(scope.skipped.end(),
+                                 {"/home", "/root", "/media", "/mnt", "/lost+found",
+                                  "/var/tmp"});
+            scope.directories_only = {"/var/log", "/var/cache", "/var/spool", "/var/mail"};
+        }
+        return scope;
+    }
+
+    namespace
+    {
+        /// @brief How a snapshot treats one in-root path.
+        enum class ScopeDecision
+        {
+            Record,
+            RecordWithoutDescending,
+            DirectoriesOnly
+        };
+
+        /// @brief Classifies an in-root path against a snapshot scope.
+        /// @param in_root_path Absolute in-root path such as `/var/log/x`.
+        /// @param scope Snapshot scope.
+        /// @return Decision for the entry.
+        /// @throws None.
+        ScopeDecision classify_scope(const std::string &in_root_path,
+                                     const SnapshotScope &scope)
+        {
+            for (const std::string &skipped : scope.skipped)
+            {
+                if (in_root_path == skipped)
+                    return ScopeDecision::RecordWithoutDescending;
+            }
+            for (const std::string &directory : scope.directories_only)
+            {
+                if (in_root_path.size() > directory.size() &&
+                    in_root_path.starts_with(directory) &&
+                    in_root_path[directory.size()] == '/')
+                    return ScopeDecision::DirectoriesOnly;
+            }
+            return ScopeDecision::Record;
+        }
+
+        /// @brief Walks a rootfs honoring the sources/tmp exclusions and a scope.
+        /// @param rootfs Target rootfs.
+        /// @param sources Sources directory to exclude.
+        /// @param scope Snapshot scope.
+        /// @param visit Called with (absolute path, in-root path, status, decision).
+        /// @throws None.
+        template <typename Visitor>
+        void walk_rootfs(const std::filesystem::path &rootfs,
+                         const std::filesystem::path &sources,
+                         const SnapshotScope &scope,
+                         Visitor &&visit)
+        {
+            std::error_code ec;
+            if (!std::filesystem::exists(rootfs, ec))
+                return;
+            const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
+            const std::filesystem::path norm_sources =
+                sources.empty() ? std::filesystem::path{} : sources.lexically_normal();
+            const std::filesystem::path norm_tmp = (norm_rootfs / "tmp").lexically_normal();
+
+            std::filesystem::recursive_directory_iterator it(
+                norm_rootfs, std::filesystem::directory_options::skip_permission_denied, ec);
+            if (ec)
+                return;
+            const std::filesystem::recursive_directory_iterator end;
+            for (; it != end; it.increment(ec))
+            {
+                if (ec)
+                {
+                    ec.clear();
+                    continue;
+                }
+                const std::filesystem::path current = it->path().lexically_normal();
+                if (is_same_or_under(current, norm_sources) ||
+                    is_same_or_under(current, norm_tmp))
+                {
+                    it.disable_recursion_pending();
+                    continue;
+                }
+                const std::filesystem::path rel = current.lexically_relative(norm_rootfs);
+                if (rel.empty() || rel == ".")
+                    continue;
+                const std::string in_root_path = "/" + rel.generic_string();
+                const ScopeDecision decision = classify_scope(in_root_path, scope);
+                if (decision == ScopeDecision::RecordWithoutDescending)
+                    it.disable_recursion_pending();
+                const std::filesystem::file_status st = it->symlink_status(ec);
+                if (ec)
+                {
+                    ec.clear();
+                    continue;
+                }
+                if (decision == ScopeDecision::DirectoriesOnly &&
+                    !std::filesystem::is_directory(st))
+                    continue;
+                visit(current, in_root_path, st);
+            }
+        }
+    } // namespace
+
     RootfsSnapshot take_rootfs_snapshot(
         const std::filesystem::path &rootfs,
-        const std::filesystem::path &sources)
+        const std::filesystem::path &sources,
+        const SnapshotScope &scope)
     {
         RootfsSnapshot snapshot;
-        std::error_code ec;
-        if (!std::filesystem::exists(rootfs, ec))
-            return snapshot;
-
-        const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
-        const std::filesystem::path norm_sources =
-            sources.empty() ? std::filesystem::path{} : sources.lexically_normal();
-        const std::filesystem::path norm_tmp = (norm_rootfs / "tmp").lexically_normal();
-
-        std::filesystem::recursive_directory_iterator it(
-            norm_rootfs,
-            std::filesystem::directory_options::none,
-            ec);
-        if (ec)
-            return snapshot;
-
-        const std::filesystem::recursive_directory_iterator end;
-        for (; it != end; it.increment(ec))
+        walk_rootfs(rootfs, sources, scope,
+                    [&](const std::filesystem::path &current,
+                        const std::string &in_chroot_path,
+                        const std::filesystem::file_status &st)
         {
-            if (ec)
-            {
-                ec.clear();
-                continue;
-            }
-
-            const std::filesystem::path current = it->path().lexically_normal();
-            if (is_same_or_under(current, norm_sources) ||
-                is_same_or_under(current, norm_tmp))
-            {
-                it.disable_recursion_pending();
-                continue;
-            }
-
-            const std::filesystem::path rel = current.lexically_relative(norm_rootfs);
-            if (rel.empty() || rel == ".")
-                continue;
-
-            const std::filesystem::file_status st = it->symlink_status(ec);
-            if (ec)
-            {
-                ec.clear();
-                continue;
-            }
-
+            std::error_code ec;
             SnapshotEntry entry;
             entry.mode = static_cast<std::uint32_t>(
                 st.permissions() & std::filesystem::perms::mask);
@@ -451,7 +522,7 @@ namespace alfs::runner
             }
             else
             {
-                continue;
+                return;
             }
 
             const auto mtime = std::filesystem::last_write_time(current, ec);
@@ -461,13 +532,147 @@ namespace alfs::runner
                                      mtime.time_since_epoch())
                                      .count();
             }
-            ec.clear();
-
-            const std::string in_chroot_path = "/" + rel.generic_string();
             snapshot.emplace(in_chroot_path, std::move(entry));
+        });
+        return snapshot;
+    }
+
+    namespace
+    {
+        /// @brief Maps a node ID to a file-name-safe manifest stem.
+        /// @param node_id Package node identifier.
+        /// @return ID with every character other than [A-Za-z0-9_-] replaced by '-'.
+        /// @throws None.
+        std::string manifest_stem(std::string_view node_id)
+        {
+            std::string result;
+            result.reserve(node_id.size());
+            for (const unsigned char character : node_id)
+                result.push_back(std::isalnum(character) != 0 || character == '-' ||
+                                         character == '_'
+                                     ? static_cast<char>(character)
+                                     : '-');
+            return result.empty() ? "package" : result;
         }
 
-        return snapshot;
+        /// @brief Lists the `.json` files of a directory, sorted.
+        /// @param directory Directory to scan (may be missing).
+        /// @return Sorted manifest file paths.
+        /// @throws None.
+        std::vector<std::filesystem::path> manifest_files_in(
+            const std::filesystem::path &directory)
+        {
+            std::vector<std::filesystem::path> files;
+            std::error_code ec;
+            if (directory.empty() || !std::filesystem::is_directory(directory, ec))
+                return files;
+            for (const auto &entry : std::filesystem::directory_iterator(directory, ec))
+            {
+                std::error_code type_error;
+                if (entry.is_regular_file(type_error) && entry.path().extension() == ".json")
+                    files.push_back(entry.path());
+            }
+            std::sort(files.begin(), files.end());
+            return files;
+        }
+    } // namespace
+
+    std::filesystem::path manifest_store_directory(const std::filesystem::path &rootfs)
+    {
+        return rootfs / "var" / "lib" / "alfs" / "manifests";
+    }
+
+    std::filesystem::path package_manifest_path(
+        const std::filesystem::path &rootfs, std::string_view node_id)
+    {
+        return manifest_store_directory(rootfs) / (manifest_stem(node_id) + ".json");
+    }
+
+    std::filesystem::path legacy_package_manifest_path(
+        const std::filesystem::path &log_dir, std::string_view node_id)
+    {
+        return log_dir / "manifests" / (manifest_stem(node_id) + ".json");
+    }
+
+    std::filesystem::path find_package_manifest(
+        const std::filesystem::path &rootfs,
+        const std::filesystem::path &log_dir,
+        std::string_view node_id)
+    {
+        std::error_code ec;
+        const std::filesystem::path stored = package_manifest_path(rootfs, node_id);
+        if (std::filesystem::is_regular_file(stored, ec))
+            return stored;
+        if (!log_dir.empty())
+        {
+            const std::filesystem::path legacy = legacy_package_manifest_path(log_dir, node_id);
+            if (std::filesystem::is_regular_file(legacy, ec))
+                return legacy;
+        }
+        return {};
+    }
+
+    std::map<std::string, std::pair<std::filesystem::path, PackageManifest>>
+    load_package_manifests(const std::filesystem::path &rootfs,
+                           const std::filesystem::path &log_dir)
+    {
+        std::map<std::string, std::pair<std::filesystem::path, PackageManifest>> manifests;
+        for (const std::filesystem::path &directory :
+             {manifest_store_directory(rootfs),
+              log_dir.empty() ? std::filesystem::path{} : log_dir / "manifests"})
+        {
+            for (const std::filesystem::path &file : manifest_files_in(directory))
+            {
+                PackageManifest manifest = load_package_manifest(file);
+                const std::string node_id = manifest.node_id;
+                manifests.try_emplace(node_id, file, std::move(manifest));
+            }
+        }
+        return manifests;
+    }
+
+    std::size_t migrate_legacy_manifests(const std::filesystem::path &rootfs,
+                                         const std::filesystem::path &log_dir)
+    {
+        if (log_dir.empty())
+            return 0;
+        std::size_t moved = 0;
+        for (const std::filesystem::path &legacy : manifest_files_in(log_dir / "manifests"))
+        {
+            const PackageManifest manifest = load_package_manifest(legacy);
+            const std::filesystem::path stored = package_manifest_path(rootfs, manifest.node_id);
+            std::error_code ec;
+            if (!std::filesystem::exists(stored, ec))
+            {
+                save_package_manifest(manifest, stored);
+                ++moved;
+            }
+            std::filesystem::remove(legacy, ec);
+            if (ec)
+                throw std::runtime_error("Unable to delete migrated manifest " +
+                                         legacy.string() + ": " + ec.message());
+        }
+        return moved;
+    }
+
+    std::uintmax_t rootfs_used_bytes(
+        const std::filesystem::path &rootfs,
+        const std::filesystem::path &sources,
+        const SnapshotScope &scope)
+    {
+        std::uintmax_t total = 0;
+        walk_rootfs(rootfs, sources, scope,
+                    [&](const std::filesystem::path &current, const std::string &,
+                        const std::filesystem::file_status &st)
+        {
+            if (!std::filesystem::is_regular_file(st))
+                return;
+            std::error_code ec;
+            const std::uintmax_t size = std::filesystem::file_size(current, ec);
+            if (!ec)
+                total += size;
+        });
+        return total;
     }
 
     /// @brief Builds a package manifest and hashes changed regular files.
@@ -518,7 +723,22 @@ namespace alfs::runner
             tracked.mode = after_entry.mode;
             tracked.symlink_target = after_entry.symlink_target;
 
-            if (const auto own_it = ownership_map.find(path); own_it != ownership_map.end())
+            if (ownership_log.empty())
+            {
+                // Real ownership (live system): what is on disk is the truth.
+                const std::string rel =
+                    (!path.empty() && path.front() == '/') ? path.substr(1) : path;
+                struct stat file_info
+                {
+                };
+                if (::lstat((norm_rootfs / rel).c_str(), &file_info) == 0)
+                {
+                    tracked.uid = file_info.st_uid;
+                    tracked.gid = file_info.st_gid;
+                }
+            }
+            else if (const auto own_it = ownership_map.find(path);
+                     own_it != ownership_map.end())
             {
                 tracked.uid = own_it->second.first;
                 tracked.gid = own_it->second.second;

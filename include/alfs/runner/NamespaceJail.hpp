@@ -1,8 +1,9 @@
 #pragma once
 #include "alfs/core/PackageNode.hpp"
 #include <filesystem>
-#include <string>
 #include <map>
+#include <string>
+#include <vector>
 
 namespace alfs::runner
 {
@@ -14,9 +15,24 @@ namespace alfs::runner
         ///
         /// @param rootfs_dir Target filesystem writable by the build.
         /// @param ownership_log_path Host file receiving ownership updates from chroot commands.
+        /// @param sources_dir Host sources directory; bound to /sources in chroot
+        ///        contexts when it is not already `<rootfs>/sources`.
+        /// @param live_system True when @p rootfs_dir is the running system: the
+        ///        sandbox then runs with the caller's real root privileges (no
+        ///        user namespace), so ownership changes are real.
         explicit NamespaceJail(
             std::filesystem::path rootfs_dir,
-            std::filesystem::path ownership_log_path = {});
+            std::filesystem::path ownership_log_path = {},
+            std::filesystem::path sources_dir = {},
+            bool live_system = false);
+
+        /// @brief Returns the Bubblewrap namespace options used for a context.
+        ///
+        /// @param context Execution context.
+        /// @return Leading bwrap arguments (program name and isolation flags).
+        /// @throws std::runtime_error For a host-cross context on a live system.
+        [[nodiscard]] std::vector<std::string> namespace_arguments(
+            core::ExecContext context) const;
 
         /// @brief Runs a command sequence in a Bubblewrap-isolated execution context.
         ///
@@ -42,5 +58,7 @@ namespace alfs::runner
     private:
         std::filesystem::path rootfs_dir_;
         std::filesystem::path ownership_log_path_;
+        std::filesystem::path sources_dir_;
+        bool live_system_ = false;
     };
 } // namespace alfs::runner

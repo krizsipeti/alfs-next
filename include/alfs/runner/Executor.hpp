@@ -2,6 +2,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/PackageExporter.hpp"
+#include "alfs/runner/TargetSystem.hpp"
 #include <filesystem>
 #include <map>
 #include <string>
@@ -13,6 +14,8 @@ namespace alfs::runner
     struct BuildOptions
     {
         std::filesystem::path rootfs_dir = "/mnt/lfs";
+        /// @brief Staged target tree (rootless) or the running system itself.
+        TargetMode target_mode = TargetMode::Staged;
         std::filesystem::path sources_dir = "/mnt/lfs/sources";
         std::filesystem::path output_file = "./alfs-rootfs.tar.zst";
         std::filesystem::path log_dir = "./logs";

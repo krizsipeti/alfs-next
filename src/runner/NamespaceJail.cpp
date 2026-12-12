@@ -768,10 +768,30 @@ int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flag
     /// @param ownership_log_path Host file receiving in-chroot ownership updates.
     NamespaceJail::NamespaceJail(
         std::filesystem::path rootfs_dir,
-        std::filesystem::path ownership_log_path)
+        std::filesystem::path ownership_log_path,
+        std::filesystem::path sources_dir,
+        bool live_system)
         : rootfs_dir_(std::move(rootfs_dir)),
-          ownership_log_path_(std::move(ownership_log_path))
+          ownership_log_path_(std::move(ownership_log_path)),
+          sources_dir_(std::move(sources_dir)),
+          live_system_(live_system)
     {
+    }
+
+    std::vector<std::string> NamespaceJail::namespace_arguments(
+        core::ExecContext context) const
+    {
+        if (!live_system_)
+            return {"bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
+                    "--die-with-parent", "--new-session"};
+        if (context == core::ExecContext::HostCrossUser)
+            throw std::runtime_error(
+                "Cross-toolchain (host) steps cannot run in live mode.");
+        // The running system is changed by the real root user: no user
+        // namespace, so chown/chgrp to any system account really happens.
+        return {"bwrap", "--unshare-ipc", "--unshare-pid", "--unshare-net",
+                "--unshare-uts", "--unshare-cgroup-try", "--die-with-parent",
+                "--new-session"};
     }
 
     /// @brief Executes commands inside a Bubblewrap namespace and captures their output.
@@ -808,20 +828,13 @@ int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flag
         std::optional<std::filesystem::path> ownership_shim;
         std::optional<std::filesystem::path> ownership_log;
         if (context == core::ExecContext::ChrootRoot &&
-            !ownership_log_path_.empty())
+            !live_system_ && !ownership_log_path_.empty())
         {
             ownership_log = prepare_ownership_log(ownership_log_path_);
             if (supports_dynamic_preload(rootfs))
                 ownership_shim = cached_chown_shim();
         }
-        std::vector<std::string> args = {
-            "bwrap",
-            "--unshare-all",
-            "--unshare-user",
-            "--disable-userns",
-            "--die-with-parent",
-            "--new-session",
-        };
+        std::vector<std::string> args = namespace_arguments(context);
         std::filesystem::path host_workdir;
 
         if (context == core::ExecContext::HostCrossUser)
@@ -859,6 +872,17 @@ int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flag
             args.insert(args.end(), {"--bind", rootfs.string(), "/"});
             if (std::filesystem::exists("/sys"))
                 args.insert(args.end(), {"--ro-bind", "/sys", "/sys"});
+            // Build steps always see their sources at /sources.
+            if (!sources_dir_.empty())
+            {
+                const std::filesystem::path sources =
+                    std::filesystem::absolute(sources_dir_).lexically_normal();
+                if (sources != (rootfs / "sources").lexically_normal())
+                {
+                    std::filesystem::create_directories(sources);
+                    args.insert(args.end(), {"--bind", sources.string(), "/sources"});
+                }
+            }
         }
 
         if (context != core::ExecContext::HostCrossUser)
@@ -928,9 +952,11 @@ int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flag
                 context == core::ExecContext::HostCrossUser
                     ? host_workdir.string()
                     : workdir.string()});
-        if (context == core::ExecContext::ChrootRoot)
+        // Live mode has no user namespace, so --uid/--gid are unavailable:
+        // root steps already run as root, unprivileged ones drop privileges.
+        if (!live_system_ && context == core::ExecContext::ChrootRoot)
             args.insert(args.end(), {"--uid", "0", "--gid", "0"});
-        else if (context == core::ExecContext::ChrootUnprivileged)
+        else if (!live_system_ && context == core::ExecContext::ChrootUnprivileged)
             args.insert(args.end(), {"--uid", "65534", "--gid", "65534"});
         std::string command = "set -e\n";
         if (context == core::ExecContext::ChrootRoot ||
@@ -950,7 +976,11 @@ int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flag
         if (context == core::ExecContext::HostCrossUser && !env_preamble.empty())
             command += "export LFS\n" + env_preamble + "\n";
         command += script;
-        args.insert(args.end(), {"--", "/bin/bash", "--noprofile", "--norc", "-c",
+        args.push_back("--");
+        if (live_system_ && context == core::ExecContext::ChrootUnprivileged)
+            args.insert(args.end(), {"setpriv", "--reuid=65534", "--regid=65534",
+                                     "--clear-groups"});
+        args.insert(args.end(), {"/bin/bash", "--noprofile", "--norc", "-c",
                                  std::move(command)});
 
         int log_descriptor = -1;

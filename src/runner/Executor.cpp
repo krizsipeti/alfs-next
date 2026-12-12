@@ -108,72 +108,6 @@ namespace alfs::runner
             }
         }
 
-        /// @brief Sums regular-file bytes under rootfs without following links or counting sources.
-        ///
-        /// @param rootfs Target root filesystem to measure.
-        /// @param sources Source tree excluded from the installed-rootfs measurement.
-        /// @return Total regular-file size in bytes.
-        /// @throws std::runtime_error If rootfs traversal or file-size inspection fails.
-        std::uintmax_t compute_rootfs_used_bytes(
-            const std::filesystem::path &rootfs,
-            const std::filesystem::path &sources)
-        {
-            const std::filesystem::path normalized_rootfs =
-                std::filesystem::absolute(rootfs).lexically_normal();
-            const std::filesystem::path normalized_sources =
-                std::filesystem::absolute(sources).lexically_normal();
-            std::error_code error;
-            std::filesystem::recursive_directory_iterator current(
-                normalized_rootfs, std::filesystem::directory_options::none, error);
-            if (error)
-            {
-                throw std::runtime_error(
-                    "Unable to inspect rootfs " + normalized_rootfs.string() +
-                    ": " + error.message());
-            }
-
-            const std::filesystem::recursive_directory_iterator end;
-            std::uintmax_t total_bytes = 0;
-            while (current != end)
-            {
-                const std::filesystem::path entry_path = current->path();
-                const std::filesystem::file_status status =
-                    current->symlink_status(error);
-                if (error)
-                {
-                    throw std::runtime_error(
-                        "Unable to inspect rootfs entry " + entry_path.string() +
-                        ": " + error.message());
-                }
-
-                if (entry_path == normalized_sources)
-                {
-                    if (std::filesystem::is_directory(status))
-                        current.disable_recursion_pending();
-                }
-                else if (std::filesystem::is_regular_file(status))
-                {
-                    const std::uintmax_t file_bytes = current->file_size(error);
-                    if (error)
-                    {
-                        throw std::runtime_error(
-                            "Unable to measure rootfs file " + entry_path.string() +
-                            ": " + error.message());
-                    }
-                    total_bytes += file_bytes;
-                }
-
-                current.increment(error);
-                if (error)
-                {
-                    throw std::runtime_error(
-                        "Unable to continue rootfs traversal at " +
-                        normalized_rootfs.string() + ": " + error.message());
-                }
-            }
-            return total_bytes;
-        }
-
         /// @brief Removes regular .la files from standard library directories except ImageMagick.
         ///
         /// @param rootfs Target root filesystem whose libraries are pruned.
@@ -2013,7 +1947,8 @@ done
             const int rc = run_command({
                 "tar", "--format=posix", "--numeric-owner", "--owner=0",
                 "--group=0", "--xattrs", "--acls",
-                "--exclude=./sources", "-cpf", raw_tar_file.string(),
+                "--exclude=./sources", "--exclude=./var/lib/alfs/lock",
+                "-cpf", raw_tar_file.string(),
                 "-C", rootfs.string(), ".",
                 "-C", staging_dir.string(), "ALFS-BUILD.json"});
             if (rc != 0)
@@ -2445,7 +2380,12 @@ done
     /// @throws std::filesystem::filesystem_error If path normalization fails.
     Executor::Executor(BuildOptions opts)
         : opts_(normalize_build_options(std::move(opts))),
-          jail_(opts_.rootfs_dir, opts_.log_dir / "ownership-map.tsv")
+          jail_(opts_.rootfs_dir,
+                opts_.target_mode == TargetMode::Live
+                    ? std::filesystem::path{}
+                    : opts_.log_dir / "ownership-map.tsv",
+                opts_.sources_dir,
+                opts_.target_mode == TargetMode::Live)
     {
     }
 
@@ -2462,6 +2402,37 @@ done
         {
             throw std::runtime_error(
                 "Breakpoint node '" + opts_.break_at + "' was not found in the build plan.");
+        }
+        if (opts_.target_mode == TargetMode::Staged &&
+            is_host_root_directory(opts_.rootfs_dir))
+            throw std::runtime_error(
+                "Refusing to use the running system's / as a staged target; use live mode.");
+        if (opts_.target_mode == TargetMode::Live)
+        {
+            if (!is_host_root_directory(opts_.rootfs_dir))
+                throw std::runtime_error("Live mode only works on the running system (/).");
+            if (!opts_.skip_setup)
+                throw std::runtime_error(
+                    "Live mode installs add-on packages only; the base setup cannot run on /.");
+            if (std::any_of(plan.execution_order.begin(), plan.execution_order.end(),
+                            [&](const std::string &node_id)
+                            {
+                                const auto node = plan.nodes.find(node_id);
+                                return node != plan.nodes.end() &&
+                                       node->second.context ==
+                                           core::ExecContext::HostCrossUser;
+                            }))
+                throw std::runtime_error(
+                    "Live mode cannot run cross-toolchain (host) packages.");
+            // A live system is not archived, and stripping every binary of
+            // the running system in place is not something to do implicitly.
+            opts_.no_export = true;
+            opts_.save_temp_system = false;
+            if (opts_.strip_binaries)
+            {
+                std::cerr << "[WARN] --strip is ignored in live mode.\n";
+                opts_.strip_binaries = false;
+            }
         }
         if (opts_.package_format != PackageFormat::None && !opts_.track_files)
             throw std::runtime_error(
@@ -2501,7 +2472,16 @@ done
         }
         InstalledDatabase installed_database;
         if (!opts_.dry_run)
+        {
             installed_database = load_installed_database(opts_.rootfs_dir);
+            if (const std::size_t migrated =
+                    migrate_legacy_manifests(opts_.rootfs_dir, opts_.log_dir))
+                std::cout << "[MIGRATE] Moved " << migrated
+                          << " package manifests into "
+                          << manifest_store_directory(opts_.rootfs_dir).string() << '\n';
+        }
+        const SnapshotScope snapshot_scope =
+            snapshot_scope_for(opts_.target_mode == TargetMode::Live);
         const OptimizationPolicy optimization_policy(opts_);
         const std::string effective_test_level =
             opts_.test_level == "none" && opts_.run_tests
@@ -2938,7 +2918,7 @@ done
             }
 
             const std::uintmax_t rootfs_bytes_before =
-                compute_rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir);
+                rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope);
             const auto start = std::chrono::steady_clock::now();
             /// @brief Records package duration and signed rootfs disk change in node state.
             ///
@@ -2951,8 +2931,7 @@ done
                         std::chrono::steady_clock::now() - start)
                         .count();
                 const std::uintmax_t rootfs_bytes_after =
-                    compute_rootfs_used_bytes(
-                        opts_.rootfs_dir, opts_.sources_dir);
+                    rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope);
                 const double disk_delta_mb =
                     (static_cast<long double>(rootfs_bytes_after) -
                      static_cast<long double>(rootfs_bytes_before)) /
@@ -2975,30 +2954,25 @@ done
                 node.context == core::ExecContext::HostCrossUser
                     ? opts_.sources_dir
                     : std::filesystem::path("/sources");
-            const std::filesystem::path manifests_dir = opts_.log_dir / "manifests";
+            // Manifests live in the target (<rootfs>/var/lib/alfs/manifests).
             const std::filesystem::path manifest_path =
-                manifests_dir / (sanitize_package_id(node.node_id) + ".json");
+                package_manifest_path(opts_.rootfs_dir, node.node_id);
+            const std::filesystem::path previous_manifest_path =
+                find_package_manifest(opts_.rootfs_dir, opts_.log_dir, node.node_id);
             if (!opts_.dry_run &&
                 (!has_resume_units || first_invalid_step == 0) &&
-                std::filesystem::exists(manifest_path))
+                !previous_manifest_path.empty())
             {
                 const PackageManifest old_manifest =
-                    load_package_manifest(manifest_path);
+                    load_package_manifest(previous_manifest_path);
                 std::set<std::string> protected_paths;
-                if (std::filesystem::exists(manifests_dir))
+                for (const auto &[other_id, other] :
+                     load_package_manifests(opts_.rootfs_dir, opts_.log_dir))
                 {
-                    for (const auto &dir_entry :
-                         std::filesystem::directory_iterator(manifests_dir))
-                    {
-                        if (!dir_entry.is_regular_file() ||
-                            dir_entry.path().extension() != ".json" ||
-                            dir_entry.path() == manifest_path)
-                            continue;
-                        const PackageManifest other_manifest =
-                            load_package_manifest(dir_entry.path());
-                        for (const TrackedFile &tracked : other_manifest.files)
-                            protected_paths.insert(tracked.path);
-                    }
+                    if (other_id == node.node_id)
+                        continue;
+                    for (const TrackedFile &tracked : other.second.files)
+                        protected_paths.insert(tracked.path);
                 }
                 const std::size_t removed = uninstall_package_manifest(
                     old_manifest, opts_.rootfs_dir, protected_paths);
@@ -3041,7 +3015,7 @@ done
             std::optional<RootfsSnapshot> before_snapshot;
             if (should_track_files)
                 before_snapshot =
-                    take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir);
+                    take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope);
 
             std::optional<std::filesystem::path> extracted_source_dir;
 
@@ -3431,32 +3405,28 @@ done
             if (before_snapshot)
             {
                 const RootfsSnapshot after_snapshot =
-                    take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir);
+                    take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope);
                 const PackageManifest manifest = compute_package_manifest(
                     node.node_id,
                     node_hash,
                     opts_.rootfs_dir,
                     *before_snapshot,
                     after_snapshot,
-                    opts_.log_dir / "ownership-map.tsv");
-                if (std::filesystem::exists(manifests_dir))
+                    opts_.target_mode == TargetMode::Live
+                        ? std::filesystem::path{}
+                        : opts_.log_dir / "ownership-map.tsv");
                 {
                     std::unordered_map<std::string, std::string> existing_owners;
-                    for (const auto &dir_entry :
-                         std::filesystem::directory_iterator(manifests_dir))
+                    for (const auto &[other_id, other] :
+                         load_package_manifests(opts_.rootfs_dir, opts_.log_dir))
                     {
-                        if (!dir_entry.is_regular_file() ||
-                            dir_entry.path().extension() != ".json" ||
-                            dir_entry.path() == manifest_path)
+                        if (other_id == node.node_id)
                             continue;
-                        const PackageManifest other_manifest =
-                            load_package_manifest(dir_entry.path());
-                        for (const TrackedFile &other_file : other_manifest.files)
+                        for (const TrackedFile &other_file : other.second.files)
                         {
                             if (other_file.type == "file" ||
                                 other_file.type == "symlink")
-                                existing_owners[other_file.path] =
-                                    other_manifest.node_id;
+                                existing_owners[other_file.path] = other_id;
                         }
                     }
                     for (const TrackedFile &tracked : manifest.files)
@@ -3479,6 +3449,11 @@ done
                     }
                 }
                 save_package_manifest(manifest, manifest_path);
+                if (previous_manifest_path != manifest_path && !previous_manifest_path.empty())
+                {
+                    std::error_code legacy_error;
+                    std::filesystem::remove(previous_manifest_path, legacy_error);
+                }
                 if (opts_.package_format != PackageFormat::None &&
                     !manifest.files.empty())
                 {
