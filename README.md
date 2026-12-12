@@ -15,13 +15,41 @@ dependencies into a build plan, and executing that plan.
 
 ## Requirements
 
-- Linux, a C++20 compiler, and CMake 3.20 or newer
-- Git
-- OpenSSL and libcurl development files
-- Threads support
+Building alfs-next needs Linux, a C++20 compiler (tested with GCC 13), CMake
+3.20 or newer, and the OpenSSL (libcrypto) and libcurl development files.
+FTXUI, pugixml, nlohmann/json, toml++, and CLI11 are bundled in `third_party/`.
 
-Plan execution requires Bubblewrap (`bwrap`), `tar`, and `zstd`. Bubblewrap
-runs build commands in isolated mount, user, PID, IPC, UTS, and network
+At run time alfs-next uses these host programs; `alfs-builder doctor` checks
+them, their versions, and the kernel features (`--all` for every feature,
+`--feature image` etc. for one, `--live` for live mode, `--no-probe` to skip
+the test sandboxes). `build` and `add` run the core checks automatically
+before they change anything (`--skip-tool-check` skips them).
+
+| Feature | Program | Minimum | Why |
+| --- | --- | --- | --- |
+| core | Linux kernel | 4.9 | rootless sandbox (`bwrap --disable-userns`); unprivileged user namespaces must be allowed |
+| core | `bwrap` (Bubblewrap) | 0.8.0 | build sandbox |
+| core | GNU `tar` | 1.31 | sources and archives (`--xattrs`, `--acls`, `.tar.zst`) |
+| core | `xz`, `gzip`, `bzip2`, `zstd` | 5.0, 1.3, 1.0, 1.3 | compressed sources, rootfs and package archives, initramfs |
+| core | `bash` | 3.2 | the book's host-requirement script, host-side build steps |
+| core (recommended) | `cc` | any | rootless ownership recorder; without it staged files are owned by root |
+| overlay (recommended) | Linux kernel | 5.11 | overlay mounts in user namespaces |
+| overlay (recommended) | `bwrap` | 0.10.0 | `--overlay` for precise file tracking (snapshots otherwise) |
+| fetch | `git` | 2.23 | cloning and updating the books |
+| download | `curl` | 7.19 | `prefetch` and kernel firmware (builds use libcurl) |
+| image | `sfdisk` (util-linux) | 2.26 | GPT partition table |
+| image | `mkfs.ext4`, `debugfs` (e2fsprogs) | 1.43 | root filesystem (`mkfs.ext4 -d`) and its ownership |
+| image | `mkfs.vfat` (dosfstools), `mmd`, `mcopy` (mtools) | 3.0, 4.0 | EFI system partition |
+| image (recommended) | `grub-mkstandalone`, `grub-mkimage`, `grub-bios-setup` or `grub-install` | 2.02 | boot loaders when the rootfs brings none |
+| image (recommended) | `qemu-img` | any | qcow2 output |
+| live | `setpriv` (util-linux) | 2.24 | unprivileged steps on the running system |
+
+The LFS/MLFS host requirements of the books themselves (compiler, binutils,
+coreutils, and so on, and the book's own minimum kernel) are a separate check:
+`alfs-builder check --book lfs` runs the book's `version-check.sh`, and `build`
+runs it before the first package.
+
+Bubblewrap runs build commands in isolated mount, user, PID, IPC, UTS, and network
 namespaces. Host filesystems are read-only in host-cross-toolchain steps; only
 the selected target root filesystem is writable. Network access is disabled
 inside build steps, so sources must be available in the target `sources`
@@ -658,6 +686,7 @@ the build `sources` directory.
 | --- | --- |
 | `fetch` | Clone the configured book repositories; `--update` fast-forwards existing checkouts |
 | `menu` | Interactively select packages, inspect SBU and disk-space estimates, and save configuration |
+| `doctor` | Check the host programs, versions, and kernel features alfs-next itself needs (`--feature`, `--all`, `--live`, `--no-probe`) |
 | `check` | Run only the selected LFS or MLFS host requirements script (`--book`) |
 | `plan` | Resolve selected packages and dependencies into a build plan and report total SBU and disk space |
 | `build` | Execute a build plan in a staged target root filesystem |

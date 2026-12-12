@@ -14,6 +14,7 @@
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/SourcePrefetcher.hpp"
 #include "alfs/runner/ImageBuilder.hpp"
+#include "alfs/runner/HostTools.hpp"
 #include "alfs/runner/TargetSystem.hpp"
 #include <CLI/CLI.hpp>
 #include <nlohmann/json.hpp>
@@ -127,6 +128,35 @@ namespace
 /// @param argv Command-line argument values.
 /// @return The command exit code.
 /// @throws None.
+/// @brief Refuses to start a build when required host programs are missing.
+///
+/// @details Runs the "core" checks of `doctor` (programs, versions, kernel,
+/// and for staged targets a rootless sandbox test). Warnings are printed but
+/// do not stop the build.
+///
+/// @param live True for live mode (no rootless sandbox checks; setpriv).
+/// @throws std::runtime_error When a required check fails.
+static void require_host_tools(bool live)
+{
+    alfs::runner::HostCheckOptions options;
+    options.features = {alfs::runner::ToolFeature::Core};
+    if (live)
+        options.features.insert(alfs::runner::ToolFeature::Live);
+    options.rootless = !live;
+    const auto results = alfs::runner::run_host_checks(options);
+    for (const auto &result : results)
+    {
+        if (result.status == alfs::runner::CheckStatus::Ok)
+            continue;
+        std::cerr << (result.status == alfs::runner::CheckStatus::Failed ? "[ERROR] " : "[WARN] ")
+                  << result.label << ": " << result.detail << '\n';
+    }
+    if (!alfs::runner::host_checks_passed(results))
+        throw std::runtime_error(
+            "Required host programs are missing or too old; run 'alfs-builder doctor' for "
+            "details (or pass --skip-tool-check).");
+}
+
 int main(int argc, char **argv)
 {
     CLI::App app{"alfs-next: Modern Unified LFS/MLFS/BLFS/GLFS/SLFS Builder"};
@@ -151,6 +181,23 @@ int main(int argc, char **argv)
         ->required()
         ->check(CLI::IsMember(std::vector<std::string>{"lfs", "mlfs"}));
     check_cmd->add_option("-c,--config", cfg_path, "Configuration containing the book directory");
+
+    std::vector<std::string> doctor_features;
+    bool doctor_all = false;
+    bool doctor_live = false;
+    bool doctor_no_probe = false;
+    auto *doctor_cmd = app.add_subcommand(
+        "doctor", "Check the host programs, versions, and kernel features alfs-next needs");
+    doctor_cmd->add_option("--feature", doctor_features,
+                           "Feature to check: core, overlay, fetch, download, image, live "
+                           "(default: core, overlay, fetch, download)")
+        ->check(CLI::IsMember(std::vector<std::string>{
+            "core", "overlay", "fetch", "download", "image", "live"}));
+    doctor_cmd->add_flag("--all", doctor_all, "Check every feature");
+    doctor_cmd->add_flag("--live", doctor_live,
+                         "Check for live mode (running system, root) instead of rootless builds");
+    doctor_cmd->add_flag("--no-probe", doctor_no_probe,
+                         "Only look for programs; do not start test sandboxes");
 
     std::string plan_out = "build-plan";
     std::string rules_path = "rules/cycle_breakers.toml";
@@ -215,6 +262,9 @@ int main(int argc, char **argv)
         "--track-method", track_method,
         "File tracking method: auto (overlay when supported), overlay, or snapshot");
     track_method_option->check(CLI::IsMember(track_methods));
+    bool skip_tool_check = false;
+    build_cmd->add_flag("--skip-tool-check", skip_tool_check,
+                        "Do not check host programs before building (see 'doctor')");
     auto *pkg_format_opt = build_cmd->add_option(
         "--package-format", build_pkg_format,
         "Binary package format (none, tar.zst, deb, pacman)");
@@ -316,6 +366,8 @@ int main(int argc, char **argv)
         "--track-method", track_method,
         "File tracking method: auto (overlay when supported), overlay, or snapshot");
     add_track_method_option->check(CLI::IsMember(track_methods));
+    add_cmd->add_flag("--skip-tool-check", skip_tool_check,
+                      "Do not check host programs before installing (see 'doctor')");
     auto *add_package_format_option = add_cmd->add_option(
         "--package-format", add_package_format,
         "Binary package format (none, tar.zst, deb, pacman)");
@@ -516,6 +568,8 @@ int main(int argc, char **argv)
                 alfs::runner::resolve_target_mode(build_opts.rootfs_dir, add_live);
             if (add_live && !build_opts.dry_run)
                 alfs::runner::require_live_privileges(::geteuid());
+            if (!build_opts.dry_run && !skip_tool_check)
+                require_host_tools(add_live);
             if (!alfs::runner::require_existing_system(build_opts.rootfs_dir))
                 std::cerr << "[WARN] " << build_opts.rootfs_dir.string()
                           << " has no alfs-next installed database; base-system "
@@ -775,6 +829,30 @@ int main(int argc, char **argv)
                 std::cout << "Run ldconfig inside the target system to refresh "
                              "the shared-library cache.\n";
         }
+        else if (*doctor_cmd)
+        {
+            alfs::runner::HostCheckOptions options;
+            options.rootless = !doctor_live;
+            options.functional = !doctor_no_probe;
+            if (doctor_all)
+                options.features = {alfs::runner::ToolFeature::Core,
+                                    alfs::runner::ToolFeature::Overlay,
+                                    alfs::runner::ToolFeature::Fetch,
+                                    alfs::runner::ToolFeature::Download,
+                                    alfs::runner::ToolFeature::Image,
+                                    alfs::runner::ToolFeature::Live};
+            else if (!doctor_features.empty())
+            {
+                options.features.clear();
+                for (const std::string &feature : doctor_features)
+                    options.features.insert(alfs::runner::parse_tool_feature(feature));
+            }
+            if (doctor_live)
+                options.features.insert(alfs::runner::ToolFeature::Live);
+            const auto results = alfs::runner::run_host_checks(options);
+            std::cout << alfs::runner::format_host_checks(results);
+            return alfs::runner::host_checks_passed(results) ? 0 : 1;
+        }
         else if (*check_cmd)
         {
             alfs::core::DistroConfig cfg;
@@ -982,6 +1060,8 @@ int main(int argc, char **argv)
             // A full build always creates a staged tree, never the running system.
             build_opts.target_mode =
                 alfs::runner::resolve_target_mode(build_opts.rootfs_dir, false);
+            if (!build_opts.dry_run && !skip_tool_check)
+                require_host_tools(false);
             std::optional<alfs::runner::TargetLock> target_lock;
             if (!build_opts.dry_run)
                 target_lock.emplace(build_opts.rootfs_dir);

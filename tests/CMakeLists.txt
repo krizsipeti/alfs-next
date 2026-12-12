@@ -94,3 +94,7 @@ add_test(NAME KernelFirmwareTest COMMAND test_kernel_firmware)
 add_executable(test_overlay_tracking test_overlay_tracking.cpp)
 target_link_libraries(test_overlay_tracking PRIVATE alfs_core)
 add_test(NAME OverlayTrackingTest COMMAND test_overlay_tracking)
+
+add_executable(test_host_tools test_host_tools.cpp)
+target_link_libraries(test_host_tools PRIVATE alfs_core)
+add_test(NAME HostToolsTest COMMAND test_host_tools)
