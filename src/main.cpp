@@ -512,8 +512,15 @@ int main(int argc, char **argv)
             };
             for (const auto &[node_id, package] : database.packages)
             {
-                if (package.explicit_install)
+                if (!package.explicit_install)
+                    continue;
+                if (package.subpackages.empty())
                     append_unique_package(config.selected_packages, node_id);
+                else
+                    for (const std::string &member : package.subpackages)
+                        append_unique_package(
+                            config.selected_packages,
+                            node_id + alfs::core::kGroupMemberSeparator + member);
             }
             for (const std::string &package_id : add_packages)
             {
@@ -584,8 +591,23 @@ int main(int argc, char **argv)
                 if (is_base_package)
                     continue;
 
-                const bool already_installed =
-                    database.packages.contains(node_id);
+                // A partially installed group still needs building when the
+                // plan asks for members (or the whole group) it does not have.
+                const auto installed = database.packages.find(node_id);
+                bool already_installed = installed != database.packages.end();
+                if (already_installed && !installed->second.subpackages.empty())
+                {
+                    const auto &have = installed->second.subpackages;
+                    already_installed =
+                        !node.selected_subpackages.empty() &&
+                        std::all_of(node.selected_subpackages.begin(),
+                                    node.selected_subpackages.end(),
+                                    [&](const std::string &member)
+                                    {
+                                        return std::find(have.begin(), have.end(), member) !=
+                                               have.end();
+                                    });
+                }
                 if (already_installed && !add_reinstall)
                     continue;
                 packages_to_build.push_back(node_id);
@@ -642,8 +664,11 @@ int main(int argc, char **argv)
                 alfs::runner::InstalledDatabase updated_database =
                     alfs::runner::load_installed_database(build_opts.rootfs_dir);
                 bool explicit_flags_changed = false;
-                for (const std::string &package_id : add_packages)
+                for (const std::string &requested_id : add_packages)
                 {
+                    const std::size_t member_separator = requested_id.find(
+                        alfs::core::kGroupMemberSeparator, requested_id.find(':') + 1);
+                    const std::string package_id = requested_id.substr(0, member_separator);
                     const auto package = updated_database.packages.find(package_id);
                     if (package != updated_database.packages.end() &&
                         !package->second.explicit_install)

@@ -727,6 +727,57 @@ ninja install</userinput></screen>
         std::filesystem::remove(active_rules);
     }
 
+    // Selecting members of a grouped package builds only those members.
+    {
+        PackageNode group;
+        group.node_id = "blfs:xorg7-lib";
+        group.xml_id = "xorg7-lib";
+        group.steps.push_back({CommandRole::Build, {"cat > list"}, false, "download:0"});
+        for (const std::string file : {"libA-1.0.tar.xz", "libB-2.1.tar.xz", "libC-3.tar.xz"})
+        {
+            group.steps.push_back({CommandRole::Build, {"build " + file}, false,
+                                   "package:" + file});
+            group.steps.push_back({CommandRole::Build, {"build32 " + file}, false,
+                                   "package:" + file + ":phase-2"});
+            group.artifacts.push_back({"https://example.test/" + file, file, "", "", false});
+        }
+        PackageNode user;
+        user.node_id = "blfs:user";
+        user.xml_id = "user";
+        user.dependencies.required = {"xorg7-lib"};
+        user.steps.push_back({CommandRole::Build, {"true"}, false});
+        DistroConfig member_config;
+        member_config.profile = "blfs-lfs";
+        member_config.selected_packages = {"blfs:xorg7-lib/libB"};
+        DependencyResolver member_resolver;
+        const auto member_plan = member_resolver.resolve(
+            {lfs_first, lfs_second, group, user}, member_config);
+        const auto &partial = member_plan.nodes.at("blfs:xorg7-lib");
+        assert(partial.selected_subpackages == std::vector<std::string>{"libB"});
+        assert(partial.steps.size() == 3);
+        assert(partial.artifacts.size() == 1 &&
+               partial.artifacts.front().filename == "libB-2.1.tar.xz");
+
+        // Another scheduled package needing the group forces the whole group.
+        member_config.selected_packages = {"blfs:xorg7-lib/libB", "blfs:user"};
+        const auto full_plan = member_resolver.resolve(
+            {lfs_first, lfs_second, group, user}, member_config);
+        assert(full_plan.nodes.at("blfs:xorg7-lib").steps.size() == 7);
+        assert(full_plan.nodes.at("blfs:xorg7-lib").selected_subpackages.empty());
+
+        member_config.selected_packages = {"blfs:xorg7-lib/libZ"};
+        bool unknown_member_rejected = false;
+        try
+        {
+            (void)member_resolver.resolve({lfs_first, lfs_second, group, user}, member_config);
+        }
+        catch (const std::runtime_error &)
+        {
+            unknown_member_rejected = true;
+        }
+        assert(unknown_member_rejected);
+    }
+
     std::filesystem::remove_all(rules_root);
 
     std::cout << "All resolver tests passed!\n";

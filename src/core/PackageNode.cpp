@@ -1,6 +1,8 @@
 #include "alfs/core/PackageNode.hpp"
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <string_view>
 #include <iomanip>
 #include <openssl/evp.h>
 #include <sstream>
@@ -84,6 +86,64 @@ namespace alfs::core
                 {"allow_failure", step.allow_failure}};
         }
     } // namespace
+
+    std::vector<GroupMember> group_members(const PackageNode &node)
+    {
+        std::vector<GroupMember> members;
+        constexpr std::string_view kPrefix = "package:";
+        for (const BuildStep &step : node.steps)
+        {
+            if (!step.resume_unit.starts_with(kPrefix) ||
+                step.resume_unit.find(":phase-") != std::string::npos)
+                continue;
+            GroupMember member;
+            member.unit_file = step.resume_unit.substr(kPrefix.size());
+            if (std::any_of(members.begin(), members.end(),
+                            [&](const GroupMember &existing)
+                            { return existing.unit_file == member.unit_file; }))
+                continue;
+            std::string stem = member.unit_file.substr(member.unit_file.rfind('/') + 1);
+            for (const std::string_view suffix :
+                 {".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz",
+                  ".tar.lzma", ".tgz", ".zip", ".tar"})
+            {
+                if (stem.ends_with(suffix))
+                {
+                    stem.resize(stem.size() - suffix.size());
+                    break;
+                }
+            }
+            member.label = stem;
+            // Drop a trailing "-<version>" ("-1.8.14", "-v0.7.0", "-src-2.6").
+            member.name = stem;
+            for (std::size_t dash = stem.find('-'); dash != std::string::npos;
+                 dash = stem.find('-', dash + 1))
+            {
+                std::size_t digit = dash + 1;
+                if (digit < stem.size() && (stem[digit] == 'v' || stem[digit] == 'V'))
+                    ++digit;
+                if (dash > 0 && digit < stem.size() &&
+                    std::isdigit(static_cast<unsigned char>(stem[digit])) != 0)
+                {
+                    member.name = stem.substr(0, dash);
+                    break;
+                }
+            }
+            const std::string base_file =
+                member.unit_file.substr(member.unit_file.rfind('/') + 1);
+            for (std::size_t index = 0; index < node.artifacts.size(); ++index)
+            {
+                const std::string &filename = node.artifacts[index].filename;
+                if (filename == member.unit_file || filename == base_file)
+                {
+                    member.artifact_index = static_cast<int>(index);
+                    break;
+                }
+            }
+            members.push_back(std::move(member));
+        }
+        return members;
+    }
 
     std::string PackageNode::compute_node_hash(
         std::string_view inherited_env_preamble) const

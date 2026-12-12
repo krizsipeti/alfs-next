@@ -133,8 +133,19 @@ selected-only mode can be combined with search filtering. When a package list
 is longer than the screen, `▲▲▲▲▲▲▲▲▲▲▲` / `▼▼▼▼▼▼▼▼▼▼▼`
 indicator rows above and below the list show whether more entries exist in
 either direction.
+Grouped book pages that build many packages in sequence (Xorg Libraries,
+Xorg Applications, Xorg Fonts, XCB Utilities, ...) open like folders: each
+member package can be inspected (archive, URL, checksum, build position) and
+selected on its own. Selecting some members stores `<group>/<member>` IDs such
+as `blfs:xorg7-lib/libX11` in `distro.toml`; planning then builds only those
+members, unless the whole group is selected or another scheduled package
+depends on it. Selecting every member collapses to the group ID. Folder and
+group rows show their selection state: `[*]` everything selected, `[~]` some
+selected, `[+]` nothing selected, followed by a `(selected/total)` counter.
+`add` and the installed database keep track of partially installed groups.
+Space on a folder or group toggles all of it.
 In the package browser, `a`/`n` select or deselect every non-base package below
-the focused folder, and `g` opens the real folder containing a focused package
+the focused folder (or, on a package row, in the opened folder), and `g` opens the real folder containing a focused package
 from search or selected-only results. Use `h`/`j`/`k`/`l` to navigate folders
 and entries, and `G` to move to the last entry. Press `?` on a package for a
 scrollable package and dependency-chain inspector; Escape, `q`, or `?` closes

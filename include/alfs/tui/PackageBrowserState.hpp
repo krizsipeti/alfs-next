@@ -20,6 +20,17 @@ struct PackageMenuNode
     std::string title;
     std::vector<PackageMenuNode> children;
     std::vector<std::size_t> package_indexes;
+    /// @brief Package index when this folder is a grouped package (Xorg
+    ///        Libraries, XCB Utilities, ...) whose members are listed inside.
+    std::size_t group_package_index = static_cast<std::size_t>(-1);
+
+    /// @brief Tells whether the folder represents a grouped package.
+    /// @return True for grouped-package folders.
+    /// @throws None.
+    [[nodiscard]] bool is_group() const
+    {
+        return group_package_index != static_cast<std::size_t>(-1);
+    }
 };
 
 /// @brief One navigable entry in a package menu.
@@ -29,6 +40,16 @@ struct PackageMenuEntry
     std::size_t package_index = 0;
     bool is_submenu = false;
     bool is_back = false;
+    /// @brief Member index inside the grouped package `package_index`, or -1.
+    int subpackage_index = -1;
+};
+
+/// @brief Aggregated explicit-selection state of a folder or grouped package.
+enum class SelectionState
+{
+    None,
+    Partial,
+    Full
 };
 
 /// @brief Separates a configured profile into its base system and add-on focus.
@@ -115,6 +136,49 @@ public:
     /// @throws None.
     bool toggle_package(const core::PackageNode &package);
 
+    /// @brief Toggles one member of a grouped package.
+    ///
+    /// @details Selecting every member collapses to selecting the whole group
+    /// (its node ID); deselecting a member of a fully selected group keeps the
+    /// other members as `<group>/<member>` selections.
+    ///
+    /// @param group Grouped package node.
+    /// @param member_index Index into members_of() for the group.
+    /// @return True when the selection changed.
+    /// @throws None.
+    bool toggle_member(const core::PackageNode &group, std::size_t member_index);
+
+    /// @brief Returns the members of a grouped package (empty for others).
+    /// @param package_index Index of the package in the available package list.
+    /// @return Members in build order.
+    /// @throws None.
+    [[nodiscard]] const std::vector<core::GroupMember> &members_of(
+        std::size_t package_index) const;
+
+    /// @brief Returns the explicit selection state of a package or group.
+    /// @param package Package to inspect.
+    /// @return Full when selected (or every member selected), Partial when
+    ///         only some members are selected, otherwise None.
+    /// @throws None.
+    [[nodiscard]] SelectionState package_selection(const core::PackageNode &package) const;
+
+    /// @brief Tells whether one member of a group is selected.
+    /// @param group Grouped package node.
+    /// @param member Member to inspect.
+    /// @return True when the whole group or this member is selected.
+    /// @throws None.
+    [[nodiscard]] bool is_member_selected(
+        const core::PackageNode &group,
+        const core::GroupMember &member) const;
+
+    /// @brief Counts selected packages beneath a folder.
+    /// @param folder Folder to inspect recursively (a group counts its members).
+    /// @return Pair of (fully or partially selected, selectable) package counts
+    ///         and the aggregated state.
+    /// @throws None.
+    [[nodiscard]] std::pair<std::pair<std::size_t, std::size_t>, SelectionState>
+    folder_selection(const PackageMenuNode *folder) const;
+
     /// @brief Tests whether a package is protected by its LFS or MLFS base profile.
     /// @param package Package to inspect.
     /// @return True for LFS or MLFS base packages.
@@ -172,9 +236,11 @@ public:
     ///
     /// @param book_index Index of the book tab containing the package.
     /// @param package_index Index of the package in the available package list.
+    /// @param subpackage_index Member of a grouped package to focus, or -1.
     /// @return True when the package row was found and focused.
     /// @throws None.
-    bool jump_to_package(std::size_t book_index, std::size_t package_index);
+    bool jump_to_package(std::size_t book_index, std::size_t package_index,
+                         int subpackage_index = -1);
 
     /// @brief Finds dependency chains from explicit selections to a target package.
     ///
@@ -255,6 +321,28 @@ private:
     std::array<std::vector<const PackageMenuNode *>, 6> saved_navigation_stacks_;
     std::array<int, 6> saved_selected_indexes_ = {};
     bool search_navigation_saved_ = false;
+    /// @brief Folder nodes of grouped packages, keyed by package index.
+    std::unordered_map<std::size_t, PackageMenuNode> group_nodes_;
+    /// @brief Members of grouped packages, keyed by package index.
+    std::unordered_map<std::size_t, std::vector<core::GroupMember>> group_members_;
+
+    /// @brief Builds the label for a folder or grouped-package entry.
+    /// @param folder Folder to describe.
+    /// @return Selection marker, title, and (selected/total) counter.
+    /// @throws None.
+    [[nodiscard]] std::string folder_label(const PackageMenuNode &folder) const;
+
+    /// @brief Adds the selection IDs of every member except one.
+    /// @param group Grouped package node.
+    /// @param excluded Member name to leave out.
+    /// @throws None.
+    void select_members_except(const core::PackageNode &group, const std::string &excluded);
+
+    /// @brief Removes the group ID and every `<group>/<member>` ID.
+    /// @param group Grouped package node.
+    /// @return Number of removed IDs.
+    /// @throws None.
+    std::size_t clear_group_selection(const core::PackageNode &group);
 
     /// @brief Stores the hierarchy and package indexes for the supplied book.
     /// @param book_index Index of the book tab.

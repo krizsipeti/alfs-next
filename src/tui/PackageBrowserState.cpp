@@ -47,6 +47,30 @@ namespace
                        return std::tolower(left) == std::tolower(right);
                    }) != text.end();
     }
+
+    /// @brief Builds the selection ID of one grouped-package member.
+    /// @param group_id Node ID of the grouped package.
+    /// @param member_name Version-less member name.
+    /// @return `<group_id>/<member_name>`.
+    /// @throws None.
+    std::string member_id(const std::string &group_id, const std::string &member_name)
+    {
+        return group_id + core::kGroupMemberSeparator + member_name;
+    }
+
+    /// @brief Removes a `/<member>` suffix from a selection ID.
+    /// @param selection Selection ID such as `blfs:xorg7-lib/libX11`.
+    /// @return The package node ID part.
+    /// @throws None.
+    std::string selection_package_id(std::string_view selection)
+    {
+        const std::size_t book = selection.find(':');
+        const std::size_t member = selection.find(
+            core::kGroupMemberSeparator, book == std::string_view::npos ? 0 : book + 1);
+        return std::string(selection.substr(0, member));
+    }
+
+    const std::vector<core::GroupMember> kNoMembers;
 }
 
 /// @brief Converts each supported profile spelling to its independent selections.
@@ -146,6 +170,22 @@ PackageBrowserState::PackageBrowserState(
                         { return available_packages_[index].xml_id == package.html_name; });
         if (!real_id_exists)
             package_indexes_by_xml_id_[package.html_name].push_back(package_index);
+    }
+    for (std::size_t package_index = 0;
+         package_index < available_packages_.size();
+         ++package_index)
+    {
+        const core::PackageNode &package = available_packages_[package_index];
+        if (!package.buildable)
+            continue;
+        std::vector<core::GroupMember> members = core::group_members(package);
+        if (members.empty())
+            continue;
+        PackageMenuNode node;
+        node.title = package_title(package);
+        node.group_package_index = package_index;
+        group_nodes_.emplace(package_index, std::move(node));
+        group_members_.emplace(package_index, std::move(members));
     }
     for (std::size_t book_index = 0; book_index < kBookSources.size(); ++book_index)
         build_book_tree(book_index);
@@ -270,7 +310,7 @@ void PackageBrowserState::recompute_implied()
     for (const std::string &selected_id : selected_set)
     {
         const core::PackageNode *root =
-            resolve_package_reference(selected_id, nullptr);
+            resolve_package_reference(selection_package_id(selected_id), nullptr);
         if (root == nullptr)
             continue;
         const std::size_t root_index =
@@ -368,14 +408,170 @@ bool PackageBrowserState::toggle_package(const core::PackageNode &package)
 {
     if (is_base_package(package))
         return false;
-    if (selected_set.erase(package.node_id) > 0)
+    // Grouped packages: a full or partial selection is cleared, otherwise the
+    // whole group is selected.
+    if (package_selection(package) != SelectionState::None)
     {
+        clear_group_selection(package);
         rebuild_lists();
         return true;
     }
     selected_set.insert(package.node_id);
     rebuild_lists();
     return true;
+}
+
+std::size_t PackageBrowserState::clear_group_selection(const core::PackageNode &group)
+{
+    std::size_t removed = selected_set.erase(group.node_id);
+    const auto members = package_indexes_by_node_id_.find(group.node_id);
+    if (members != package_indexes_by_node_id_.end())
+    {
+        for (const core::GroupMember &member : members_of(members->second))
+            removed += selected_set.erase(member_id(group.node_id, member.name));
+    }
+    return removed;
+}
+
+void PackageBrowserState::select_members_except(
+    const core::PackageNode &group,
+    const std::string &excluded)
+{
+    const auto index = package_indexes_by_node_id_.find(group.node_id);
+    if (index == package_indexes_by_node_id_.end())
+        return;
+    for (const core::GroupMember &member : members_of(index->second))
+    {
+        if (member.name != excluded)
+            selected_set.insert(member_id(group.node_id, member.name));
+    }
+}
+
+bool PackageBrowserState::toggle_member(
+    const core::PackageNode &group,
+    std::size_t member_index)
+{
+    if (is_base_package(group))
+        return false;
+    const auto index = package_indexes_by_node_id_.find(group.node_id);
+    if (index == package_indexes_by_node_id_.end())
+        return false;
+    const std::vector<core::GroupMember> &members = members_of(index->second);
+    if (member_index >= members.size())
+        return false;
+    const core::GroupMember &member = members[member_index];
+    const std::string id = member_id(group.node_id, member.name);
+    if (selected_set.erase(group.node_id) > 0)
+    {
+        select_members_except(group, member.name);
+    }
+    else if (selected_set.erase(id) == 0)
+    {
+        selected_set.insert(id);
+        const bool all_selected = std::all_of(
+            members.begin(), members.end(),
+            [&](const core::GroupMember &candidate)
+            { return selected_set.contains(member_id(group.node_id, candidate.name)); });
+        if (all_selected)
+        {
+            clear_group_selection(group);
+            selected_set.insert(group.node_id);
+        }
+    }
+    rebuild_lists();
+    return true;
+}
+
+const std::vector<core::GroupMember> &PackageBrowserState::members_of(
+    std::size_t package_index) const
+{
+    const auto members = group_members_.find(package_index);
+    return members == group_members_.end() ? kNoMembers : members->second;
+}
+
+SelectionState PackageBrowserState::package_selection(
+    const core::PackageNode &package) const
+{
+    if (selected_set.contains(package.node_id))
+        return SelectionState::Full;
+    const auto index = package_indexes_by_node_id_.find(package.node_id);
+    if (index == package_indexes_by_node_id_.end())
+        return SelectionState::None;
+    const std::vector<core::GroupMember> &members = members_of(index->second);
+    std::size_t selected = 0;
+    for (const core::GroupMember &member : members)
+        selected += selected_set.contains(member_id(package.node_id, member.name)) ? 1 : 0;
+    if (selected == 0)
+        return SelectionState::None;
+    return selected == members.size() ? SelectionState::Full : SelectionState::Partial;
+}
+
+bool PackageBrowserState::is_member_selected(
+    const core::PackageNode &group,
+    const core::GroupMember &member) const
+{
+    return selected_set.contains(group.node_id) ||
+           selected_set.contains(member_id(group.node_id, member.name));
+}
+
+std::pair<std::pair<std::size_t, std::size_t>, SelectionState>
+PackageBrowserState::folder_selection(const PackageMenuNode *folder) const
+{
+    std::size_t selected = 0;
+    std::size_t total = 0;
+    bool partial = false;
+    if (folder != nullptr && folder->is_group())
+    {
+        const core::PackageNode &group = available_packages_[folder->group_package_index];
+        for (const core::GroupMember &member : members_of(folder->group_package_index))
+        {
+            ++total;
+            selected += is_member_selected(group, member) ? 1 : 0;
+        }
+    }
+    else
+    {
+        std::vector<const PackageMenuNode *> pending = {folder};
+        while (!pending.empty())
+        {
+            const PackageMenuNode *current = pending.back();
+            pending.pop_back();
+            if (current == nullptr)
+                continue;
+            for (const std::size_t package_index : current->package_indexes)
+            {
+                const core::PackageNode &package = available_packages_[package_index];
+                if (!package.buildable || is_base_package(package))
+                    continue;
+                ++total;
+                const SelectionState state = package_selection(package);
+                selected += state != SelectionState::None ? 1 : 0;
+                partial = partial || state == SelectionState::Partial;
+            }
+            for (const PackageMenuNode &child : current->children)
+                pending.push_back(&child);
+        }
+    }
+    SelectionState state = SelectionState::None;
+    if (selected > 0)
+        state = selected == total && !partial ? SelectionState::Full : SelectionState::Partial;
+    return {{selected, total}, state};
+}
+
+std::string PackageBrowserState::folder_label(const PackageMenuNode &folder) const
+{
+    const auto [counts, state] = folder_selection(&folder);
+    std::string marker = state == SelectionState::Full      ? "[*] "
+                         : state == SelectionState::Partial ? "[~] "
+                                                            : "[+] ";
+    if (folder.is_group() && state == SelectionState::None &&
+        implied_set.contains(available_packages_[folder.group_package_index].node_id))
+        marker = "[+] ";
+    std::string label = marker + folder.title;
+    if (folder.is_group() || counts.first > 0)
+        label += "  (" + std::to_string(counts.first) + "/" +
+                 std::to_string(counts.second) + ")";
+    return label;
 }
 
 bool PackageBrowserState::is_base_package(const core::PackageNode &package) const
@@ -393,12 +589,24 @@ double PackageBrowserState::selected_estimated_sbu() const
     double total = 0.0;
     for (const core::PackageNode &package : available_packages_)
     {
-        if (package.buildable &&
-            (is_base_package(package) ||
-             selected_set.contains(package.node_id) ||
-             implied_set.contains(package.node_id)))
+        if (!package.buildable)
+            continue;
+        if (is_base_package(package) || implied_set.contains(package.node_id))
         {
             total += package.estimated_sbu;
+            continue;
+        }
+        const SelectionState state = package_selection(package);
+        if (state == SelectionState::Full)
+            total += package.estimated_sbu;
+        else if (state == SelectionState::Partial)
+        {
+            // A partially selected group builds only its chosen members.
+            const auto [counts, ignored] =
+                folder_selection(&group_nodes_.at(package_indexes_by_node_id_.at(package.node_id)));
+            (void)ignored;
+            total += package.estimated_sbu * static_cast<double>(counts.first) /
+                     static_cast<double>(std::max<std::size_t>(1, counts.second));
         }
     }
     return total;
@@ -413,12 +621,24 @@ double PackageBrowserState::selected_estimated_disk_mb() const
     double total = 0.0;
     for (const core::PackageNode &package : available_packages_)
     {
-        if (package.buildable &&
-            (is_base_package(package) ||
-             selected_set.contains(package.node_id) ||
-             implied_set.contains(package.node_id)))
+        if (!package.buildable)
+            continue;
+        if (is_base_package(package) || implied_set.contains(package.node_id))
         {
             total += package.estimated_disk_mb;
+            continue;
+        }
+        const SelectionState state = package_selection(package);
+        if (state == SelectionState::Full)
+            total += package.estimated_disk_mb;
+        else if (state == SelectionState::Partial)
+        {
+            // A partially selected group builds only its chosen members.
+            const auto [counts, ignored] =
+                folder_selection(&group_nodes_.at(package_indexes_by_node_id_.at(package.node_id)));
+            (void)ignored;
+            total += package.estimated_disk_mb * static_cast<double>(counts.first) /
+                     static_cast<double>(std::max<std::size_t>(1, counts.second));
         }
     }
     return total;
@@ -458,10 +678,17 @@ std::string PackageBrowserState::package_marker(
 {
     if (is_base_package(package))
         return "[BASE] ";
-    if (selected_set.contains(package.node_id))
-        return "[X] ";
     if (implied_set.contains(package.node_id))
         return "[DEP] ";
+    switch (package_selection(package))
+    {
+    case SelectionState::Full:
+        return "[X] ";
+    case SelectionState::Partial:
+        return "[~] ";
+    case SelectionState::None:
+        break;
+    }
     return "[ ] ";
 }
 
@@ -526,28 +753,42 @@ std::size_t PackageBrowserState::set_folder_selected(
 
     const PackageMenuEntry &entry =
         menu_entries[book_index][static_cast<std::size_t>(selected_index)];
-    if (!entry.is_submenu || entry.submenu == nullptr)
+    // A focused folder (or grouped package) is the scope; on a plain row the
+    // currently opened folder is, but never the whole book root.
+    const PackageMenuNode *scope = nullptr;
+    if (entry.is_submenu && entry.submenu != nullptr)
+        scope = entry.submenu;
+    else if (!navigation_stacks[book_index].empty())
+        scope = navigation_stacks[book_index].back();
+    if (scope == nullptr)
         return 0;
 
     std::size_t modified_count = 0;
-    std::vector<const PackageMenuNode *> pending = {entry.submenu};
+    const auto apply = [&](const core::PackageNode &package)
+    {
+        if (!package.buildable || is_base_package(package))
+            return;
+        const SelectionState before = package_selection(package);
+        clear_group_selection(package);
+        if (selected)
+            selected_set.insert(package.node_id);
+        modified_count += (before == SelectionState::Full) != selected ? 1 : 0;
+    };
+    if (scope->is_group())
+    {
+        apply(available_packages_[scope->group_package_index]);
+        rebuild_lists();
+        return modified_count;
+    }
+    std::vector<const PackageMenuNode *> pending = {scope};
     while (!pending.empty())
     {
         const PackageMenuNode *folder = pending.back();
         pending.pop_back();
         for (const std::size_t package_index : folder->package_indexes)
         {
-            if (package_index >= available_packages_.size())
-                continue;
-            const core::PackageNode &package =
-                available_packages_[package_index];
-            if (!package.buildable || is_base_package(package))
-                continue;
-
-            if (selected)
-                modified_count += selected_set.insert(package.node_id).second;
-            else
-                modified_count += selected_set.erase(package.node_id);
+            if (package_index < available_packages_.size())
+                apply(available_packages_[package_index]);
         }
         for (const PackageMenuNode &child : folder->children)
             pending.push_back(&child);
@@ -567,7 +808,8 @@ std::size_t PackageBrowserState::set_folder_selected(
 /// @throws None.
 bool PackageBrowserState::jump_to_package(
     std::size_t book_index,
-    std::size_t package_index)
+    std::size_t package_index,
+    int subpackage_index)
 {
     if (book_index >= navigation_stacks.size() ||
         package_index >= available_packages_.size())
@@ -603,16 +845,24 @@ bool PackageBrowserState::jump_to_package(
     saved_navigation_stacks_ = {};
     saved_selected_indexes_ = {};
     search_navigation_saved_ = false;
+    const auto group = group_nodes_.find(package_index);
+    if (subpackage_index >= 0 && group != group_nodes_.end())
+        target_stack.push_back(&group->second);
     navigation_stacks[book_index] = std::move(target_stack);
     rebuild_lists();
 
     const auto target_entry = std::find_if(
         menu_entries[book_index].begin(),
         menu_entries[book_index].end(),
-        [package_index](const PackageMenuEntry &entry)
+        [&](const PackageMenuEntry &entry)
         {
-            return !entry.is_back && !entry.is_submenu &&
-                   entry.package_index == package_index;
+            if (entry.is_back || entry.package_index != package_index)
+                return false;
+            if (subpackage_index >= 0)
+                return entry.subpackage_index == subpackage_index;
+            return entry.is_submenu ? entry.submenu != nullptr &&
+                                          entry.submenu->group_package_index == package_index
+                                    : entry.subpackage_index < 0;
         });
     if (target_entry == menu_entries[book_index].end())
         return false;
@@ -703,7 +953,7 @@ std::vector<std::vector<std::string>> PackageBrowserState::dependency_paths_to(
         if (paths.size() >= max_paths)
             break;
         const core::PackageNode *root =
-            resolve_package_reference(selected_root, nullptr);
+            resolve_package_reference(selection_package_id(selected_root), nullptr);
         if (root == nullptr)
             continue;
 
@@ -784,20 +1034,57 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
                 {nullptr, 0, false, true});
             display_labels[book_index].push_back("[..] Back to parent");
         }
-        for (const PackageMenuNode &child : folder->children)
+        if (folder->is_group())
         {
-            menu_entries[book_index].push_back(
-                {&child, 0, true, false});
-            display_labels[book_index].push_back("[+] " + child.title);
+            // Inside a grouped package: one row per member.
+            const core::PackageNode &group =
+                available_packages_[folder->group_package_index];
+            const std::vector<core::GroupMember> &members =
+                members_of(folder->group_package_index);
+            const bool group_implied = implied_set.contains(group.node_id);
+            for (std::size_t member = 0; member < members.size(); ++member)
+            {
+                menu_entries[book_index].push_back(
+                    {nullptr, folder->group_package_index, false, false,
+                     static_cast<int>(member)});
+                const std::string marker =
+                    is_member_selected(group, members[member]) ? "[X] "
+                    : group_implied                            ? "[DEP] "
+                                                               : "[ ] ";
+                display_labels[book_index].push_back(marker + members[member].label);
+            }
         }
-        for (const std::size_t package_index : folder->package_indexes)
+        else
         {
-            const core::PackageNode &package =
-                available_packages_[package_index];
-            menu_entries[book_index].push_back(
-                {nullptr, package_index, false, false});
-            display_labels[book_index].push_back(
-                package_marker(package) + package_title(package));
+            for (const PackageMenuNode &child : folder->children)
+            {
+                menu_entries[book_index].push_back(
+                    {&child, 0, true, false});
+                display_labels[book_index].push_back(folder_label(child));
+            }
+            for (const std::size_t package_index : folder->package_indexes)
+            {
+                const core::PackageNode &package =
+                    available_packages_[package_index];
+                const auto group = group_nodes_.find(package_index);
+                if (group != group_nodes_.end())
+                {
+                    // Grouped packages open like folders, in book order.
+                    menu_entries[book_index].push_back(
+                        {&group->second, package_index, true, false});
+                    display_labels[book_index].push_back(
+                        implied_set.contains(package.node_id) &&
+                                package_selection(package) == SelectionState::None
+                            ? "[DEP] " + group->second.title + "  (" +
+                                  std::to_string(members_of(package_index).size()) + " pkgs)"
+                            : folder_label(group->second));
+                    continue;
+                }
+                menu_entries[book_index].push_back(
+                    {nullptr, package_index, false, false});
+                display_labels[book_index].push_back(
+                    package_marker(package) + package_title(package));
+            }
         }
     }
     else
@@ -810,30 +1097,50 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
                 available_packages_[package_index];
             if (!package.buildable || package.book != kBookSources[book_index])
                 continue;
-            if (show_selected_only &&
-                !selected_set.contains(package.node_id) &&
-                !implied_set.contains(package.node_id))
-                continue;
-            if (!search_query.empty())
-            {
-                bool matches =
-                    contains_case_insensitive(package.node_id, search_query) ||
-                    contains_case_insensitive(package.name, search_query);
-                for (const std::string &title : package.menu_path)
-                    matches = matches ||
-                              contains_case_insensitive(title, search_query);
-                if (!matches)
-                    continue;
-            }
-            menu_entries[book_index].push_back(
-                {nullptr, package_index, false, false});
+            const std::vector<core::GroupMember> &members = members_of(package_index);
             const std::string path = package_path(package);
             const std::string display_title =
                 path.empty()
                     ? package_title(package)
                     : path + " / " + package_title(package);
-            display_labels[book_index].push_back(
-                package_marker(package) + display_title);
+            const SelectionState state = package_selection(package);
+            const bool package_listed =
+                (!show_selected_only || state != SelectionState::None ||
+                 implied_set.contains(package.node_id)) &&
+                (search_query.empty() ||
+                 contains_case_insensitive(package.node_id, search_query) ||
+                 contains_case_insensitive(package.name, search_query) ||
+                 std::any_of(package.menu_path.begin(), package.menu_path.end(),
+                             [&](const std::string &title)
+                             { return contains_case_insensitive(title, search_query); }));
+            if (package_listed)
+            {
+                menu_entries[book_index].push_back(
+                    {nullptr, package_index, false, false});
+                display_labels[book_index].push_back(
+                    package_marker(package) + display_title);
+            }
+            // Members of grouped packages are listed individually: in search
+            // results when their name matches, in the selected-only view when
+            // only some members of the group are selected.
+            for (std::size_t member = 0; member < members.size(); ++member)
+            {
+                const bool member_selected = is_member_selected(package, members[member]);
+                const bool show_member =
+                    !search_query.empty()
+                        ? contains_case_insensitive(members[member].label, search_query) &&
+                              (!show_selected_only || member_selected)
+                        : state == SelectionState::Partial && member_selected;
+                if (!show_member)
+                    continue;
+                menu_entries[book_index].push_back(
+                    {nullptr, package_index, false, false, static_cast<int>(member)});
+                display_labels[book_index].push_back(
+                    std::string(member_selected                          ? "[X] "
+                                : implied_set.contains(package.node_id) ? "[DEP] "
+                                                                        : "[ ] ") +
+                    display_title + " / " + members[member].label);
+            }
         }
     }
     if (selected_indexes[book_index] >=
@@ -851,7 +1158,7 @@ void PackageBrowserState::rebuild_lists()
     std::array<std::size_t, 6> selected_counts = {};
     for (const core::PackageNode &package : available_packages_)
     {
-        if (!selected_set.contains(package.node_id) ||
+        if (package_selection(package) == SelectionState::None ||
             is_base_package(package))
             continue;
         const auto book = std::find(

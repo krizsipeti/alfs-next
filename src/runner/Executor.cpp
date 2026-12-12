@@ -428,11 +428,14 @@ done
             const bool was_explicit =
                 existing != database.packages.end() &&
                 existing->second.explicit_install;
-            const bool explicitly_requested =
-                std::find(
-                    explicit_install_packages.begin(),
-                    explicit_install_packages.end(), node.node_id) !=
-                explicit_install_packages.end();
+            const bool explicitly_requested = std::any_of(
+                explicit_install_packages.begin(), explicit_install_packages.end(),
+                [&](const std::string &requested)
+                {
+                    // "blfs:xorg7-lib/libX11" requests a member of the group.
+                    return requested == node.node_id ||
+                           requested.starts_with(node.node_id + core::kGroupMemberSeparator);
+                });
             const bool is_base_package =
                 node.book == core::BookSource::LFS ||
                 node.book == core::BookSource::MLFS;
@@ -446,6 +449,7 @@ done
             record.dependencies = node.resolved_dependencies;
             record.runtime_dependencies = node.resolved_runtime_dependencies;
             record.dependencies_recorded = true;
+            record.subpackages = node.selected_subpackages;
             record.explicit_install =
                 was_explicit || (explicitly_requested && !is_base_package);
             record.installed_at =

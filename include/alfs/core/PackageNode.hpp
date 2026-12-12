@@ -119,6 +119,9 @@ namespace alfs::core
         /// @brief Scheduled post-install (runtime) dependencies; informational
         ///        only, they are not part of the build hash or the build order.
         std::vector<std::string> resolved_runtime_dependencies;
+        /// @brief For grouped packages built only partially: the selected
+        ///        member names (see group_members()); empty means every member.
+        std::vector<std::string> selected_subpackages;
         std::vector<BuildStep> steps;
         std::string env_preamble;
 
@@ -149,9 +152,36 @@ namespace alfs::core
             PackageNode,
             node_id, xml_id, html_name, name, menu_path, version, book, pass, buildable, auto_schedule,
             context, artifacts, dependencies, dependency_sections, env_overrides,
-            resolved_dependencies, resolved_runtime_dependencies, steps, env_preamble, estimated_disk_mb, estimated_sbu,
+            resolved_dependencies, resolved_runtime_dependencies, selected_subpackages,
+            steps, env_preamble, estimated_disk_mb, estimated_sbu,
             create_snapshot_after)
     };
+
+    /// @brief One member of a grouped package page (Xorg Libraries, XCB
+    ///        Utilities, ...), derived from its `package:<file>` resume units.
+    struct GroupMember
+    {
+        /// @brief File name used in the resume unit (may contain a URL path).
+        std::string unit_file;
+        /// @brief Archive stem shown to the user, e.g. `libX11-1.8.14`.
+        std::string label;
+        /// @brief Version-less member name used in selections, e.g. `libX11`.
+        std::string name;
+        /// @brief Index of the matching source artifact, or -1 when unknown.
+        int artifact_index = -1;
+    };
+
+    /// @brief Lists the members of a grouped package in build order.
+    ///
+    /// @param node Package node to inspect.
+    /// @return Members in the order of their first-phase `package:` units;
+    ///         empty for ordinary packages.
+    /// @throws None.
+    [[nodiscard]] std::vector<GroupMember> group_members(const PackageNode &node);
+
+    /// @brief Separator between a grouped package ID and a member name in a
+    ///        selection, e.g. `blfs:xorg7-lib/libX11`.
+    inline constexpr char kGroupMemberSeparator = '/';
 
     /// @brief Stores target system configuration used by generated system files.
     struct SystemConfig

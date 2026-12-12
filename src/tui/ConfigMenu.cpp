@@ -235,6 +235,64 @@ namespace alfs::tui
             return lines;
         }
 
+        /// @brief Builds the details of one member of a grouped package.
+        ///
+        /// @param browser Current package selection state.
+        /// @param group Grouped package node.
+        /// @param member_index Member position within the group.
+        /// @return Lines for the inspector or the details overlay.
+        /// @throws None.
+        std::vector<std::string> format_member_info_lines(
+            const PackageBrowserState &browser,
+            const core::PackageNode &group,
+            std::size_t group_package_index,
+            std::size_t member_index)
+        {
+            const std::vector<core::GroupMember> &members =
+                browser.members_of(group_package_index);
+            if (member_index >= members.size())
+                return {};
+            const core::GroupMember &member = members[member_index];
+            std::vector<std::string> lines = {
+                member.label,
+                "Part of: " + PackageBrowserState::package_title(group) + " (" +
+                    group.node_id + ")",
+                "Selection ID: " + group.node_id + core::kGroupMemberSeparator + member.name,
+                "Build order: " + std::to_string(member_index + 1) + " of " +
+                    std::to_string(members.size()) + " in the group"};
+            if (browser.is_member_selected(group, member))
+                lines.push_back("Selection: [X] selected");
+            else if (browser.is_implied(group.node_id))
+                lines.push_back("Selection: [DEP] whole group is a dependency");
+            else
+                lines.push_back("Selection: [ ] not selected");
+            if (member.artifact_index >= 0 &&
+                static_cast<std::size_t>(member.artifact_index) < group.artifacts.size())
+            {
+                const core::SourceArtifact &artifact =
+                    group.artifacts[static_cast<std::size_t>(member.artifact_index)];
+                lines.push_back("Source: " + artifact.filename);
+                if (!artifact.url.empty())
+                    lines.push_back("URL: " + artifact.url);
+                if (!artifact.checksum.empty())
+                    lines.push_back(
+                        (artifact.hash_algo.empty() ? std::string("Checksum")
+                                                    : artifact.hash_algo) +
+                        ": " + artifact.checksum);
+            }
+            lines.push_back(
+                "Shares the build recipe and dependencies of the group; the estimates "
+                "below are for the whole group (" +
+                format_sbu_estimate(group.estimated_sbu) + " SBU, " +
+                format_disk_estimate(group.estimated_disk_mb) + ").");
+            lines.push_back("Group dependencies (required):");
+            if (group.dependencies.required.empty())
+                lines.push_back("  (none)");
+            for (const std::string &dependency : group.dependencies.required)
+                lines.push_back("  - " + dependency);
+            return lines;
+        }
+
         /// @brief Renders package entries with distinct styles for implied dependencies.
         ///
         /// @param state FTXUI state and display label for the package entry.
@@ -253,10 +311,13 @@ namespace alfs::tui
                 state.label.starts_with("[X]") ||
                 state.label.starts_with("[*]");
             const bool dependency = state.label.starts_with("[DEP]");
-            Color foreground = directory ? Color::White
-                              : checked   ? Color::Yellow
+            // "[~]": folder or grouped package with only some packages selected.
+            const bool partial = state.label.starts_with("[~]");
+            Color foreground = directory  ? Color::White
+                              : checked    ? Color::Yellow
+                              : partial    ? Color::Yellow
                               : dependency ? Color::CyanLight
-                                          : kMcLightCyan;
+                                           : kMcLightCyan;
             Color background = kMcBlue;
             if (state.active)
             {
@@ -860,6 +921,12 @@ namespace alfs::tui
                     browser.open_selected_folder(book_index);
                     return;
                 }
+                else if (entry.subpackage_index >= 0)
+                {
+                    browser.toggle_member(
+                        available_packages[entry.package_index],
+                        static_cast<std::size_t>(entry.subpackage_index));
+                }
                 else
                 {
                     const auto &pkg = available_packages[entry.package_index];
@@ -880,8 +947,28 @@ namespace alfs::tui
                     return true;
                 const PackageMenuEntry entry =
                     browser.menu_entries[book_index][static_cast<size_t>(selected_index)];
-                if (entry.is_back || entry.is_submenu)
+                if (entry.is_back)
                     return true;
+                if (entry.is_submenu && entry.submenu != nullptr)
+                {
+                    // Space on a folder or grouped package toggles everything in it.
+                    if (entry.submenu->is_group())
+                        browser.toggle_package(
+                            available_packages[entry.submenu->group_package_index]);
+                    else
+                        (void)browser.set_folder_selected(
+                            book_index,
+                            browser.folder_selection(entry.submenu).second !=
+                                SelectionState::Full);
+                    return true;
+                }
+                if (entry.subpackage_index >= 0)
+                {
+                    browser.toggle_member(
+                        available_packages[entry.package_index],
+                        static_cast<std::size_t>(entry.subpackage_index));
+                    return true;
+                }
                 const auto &pkg = available_packages[entry.package_index];
                 browser.toggle_package(pkg);
                 return true;
@@ -975,10 +1062,12 @@ namespace alfs::tui
                         inspector_lines.push_back(
                             paragraph("Press Enter, Backspace, or Left to return to the parent."));
                     }
-                    else if (entry.is_submenu)
+                    else if (entry.is_submenu && !entry.submenu->is_group())
                     {
                         const auto [subfolder_count, package_count] =
                             browser.folder_counts(entry.submenu);
+                        const auto [selection_counts, selection_state] =
+                            browser.folder_selection(entry.submenu);
                         inspector_lines.push_back(
                             text(entry.submenu->title) | color(Color::Yellow) | bold);
                         inspector_lines.push_back(text(
@@ -986,7 +1075,29 @@ namespace alfs::tui
                         inspector_lines.push_back(text(
                             "Buildable packages: " + std::to_string(package_count)));
                         inspector_lines.push_back(
-                            paragraph("Press Enter or Right to open this folder."));
+                            text("Selected: " + std::to_string(selection_counts.first) +
+                                 " of " + std::to_string(selection_counts.second) +
+                                 (selection_state == SelectionState::Full      ? "  [*] all"
+                                  : selection_state == SelectionState::Partial ? "  [~] some"
+                                                                               : "")) |
+                            color(selection_state == SelectionState::None ? kMcLightCyan
+                                                                          : Color::Yellow));
+                        inspector_lines.push_back(paragraph(
+                            "Enter/Right opens the folder; Space or a/n selects all or none."));
+                    }
+                    else if (entry.subpackage_index >= 0)
+                    {
+                        const auto member_lines = format_member_info_lines(
+                            browser, available_packages[entry.package_index],
+                            entry.package_index,
+                            static_cast<std::size_t>(entry.subpackage_index));
+                        for (std::size_t line = 0; line < member_lines.size(); ++line)
+                        {
+                            Element element = paragraph(member_lines[line]);
+                            if (line == 0)
+                                element = element | color(Color::Yellow) | bold;
+                            inspector_lines.push_back(element);
+                        }
                     }
                     else
                     {
@@ -995,6 +1106,15 @@ namespace alfs::tui
                             paragraph(PackageBrowserState::package_title(pkg)) |
                             color(Color::Yellow) | bold);
                         inspector_lines.push_back(paragraph("ID: " + pkg.node_id));
+                        if (!browser.members_of(entry.package_index).empty())
+                        {
+                            inspector_lines.push_back(paragraph(
+                                "Grouped package with " +
+                                std::to_string(browser.members_of(entry.package_index).size()) +
+                                " packages built in sequence. Enter/Right lists them; "
+                                "Space selects or clears the whole group.") |
+                                color(Color::CyanLight));
+                        }
                         if (pkg.estimated_sbu > 0.0)
                         {
                             inspector_lines.push_back(text(
@@ -1026,10 +1146,24 @@ namespace alfs::tui
                             inspector_lines.push_back(
                                 text("[BASE] Included by profile") | bold);
                         }
-                        else if (browser.is_explicitly_selected(pkg.node_id))
+                        else if (browser.package_selection(pkg) == SelectionState::Full)
                         {
                             inspector_lines.push_back(
                                 text("[X] Explicitly selected") |
+                                color(Color::Yellow) | bold);
+                        }
+                        else if (browser.package_selection(pkg) == SelectionState::Partial &&
+                                 !browser.is_implied(pkg.node_id))
+                        {
+                            const auto &members = browser.members_of(entry.package_index);
+                            const auto chosen = std::count_if(
+                                members.begin(), members.end(),
+                                [&](const core::GroupMember &member)
+                                { return browser.is_member_selected(pkg, member); });
+                            inspector_lines.push_back(
+                                text("[~] Partially selected: " +
+                                     std::to_string(chosen) + " of " +
+                                     std::to_string(members.size()) + " packages") |
                                 color(Color::Yellow) | bold);
                         }
                         else if (browser.is_implied(pkg.node_id))
@@ -2495,11 +2629,35 @@ namespace alfs::tui
                     const PackageMenuEntry &entry =
                         browser.menu_entries[book_index][
                             static_cast<std::size_t>(selected_index)];
-                    if (!entry.is_back && !entry.is_submenu &&
+                    const bool group_folder = entry.is_submenu && entry.submenu != nullptr &&
+                                              entry.submenu->is_group();
+                    if (!entry.is_back && (!entry.is_submenu || group_folder) &&
                         entry.package_index < available_packages.size())
                     {
-                        symbol_info_lines = format_package_info_lines(
-                            browser, available_packages[entry.package_index]);
+                        const auto &package = available_packages[entry.package_index];
+                        if (entry.subpackage_index >= 0)
+                        {
+                            symbol_info_lines = format_member_info_lines(
+                                browser, package, entry.package_index,
+                                static_cast<std::size_t>(entry.subpackage_index));
+                        }
+                        else
+                        {
+                            symbol_info_lines = format_package_info_lines(browser, package);
+                            const auto &members = browser.members_of(entry.package_index);
+                            if (!members.empty())
+                            {
+                                symbol_info_lines.push_back(
+                                    "Packages in this group (" +
+                                    std::to_string(members.size()) + "):");
+                                for (const auto &member : members)
+                                    symbol_info_lines.push_back(
+                                        std::string(browser.is_member_selected(package, member)
+                                                        ? "  [X] "
+                                                        : "  [ ] ") +
+                                        member.label);
+                            }
+                        }
                         symbol_info_scroll = 0;
                         show_symbol_info = true;
                         return true;
@@ -2532,7 +2690,7 @@ namespace alfs::tui
                         if (!entry.is_back && !entry.is_submenu)
                         {
                             (void)browser.jump_to_package(
-                                book_index, entry.package_index);
+                                book_index, entry.package_index, entry.subpackage_index);
                         }
                     }
                     return true;

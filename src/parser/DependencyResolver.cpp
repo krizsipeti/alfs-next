@@ -839,8 +839,22 @@ namespace alfs::parser
         }
 
         std::unordered_set<std::string> selected_packages;
-        for (const auto &sel : config.selected_packages)
+        // Partial selections of grouped packages ("blfs:xorg7-lib/libX11").
+        std::map<std::string, std::set<std::string>> member_selections;
+        std::unordered_set<std::string> fully_selected;
+        for (const auto &raw_selection : config.selected_packages)
         {
+            std::string sel = raw_selection;
+            std::string member_name;
+            const std::size_t book_separator = sel.find(':');
+            const std::size_t member_separator = sel.find(
+                kGroupMemberSeparator,
+                book_separator == std::string::npos ? 0 : book_separator + 1);
+            if (member_separator != std::string::npos)
+            {
+                member_name = sel.substr(member_separator + 1);
+                sel.resize(member_separator);
+            }
             std::string resolved = resolve_id(sel);
             if (resolved.empty())
                 throw std::runtime_error("Selected package '" + sel + "' was not found in the loaded books.");
@@ -852,6 +866,27 @@ namespace alfs::parser
                 throw std::runtime_error(
                     "Selected package '" + sel + "' belongs to the inactive LFS/MLFS base; "
                     "choose the matching profile instead.");
+            if (!member_name.empty())
+            {
+                const auto members = group_members(plan.nodes.at(resolved));
+                const bool known = std::any_of(
+                    members.begin(), members.end(),
+                    [&](const GroupMember &member)
+                    { return member.name == member_name || member.label == member_name; });
+                if (!known)
+                    throw std::runtime_error(
+                        "Selected package '" + raw_selection + "' names no member of " +
+                        resolved + ".");
+                for (const GroupMember &member : members)
+                {
+                    if (member.name == member_name || member.label == member_name)
+                        member_selections[resolved].insert(member.name);
+                }
+            }
+            else
+            {
+                fully_selected.insert(resolved);
+            }
             selected_packages.insert(resolved);
             worklist.push(resolved);
         }
@@ -1320,6 +1355,53 @@ namespace alfs::parser
             }
             reordered.insert(reordered.end(), selected_at_end.begin(), selected_at_end.end());
             plan.execution_order = std::move(reordered);
+        }
+
+        // Build only the chosen members of a partially selected group, unless
+        // the whole group is selected or another scheduled package depends on it.
+        for (const auto &[group_id, chosen] : member_selections)
+        {
+            if (fully_selected.count(group_id))
+                continue;
+            const bool needed_in_full = std::any_of(
+                needed.begin(), needed.end(),
+                [&](const std::string &id)
+                {
+                    return id != group_id &&
+                           (hard_deps[id].count(group_id) || soft_deps[id].count(group_id));
+                });
+            if (needed_in_full)
+            {
+                plan.warnings.push_back(
+                    group_id + " is built completely because other packages depend on it.");
+                continue;
+            }
+            PackageNode &group = plan.nodes.at(group_id);
+            const std::vector<GroupMember> members = group_members(group);
+            std::set<std::string> kept_files;
+            std::set<std::string> dropped_files;
+            for (const GroupMember &member : members)
+            {
+                const std::string base = member.unit_file.substr(member.unit_file.rfind('/') + 1);
+                auto &target = chosen.count(member.name) ? kept_files : dropped_files;
+                target.insert(member.unit_file);
+                target.insert(base);
+            }
+            std::erase_if(group.steps, [&](const BuildStep &step)
+            {
+                if (!step.resume_unit.starts_with("package:"))
+                    return false;
+                std::string file = step.resume_unit.substr(8);
+                if (const auto phase = file.find(":phase-"); phase != std::string::npos)
+                    file.resize(phase);
+                return dropped_files.count(file) != 0;
+            });
+            std::erase_if(group.artifacts, [&](const SourceArtifact &artifact)
+            {
+                return dropped_files.count(artifact.filename) != 0 &&
+                       kept_files.count(artifact.filename) == 0;
+            });
+            group.selected_subpackages.assign(chosen.begin(), chosen.end());
         }
 
         std::map<std::string, PackageNode> filtered_nodes;

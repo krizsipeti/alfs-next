@@ -32,11 +32,14 @@ namespace alfs::runner
         std::vector<std::string> runtime_dependencies;
         /// @brief True when `dependencies` were recorded (false for legacy records).
         bool dependencies_recorded = false;
+        /// @brief Installed members of a partially built grouped package;
+        ///        empty when the whole group (or an ordinary package) is installed.
+        std::vector<std::string> subpackages;
 
         NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
             InstalledPackageRecord, node_id, name, version, book, node_hash,
             installed_at, explicit_install, dependencies, runtime_dependencies,
-            dependencies_recorded)
+            dependencies_recorded, subpackages)
     };
 
     /// @brief Stores target identity and all known installed package records.

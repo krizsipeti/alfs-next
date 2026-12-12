@@ -1,6 +1,8 @@
 #include "alfs/tui/PackageBrowserState.hpp"
 
 #include <cassert>
+#include <cmath>
+#include <string>
 #include <iostream>
 #include <vector>
 
@@ -294,6 +296,72 @@ int main()
     assert(custom_state.menu_entries[5].size() == 2);
     custom_state.toggle_package(custom_pkg);
     assert(custom_state.is_explicitly_selected("custom:my-tool"));
+
+    // Grouped packages (Xorg Libraries style) open like folders whose members
+    // can be selected individually; folders show aggregated selection markers.
+    {
+        PackageNode group;
+        group.node_id = "blfs:xorg7-lib";
+        group.xml_id = "xorg7-lib";
+        group.name = "Xorg Libraries";
+        group.book = BookSource::BLFS;
+        group.buildable = true;
+        group.estimated_sbu = 3.0;
+        group.menu_path = {"X"};
+        for (const std::string file : {"libA-1.0.tar.xz", "libB-2.1.tar.xz", "libC-3.tar.xz"})
+        {
+            group.steps.push_back({CommandRole::Build, {"build " + file}, false,
+                                   "package:" + file});
+            group.artifacts.push_back({"https://example.test/" + file, file, "", "", false});
+        }
+        PackageNode single = app;
+        single.node_id = "blfs:single";
+        single.xml_id = "single";
+        single.menu_path = {"X"};
+        const std::vector<PackageNode> grouped_packages = {group, single};
+        PackageBrowserState state(grouped_packages, {}, false, false);
+        assert(state.members_of(0).size() == 3);
+        assert(state.members_of(0)[1].name == "libB");
+        assert(state.members_of(0)[1].label == "libB-2.1");
+        assert(state.display_labels[2].front() == "[+] X");
+        state.open_selected_folder(2);
+        assert(state.menu_entries[2][1].is_submenu &&
+               state.menu_entries[2][1].submenu->is_group());
+        assert(state.display_labels[2][1] == "[+] Xorg Libraries  (0/3)");
+
+        assert(state.toggle_member(group, 1));
+        assert(state.selected_set.contains("blfs:xorg7-lib/libB"));
+        assert(state.package_selection(group) == SelectionState::Partial);
+        assert(state.display_labels[2][1] == "[~] Xorg Libraries  (1/3)");
+        assert(std::abs(state.selected_estimated_sbu() - 1.0) < 1e-9);
+        state.toggle_member(group, 0);
+        state.toggle_member(group, 2);
+        assert(state.selected_set.size() == 1 && state.selected_set.contains("blfs:xorg7-lib"));
+        assert(state.display_labels[2][1] == "[*] Xorg Libraries  (3/3)");
+        state.toggle_member(group, 0);
+        assert(!state.selected_set.contains("blfs:xorg7-lib"));
+        assert(state.selected_set.contains("blfs:xorg7-lib/libB") &&
+               state.selected_set.contains("blfs:xorg7-lib/libC"));
+
+        state.selected_indexes[2] = 1;
+        assert(state.open_selected_folder(2));
+        assert(state.display_labels[2].size() == 4);
+        assert(state.display_labels[2][1] == "[ ] libA-1.0");
+        assert(state.display_labels[2][2] == "[X] libB-2.1");
+        assert(state.menu_entries[2][2].subpackage_index == 1);
+        state.navigate_up(2);
+        state.navigate_up(2);
+        assert(state.display_labels[2].front() == "[~] X  (1/2)");
+        state.selected_indexes[2] = 0;
+        (void)state.set_folder_selected(2, true);
+        assert(state.display_labels[2].front() == "[*] X  (2/2)");
+        assert(state.selected_set.size() == 2);
+
+        state.set_search_query("libC");
+        assert(state.display_labels[2].size() == 1 &&
+               state.menu_entries[2][0].subpackage_index == 2);
+        state.clear_search();
+    }
 
     std::cout << "All package browser state tests passed!\n";
     return 0;
