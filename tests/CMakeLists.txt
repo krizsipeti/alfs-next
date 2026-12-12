@@ -90,3 +90,7 @@ add_test(NAME OptionalFlagsTest COMMAND test_optional_flags)
 add_executable(test_kernel_firmware test_kernel_firmware.cpp)
 target_link_libraries(test_kernel_firmware PRIVATE alfs_core)
 add_test(NAME KernelFirmwareTest COMMAND test_kernel_firmware)
+
+add_executable(test_overlay_tracking test_overlay_tracking.cpp)
+target_link_libraries(test_overlay_tracking PRIVATE alfs_core)
+add_test(NAME OverlayTrackingTest COMMAND test_overlay_tracking)

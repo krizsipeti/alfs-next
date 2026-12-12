@@ -674,6 +674,11 @@ namespace alfs::tui
             "Compressed tar package archives",
             "Debian packages",
             "Pacman packages"};
+        const std::vector<std::string> track_methods = {"auto", "overlay", "snapshot"};
+        const std::vector<std::string> track_method_descriptions = {
+            "Overlay capture when supported, snapshots otherwise",
+            "Capture each package's writes in an overlay (bubblewrap 0.10+)",
+            "Compare rootfs snapshots before and after each package"};
         const std::vector<std::string> mta_labels = {
             "postfix", "sendmail", "exim", "none"};
         const std::vector<std::string> mta_descriptions = {
@@ -714,6 +719,7 @@ namespace alfs::tui
             optimization_preset_values, config.optimize_preset);
         int selected_test_level = find_choice_index(test_level_values, config.test_level);
         int selected_package_format = find_choice_index(package_formats, config.package_format);
+        int selected_track_method = find_choice_index(track_methods, config.track_method);
         int image_format_index = find_choice_index(image_formats, config.image_format);
         int image_boot_mode_index = find_choice_index(image_boot_modes, config.image_boot_mode);
 
@@ -866,6 +872,7 @@ namespace alfs::tui
         std::string optimization_selector_text;
         std::string test_level_selector_text;
         std::string package_format_selector_text;
+        std::string track_method_selector_text;
         std::string image_format_selector_text;
         std::string image_boot_selector_text;
         std::string custom_file = config.custom_file;
@@ -876,6 +883,7 @@ namespace alfs::tui
         Component optimization_preset_selector;
         Component test_level_selector;
         Component package_format_selector;
+        Component track_method_selector;
         Component image_format_selector;
         Component image_boot_selector;
         bool updating_optimization_preset = false;
@@ -1566,6 +1574,23 @@ namespace alfs::tui
                     package_formats[static_cast<std::size_t>(selected)];
             },
             package_format_selector);
+        make_choice_selector(
+            "SELECT FILE TRACKING METHOD", "File tracking method",
+            track_methods, track_methods, track_method_descriptions,
+            selected_track_method, track_method_selector_text,
+            /// @brief Stores the selected installed-file tracking method.
+            ///
+            /// @param selected Method choice index.
+            /// @return None.
+            /// @throws None.
+            [&](int selected)
+            {
+                config.track_method =
+                    track_methods[static_cast<std::size_t>(selected)];
+            },
+            track_method_selector);
+        auto track_method_visible = Maybe(
+            track_method_selector, [&] { return config.track_files; });
         auto package_dir_input = Input(
             &config.package_dir, "./packages", mc_input_option());
         auto temp_system_output_input = Input(
@@ -1786,27 +1811,30 @@ namespace alfs::tui
 
         auto build_settings_page_content = Container::Vertical({
             settings_back_menus[2], jobs_input, test_level_selector,
-            toggle_track_files, toggle_del_la_files, toggle_strip_binaries,
-            package_format_selector});
+            toggle_track_files, track_method_visible, toggle_del_la_files,
+            toggle_strip_binaries, package_format_selector});
         /// @brief Renders package build, test, tracking, and packaging controls.
         ///
         /// @return Scrollable Build Settings page.
         /// @throws None.
         auto build_settings_page = Renderer(build_settings_page_content, [&]
         {
-            Element body = vbox({
-                       settings_back_menus[2]->Render(),
-                       text("  *** Compilation & Testing ***") |
-                           color(Color::Yellow) | bold,
-                       render_input_row("Parallel jobs:", jobs_input),
-                       test_level_selector->Render(),
-                       text("  *** Post-Build & Packaging ***") |
-                           color(Color::Yellow) | bold,
-                       toggle_track_files->Render(),
-                       toggle_del_la_files->Render(),
-                       toggle_strip_binaries->Render(),
-                       package_format_selector->Render()}) |
-                       vscroll_indicator | frame | flex | kMcPanelBackground;
+            Elements rows = {
+                settings_back_menus[2]->Render(),
+                text("  *** Compilation & Testing ***") |
+                    color(Color::Yellow) | bold,
+                render_input_row("Parallel jobs:", jobs_input),
+                test_level_selector->Render(),
+                text("  *** Post-Build & Packaging ***") |
+                    color(Color::Yellow) | bold,
+                toggle_track_files->Render()};
+            if (config.track_files)
+                rows.push_back(track_method_selector->Render());
+            rows.push_back(toggle_del_la_files->Render());
+            rows.push_back(toggle_strip_binaries->Render());
+            rows.push_back(package_format_selector->Render());
+            Element body = vbox(std::move(rows)) |
+                           vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({
                        text("(Top) -> Settings -> Build Settings") |
                            color(Color::Yellow) | bold,
@@ -2142,6 +2170,12 @@ namespace alfs::tui
             {
                 config_error =
                     "Package format must be none, tar.zst, deb, or pacman.";
+                return false;
+            }
+            if (std::find(track_methods.begin(), track_methods.end(), config.track_method) ==
+                track_methods.end())
+            {
+                config_error = "File tracking method must be auto, overlay, or snapshot.";
                 return false;
             }
             if (config.package_format != "none" && !config.track_files)

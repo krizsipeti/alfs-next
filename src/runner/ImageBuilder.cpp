@@ -248,7 +248,9 @@ namespace alfs::runner
                 const auto relative = it->path().lexically_relative(source);
                 const auto first = relative.begin();
                 if ((first != relative.end() && (*first == "sources" || *first == "tmp")) ||
-                    is_path_within(relative, sources_relative))
+                    is_path_within(relative, sources_relative) ||
+                    is_path_within(relative, "var/lib/alfs/overlay") ||
+                    relative == "var/lib/alfs/lock")
                 {
                     if (it->is_directory())
                         it.disable_recursion_pending();
@@ -287,7 +289,9 @@ namespace alfs::runner
                 const auto relative = it->path().lexically_relative(rootfs);
                 const auto first = relative.begin();
                 if ((first != relative.end() && (*first == "sources" || *first == "tmp")) ||
-                    is_path_within(relative, sources_relative))
+                    is_path_within(relative, sources_relative) ||
+                    is_path_within(relative, "var/lib/alfs/overlay") ||
+                    relative == "var/lib/alfs/lock")
                 {
                     if (it->is_directory())
                         it.disable_recursion_pending();

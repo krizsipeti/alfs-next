@@ -232,6 +232,29 @@ namespace alfs::runner
         const RootfsSnapshot &after,
         const std::filesystem::path &ownership_log);
 
+    /// @brief Builds a manifest from an explicit list of installed paths.
+    ///
+    /// @details Used by overlay tracking, where the merge knows exactly which
+    /// paths the package placed. Paths that no longer exist (removed by later
+    /// post-processing) and paths at or below an @p excluded prefix are
+    /// skipped; metadata, owners, and digests are read from the rootfs.
+    ///
+    /// @param node_id Package node identifier.
+    /// @param node_hash Content hash for the package node.
+    /// @param rootfs Root filesystem containing the files.
+    /// @param paths In-root paths with their "already existed" flag.
+    /// @param ownership_log Ownership map; empty records real owners.
+    /// @param excluded In-root prefixes never recorded.
+    /// @return Manifest sorted by path.
+    /// @throws std::runtime_error If a readable file cannot be hashed.
+    [[nodiscard]] PackageManifest compute_manifest_for_paths(
+        std::string_view node_id,
+        std::string_view node_hash,
+        const std::filesystem::path &rootfs,
+        const std::vector<std::pair<std::string, bool>> &paths,
+        const std::filesystem::path &ownership_log,
+        const std::vector<std::string> &excluded);
+
     /// @brief Atomically writes a PackageManifest as formatted JSON.
     ///
     /// @param manifest Manifest to serialize.

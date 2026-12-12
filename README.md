@@ -354,16 +354,39 @@ If `strip` is not installed inside the target system, the build warns and
 continues without stripping.
 
 Per-package file tracking is enabled by default (`[build].track_files = true`;
-pass `--no-track-files` to disable). For each chroot package build, `alfs-builder`
-snapshots the rootfs before and after installation and writes a manifest to
+pass `--no-track-files` to disable). Every chroot package gets a manifest in
 `<rootfs>/var/lib/alfs/manifests/<node-id>.json`, next to `installed.json`, so
 the file lists travel with the system (archive, image, or the booted system
 itself). A manifest records permissions, ownership (from
 `logs/ownership-map.tsv` for a staged tree, the real owners on a live system),
-symlink targets, and SHA-256 digests. The snapshot never looks at `/sources`,
-`/tmp`, `/proc`, `/sys`, `/dev`, `/run`, or `/var/lib/alfs`; manifests from
-older releases in `logs/manifests/` are still read and are moved into the
-target the next time `build`, `add`, or `remove` changes it. Before a full `[REBUILD]`, obsolete files from the package's
+symlink targets, and SHA-256 digests. Manifests from older releases in
+`logs/manifests/` are still read and are moved into the target the next time
+`build`, `add`, or `remove` changes it.
+
+`[build].track_method` (or `--track-method` for `build` and `add`) chooses how
+the installed files are found:
+
+- `overlay`: the package's chroot steps run on an overlay of the rootfs; every
+  write lands in an upper layer under `<rootfs>/var/lib/alfs/overlay/<node-id>/`
+  instead of the rootfs. When the package succeeds the upper layer is merged
+  into the rootfs (files replace their old versions by atomic rename, deletions
+  and replaced directories are applied, modes, owners, times, hard links, and
+  extended attributes are kept) and exactly the merged paths form the manifest.
+  Nothing else that changes the rootfs meanwhile, such as logs written by the
+  running system, can end up in a manifest, and a failed package leaves the
+  rootfs untouched until it is retried. Separately mounted system trees below
+  the rootfs (`/boot`, `/var`, `/usr`, ...) get overlays of their own. A merge
+  is journaled, so an interrupted one is finished on the next run. This needs
+  bubblewrap 0.10 or newer and, for rootless staged builds, Linux 5.11 or
+  newer.
+- `snapshot`: the rootfs is walked before and after the package and compared,
+  skipping `/sources`, `/tmp`, `/proc`, `/sys`, `/dev`, `/run`, and
+  `/var/lib/alfs` (on a live system see below).
+- `auto` (default): checks once per run whether overlays work (the result is
+  printed, details in `logs/overlay-probe.log`) and falls back to snapshots
+  otherwise. A package resumed in the middle keeps the method it started with.
+
+Before a full `[REBUILD]`, obsolete files from the package's
 previous manifest are automatically removed (preserving paths still owned by
 other packages), and `[WARN] File conflict` diagnostics are emitted to `stderr`
 if a package overwrites a file tracked by another package:
@@ -575,11 +598,12 @@ says which it means:
   namespace, so `chown` to system accounts really happens), has no network, and
   hides the live `/tmp` and `/run`. Build trees live in
   `/var/tmp/alfs-sources`, mounted at `/sources` inside the sandbox, so the
-  system's own `/sources` is never touched. File tracking also skips `/home`,
-  `/root`, `/media`, `/mnt`, `/lost+found`, and `/var/tmp`, and records only
-  directories below `/var/log`, `/var/cache`, `/var/spool`, and `/var/mail`,
-  so files other programs write while a package builds are not attributed to
-  it. The system needs `bwrap` (BLFS bubblewrap) and the book checkouts.
+  system's own `/sources` is never touched. With overlay tracking only the
+  package's own writes are recorded anyway; with snapshot tracking the walk
+  also skips `/home`, `/root`, `/media`, `/mnt`, `/lost+found`, and
+  `/var/tmp`, and records only directories below `/var/log`, `/var/cache`,
+  `/var/spool`, and `/var/mail`, so files other programs write while a package
+  builds are not attributed to it. The system needs `bwrap` (BLFS bubblewrap) and the book checkouts.
 
 `add` refuses a target that is neither an alfs-next system
 (`var/lib/alfs/installed.json`) nor any installed system (`etc/passwd`) instead

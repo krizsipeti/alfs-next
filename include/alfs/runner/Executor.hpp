@@ -1,10 +1,12 @@
 #pragma once
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
+#include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/TargetSystem.hpp"
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,8 +45,10 @@ namespace alfs::runner
         bool save_temp_system = false;
         /// @brief Destination path for the temporary Chapter 7 rootfs snapshot.
         std::filesystem::path temp_system_output = "./alfs-temp-system.tar.zst";
-        /// @brief Tracks per-package installed files via rootfs snapshot diffing.
+        /// @brief Records per-package installed file manifests.
         bool track_files = true;
+        /// @brief How installed files are tracked (overlay capture or snapshots).
+        TrackingMethod tracking_method = TrackingMethod::Auto;
         /// @brief Binary package format to export after chroot package builds.
         PackageFormat package_format = PackageFormat::None;
         /// @brief Output directory for generated binary packages.
@@ -88,7 +92,10 @@ namespace alfs::runner
         bool execute_plan(const core::BuildPlan &plan);
 
     private:
+        bool overlay_tracking_available(const std::vector<std::string> &submounts);
+
         BuildOptions opts_;
         NamespaceJail jail_;
+        std::optional<bool> overlay_supported_;
     };
 } // namespace alfs::runner

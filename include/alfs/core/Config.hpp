@@ -107,6 +107,8 @@ namespace alfs::core
         std::string temp_system_output = "./alfs-temp-system.tar.zst";
         /// @brief Records per-package installed file manifests in logs/manifests/.
         bool track_files = true;
+        /// @brief File tracking method: "auto", "overlay", or "snapshot".
+        std::string track_method = "auto";
         /// @brief Binary package output format ("none", "tar.zst", "deb", or "pacman").
         std::string package_format = "none";
         /// @brief Output directory for generated binary packages.

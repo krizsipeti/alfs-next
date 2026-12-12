@@ -7,6 +7,18 @@
 
 namespace alfs::runner
 {
+    /// @brief One overlay mount used to capture a package's writes.
+    ///
+    /// @details The sandbox mounts @p lower read-only underneath @p upper at
+    /// @p destination; everything the package writes lands in @p upper.
+    struct OverlayMount
+    {
+        std::filesystem::path lower;
+        std::filesystem::path upper;
+        std::filesystem::path work;
+        std::string destination;
+    };
+
     /// @brief Runs build commands inside isolated Bubblewrap namespaces.
     class NamespaceJail
     {
@@ -34,6 +46,21 @@ namespace alfs::runner
         [[nodiscard]] std::vector<std::string> namespace_arguments(
             core::ExecContext context) const;
 
+        /// @brief Captures chroot writes in overlays instead of the rootfs.
+        ///
+        /// @param mounts Overlays ordered parents first (the root `/` first);
+        ///        an empty list restores the plain writable rootfs bind.
+        /// @throws None.
+        void set_overlay_mounts(std::vector<OverlayMount> mounts);
+
+        /// @brief Returns the Bubblewrap arguments that mount the chroot root.
+        ///
+        /// @param rootfs Normalized rootfs path.
+        /// @return `--bind rootfs /`, or the overlay arguments when set.
+        /// @throws None.
+        [[nodiscard]] std::vector<std::string> root_mount_arguments(
+            const std::filesystem::path &rootfs) const;
+
         /// @brief Runs a command sequence in a Bubblewrap-isolated execution context.
         ///
         /// @param context Host-cross-user or chroot execution context.
@@ -60,5 +87,6 @@ namespace alfs::runner
         std::filesystem::path ownership_log_path_;
         std::filesystem::path sources_dir_;
         bool live_system_ = false;
+        std::vector<OverlayMount> overlay_mounts_;
     };
 } // namespace alfs::runner

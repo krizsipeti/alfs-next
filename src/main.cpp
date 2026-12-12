@@ -209,6 +209,12 @@ int main(int argc, char **argv)
     build_cmd->add_flag(
         "--no-track-files", no_track_files,
         "Disable per-package installed file tracking");
+    std::string track_method;
+    const std::vector<std::string> track_methods = {"auto", "overlay", "snapshot"};
+    auto *track_method_option = build_cmd->add_option(
+        "--track-method", track_method,
+        "File tracking method: auto (overlay when supported), overlay, or snapshot");
+    track_method_option->check(CLI::IsMember(track_methods));
     auto *pkg_format_opt = build_cmd->add_option(
         "--package-format", build_pkg_format,
         "Binary package format (none, tar.zst, deb, pacman)");
@@ -306,6 +312,10 @@ int main(int argc, char **argv)
                       "Strip debug symbols after package builds");
     add_cmd->add_flag("--no-track-files", add_no_track_files,
                       "Disable installed-file tracking");
+    auto *add_track_method_option = add_cmd->add_option(
+        "--track-method", track_method,
+        "File tracking method: auto (overlay when supported), overlay, or snapshot");
+    add_track_method_option->check(CLI::IsMember(track_methods));
     auto *add_package_format_option = add_cmd->add_option(
         "--package-format", add_package_format,
         "Binary package format (none, tar.zst, deb, pacman)");
@@ -670,6 +680,8 @@ int main(int argc, char **argv)
                 config.strip_binaries || build_opts.strip_binaries;
             build_opts.track_files =
                 config.track_files && !add_no_track_files;
+            build_opts.tracking_method = alfs::runner::parse_tracking_method(
+                add_track_method_option->count() > 0 ? track_method : config.track_method);
             build_opts.package_format = alfs::runner::parse_package_format(
                 add_package_format_option->count() > 0
                     ? add_package_format
@@ -927,6 +939,8 @@ int main(int argc, char **argv)
                     build_opts.temp_system_output = cfg.temp_system_output;
                 }
                 build_opts.track_files = cfg.track_files && !no_track_files;
+                build_opts.tracking_method = alfs::runner::parse_tracking_method(
+                    track_method_option->count() > 0 ? track_method : cfg.track_method);
                 const std::string effective_pkg_fmt =
                     pkg_format_opt->count() > 0 ? build_pkg_format
                                                 : cfg.package_format;
@@ -951,6 +965,9 @@ int main(int argc, char **argv)
                 if (jobs_override > 0)
                     build_opts.jobs = jobs_override;
                 build_opts.track_files = !no_track_files;
+                if (track_method_option->count() > 0)
+                    build_opts.tracking_method =
+                        alfs::runner::parse_tracking_method(track_method);
                 if (pkg_format_opt->count() > 0)
                     build_opts.package_format =
                         alfs::runner::parse_package_format(build_pkg_format);

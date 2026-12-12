@@ -39,7 +39,8 @@ del_la_files = false # Remove obsolete .la files after successful chroot package
 strip = false # Strip debug symbols from binaries and libraries after all packages build
 save_temp_system = false # Save a temporary rootfs archive after Chapter 7 setup
 temp_system_output = "./alfs-temp-system.tar.zst" # Temporary Chapter 7 system archive
-track_files = true # Record per-package installed file manifests in logs/manifests/
+track_files = true # Record per-package installed file manifests in <rootfs>/var/lib/alfs/manifests/
+track_method = "auto" # "auto" (overlay when supported), "overlay", or "snapshot"
 package_format = "none" # Binary package format: "none", "tar.zst", "deb", or "pacman"
 package_dir = "./packages" # Output directory for generated binary packages
 optimize_preset = "none" # none, safe (-O2), native (-O3 -march=native), or custom

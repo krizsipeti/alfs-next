@@ -307,6 +307,7 @@ packages = ["glfs:mesa"]
     assert(inferred_config.mta == "postfix");
     assert(!inferred_config.del_la_files);
     assert(inferred_config.track_files);
+    assert(inferred_config.track_method == "auto");
     assert(inferred_config.optimize_preset == "none");
     assert(inferred_config.cflags.empty());
     assert(inferred_config.cxxflags.empty());
@@ -359,7 +360,26 @@ packages = ["glfs:mesa"]
     }
     std::filesystem::remove(invalid_image_path);
 
+    {
+        {
+            std::ofstream invalid_file(invalid_image_path);
+            invalid_file << "[build]\ntrack_method = \"diff\"\n";
+        }
+        bool rejected = false;
+        try
+        {
+            (void)DistroConfig::load_from_file(invalid_image_path);
+        }
+        catch (const std::runtime_error &)
+        {
+            rejected = true;
+        }
+        assert(rejected);
+        std::filesystem::remove(invalid_image_path);
+    }
+
     config.track_files = false;
+    config.track_method = "snapshot";
     config.package_format = "deb";
     config.package_dir = "./out-pkgs";
     config.custom_file = "./custom_packages.toml";
@@ -373,6 +393,7 @@ packages = ["glfs:mesa"]
     assert(!reloaded_track.image_generate_initramfs);
     assert(reloaded_track.image_kernel_cmdline == "rw root=/dev/sda2");
     assert(!reloaded_track.track_files);
+    assert(reloaded_track.track_method == "snapshot");
     assert(reloaded_track.package_format == "deb");
     assert(reloaded_track.package_dir == "./out-pkgs");
     assert(reloaded_track.custom_file == "./custom_packages.toml");

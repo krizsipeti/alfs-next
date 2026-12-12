@@ -778,6 +778,24 @@ int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flag
     {
     }
 
+    void NamespaceJail::set_overlay_mounts(std::vector<OverlayMount> mounts)
+    {
+        overlay_mounts_ = std::move(mounts);
+    }
+
+    std::vector<std::string> NamespaceJail::root_mount_arguments(
+        const std::filesystem::path &rootfs) const
+    {
+        if (overlay_mounts_.empty())
+            return {"--bind", rootfs.string(), "/"};
+        std::vector<std::string> args;
+        for (const OverlayMount &mount : overlay_mounts_)
+            args.insert(args.end(), {"--overlay-src", mount.lower.string(),
+                                     "--overlay", mount.upper.string(),
+                                     mount.work.string(), mount.destination});
+        return args;
+    }
+
     std::vector<std::string> NamespaceJail::namespace_arguments(
         core::ExecContext context) const
     {
@@ -869,15 +887,18 @@ int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flag
             if (std::filesystem::exists("/sys"))
                 std::filesystem::create_directories(rootfs / "sys");
 
-            args.insert(args.end(), {"--bind", rootfs.string(), "/"});
+            const std::vector<std::string> root_mount = root_mount_arguments(rootfs);
+            args.insert(args.end(), root_mount.begin(), root_mount.end());
             if (std::filesystem::exists("/sys"))
                 args.insert(args.end(), {"--ro-bind", "/sys", "/sys"});
-            // Build steps always see their sources at /sources.
+            // Build steps always see their sources at /sources; with overlays
+            // the build trees must bypass the capture, so bind them directly.
             if (!sources_dir_.empty())
             {
                 const std::filesystem::path sources =
                     std::filesystem::absolute(sources_dir_).lexically_normal();
-                if (sources != (rootfs / "sources").lexically_normal())
+                if (!overlay_mounts_.empty() ||
+                    sources != (rootfs / "sources").lexically_normal())
                 {
                     std::filesystem::create_directories(sources);
                     args.insert(args.end(), {"--bind", sources.string(), "/sources"});

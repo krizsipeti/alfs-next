@@ -1948,6 +1948,7 @@ done
                 "tar", "--format=posix", "--numeric-owner", "--owner=0",
                 "--group=0", "--xattrs", "--acls",
                 "--exclude=./sources", "--exclude=./var/lib/alfs/lock",
+                "--exclude=./var/lib/alfs/overlay",
                 "-cpf", raw_tar_file.string(),
                 "-C", rootfs.string(), ".",
                 "-C", staging_dir.string(), "ALFS-BUILD.json"});
@@ -2389,6 +2390,76 @@ done
     {
     }
 
+    /// @brief Checks once whether package writes can be captured in overlays.
+    ///
+    /// @details Runs a tiny chroot command on the real layer layout and checks
+    /// that its write lands in the upper layer, not in the rootfs. Needs
+    /// bubblewrap 0.10+ (--overlay) and, for staged rootless builds, a kernel
+    /// that allows overlay mounts in user namespaces (5.11+).
+    ///
+    /// @param submounts Separately layered in-root mount points.
+    /// @return True when overlay tracking works.
+    /// @throws std::runtime_error When the overlay method was requested
+    ///         explicitly but does not work.
+    bool Executor::overlay_tracking_available(const std::vector<std::string> &submounts)
+    {
+        if (overlay_supported_)
+            return *overlay_supported_;
+        OverlayStaging probe(overlay_staging_directory(opts_.rootfs_dir, "alfs:overlay-probe"),
+                             opts_.rootfs_dir, submounts);
+        const std::filesystem::path probe_file = ".alfs-overlay-probe";
+        bool supported = false;
+        std::string reason;
+        try
+        {
+            probe.discard();
+            probe.reset_layers();
+            jail_.set_overlay_mounts(probe.mounts());
+            std::filesystem::create_directories(opts_.log_dir);
+            const std::filesystem::path probe_log = opts_.log_dir / "overlay-probe.log";
+            {
+                std::ofstream truncate_log(probe_log, std::ios::trunc);
+            }
+            const int rc = jail_.run_in_context(
+                core::ExecContext::ChrootRoot, "echo probe > /" + probe_file.string(), {},
+                std::filesystem::path("/"), "", probe_log);
+            jail_.set_overlay_mounts({});
+            std::error_code error;
+            const bool captured = std::filesystem::exists(
+                probe.mounts().front().upper / probe_file, error);
+            const bool leaked = std::filesystem::exists(opts_.rootfs_dir / probe_file, error);
+            supported = rc == 0 && captured && !leaked;
+            if (rc != 0)
+                reason = "sandbox exit code " + std::to_string(rc) + ", see " +
+                         probe_log.string();
+            else if (!captured || leaked)
+                reason = "the write did not land in the overlay";
+            if (leaked)
+                std::filesystem::remove(opts_.rootfs_dir / probe_file, error);
+        }
+        catch (const std::exception &error)
+        {
+            jail_.set_overlay_mounts({});
+            reason = error.what();
+        }
+        try
+        {
+            probe.discard();
+        }
+        catch (const std::exception &)
+        {
+        }
+        if (!supported && opts_.tracking_method == TrackingMethod::Overlay)
+            throw std::runtime_error("Overlay file tracking is unavailable: " + reason);
+        if (supported)
+            std::cout << "[TRACK] Capturing package installs in overlays\n";
+        else
+            std::cerr << "[WARN] Overlay file tracking is unavailable (" << reason
+                      << "); comparing rootfs snapshots instead.\n";
+        overlay_supported_ = supported;
+        return supported;
+    }
+
     /// @brief Executes a validated plan, preparing sources per package, and exporting rootfs.
     ///
     /// @param plan Build plan to execute.
@@ -2482,6 +2553,21 @@ done
         }
         const SnapshotScope snapshot_scope =
             snapshot_scope_for(opts_.target_mode == TargetMode::Live);
+        // Separately mounted system trees below the rootfs get overlays too.
+        std::vector<std::string> overlay_submounts;
+        if (!opts_.dry_run && opts_.track_files &&
+            opts_.tracking_method != TrackingMethod::Snapshot)
+        {
+            std::ifstream mountinfo_stream("/proc/self/mountinfo");
+            const std::string mountinfo((std::istreambuf_iterator<char>(mountinfo_stream)),
+                                        std::istreambuf_iterator<char>());
+            std::error_code canonical_error;
+            const std::filesystem::path canonical_rootfs =
+                std::filesystem::weakly_canonical(opts_.rootfs_dir, canonical_error);
+            overlay_submounts = overlay_submount_points(
+                canonical_error ? opts_.rootfs_dir : canonical_rootfs,
+                opts_.sources_dir, mountinfo);
+        }
         const OptimizationPolicy optimization_policy(opts_);
         const std::string effective_test_level =
             opts_.test_level == "none" && opts_.run_tests
@@ -3013,9 +3099,71 @@ done
                 (node.context == core::ExecContext::ChrootRoot ||
                  node.context == core::ExecContext::ChrootUnprivileged);
             std::optional<RootfsSnapshot> before_snapshot;
+            std::optional<OverlayStaging> overlay_staging;
+            // Whatever happens below, later sandbox runs use the plain rootfs.
+            struct OverlayMountReset
+            {
+                NamespaceJail &jail;
+                ~OverlayMountReset() { jail.set_overlay_mounts({}); }
+            } overlay_mount_reset{jail_};
             if (should_track_files)
-                before_snapshot =
-                    take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope);
+            {
+                OverlayStaging staging(
+                    overlay_staging_directory(opts_.rootfs_dir, node.node_id),
+                    opts_.rootfs_dir, overlay_submounts);
+                if (staging.merge_pending())
+                {
+                    std::cout << "[MERGE] Finishing the interrupted install of "
+                              << node.node_id << '\n';
+                    (void)staging.merge();
+                }
+                // Resuming means completed units are being skipped, not merely
+                // that the first unit comes after some unit-less steps.
+                const bool resuming_inside_package =
+                    has_resume_units &&
+                    std::any_of(node.steps.begin(),
+                                node.steps.begin() +
+                                    static_cast<std::ptrdiff_t>(
+                                        std::min(first_invalid_step, node.steps.size())),
+                                [](const core::BuildStep &step)
+                                { return !step.resume_unit.empty(); });
+                bool use_overlay = opts_.tracking_method != TrackingMethod::Snapshot &&
+                                   overlay_tracking_available(overlay_submounts);
+                if (use_overlay && resuming_inside_package && !staging.has_layers())
+                {
+                    // Earlier steps wrote straight into the rootfs; stay consistent.
+                    std::cout << "[TRACK] " << node.node_id
+                              << " resumes a snapshot-tracked install\n";
+                    use_overlay = false;
+                }
+                if (use_overlay)
+                {
+                    if (resuming_inside_package)
+                        staging.ensure_layers();
+                    else
+                        staging.reset_layers();
+                    jail_.set_overlay_mounts(staging.mounts());
+                    overlay_staging.emplace(std::move(staging));
+                }
+                else
+                {
+                    if (staging.has_layers())
+                    {
+                        // Captured writes of an overlay attempt cannot be
+                        // continued without overlays: start the package over.
+                        if (resuming_inside_package)
+                        {
+                            std::cout << "[TRACK] " << node.node_id
+                                      << " restarts: its earlier steps were captured in an "
+                                         "overlay\n";
+                            first_invalid_step = 0;
+                        }
+                    }
+                    staging.discard();
+                    before_snapshot = take_rootfs_snapshot(
+                        opts_.rootfs_dir, opts_.sources_dir, snapshot_scope);
+                }
+            }
 
             std::optional<std::filesystem::path> extracted_source_dir;
 
@@ -3396,25 +3544,53 @@ done
                         extracted_source_dir->string() + ": " +
                         cleanup_error.message());
             }
+            std::vector<MergedEntry> merged_entries;
+            if (overlay_staging)
+            {
+                // Move the captured writes into the rootfs; exactly these
+                // paths belong to the package.
+                jail_.set_overlay_mounts({});
+                merged_entries = overlay_staging->merge();
+                if (overlay_staging->removed_count() > 0)
+                    std::cout << "[MERGE] " << node.node_id << " removed "
+                              << overlay_staging->removed_count() << " existing entries\n";
+            }
             if (opts_.del_la_files && !opts_.dry_run &&
                 (node.context == core::ExecContext::ChrootRoot ||
                  node.context == core::ExecContext::ChrootUnprivileged))
             {
                 (void)remove_obsolete_libtool_archives(opts_.rootfs_dir);
             }
-            if (before_snapshot)
+            const std::filesystem::path manifest_ownership_log =
+                opts_.target_mode == TargetMode::Live
+                    ? std::filesystem::path{}
+                    : opts_.log_dir / "ownership-map.tsv";
+            std::optional<PackageManifest> computed_manifest;
+            if (overlay_staging)
+            {
+                std::vector<std::pair<std::string, bool>> paths;
+                paths.reserve(merged_entries.size());
+                for (const MergedEntry &entry : merged_entries)
+                    paths.emplace_back(entry.path, entry.preexisting);
+                computed_manifest = compute_manifest_for_paths(
+                    node.node_id, node_hash, opts_.rootfs_dir, paths, manifest_ownership_log,
+                    {"/proc", "/sys", "/dev", "/run", "/tmp", "/sources", "/var/lib/alfs"});
+            }
+            else if (before_snapshot)
             {
                 const RootfsSnapshot after_snapshot =
                     take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope);
-                const PackageManifest manifest = compute_package_manifest(
+                computed_manifest = compute_package_manifest(
                     node.node_id,
                     node_hash,
                     opts_.rootfs_dir,
                     *before_snapshot,
                     after_snapshot,
-                    opts_.target_mode == TargetMode::Live
-                        ? std::filesystem::path{}
-                        : opts_.log_dir / "ownership-map.tsv");
+                    manifest_ownership_log);
+            }
+            if (computed_manifest)
+            {
+                const PackageManifest &manifest = *computed_manifest;
                 {
                     std::unordered_map<std::string, std::string> existing_owners;
                     for (const auto &[other_id, other] :
@@ -3468,6 +3644,9 @@ done
                     std::cout << "[PKG]   Exported "
                               << pkg_path.filename().string() << '\n';
                 }
+                // The manifest is saved; the journal is no longer needed.
+                if (overlay_staging)
+                    overlay_staging->discard();
             }
             const auto elapsed_seconds = record_package_metrics();
             std::cout << "[OK]    " << node.node_id << " finished in "

@@ -675,6 +675,91 @@ namespace alfs::runner
         return total;
     }
 
+    namespace
+    {
+        /// @brief Fills owner and SHA-256 of a tracked rootfs entry.
+        /// @param tracked Entry with path and type set.
+        /// @param norm_rootfs Normalized rootfs.
+        /// @param ownership_map Rootless ownership map (unused when real owners are used).
+        /// @param ownership_log Ownership log path; empty means real owners.
+        /// @throws std::runtime_error If a readable file cannot be hashed.
+        void fill_owner_and_digest(
+            TrackedFile &tracked,
+            const std::filesystem::path &norm_rootfs,
+            const std::unordered_map<std::string, std::pair<std::uint64_t, std::uint64_t>>
+                &ownership_map,
+            const std::filesystem::path &ownership_log)
+        {
+            const std::string &path = tracked.path;
+                if (ownership_log.empty())
+                {
+                    // Real ownership (live system): what is on disk is the truth.
+                    const std::string rel =
+                        (!path.empty() && path.front() == '/') ? path.substr(1) : path;
+                    struct stat file_info
+                    {
+                    };
+                    if (::lstat((norm_rootfs / rel).c_str(), &file_info) == 0)
+                    {
+                        tracked.uid = file_info.st_uid;
+                        tracked.gid = file_info.st_gid;
+                    }
+                }
+                else if (const auto own_it = ownership_map.find(path);
+                         own_it != ownership_map.end())
+                {
+                    tracked.uid = own_it->second.first;
+                    tracked.gid = own_it->second.second;
+                }
+
+                if (tracked.type == "file")
+                {
+                    const std::string rel =
+                        (!path.empty() && path.front() == '/') ? path.substr(1) : path;
+                    const int fd = open((norm_rootfs / rel).c_str(),
+                                        O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+                    if (fd < 0)
+                    {
+                        const int open_error = errno;
+                        if (open_error != EACCES && open_error != EPERM)
+                            throw std::runtime_error("Failed to open tracked file for SHA-256: " +
+                                                     path + ": " + std::strerror(open_error));
+                        auto readable_file = open_with_temporary_owner_read(norm_rootfs / rel);
+                        if (readable_file)
+                        {
+                            try
+                            {
+                                tracked.sha256 = compute_fd_sha256(readable_file.fd());
+                            }
+                            catch (const std::exception &)
+                            {
+                                std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
+                                          << path << '\n';
+                            }
+                        }
+                        else
+                        {
+                            std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
+                                      << path << '\n';
+                        }
+                    }
+                    else
+                    {
+                        try
+                        {
+                            tracked.sha256 = compute_fd_sha256(fd);
+                            close(fd);
+                        }
+                        catch (...)
+                        {
+                            close(fd);
+                            throw;
+                        }
+                    }
+                }
+        }
+    } // namespace
+
     /// @brief Builds a package manifest and hashes changed regular files.
     ///
     /// @param node_id Package node identifier.
@@ -723,72 +808,7 @@ namespace alfs::runner
             tracked.mode = after_entry.mode;
             tracked.symlink_target = after_entry.symlink_target;
 
-            if (ownership_log.empty())
-            {
-                // Real ownership (live system): what is on disk is the truth.
-                const std::string rel =
-                    (!path.empty() && path.front() == '/') ? path.substr(1) : path;
-                struct stat file_info
-                {
-                };
-                if (::lstat((norm_rootfs / rel).c_str(), &file_info) == 0)
-                {
-                    tracked.uid = file_info.st_uid;
-                    tracked.gid = file_info.st_gid;
-                }
-            }
-            else if (const auto own_it = ownership_map.find(path);
-                     own_it != ownership_map.end())
-            {
-                tracked.uid = own_it->second.first;
-                tracked.gid = own_it->second.second;
-            }
-
-            if (tracked.type == "file")
-            {
-                const std::string rel =
-                    (!path.empty() && path.front() == '/') ? path.substr(1) : path;
-                const int fd = open((norm_rootfs / rel).c_str(),
-                                    O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-                if (fd < 0)
-                {
-                    const int open_error = errno;
-                    if (open_error != EACCES && open_error != EPERM)
-                        throw std::runtime_error("Failed to open tracked file for SHA-256: " +
-                                                 path + ": " + std::strerror(open_error));
-                    auto readable_file = open_with_temporary_owner_read(norm_rootfs / rel);
-                    if (readable_file)
-                    {
-                        try
-                        {
-                            tracked.sha256 = compute_fd_sha256(readable_file.fd());
-                        }
-                        catch (const std::exception &)
-                        {
-                            std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
-                                      << path << '\n';
-                        }
-                    }
-                    else
-                    {
-                        std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
-                                  << path << '\n';
-                    }
-                }
-                else
-                {
-                    try
-                    {
-                        tracked.sha256 = compute_fd_sha256(fd);
-                        close(fd);
-                    }
-                    catch (...)
-                    {
-                        close(fd);
-                        throw;
-                    }
-                }
-            }
+            fill_owner_and_digest(tracked, norm_rootfs, ownership_map, ownership_log);
 
             manifest.files.push_back(std::move(tracked));
         }
@@ -801,6 +821,71 @@ namespace alfs::runner
                 return lhs.path < rhs.path;
             });
 
+        return manifest;
+    }
+
+    PackageManifest compute_manifest_for_paths(
+        std::string_view node_id,
+        std::string_view node_hash,
+        const std::filesystem::path &rootfs,
+        const std::vector<std::pair<std::string, bool>> &paths,
+        const std::filesystem::path &ownership_log,
+        const std::vector<std::string> &excluded)
+    {
+        PackageManifest manifest;
+        manifest.node_id = std::string(node_id);
+        manifest.node_hash = std::string(node_hash);
+        const auto ownership_map = load_ownership_map(ownership_log);
+        const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
+        std::set<std::string> seen;
+        for (const auto &[path, preexisting] : paths)
+        {
+            if (path.empty() || path.front() != '/' || !seen.insert(path).second)
+                continue;
+            if (std::any_of(excluded.begin(), excluded.end(),
+                            [&](const std::string &prefix)
+                            {
+                                return path == prefix ||
+                                       (path.size() > prefix.size() &&
+                                        path.starts_with(prefix) && path[prefix.size()] == '/');
+                            }))
+                continue;
+            const std::filesystem::path target = norm_rootfs / path.substr(1);
+            struct stat info
+            {
+            };
+            if (::lstat(target.c_str(), &info) != 0)
+                continue; // removed again later (e.g. obsolete .la files)
+
+            TrackedFile tracked;
+            tracked.path = path;
+            tracked.preexisting = preexisting;
+            tracked.mode = static_cast<std::uint32_t>(info.st_mode & 07777);
+            if (S_ISREG(info.st_mode))
+            {
+                tracked.type = "file";
+                tracked.size = static_cast<std::uint64_t>(info.st_size);
+            }
+            else if (S_ISDIR(info.st_mode))
+            {
+                tracked.type = "dir";
+            }
+            else if (S_ISLNK(info.st_mode))
+            {
+                tracked.type = "symlink";
+                std::error_code error;
+                tracked.symlink_target = std::filesystem::read_symlink(target, error).string();
+            }
+            else
+            {
+                continue;
+            }
+            fill_owner_and_digest(tracked, norm_rootfs, ownership_map, ownership_log);
+            manifest.files.push_back(std::move(tracked));
+        }
+        std::sort(manifest.files.begin(), manifest.files.end(),
+                  [](const TrackedFile &lhs, const TrackedFile &rhs)
+                  { return lhs.path < rhs.path; });
         return manifest;
     }
 
