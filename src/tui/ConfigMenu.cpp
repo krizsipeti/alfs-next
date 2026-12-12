@@ -587,7 +587,6 @@ namespace alfs::tui
         int inspector_max_scroll = 0;
         std::string inspector_scroll_key;
         Box inspector_view_box{};
-        Box inspector_content_box{};
         bool show_symbol_info = false;
         bool show_search_modal = false;
         bool show_quit_confirm = false;
@@ -1337,9 +1336,13 @@ namespace alfs::tui
                     inspector_scroll_key = inspector_key;
                     inspector_scroll = 0;
                 }
+                // The content height comes from its layout requirement: a
+                // reflect() box inside the frame is clipped to the visible
+                // area when rendered, so it cannot tell how much is hidden.
+                Element inspector_content = vbox(std::move(inspector_lines));
+                inspector_content->ComputeRequirement();
+                const int content_rows = inspector_content->requirement().min_y;
                 const int view_rows = inspector_view_box.y_max - inspector_view_box.y_min + 1;
-                const int content_rows =
-                    inspector_content_box.y_max - inspector_content_box.y_min + 1;
                 inspector_max_scroll = std::max(0, content_rows - std::max(1, view_rows));
                 inspector_scroll = std::clamp(inspector_scroll, 0, inspector_max_scroll);
                 const std::string scroll_label =
@@ -1352,8 +1355,8 @@ namespace alfs::tui
                           filler(),
                           text(scroll_label) | color(Color::Black) | bgcolor(kMcCyan)}),
                     separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                    vbox(std::move(inspector_lines)) | reflect(inspector_content_box) |
-                        focusPosition(0, inspector_scroll + std::max(1, view_rows) / 2) |
+                    inspector_content |
+                        focusPosition(0, inspector_scroll + std::max(0, view_rows - 1) / 2) |
                         vscroll_indicator | yframe | flex | reflect(inspector_view_box)}) |
                     borderStyled(LIGHT, kMcBorder) |
                     // ~40% of the width, but never cramped nor wastefully wide.
