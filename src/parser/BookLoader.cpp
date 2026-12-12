@@ -23,6 +23,7 @@
 #include <set>
 #include <unordered_set>
 #include <unordered_map>
+#include <fnmatch.h>
 
 namespace alfs::parser
 {
@@ -718,6 +719,20 @@ namespace alfs::parser
                     if (artifact.url.empty() || artifact.url.ends_with('/'))
                     {
                         continue;
+                    }
+                    // Links to other book pages (e.g. GLFS' "BLFS Equivalent
+                    // Packages" list) are references, not downloads.
+                    {
+                        std::string lowered = artifact.url;
+                        if (const std::size_t query = lowered.find_first_of("?#");
+                            query != std::string::npos)
+                            lowered.resize(query);
+                        std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                                       [](unsigned char character)
+                                       { return static_cast<char>(std::tolower(character)); });
+                        if (lowered.ends_with(".html") || lowered.ends_with(".htm") ||
+                            lowered.ends_with(".php"))
+                            continue;
                     }
 
                     if (const std::size_t slash = artifact.url.find_last_of('/');
@@ -1669,69 +1684,368 @@ namespace alfs::parser
             }
         }
 
-        /// @brief Extracts archive filenames and optional MD5 values from package lists.
-        ///
-        /// @param download_sect Download section containing the heredoc list.
-        /// @param init_system Init-system revision used to filter XML content.
-        /// @param md5_by_filename Receives checksums keyed by clean archive filename.
-        /// @return Unique archive filenames without checksum prefixes.
-        /// @throws None.
-        std::vector<std::string> extract_package_filenames(
-            const pugi::xml_node &download_sect,
-            std::string_view init_system,
-            std::unordered_map<std::string, std::string> &md5_by_filename)
+        /// @brief One file listed in a grouped page's package list.
+        struct GroupedPackageEntry
         {
-            static const std::regex md5_filename_pattern(
-                R"(^([[:xdigit:]]{32})[ \t]+(.+)$)",
-                std::regex::icase);
-            std::vector<std::string> filenames;
-            std::unordered_set<std::string> seen;
-            for (pugi::xpath_node literal_node : download_sect.select_nodes(".//literal"))
-            {
-                const pugi::xml_node literal = literal_node.node();
-                if (!matches_revision(literal, init_system) ||
-                    is_in_admonition(literal, download_sect))
-                    continue;
-                std::string contents;
-                collect_text_recursive(literal, init_system, contents, true);
-                std::istringstream lines(contents);
-                std::string line;
-                while (std::getline(lines, line))
-                {
-                    const auto first = line.find_first_not_of(" \t\r\n");
-                    if (first == std::string::npos)
-                        continue;
-                    const auto last = line.find_last_not_of(" \t\r\n");
-                    line = line.substr(first, last - first + 1);
-                    if (line.starts_with('#'))
-                        continue;
+            /// @brief Path as listed (may contain a directory, e.g. `gstreamer/x.tar.xz`).
+            std::string path;
+            /// @brief Path appended to the download base URL.
+            std::string url_path;
+            /// @brief MD5 checksum when the list provides one.
+            std::string md5;
+            /// @brief The list line with normalized spacing, fed to `while read` loops.
+            std::string raw_line;
+        };
 
-                    std::string filename;
-                    std::string checksum;
-                    std::smatch md5_match;
-                    if (std::regex_match(line, md5_match, md5_filename_pattern))
+        /// @brief A package list written with `cat > NAME << EOF` on a grouped page.
+        struct GroupedPackageList
+        {
+            std::string name;
+            std::vector<GroupedPackageEntry> entries;
+        };
+
+        /// @brief How a grouped page iterates over its member packages.
+        enum class GroupLoopKind
+        {
+            /// @brief `for package in $(grep ... LIST)`.
+            ForList,
+            /// @brief `while read -r line; do ... done < LIST`.
+            WhileRead,
+            /// @brief `for package in word {brace,expansion} glob-*`.
+            ForWords
+        };
+
+        /// @brief One iteration of a grouped-page loop.
+        struct GroupLoopItem
+        {
+            /// @brief Resume-unit file name (list path, or the loop word).
+            std::string unit;
+            /// @brief Matching list path, empty when the item is not from a list.
+            std::string list_path;
+            std::string url_path;
+            std::string md5;
+            std::string raw_line;
+            /// @brief Loop word for ForWords loops.
+            std::string word;
+        };
+
+        /// @brief A detected member-package loop of a grouped page.
+        struct GroupLoop
+        {
+            GroupLoopKind kind = GroupLoopKind::ForList;
+            std::size_t step_index = 0;
+            std::vector<GroupLoopItem> items;
+        };
+
+        /// @brief Tells whether a list entry names a source archive.
+        /// @param path File name or path.
+        /// @return True for tar, tgz, and zip archives.
+        /// @throws None.
+        bool is_group_member_archive(std::string_view path)
+        {
+            return path.ends_with(".tar.xz") || path.ends_with(".tar.gz") ||
+                   path.ends_with(".tar.bz2") || path.ends_with(".tar.zst") ||
+                   path.ends_with(".tar.lz") || path.ends_with(".tgz") ||
+                   path.ends_with(".zip");
+        }
+
+        /// @brief Extracts every `cat > NAME << EOF` package list from a command.
+        ///
+        /// @details Accepts `md5  file`, `md5 dir/ file` (Xorg Legacy), and
+        /// bare `path` lines; comments and non-archive lines are skipped.
+        ///
+        /// @param command Shell command text with entities expanded.
+        /// @return Lists with at least one archive entry.
+        /// @throws None.
+        std::vector<GroupedPackageList> parse_package_lists(const std::string &command)
+        {
+            static const std::regex heredoc_start(
+                R"(cat\s*>\s*([^\s<>]+)\s*<<\s*['"]?([A-Za-z_]+)['"]?[^\n]*\n)");
+            static const std::regex md5_token("^[0-9a-fA-F]{32}$");
+            std::vector<GroupedPackageList> lists;
+            auto search_from = command.cbegin();
+            std::smatch match;
+            while (std::regex_search(search_from, command.cend(), match, heredoc_start))
+            {
+                GroupedPackageList list;
+                list.name = match[1].str();
+                const std::string terminator = match[2].str();
+                std::istringstream body(std::string(match[0].second, command.cend()));
+                std::string line;
+                while (std::getline(body, line))
+                {
+                    if (trim_text(line) == terminator)
+                        break;
+                    std::istringstream tokens_stream(line);
+                    std::vector<std::string> tokens;
+                    for (std::string token; tokens_stream >> token;)
+                        tokens.push_back(token);
+                    if (tokens.empty() || tokens.front().starts_with('#'))
+                        continue;
+                    GroupedPackageEntry entry;
+                    if (std::regex_match(tokens.front(), md5_token) && tokens.size() == 2)
                     {
-                        checksum = md5_match[1].str();
-                        filename = trim_text(md5_match[2].str());
+                        entry.md5 = tokens[0];
+                        entry.path = entry.url_path = tokens[1];
+                    }
+                    else if (std::regex_match(tokens.front(), md5_token) &&
+                             tokens.size() == 3 && tokens[1].ends_with('/'))
+                    {
+                        entry.md5 = tokens[0];
+                        entry.path = tokens[2];
+                        entry.url_path = tokens[1] + tokens[2];
+                    }
+                    else if (tokens.size() == 1)
+                    {
+                        entry.path = entry.url_path = tokens[0];
                     }
                     else
                     {
-                        filename = std::move(line);
+                        continue;
                     }
-
-                    const bool archive =
-                        filename.ends_with(".tar.xz") || filename.ends_with(".tar.gz") ||
-                        filename.ends_with(".tar.bz2") || filename.ends_with(".tar.zst") ||
-                        filename.ends_with(".tgz") || filename.ends_with(".zip");
-                    if (archive && seen.insert(filename).second)
-                    {
-                        if (!checksum.empty())
-                            md5_by_filename.emplace(filename, std::move(checksum));
-                        filenames.push_back(std::move(filename));
-                    }
+                    if (!is_group_member_archive(entry.path))
+                        continue;
+                    for (std::size_t index = 0; index < tokens.size(); ++index)
+                        entry.raw_line += (index ? " " : "") + tokens[index];
+                    list.entries.push_back(std::move(entry));
                 }
+                if (!list.entries.empty())
+                    lists.push_back(std::move(list));
+                search_from = match[0].second;
             }
-            return filenames;
+            return lists;
+        }
+
+        /// @brief Finds the download base URL used by a grouped page's wget call.
+        /// @param commands Download-section commands.
+        /// @return `-B URL` or `url=URL` value with a trailing slash, or empty.
+        /// @throws None.
+        std::string find_download_base_url(const std::string &commands)
+        {
+            static const std::regex base_option(R"(-B\s+['"]?([^\s'"\\]+))");
+            static const std::regex url_variable(R"((?:^|[\s;&])url=['"]?([^\s'"\\]+))");
+            std::smatch match;
+            std::string url;
+            if (std::regex_search(commands, match, base_option))
+                url = match[1].str();
+            else if (std::regex_search(commands, match, url_variable))
+                url = match[1].str();
+            if (!url.empty() && url.find("://") != std::string::npos && !url.ends_with('/'))
+                url += '/';
+            return url.find("://") == std::string::npos ? std::string() : url;
+        }
+
+        /// @brief Expands shell brace expressions such as `{Vulkan-{Loader,Tools},glslang}`.
+        /// @param word One whitespace-free word.
+        /// @return Expanded words in shell order.
+        /// @throws None.
+        std::vector<std::string> expand_braces(const std::string &word)
+        {
+            const std::size_t open = word.find('{');
+            if (open == std::string::npos)
+                return {word};
+            int depth = 0;
+            std::size_t close = std::string::npos;
+            std::vector<std::size_t> commas;
+            for (std::size_t index = open; index < word.size(); ++index)
+            {
+                if (word[index] == '{')
+                    ++depth;
+                else if (word[index] == '}' && --depth == 0)
+                {
+                    close = index;
+                    break;
+                }
+                else if (word[index] == ',' && depth == 1)
+                    commas.push_back(index);
+            }
+            if (close == std::string::npos || commas.empty())
+                return {word};
+            std::vector<std::string> result;
+            const std::string prefix = word.substr(0, open);
+            const std::string suffix = word.substr(close + 1);
+            std::size_t start = open + 1;
+            commas.push_back(close);
+            for (const std::size_t end : commas)
+            {
+                for (std::string &expanded :
+                     expand_braces(prefix + word.substr(start, end - start) + suffix))
+                    result.push_back(std::move(expanded));
+                start = end + 1;
+            }
+            return result;
+        }
+
+        /// @brief Tells whether a loop word names a given archive file.
+        /// @param word Loop word, possibly a glob such as `speex-*`.
+        /// @param filename Archive base name.
+        /// @return True for `word-<version>...` names or glob matches.
+        /// @throws None.
+        bool loop_word_matches(const std::string &word, const std::string &filename)
+        {
+            if (word.find_first_of("*?[") != std::string::npos)
+                return fnmatch(word.c_str(), filename.c_str(), 0) == 0;
+            return filename.starts_with(word + "-") && is_group_member_archive(filename);
+        }
+
+        /// @brief Detects a member-package loop in one installation command.
+        ///
+        /// @param command Installation command block.
+        /// @param lists Package lists created on the same page.
+        /// @param artifacts Source artifacts already known for the page.
+        /// @return The loop with one item per member, or no value.
+        /// @throws None.
+        std::optional<GroupLoop> detect_group_loop(
+            const std::string &command,
+            const std::vector<GroupedPackageList> &lists,
+            const std::vector<SourceArtifact> &artifacts)
+        {
+            static const std::regex for_list(R"(for\s+package\s+in\s+\$\(([^)]*)\))");
+            static const std::regex while_read(R"(while\s+read\b)");
+            static const std::regex done_redirect(R"(done\s*<\s*([^\s;&|]+)\s*$)");
+            static const std::regex for_words(
+                R"((?:^|\n)\s*for\s+package\s+in\s+([^\n;$`()]+?)\s*(?:;\s*do\b|\n\s*do\b))");
+
+            const auto find_list = [&](const std::string &text) -> const GroupedPackageList *
+            {
+                for (const GroupedPackageList &list : lists)
+                {
+                    if (text.find(list.name) != std::string::npos)
+                        return &list;
+                }
+                // "legacy.md5" generated from "legacy.dat": same stem.
+                for (const GroupedPackageList &list : lists)
+                {
+                    const std::string stem = list.name.substr(0, list.name.find('.'));
+                    if (!stem.empty() && text.find(stem + ".") != std::string::npos)
+                        return &list;
+                }
+                return lists.size() == 1 ? &lists.front() : nullptr;
+            };
+            const auto list_items = [](const GroupedPackageList &list)
+            {
+                std::vector<GroupLoopItem> items;
+                for (const GroupedPackageEntry &entry : list.entries)
+                    items.push_back({entry.path, entry.path, entry.url_path, entry.md5,
+                                     entry.raw_line, {}});
+                return items;
+            };
+
+            GroupLoop loop;
+            std::smatch match;
+            if (std::regex_search(command, match, for_list))
+            {
+                const GroupedPackageList *list = find_list(match[1].str());
+                if (list == nullptr)
+                    return std::nullopt;
+                loop.kind = GroupLoopKind::ForList;
+                loop.items = list_items(*list);
+                return loop;
+            }
+            if (std::regex_search(command, while_read) &&
+                std::regex_search(command, match, done_redirect))
+            {
+                const GroupedPackageList *list = find_list(match[1].str());
+                if (list == nullptr)
+                    return std::nullopt;
+                loop.kind = GroupLoopKind::WhileRead;
+                loop.items = list_items(*list);
+                return loop;
+            }
+            if (std::regex_search(command, match, for_words))
+            {
+                std::istringstream words_stream(match[1].str());
+                std::vector<std::string> words;
+                for (std::string word; words_stream >> word;)
+                {
+                    for (std::string &expanded : expand_braces(word))
+                        words.push_back(std::move(expanded));
+                }
+                if (words.empty())
+                    return std::nullopt;
+                loop.kind = GroupLoopKind::ForWords;
+                for (const std::string &word : words)
+                {
+                    GroupLoopItem item;
+                    item.unit = word;
+                    item.word = word;
+                    bool matched = false;
+                    for (const GroupedPackageList &list : lists)
+                    {
+                        for (const GroupedPackageEntry &entry : list.entries)
+                        {
+                            const std::string base = entry.path.substr(entry.path.rfind('/') + 1);
+                            if (!matched && loop_word_matches(word, base))
+                            {
+                                item.list_path = entry.path;
+                                item.url_path = entry.url_path;
+                                item.md5 = entry.md5;
+                                matched = true;
+                            }
+                        }
+                    }
+                    for (const SourceArtifact &artifact : artifacts)
+                        matched = matched || loop_word_matches(word, artifact.filename);
+                    if (!matched)
+                        return std::nullopt;
+                    loop.items.push_back(std::move(item));
+                }
+                return loop;
+            }
+            return std::nullopt;
+        }
+
+        /// @brief Quotes a word for the shell.
+        /// @param value Text to quote.
+        /// @return Single-quoted text.
+        /// @throws None.
+        std::string single_quote(const std::string &value)
+        {
+            std::string quoted = "'";
+            for (const char character : value)
+                quoted += character == '\'' ? std::string("'\\''") : std::string(1, character);
+            return quoted + "'";
+        }
+
+        /// @brief Rewrites a group loop so it processes exactly one member.
+        /// @param command Original loop command.
+        /// @param loop Detected loop.
+        /// @param item Member to keep.
+        /// @return Command iterating over that member only.
+        /// @throws None.
+        std::string render_group_loop_item(
+            const std::string &command,
+            const GroupLoop &loop,
+            const GroupLoopItem &item)
+        {
+            static const std::regex for_list(R"(for\s+package\s+in\s+\$\([^)]*\))");
+            static const std::regex done_redirect(R"(done\s*<\s*[^\s;&|]+\s*$)");
+            static const std::regex for_words(
+                R"(((?:^|\n)\s*for\s+package\s+in\s+)[^\n;$`()]+?(\s*(?:;\s*do\b|\n\s*do\b)))");
+            switch (loop.kind)
+            {
+            case GroupLoopKind::ForList:
+                return std::regex_replace(
+                    command, for_list, "for package in " + single_quote(item.list_path),
+                    std::regex_constants::format_first_only);
+            case GroupLoopKind::WhileRead:
+                return std::regex_replace(
+                    command, done_redirect,
+                    "done <<'ALFS_GROUP_MEMBER'\n" + item.raw_line + "\nALFS_GROUP_MEMBER",
+                    std::regex_constants::format_first_only);
+            case GroupLoopKind::ForWords:
+            {
+                // Globs must stay unquoted so the shell can expand them.
+                const std::string word =
+                    item.word.find_first_of("*?[") != std::string::npos
+                        ? item.word
+                        : single_quote(item.word);
+                std::string replacement = "$1" + word + "$2";
+                return std::regex_replace(command, for_words, replacement,
+                                          std::regex_constants::format_first_only);
+            }
+            }
+            return command;
         }
 
         /// @brief Associates a book XML file with its hierarchical menu location.
@@ -2427,88 +2741,35 @@ namespace alfs::parser
             strip_noninteractive_wrappers(installation_steps);
         }
 
-        std::unordered_map<std::string, std::string> package_md5_by_filename;
-        std::vector<std::string> package_filenames =
-            extract_package_filenames(
-                download_sect, init_system_, package_md5_by_filename);
-        std::string package_list_filename;
-        static const std::regex package_list_filename_pattern(R"(cat\s*>\s*([^\s]+)\s*<<)");
-        for (const auto &step : download_steps)
+        // ------------------------------------------------------------------
+        // Grouped pages: one page that builds many packages in a loop (Xorg
+        // Libraries/Applications/Fonts/Legacy, XCB Utilities, KDE Frameworks,
+        // Plasma, GStreamer, Vulkan-SDK, ...). Each loop is split into one
+        // resumable, individually selectable step per member package.
+        // ------------------------------------------------------------------
+        std::vector<GroupedPackageList> package_lists;
+        for (const auto *steps : {&download_steps, &installation_steps})
         {
-            for (const auto &command : step.commands)
+            for (const BuildStep &step : *steps)
             {
-                std::smatch match;
-                if (std::regex_search(command, match, package_list_filename_pattern))
+                for (const std::string &command : step.commands)
                 {
-                    package_list_filename = match[1].str();
-                    break;
+                    for (GroupedPackageList &list : parse_package_lists(command))
+                        package_lists.push_back(std::move(list));
                 }
             }
-            if (!package_list_filename.empty())
-                break;
         }
-
-        static const std::regex package_loop_pattern(
-            R"(for\s+package\s+in\s+\$\(([^)]*)\))");
-        static const std::regex package_loop_header_pattern(
-            R"(for\s+package\s+in\s+\$\([^)]*\))");
-        const auto find_package_loop_steps = [&]()
+        std::string download_commands_text;
+        for (const BuildStep &step : download_steps)
         {
-            std::vector<size_t> loop_steps;
-            for (size_t i = 0; i < installation_steps.size(); ++i)
-            {
-                if (installation_steps[i].commands.size() != 1)
-                    continue;
-                std::smatch match;
-                if (std::regex_search(
-                        installation_steps[i].commands.front(),
-                        match,
-                        package_loop_pattern) &&
-                    !package_list_filename.empty() &&
-                    match[1].str().find(package_list_filename) != std::string::npos &&
-                    match[1].str().find("grep") != std::string::npos)
-                {
-                    loop_steps.push_back(i);
-                }
-            }
-            return loop_steps;
-        };
-        std::vector<size_t> package_loop_steps = find_package_loop_steps();
-
-        const auto is_contiguous_package_group = [&]()
+            for (const std::string &command : step.commands)
+                download_commands_text += command + "\n";
+        }
+        std::string download_base_url = find_download_base_url(download_commands_text);
+        if (download_base_url.empty() && pkg_sect)
         {
-            if (package_filenames.empty() || package_loop_steps.empty())
-                return false;
-            const size_t first_loop = package_loop_steps.front();
-            const size_t last_loop = package_loop_steps.back();
-            for (size_t i = first_loop; i <= last_loop; ++i)
-            {
-                if (std::find(package_loop_steps.begin(), package_loop_steps.end(), i) ==
-                    package_loop_steps.end())
-                {
-                    return false;
-                }
-            }
-            return true;
-        };
-
-        bool split_package_group = is_contiguous_package_group();
-        if (split_package_group)
-        {
-            for (size_t i = 0; i < download_steps.size(); ++i)
-            {
-                download_steps[i].resume_unit = "download:" + std::to_string(i);
-                node.steps.push_back(std::move(download_steps[i]));
-            }
-
-            for (size_t i = 0; i < package_loop_steps.front(); ++i)
-            {
-                installation_steps[i].resume_unit = "setup:" + std::to_string(i);
-                node.steps.push_back(std::move(installation_steps[i]));
-            }
-
-            std::string download_base_url;
-            for (pugi::xpath_node link : pkg_sect.select_nodes(".//itemizedlist/listitem/para/ulink"))
+            for (pugi::xpath_node link :
+                 pkg_sect.select_nodes(".//itemizedlist/listitem/para/ulink"))
             {
                 pugi::xml_node ulink = link.node();
                 if (!matches_revision(ulink, init_system_) ||
@@ -2521,48 +2782,84 @@ namespace alfs::parser
                     break;
                 }
             }
+        }
 
-            for (size_t phase = 0; phase < package_loop_steps.size(); ++phase)
+        std::vector<GroupLoop> loops;
+        for (std::size_t index = 0; index < installation_steps.size(); ++index)
+        {
+            if (installation_steps[index].commands.size() != 1)
+                continue;
+            if (std::optional<GroupLoop> loop = detect_group_loop(
+                    installation_steps[index].commands.front(), package_lists,
+                    node.artifacts))
             {
-                const size_t loop_index = package_loop_steps[phase];
-                for (const auto &filename : package_filenames)
+                loop->step_index = index;
+                loops.push_back(std::move(*loop));
+            }
+        }
+        const bool contiguous_loops =
+            !loops.empty() &&
+            loops.back().step_index - loops.front().step_index + 1 == loops.size();
+
+        if (contiguous_loops)
+        {
+            for (size_t i = 0; i < download_steps.size(); ++i)
+            {
+                download_steps[i].resume_unit = "download:" + std::to_string(i);
+                node.steps.push_back(std::move(download_steps[i]));
+            }
+            for (size_t i = 0; i < loops.front().step_index; ++i)
+            {
+                installation_steps[i].resume_unit = "setup:" + std::to_string(i);
+                node.steps.push_back(std::move(installation_steps[i]));
+            }
+            for (size_t phase = 0; phase < loops.size(); ++phase)
+            {
+                const GroupLoop &loop = loops[phase];
+                const BuildStep &template_step = installation_steps[loop.step_index];
+                for (const GroupLoopItem &item : loop.items)
                 {
                     BuildStep package_step;
-                    package_step.role = installation_steps[loop_index].role;
+                    package_step.role = template_step.role;
+                    package_step.allow_failure = template_step.allow_failure;
                     package_step.resume_unit =
-                        "package:" + filename +
+                        "package:" + item.unit +
                         (phase == 0 ? "" : ":phase-" + std::to_string(phase + 1));
-                    package_step.allow_failure = installation_steps[loop_index].allow_failure;
-
-                    std::string command = installation_steps[loop_index].commands.front();
-                    command = std::regex_replace(
-                        command, package_loop_header_pattern,
-                        "for package in '" + filename + "'",
-                        std::regex_constants::format_first_only);
-                    package_step.commands.push_back(std::move(command));
+                    package_step.commands.push_back(
+                        render_group_loop_item(template_step.commands.front(), loop, item));
                     node.steps.push_back(std::move(package_step));
                 }
             }
 
-            for (const auto &filename : package_filenames)
+            // Source artifacts for list-based members; files already known
+            // from the package overview keep their recorded checksums.
+            std::unordered_set<std::string> known_files;
+            for (const SourceArtifact &artifact : node.artifacts)
+                known_files.insert(artifact.filename);
+            for (const GroupLoop &loop : loops)
             {
-                if (!download_base_url.empty())
+                for (const GroupLoopItem &item : loop.items)
                 {
+                    if (item.list_path.empty())
+                        continue;
+                    const std::string filename =
+                        item.list_path.substr(item.list_path.rfind('/') + 1);
+                    if (!known_files.insert(filename).second)
+                        continue;
                     SourceArtifact artifact;
-                    artifact.url = download_base_url + filename;
                     artifact.filename = filename;
-                    const auto checksum =
-                        package_md5_by_filename.find(filename);
-                    if (checksum != package_md5_by_filename.end())
+                    if (!download_base_url.empty())
+                        artifact.url = download_base_url + item.url_path;
+                    if (!item.md5.empty())
                     {
                         artifact.hash_algo = "md5";
-                        artifact.checksum = checksum->second;
+                        artifact.checksum = item.md5;
                     }
                     node.artifacts.push_back(std::move(artifact));
                 }
             }
 
-            for (size_t i = package_loop_steps.back() + 1; i < installation_steps.size(); ++i)
+            for (size_t i = loops.back().step_index + 1; i < installation_steps.size(); ++i)
             {
                 installation_steps[i].resume_unit = "finish:" + std::to_string(i);
                 node.steps.push_back(std::move(installation_steps[i]));

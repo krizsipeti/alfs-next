@@ -2721,27 +2721,10 @@ done
                 node.steps.begin(), node.steps.end(),
                 [](const core::BuildStep &step)
                 { return step.resume_unit.starts_with("package:"); });
-            const bool self_extracting_package_group = has_package_units &&
-                std::any_of(
-                    node.steps.begin(), node.steps.end(),
-                    [](const core::BuildStep &step)
-                    {
-                        return std::any_of(
-                            step.commands.begin(), step.commands.end(),
-                            [](const std::string &command)
-                            {
-                                const std::size_t tar_position = command.find("tar");
-                                const std::size_t package_position =
-                                    command.find("$package");
-                                return tar_position != std::string::npos &&
-                                       package_position != std::string::npos &&
-                                       tar_position < package_position &&
-                                       (command.find("-x", tar_position) !=
-                                            std::string::npos ||
-                                        command.find("tar x", tar_position) !=
-                                            std::string::npos);
-                            });
-                    });
+            // Grouped pages (package:<member> units) unpack every member
+            // themselves inside their loop (tar -xf $package / $file /
+            // $longpackage, ...), so no single primary archive is extracted.
+            const bool self_extracting_package_group = has_package_units;
             const bool has_resume_units = std::any_of(
                 node.steps.begin(), node.steps.end(),
                 [](const core::BuildStep &step)

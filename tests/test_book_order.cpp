@@ -1413,6 +1413,210 @@ checksum = "0123456789abcdef"
             "DependencyResolver should include selected custom:my-tool in execution_order");
 
     fs::remove_all(temp_root);
+    // Grouped pages: every supported loop style becomes one selectable unit
+    // per member package with its own source artifact.
+    {
+        const auto units_of = [](const alfs::core::PackageNode &node)
+        {
+            std::vector<std::string> units;
+            for (const auto &step : node.steps)
+                units.push_back(step.resume_unit);
+            return units;
+        };
+        const auto member_names = [](const alfs::core::PackageNode &node)
+        {
+            std::vector<std::string> names;
+            for (const auto &member : alfs::core::group_members(node))
+                names.push_back(member.name);
+            return names;
+        };
+
+        // KDE Frameworks style: wget -r into /sources, list in its own
+        // section, "while read ... done < LIST" loop, commented entries.
+        const auto kf6 = blfs_loader->parse_package_xml(R"XML(<sect1 id="kf6-frameworks">
+  <title>Building KDE Frameworks</title>
+  <sect2 role="package"><para>Frameworks</para></sect2>
+  <sect2>
+    <title>Downloading KDE Frameworks</title>
+    <screen><userinput>url=https://download.example.org/frameworks/6.1/
+wget -r -nH -nd -A '*.xz' -np $url</userinput></screen>
+  </sect2>
+  <sect2>
+    <title>Setting Package Order</title>
+    <screen><userinput>cat &gt; frameworks-6.1.md5 &lt;&lt; "EOF"
+<literal>0123456789abcdef0123456789abcdef  attica-6.1.tar.xz
+#fedcba9876543210fedcba9876543210  extra-cmake-modules-6.1.tar.xz
+fedcba9876543210fedcba9876543210  kconfig-6.1.tar.xz</literal>
+EOF</userinput></screen>
+  </sect2>
+  <sect2 role="installation">
+    <screen><userinput>while read -r line; do
+    file=$(echo $line | cut -d" " -f2)
+    tar -xf $file
+done &lt; frameworks-6.1.md5</userinput></screen>
+  </sect2>
+</sect1>)XML");
+        require(kf6.has_value(), "KF6-style page should parse");
+        require((member_names(*kf6) == std::vector<std::string>{"attica", "kconfig"}),
+                "while-read groups should list uncommented members");
+        require(kf6->artifacts.size() == 2 &&
+                    kf6->artifacts[0].url ==
+                        "https://download.example.org/frameworks/6.1/attica-6.1.tar.xz" &&
+                    kf6->artifacts[0].checksum == "0123456789abcdef0123456789abcdef",
+                "while-read members should get URL and MD5 from url= and the list");
+        const auto kf6_units = units_of(*kf6);
+        require(std::find(kf6_units.begin(), kf6_units.end(),
+                          "package:kconfig-6.1.tar.xz") != kf6_units.end(),
+                "while-read members should become resume units");
+        const auto &kconfig_step = *std::find_if(
+            kf6->steps.begin(), kf6->steps.end(),
+            [](const auto &step) { return step.resume_unit == "package:kconfig-6.1.tar.xz"; });
+        require(kconfig_step.commands.front().find(
+                    "done <<'ALFS_GROUP_MEMBER'\nfedcba9876543210fedcba9876543210 kconfig-6.1.tar.xz\n"
+                    "ALFS_GROUP_MEMBER") != std::string::npos,
+                "while-read loops should be fed exactly one list line");
+
+        // Xorg Legacy style: "md5 dir/ file" list (.dat) while the loop reads
+        // the derived .md5 file; GLFS page links must not become artifacts.
+        const auto legacy = blfs_loader->parse_package_xml(R"XML(<sect1 id="xorg7-legacy">
+  <title>Xorg Legacy</title>
+  <sect2 role="package">
+    <itemizedlist><listitem><para>
+      <ulink url="https://www.example.org/blfs/view/x/x7font.html">Xorg Fonts</ulink>
+    </para></listitem></itemizedlist>
+  </sect2>
+  <sect2>
+    <title>Downloading Xorg Legacy</title>
+    <screen><userinput>cat &gt; legacy.dat &lt;&lt; "EOF"
+<literal>0123456789abcdef0123456789abcdef util/ bdftopcf-1.1.tar.xz
+fedcba9876543210fedcba9876543210 font/ font-adobe-100dpi-1.0.4.tar.xz
+00000000000000000000000000000000 font/ font-adobe-75dpi-1.0.4.tar.xz</literal>
+EOF</userinput></screen>
+    <screen><userinput>mkdir legacy &amp;&amp;
+cd    legacy &amp;&amp;
+grep -v '^#' ../legacy.dat | awk '{print $2$3}' | wget -i- -c \
+     -B https://x.example.org/pub/ &amp;&amp;
+grep -v '^#' ../legacy.dat | awk '{print $1 " " $3}' &gt; ../legacy.md5</userinput></screen>
+  </sect2>
+  <sect2 role="installation">
+    <screen><userinput>for package in $(grep -v '^#' ../legacy.md5 | awk '{print $2}')
+do
+  tar -xf $package
+done</userinput></screen>
+  </sect2>
+</sect1>)XML");
+        require(legacy.has_value(), "Legacy-style page should parse");
+        require((member_names(*legacy) ==
+                 std::vector<std::string>{"bdftopcf", "font-adobe-100dpi", "font-adobe-75dpi"}),
+                "member names must keep non-version suffixes such as 100dpi");
+        require(legacy->artifacts.size() == 3 &&
+                    legacy->artifacts[1].url ==
+                        "https://x.example.org/pub/font/font-adobe-100dpi-1.0.4.tar.xz",
+                "three-column lists should build URLs from -B, dir, and file");
+
+        // GStreamer style: paths in the list, -B base, BLFS page links in the
+        // package overview (the previous bug turned them into "sources").
+        const auto gstreamer = glfs_loader->parse_package_xml(R"XML(<sect1 id="gstreamer">
+  <title>GStreamer</title>
+  <sect2 role="package">
+    <itemizedlist>
+      <listitem><para><ulink url="https://www.example.org/blfs/multimedia/gstreamer10.html">gstreamer</ulink></para></listitem>
+      <listitem><para><ulink url="https://www.example.org/blfs/multimedia/gst10-libav.html">gst-libav</ulink></para></listitem>
+    </itemizedlist>
+  </sect2>
+  <sect2>
+    <title>Downloading GStreamer</title>
+    <screen><userinput>cat &gt; gstreamer-1.28-list &lt;&lt; EOF
+<literal>gstreamer/gstreamer-1.28.tar.xz
+gst-libav/gst-libav-1.28.tar.xz</literal>
+EOF</userinput></screen>
+    <screen><userinput>mkdir gstreamer &amp;&amp;
+cd    gstreamer &amp;&amp;
+grep -v '^#' ../gstreamer-1.28-list | wget -i- -c \
+    -B https://gstreamer.example.org/src/</userinput></screen>
+  </sect2>
+  <sect2 role="installation">
+    <screen><userinput>for package in $(grep -v '^#' ../gstreamer-1.28-list)
+do
+  package=$(basename "$package")
+  tar -xf $package
+done</userinput></screen>
+  </sect2>
+</sect1>)XML");
+        require(gstreamer.has_value(), "GStreamer-style page should parse");
+        require(gstreamer->artifacts.size() == 2 &&
+                    gstreamer->artifacts[0].filename == "gstreamer-1.28.tar.xz" &&
+                    gstreamer->artifacts[0].url ==
+                        "https://gstreamer.example.org/src/gstreamer/gstreamer-1.28.tar.xz",
+                "book-page links must not become sources; list paths become artifacts");
+        require((member_names(*gstreamer) == std::vector<std::string>{"gstreamer", "gst-libav"}),
+                "path-style lists should give version-less member names");
+
+        // Vulkan-SDK style: brace-expanded word loops in two phases.
+        const auto vulkan = glfs_loader->parse_package_xml(R"XML(<sect1 id="vulkan-sdk">
+  <title>Vulkan-SDK</title>
+  <sect2 role="package"><para>SDK</para></sect2>
+  <sect2>
+    <title>Downloading Vulkan-SDK</title>
+    <screen><userinput>cat &gt; sdk-1.4-list &lt;&lt; "EOF"
+<literal>Vulkan-Headers/archive/sdk-1.4/Vulkan-Headers-sdk-1.4.tar.gz
+Vulkan-Loader/archive/sdk-1.4/Vulkan-Loader-sdk-1.4.tar.gz
+glslang/archive/sdk-1.4/glslang-sdk-1.4.tar.gz</literal>
+EOF</userinput></screen>
+    <screen><userinput>mkdir sdk-1.4 &amp;&amp;
+cd    sdk-1.4 &amp;&amp;
+grep -v '^#' ../sdk-1.4-list | wget -i- -c \
+    -B https://github.example.org/KhronosGroup/</userinput></screen>
+  </sect2>
+  <sect2 role="installation">
+    <screen><userinput>for package in {Vulkan-{Headers,Loader},glslang}
+do
+  tar -xf $package-sdk-1.4.tar.?z*
+done</userinput></screen>
+    <screen><userinput>for package in {Vulkan-Loader,glslang}
+do
+  tar -xf $package-sdk-1.4.tar.?z*
+done</userinput></screen>
+  </sect2>
+</sect1>)XML");
+        require(vulkan.has_value(), "Vulkan-style page should parse");
+        require((member_names(*vulkan) ==
+                 std::vector<std::string>{"Vulkan-Headers", "Vulkan-Loader", "glslang"}),
+                "brace expansion should yield one member per word");
+        const auto vulkan_units = units_of(*vulkan);
+        require(std::count_if(vulkan_units.begin(), vulkan_units.end(),
+                              [](const std::string &unit)
+                              { return unit.ends_with(":phase-2"); }) == 2,
+                "the second loop should only cover its own words");
+        require(vulkan->steps[2].commands.front().find("for package in 'Vulkan-Headers'\ndo") !=
+                    std::string::npos,
+                "word loops should be narrowed to one quoted word");
+        require(alfs::core::group_members(*vulkan)[2].artifact_index >= 0,
+                "word members should be linked to their archives");
+
+        // Speex style: glob words with archives from the package overview.
+        const auto speex = glfs_loader->parse_package_xml(R"XML(<sect1 id="speex">
+  <title>Speex</title>
+  <sect2 role="package">
+    <itemizedlist>
+      <listitem><para><ulink url="https://dl.example.org/speex-1.2.1.tar.gz"/></para></listitem>
+      <listitem><para><ulink url="https://dl.example.org/speexdsp-1.2.1.tar.gz"/></para></listitem>
+    </itemizedlist>
+  </sect2>
+  <sect2 role="installation">
+    <screen><userinput>for package in speex-* speexdsp-*; do
+  tar xf $package
+done</userinput></screen>
+  </sect2>
+</sect1>)XML");
+        require(speex.has_value(), "Speex-style page should parse");
+        require((member_names(*speex) == std::vector<std::string>{"speex", "speexdsp"}),
+                "glob words should become members without the wildcard");
+        require(speex->steps.front().commands.front().starts_with("for package in speex-*; do"),
+                "glob words must stay unquoted so the shell expands them");
+        require(speex->artifacts.size() == 2, "overview archives should be kept");
+    }
+
     std::cout << "Book order test passed!\n";
     return 0;
 }

@@ -778,6 +778,29 @@ ninja install</userinput></screen>
         assert(unknown_member_rejected);
     }
 
+    // Word-loop members (Vulkan-SDK style) are matched to their archives by
+    // name prefix, so a partial selection also drops the unused downloads.
+    {
+        PackageNode sdk;
+        sdk.node_id = "glfs:vulkan-sdk";
+        sdk.xml_id = "vulkan-sdk";
+        sdk.book = BookSource::GLFS;
+        for (const std::string word : {"Vulkan-Loader", "glslang"})
+            sdk.steps.push_back({CommandRole::Build, {"build " + word}, false, "package:" + word});
+        sdk.artifacts = {
+            {"https://example.test/Vulkan-Loader-sdk-1.4.tar.gz", "Vulkan-Loader-sdk-1.4.tar.gz", "", "", false},
+            {"https://example.test/glslang-sdk-1.4.tar.gz", "glslang-sdk-1.4.tar.gz", "", "", false}};
+        DistroConfig sdk_config;
+        sdk_config.profile = "glfs";
+        sdk_config.selected_packages = {"glfs:vulkan-sdk/glslang"};
+        DependencyResolver sdk_resolver;
+        const auto sdk_plan = sdk_resolver.resolve({mlfs_first, mlfs_second, sdk}, sdk_config);
+        const auto &partial_sdk = sdk_plan.nodes.at("glfs:vulkan-sdk");
+        assert(partial_sdk.steps.size() == 1);
+        assert(partial_sdk.artifacts.size() == 1 &&
+               partial_sdk.artifacts.front().filename == "glslang-sdk-1.4.tar.gz");
+    }
+
     std::filesystem::remove_all(rules_root);
 
     std::cout << "All resolver tests passed!\n";

@@ -1378,14 +1378,16 @@ namespace alfs::parser
             }
             PackageNode &group = plan.nodes.at(group_id);
             const std::vector<GroupMember> members = group_members(group);
-            std::set<std::string> kept_files;
-            std::set<std::string> dropped_files;
+            std::set<std::string> dropped_units;
+            std::set<int> kept_artifacts;
+            std::set<int> dropped_artifacts;
             for (const GroupMember &member : members)
             {
-                const std::string base = member.unit_file.substr(member.unit_file.rfind('/') + 1);
-                auto &target = chosen.count(member.name) ? kept_files : dropped_files;
-                target.insert(member.unit_file);
-                target.insert(base);
+                const bool keep = chosen.count(member.name) != 0;
+                if (!keep)
+                    dropped_units.insert(member.unit_file);
+                if (member.artifact_index >= 0)
+                    (keep ? kept_artifacts : dropped_artifacts).insert(member.artifact_index);
             }
             std::erase_if(group.steps, [&](const BuildStep &step)
             {
@@ -1394,13 +1396,16 @@ namespace alfs::parser
                 std::string file = step.resume_unit.substr(8);
                 if (const auto phase = file.find(":phase-"); phase != std::string::npos)
                     file.resize(phase);
-                return dropped_files.count(file) != 0;
+                return dropped_units.count(file) != 0;
             });
-            std::erase_if(group.artifacts, [&](const SourceArtifact &artifact)
+            std::vector<SourceArtifact> remaining_artifacts;
+            for (std::size_t index = 0; index < group.artifacts.size(); ++index)
             {
-                return dropped_files.count(artifact.filename) != 0 &&
-                       kept_files.count(artifact.filename) == 0;
-            });
+                const int artifact = static_cast<int>(index);
+                if (!dropped_artifacts.count(artifact) || kept_artifacts.count(artifact))
+                    remaining_artifacts.push_back(std::move(group.artifacts[index]));
+            }
+            group.artifacts = std::move(remaining_artifacts);
             group.selected_subpackages.assign(chosen.begin(), chosen.end());
         }
 

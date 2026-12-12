@@ -1,6 +1,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include <algorithm>
 #include <array>
+#include <regex>
 #include <cctype>
 #include <string_view>
 #include <iomanip>
@@ -8,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+#include <fnmatch.h>
 
 namespace alfs::core
 {
@@ -113,17 +115,24 @@ namespace alfs::core
                     break;
                 }
             }
+            // Loop words may be globs ("speex-*"); show them without the wildcard.
+            while (!stem.empty() && (stem.back() == '*' || stem.back() == '-' ||
+                                     stem.back() == '?'))
+                stem.pop_back();
             member.label = stem;
             // Drop a trailing "-<version>" ("-1.8.14", "-v0.7.0", "-src-2.6").
             member.name = stem;
+            // The version token must look like a version ("1.8.14", "v0.7",
+            // "20260907", "2.1a"), so "font-adobe-100dpi" keeps "100dpi".
+            static const std::regex version_token(R"(^[vV]?[0-9][0-9._]*([a-zA-Z]{0,2}[0-9]*)?$)");
             for (std::size_t dash = stem.find('-'); dash != std::string::npos;
                  dash = stem.find('-', dash + 1))
             {
-                std::size_t digit = dash + 1;
-                if (digit < stem.size() && (stem[digit] == 'v' || stem[digit] == 'V'))
-                    ++digit;
-                if (dash > 0 && digit < stem.size() &&
-                    std::isdigit(static_cast<unsigned char>(stem[digit])) != 0)
+                const std::size_t token_end = stem.find('-', dash + 1);
+                const std::string token = stem.substr(
+                    dash + 1, token_end == std::string::npos ? std::string::npos
+                                                             : token_end - dash - 1);
+                if (dash > 0 && std::regex_match(token, version_token))
                 {
                     member.name = stem.substr(0, dash);
                     break;
@@ -134,13 +143,27 @@ namespace alfs::core
             for (std::size_t index = 0; index < node.artifacts.size(); ++index)
             {
                 const std::string &filename = node.artifacts[index].filename;
-                if (filename == member.unit_file || filename == base_file)
+                const bool glob = member.unit_file.find_first_of("*?[") !=
+                                  std::string::npos;
+                if (filename == member.unit_file || filename == base_file ||
+                    (glob && fnmatch(base_file.c_str(), filename.c_str(), 0) == 0) ||
+                    (!glob && base_file.find('.') == std::string::npos &&
+                     filename.starts_with(base_file + "-")))
                 {
                     member.artifact_index = static_cast<int>(index);
                     break;
                 }
             }
             members.push_back(std::move(member));
+        }
+        // Selection IDs must be unique; fall back to the versioned label.
+        for (GroupMember &member : members)
+        {
+            const auto same_name = std::count_if(
+                members.begin(), members.end(),
+                [&](const GroupMember &other) { return other.name == member.name; });
+            if (same_name > 1)
+                member.name = member.label;
         }
         return members;
     }

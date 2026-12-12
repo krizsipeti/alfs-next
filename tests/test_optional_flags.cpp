@@ -242,6 +242,33 @@ int main()
     assert(output.find("cmake_minimum_required -DFETCHCONTENT_FULLY_DISCONNECTED=ON") == std::string::npos);
     assert(output.find("meson setup host-build --wrap-mode=nodownload") == std::string::npos);
 
+    // Grouped pages: no single archive is unpacked for them, and their
+    // network download step is replaced by offline staging of the
+    // already verified member archives.
+    {
+        BuildPlan group_plan = executor_plan;
+        PackageNode group;
+        group.node_id = "blfs:kf6-frameworks";
+        group.xml_id = "kf6-frameworks";
+        group.name = "KDE Frameworks";
+        group.artifacts = {
+            {"https://dl.example.org/attica-6.1.tar.xz", "attica-6.1.tar.xz", "", "", false},
+            {"https://dl.example.org/kconfig-6.1.tar.xz", "kconfig-6.1.tar.xz", "", "", false}};
+        group.steps = {
+            {CommandRole::Build,
+             {"mkdir kf6 &&\ncd kf6 &&\ngrep -v '^#' ../list | wget -i- -c -B https://dl.example.org/"},
+             false, "download:0"},
+            {CommandRole::Build, {"while read -r line; do tar -xf x; done <<'ALFS_GROUP_MEMBER'\nm attica-6.1.tar.xz\nALFS_GROUP_MEMBER"},
+             false, "package:attica-6.1.tar.xz"}};
+        group_plan.nodes.emplace(group.node_id, group);
+        group_plan.execution_order = {group.node_id};
+        const std::string group_output = capture_dry_run(options, group_plan);
+        assert(group_output.find("[DRY-RUN EXTRACT]") == std::string::npos);
+        assert(group_output.find("wget") == std::string::npos);
+        assert(group_output.find("for _alfs_src in 'attica-6.1.tar.xz' 'kconfig-6.1.tar.xz'") !=
+               std::string::npos);
+    }
+
     {
         PackageNode base;
         base.node_id = "lfs:base";

@@ -133,8 +133,14 @@ selected-only mode can be combined with search filtering. When a package list
 is longer than the screen, `▲▲▲▲▲▲▲▲▲▲▲` / `▼▼▼▼▼▼▼▼▼▼▼`
 indicator rows above and below the list show whether more entries exist in
 either direction.
-Grouped book pages that build many packages in sequence (Xorg Libraries,
-Xorg Applications, Xorg Fonts, XCB Utilities, ...) open like folders: each
+Grouped book pages that build many packages in sequence open like folders:
+Xorg Libraries, Applications, Fonts and Legacy, XCB Utilities, KDE Frameworks,
+Plasma, and in GLFS/SLFS e.g. GStreamer, Vulkan-SDK, OpenCL-SDK, Speex and the
+Hyprland libraries. The parser recognizes `for package in $(... LIST)`,
+`while read ... done < LIST`, and `for package in {brace,expanded} glob-*`
+loops, package lists in any section (`md5 file`, `md5 dir/ file`, or bare
+paths), and the download base from `wget -B URL` or `url=URL`. Each member
+becomes its own resumable build step with its own source artifact; each
 member package can be inspected (archive, URL, checksum, build position) and
 selected on its own. Selecting some members stores `<group>/<member>` IDs such
 as `blfs:xorg7-lib/libX11` in `distro.toml`; planning then builds only those
