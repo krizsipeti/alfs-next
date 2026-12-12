@@ -154,9 +154,14 @@ In the package browser, `a`/`n` select or deselect every non-base package below
 the focused folder (or, on a package row, in the opened folder), and `g` opens the real folder containing a focused package
 from search or selected-only results. Use `h`/`j`/`k`/`l` to navigate folders
 and entries, and `G` to move to the last entry. Press `?` on a package for a
-scrollable package and dependency-chain inspector; Escape, `q`, or `?` closes
-it. `s` toggles selected-only mode, `i` (or F9) toggles the inspector pane, and
-F10 saves and exits. The layout adapts to the terminal size: the inspector is
+full-screen package and dependency-chain details view (Up/Down or `j`/`k` by
+line, PgUp/PgDn or Space by page, Home/End or `g`/`G`); Escape, `q`, or `?`
+closes it. `s` toggles selected-only mode, `i` (or F9) toggles the inspector
+pane, `J`/`K` scroll the inspector pane by one line and `]`/`[` by one page
+(the inspector header shows the position while it is scrollable), and F10
+saves and exits. Long inspector and details lines (URLs, checksums, dependency
+lists) are word-wrapped to the available width, so horizontal scrolling is
+never needed. The layout adapts to the terminal size: the inspector is
 shown automatically from 100 columns (about 40% of the width, 36–72 columns)
 until `i` overrides it; below 100 columns the title badge is hidden, the
 status summary and the key hints shorten to what fits, below 80 columns the
@@ -170,6 +175,17 @@ silently discarding the session.
 The package inspector shows documented estimated build time in SBU and
 installed disk space when available, and the status bar updates both totals as
 packages and recommended or optional dependencies are selected.
+
+Per-package "Systemd Unit" / "Boot Script" sections (BLFS, GLFS, SLFS) are not
+separate menu entries: for the configured init system their
+`make install-<unit>` and `systemctl enable` commands become post-install steps
+at the end of the owning package. The matching tarball
+(`blfs-systemd-units-<version>.tar.xz` or `blfs-bootscripts-<version>.tar.xz`,
+taken from the book's own page or version entity) is added to the package's
+downloads and extracted into a temporary directory under `/sources` just for
+these steps. Commands that start, stop, or reload a service are dropped
+because they only make sense on the running system; a failing
+`systemctl enable` never fails the package.
 
 The `[dependencies]` section selects the `mta` provider for the virtual
 `server-mail` dependency (`postfix`, `sendmail`, `exim`, or `""` to leave it

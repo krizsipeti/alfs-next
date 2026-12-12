@@ -6,6 +6,7 @@
 #include "alfs/parser/EntityResolver.hpp"
 #include <pugixml.hpp>
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <filesystem>
@@ -2048,6 +2049,101 @@ namespace alfs::parser
             return command;
         }
 
+        /// @brief Tells whether an XML id names the shared init-script package page.
+        /// @param xml_id Section id.
+        /// @return True for `systemd-units` and `bootscripts`.
+        /// @throws None.
+        bool is_init_script_package_id(std::string_view xml_id)
+        {
+            return xml_id == "systemd-units" || xml_id == "bootscripts";
+        }
+
+        /// @brief Returns the shared init-script page a link points to.
+        /// @param link `xref` (linkend) or `ulink` (e.g. GLFS linking BLFS'
+        ///        `.../introduction/bootscripts.html`).
+        /// @return `systemd-units`, `bootscripts`, or empty.
+        /// @throws None.
+        std::string init_script_page_of(const pugi::xml_node &link)
+        {
+            std::string target = link.attribute("linkend").as_string();
+            if (target.empty())
+            {
+                target = link.attribute("url").as_string();
+                target = target.substr(target.rfind('/') + 1);
+                if (target.ends_with(".html"))
+                    target.resize(target.size() - 5);
+            }
+            return is_init_script_package_id(target) ? target : std::string();
+        }
+
+        /// @brief Classifies a package subsection that installs its boot script
+        ///        or systemd unit ("Boot Script" / "Systemd Unit").
+        ///
+        /// @param section Subsection element (sect2/sect3) with an id.
+        /// @param init_system Active revision.
+        /// @param[out] source_page `systemd-units` or `bootscripts` when the
+        ///        subsection installs from that shared tarball, else empty.
+        /// @return True when the subsection belongs at the end of its package.
+        /// @throws None.
+        bool is_init_script_section(
+            const pugi::xml_node &section,
+            std::string_view init_system,
+            std::string &source_page)
+        {
+            source_page.clear();
+            for (pugi::xpath_node match : section.select_nodes(".//xref[@linkend] | .//ulink[@url]"))
+            {
+                const pugi::xml_node xref = match.node();
+                const std::string linkend = init_script_page_of(xref);
+                if (linkend.empty())
+                    continue;
+                // Only links of this subsection itself count, not those of a
+                // nested subsection (which is merged on its own).
+                pugi::xml_node owner = xref.parent();
+                while (owner && owner != section && !is_section_element(owner.name()))
+                    owner = owner.parent();
+                if (owner != section)
+                    continue;
+                bool active = true;
+                for (pugi::xml_node current = xref; current && current != section.parent();
+                     current = current.parent())
+                    active = active && matches_revision(current, init_system);
+                if (active)
+                {
+                    source_page = linkend;
+                    return true;
+                }
+            }
+            std::string title;
+            collect_text_recursive(section.child("title"), init_system, title);
+            std::string lowered = trim_text(title);
+            std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                           [](unsigned char character)
+                           { return static_cast<char>(std::tolower(character)); });
+            static const std::regex unit_title(
+                R"(^(systemd units?|boot ?scripts?|init scripts?|systemd units? and boot ?scripts?)$)");
+            return std::regex_match(lowered, unit_title);
+        }
+
+        /// @brief Wraps a `make install-<name>` command so it runs inside a
+        ///        temporary extraction of the shared init-script tarball.
+        /// @param command Book command, e.g. `make install-httpd`.
+        /// @param tarball Tarball file name inside /sources.
+        /// @return Self-contained shell command that cleans up after itself.
+        /// @throws None.
+        std::string wrap_init_script_command(const std::string &command,
+                                             const std::string &tarball)
+        {
+            return "_alfs_init_tree=$(mktemp -d /sources/.alfs-init.XXXXXX) &&\n"
+                   "tar -xf '/sources/" + tarball + "' -C \"$_alfs_init_tree\" "
+                   "--strip-components=1 &&\n"
+                   "( cd \"$_alfs_init_tree\" &&\n" + command + "\n)\n"
+                   "_alfs_init_rc=$?\n"
+                   "rm -rf \"$_alfs_init_tree\"\n"
+                   "unset _alfs_init_tree\n"
+                   "[ \"$_alfs_init_rc\" = 0 ]";
+        }
+
         /// @brief Associates a book XML file with its hierarchical menu location.
         struct OrderedBookFile
         {
@@ -2536,6 +2632,12 @@ namespace alfs::parser
             node.dependency_sections =
                 extract_dependency_section_links(pkg_sect, init_system_);
         }
+        else if (is_init_script_package_id(node.xml_id))
+        {
+            // "BLFS Systemd Units" / "BLFS Boot Scripts" pages have no package
+            // overview; their tarball is listed in the page body.
+            node.artifacts = extract_artifacts(section, init_system_);
+        }
 
         pugi::xml_node download_sect;
         if (section_name == "sect1")
@@ -2881,6 +2983,55 @@ namespace alfs::parser
             {
                 return artifact.filename.empty() && artifact.url.empty();
             });
+        // Boot scripts / systemd units installed from the shared BLFS tarball
+        // inside the package's configuration text (no own subsection id),
+        // e.g. "make install-kea-dhcpd" next to a link to the units page.
+        // Subsections with an id are merged by load_book_directory().
+        if (pkg_sect && !node.steps.empty())
+        {
+            static const std::regex unit_command(
+                R"(^\s*(make\s+install-[A-Za-z0-9_.+-]+|systemctl\s+(--global\s+)?enable\b[^\n]*)\s*$)");
+            std::vector<pugi::xml_node> scanned_parents;
+            for (pugi::xpath_node match : section.select_nodes(".//xref[@linkend] | .//ulink[@url]"))
+            {
+                const pugi::xml_node xref = match.node();
+                const std::string page = init_script_page_of(xref);
+                if (page.empty())
+                    continue;
+                pugi::xml_node parent = xref.parent();
+                bool active = true;
+                while (parent && parent != section && !is_section_element(parent.name()))
+                {
+                    active = active && matches_revision(parent, init_system_);
+                    parent = parent.parent();
+                }
+                if (!active || !matches_revision(xref, init_system_) || !parent ||
+                    parent == section || !matches_revision(parent, init_system_) ||
+                    parent.attribute("id") ||
+                    std::string_view(parent.attribute("role").as_string()) == "installation" ||
+                    std::find(scanned_parents.begin(), scanned_parents.end(), parent) !=
+                        scanned_parents.end())
+                    continue;
+                scanned_parents.push_back(parent);
+                for (pugi::xml_node child : parent.children("screen"))
+                {
+                    const pugi::xml_node userinput = child.child("userinput");
+                    if (!userinput || !matches_revision(child, init_system_) ||
+                        !matches_revision(userinput, init_system_) ||
+                        std::string_view(child.attribute("role").as_string()) == "nodump")
+                        continue;
+                    std::string command = trim_text(
+                        render_userinput_commands(userinput, init_system_, paper_size_));
+                    if (!std::regex_match(command, unit_command))
+                        continue;
+                    BuildStep step;
+                    step.role = CommandRole::PostInstall;
+                    step.commands.push_back(std::move(command));
+                    step.resume_unit = "init:" + page;
+                    node.steps.push_back(std::move(step));
+                }
+            }
+        }
         node.buildable = !node.steps.empty();
         return node;
     }
@@ -2894,6 +3045,7 @@ namespace alfs::parser
         const std::filesystem::path &book_root) const
     {
         std::vector<PackageNode> results;
+
         if (!std::filesystem::exists(book_root))
             return results;
 
@@ -2925,6 +3077,7 @@ namespace alfs::parser
             const std::filesystem::path relative_path(relative);
             ExecContext ctx = policy_->default_context(relative_path);
 
+            std::optional<std::size_t> file_package_index;
             if (auto pkg = parse_package_xml(expanded, ctx))
             {
                 if (!menu_path.empty())
@@ -2935,6 +3088,8 @@ namespace alfs::parser
                     pkg->buildable = false;
                 }
                 known_node_ids.insert(pkg->node_id);
+                if (pkg->buildable && pkg->auto_schedule)
+                    file_package_index = results.size();
                 results.push_back(std::move(*pkg));
             }
 
@@ -2990,6 +3145,23 @@ namespace alfs::parser
                             section->menu_path = menu_path;
                     }
 
+                    std::string init_source_page;
+                    if (section && file_package_index && section->buildable &&
+                        !section->steps.empty() && is_section_element(node.name()) &&
+                        is_init_script_section(node, init_system_, init_source_page))
+                    {
+                        // A package's "Systemd Unit" / "Boot Script" subsection
+                        // is part of installing that package, not a separate menu
+                        // entry: append it to the package instead.
+                        for (BuildStep &step : section->steps)
+                        {
+                            step.resume_unit = "init:" + init_source_page;
+                            results[*file_package_index].steps.push_back(std::move(step));
+                        }
+                        section->steps.clear();
+                        section->buildable = false;
+                        section->auto_schedule = false;
+                    }
                     if (section)
                     {
                         if (!policy_->is_buildable(relative_path))
@@ -3012,6 +3184,123 @@ namespace alfs::parser
                     reference.auto_schedule = false;
                     results.push_back(std::move(reference));
                 }
+            }
+        }
+
+        std::unordered_map<std::string, SourceArtifact> init_script_tarballs;
+        for (const PackageNode &candidate : results)
+        {
+            if (!is_init_script_package_id(candidate.xml_id))
+                continue;
+            const auto tarball = std::find_if(
+                candidate.artifacts.begin(), candidate.artifacts.end(),
+                [](const SourceArtifact &artifact)
+                { return !artifact.is_patch && !artifact.filename.empty(); });
+            if (tarball != candidate.artifacts.end())
+                init_script_tarballs.emplace(candidate.xml_id, *tarball);
+        }
+        // GLFS/SLFS link BLFS' pages instead of carrying their own; build the
+        // tarball location from the version entity the book does define.
+        for (const auto &[page, entity, url_root, stem] :
+             std::array<std::array<std::string, 4>, 2>{{
+                 {"bootscripts", "blfs-bootscripts-version",
+                  "https://anduin.linuxfromscratch.org/BLFS/blfs-bootscripts/",
+                  "blfs-bootscripts-"},
+                 {"systemd-units", "systemd-units-version",
+                  "https://www.linuxfromscratch.org/blfs/downloads/systemd/",
+                  "blfs-systemd-units-"}}})
+        {
+            if (init_script_tarballs.count(page))
+                continue;
+            const std::string reference = "&" + entity + ";";
+            const std::string version = entities.expand(reference);
+            if (version == reference || version.empty())
+                continue;
+            SourceArtifact artifact;
+            artifact.filename = stem + version + ".tar.xz";
+            artifact.url = url_root + artifact.filename;
+            init_script_tarballs.emplace(page, std::move(artifact));
+        }
+        const std::string default_init_page =
+            init_system_ == "systemd" ? "systemd-units" : "bootscripts";
+        for (PackageNode &package : results)
+        {
+            // Configuration pages without any source of their own (e.g. BLFS'
+            // git server setup) run "make install-<unit>" straight from the
+            // init-script tarball; treat those commands as init steps too.
+            const bool has_own_source = std::any_of(
+                package.artifacts.begin(), package.artifacts.end(),
+                [](const SourceArtifact &artifact) { return !artifact.is_patch; });
+            if (package.buildable && !has_own_source &&
+                !is_init_script_package_id(package.xml_id))
+            {
+                static const std::regex bare_make_install(R"(^\s*make\s+install-\S+\s*$)");
+                static const std::regex bare_service_control(
+                    R"(^\s*(/etc/rc\.d/init\.d/\S+|systemctl|service)\s+(start|restart|reload|stop|try-restart)\s+\S+\s*$)");
+                const bool has_init_install = std::any_of(
+                    package.steps.begin(), package.steps.end(),
+                    [](const BuildStep &step)
+                    {
+                        return step.commands.size() == 1 &&
+                               std::regex_search(step.commands.front(), bare_make_install);
+                    });
+                for (BuildStep &step : package.steps)
+                {
+                    if (has_init_install && step.resume_unit.empty() &&
+                        step.commands.size() == 1 &&
+                        (std::regex_search(step.commands.front(), bare_make_install) ||
+                         std::regex_search(step.commands.front(), bare_service_control)))
+                        step.resume_unit = "init:" + default_init_page;
+                }
+            }
+            const bool has_resume_units = std::any_of(
+                package.steps.begin(), package.steps.end(),
+                [](const BuildStep &step)
+                {
+                    return !step.resume_unit.empty() && !step.resume_unit.starts_with("init:");
+                });
+            // Starting, stopping, or reloading a service only makes sense on
+            // the running target system, never inside the build sandbox.
+            static const std::regex service_control(
+                R"((^|\n|&&|;)\s*(/etc/rc\.d/init\.d/\S+|systemctl|service|rc-service)\s+(\S+\s+)?(start|restart|reload|stop|try-restart)\b)");
+            std::erase_if(package.steps, [](const BuildStep &step)
+            {
+                return step.resume_unit.starts_with("init:") &&
+                       std::any_of(step.commands.begin(), step.commands.end(),
+                                   [](const std::string &command)
+                                   { return std::regex_search(command, service_control); });
+            });
+            for (std::size_t index = 0; index < package.steps.size(); ++index)
+            {
+                BuildStep &step = package.steps[index];
+                if (!step.resume_unit.starts_with("init:"))
+                    continue;
+                const auto tarball = init_script_tarballs.find(step.resume_unit.substr(5));
+                bool uses_tarball = false;
+                for (std::string &command : step.commands)
+                {
+                    static const std::regex make_install(R"((^|\n)\s*make\s+install-)");
+                    if (tarball != init_script_tarballs.end() &&
+                        std::regex_search(command, make_install))
+                    {
+                        command = wrap_init_script_command(command, tarball->second.filename);
+                        uses_tarball = true;
+                    }
+                }
+                const bool only_enables = std::all_of(
+                    step.commands.begin(), step.commands.end(),
+                    [](const std::string &command)
+                    { return trim_text(command).starts_with("systemctl "); });
+                step.role = CommandRole::PostInstall;
+                // Enabling a service is a convenience; never fail the package on it.
+                step.allow_failure = step.allow_failure || only_enables;
+                step.resume_unit =
+                    has_resume_units ? "finish:init-" + std::to_string(index) : std::string();
+                if (uses_tarball &&
+                    std::none_of(package.artifacts.begin(), package.artifacts.end(),
+                                 [&](const SourceArtifact &artifact)
+                                 { return artifact.filename == tarball->second.filename; }))
+                    package.artifacts.push_back(tarball->second);
             }
         }
 

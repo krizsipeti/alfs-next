@@ -1617,6 +1617,127 @@ done</userinput></screen>
         require(speex->artifacts.size() == 2, "overview archives should be kept");
     }
 
+    // Per-package "Systemd Unit" / "Boot Script" sections are merged into
+    // their package: the unit is installed at the end of the package from the
+    // init-script tarball, which becomes one of the package's downloads.
+    {
+        const auto init_root = temp_root / "blfs-init-units";
+        fs::create_directories(init_root);
+        {
+            std::ofstream index(init_root / "index.xml");
+            index << R"(<book xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="units.xml"/>
+  <xi:include href="bootscripts.xml"/>
+  <xi:include href="webd.xml"/>
+  <xi:include href="gitd.xml"/>
+</book>)";
+            std::ofstream units(init_root / "units.xml");
+            units << R"(<sect1 id="systemd-units" revision="systemd"><title>BLFS Systemd Units</title>
+  <itemizedlist><listitem><para>Download:
+    <ulink url="https://www.linuxfromscratch.org/blfs/downloads/systemd/blfs-systemd-units-20260101.tar.xz"/>
+  </para></listitem></itemizedlist>
+  <para>Run <command>make install-unit</command> inside the package.</para>
+</sect1>)";
+            std::ofstream bootscripts(init_root / "bootscripts.xml");
+            bootscripts << R"(<sect1 id="bootscripts" revision="sysv"><title>BLFS Boot Scripts</title>
+  <itemizedlist><listitem><para>Download:
+    <ulink url="https://anduin.linuxfromscratch.org/BLFS/blfs-bootscripts/blfs-bootscripts-20260202.tar.xz"/>
+  </para></listitem></itemizedlist>
+</sect1>)";
+            std::ofstream webd(init_root / "webd.xml");
+            webd << R"(<sect1 id="webd"><title>webd-1.0</title>
+  <sect2 role="package">
+    <itemizedlist><listitem><para><ulink url="https://example.org/webd-1.0.tar.xz"/></para></listitem></itemizedlist>
+  </sect2>
+  <sect2 role="installation">
+    <screen><userinput>make</userinput></screen>
+    <screen role="root"><userinput>make install</userinput></screen>
+  </sect2>
+  <sect2 role="configuration">
+    <title>Configuring webd</title>
+    <sect3 id="webd-init">
+      <title><phrase revision="sysv">Boot Script</phrase><phrase revision="systemd">Systemd Unit</phrase></title>
+      <para>Install the unit from the
+        <xref linkend="bootscripts" revision="sysv"/>
+        <xref linkend="systemd-units" revision="systemd"/> package:</para>
+      <screen role="root"><userinput>make install-webd</userinput></screen>
+      <screen revision="systemd" role="root"><userinput>systemctl enable webd</userinput></screen>
+      <screen revision="systemd" role="root"><userinput>systemctl start webd</userinput></screen>
+      <screen revision="sysv" role="root"><userinput>/etc/rc.d/init.d/webd start</userinput></screen>
+    </sect3>
+  </sect2>
+</sect1>)";
+            std::ofstream gitd(init_root / "gitd.xml");
+            gitd << R"(<sect1 id="gitd-init"><title>Running a git daemon</title>
+  <sect2 role="installation">
+    <screen role="root"><userinput>make install-git-daemon</userinput></screen>
+    <screen role="root"><userinput>systemctl start git-daemon</userinput></screen>
+    <screen role="root"><userinput>touch /srv/git/export-ok</userinput></screen>
+  </sect2>
+</sect1>)";
+        }
+        for (const std::string init : {"systemd", "sysv"})
+        {
+            auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS, init);
+            const auto nodes = loader->load_book_directory(init_root);
+            const auto find_node = [&](const std::string &id) -> const alfs::core::PackageNode *
+            {
+                const auto node = std::find_if(nodes.begin(), nodes.end(),
+                                               [&](const auto &candidate)
+                                               { return candidate.node_id == id; });
+                return node == nodes.end() ? nullptr : &*node;
+            };
+            const std::string tarball = init == "systemd"
+                                            ? "blfs-systemd-units-20260101.tar.xz"
+                                            : "blfs-bootscripts-20260202.tar.xz";
+            const auto *webd = find_node("blfs:webd");
+            require(webd != nullptr && webd->buildable, "webd should be buildable");
+            const auto *unit_entry = find_node("blfs:webd-init");
+            require(unit_entry == nullptr || (!unit_entry->buildable && !unit_entry->auto_schedule),
+                    "the init section must not stay a separate buildable entry");
+            require(std::any_of(webd->artifacts.begin(), webd->artifacts.end(),
+                                [&](const auto &artifact) { return artifact.filename == tarball; }),
+                    "the init-script tarball must be downloaded with the package");
+            const auto install_unit = std::find_if(
+                webd->steps.begin(), webd->steps.end(),
+                [](const auto &step)
+                { return step.commands.front().find("make install-webd") != std::string::npos; });
+            require(install_unit != webd->steps.end(), "the unit install step should be merged");
+            require(install_unit->role == alfs::core::CommandRole::PostInstall,
+                    "the unit is installed after the package itself");
+            require(install_unit->commands.front().find("tar -xf '/sources/" + tarball + "'") !=
+                        std::string::npos,
+                    "make install-<unit> must run inside the extracted init-script tree");
+            require(std::distance(webd->steps.begin(), install_unit) >= 2,
+                    "the unit is installed at the end of the package");
+            bool has_enable = false;
+            for (const auto &step : webd->steps)
+            {
+                for (const auto &command : step.commands)
+                {
+                    require(command.find(" start") == std::string::npos,
+                            "starting a service inside the build sandbox must be dropped");
+                    if (command == "systemctl enable webd")
+                    {
+                        has_enable = true;
+                        require(step.allow_failure, "enabling a unit must never fail the package");
+                    }
+                }
+            }
+            require(has_enable == (init == "systemd"), "systemctl enable only for systemd");
+
+            const auto *gitd = find_node("blfs:gitd-init");
+            require(gitd != nullptr && gitd->buildable, "source-less config page stays buildable");
+            require(gitd->artifacts.size() == 1 && gitd->artifacts.front().filename == tarball,
+                    "source-less pages also download the init-script tarball");
+            require(gitd->steps.size() == 2 &&
+                        gitd->steps.front().commands.front().find("make install-git-daemon") !=
+                            std::string::npos &&
+                        gitd->steps.front().commands.front().find(tarball) != std::string::npos,
+                    "bare make install-<unit> uses the init-script tarball");
+        }
+    }
+
     std::cout << "Book order test passed!\n";
     return 0;
 }

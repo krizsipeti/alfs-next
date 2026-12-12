@@ -388,6 +388,76 @@ namespace alfs::tui
             return book_names[static_cast<std::size_t>(book_index)];
         }
 
+        /// @brief Wraps text into rows of at most @p width columns.
+        ///
+        /// @details Breaks at spaces; words longer than a row (URLs,
+        /// checksums) are split so nothing is cut off and no horizontal
+        /// scrolling is ever needed. Continuation rows keep the leading
+        /// indentation of the original line.
+        ///
+        /// @param line Text to wrap (UTF-8 is treated byte-wise only for
+        ///        ASCII-sized splitting of overlong words).
+        /// @param width Maximum row width; values below 8 are raised to 8.
+        /// @return At least one row.
+        /// @throws None.
+        std::vector<std::string> wrap_text_rows(std::string_view line, int width)
+        {
+            const std::size_t limit = static_cast<std::size_t>(std::max(8, width));
+            const std::size_t indent_size = std::min(
+                line.find_first_not_of(' ') == std::string_view::npos
+                    ? std::size_t{0}
+                    : line.find_first_not_of(' '),
+                limit / 2);
+            const std::string indent(indent_size, ' ');
+            std::vector<std::string> rows;
+            std::string row(line.substr(0, indent_size));
+            std::size_t position = indent_size;
+            const auto flush = [&]
+            {
+                rows.push_back(row);
+                row = indent;
+            };
+            while (position < line.size())
+            {
+                std::size_t word_end = line.find(' ', position);
+                if (word_end == std::string_view::npos)
+                    word_end = line.size();
+                std::string_view word = line.substr(position, word_end - position);
+                position = word_end + 1;
+                if (word.empty())
+                    continue;
+                const bool row_has_text = row.size() > indent.size();
+                if (row_has_text && row.size() + 1 + word.size() > limit)
+                    flush();
+                if (row.size() > indent.size())
+                    row += ' ';
+                while (row.size() + word.size() > limit)
+                {
+                    const std::size_t take = limit - row.size();
+                    row.append(word.substr(0, take));
+                    word.remove_prefix(take);
+                    flush();
+                }
+                row.append(word);
+            }
+            if (row.size() > indent.size() || rows.empty())
+                rows.push_back(row);
+            return rows;
+        }
+
+        /// @brief Renders wrapped text as a column of rows (see wrap_text_rows()).
+        /// @param line Text to show.
+        /// @param width Maximum row width.
+        /// @return vbox of text rows.
+        /// @throws None.
+        ftxui::Element wrapped_text(std::string_view line, int width)
+        {
+            ftxui::Elements rows;
+            for (const std::string &row : wrap_text_rows(line, width))
+                rows.push_back(ftxui::text(row));
+            return ftxui::vbox(std::move(rows));
+        }
+
         /// @brief Renders a compact key-hint bar (`Key Action` pairs, keys highlighted).
         ///
         /// @param hints Ordered key and action pairs for the current context.
@@ -510,14 +580,14 @@ namespace alfs::tui
         {
             return info_pane_auto ? Terminal::Size().dimx >= 100 : show_info_pane;
         };
-        // Last rendered box of the scrollable package-details lines.
-        Box symbol_info_box{};
-        const auto symbol_info_visible_lines = [&]() -> std::size_t
-        {
-            const int measured = symbol_info_box.y_max - symbol_info_box.y_min + 1;
-            return static_cast<std::size_t>(
-                measured > 0 ? measured : std::max(1, Terminal::Size().dimy - 10));
-        };
+        // Wrapped row count of the full-screen package details view.
+        std::size_t symbol_info_row_count = 0;
+        // Inspector pane scrolling state (rows), reset when the focus moves.
+        int inspector_scroll = 0;
+        int inspector_max_scroll = 0;
+        std::string inspector_scroll_key;
+        Box inspector_view_box{};
+        Box inspector_content_box{};
         bool show_symbol_info = false;
         bool show_search_modal = false;
         bool show_quit_confirm = false;
@@ -1041,6 +1111,15 @@ namespace alfs::tui
                 if (!info_pane_visible())
                     return left_pane | flex | kMcPanelBackground;
 
+                // Inspector width: ~40% of the terminal, 36-72 columns; text
+                // rows exclude the border (2) and the scroll bar (1).
+                const int inspector_width =
+                    std::clamp(Terminal::Size().dimx * 2 / 5, 36, 72);
+                const int inspector_text_width = inspector_width - 3;
+                const auto wrapped_text_inspector = [&](const std::string &line)
+                {
+                    return wrapped_text(line, inspector_text_width);
+                };
                 Elements inspector_lines;
                 const int selected_index = browser.selected_indexes[book_index];
                 if (selected_index < 0 ||
@@ -1057,10 +1136,10 @@ namespace alfs::tui
                     {
                         inspector_lines.push_back(text("Back to parent") |
                                                   color(Color::Yellow) | bold);
-                        inspector_lines.push_back(paragraph(
+                        inspector_lines.push_back(wrapped_text_inspector(
                             "Current path: " + breadcrumb));
                         inspector_lines.push_back(
-                            paragraph("Press Enter, Backspace, or Left to return to the parent."));
+                            wrapped_text_inspector("Press Enter, Backspace, or Left to return to the parent."));
                     }
                     else if (entry.is_submenu && !entry.submenu->is_group())
                     {
@@ -1082,7 +1161,7 @@ namespace alfs::tui
                                                                                : "")) |
                             color(selection_state == SelectionState::None ? kMcLightCyan
                                                                           : Color::Yellow));
-                        inspector_lines.push_back(paragraph(
+                        inspector_lines.push_back(wrapped_text_inspector(
                             "Enter/Right opens the folder; Space or a/n selects all or none."));
                     }
                     else if (entry.subpackage_index >= 0)
@@ -1093,7 +1172,7 @@ namespace alfs::tui
                             static_cast<std::size_t>(entry.subpackage_index));
                         for (std::size_t line = 0; line < member_lines.size(); ++line)
                         {
-                            Element element = paragraph(member_lines[line]);
+                            Element element = wrapped_text_inspector(member_lines[line]);
                             if (line == 0)
                                 element = element | color(Color::Yellow) | bold;
                             inspector_lines.push_back(element);
@@ -1103,12 +1182,12 @@ namespace alfs::tui
                     {
                         const auto &pkg = available_packages[entry.package_index];
                         inspector_lines.push_back(
-                            paragraph(PackageBrowserState::package_title(pkg)) |
+                            wrapped_text_inspector(PackageBrowserState::package_title(pkg)) |
                             color(Color::Yellow) | bold);
-                        inspector_lines.push_back(paragraph("ID: " + pkg.node_id));
+                        inspector_lines.push_back(wrapped_text_inspector("ID: " + pkg.node_id));
                         if (!browser.members_of(entry.package_index).empty())
                         {
-                            inspector_lines.push_back(paragraph(
+                            inspector_lines.push_back(wrapped_text_inspector(
                                 "Grouped package with " +
                                 std::to_string(browser.members_of(entry.package_index).size()) +
                                 " packages built in sequence. Enter/Right lists them; "
@@ -1177,7 +1256,7 @@ namespace alfs::tui
                                     parent_list += ", ";
                                 parent_list += parent;
                             }
-                            inspector_lines.push_back(paragraph(
+                            inspector_lines.push_back(wrapped_text_inspector(
                                 "[DEP] Pulled in by: " +
                                 (parent_list.empty() ? std::string("dependency closure")
                                                      : parent_list)) |
@@ -1217,7 +1296,7 @@ namespace alfs::tui
                                 inspector_lines.push_back(
                                     hbox({text("  "),
                                           text(status.marker) | bold,
-                                          paragraph(status.label)}) |
+                                          wrapped_text(status.label, inspector_text_width - 6)}) |
                                     color(status.color));
                             }
                         };
@@ -1239,7 +1318,7 @@ namespace alfs::tui
                         {
                             for (const auto &artifact : pkg.artifacts)
                             {
-                                inspector_lines.push_back(paragraph(
+                                inspector_lines.push_back(wrapped_text_inspector(
                                     std::string(artifact.is_patch ? "  Patch: "
                                                                   : "  Source: ") +
                                     artifact.filename));
@@ -1248,14 +1327,37 @@ namespace alfs::tui
                     }
                 }
 
+                // Vertical scrolling (J/K, [ ]): the frame centres the focus
+                // row, so focus the row half a view below the wanted top row.
+                const std::string inspector_key =
+                    std::to_string(book_index) + ":" + std::to_string(selected_index) +
+                    ":" + browser.breadcrumb(book_index);
+                if (inspector_key != inspector_scroll_key)
+                {
+                    inspector_scroll_key = inspector_key;
+                    inspector_scroll = 0;
+                }
+                const int view_rows = inspector_view_box.y_max - inspector_view_box.y_min + 1;
+                const int content_rows =
+                    inspector_content_box.y_max - inspector_content_box.y_min + 1;
+                inspector_max_scroll = std::max(0, content_rows - std::max(1, view_rows));
+                inspector_scroll = std::clamp(inspector_scroll, 0, inspector_max_scroll);
+                const std::string scroll_label =
+                    inspector_max_scroll > 0
+                        ? " J/K " + std::to_string(inspector_scroll * 100 /
+                                                   std::max(1, inspector_max_scroll)) + "% "
+                        : std::string();
                 Element info_pane = vbox({
-                    text("PACKAGE INSPECTOR") | color(Color::Yellow) | bold,
+                    hbox({text("PACKAGE INSPECTOR") | color(Color::Yellow) | bold,
+                          filler(),
+                          text(scroll_label) | color(Color::Black) | bgcolor(kMcCyan)}),
                     separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                    vbox(std::move(inspector_lines)) | vscroll_indicator | frame | flex}) |
+                    vbox(std::move(inspector_lines)) | reflect(inspector_content_box) |
+                        focusPosition(0, inspector_scroll + std::max(1, view_rows) / 2) |
+                        vscroll_indicator | yframe | flex | reflect(inspector_view_box)}) |
                     borderStyled(LIGHT, kMcBorder) |
                     // ~40% of the width, but never cramped nor wastefully wide.
-                    size(WIDTH, EQUAL,
-                         std::clamp(Terminal::Size().dimx * 2 / 5, 36, 72)) |
+                    size(WIDTH, EQUAL, inspector_width) |
                     kMcPanelBackground;
                 return hbox({left_pane, info_pane}) | flex | kMcPanelBackground; }));
         }
@@ -2265,7 +2367,8 @@ namespace alfs::tui
                                ? std::vector<std::pair<std::string, std::string>>{
                                      {"Space", "Toggle"}, {"Enter", "Open"},
                                      {"/", "Search"}, {"?", "Details"},
-                                     {"i", "Inspector"}, {"s", "Selected only"},
+                                     {"i", "Inspector"}, {"J/K", "Scroll inspector"},
+                                     {"s", "Selected only"},
                                      {"a/n", "All/None"}, {"g", "Go to folder"},
                                      {"1-6", "Books"}, {"7", "Settings"},
                                      {"F10", "Save"}, {"Esc", "Back/Quit"}}
@@ -2363,49 +2466,60 @@ namespace alfs::tui
             if (!show_symbol_info)
                 return base_ui;
 
+            // The details view always uses the whole screen (one column of
+            // margin); its text is wrapped to the width, so it never needs
+            // horizontal scrolling.
             const auto terminal_size = Terminal::Size();
-            const std::size_t visible_line_count = symbol_info_visible_lines();
+            const int modal_width = std::max(20, terminal_size.dimx - 2);
+            const int modal_height = std::max(8, terminal_size.dimy - 2);
+            std::vector<std::string> rows;
+            for (const std::string &line : symbol_info_lines)
+            {
+                for (std::string &row : wrap_text_rows(line, modal_width - 3))
+                    rows.push_back(std::move(row));
+            }
+            symbol_info_row_count = rows.size();
+            // Border (2), title (1), two separators (2), footer (1).
+            const std::size_t visible_line_count =
+                static_cast<std::size_t>(std::max(1, modal_height - 6));
             const std::size_t maximum_scroll =
-                symbol_info_lines.size() > visible_line_count
-                    ? symbol_info_lines.size() - visible_line_count
-                    : 0;
+                rows.size() > visible_line_count ? rows.size() - visible_line_count : 0;
             symbol_info_scroll = std::min(symbol_info_scroll, maximum_scroll);
             Elements visible_lines;
-            const std::size_t visible_end = std::min(
-                symbol_info_lines.size(),
-                symbol_info_scroll + visible_line_count);
-            for (std::size_t line_index = symbol_info_scroll;
-                 line_index < visible_end;
+            const std::size_t visible_end =
+                std::min(rows.size(), symbol_info_scroll + visible_line_count);
+            for (std::size_t line_index = symbol_info_scroll; line_index < visible_end;
                  ++line_index)
             {
-                visible_lines.push_back(
-                    paragraph(symbol_info_lines[line_index]) |
-                    color(kMcLightCyan));
+                Element row = text(rows[line_index]) | color(kMcLightCyan);
+                if (line_index == 0)
+                    row = row | color(Color::Yellow) | bold;
+                visible_lines.push_back(row);
             }
             const std::string scroll_hint =
-                symbol_info_scroll == maximum_scroll
-                    ? "End"
+                maximum_scroll == 0
+                    ? "All " + std::to_string(rows.size()) + " lines"
                     : std::to_string(symbol_info_scroll + 1) + "-" +
-                          std::to_string(visible_end) + " / " +
-                          std::to_string(symbol_info_lines.size());
+                          std::to_string(visible_end) + " / " + std::to_string(rows.size());
             Element symbol_info_modal =
                 vbox({
                     hbox({
-                        text(" SYMBOL / PACKAGE INFO ") |
+                        text(" PACKAGE DETAILS ") |
                             bgcolor(kMcCyan) | color(Color::Black) | bold,
                         filler(),
                         text(" Esc / q / ? Close ") |
                             bgcolor(kMcCyan) | color(Color::Black)}),
                     separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                    vbox(std::move(visible_lines)) |
-                        vscroll_indicator | frame | flex | reflect(symbol_info_box),
+                    vbox(std::move(visible_lines)) | flex,
                     separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                    text(" Up/Down or j/k Scroll  |  " + scroll_hint) |
-                        color(Color::Yellow)}) |
+                    hbox({text(" Up/Down j/k Line  PgUp/PgDn Space Page  Home/End ") |
+                              color(Color::Yellow),
+                          filler(),
+                          text(" " + scroll_hint + " ") | color(Color::Yellow)})}) |
                 borderStyled(LIGHT, kMcBorder) |
                 bgcolor(kMcBlue) |
-                size(WIDTH, LESS_THAN, std::max(12, terminal_size.dimx - 6)) |
-                size(HEIGHT, LESS_THAN, std::max(8, terminal_size.dimy - 4)) |
+                size(WIDTH, EQUAL, modal_width) |
+                size(HEIGHT, EQUAL, modal_height) |
                 center;
             return dbox({base_ui, symbol_info_modal | clear_under}) | flex; });
 
@@ -2484,23 +2598,22 @@ namespace alfs::tui
                     return true;
                 }
 
-                const std::size_t visible_line_count = symbol_info_visible_lines();
+                const std::size_t page = static_cast<std::size_t>(
+                    std::max(1, std::max(8, Terminal::Size().dimy - 2) - 6));
                 const std::size_t maximum_scroll =
-                    symbol_info_lines.size() > visible_line_count
-                        ? symbol_info_lines.size() - visible_line_count
-                        : 0;
-                if (event == Event::ArrowDown ||
-                    event == Event::Character('j'))
-                {
-                    symbol_info_scroll =
-                        std::min(symbol_info_scroll + 1, maximum_scroll);
-                }
-                else if (event == Event::ArrowUp ||
-                         event == Event::Character('k'))
-                {
-                    if (symbol_info_scroll > 0)
-                        --symbol_info_scroll;
-                }
+                    symbol_info_row_count > page ? symbol_info_row_count - page : 0;
+                if (event == Event::ArrowDown || event == Event::Character('j'))
+                    symbol_info_scroll = std::min(symbol_info_scroll + 1, maximum_scroll);
+                else if (event == Event::ArrowUp || event == Event::Character('k'))
+                    symbol_info_scroll -= symbol_info_scroll > 0 ? 1 : 0;
+                else if (event == Event::PageDown || event == Event::Character(' '))
+                    symbol_info_scroll = std::min(symbol_info_scroll + page, maximum_scroll);
+                else if (event == Event::PageUp)
+                    symbol_info_scroll -= std::min(symbol_info_scroll, page);
+                else if (event == Event::Home || event == Event::Character('g'))
+                    symbol_info_scroll = 0;
+                else if (event == Event::End || event == Event::Character('G'))
+                    symbol_info_scroll = maximum_scroll;
                 return true;
             }
             if (event == Event::F10)
@@ -2668,6 +2781,21 @@ namespace alfs::tui
             {
                 const std::size_t book_index =
                     static_cast<std::size_t>(active_book);
+                if (info_pane_visible() &&
+                    (event == Event::Character('J') || event == Event::Character('K') ||
+                     event == Event::Character(']') || event == Event::Character('[')))
+                {
+                    // Scroll the inspector pane: J/K by line, ] / [ by page.
+                    const int page = std::max(1, inspector_view_box.y_max -
+                                                     inspector_view_box.y_min);
+                    const int delta = event == Event::Character('J')   ? 1
+                                      : event == Event::Character('K') ? -1
+                                      : event == Event::Character(']') ? page
+                                                                       : -page;
+                    inspector_scroll =
+                        std::clamp(inspector_scroll + delta, 0, inspector_max_scroll);
+                    return true;
+                }
                 if (event == Event::Character('a') ||
                     event == Event::Character('n'))
                 {
