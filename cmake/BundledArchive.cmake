@@ -51,8 +51,12 @@ set(ALFS_ARCHIVE_COMMON_ARGS
     -DBUILD_SHARED_LIBS=OFF
     -DBUILD_TESTING=OFF)
 
+# zlib's CMakeLists renames zconf.h inside its source tree for out-of-source
+# builds, which would leave the submodule modified; build from a copy instead.
 ExternalProject_Add(alfs_ext_zlib
-    SOURCE_DIR ${ALFS_ARCHIVE_SOURCES}/zlib
+    DOWNLOAD_COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${ALFS_ARCHIVE_SOURCES}/zlib ${CMAKE_BINARY_DIR}/third_party/zlib-src
+    SOURCE_DIR ${CMAKE_BINARY_DIR}/third_party/zlib-src
     CMAKE_ARGS ${ALFS_ARCHIVE_COMMON_ARGS}
         -DZLIB_BUILD_EXAMPLES=OFF
     BUILD_BYPRODUCTS ${ALFS_ARCHIVE_LIBDIR}/libz.a
