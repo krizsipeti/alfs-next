@@ -391,6 +391,8 @@ int main()
                 (original_path_value.empty() ? "" : ":" + original_path_value))
                    .c_str(),
                1);
+        // The bundled Bubblewrap would win over PATH; point the sandbox at the shim.
+        setenv("ALFS_BWRAP", shim_path.c_str(), 1);
 
         // 2a: Multi-step package execution preserves export across steps.
         // Resumable mode (has resume units): steps run as separate invocations and
@@ -739,6 +741,7 @@ int main()
             setenv("PATH", original_path_value.c_str(), 1);
         else
             unsetenv("PATH");
+        unsetenv("ALFS_BWRAP");
     }
 
     return 0;

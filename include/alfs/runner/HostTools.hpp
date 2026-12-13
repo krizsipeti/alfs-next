@@ -120,6 +120,9 @@ namespace alfs::runner
         std::string search_path;
         /// @brief Kernel release to check (empty: uname()).
         std::string kernel_release;
+        /// @brief Bubblewrap to check (empty: the sandbox's choice, see
+        ///        bubblewrap_program_path()).
+        std::filesystem::path bubblewrap;
         /// @brief Directory for the overlay probe (empty: the system temp directory).
         std::filesystem::path scratch_directory;
     };

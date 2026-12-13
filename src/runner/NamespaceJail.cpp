@@ -207,6 +207,68 @@ namespace alfs::runner
         return {};
     }
 
+    std::filesystem::path bundled_bubblewrap_path()
+    {
+        std::vector<std::filesystem::path> candidates;
+        std::error_code error;
+        const std::filesystem::path executable =
+            std::filesystem::read_symlink("/proc/self/exe", error);
+        if (!error)
+        {
+            const std::filesystem::path directory = executable.parent_path();
+            candidates.push_back(directory / "libexec" / "alfs-next" / "bwrap");
+            candidates.push_back(directory / ".." / "libexec" / "alfs-next" / "bwrap");
+            candidates.push_back(directory / ".." / "lib" / "alfs-next" / "bwrap");
+        }
+#ifdef ALFS_BWRAP_INSTALL_PATH
+        candidates.emplace_back(ALFS_BWRAP_INSTALL_PATH);
+#endif
+#ifdef ALFS_BWRAP_BUILD_PATH
+        candidates.emplace_back(ALFS_BWRAP_BUILD_PATH);
+#endif
+        for (const std::filesystem::path &candidate : candidates)
+        {
+            struct stat info
+            {
+            };
+            if (::stat(candidate.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+                (info.st_mode & S_ISUID) == 0 && ::access(candidate.c_str(), X_OK) == 0)
+                return std::filesystem::absolute(candidate).lexically_normal();
+        }
+        return {};
+    }
+
+    std::filesystem::path bubblewrap_program_path(std::string_view search_path)
+    {
+        if (const char *override_path = std::getenv("ALFS_BWRAP");
+            override_path != nullptr && *override_path != '\0')
+            return override_path;
+        if (std::filesystem::path bundled = bundled_bubblewrap_path(); !bundled.empty())
+            return bundled;
+        std::string path_list(search_path);
+        if (path_list.empty())
+        {
+            const char *path = std::getenv("PATH");
+            path_list = path != nullptr ? path : "/usr/local/bin:/usr/bin:/bin";
+        }
+        std::size_t start = 0;
+        while (start <= path_list.size())
+        {
+            std::size_t end = path_list.find(':', start);
+            if (end == std::string::npos)
+                end = path_list.size();
+            if (end > start)
+            {
+                const std::filesystem::path candidate =
+                    std::filesystem::path(path_list.substr(start, end - start)) / "bwrap";
+                if (::access(candidate.c_str(), X_OK) == 0)
+                    return candidate;
+            }
+            start = end + 1;
+        }
+        return "bwrap";
+    }
+
     NamespaceJail::NamespaceJail(
         std::filesystem::path rootfs_dir,
         std::filesystem::path ownership_log_path,
@@ -241,14 +303,16 @@ namespace alfs::runner
         core::ExecContext context) const
     {
         if (!live_system_)
-            return {"bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
+            return {bubblewrap_program_path().string(), "--unshare-all", "--unshare-user",
+                    "--disable-userns",
                     "--die-with-parent", "--new-session"};
         if (context == core::ExecContext::HostCrossUser)
             throw std::runtime_error(
                 "Cross-toolchain (host) steps cannot run in live mode.");
         // The running system is changed by the real root user: no user
         // namespace, so chown/chgrp to any system account really happens.
-        return {"bwrap", "--unshare-ipc", "--unshare-pid", "--unshare-net",
+        return {bubblewrap_program_path().string(), "--unshare-ipc", "--unshare-pid",
+                "--unshare-net",
                 "--unshare-uts", "--unshare-cgroup-try", "--die-with-parent",
                 "--new-session"};
     }

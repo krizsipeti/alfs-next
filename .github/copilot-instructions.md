@@ -5,7 +5,7 @@
 ## 1. Technology Stack, GCC, and Build System
 - **Compiler & Standard:** **GCC (`g++`, C++20 mode: `-std=c++20`)** on Linux. Do not use MSVC- or Clang-specific extensions (`#pragma comment`, `__declspec`, etc.); rely strictly on standard C++20 and POSIX APIs.
 - **Warnings & Code Quality:** All code must compile cleanly under **GCC with `-Wall -Wextra -Wpedantic`** without warnings. Avoid unused parameters, signed/unsigned comparison mismatches (`-Wsign-compare`), or missing return paths.
-- **Build System:** CMake 3.20+. **Never modify** vendored dependencies in `third_party/` (FTXUI, nlohmann/json, toml++, pugixml, CLI11, libarchive, zlib, xz, zstd); they are pinned git submodules built by CMake.
+- **Build System:** CMake 3.20+. **Never modify** vendored dependencies in `third_party/` (FTXUI, nlohmann/json, toml++, pugixml, CLI11, libarchive, zlib, bzip2, xz, zstd, bubblewrap); they are pinned git submodules built by CMake.
 - **Mandatory Verification Commands** after every code change:
   ```bash
   cmake -S . -B build -DCMAKE_CXX_COMPILER=g++
@@ -13,7 +13,7 @@
   ctest --test-dir build --output-on-failure
   ```
 - **Coding Standard & Documentation:** Follow `.github/instructions/cpp-coding-standard.instructions.md`. **Every new or modified function, method, class, and non-trivial struct must include English Doxygen (`/// @brief`, `@param`, `@return`, `@throws`) documentation.**
-- **External Runtime Dependencies:** OpenSSL and libcurl (linked; every download uses `HttpDownload`/libcurl, never the `curl` program), libbz2 (linked), the bundled static libarchive/zlib/liblzma/zstd (`cmake/BundledArchive.cmake`, `ALFS_BUNDLED_ARCHIVE`), plus the host programs listed in `HostTools::host_tool_requirements()` and checked by `alfs-builder doctor` (Bubblewrap, bash, Git, image tools). The rootless ownership recorder `libalfs_chown_shim.so` is built from `src/runner/chown_shim.c` with the project and located by `ownership_recorder_path()`; never compile code at run time. Keep the requirement table, `doctor`, and README in sync when adding an external program.
+- **External Runtime Dependencies:** OpenSSL and libcurl (linked; every download uses `HttpDownload`/libcurl, never the `curl` program), the bundled static libarchive/zlib/libbz2/liblzma/zstd (`cmake/BundledArchive.cmake`, `ALFS_BUNDLED_ARCHIVE`), plus the host programs listed in `HostTools::host_tool_requirements()` and checked by `alfs-builder doctor` (Bubblewrap, bash, Git, image tools). Bubblewrap itself is bundled: `third_party/bubblewrap` is built by `cmake/Bubblewrap.cmake` as `libexec/alfs-next/bwrap` (never set-user-ID; `ALFS_BUNDLED_BWRAP=OFF` uses the system copy), and every sandbox run resolves the program with `bubblewrap_program_path()` (`$ALFS_BWRAP`, then the bundled copy, then `PATH`). Tests that fake `bwrap` must set `ALFS_BWRAP` to their shim. The rootless ownership recorder `libalfs_chown_shim.so` is built from `src/runner/chown_shim.c` with the project and located by `ownership_recorder_path()`; never compile code at run time. Keep the requirement table, `doctor`, and README in sync when adding an external program.
 
 ## 2. Module Architecture & Dependency Direction
 - `include/alfs/core/` & `src/core/` (`DistroConfig`, `BuildPlan`, `PackageNode`, `BookSource`, `ExecContext`): Core data models, SHA-256 node hashing, and serialization. **Must not depend** on `parser`, `runner`, or `tui`.

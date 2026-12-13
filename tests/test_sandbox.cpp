@@ -197,6 +197,8 @@ int main(void)
     const std::string orig_path = orig_path_env ? orig_path_env : "";
     const std::string test_path = shim_dir.string() + (orig_path.empty() ? "" : ":" + orig_path);
     setenv("PATH", test_path.c_str(), 1);
+    // The bundled Bubblewrap would win over PATH; point the sandbox at the shim.
+    setenv("ALFS_BWRAP", shim_path.c_str(), 1);
 
     auto capture_bwrap_args = [&](alfs::core::ExecContext ctx,
                                   const fs::path &workdir)
@@ -321,6 +323,7 @@ int main(void)
         setenv("PATH", orig_path.c_str(), 1);
     else
         unsetenv("PATH");
+    unsetenv("ALFS_BWRAP");
 
     fs::remove_all(temp_root);
     std::cout << "Sandbox containment test passed!\n";

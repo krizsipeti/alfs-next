@@ -34,6 +34,7 @@ find_package(OpenSSL REQUIRED)
 find_package(CURL REQUIRED)
 find_package(Threads REQUIRED)
 include(cmake/BundledArchive.cmake)
+include(cmake/Bubblewrap.cmake)
 
 # --- 3. Rootless Ownership Recorder ---
 # LD_PRELOAD library bound into staged chroot steps; it records chown calls
@@ -110,6 +111,12 @@ target_compile_definitions(alfs_core PRIVATE
     ALFS_CHOWN_SHIM_BUILD_PATH="$<TARGET_FILE:alfs_chown_shim>"
     ALFS_CHOWN_SHIM_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/libalfs_chown_shim.so")
 add_dependencies(alfs_core alfs_chown_shim)
+if(TARGET alfs_bwrap)
+    target_compile_definitions(alfs_core PRIVATE
+        ALFS_BWRAP_BUILD_PATH="$<TARGET_FILE:alfs_bwrap>"
+        ALFS_BWRAP_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/bwrap")
+    add_dependencies(alfs_core alfs_bwrap)
+endif()
 
 # --- 5. Terminal User Interface Library ---
 add_library(alfs_tui STATIC

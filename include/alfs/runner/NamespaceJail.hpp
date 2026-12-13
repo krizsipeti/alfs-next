@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace alfs::runner
@@ -31,6 +32,30 @@ namespace alfs::runner
     /// @return Absolute library path, or an empty path when none exists.
     /// @throws None.
     [[nodiscard]] std::filesystem::path ownership_recorder_path();
+
+    /// @brief Finds the Bubblewrap built with alfs-next (libexec/alfs-next/bwrap).
+    ///
+    /// @details Looks in `libexec/alfs-next/` next to the running executable
+    /// (build tree), in `../libexec/alfs-next/` and `../lib/alfs-next/`
+    /// relative to it, at the configured install location, and in the build
+    /// tree. Set-user-ID copies are ignored: the bundled Bubblewrap is only
+    /// meant for unprivileged user namespaces.
+    ///
+    /// @return Absolute path, or an empty path when none is installed.
+    /// @throws None.
+    [[nodiscard]] std::filesystem::path bundled_bubblewrap_path();
+
+    /// @brief Returns the Bubblewrap program the sandbox runs.
+    ///
+    /// @details $ALFS_BWRAP wins (tests, or to force a system copy), then the
+    /// bundled Bubblewrap, then `bwrap` from @p search_path.
+    ///
+    /// @param search_path Colon-separated PATH for the last fallback (empty:
+    ///        the process PATH).
+    /// @return Program path, or "bwrap" when nothing was found (exec fails then).
+    /// @throws None.
+    [[nodiscard]] std::filesystem::path bubblewrap_program_path(
+        std::string_view search_path = {});
 
     /// @brief Runs build commands inside isolated Bubblewrap namespaces.
     class NamespaceJail

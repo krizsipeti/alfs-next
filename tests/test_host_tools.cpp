@@ -121,6 +121,7 @@ int main()
     options.functional = false;
     options.search_path = bin.string();
     options.kernel_release = "4.4.0-legacy";
+    options.bubblewrap = bin / "bwrap"; // not the bundled one, if it was built
     options.features = {ToolFeature::Core, ToolFeature::Overlay, ToolFeature::Fetch};
     const std::vector<HostCheckResult> results = run_host_checks(options);
 

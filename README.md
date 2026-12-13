@@ -41,12 +41,12 @@ before they change anything (`--skip-tool-check` skips them).
 | Feature | Program | Minimum | Why |
 | --- | --- | --- | --- |
 | core | Linux kernel | 4.9 | rootless sandbox (`bwrap --disable-userns`); unprivileged user namespaces must be allowed |
-| core | `bwrap` (Bubblewrap) | 0.8.0 | build sandbox |
+| core | `bwrap` (Bubblewrap) | bundled 0.13.1, or 0.8.0 | build sandbox; alfs-next builds its own (see below), a system `bwrap` is used only with `-DALFS_BUNDLED_BWRAP=OFF` or `ALFS_BWRAP` |
 | core | libarchive (linked) | gzip, bzip2, xz, zstd built in | reported by `doctor` as "Archive library" |
 | core | `bash` | 3.2 | the book's host-requirement script, host-side build steps |
 | core (recommended) | `libalfs_chown_shim.so` | built with alfs-next | rootless ownership recorder, found next to `alfs-builder`, in `../libexec/alfs-next/`, or via `ALFS_CHOWN_SHIM`; without it staged files are owned by root |
 | overlay (recommended) | Linux kernel | 5.11 | overlay mounts in user namespaces |
-| overlay (recommended) | `bwrap` | 0.10.0 | `--overlay` for precise file tracking (snapshots otherwise) |
+| overlay (recommended) | `bwrap` | 0.10.0 | `--overlay` for precise file tracking (snapshots otherwise); the bundled one has it |
 | fetch | `git` | 2.23 | cloning and updating the books |
 | image | `sfdisk` (util-linux) | 2.26 | GPT partition table |
 | image | `mkfs.ext4`, `debugfs` (e2fsprogs) | 1.43 | root filesystem (`mkfs.ext4 -d`) and its ownership |
@@ -93,6 +93,21 @@ builds its library), `xz` (v5.8.5), and `zstd` (v1.5.7).
 When updating one, check its release notes and keep the versions in this
 README and in `cmake/BundledArchive.cmake` in sync.
 
+Bubblewrap is a pinned submodule too: `third_party/bubblewrap` (v0.13.1,
+https://github.com/containers/bubblewrap). `cmake/Bubblewrap.cmake` builds it
+as `libexec/alfs-next/bwrap`, so every installation has a Bubblewrap with
+`--disable-userns` and `--overlay` (precise file tracking) whatever the
+distribution ships. It is built without SELinux, and a small
+`<sys/capability.h>` with `cap_from_name()` (`cmake/bubblewrap/`) replaces the
+libcap development package. The bundled copy runs only unprivileged, in user
+namespaces: it is never installed set-user-ID, and a set-user-ID copy is
+ignored. `-DALFS_BUNDLED_BWRAP=OFF` uses the `bwrap` on `PATH` instead, and
+the `ALFS_BWRAP` environment variable forces a specific program. Unprivileged
+user namespaces must still be allowed by the kernel: on systems that restrict
+them with AppArmor (Ubuntu 23.10 and newer), the bundled `bwrap` needs an
+AppArmor profile that allows `userns`, because the distribution's profile
+covers only `/usr/bin/bwrap`; `alfs-builder doctor` reports this.
+
 ## Build and test
 
 ```sh
@@ -104,9 +119,10 @@ ctest --test-dir build --output-on-failure
 Without an explicit `-DCMAKE_BUILD_TYPE`, an optimized `RelWithDebInfo` build
 is configured, because unoptimized builds parse the books several times slower.
 The CLI executable is `build/alfs-builder`, with the ownership recorder
-`build/libalfs_chown_shim.so` next to it. `cmake --install build` installs
-`bin/alfs-builder` and `libexec/alfs-next/libalfs_chown_shim.so` under the
-install prefix (`--prefix` or `CMAKE_INSTALL_PREFIX`); keep the two together
+`build/libalfs_chown_shim.so` and the bundled `build/libexec/alfs-next/bwrap`
+next to it. `cmake --install build` installs `bin/alfs-builder`,
+`libexec/alfs-next/libalfs_chown_shim.so`, and `libexec/alfs-next/bwrap` under
+the install prefix (`--prefix` or `CMAKE_INSTALL_PREFIX`); keep them together
 when copying the program elsewhere. Display available commands and options
 with:
 
@@ -654,7 +670,9 @@ says which it means:
   also skips `/home`, `/root`, `/media`, `/mnt`, `/lost+found`, and
   `/var/tmp`, and records only directories below `/var/log`, `/var/cache`,
   `/var/spool`, and `/var/mail`, so files other programs write while a package
-  builds are not attributed to it. The system needs `bwrap` (BLFS bubblewrap) and the book checkouts.
+  builds are not attributed to it. The system needs the book checkouts; the
+  bundled `bwrap` comes with alfs-next (a system one only with
+  `-DALFS_BUNDLED_BWRAP=OFF`).
 
 `add` refuses a target that is neither an alfs-next system
 (`var/lib/alfs/installed.json`) nor any installed system (`etc/passwd`) instead

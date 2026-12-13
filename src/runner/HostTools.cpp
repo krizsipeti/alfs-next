@@ -314,7 +314,8 @@ namespace alfs::runner
 
         /// @brief Checks one tool requirement.
         HostCheckResult check_tool(const ToolRequirement &requirement,
-                                   const std::string &search_path)
+                                   const std::string &search_path,
+                                   const std::filesystem::path &bubblewrap)
         {
             HostCheckResult result;
             result.label = requirement.label;
@@ -324,11 +325,22 @@ namespace alfs::runner
                 requirement.required ? CheckStatus::Failed : CheckStatus::Warning;
 
             std::filesystem::path program;
-            for (const std::string &name : requirement.programs)
+            if (requirement.programs.front() == "bwrap")
             {
-                program = find_program(name, search_path);
-                if (!program.empty())
-                    break;
+                // The sandbox's own choice: $ALFS_BWRAP, bundled, or PATH.
+                std::error_code error;
+                if (bubblewrap.has_parent_path() &&
+                    std::filesystem::is_regular_file(bubblewrap, error))
+                    program = bubblewrap;
+            }
+            else
+            {
+                for (const std::string &name : requirement.programs)
+                {
+                    program = find_program(name, search_path);
+                    if (!program.empty())
+                        break;
+                }
             }
             if (program.empty())
             {
@@ -337,6 +349,9 @@ namespace alfs::runner
                 for (const std::string &name : requirement.programs)
                     names += (names.empty() ? "" : " / ") + name;
                 result.detail = "not found (" + names + "): " + requirement.purpose;
+                if (requirement.programs.front() == "bwrap")
+                    result.detail += "; build alfs-next with the third_party/bubblewrap "
+                                     "submodule (libexec/alfs-next/bwrap) or install bwrap";
                 return result;
             }
             result.found = program.string();
@@ -374,6 +389,8 @@ namespace alfs::runner
                 return result;
             }
             result.detail = requirement.purpose;
+            if (requirement.programs.front() == "bwrap" && program == bundled_bubblewrap_path())
+                result.label += " [bundled]";
             return result;
         }
 
@@ -450,7 +467,7 @@ namespace alfs::runner
         }
 
         /// @brief Explains common reasons why unprivileged user namespaces fail.
-        std::string user_namespace_hints()
+        std::string user_namespace_hints(const std::filesystem::path &bwrap)
         {
             std::string hints;
             if (read_sysctl("/proc/sys/kernel/unprivileged_userns_clone") == 0L)
@@ -458,8 +475,9 @@ namespace alfs::runner
             if (read_sysctl("/proc/sys/user/max_user_namespaces") == 0L)
                 hints += " Raise user.max_user_namespaces (it is 0).";
             if (read_sysctl("/proc/sys/kernel/apparmor_restrict_unprivileged_userns") == 1L)
-                hints += " AppArmor restricts unprivileged user namespaces: allow bwrap with an "
-                         "AppArmor profile or set kernel.apparmor_restrict_unprivileged_userns=0.";
+                hints += " AppArmor restricts unprivileged user namespaces: give " + bwrap.string() +
+                         " an AppArmor profile with 'userns,' (distribution profiles only cover "
+                         "/usr/bin/bwrap) or set kernel.apparmor_restrict_unprivileged_userns=0.";
             return hints;
         }
 
@@ -483,7 +501,7 @@ namespace alfs::runner
             }
             result.status = CheckStatus::Failed;
             result.detail = "bwrap cannot create a user namespace (\"" + first_line(output.text) +
-                            "\")." + user_namespace_hints();
+                            "\")." + user_namespace_hints(bwrap);
             return result;
         }
 
@@ -555,6 +573,9 @@ namespace alfs::runner
                 release = name.release;
         }
 
+        const std::filesystem::path bubblewrap = options.bubblewrap.empty()
+                                                     ? bubblewrap_program_path(search_path)
+                                                     : options.bubblewrap;
         std::vector<HostCheckResult> results;
         const auto selected = [&](ToolFeature feature)
         { return options.features.contains(feature); };
@@ -573,22 +594,19 @@ namespace alfs::runner
             for (const ToolRequirement &requirement : host_tool_requirements())
             {
                 if (requirement.feature == feature)
-                    results.push_back(check_tool(requirement, search_path));
+                    results.push_back(check_tool(requirement, search_path, bubblewrap));
             }
             if (feature == ToolFeature::Core)
                 results.push_back(check_archive_library());
             if (feature == ToolFeature::Core && options.rootless)
                 results.push_back(check_ownership_recorder());
-            if (!options.functional)
-                continue;
-            const std::filesystem::path bwrap = find_program("bwrap", search_path);
-            if (bwrap.empty())
+            if (!options.functional || !bubblewrap.has_parent_path())
                 continue;
             if (feature == ToolFeature::Core && options.rootless)
-                results.push_back(probe_user_namespaces(bwrap, search_path));
+                results.push_back(probe_user_namespaces(bubblewrap, search_path));
             if (feature == ToolFeature::Overlay)
-                results.push_back(
-                    probe_overlay(bwrap, search_path, options.scratch_directory, options.rootless));
+                results.push_back(probe_overlay(bubblewrap, search_path,
+                                                options.scratch_directory, options.rootless));
         }
         return results;
     }
