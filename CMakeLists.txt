@@ -44,7 +44,7 @@ include(cmake/Bubblewrap.cmake)
 add_library(alfs_chown_shim SHARED src/runner/chown_shim.c)
 set_target_properties(alfs_chown_shim PROPERTIES
     OUTPUT_NAME alfs_chown_shim
-    C_STANDARD 11
+    C_STANDARD 17
     C_STANDARD_REQUIRED ON
     C_EXTENSIONS OFF
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

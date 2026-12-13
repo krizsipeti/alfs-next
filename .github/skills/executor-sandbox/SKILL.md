@@ -11,12 +11,12 @@ Use this workflow when a package build fails inside `NamespaceJail`, or when `--
 1. **Verify Context and Isolation (`src/runner/NamespaceJail.cpp`):**
    - *HostCrossUser:* Confirm `--ro-bind / /`, writable `rootfs_dir`, exported `LFS`, and that host `/etc/profile.d/*.sh` scripts are **not** sourced.
    - *ChrootRoot (`0:0`) / ChrootUnprivileged (`65534:65534`):* Confirm `rootfs_dir` is bound to `/`, `/proc`, `/dev`, read-only `/sys`, `/tmp`, `/run`, and `/dev/shm` are mounted, and readable `/etc/profile.d/*.sh` scripts are sourced.
-   - Ensure `--unshare-all`, `--unshare-user`, `--disable-userns`, `--die-with-parent`, `--new-session`, and `--clearenv` are preserved.
+   - For staged targets, ensure `--unshare-all`, `--unshare-user`, `--disable-userns`, `--die-with-parent`, `--new-session`, and `--clearenv` are preserved. For live targets (`TargetMode::Live`), expect `--unshare-ipc`, `--unshare-pid`, `--unshare-net`, `--unshare-uts`, `--unshare-cgroup-try`, `--die-with-parent`, `--new-session`, and `--clearenv` without a user namespace, and `HostCrossUser` steps to be rejected.
 
 2. **Inspect Execution Phases (`src/runner/Executor.cpp`):**
    - *Preparation:* Embedded `version-check.sh` in a temporary directory -> Chapter 4 directory layout -> Just-in-time per-package source preparation -> SHA-256/MD5 checksum verification before entering the offline sandbox.
    - Prepare artifacts only after confirming the package will not be skipped by `--resume`; skipped packages must not fetch or copy cached sources.
-   - An optional `BuildOptions::cache_dir` persists verified source archives and patches across clean rootfs builds; cache entries are checksum-validated before reuse and invalid entries are evicted.
+   - Artifact lookup order: `BuildOptions::source_cache_dir` (prefetched host sources, restored only after checksum verification), then `BuildOptions::cache_dir` (persistent download cache across clean rootfs builds; invalid entries are evicted), then downloads that try `[mirrors]` URLs first and fall back to the upstream URL.
    - *Source Archive Lifecycle:* Single-package source directories are extracted into `sources_dir`, removed upon success, and retained on failure for inspection.
    - *Pre-Kernel System Setup:* Verify Chapter 9–10 file generation (`/etc/hostname`, `/etc/hosts`, `/etc/locale.conf`, `/etc/vconsole.conf`, `/etc/os-release`, `/etc/lsb-release`, `/etc/profile`, `/etc/shells`, `/etc/inputrc`, `/etc/fstab`, `/etc/localtime`) and `kernel_config` override handling (`make olddefconfig` vs. `make defconfig`) around `ch-bootable-kernel`.
 
@@ -30,3 +30,4 @@ Use this workflow when a package build fails inside `NamespaceJail`, or when `--
      ```bash
      cmake --build build --parallel && ctest --test-dir build --output-on-failure
      ```
+     Run the configure step from `.github/copilot-instructions.md` first if `build/` is not configured or CMake files changed.

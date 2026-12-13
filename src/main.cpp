@@ -120,7 +120,36 @@ namespace
         }
         return packages;
     }
-}
+
+    /// @brief Refuses to start a build when required host programs are missing.
+    ///
+    /// @details Runs the "core" checks of `doctor` (programs, versions, kernel,
+    /// and for staged targets a rootless sandbox test). Warnings are printed but
+    /// do not stop the build.
+    ///
+    /// @param live True for live mode (no rootless sandbox checks; setpriv).
+    /// @throws std::runtime_error When a required check fails.
+    void require_host_tools(bool live)
+    {
+        alfs::runner::HostCheckOptions options;
+        options.features = {alfs::runner::ToolFeature::Core};
+        if (live)
+            options.features.insert(alfs::runner::ToolFeature::Live);
+        options.rootless = !live;
+        const auto results = alfs::runner::run_host_checks(options);
+        for (const auto &result : results)
+        {
+            if (result.status == alfs::runner::CheckStatus::Ok)
+                continue;
+            std::cerr << (result.status == alfs::runner::CheckStatus::Failed ? "[ERROR] " : "[WARN] ")
+                      << result.label << ": " << result.detail << '\n';
+        }
+        if (!alfs::runner::host_checks_passed(results))
+            throw std::runtime_error(
+                "Required host programs are missing or too old; run 'alfs-builder doctor' for "
+                "details (or pass --skip-tool-check).");
+    }
+} // namespace
 
 /// @brief Command-line entry point for planning and executing builds.
 ///
@@ -128,35 +157,6 @@ namespace
 /// @param argv Command-line argument values.
 /// @return The command exit code.
 /// @throws None.
-/// @brief Refuses to start a build when required host programs are missing.
-///
-/// @details Runs the "core" checks of `doctor` (programs, versions, kernel,
-/// and for staged targets a rootless sandbox test). Warnings are printed but
-/// do not stop the build.
-///
-/// @param live True for live mode (no rootless sandbox checks; setpriv).
-/// @throws std::runtime_error When a required check fails.
-static void require_host_tools(bool live)
-{
-    alfs::runner::HostCheckOptions options;
-    options.features = {alfs::runner::ToolFeature::Core};
-    if (live)
-        options.features.insert(alfs::runner::ToolFeature::Live);
-    options.rootless = !live;
-    const auto results = alfs::runner::run_host_checks(options);
-    for (const auto &result : results)
-    {
-        if (result.status == alfs::runner::CheckStatus::Ok)
-            continue;
-        std::cerr << (result.status == alfs::runner::CheckStatus::Failed ? "[ERROR] " : "[WARN] ")
-                  << result.label << ": " << result.detail << '\n';
-    }
-    if (!alfs::runner::host_checks_passed(results))
-        throw std::runtime_error(
-            "Required host programs are missing or too old; run 'alfs-builder doctor' for "
-            "details (or pass --skip-tool-check).");
-}
-
 int main(int argc, char **argv)
 {
     CLI::App app{"alfs-next: Modern Unified LFS/MLFS/BLFS/GLFS/SLFS Builder"};

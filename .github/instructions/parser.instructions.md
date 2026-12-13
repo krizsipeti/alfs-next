@@ -5,7 +5,7 @@ applyTo: "src/parser/**,include/alfs/parser/**,rules/**"
 
 - **Profiles and Multilib Base:** Support all 7 profiles (`lfs`, `mlfs`, `blfs-lfs`, `blfs-mlfs`, `glfs`, `slfs-lfs`, `slfs-mlfs`). Profiles `mlfs`, `glfs`, and `*-mlfs` must use the dedicated `books/mlfs` (`--branch multilib`) checkout for the base system.
 - **Book-Prefixed Node IDs:** Every package reference must resolve to a book-prefixed identifier (e.g., `blfs:mesa`, `glfs:mesa`, `lfs:gcc`).
-- **Policy-Driven Extensions:** Implement book-specific parsing and context rules inside `BookPolicy` subclasses (`LfsPolicy`, `MlfsPolicy`, `BlfsPolicy`, `GlfsPolicy`, `SlfsPolicy`) via `BookLoaderFactory` instead of central `if/else` chains.
+- **Policy-Driven Extensions:** Implement book-specific parsing and context rules inside `BookPolicy` subclasses (`LfsPolicy`, `MlfsPolicy`, `BlfsPolicy`, `GlfsPolicy`, `SlfsPolicy`, `CustomPolicy`) via `BookLoaderFactory` instead of central `if/else` chains.
 - **Planning (`plan`) Error Handling:**
   - Missing required dependencies or ambiguous unprefixed references must abort planning with an error.
   - Non-package sections containing executable commands must be scheduled when explicitly selected or referenced by a package.

@@ -38,3 +38,4 @@ Use this workflow when `./build/alfs-builder plan` fails with a hard dependency 
      ```bash
      cmake --build build --parallel && ctest --test-dir build --output-on-failure
      ```
+     Run the configure step from `.github/copilot-instructions.md` first if `build/` is not configured or CMake files changed.

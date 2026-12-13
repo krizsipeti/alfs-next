@@ -4,7 +4,7 @@ description: Add a new configuration option end-to-end across DistroConfig, dist
 ---
 # Adding a New Configuration Option (End-to-End)
 
-Use this workflow when introducing a new setting to any section of `distro.toml` (`[distro]`, `[books]`, `[dependencies]`, `[build]`, or `[system]`).
+Use this workflow when introducing a new setting to any section of `distro.toml` (`[distro]`, `[books]`, `[dependencies]`, `[build]`, `[system]`, `[selection]`, `[image]`, or `[mirrors]`). Follow `.github/instructions/tui-config.instructions.md` for the section-specific rules.
 
 ## Steps
 
@@ -17,12 +17,13 @@ Use this workflow when introducing a new setting to any section of `distro.toml`
    - Never modify or commit the local git-ignored `distro.toml`.
 
 3. **Integrate into the FTXUI TUI (`src/tui/ConfigMenu.cpp`):**
+   - Skip this step for `[mirrors]` (hand-edited only, never a TUI field) and `[selection]` (edited through the package browser).
    - Create a local state variable (or bind directly to `config.<field>` for boolean toggles) and an FTXUI component (`Input`, `Checkbox`, or `Radiobox` styled with `mc_input_option()`, `mc_checkbox_option()`, or `mc_radiobox_option()`).
-   - Add the component to the appropriate submenu container (`distribution_page_content`, `system_page_content`, `kernel_page_content`, `build_page_content`, or `dependencies_page_content`) and render it using `render_input_row` where applicable.
-   - If the control is a text `Input`, register it in the `text_inputs` array so global shortcuts (`1`–`5`, `/`) do not intercept typing.
+   - Add the component to the appropriate submenu container (`distribution_page_content`, `dependencies_page_content`, `build_settings_page_content`, `build_layout_page_content`, `optimization_page_content`, `system_page_content`, `kernel_page_content`, or `image_page_content`) and render it using `render_input_row` where applicable.
+   - If the control is a text `Input`, register it in the `text_inputs` array so global shortcuts (`1`–`7`, `/`) do not intercept typing.
    - Validate and persist the value inside `save_configuration`.
 
-4. **Wire into `BuildPlan` / `Executor` / CLI (`src/core/PackageNode.hpp`, `src/main.cpp`, `src/runner/Executor.cpp`):**
+4. **Wire into `BuildPlan` / `Executor` / CLI (`include/alfs/core/PackageNode.hpp`, `src/core/PackageNode.cpp`, `src/main.cpp`, `src/runner/Executor.cpp`):**
    - If the option affects plan generation or execution, propagate it from `DistroConfig` to `BuildPlan` or `BuildOptions` (and update `PackageNode::compute_node_hash()` if it changes build outputs).
 
 5. **Add Unit Tests (`tests/test_config.cpp`):**
@@ -31,3 +32,4 @@ Use this workflow when introducing a new setting to any section of `distro.toml`
      ```bash
      cmake --build build --parallel && ctest --test-dir build --output-on-failure
      ```
+     Run the configure step from `.github/copilot-instructions.md` first if `build/` is not configured or CMake files changed.

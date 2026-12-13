@@ -1,9 +1,9 @@
 ---
-applyTo: "include/alfs/**,src/**,tests/**"
+applyTo: "include/alfs/**,src/**/*.cpp,tests/**"
 ---
 # C++20 Coding Standard & Documentation Rules (`alfs-next`)
 
-Strictly adhere to the following formatting, naming, language, and documentation standards in all new or modified C++ header (`.hpp`) and source (`.cpp`) files.
+Strictly adhere to the following formatting, naming, language, and documentation standards in all new or modified C++ header (`.hpp`) and source (`.cpp`) files. C sources (`src/**/*.c`) follow `c-coding-standard.instructions.md` instead.
 
 ## 1. Naming Conventions
 - **Namespaces:** Lowercase matching the directory structure (`alfs::core`, `alfs::parser`, `alfs::runner`, `alfs::tui`).
@@ -15,7 +15,7 @@ Strictly adhere to the following formatting, naming, language, and documentation
   - Public data struct fields: `snake_case` without trailing underscore (e.g., `BuildOptions::run_tests`, `PackageNode::node_id`).
 - **Constants & `constexpr` Values:** `kPascalCase` prefix (e.g., `kMcBlue`, `kMcCyan`, `kDefaultTimeout`).
 - **File Names:**
-  - Files defining a class: `PascalCase.hpp` / `PascalCase.cpp` (e.g., `Executor.hpp`, `ConfigMenu.cpp`).
+  - Files defining a class: `PascalCase.hpp` / `PascalCase.cpp` named after the main type or module (e.g., `Executor.hpp`, `ConfigMenu.cpp`; `Config.hpp` holds `DistroConfig`, and small enums such as `ExecContext` and `BookSource` live beside the type that uses them in `PackageNode.hpp`).
   - Test and helper files: `snake_case.cpp` / `snake_case.hpp` (e.g., `test_sandbox.cpp`, `test_chroot_environment.hpp`).
 
 ## 2. Formatting & File Structure
@@ -28,7 +28,16 @@ Strictly adhere to the following formatting, naming, language, and documentation
   5. POSIX / system headers (`#include <unistd.h>`, `#include <sys/wait.h>`).
 - **Braces (Allman Style):** Place opening `{` on a new line for functions, classes, structs, loops, and conditional blocks.
 - **Indentation:** 4 spaces (tabs are forbidden).
-- **Internal Helpers:** Place file-local helper functions and constants inside an anonymous namespace (`namespace { ... }`) in `.cpp` files rather than using `static`.
+- **Internal Helpers:** Place file-local helper functions and constants inside an anonymous namespace (`namespace { ... }`) in `.cpp` files rather than using `static` (this includes `src/main.cpp`).
+
+## 2a. File Organization & Function Size
+Based on the C++ Core Guidelines (SF.*, F.2, F.3, C.1) and LLVM/Google practice:
+- **One primary type per header:** Each header declares one class with behavior (or one cohesive group of free functions) and is named after it (`Executor.hpp` → `Executor`). Small value types that exist only as that type's API (its options struct, result struct, or a private enum) may live in the same header; any type that other modules use on its own (e.g., `BuildPlan`, `SystemConfig`, `SourceArtifact`) gets its own header named after it.
+- **Matching source file:** `Foo.cpp` implements `Foo.hpp` and includes it first. A very large implementation may be split by responsibility into `Foo<Topic>.cpp` files (e.g., `ExecutorArtifacts.cpp`) that implement the same header; never put two unrelated classes in one `.cpp`.
+- **Self-contained headers:** Every header compiles on its own (SF.11), never contains `using namespace` (SF.7), and includes what it uses.
+- **Function size:** A function does one thing (F.2) and fits on one screen: aim for at most ~60 lines and treat anything over 100 lines as a refactoring task (F.3). Long lambdas count as functions; move them into named helpers in the anonymous namespace.
+- **File size:** Keep `.cpp` files under ~1,000 lines; split by responsibility before that.
+- **Subcommands and phases:** Each CLI subcommand has its own handler function and file under `src/cli/`; long workflows (`Executor::execute_plan`, `DependencyResolver::resolve`, `ConfigMenu::run`) are a sequence of named phase functions operating on one explicit context struct.
 
 ## 3. Modern C++20 & GCC Guidelines
 - **Memory Management:** Strict RAII. Raw `new` and `delete` are forbidden; use value semantics, `std::unique_ptr`, or standard containers.

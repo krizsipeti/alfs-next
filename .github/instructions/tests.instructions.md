@@ -17,11 +17,18 @@ applyTo: "tests/**"
   - `test_report.cpp` – Build timing, rootfs disk deltas, SBU calibration, legacy checkpoint metrics, and slowest-node reports
   - `test_manifest.cpp` – Rootfs snapshot diffing, `PackageManifest` JSON serialization, `uninstall_package_manifest`, clean rebuilds, conflict warnings, and `files`/`owner` CLI subcommands
   - `test_package_export.cpp` – Binary package export (`tar.zst`, `deb`, `pacman`), `Executor` auto-export, and `pack` CLI subcommand
-  - `test_prefetch.cpp` – `SourcePrefetcher` mirror resolution with upstream fallback, offline `source_cache_dir` restoration replacing corrupt files, `--verify-only` failure accounting, `file://` rejection without invoking `curl`, and the `prefetch` CLI exit status
+  - `test_prefetch.cpp` – `SourcePrefetcher` mirror resolution with upstream fallback, offline `source_cache_dir` restoration replacing corrupt files, `--verify-only` failure accounting, `file://` rejection before any transfer (`HttpDownload` only accepts `http://`, `https://`, and `ftp://`), and the `prefetch` CLI exit status
   - `test_image.cpp` – disk size/format/boot parsing, newc initramfs structure, dry-run GPT layouts, and rootless GPT/ESP/ext4/ownership integration verified with `read_gpt`/`read_fat_file` (UEFI needs only e2fsprogs; hybrid also needs `grub-mkimage` and `boot.img`, and checks the embedded MBR boot code)
   - `test_disk_image.cpp` – CRC-32, mixed-endian GUIDs, GPT write/read with primary and backup tables, FAT32 long names, nested and multi-cluster directories, size limits, GRUB BIOS embedding with synthetic `boot.img`/`core.img`, and optional `blkid`/`partx` cross-checks
   - `test_artifact.cpp` – `.tar.zst` archive export, `ALFS-BUILD.json`, and `./sources` exclusion
   - `test_tui_state.cpp` – package hierarchy, navigation restoration, search/selected-only filtering, selection protection, tab counts, and dependency closure
+  - `test_archive_io.cpp` – `ArchiveIO` extraction, `TarWriter` entries (owners, modes, hard links, symlinks), and zstd compression/decompression
+  - `test_host_tools.cpp` – `HostTools` version parsing, requirement table, and host checks with fake programs
+  - `test_installed_db.cpp` – `InstalledDatabase` round trip and version inference, `Executor` recording of completed packages, and the `installed`/`add` CLI subcommands
+  - `test_kernel_firmware.cpp` – kernel `.config` firmware parsing, candidate URLs, cache and staging, dry run, path-traversal and symlink-escape rejection
+  - `test_optional_flags.cpp` – `OptionalFlagRules` (`rules/optional_flags.toml`) configure flags for absent optional packages, verified through `Executor` dry runs
+  - `test_overlay_tracking.cpp` – `OverlayTracking` layers, whiteouts, journaled merge into the rootfs, and `compute_manifest_for_paths`
+  - `test_package_removal.cpp` – `PackageRemoval` planning, reverse-dependency guards, file cleanup, and live-root protection
 - Execute all filesystem operations inside isolated temporary directories (`std::filesystem::temp_directory_path()`) and clean them up before test exit.
 - Keep prefetch tests fully offline: stage fixtures in a temporary `source_cache_dir`, run with `verify_only = true`, and never depend on outbound network access.
-- Register CLI-level tests with `ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>"` and assert both the exit code and the `[PREFETCH] Total: ...` summary line.
+- Register CLI-level tests with `ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>"` and assert the exit code plus the subcommand's own summary output (for `prefetch`, the `[PREFETCH] Total: ...` line).

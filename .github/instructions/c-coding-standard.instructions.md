@@ -1,0 +1,43 @@
+---
+applyTo: "src/**/*.c,src/**/*.h"
+---
+# C17 Coding Standard for Preloaded Shims (`alfs-next`)
+
+C code in this project is limited to small `LD_PRELOAD` libraries that run inside every sandboxed build process (today only `src/runner/chown_shim.c` → `libalfs_chown_shim.so`). They must be tiny, dependency-free, and invisible to the program they are loaded into. Everything else is C++20 (see `cpp-coding-standard.instructions.md`). The rules follow the SEI CERT C Coding Standard and the GCC hardening guidance.
+
+## 1. Language, Compiler, and Build
+- **Standard:** ISO C17 (`C_STANDARD 17`, `C_STANDARD_REQUIRED ON`, no GNU dialect). C23 features (`nullptr`, `[[nodiscard]]`, `constexpr`, `bool` keyword) may be adopted only once the minimum supported GCC is 14 or newer.
+- **Warnings:** Must compile without warnings under `-Wall -Wextra -Wpedantic`. Prefer also keeping new code clean under `-Wconversion -Wshadow -Wformat=2 -Wstrict-prototypes -Wmissing-prototypes`.
+- **Feature macros:** Define `_GNU_SOURCE` (needed for `RTLD_NEXT`) once, as the first line of code, before any `#include`.
+- **Built with the project:** Shims are compiled by CMake next to `alfs-builder` and located at run time (`ownership_recorder_path()`). Never compile C at run time.
+- **Freestanding mindset:** Link only against libc and `libdl`. No C++ runtime, no third-party libraries, no global constructors/destructors (`__attribute__((constructor))`) doing real work.
+
+## 2. Naming and Formatting
+- Same layout as the C++ code: Allman braces, 4-space indentation, no tabs, lines up to 100 columns.
+- Functions, variables, and parameters: `snake_case`. Macros and enum constants: `UPPER_SNAKE_CASE`. Function-pointer typedefs: `snake_case_function` (e.g., `chown_function`).
+- One shim per file; the file and the resulting library share the name (`chown_shim.c` → `libalfs_chown_shim.so`).
+- Include order: `_GNU_SOURCE`, then system headers in alphabetical order (`<dlfcn.h>`, `<errno.h>`, ...).
+- Always use braces around the body of `if`, `else`, `for`, and `while`, even for single statements, in new or modified code.
+
+## 3. Interposer Contract (Never Violate)
+- **Exported symbols:** Only the interposed libc entry points (`chown`, `fchown`, `lchown`, `fchownat`, ...) have external linkage. Every helper is `static`. Build shims with `-fvisibility=hidden` and mark the interposed functions `__attribute__((visibility("default")))` when that flag is enabled.
+- **Preserve libc semantics:** Call the real function via `dlsym(RTLD_NEXT, "<name>")` first, then record. Return exactly what libc returned unless the documented rootless emulation applies (`EPERM`/`EINVAL` from unmapped IDs → success).
+- **Preserve `errno`:** Save `errno` immediately after the real call and restore it before returning; helper failures must never leak a changed `errno` to the caller.
+- **Never abort the host program:** No `abort()`, `exit()`, or `assert()`. Report recording failures with a single best-effort `write(STDERR_FILENO, ...)` and continue.
+- **Thread and fork safety:** The preloaded process may be multithreaded. Use no mutable global state except lazily cached `dlsym` results guarded by `pthread_once` or C11 `<stdatomic.h>`; serialize writes to shared files with `flock`.
+- **Resolve symbols safely:** Convert `void *` from `dlsym` to function pointers through a `union` (ISO C forbids the direct cast) and fail with `errno = ENOSYS` when the symbol is missing.
+
+## 4. Memory, Strings, and I/O
+- **No dynamic allocation in interposed paths** when a bounded stack buffer suffices (`PATH_MAX`-sized buffers). Never use VLAs or `alloca`.
+- **Bounded string handling only:** `snprintf` with truncation checks, `memcpy` with explicit lengths. Never use `strcpy`, `strcat`, `sprintf`, `gets`, or `strtok` (use `strtok_r`).
+- **Numbers:** Parse with `strtoul`/`strtol` and check both the end pointer and the range; never use `atoi`.
+- **File descriptors:** Open with `O_CLOEXEC`; close every descriptor on every path (single cleanup label `goto cleanup;` is allowed for multi-resource functions). Retry `write` on `EINTR` and handle short writes.
+- **Path handling:** Treat paths as untrusted: reject embedded tab/newline characters before writing to tab-separated logs, and check every `snprintf`/`readlink` result for truncation.
+- **Integer conversions:** Cast explicitly between signed and unsigned types (`(size_t)length`) only after checking for negative values.
+
+## 5. Documentation
+- Use the same English Doxygen (`///`) blocks as the C++ code: `@brief`, `@param`, `@return`. C has no exceptions: omit `@throws` and document failure through `@return` and `errno` instead.
+- Start each file with a block comment describing what is interposed, why, and which environment variables it reads (e.g., `ALFS_OWNERSHIP_LOG`).
+
+## 6. Testing
+- Exercise shims through the real sandbox in C++ tests (today `tests/test_bootstrap.cpp` and `tests/test_host_tools.cpp`) rather than calling them directly; cover success, emulated `EPERM`, `errno` preservation, and concurrent writers.
