@@ -860,6 +860,17 @@ namespace alfs::parser
             static const std::regex sbu_expression(
                 R"((?:less\s+than|about|approx(?:imately)?\.?|approximately)?\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:\s*(?:-|to)\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+))?\s*SBU)",
                 std::regex::icase);
+            // The expression needs a literal "SBU" (any case); skip the regex otherwise.
+            const auto sbu = std::search(
+                text.begin(), text.end(), std::begin("SBU"), std::prev(std::end("SBU")),
+                [](char left, char right)
+                {
+                    return std::toupper(static_cast<unsigned char>(left)) == right;
+                });
+            if (sbu == text.end())
+            {
+                return std::nullopt;
+            }
             const std::string owned_text(text);
             std::smatch match;
             if (!std::regex_search(owned_text, match, sbu_expression))
@@ -1932,9 +1943,11 @@ namespace alfs::parser
                 return items;
             };
 
+            // Every loop form names "package" or "while"; skip the regexes otherwise.
+            const bool mentions_package = command.find("package") != std::string::npos;
             GroupLoop loop;
             std::smatch match;
-            if (std::regex_search(command, match, for_list))
+            if (mentions_package && std::regex_search(command, match, for_list))
             {
                 const GroupedPackageList *list = find_list(match[1].str());
                 if (list == nullptr)
@@ -1943,7 +1956,8 @@ namespace alfs::parser
                 loop.items = list_items(*list);
                 return loop;
             }
-            if (std::regex_search(command, while_read) &&
+            if (command.find("while") != std::string::npos &&
+                std::regex_search(command, while_read) &&
                 std::regex_search(command, match, done_redirect))
             {
                 const GroupedPackageList *list = find_list(match[1].str());
@@ -1953,7 +1967,7 @@ namespace alfs::parser
                 loop.items = list_items(*list);
                 return loop;
             }
-            if (std::regex_search(command, match, for_words))
+            if (mentions_package && std::regex_search(command, match, for_words))
             {
                 std::istringstream words_stream(match[1].str());
                 std::vector<std::string> words;
@@ -2151,22 +2165,50 @@ namespace alfs::parser
             std::vector<std::string> menu_path;
         };
 
-        /// @brief Traverses linked XML files in book order and records their menu hierarchy.
+        /// @brief Receives one book page with its entities and entity-expanded XML.
+        using BookFileVisitor = std::function<void(
+            const OrderedBookFile &file,
+            const EntityResolver &file_entities,
+            const std::string &expanded_xml)>;
+
+        /// @brief Reads a whole book XML file.
+        ///
+        /// @param path XML file to read.
+        /// @return File contents.
+        /// @throws std::runtime_error If the file cannot be opened.
+        std::string read_book_file(const std::filesystem::path &path)
+        {
+            std::ifstream input(path);
+            if (!input)
+                throw std::runtime_error(
+                    "Unable to open book XML file '" + path.string() + "'.");
+            std::stringstream source;
+            source << input.rdbuf();
+            return source.str();
+        }
+
+        /// @brief Visits the book's XML files in book order, reading and expanding each once.
+        ///
+        /// @details Files reachable from `index.xml` are visited in XInclude
+        /// order (pre-order, before their own includes) with their menu
+        /// hierarchy; without `index.xml` every XML file is visited in path
+        /// order. Each file is read and entity-expanded once and handed to
+        /// @p visitor, so callers do not parse the book a second time.
         ///
         /// @param book_root Root directory of the checked-out book.
         /// @param book_entities Entity definitions loaded from the book.
         /// @param init_system Init system used to select revision-specific titles.
-        /// @return XML file paths in traversal order with their menu paths.
+        /// @param visitor Called once per file, in book order.
         /// @throws std::runtime_error If a traversed XML file cannot be opened.
-        std::vector<OrderedBookFile> ordered_book_files(
+        void visit_book_files(
             const std::filesystem::path &book_root,
             const EntityResolver &book_entities,
-            std::string_view init_system)
+            std::string_view init_system,
+            const BookFileVisitor &visitor)
         {
             namespace fs = std::filesystem;
             const fs::path canonical_root =
                 fs::weakly_canonical(book_root);
-            std::vector<OrderedBookFile> files;
             std::set<fs::path> visited;
 
             std::function<void(const fs::path &, std::vector<std::string>)> visit =
@@ -2189,18 +2231,11 @@ namespace alfs::parser
                 {
                     return;
                 }
-                files.push_back({canonical, menu_path});
-
-                std::ifstream input(canonical);
-                if (!input)
-                    throw std::runtime_error(
-                        "Unable to open book XML file '" + canonical.string() + "'.");
-                std::stringstream source;
-                source << input.rdbuf();
-                const std::string raw_xml = source.str();
+                const std::string raw_xml = read_book_file(canonical);
                 EntityResolver file_entities = book_entities;
                 file_entities.load_inline_doctype(raw_xml, canonical.parent_path());
                 const std::string expanded_xml = file_entities.expand(raw_xml);
+                visitor(OrderedBookFile{canonical, menu_path}, file_entities, expanded_xml);
 
                 pugi::xml_document doc;
                 if (!doc.load_string(expanded_xml.c_str()))
@@ -2266,6 +2301,7 @@ namespace alfs::parser
             }
             else
             {
+                std::vector<OrderedBookFile> files;
                 for (const auto &entry : fs::recursive_directory_iterator(book_root))
                 {
                     if (entry.is_regular_file() && entry.path().extension() == ".xml")
@@ -2276,8 +2312,14 @@ namespace alfs::parser
                 std::sort(files.begin(), files.end(),
                           [](const OrderedBookFile &left, const OrderedBookFile &right)
                           { return left.path < right.path; });
+                for (const OrderedBookFile &file : files)
+                {
+                    const std::string raw_xml = read_book_file(file.path);
+                    EntityResolver file_entities = book_entities;
+                    file_entities.load_inline_doctype(raw_xml, file.path.parent_path());
+                    visitor(file, file_entities, file_entities.expand(raw_xml));
+                }
             }
-            return files;
         }
         /// @brief Trims leading and trailing ASCII whitespace from a string_view.
         ///
@@ -2482,21 +2524,38 @@ namespace alfs::parser
         [[nodiscard]] std::optional<std::string> find_unexpanded_entity(
             std::string_view command)
         {
-            static const std::regex entity_pattern(
-                R"(&([A-Za-z][A-Za-z0-9._-]*);)");
-            const std::string text(command);
-            const auto begin = std::sregex_iterator(
-                text.begin(), text.end(), entity_pattern);
-            const auto end = std::sregex_iterator();
-            for (auto match = begin; match != end; ++match)
+            // Hand-written scanner for &([A-Za-z][A-Za-z0-9._-]*); -- this runs
+            // on every rendered command block, where std::regex dominated.
+            const auto is_name_character = [](char character)
             {
-                const std::string name = (*match)[1].str();
-                if (name == "amp" || name == "lt" || name == "gt" ||
-                    name == "quot" || name == "apos")
+                return std::isalnum(static_cast<unsigned char>(character)) != 0 ||
+                       character == '.' || character == '_' || character == '-';
+            };
+            std::size_t position = command.find('&');
+            while (position != std::string_view::npos)
+            {
+                std::size_t name_end = position + 1;
+                if (name_end < command.size() &&
+                    std::isalpha(static_cast<unsigned char>(command[name_end])) != 0)
                 {
-                    continue;
+                    while (name_end < command.size() && is_name_character(command[name_end]))
+                    {
+                        ++name_end;
+                    }
+                    if (name_end < command.size() && command[name_end] == ';')
+                    {
+                        const std::string_view name =
+                            command.substr(position + 1, name_end - position - 1);
+                        if (name != "amp" && name != "lt" && name != "gt" &&
+                            name != "quot" && name != "apos")
+                        {
+                            return std::string(command.substr(position, name_end + 1 - position));
+                        }
+                        position = command.find('&', name_end + 1);
+                        continue;
+                    }
                 }
-                return match->str();
+                position = command.find('&', position + 1);
             }
             return std::nullopt;
         }
@@ -2786,7 +2845,10 @@ namespace alfs::parser
                 {
                     static const std::regex test_log_inspection(
                         R"(^\s*grep\s[^\n|;&]*\.log\s*$)");
-                    if (std::regex_match(cmd_block, test_log_inspection))
+                    const std::size_t first_word = cmd_block.find_first_not_of(" \t\n\v\f\r");
+                    if (first_word != std::string::npos &&
+                        cmd_block.compare(first_word, 4, "grep") == 0 &&
+                        std::regex_match(cmd_block, test_log_inspection))
                     {
                         step.role = CommandRole::Test;
                         step.allow_failure = true;
@@ -3054,20 +3116,14 @@ namespace alfs::parser
         entities.load_book_entities(book_root);
         std::unordered_set<std::string> known_node_ids;
 
-        for (const auto &[path, menu_path] : ordered_book_files(book_root, entities, init_system_))
+        const auto load_file = [&](const OrderedBookFile &file,
+                                   const EntityResolver &file_entities,
+                                   const std::string &page_xml)
         {
-            std::ifstream in(path);
-            if (!in)
-                throw std::runtime_error(
-                    "Unable to open book XML file '" + path.string() + "'.");
-            std::stringstream buf;
-            buf << in.rdbuf();
-            std::string raw_xml = buf.str();
-
-            EntityResolver file_entities = entities;
-            file_entities.load_inline_doctype(raw_xml, path.parent_path());
-            std::string expanded = file_entities.expand(raw_xml);
-            expanded = expand_installation_xincludes(expanded, path, file_entities);
+            const std::filesystem::path &path = file.path;
+            const std::vector<std::string> &menu_path = file.menu_path;
+            const std::string expanded =
+                expand_installation_xincludes(page_xml, path, file_entities);
 
             const std::filesystem::path canonical_root =
                 std::filesystem::weakly_canonical(book_root);
@@ -3185,7 +3241,8 @@ namespace alfs::parser
                     results.push_back(std::move(reference));
                 }
             }
-        }
+        };
+        visit_book_files(book_root, entities, init_system_, load_file);
 
         std::unordered_map<std::string, SourceArtifact> init_script_tarballs;
         for (const PackageNode &candidate : results)

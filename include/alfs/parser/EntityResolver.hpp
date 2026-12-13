@@ -1,8 +1,10 @@
 #pragma once
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace alfs::parser
 {
@@ -63,25 +65,82 @@ namespace alfs::parser
         std::string expand(const std::string &raw_xml) const;
 
     private:
-        /// @brief Parses declarations and evaluates nested conditional marked sections.
+        /// @brief One parsed entity-file statement (declaration, external reference,
+        /// or conditional section); defined in EntityResolver.cpp.
+        struct Statement;
+
+        /// @brief Per-file cache of parsed statements shared by copies of a resolver.
+        class StatementCache;
+
+        /// @brief Entity name to value map; parameter entities carry a `%` prefix.
+        using EntityMap = std::unordered_map<std::string, std::string>;
+
+        /// @brief Parses entity declarations and evaluates nested conditional sections.
         ///
         /// @param content Entity declaration text to parse.
         /// @param base_dir Directory used to resolve external entity paths.
         /// @param mode Controls unconditional vs. conditional section evaluation.
         /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
         void parse_ent_content(
-            const std::string &content,
+            std::string_view content,
             const std::filesystem::path &base_dir,
             ParseMode mode = ParseMode::All);
+
+        /// @brief Applies parsed statements to this resolver.
+        ///
+        /// @param statements Statements produced from one entity file or subset.
+        /// @param mode Controls unconditional vs. conditional section evaluation.
+        /// @throws std::filesystem::filesystem_error If an external file cannot be read.
+        void execute_statements(const std::vector<Statement> &statements, ParseMode mode);
+
+        /// @brief Looks up an entity in this resolver and its frozen parent layer.
+        ///
+        /// @param name Entity name, with a `%` prefix for parameter entities.
+        /// @return Pointer to the visible value, or nullptr when undeclared.
+        /// @throws None.
+        [[nodiscard]] const std::string *find_entity(const std::string &name) const;
+
+        /// @brief Declares or overrides an entity value.
+        ///
+        /// @details A value equal to the inherited one is not copied into the
+        /// local layer, so re-reading shared entity files from page DOCTYPEs
+        /// stays cheap.
+        ///
+        /// @param name Entity name, with a `%` prefix for parameter entities.
+        /// @param value Replacement text.
+        /// @throws std::bad_alloc If the local layer cannot grow.
+        void assign_entity(const std::string &name, std::string value);
+
+        /// @brief Declares an entity only when no visible value exists yet.
+        ///
+        /// @param name Entity name.
+        /// @param value Default replacement text.
+        /// @throws std::bad_alloc If the local layer cannot grow.
+        void assign_default_entity(const std::string &name, std::string value);
+
+        /// @brief Moves the local layer into an immutable shared layer.
+        ///
+        /// @details Copies made afterwards (one per book page) share the frozen
+        /// book entities instead of duplicating them.
+        ///
+        /// @throws std::bad_alloc If the merged layer cannot be allocated.
+        void freeze();
 
         /// @brief Whether set_init_system() pinned the init revision switches.
         bool init_system_pinned_ = false;
 
-        /// @brief Maps entity names to values, with defaults for init and branch revisions.
-        std::unordered_map<std::string, std::string> entities_{
+        /// @brief Immutable entities shared with copies of this resolver.
+        std::shared_ptr<const EntityMap> frozen_entities_;
+
+        /// @brief Entities declared since the last freeze, with defaults for
+        /// init and branch revisions.
+        EntityMap entities_{
             {"%systemd", "INCLUDE"},
             {"%sysv", "IGNORE"},
             {"%development", "INCLUDE"},
             {"%release", "IGNORE"}};
+
+        /// @brief Parsed entity files keyed by normalized path, shared by copies.
+        std::shared_ptr<StatementCache> statement_cache_;
     };
 } // namespace alfs::parser

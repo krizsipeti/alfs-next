@@ -131,6 +131,48 @@ int main()
     assert(explicit_version_entities.expand("&version;") == "12.3-systemd");
     assert(explicit_version_entities.expand("&releasedate;") == "March 1st, 2025");
 
+    // Page copies share the frozen book entities: overrides stay local, a
+    // page DOCTYPE re-including the book's entity file replays it in order
+    // (later declarations win), and repeated identical replays stay correct.
+    const auto layered_root = temp_root / "layered-entities";
+    fs::create_directories(layered_root / "chapter");
+    {
+        std::ofstream general(layered_root / "general.ent");
+        general << R"ENTITY(<!ENTITY shared "book">
+<![ %development; [
+  <!ENTITY branch "development">
+]]>
+)ENTITY";
+    }
+    alfs::parser::EntityResolver layered_book;
+    layered_book.load_book_entities(layered_root);
+    const std::string page_doctype_prefix =
+        "<!DOCTYPE sect1 [\n"
+        "  <!ENTITY % general-entities SYSTEM \"../general.ent\">\n";
+    for (int page = 0; page < 2; ++page)
+    {
+        alfs::parser::EntityResolver plain_page = layered_book;
+        plain_page.load_inline_doctype(
+            page_doctype_prefix + "]>\n<sect1/>", layered_root / "chapter");
+        assert(plain_page.expand("&shared;/&branch;") == "book/development");
+    }
+    alfs::parser::EntityResolver overriding_page = layered_book;
+    overriding_page.load_inline_doctype(
+        "<!DOCTYPE sect1 [\n"
+        "  <!ENTITY shared \"page\">\n"
+        "  <!ENTITY % general-entities SYSTEM \"../general.ent\">\n"
+        "  <!ENTITY local \"only-here\">\n"
+        "]>\n<sect1/>",
+        layered_root / "chapter");
+    assert(overriding_page.expand("&shared;") == "book");
+    assert(overriding_page.expand("&local;") == "only-here");
+    alfs::parser::EntityResolver late_override_page = layered_book;
+    late_override_page.load_inline_doctype(
+        page_doctype_prefix + "  <!ENTITY shared \"late\">\n]>\n<sect1/>",
+        layered_root / "chapter");
+    assert(late_override_page.expand("&shared;") == "late");
+    assert(layered_book.expand("&shared;|&local;") == "book|&local;");
+
     {
         std::ofstream index(temp_root / "index.xml");
         index << R"(<book xmlns:xi="http://www.w3.org/2001/XInclude">
@@ -1370,6 +1412,35 @@ EOF</userinput></screen>
     }
     require(unexpanded_entity_rejected,
             "Unexpanded XML entities in <userinput> must be rejected");
+
+    // Predefined entities, shell "&&", "&9;", and a bare "&" are not entity references.
+    const auto shell_ampersands = blfs_loader->parse_package_xml(R"(
+<sect1 id="shell-ampersand-test">
+  <title>Shell Ampersand Test</title>
+  <sect2 role="installation">
+    <screen><userinput>echo a &amp;&amp; b &amp;amp; &amp;lt;x&amp;gt; &amp;quot;&amp;apos; &amp;9; &amp; ;</userinput></screen>
+  </sect2>
+</sect1>)");
+    require(shell_ampersands && !shell_ampersands->steps.empty(),
+            "Predefined entities and shell ampersands must not be rejected");
+
+    std::string adjacent_entity_message;
+    try
+    {
+        (void)blfs_loader->parse_package_xml(R"(
+<sect1 id="adjacent-entity-test">
+  <title>Adjacent Entity Test</title>
+  <sect2 role="installation">
+    <screen><userinput>echo &amp;amp;&amp;bad.name-1;</userinput></screen>
+  </sect2>
+</sect1>)");
+    }
+    catch (const std::runtime_error &error)
+    {
+        adjacent_entity_message = error.what();
+    }
+    require(adjacent_entity_message.find("'&bad.name-1;'") != std::string::npos,
+            "An unknown entity directly after a predefined one must be reported");
 
     // Test BookLoader::load_custom_packages + DependencyResolver integration
     const fs::path custom_toml = temp_root / "custom_packages.toml";
