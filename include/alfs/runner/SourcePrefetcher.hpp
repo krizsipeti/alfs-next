@@ -20,6 +20,10 @@ struct PrefetchOptions
     std::filesystem::path source_cache_dir;
     /// @brief Original URL prefixes mapped to replacement mirror prefixes.
     std::map<std::string, std::string> mirrors;
+    /// @brief Extra download attempts after a transient failure.
+    int download_retries = 4;
+    /// @brief Seconds a download may spend connecting to a server.
+    long download_timeout = 30;
     /// @brief Number of concurrent workers, clamped to the range [1, 16].
     std::size_t parallel_jobs = 4;
     /// @brief Verifies local files and cache entries without network transfers.

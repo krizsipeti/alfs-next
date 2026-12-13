@@ -7,6 +7,7 @@
 #include "alfs/parser/HostRequirements.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/KernelFirmware.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
@@ -290,6 +291,13 @@ Executor::PlanRun::PlanRun(Executor &executor, const core::BuildPlan &plan)
                 "Configured kernel .config file does not exist or is not a regular file: " +
                 configured_kernel_->string());
         }
+    }
+    if (!plan_.system.fstab_file.empty() &&
+        !std::filesystem::is_regular_file(
+            std::filesystem::absolute(plan_.system.fstab_file).lexically_normal()))
+    {
+        throw std::runtime_error("Configured fstab file does not exist or is not a regular file: " +
+                                 plan_.system.fstab_file);
     }
     if (opts_.resume)
     {
@@ -697,7 +705,7 @@ void Executor::PlanRun::print_dry_run_node(const NodeRun &run) const
                   << opts_.sources_dir.string() << "\n";
     }
     bool kernel_config_logged = false;
-    const std::string kernel_tree =
+    const std::string source_tree =
         run.primary_archive
             ? (opts_.sources_dir / detail::archive_stem(run.primary_archive->filename)).string()
             : std::string("extracted kernel tree");
@@ -710,12 +718,12 @@ void Executor::PlanRun::print_dry_run_node(const NodeRun &run) const
         if (configured_kernel_)
         {
             std::cout << "[DRY-RUN KERNEL-CONFIG] Copy " << configured_kernel_->string() << " to "
-                      << (std::filesystem::path(kernel_tree) / ".config").string()
+                      << (std::filesystem::path(source_tree) / ".config").string()
                       << " and run make olddefconfig\n";
         }
         else
         {
-            std::cout << "[DRY-RUN KERNEL-CONFIG] Run make defconfig in " << kernel_tree << "\n";
+            std::cout << "[DRY-RUN KERNEL-CONFIG] Run make defconfig in " << source_tree << "\n";
         }
         kernel_config_logged = true;
     };
@@ -744,6 +752,11 @@ void Executor::PlanRun::print_dry_run_node(const NodeRun &run) const
             }
         }
     }
+    if (keeps_build_tree(run))
+    {
+        std::cout << "[DRY-RUN KEEP-TREE] Move " << source_tree << " to /usr/src/"
+                  << detail::archive_stem(run.primary_archive->filename) << "\n";
+    }
     if (run.kernel_node)
     {
         stage_kernel_firmware(run, true);
@@ -767,6 +780,14 @@ void Executor::PlanRun::stage_kernel_firmware(const NodeRun &run, bool dry_run) 
     firmware_options.rootfs_dir = opts_.rootfs_dir;
     firmware_options.source_cache_dir = opts_.source_cache_dir;
     firmware_options.dry_run = dry_run;
+    firmware_options.downloader =
+        [this](const std::string &url, const std::filesystem::path &part_path)
+    {
+        HttpDownloadOptions download;
+        download.connect_timeout_seconds = opts_.download_timeout;
+        download.retries = opts_.download_retries;
+        return http_download(url, part_path, download).ok;
+    };
     ensure_kernel_firmware(firmware_config, firmware_options);
 }
 

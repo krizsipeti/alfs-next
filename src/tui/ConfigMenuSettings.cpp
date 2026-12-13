@@ -22,15 +22,22 @@ void ConfigMenu::Session::build_system_controls()
     timezone_input_ = Input(&timezone_, "Region/City", mc_input_option());
     locale_input_ = Input(&locale_, "C.UTF-8", mc_input_option());
     keymap_input_ = Input(&keymap_, "us", mc_input_option());
+    console_font_input_ = Input(&console_font_, "Lat2-Terminus16", mc_input_option());
+    console_loglevel_input_ = Input(&console_loglevel_text_, "0 = default", mc_input_option());
+    make_choice_selector("SELECT LOCALE SET", "Glibc locales", locale_set_values_,
+                         locale_set_labels_, locale_set_descriptions_, selected_locale_set_,
+                         locale_set_selector_text_, {}, locale_set_selector_);
     paper_size_input_ = Input(&paper_size_, "A4 or letter", mc_input_option());
     network_device_input_ = Input(&network_device_, "enp0s3 or eth0", mc_input_option());
     ip_address_input_ = Input(&ip_address_, "192.168.1.10/24", mc_input_option());
     gateway_input_ = Input(&gateway_, "192.168.1.1", mc_input_option());
     dns_server_input_ = Input(&dns_server_, "1.1.1.1", mc_input_option());
+    secondary_dns_server_input_ = Input(&secondary_dns_server_, "9.9.9.9", mc_input_option());
     domain_name_input_ = Input(&domain_name_, "localdomain", mc_input_option());
     kernel_config_input_ = Input(&kernel_config_, "/path/to/.config", mc_input_option());
     root_device_input_ = Input(&root_device_, "/dev/sda2", mc_input_option());
     root_fstype_input_ = Input(&root_fstype_, "ext4", mc_input_option());
+    fstab_file_input_ = Input(&fstab_file_, "/path/to/fstab (optional)", mc_input_option());
 }
 
 /// @brief Creates the dependency toggles and the build, tracking, and packaging controls.
@@ -87,6 +94,9 @@ void ConfigMenu::Session::build_build_controls()
     package_dir_input_ = Input(&config_.package_dir, "./packages", mc_input_option());
     temp_system_output_input_ =
         Input(&config_.temp_system_output, "./alfs-temp-system.tar.zst", mc_input_option());
+    keep_build_trees_input_ = Input(&keep_build_trees_text_, "linux", mc_input_option());
+    download_retries_input_ = Input(&download_retries_text_, "4", mc_input_option());
+    download_timeout_input_ = Input(&download_timeout_text_, "30", mc_input_option());
 }
 
 /// @brief Creates the optimization preset selector and the custom flag inputs.
@@ -264,10 +274,10 @@ Component ConfigMenu::Session::make_dependencies_page()
 /// @throws None.
 Component ConfigMenu::Session::make_build_settings_page()
 {
-    auto build_settings_page_content =
-        Container::Vertical({settings_back_menus_[2], jobs_input_, test_level_selector_,
-                             toggle_track_files_, track_method_visible_, toggle_del_la_files_,
-                             toggle_strip_binaries_, package_format_selector_});
+    auto build_settings_page_content = Container::Vertical(
+        {settings_back_menus_[2], jobs_input_, test_level_selector_, keep_build_trees_input_,
+         toggle_track_files_, track_method_visible_, toggle_del_la_files_, toggle_strip_binaries_,
+         package_format_selector_});
     return Renderer(
         build_settings_page_content,
         [this]
@@ -276,6 +286,7 @@ Component ConfigMenu::Session::make_build_settings_page()
                              text("  *** Compilation & Testing ***") | color(Color::Yellow) | bold,
                              render_input_row("Parallel jobs:", jobs_input_),
                              test_level_selector_->Render(),
+                             render_input_row("Keep build trees:", keep_build_trees_input_),
                              text("  *** Post-Build & Packaging ***") | color(Color::Yellow) | bold,
                              toggle_track_files_->Render()};
             if (config_.track_files)
@@ -305,7 +316,8 @@ Component ConfigMenu::Session::make_build_layout_page()
         Maybe(temp_system_output_input_, [this] { return config_.save_temp_system; });
     auto build_layout_page_content = Container::Vertical(
         {settings_back_menus_[3], cache_dir_input_, source_cache_dir_input_,
-         toggle_save_temp_system_, temp_system_output_visible, package_dir_visible});
+         download_retries_input_, download_timeout_input_, toggle_save_temp_system_,
+         temp_system_output_visible, package_dir_visible});
     return Renderer(
         build_layout_page_content,
         [this]
@@ -314,6 +326,8 @@ Component ConfigMenu::Session::make_build_layout_page()
                              text("  *** Source Caches ***") | color(Color::Yellow) | bold,
                              render_input_row("Source cache directory:", cache_dir_input_),
                              render_input_row("Prefetched source dir:", source_cache_dir_input_),
+                             render_input_row("Download retries:", download_retries_input_),
+                             render_input_row("Download timeout (s):", download_timeout_input_),
                              text("  *** Outputs & Snapshots ***") | color(Color::Yellow) | bold,
                              toggle_save_temp_system_->Render()};
             if (config_.save_temp_system)
@@ -383,9 +397,10 @@ Component ConfigMenu::Session::make_optimization_page()
 Component ConfigMenu::Session::make_system_page()
 {
     auto system_page_content = Container::Vertical(
-        {settings_back_menus_[5], hostname_input_, timezone_input_, locale_input_, keymap_input_,
+        {settings_back_menus_[5], hostname_input_, timezone_input_, locale_input_,
+         locale_set_selector_, keymap_input_, console_font_input_, console_loglevel_input_,
          paper_size_input_, network_device_input_, ip_address_input_, gateway_input_,
-         dns_server_input_, domain_name_input_});
+         dns_server_input_, secondary_dns_server_input_, domain_name_input_});
     return Renderer(
         system_page_content,
         [this]
@@ -395,14 +410,17 @@ Component ConfigMenu::Session::make_system_page()
                       text("  *** Host & Locale ***") | color(Color::Yellow) | bold,
                       render_input_row("Hostname:", hostname_input_),
                       render_input_row("Timezone:", timezone_input_),
-                      render_input_row("Locale:", locale_input_),
+                      render_input_row("Locale:", locale_input_), locale_set_selector_->Render(),
                       render_input_row("Console keymap:", keymap_input_),
+                      render_input_row("Console font:", console_font_input_),
+                      render_input_row("Console log level:", console_loglevel_input_),
                       render_input_row("Paper size:", paper_size_input_),
                       text("  *** Network Overrides (systemd) ***") | color(Color::Yellow) | bold,
                       render_input_row("Network device:", network_device_input_),
                       render_input_row("IP address:", ip_address_input_),
                       render_input_row("Gateway:", gateway_input_),
                       render_input_row("DNS server:", dns_server_input_),
+                      render_input_row("Secondary DNS:", secondary_dns_server_input_),
                       render_input_row("Domain name:", domain_name_input_)}) |
                 vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({text("(Top) -> Settings -> System & Locale (Ch. 8-9)") |
@@ -418,8 +436,9 @@ Component ConfigMenu::Session::make_system_page()
 /// @throws None.
 Component ConfigMenu::Session::make_kernel_page()
 {
-    auto kernel_page_content = Container::Vertical(
-        {settings_back_menus_[6], kernel_config_input_, root_device_input_, root_fstype_input_});
+    auto kernel_page_content =
+        Container::Vertical({settings_back_menus_[6], kernel_config_input_, root_device_input_,
+                             root_fstype_input_, fstab_file_input_});
     return Renderer(
         kernel_page_content,
         [this]
@@ -448,7 +467,12 @@ Component ConfigMenu::Session::make_kernel_page()
                                                                          : color(Color::Red)),
                       text("  *** Root Filesystem ***") | color(Color::Yellow) | bold,
                       render_input_row("Root device:", root_device_input_),
-                      render_input_row("Root filesystem type:", root_fstype_input_)}) |
+                      render_input_row("Root filesystem type:", root_fstype_input_),
+                      render_input_row("Custom fstab file:", fstab_file_input_),
+                      text(fstab_file_.empty()
+                               ? "  /etc/fstab is generated from the root device and type."
+                               : "  This file replaces the generated /etc/fstab.") |
+                          dim}) |
                 vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({text("(Top) -> Settings -> Kernel & Storage (Ch. 10)") |
                              color(Color::Yellow) | bold,

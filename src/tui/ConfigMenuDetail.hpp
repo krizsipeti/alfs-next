@@ -177,6 +177,28 @@ int find_choice_index(const std::vector<std::string> &choices, std::string_view 
 /// @throws None.
 std::string format_selector_row(std::string_view label, std::string_view value);
 
+/// @brief Joins list entries with ", " for a text input.
+/// @param values Entries.
+/// @return Comma-separated text.
+/// @throws None.
+std::string join_comma_list(const std::vector<std::string> &values);
+
+/// @brief Splits comma- or space-separated text into trimmed, non-empty entries.
+/// @param text Input text.
+/// @return Entries in order.
+/// @throws None.
+std::vector<std::string> split_comma_list(std::string_view text);
+
+/// @brief Numeric settings parsed while saving.
+struct ParsedNumbers
+{
+    int jobs = 0;
+    std::uint64_t esp_size_mb = 0;
+    int download_retries = 0;
+    int download_timeout = 0;
+    int console_loglevel = 0;
+};
+
 /// @brief Renders a labelled text input row of a settings page.
 /// @param label Setting name shown before the input.
 /// @param input Input component to render.
@@ -294,7 +316,8 @@ private:
     bool save_configuration();
     bool validate_build_settings(std::uint64_t &esp_size_mb);
     bool validate_selection_settings(int &jobs);
-    void apply_settings(std::uint64_t esp_size_mb, int jobs);
+    bool validate_system_settings(detail::ParsedNumbers &numbers);
+    void apply_settings(const detail::ParsedNumbers &numbers);
     void save_and_exit();
     void cancel_and_exit();
 
@@ -328,6 +351,9 @@ private:
     std::string jobs_text_ = std::to_string(config_.jobs);
     std::string cache_dir_ = config_.cache_dir;
     std::string source_cache_dir_ = config_.source_cache_dir;
+    std::string download_retries_text_ = std::to_string(config_.download_retries);
+    std::string download_timeout_text_ = std::to_string(config_.download_timeout);
+    std::string keep_build_trees_text_ = detail::join_comma_list(config_.keep_build_trees);
     std::string image_output_ = config_.image_output;
     std::string image_size_ = config_.image_size;
     std::string image_kernel_cmdline_ = config_.image_kernel_cmdline;
@@ -341,6 +367,10 @@ private:
     std::string timezone_ = config_.timezone;
     std::string locale_ = config_.locale;
     std::string keymap_ = config_.keymap;
+    std::string console_font_ = config_.console_font;
+    std::string console_loglevel_text_ = std::to_string(config_.console_loglevel);
+    std::string fstab_file_ = config_.fstab_file;
+    std::string secondary_dns_server_ = config_.secondary_dns_server;
     std::string paper_size_ = config_.paper_size;
     std::string kernel_config_ = config_.kernel_config;
     std::string root_device_ = config_.root_device;
@@ -406,6 +436,12 @@ private:
     const std::vector<std::string> mta_descriptions_ = {
         "Postfix mail transfer agent", "Sendmail mail transfer agent", "Exim mail transfer agent",
         "Do not select a mail transfer agent"};
+    const std::vector<std::string> locale_set_values_ = {"full", "minimal"};
+    const std::vector<std::string> locale_set_labels_ = {"full (every supported locale)",
+                                                         "minimal (book list + locale)"};
+    const std::vector<std::string> locale_set_descriptions_ = {
+        "make localedata/install-locales (slow, complete)",
+        "The book's test locales plus the configured locale"};
     const std::vector<std::string> image_formats_ = {"raw", "qcow2"};
     const std::vector<std::string> image_format_descriptions_ = {"Raw disk image",
                                                                  "QEMU copy-on-write image"};
@@ -426,6 +462,7 @@ private:
     int selected_package_format_ =
         detail::find_choice_index(package_formats_, config_.package_format);
     int selected_track_method_ = detail::find_choice_index(track_methods_, config_.track_method);
+    int selected_locale_set_ = detail::find_choice_index(locale_set_values_, config_.locale_set);
     int image_format_index_ = detail::find_choice_index(image_formats_, config_.image_format);
     int image_boot_mode_index_ =
         detail::find_choice_index(image_boot_modes_, config_.image_boot_mode);
@@ -439,6 +476,7 @@ private:
     std::string test_level_selector_text_;
     std::string package_format_selector_text_;
     std::string track_method_selector_text_;
+    std::string locale_set_selector_text_;
     std::string image_format_selector_text_;
     std::string image_boot_selector_text_;
     ftxui::Component base_system_selector_;
@@ -449,6 +487,7 @@ private:
     ftxui::Component test_level_selector_;
     ftxui::Component package_format_selector_;
     ftxui::Component track_method_selector_;
+    ftxui::Component locale_set_selector_;
     ftxui::Component image_format_selector_;
     ftxui::Component image_boot_selector_;
     bool updating_optimization_preset_ = false;
@@ -460,10 +499,17 @@ private:
     ftxui::Component jobs_input_;
     ftxui::Component cache_dir_input_;
     ftxui::Component source_cache_dir_input_;
+    ftxui::Component download_retries_input_;
+    ftxui::Component download_timeout_input_;
+    ftxui::Component keep_build_trees_input_;
     ftxui::Component hostname_input_;
     ftxui::Component timezone_input_;
     ftxui::Component locale_input_;
     ftxui::Component keymap_input_;
+    ftxui::Component console_font_input_;
+    ftxui::Component console_loglevel_input_;
+    ftxui::Component fstab_file_input_;
+    ftxui::Component secondary_dns_server_input_;
     ftxui::Component paper_size_input_;
     ftxui::Component network_device_input_;
     ftxui::Component ip_address_input_;

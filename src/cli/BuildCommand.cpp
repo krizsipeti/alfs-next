@@ -79,6 +79,11 @@ void apply_config_defaults(BuildCommandOptions &options, const core::DistroConfi
     }
     build.source_cache_dir = config.source_cache_dir;
     build.mirrors = config.mirrors;
+    build.download_retries = config.download_retries;
+    build.download_timeout = config.download_timeout;
+    // Command-line --keep-build-tree entries add to the configured ones.
+    build.keep_build_trees.insert(build.keep_build_trees.begin(), config.keep_build_trees.begin(),
+                                  config.keep_build_trees.end());
 }
 
 /// @brief Applies only the command-line build options when no configuration exists.
@@ -182,6 +187,11 @@ Command register_build_command(CLI::App &app)
     options->temp_system_output_option =
         command->add_option("--temp-system-output", build.temp_system_output,
                             "Output path for the temporary Chapter 7 system archive");
+    command
+        ->add_option("--keep-build-tree", build.keep_build_trees,
+                     "Keep this package's build tree under /usr/src (node ID or name; "
+                     "repeatable)")
+        ->allow_extra_args(false);
     command->add_flag("--no-track-files", options->no_track_files,
                       "Disable per-package installed file tracking");
     options->track_method_option =

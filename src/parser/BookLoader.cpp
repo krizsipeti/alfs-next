@@ -2339,11 +2339,69 @@ std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::
 }
 } // namespace
 
+namespace
+{
+/// @brief Adds a `localedef` line for the target locale to the book's minimal locale list.
+///
+/// @details A locale such as `hu_HU.UTF-8` or `de_DE.UTF-8@euro` becomes
+/// `localedef -i hu_HU -f UTF-8 hu_HU.UTF-8`. Locales without a character
+/// set (`C`, `POSIX`), with unexpected characters, or already in the list
+/// are left out.
+///
+/// @param commands The book's `localedef` lines; receives the new line.
+/// @param locale Target locale.
+/// @throws None.
+void append_target_localedef(std::string &commands, const std::string &locale)
+{
+    if (locale.empty() ||
+        std::any_of(
+            locale.begin(), locale.end(), [](unsigned char ch)
+            { return !std::isalnum(ch) && ch != '_' && ch != '.' && ch != '@' && ch != '-'; }))
+    {
+        return;
+    }
+    const std::size_t dot = locale.find('.');
+    if (dot == std::string::npos || dot == 0)
+    {
+        return;
+    }
+    const std::size_t at = locale.find('@', dot);
+    std::string charmap = locale.substr(dot + 1, at == std::string::npos ? at : at - dot - 1);
+    const std::string modifier = at == std::string::npos ? "" : locale.substr(at);
+    std::string upper = charmap;
+    std::transform(upper.begin(), upper.end(), upper.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+    if (upper == "UTF8" || upper == "UTF-8")
+    {
+        charmap = "UTF-8";
+    }
+    if (charmap.empty())
+    {
+        return;
+    }
+    std::istringstream lines(commands);
+    for (std::string line; std::getline(lines, line);)
+    {
+        if (line.ends_with(" " + locale))
+        {
+            return;
+        }
+    }
+    if (!commands.empty() && commands.back() != '\n')
+    {
+        commands.push_back('\n');
+    }
+    commands +=
+        "localedef -i " + locale.substr(0, dot) + modifier + " -f " + charmap + " " + locale;
+}
+} // namespace
+
 BookLoader::BookLoader(std::unique_ptr<const BookPolicy> policy, std::string init_system,
-                       std::string paper_size)
+                       std::string paper_size, LocaleSelection locales)
     : policy_(std::move(policy))
     , init_system_(std::move(init_system))
     , paper_size_(std::move(paper_size))
+    , locales_(std::move(locales))
 {
     if (!policy_)
         throw std::invalid_argument("Book policy must not be null");
@@ -2581,8 +2639,17 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
             {
                 continue;
             }
-            if (std::string_view(ui_node.parent().attribute("role").as_string()) == "nodump" ||
-                std::string_view(ui_node.attribute("role").as_string()) == "nodump")
+            const std::string_view remap = ui_node.attribute("remap").as_string();
+            const bool minimal_locales = locales_.set == "minimal";
+            // A minimal locale set swaps glibc's full install for the book's test list.
+            const bool wanted_locale_list = minimal_locales && remap == "locale-test";
+            if (!wanted_locale_list &&
+                (std::string_view(ui_node.parent().attribute("role").as_string()) == "nodump" ||
+                 std::string_view(ui_node.attribute("role").as_string()) == "nodump"))
+            {
+                continue;
+            }
+            if (minimal_locales && remap == "locale-full")
             {
                 continue;
             }
@@ -2598,6 +2665,10 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
             {
                 throw std::runtime_error("Unexpanded XML entity '" + *unexpanded +
                                          "' in build command for " + node.node_id + ".");
+            }
+            if (wanted_locale_list)
+            {
+                append_target_localedef(cmd_block, locales_.locale);
             }
 
             // A bare "grep ... *.log" only inspects test-suite logs (for

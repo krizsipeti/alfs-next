@@ -230,6 +230,11 @@ void configure_build(AddOptions &options, const core::DistroConfig &config,
     }
     build.source_cache_dir = config.source_cache_dir;
     build.mirrors = config.mirrors;
+    build.download_retries = config.download_retries;
+    build.download_timeout = config.download_timeout;
+    // Command-line --keep-build-tree entries add to the configured ones.
+    build.keep_build_trees.insert(build.keep_build_trees.begin(), config.keep_build_trees.begin(),
+                                  config.keep_build_trees.end());
     build.resume = true;
     build.save_temp_system = false;
     // run_add() checked require_existing_system(), so the base system is there.
@@ -380,6 +385,11 @@ Command register_add_command(CLI::App &app)
     command->add_flag("--del-la-files", build.del_la_files,
                       "Remove obsolete .la files after chroot builds");
     command->add_flag("--strip", build.strip_binaries, "Strip debug symbols after package builds");
+    command
+        ->add_option("--keep-build-tree", build.keep_build_trees,
+                     "Keep this package's build tree under /usr/src (node ID or name; "
+                     "repeatable)")
+        ->allow_extra_args(false);
     command->add_flag("--no-track-files", options->no_track_files,
                       "Disable installed-file tracking");
     options->track_method_option =

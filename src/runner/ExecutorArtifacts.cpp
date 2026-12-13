@@ -404,12 +404,13 @@ void ensure_curl_initialized()
 /// @param output_mutex Mutex protecting shared terminal progress output.
 /// @param completed_count Atomic counter for artifacts whose transfers completed.
 /// @param total_count Total number of missing artifacts in the download batch.
+/// @param options Build options with the retry count and connect timeout.
 /// @return None.
 /// @throws std::runtime_error If the transfer or temporary-file operation fails.
 void download_artifact(const core::PackageNode &node, const core::SourceArtifact &artifact,
                        const std::string &url, const std::filesystem::path &part_path,
                        std::mutex &output_mutex, std::atomic_size_t &completed_count,
-                       size_t total_count)
+                       size_t total_count, const BuildOptions &options)
 {
     ensure_curl_initialized();
 
@@ -432,8 +433,9 @@ void download_artifact(const core::PackageNode &node, const core::SourceArtifact
                   << std::flush;
     }
 
-    static constexpr int max_attempts = 5;
-    static constexpr std::array<long long, max_attempts - 1> retry_backoff_seconds{2, 5, 12, 25};
+    const int max_attempts = std::max(0, options.download_retries) + 1;
+    // Waits before the 1st, 2nd, ... retry; later retries reuse the last wait.
+    static constexpr std::array<long long, 4> retry_backoff_seconds{2, 5, 12, 25};
     static constexpr std::array<std::string_view, 4> user_agents = {
         "Wget/1.21.4", "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0",
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -478,7 +480,7 @@ void download_artifact(const core::PackageNode &node, const core::SourceArtifact
         curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
         curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 30L);
+        curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, options.download_timeout);
         curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_LIMIT, 1024L);
         curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_TIME, 45L);
         curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 900L);
@@ -553,7 +555,8 @@ void download_artifact(const core::PackageNode &node, const core::SourceArtifact
 
         if (attempt < max_attempts && is_retryable_curl_error(last_code, last_http_code))
         {
-            long long retry_delay = retry_backoff_seconds[static_cast<std::size_t>(attempt - 1)];
+            long long retry_delay = retry_backoff_seconds[std::min(
+                static_cast<std::size_t>(attempt - 1), retry_backoff_seconds.size() - 1)];
             if (last_http_code == 429 || last_http_code == 503)
             {
                 curl_off_t retry_after = 0;
@@ -910,7 +913,7 @@ void prepare_node_artifacts(const core::PackageNode &node, const BuildOptions &o
                             {
                                 download_artifact(node, **source_reference, candidate_url,
                                                   part_path, download_output_mutex, completed_count,
-                                                  missing_artifacts.size());
+                                                  missing_artifacts.size(), options);
                                 downloaded_any_candidate = true;
                                 break;
                             }

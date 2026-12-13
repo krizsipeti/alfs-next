@@ -28,6 +28,12 @@ struct BuildOptions
     std::filesystem::path source_cache_dir;
     /// @brief Original URL prefixes mapped to replacement mirror prefixes.
     std::map<std::string, std::string> mirrors;
+    /// @brief Extra download attempts after a transient failure.
+    int download_retries = 4;
+    /// @brief Seconds a download may spend connecting to a server.
+    long download_timeout = 30;
+    /// @brief Packages (node IDs or names) whose build tree is moved to /usr/src after a build.
+    std::vector<std::string> keep_build_trees;
     int jobs = 4;
     /// @brief Package test selection: none, critical toolchain packages, or all packages.
     std::string test_level = "none";
@@ -100,6 +106,7 @@ private:
 
     void validate_plan(const core::BuildPlan &plan);
     void validate_live_plan(const core::BuildPlan &plan);
+    void warn_unmatched_kept_trees(const core::BuildPlan &plan) const;
     bool overlay_tracking_available(const std::vector<std::string> &submounts);
 
     BuildOptions opts_;

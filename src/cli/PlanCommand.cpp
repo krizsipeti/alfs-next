@@ -65,7 +65,11 @@ void copy_system_settings(const core::DistroConfig &config, core::SystemConfig &
     system.ip_address = config.ip_address;
     system.gateway = config.gateway;
     system.dns_server = config.dns_server;
+    system.secondary_dns_server = config.secondary_dns_server;
     system.domain_name = config.domain_name;
+    system.console_font = config.console_font;
+    system.console_loglevel = config.console_loglevel;
+    system.fstab_file = config.fstab_file;
 }
 
 /// @brief Records the checked-out commit of every book repository in the plan.

@@ -1740,6 +1740,54 @@ done</userinput></screen>
         }
     }
 
+    // locale_set: "minimal" swaps glibc's full locale install for the book's test list.
+    {
+        const std::string glibc_page = R"(<sect1 id="ch-system-glibc"><title>Glibc</title>
+  <sect2 role="package"/>
+  <sect2 role="installation">
+<screen><userinput>make</userinput></screen>
+<screen role="nodump"><userinput remap="locale-test">localedef -i C -f UTF-8 C.UTF-8
+localedef -i en_US -f UTF-8 en_US.UTF-8</userinput></screen>
+<screen><userinput remap="locale-full">make localedata/install-locales</userinput></screen>
+  </sect2>
+</sect1>)";
+        const auto all_commands = [](const alfs::core::PackageNode &node)
+        {
+            std::string text;
+            for (const auto &step : node.steps)
+                for (const auto &command : step.commands)
+                    text += command + "\n";
+            return text;
+        };
+        const auto full = alfs::parser::make_book_loader(alfs::core::BookSource::LFS)
+                              ->parse_package_xml(glibc_page);
+        assert(full);
+        const std::string full_commands = all_commands(*full);
+        assert(full_commands.find("make localedata/install-locales") != std::string::npos);
+        assert(full_commands.find("localedef") == std::string::npos);
+        for (const auto &[locale, expected] :
+             {std::pair<std::string, std::string>{"hu_HU.UTF-8",
+                                                  "localedef -i hu_HU -f UTF-8 hu_HU.UTF-8"},
+              {"de_DE.utf8@euro", "localedef -i de_DE@euro -f UTF-8 de_DE.utf8@euro"},
+              {"en_US.UTF-8", ""},
+              {"C", ""},
+              {"bad;locale.UTF-8", ""}})
+        {
+            const auto minimal =
+                alfs::parser::make_book_loader(alfs::core::BookSource::LFS, "systemd", "A4",
+                                               {"minimal", locale})
+                    ->parse_package_xml(glibc_page);
+            assert(minimal);
+            const std::string commands = all_commands(*minimal);
+            assert(commands.find("install-locales") == std::string::npos);
+            assert(commands.find("localedef -i en_US -f UTF-8 en_US.UTF-8") != std::string::npos);
+            if (expected.empty())
+                assert(std::count(commands.begin(), commands.end(), '\n') == 3);
+            else
+                assert(commands.find(expected) != std::string::npos);
+        }
+    }
+
     std::cout << "Book order test passed!\n";
     return 0;
 }

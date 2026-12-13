@@ -59,6 +59,15 @@ struct DistroConfig
     /// `SRC_ARCHIVE` variable of `jhalfs`): every entry is checksum-verified before
     /// it is copied into the sources directory.
     std::string source_cache_dir;
+    /// @brief Extra download attempts after a transient failure (0-20).
+    int download_retries = 4;
+    /// @brief Seconds a download may spend connecting to a server (1-600).
+    int download_timeout = 30;
+    /// @brief Packages whose build tree is kept under /usr/src after a successful build.
+    ///
+    /// Entries are node IDs (`lfs:ch-bootable-kernel`) or package names (`linux`),
+    /// matched case-insensitively.
+    std::vector<std::string> keep_build_trees;
 
     /// @brief Original URL prefixes mapped to replacement mirror prefixes.
     ///
@@ -143,6 +152,20 @@ struct DistroConfig
     std::string keymap = "us";
     std::string paper_size = "A4";
     std::string kernel_config;
+    /// @brief Glibc locales to install: "full" (every supported locale) or "minimal".
+    std::string locale_set = "full";
+    /// @brief Optional console font (for example `Lat2-Terminus16`).
+    std::string console_font;
+    /// @brief Kernel console log level 1-8, or 0 to keep the kernel default.
+    int console_loglevel = 0;
+    /// @brief Optional host file installed as the target's /etc/fstab.
+    std::string fstab_file;
+    /// @brief Whether console_font was explicitly present in the loaded TOML.
+    bool console_font_configured = false;
+    /// @brief Whether console_loglevel was explicitly present in the loaded TOML.
+    bool console_loglevel_configured = false;
+    /// @brief Whether fstab_file was explicitly present in the loaded TOML.
+    bool fstab_file_configured = false;
     /// @brief Whether hostname was explicitly present in the loaded TOML.
     bool hostname_configured = false;
     /// @brief Whether timezone was explicitly present in the loaded TOML.
@@ -166,6 +189,8 @@ struct DistroConfig
     std::string gateway;
     /// @brief Optional DNS server override.
     std::string dns_server;
+    /// @brief Optional secondary DNS server override.
+    std::string secondary_dns_server;
     /// @brief Optional DNS domain-name override.
     std::string domain_name;
     /// @brief Whether network_device was explicitly present in the loaded TOML.
@@ -176,6 +201,8 @@ struct DistroConfig
     bool gateway_configured = false;
     /// @brief Whether dns_server was explicitly present in the loaded TOML.
     bool dns_server_configured = false;
+    /// @brief Whether secondary_dns_server was explicitly present in the loaded TOML.
+    bool secondary_dns_server_configured = false;
     /// @brief Whether domain_name was explicitly present in the loaded TOML.
     bool domain_name_configured = false;
 

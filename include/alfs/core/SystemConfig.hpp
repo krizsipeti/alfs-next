@@ -26,13 +26,22 @@ struct SystemConfig
     std::string gateway;
     /// @brief Optional DNS server.
     std::string dns_server;
+    /// @brief Optional secondary DNS server.
+    std::string secondary_dns_server;
     /// @brief Optional DNS domain name.
     std::string domain_name;
+    /// @brief Optional console font.
+    std::string console_font;
+    /// @brief Kernel console log level 1-8, or 0 for the kernel default.
+    int console_loglevel = 0;
+    /// @brief Optional host file installed as /etc/fstab.
+    std::string fstab_file;
 
     NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(SystemConfig, hostname, timezone, locale, keymap,
                                                 paper_size, kernel_config, root_device, root_fstype,
                                                 network_device, ip_address, gateway, dns_server,
-                                                domain_name)
+                                                secondary_dns_server, domain_name, console_font,
+                                                console_loglevel, fstab_file)
 };
 
 } // namespace alfs::core

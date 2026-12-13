@@ -128,6 +128,14 @@ void apply_systemd_network_overrides(const std::filesystem::path &rootfs,
         network_replacements.emplace_back("192.168.0.2/24", system.ip_address);
         network_replacements.emplace_back("192.168.0.2", system.ip_address);
     }
+    if (!system.dns_server.empty())
+    {
+        // Before the gateway: the book's example uses one address for both.
+        std::string dns_lines = "DNS=" + system.dns_server;
+        if (!system.secondary_dns_server.empty())
+            dns_lines += "\nDNS=" + system.secondary_dns_server;
+        network_replacements.emplace_back("DNS=192.168.0.1", dns_lines);
+    }
     if (!system.gateway.empty())
         network_replacements.emplace_back("192.168.0.1", system.gateway);
 
@@ -168,7 +176,14 @@ void apply_systemd_network_overrides(const std::filesystem::path &rootfs,
 
     std::vector<std::pair<std::string, std::string>> resolver_replacements;
     if (!system.dns_server.empty())
+    {
         resolver_replacements.emplace_back("192.168.0.1", system.dns_server);
+        resolver_replacements.emplace_back("<IP address of your primary nameserver>",
+                                           system.dns_server);
+    }
+    if (!system.secondary_dns_server.empty())
+        resolver_replacements.emplace_back("<IP address of your secondary nameserver>",
+                                           system.secondary_dns_server);
     if (!system.domain_name.empty())
         resolver_replacements.emplace_back("<Your Domain Name>", system.domain_name);
     if (!resolver_replacements.empty())
@@ -241,6 +256,110 @@ std::string release_id(std::string_view name)
     return result.empty() ? "custom-lfs" : result;
 }
 
+/// @brief Writes the DNS servers for the target's resolver when one is configured.
+///
+/// @details SysV systems get a static /etc/resolv.conf, systemd systems a
+/// systemd-resolved drop-in. Existing files are left alone.
+///
+/// @param etc Target /etc directory.
+/// @param plan Plan with the init system and DNS settings.
+/// @throws std::runtime_error If a file cannot be written.
+void write_resolver_configuration(const std::filesystem::path &etc, const core::BuildPlan &plan)
+{
+    const core::SystemConfig &system = plan.system;
+    if (system.dns_server.empty())
+        return;
+    if (plan.init_system == "systemd")
+    {
+        std::string contents = "[Resolve]\nDNS=" + system.dns_server;
+        if (!system.secondary_dns_server.empty())
+            contents += " " + system.secondary_dns_server;
+        contents += "\n";
+        if (!system.domain_name.empty())
+            contents += "Domains=" + system.domain_name + "\n";
+        write_file_if_missing(etc / "systemd" / "resolved.conf.d" / "50-alfs-dns.conf", contents);
+        return;
+    }
+    std::string contents;
+    if (!system.domain_name.empty())
+        contents += "domain " + system.domain_name + "\n";
+    contents += "nameserver " + system.dns_server + "\n";
+    if (!system.secondary_dns_server.empty())
+        contents += "nameserver " + system.secondary_dns_server + "\n";
+    write_file_if_missing(etc / "resolv.conf", contents);
+}
+
+/// @brief Writes the console keymap, font, and kernel console log level.
+///
+/// @details systemd reads /etc/vconsole.conf, and the log level goes to a
+/// sysctl drop-in; the SysV bootscripts read /etc/sysconfig/console.
+/// Existing files are left alone.
+///
+/// @param etc Target /etc directory.
+/// @param plan Plan with the init system and console settings.
+/// @param keymap Effective keymap.
+/// @param locale Effective locale; a UTF-8 locale turns on SysV Unicode mode.
+/// @throws std::runtime_error If the font is unsafe or a file cannot be written.
+void write_console_configuration(const std::filesystem::path &etc, const core::BuildPlan &plan,
+                                 const std::string &keymap, const std::string &locale)
+{
+    const core::SystemConfig &system = plan.system;
+    const std::string &font = system.console_font;
+    if (std::any_of(font.begin(), font.end(),
+                    [](unsigned char ch)
+                    {
+                        return !std::isalnum(ch) && ch != '.' && ch != '_' && ch != '-' &&
+                               ch != '+' && ch != '/';
+                    }))
+        throw std::runtime_error("Configured console font must contain only letters, digits, "
+                                 "and . _ - + / characters.");
+    if (system.console_loglevel < 0 || system.console_loglevel > 8)
+        throw std::runtime_error("Configured console log level must be 1 to 8, or 0.");
+    const std::string loglevel = std::to_string(system.console_loglevel);
+
+    write_file_if_missing(etc / "vconsole.conf",
+                          "KEYMAP=" + keymap + "\n" + (font.empty() ? "" : "FONT=" + font + "\n"));
+    if (plan.init_system == "systemd")
+    {
+        if (system.console_loglevel > 0)
+            write_file_if_missing(etc / "sysctl.d" / "50-alfs-console-loglevel.conf",
+                                  "kernel.printk = " + loglevel + " 4 1 7\n");
+        return;
+    }
+    std::string locale_upper = locale;
+    std::transform(locale_upper.begin(), locale_upper.end(), locale_upper.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+    const bool unicode = locale_upper.find("UTF-8") != std::string::npos ||
+                         locale_upper.find("UTF8") != std::string::npos;
+    std::string contents =
+        std::string("UNICODE=\"") + (unicode ? "1" : "0") + "\"\n" + "KEYMAP=\"" + keymap + "\"\n";
+    if (!font.empty())
+        contents += "FONT=\"" + font + "\"\n";
+    if (system.console_loglevel > 0)
+        contents += "LOGLEVEL=\"" + loglevel + "\"\n";
+    write_file_if_missing(etc / "sysconfig" / "console", contents);
+}
+
+/// @brief Installs the configured fstab file as the target's /etc/fstab.
+/// @param etc Target /etc directory.
+/// @param fstab_file Host file to install.
+/// @throws std::runtime_error If the file is missing or cannot be copied.
+void install_fstab_file(const std::filesystem::path &etc, const std::string &fstab_file)
+{
+    const std::filesystem::path source = std::filesystem::absolute(fstab_file).lexically_normal();
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(source, error))
+        throw std::runtime_error("Configured fstab file " + source.string() +
+                                 " is not a regular file.");
+    std::filesystem::create_directories(etc, error);
+    if (!error)
+        std::filesystem::copy_file(source, etc / "fstab",
+                                   std::filesystem::copy_options::overwrite_existing, error);
+    if (error)
+        throw std::runtime_error("Unable to install fstab file " + source.string() + ": " +
+                                 error.message());
+}
+
 std::string fstab_field(std::string_view value)
 {
     std::string escaped;
@@ -303,6 +422,7 @@ void write_system_configuration(const std::filesystem::path &rootfs, const core:
           {system.ip_address, "IP address"},
           {system.gateway, "gateway"},
           {system.dns_server, "DNS server"},
+          {system.secondary_dns_server, "secondary DNS server"},
           {system.domain_name, "domain name"}})
     {
         if (value.find_first_of("\r\n") != std::string_view::npos)
@@ -349,7 +469,8 @@ void write_system_configuration(const std::filesystem::path &rootfs, const core:
     }
 
     write_file_if_missing(etc / "locale.conf", "LANG=" + locale + "\n");
-    write_file_if_missing(etc / "vconsole.conf", "KEYMAP=" + keymap + "\n");
+    write_console_configuration(etc, plan, keymap, locale);
+    write_resolver_configuration(etc, plan);
     write_file_if_missing(etc / "os-release",
                           "NAME=" + os_release_quoted(plan.distro_name) + "\n" +
                               "ID=" + release_id(plan.distro_name) + "\n" + "PRETTY_NAME=" +
@@ -369,6 +490,8 @@ void write_system_configuration(const std::filesystem::path &rootfs, const core:
                                            "set convert-meta off\n"
                                            "set output-meta on\n"
                                            "set completion-ignore-case on\n");
+    if (!system.fstab_file.empty())
+        install_fstab_file(etc, system.fstab_file);
     write_file_if_missing(
         etc / "fstab",
         "# file system  mount-point  type     options                 dump fsck\n" +

@@ -37,10 +37,6 @@ namespace
 constexpr std::size_t kMinParallelJobs = 1;
 /// @brief Highest permitted worker count for a parallel prefetch run.
 constexpr std::size_t kMaxParallelJobs = 16;
-/// @brief Number of seconds a download may spend establishing a connection.
-constexpr long kConnectTimeoutSeconds = 30;
-/// @brief Number of retries for transient transfer errors.
-constexpr long kDownloadRetries = 2;
 /// @brief Size of the buffer used while hashing file contents.
 constexpr std::size_t kHashBufferSize = 32768;
 
@@ -193,13 +189,15 @@ bool copy_atomically(const std::filesystem::path &source, const std::filesystem:
 ///
 /// @param url Candidate download URL.
 /// @param part_path Temporary file receiving the transfer.
+/// @param prefetch Prefetch options with the retry count and connect timeout.
 /// @return True when the transfer succeeded.
 /// @throws std::runtime_error If libcurl cannot be initialized.
-bool download_candidate(const std::string &url, const std::filesystem::path &part_path)
+bool download_candidate(const std::string &url, const std::filesystem::path &part_path,
+                        const PrefetchOptions &prefetch)
 {
     HttpDownloadOptions options;
-    options.connect_timeout_seconds = kConnectTimeoutSeconds;
-    options.retries = static_cast<int>(kDownloadRetries);
+    options.connect_timeout_seconds = prefetch.download_timeout;
+    options.retries = prefetch.download_retries;
     return http_download(url, part_path, options).ok;
 }
 
@@ -332,7 +330,7 @@ ArtifactOutcome stage_artifact(const PrefetchOptions &options, const core::Sourc
         bool downloaded = false;
         try
         {
-            downloaded = download_candidate(candidate, part_path) &&
+            downloaded = download_candidate(candidate, part_path, options) &&
                          std::filesystem::is_regular_file(part_path) &&
                          artifact_checksum_matches(artifact, part_path);
         }

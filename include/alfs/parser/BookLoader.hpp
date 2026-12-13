@@ -15,6 +15,16 @@
 namespace alfs::parser
 {
 
+/// @brief Which glibc locales the glibc page installs.
+struct LocaleSelection
+{
+    /// @brief "full" (`make localedata/install-locales`) or "minimal" (the book's
+    ///        `localedef` list plus @ref locale).
+    std::string set = "full";
+    /// @brief Target locale added to a minimal set, such as `hu_HU.UTF-8`.
+    std::string locale;
+};
+
 /// @brief Parses package recipes and ordered content from a single book.
 class BookLoader
 {
@@ -24,8 +34,9 @@ public:
     /// @param policy Book-specific parsing policy.
     /// @param init_system Init system used to filter revision-specific content.
     /// @param paper_size Paper size used when rendering applicable commands.
+    /// @param locales Glibc locales the glibc page installs.
     BookLoader(std::unique_ptr<const BookPolicy> policy, std::string init_system = "systemd",
-               std::string paper_size = "A4");
+               std::string paper_size = "A4", LocaleSelection locales = {});
 
     /// @brief Parses one resolved package XML document.
     ///
@@ -77,6 +88,7 @@ private:
     std::unique_ptr<const BookPolicy> policy_;
     std::string init_system_;
     std::string paper_size_;
+    LocaleSelection locales_;
 
     std::optional<core::PackageNode>
     parse_package_xml_impl(const std::string &resolved_xml_content,

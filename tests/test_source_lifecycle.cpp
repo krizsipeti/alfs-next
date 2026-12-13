@@ -3,6 +3,7 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/runner/BuildTreeKeeper.hpp"
 #include "alfs/runner/Executor.hpp"
 
 #include <nlohmann/json.hpp>
@@ -1499,7 +1500,8 @@ int main()
                         << "Name=<network-device-name>\n"
                         << "[Network]\n"
                         << "Address=192.168.0.2/24\n"
-                        << "Gateway=192.168.0.1\n";
+                        << "Gateway=192.168.0.1\n"
+                        << "DNS=192.168.0.1\n";
         std::ofstream custom_network(network_directory / "50-custom.network");
         custom_network << "[Match]\n"
                        << "Name=custom0\n"
@@ -1507,7 +1509,13 @@ int main()
                        << "Address=10.0.0.2/24\n";
         std::ofstream example_resolv(network_rootfs / "etc" / "resolv.conf");
         example_resolv << "domain <Your Domain Name>\n"
-                       << "nameserver 192.168.0.1\n";
+                       << "nameserver 192.168.0.1\n"
+                       << "nameserver <IP address of your secondary nameserver>\n";
+    }
+    const fs::path network_fstab = network_root / "custom-fstab";
+    {
+        std::ofstream custom_fstab(network_fstab);
+        custom_fstab << "UUID=1234 / ext4 defaults 1 1\n";
     }
     alfs::core::PackageNode network_kernel;
     network_kernel.node_id = "lfs:ch-bootable-kernel";
@@ -1520,7 +1528,11 @@ int main()
     network_plan.system.ip_address = "192.168.1.10/24";
     network_plan.system.gateway = "192.168.1.1";
     network_plan.system.dns_server = "1.1.1.1";
+    network_plan.system.secondary_dns_server = "9.9.9.9";
     network_plan.system.domain_name = "localdomain";
+    network_plan.system.console_font = "Lat2-Terminus16";
+    network_plan.system.console_loglevel = 4;
+    network_plan.system.fstab_file = network_fstab.string();
     require(run_plan(network_root, network_plan),
             "Systemd kernel setup should apply network placeholder overrides");
     {
@@ -1531,6 +1543,8 @@ int main()
                     contents.find("Address=192.168.1.10/24") != std::string::npos &&
                     contents.find("Gateway=192.168.1.1") != std::string::npos,
                 "Network interface, address, and gateway placeholders should be replaced");
+        require(contents.find("DNS=1.1.1.1\nDNS=9.9.9.9\n") != std::string::npos,
+                "The example DNS line should list the primary and secondary servers");
         std::ifstream untouched_network(network_directory / "50-custom.network");
         std::string custom_contents((std::istreambuf_iterator<char>(untouched_network)),
                                     std::istreambuf_iterator<char>());
@@ -1539,9 +1553,107 @@ int main()
         std::ifstream configured_resolv(network_rootfs / "etc" / "resolv.conf");
         const std::string resolv_contents((std::istreambuf_iterator<char>(configured_resolv)),
                                           std::istreambuf_iterator<char>());
-        require(resolv_contents == "domain localdomain\nnameserver 1.1.1.1\n",
+        require(resolv_contents == "domain localdomain\nnameserver 1.1.1.1\nnameserver 9.9.9.9\n",
                 "DNS placeholders should be replaced in /etc/resolv.conf");
+        const auto read_etc = [&](const fs::path &relative)
+        {
+            std::ifstream input(network_rootfs / "etc" / relative);
+            return std::string((std::istreambuf_iterator<char>(input)),
+                               std::istreambuf_iterator<char>());
+        };
+        require(read_etc("systemd/resolved.conf.d/50-alfs-dns.conf") ==
+                    "[Resolve]\nDNS=1.1.1.1 9.9.9.9\nDomains=localdomain\n",
+                "systemd targets should get a resolved drop-in with both DNS servers");
+        require(read_etc("vconsole.conf") == "KEYMAP=us\nFONT=Lat2-Terminus16\n",
+                "vconsole.conf should name the configured console font");
+        require(read_etc("sysctl.d/50-alfs-console-loglevel.conf") == "kernel.printk = 4 4 1 7\n",
+                "systemd targets should set the console log level through sysctl");
+        require(read_etc("fstab") == "UUID=1234 / ext4 defaults 1 1\n",
+                "A configured fstab file should replace the generated /etc/fstab");
+        require(!fs::exists(network_rootfs / "etc" / "sysconfig" / "console"),
+                "systemd targets should not get the SysV console file");
     }
+
+    const fs::path sysv_root = temp_root / "sysv-system";
+    const fs::path sysv_rootfs = sysv_root / "rootfs";
+    auto sysv_plan = make_plan(network_kernel);
+    sysv_plan.init_system = "sysv";
+    sysv_plan.system.locale = "hu_HU.UTF-8";
+    sysv_plan.system.keymap = "hu";
+    sysv_plan.system.dns_server = "1.1.1.1";
+    sysv_plan.system.secondary_dns_server = "9.9.9.9";
+    sysv_plan.system.console_font = "lat2-16";
+    sysv_plan.system.console_loglevel = 3;
+    require(run_plan(sysv_root, sysv_plan), "SysV kernel setup should write system files");
+    {
+        const auto read_etc = [&](const fs::path &relative)
+        {
+            std::ifstream input(sysv_rootfs / "etc" / relative);
+            return std::string((std::istreambuf_iterator<char>(input)),
+                               std::istreambuf_iterator<char>());
+        };
+        require(read_etc("sysconfig/console") ==
+                    "UNICODE=\"1\"\nKEYMAP=\"hu\"\nFONT=\"lat2-16\"\nLOGLEVEL=\"3\"\n",
+                "SysV targets should get keymap, font, and log level in sysconfig/console");
+        require(read_etc("resolv.conf") == "nameserver 1.1.1.1\nnameserver 9.9.9.9\n",
+                "SysV targets should get a static resolv.conf with both DNS servers");
+        require(!fs::exists(sysv_rootfs / "etc" / "systemd"),
+                "SysV targets should not get systemd drop-ins");
+    }
+
+    {
+        alfs::core::PackageNode kernel;
+        kernel.node_id = "lfs:ch-bootable-kernel";
+        kernel.name = "Linux-7.3.6";
+        alfs::core::PackageNode headers;
+        headers.node_id = "lfs:ch-tools-linux-headers";
+        headers.name = "Linux-7.3.6 API Headers";
+        for (const char *entry :
+             {"linux", "Linux-7.3.6", "ch-bootable-kernel", "LFS:CH-BOOTABLE-KERNEL"})
+        {
+            require(alfs::runner::keep_entry_matches(entry, kernel),
+                    "keep_build_trees entry should match the kernel by ID or name");
+        }
+        require(!alfs::runner::keep_entry_matches("linux", headers) &&
+                    !alfs::runner::keep_entry_matches("lin", kernel),
+                "keep_build_trees entries should not match other or partial names");
+    }
+
+    const fs::path keep_root = temp_root / "keep-tree";
+    const fs::path keep_rootfs = keep_root / "rootfs";
+    test_helpers::prepare_chroot_bash(keep_rootfs);
+    const fs::path keep_sources = keep_rootfs / "sources";
+    fs::create_directories(keep_sources);
+    create_source_archive(keep_sources, "linux-keep", "linux-keep.tar.gz", "-czf");
+    const fs::path keep_modules = keep_rootfs / "usr" / "lib" / "modules" / "9.9";
+    fs::create_directories(keep_modules);
+    fs::create_symlink("/sources/linux-keep", keep_modules / "build");
+    fs::create_symlink("/somewhere/else", keep_modules / "source");
+    alfs::core::PackageNode kept_package;
+    kept_package.node_id = "blfs:linux-tree";
+    kept_package.xml_id = "linux-tree";
+    kept_package.name = "Linux";
+    kept_package.context = alfs::core::ExecContext::ChrootRoot;
+    kept_package.artifacts.push_back({"", "linux-keep.tar.gz", "", "", false});
+    kept_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"printf 'built\\n' > built.o"}, false});
+    alfs::runner::BuildOptions keep_options;
+    keep_options.keep_build_trees = {"LINUX", "missing-package"};
+    std::ostringstream keep_errors;
+    std::streambuf *original_errors = std::cerr.rdbuf(keep_errors.rdbuf());
+    const bool keep_succeeded =
+        run_plan_with_options(keep_root, make_plan(kept_package), keep_options);
+    std::cerr.rdbuf(original_errors);
+    require(keep_succeeded, "A package with a kept build tree should build");
+    require(keep_errors.str().find("'missing-package' matches no package") != std::string::npos,
+            "keep_build_trees entries outside the plan should be reported");
+    require(!fs::exists(keep_sources / "linux-keep") &&
+                fs::is_regular_file(keep_rootfs / "usr" / "src" / "linux-keep" / "built.o"),
+            "The built tree should move to /usr/src instead of being deleted");
+    require(fs::read_symlink(keep_modules / "build") == fs::path("/usr/src/linux-keep"),
+            "Module build links into the kept tree should be repointed");
+    require(fs::read_symlink(keep_modules / "source") == fs::path("/somewhere/else"),
+            "Unrelated module links should stay unchanged");
 
     alfs::runner::BuildOptions kernel_dry_run_options;
     kernel_dry_run_options.rootfs_dir = temp_root / "kernel-dry-run" / "rootfs";

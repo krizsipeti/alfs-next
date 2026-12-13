@@ -3,6 +3,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
+#include "alfs/runner/BuildTreeKeeper.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
@@ -381,7 +382,8 @@ bool Executor::PlanRun::install_node(NodeRun &run)
         return false;
     }
 
-    if (run.extracted_source_dir)
+    const bool keep_tree = run.extracted_source_dir && keeps_build_tree(run);
+    if (run.extracted_source_dir && !keep_tree)
     {
         std::error_code cleanup_error;
         std::filesystem::remove_all(*run.extracted_source_dir, cleanup_error);
@@ -392,7 +394,12 @@ bool Executor::PlanRun::install_node(NodeRun &run)
                                      cleanup_error.message());
         }
     }
-    const std::optional<PackageManifest> manifest = finish_file_tracking(run);
+    std::optional<PackageManifest> manifest = finish_file_tracking(run);
+    if (keep_tree)
+    {
+        // After tracking: the kept tree is not part of the package's files.
+        keep_source_tree(run, manifest);
+    }
     if (manifest)
     {
         store_manifest(run, *manifest, previous_manifest_path);
@@ -409,6 +416,50 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     detail::record_installed_package(opts_.rootfs_dir, installed_database_, plan_, run.effective(),
                                      run.node_hash, opts_.explicit_install_packages, false);
     return true;
+}
+
+/// @brief Tells whether the node's extracted tree is to be kept after the build.
+/// @param run Node state.
+/// @return True when the node has a source archive and `keep_build_trees` names it.
+/// @throws None.
+bool Executor::PlanRun::keeps_build_tree(const NodeRun &run) const
+{
+    return run.primary_archive &&
+           std::any_of(opts_.keep_build_trees.begin(), opts_.keep_build_trees.end(),
+                       [&](const std::string &entry)
+                       { return keep_entry_matches(entry, run.node); });
+}
+
+/// @brief Moves the built source tree to /usr/src and records repointed module links.
+///
+/// @details Kernel module `build`/`source` links that the package installed
+/// are updated in its manifest too, so the manifest matches the target.
+///
+/// @param run Node state with the extracted tree.
+/// @param manifest The package's manifest, when files are tracked.
+/// @throws std::runtime_error If the tree cannot be moved or a link rewritten.
+void Executor::PlanRun::keep_source_tree(const NodeRun &run,
+                                         std::optional<PackageManifest> &manifest) const
+{
+    const KeptBuildTree kept =
+        keep_build_tree(opts_.rootfs_dir, opts_.sources_dir, *run.extracted_source_dir);
+    std::cout << "[KEEP]  " << run.node.node_id << " build tree kept as " << kept.target_path
+              << '\n';
+    for (const RelinkedSymlink &link : kept.relinked)
+    {
+        std::cout << "[KEEP]  " << link.path << " -> " << link.target << '\n';
+        if (!manifest)
+        {
+            continue;
+        }
+        for (TrackedFile &tracked : manifest->files)
+        {
+            if (tracked.type == "symlink" && tracked.path == link.path)
+            {
+                tracked.symlink_target = link.target;
+            }
+        }
+    }
 }
 
 /// @brief Starts capturing the files a chroot package installs.

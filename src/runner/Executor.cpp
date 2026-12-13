@@ -4,6 +4,7 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/BuildStatus.hpp"
+#include "alfs/runner/BuildTreeKeeper.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/TargetSystem.hpp"
@@ -106,6 +107,25 @@ bool Executor::overlay_tracking_available(const std::vector<std::string> &submou
     return supported;
 }
 
+/// @brief Warns about `keep_build_trees` entries that name no package of the plan.
+/// @param plan Build plan to check.
+/// @throws None.
+void Executor::warn_unmatched_kept_trees(const core::BuildPlan &plan) const
+{
+    for (const std::string &entry : opts_.keep_build_trees)
+    {
+        const bool found =
+            std::any_of(plan.execution_order.begin(), plan.execution_order.end(),
+                        [&](const std::string &node_id)
+                        { return keep_entry_matches(entry, plan.nodes.at(node_id)); });
+        if (!found)
+        {
+            std::cerr << "[WARN] keep_build_trees entry '" << entry
+                      << "' matches no package of the build plan\n";
+        }
+    }
+}
+
 /// @brief Checks a plan against the options and the target before anything runs.
 ///
 /// @details Live mode also turns off exporting, the temporary snapshot, and
@@ -122,6 +142,7 @@ void Executor::validate_plan(const core::BuildPlan &plan)
         throw std::runtime_error("Breakpoint node '" + opts_.break_at +
                                  "' was not found in the build plan.");
     }
+    warn_unmatched_kept_trees(plan);
     if (opts_.target_mode == TargetMode::Staged && is_host_root_directory(opts_.rootfs_dir))
     {
         throw std::runtime_error(

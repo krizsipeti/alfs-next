@@ -8,6 +8,7 @@
 #include <ftxui/screen/terminal.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <iomanip>
 #include <iterator>
 #include <sstream>
@@ -515,6 +516,52 @@ std::string format_selector_row(std::string_view label, std::string_view value)
     row << "  " << std::left << std::setw(24) << (std::string(label) + ":") << "[ " << value
         << "  ---> ]";
     return row.str();
+}
+
+/// @brief Joins list entries with ", " for a text input.
+/// @param values Entries.
+/// @return Comma-separated text.
+/// @throws None.
+std::string join_comma_list(const std::vector<std::string> &values)
+{
+    std::string text;
+    for (const std::string &value : values)
+    {
+        if (!text.empty())
+        {
+            text += ", ";
+        }
+        text += value;
+    }
+    return text;
+}
+
+/// @brief Splits comma- or space-separated text into trimmed, non-empty entries.
+/// @param text Input text.
+/// @return Entries in order.
+/// @throws None.
+std::vector<std::string> split_comma_list(std::string_view text)
+{
+    std::vector<std::string> values;
+    std::string current;
+    for (const char ch : text)
+    {
+        if (ch == ',' || std::isspace(static_cast<unsigned char>(ch)))
+        {
+            if (!current.empty())
+            {
+                values.push_back(std::move(current));
+                current.clear();
+            }
+            continue;
+        }
+        current.push_back(ch);
+    }
+    if (!current.empty())
+    {
+        values.push_back(std::move(current));
+    }
+    return values;
 }
 
 /// @brief Renders a labelled text input row of a settings page.

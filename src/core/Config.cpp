@@ -6,8 +6,11 @@
 #include <toml++/toml.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace alfs::core
 {
@@ -18,6 +21,29 @@ void read_value(const toml::table &table, const char *key, T &destination)
 {
     if (const auto *node = table.get(key))
         destination = node->value_or(destination);
+}
+
+/// @brief Reads an optional `[build]` array of strings, skipping empty and non-string entries.
+/// @param table `[build]` table holding the key.
+/// @param key Array key.
+/// @return The strings, or an empty list when the key is missing.
+/// @throws std::runtime_error If the key is present but is not an array.
+std::vector<std::string> read_string_list(const toml::table &table, const char *key)
+{
+    std::vector<std::string> values;
+    const auto *node = table.get(key);
+    if (node == nullptr)
+        return values;
+    const auto *array = node->as_array();
+    if (array == nullptr)
+        throw std::runtime_error(std::string("Invalid [build].") + key +
+                                 ": expected an array of strings");
+    for (const auto &element : *array)
+    {
+        if (const auto value = element.value<std::string>(); value && !value->empty())
+            values.push_back(*value);
+    }
+    return values;
 }
 } // namespace
 
@@ -97,6 +123,16 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         cfg.run_tests = cfg.test_level != "none";
         read_value(*build, "cache_dir", cfg.cache_dir);
         read_value(*build, "source_cache_dir", cfg.source_cache_dir);
+        read_value(*build, "download_retries", cfg.download_retries);
+        if (cfg.download_retries < 0 || cfg.download_retries > 20)
+            throw std::runtime_error("Invalid [build].download_retries " +
+                                     std::to_string(cfg.download_retries) + ": expected 0 to 20");
+        read_value(*build, "download_timeout", cfg.download_timeout);
+        if (cfg.download_timeout < 1 || cfg.download_timeout > 600)
+            throw std::runtime_error("Invalid [build].download_timeout " +
+                                     std::to_string(cfg.download_timeout) +
+                                     ": expected 1 to 600 seconds");
+        cfg.keep_build_trees = read_string_list(*build, "keep_build_trees");
         read_value(*build, "del_la_files", cfg.del_la_files);
         read_value(*build, "strip", cfg.strip_binaries);
         read_value(*build, "save_temp_system", cfg.save_temp_system);
@@ -147,6 +183,28 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         read_value(*system, "paper_size", cfg.paper_size);
         cfg.kernel_config_configured = system->get("kernel_config") != nullptr;
         read_value(*system, "kernel_config", cfg.kernel_config);
+        read_value(*system, "locale_set", cfg.locale_set);
+        if (cfg.locale_set != "full" && cfg.locale_set != "minimal")
+            throw std::runtime_error("Invalid [system].locale_set '" + cfg.locale_set +
+                                     "': expected full or minimal");
+        cfg.console_font_configured = system->get("console_font") != nullptr;
+        cfg.console_loglevel_configured = system->get("console_loglevel") != nullptr;
+        cfg.fstab_file_configured = system->get("fstab_file") != nullptr;
+        read_value(*system, "console_font", cfg.console_font);
+        if (std::any_of(cfg.console_font.begin(), cfg.console_font.end(),
+                        [](unsigned char ch)
+                        {
+                            return !std::isalnum(ch) && ch != '.' && ch != '_' && ch != '-' &&
+                                   ch != '+' && ch != '/';
+                        }))
+            throw std::runtime_error("Invalid [system].console_font '" + cfg.console_font +
+                                     "': use only letters, digits, and . _ - + /");
+        read_value(*system, "console_loglevel", cfg.console_loglevel);
+        if (cfg.console_loglevel < 0 || cfg.console_loglevel > 8)
+            throw std::runtime_error("Invalid [system].console_loglevel " +
+                                     std::to_string(cfg.console_loglevel) +
+                                     ": expected 1 to 8, or 0 for the kernel default");
+        read_value(*system, "fstab_file", cfg.fstab_file);
         cfg.root_device_configured = system->get("root_device") != nullptr;
         cfg.root_fstype_configured = system->get("root_fstype") != nullptr;
         read_value(*system, "root_device", cfg.root_device);
@@ -155,11 +213,13 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         cfg.ip_address_configured = system->get("ip_address") != nullptr;
         cfg.gateway_configured = system->get("gateway") != nullptr;
         cfg.dns_server_configured = system->get("dns_server") != nullptr;
+        cfg.secondary_dns_server_configured = system->get("secondary_dns_server") != nullptr;
         cfg.domain_name_configured = system->get("domain_name") != nullptr;
         read_value(*system, "network_device", cfg.network_device);
         read_value(*system, "ip_address", cfg.ip_address);
         read_value(*system, "gateway", cfg.gateway);
         read_value(*system, "dns_server", cfg.dns_server);
+        read_value(*system, "secondary_dns_server", cfg.secondary_dns_server);
         read_value(*system, "domain_name", cfg.domain_name);
     }
 
@@ -218,6 +278,11 @@ void DistroConfig::save_to_file(const std::string &path)
     {
         pkgs.push_back(p);
     }
+    toml::array kept_trees;
+    for (const auto &tree : keep_build_trees)
+    {
+        kept_trees.push_back(tree);
+    }
 
     toml::table root{
         {"distro", toml::table{{"name", name},
@@ -247,6 +312,9 @@ void DistroConfig::save_to_file(const std::string &path)
                               {"run_tests", run_tests},
                               {"cache_dir", cache_dir},
                               {"source_cache_dir", source_cache_dir},
+                              {"download_retries", download_retries},
+                              {"download_timeout", download_timeout},
+                              {"keep_build_trees", std::move(kept_trees)},
                               {"del_la_files", del_la_files},
                               {"strip", strip_binaries},
                               {"save_temp_system", save_temp_system},
@@ -266,12 +334,17 @@ void DistroConfig::save_to_file(const std::string &path)
                                {"keymap", keymap},
                                {"paper_size", paper_size},
                                {"kernel_config", kernel_config},
+                               {"locale_set", locale_set},
+                               {"console_font", console_font},
+                               {"console_loglevel", console_loglevel},
+                               {"fstab_file", fstab_file},
                                {"root_device", root_device},
                                {"root_fstype", root_fstype},
                                {"network_device", network_device},
                                {"ip_address", ip_address},
                                {"gateway", gateway},
                                {"dns_server", dns_server},
+                               {"secondary_dns_server", secondary_dns_server},
                                {"domain_name", domain_name}}},
         {"image", toml::table{{"output", image_output},
                               {"format", image_format},
@@ -329,6 +402,14 @@ void DistroConfig::apply_system_overrides(SystemConfig &system) const
         system.gateway = gateway;
     if (dns_server_configured)
         system.dns_server = dns_server;
+    if (secondary_dns_server_configured)
+        system.secondary_dns_server = secondary_dns_server;
+    if (console_font_configured)
+        system.console_font = console_font;
+    if (console_loglevel_configured)
+        system.console_loglevel = console_loglevel;
+    if (fstab_file_configured)
+        system.fstab_file = fstab_file;
     if (domain_name_configured)
         system.domain_name = domain_name;
 }

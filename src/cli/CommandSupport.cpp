@@ -46,7 +46,8 @@ std::vector<core::PackageNode> load_configured_packages(const core::DistroConfig
                                             std::pair{config.glfs_dir, core::BookSource::GLFS},
                                             std::pair{config.slfs_dir, core::BookSource::SLFS}})
     {
-        auto loader = parser::make_book_loader(source, config.init_system, config.paper_size);
+        auto loader = parser::make_book_loader(source, config.init_system, config.paper_size,
+                                               {config.locale_set, config.locale});
         auto loaded = loader->load_book_directory(directory);
         packages.insert(packages.end(), loaded.begin(), loaded.end());
     }

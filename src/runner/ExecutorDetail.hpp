@@ -290,6 +290,8 @@ private:
     bool run_package_session(NodeRun &run);
     bool run_resume_units(NodeRun &run, bool persist_environment);
     std::optional<PackageManifest> finish_file_tracking(NodeRun &run);
+    [[nodiscard]] bool keeps_build_tree(const NodeRun &run) const;
+    void keep_source_tree(const NodeRun &run, std::optional<PackageManifest> &manifest) const;
     void store_manifest(const NodeRun &run, const PackageManifest &manifest,
                         const std::filesystem::path &previous_manifest_path) const;
     std::int64_t record_package_metrics(NodeRun &run) const;

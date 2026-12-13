@@ -261,17 +261,34 @@ preserved. The same setting can be enabled for a build with `--del-la-files`.
 
 The `[system]` section in `distro.toml` configures `hostname`, `timezone`,
 `locale`, `keymap`, `paper_size` (`A4` or `letter`), `kernel_config`,
-`root_device`, `root_fstype`, and optional systemd network overrides:
-`network_device`, `ip_address`, `gateway`, `dns_server`, and `domain_name`.
+`root_device`, `root_fstype`, and optional network overrides:
+`network_device`, `ip_address`, `gateway`, `dns_server`,
+`secondary_dns_server`, and `domain_name`.
 Network overrides replace the standard LFS/MLFS example placeholders in
 generated systemd network and resolver files; existing customized files are
-left unchanged when they contain no recognized placeholder. At build time,
-`distro.toml`'s
+left unchanged when they contain no recognized placeholder. With a
+`dns_server`, a SysV target also gets an `/etc/resolv.conf` and a systemd
+target a `/etc/systemd/resolved.conf.d/50-alfs-dns.conf` drop-in, unless the
+file already exists.
+
+The console uses `keymap`, the optional `console_font` (for example
+`Lat2-Terminus16`), and `console_loglevel` (1-8; 0 keeps the kernel default).
+systemd targets get them in `/etc/vconsole.conf` and, for the log level,
+`/etc/sysctl.d/50-alfs-console-loglevel.conf`; SysV targets get
+`/etc/sysconfig/console`. `fstab_file` names a host file that is installed as
+`/etc/fstab` instead of the one generated from `root_device` and
+`root_fstype`. `locale_set` chooses the glibc locales: `full` (the default)
+runs `make localedata/install-locales`, `minimal` installs only the book's
+list of test locales plus the configured `locale`.
+
+At build time, `distro.toml`'s
 explicitly configured `hostname`, `timezone`, `locale`, `keymap`,
-`kernel_config`, `root_device`, and `root_fstype` values override their
+`console_font`, `console_loglevel`, `fstab_file`, `kernel_config`,
+`root_device`, `root_fstype`, and network values override their
 corresponding build-plan settings. This lets you change or clear `kernel_config`
-without regenerating the plan. `paper_size` is different: it changes parsed
-package command strings during planning, so regenerate the plan after changing it.
+without regenerating the plan. `paper_size` and `locale_set` are different: they
+change parsed package command strings during planning, so regenerate the plan
+after changing them.
 
 Generate a plan directory (the default output is `build-plan/`). It contains a
 `manifest.json` with global profile, architecture, init-system, book revision,
@@ -336,6 +353,36 @@ entries are discarded and downloaded again:
 ```sh
 ./build/alfs-builder build --config distro.toml --cache-dir /var/cache/alfs/sources
 ```
+
+Downloads retry transient failures (timeouts, HTTP 408/429/5xx)
+`[build].download_retries` times (default 4) and give up connecting to a
+server after `[build].download_timeout` seconds (default 30). Both settings
+apply to `build`, `add`, `prefetch`, and kernel firmware downloads.
+
+### Keep a build tree (for example the kernel)
+
+A package's extracted source tree is deleted after it builds. To keep it, name
+the package in `[build].keep_build_trees` or with `--keep-build-tree` (both
+`build` and `add`; repeatable). An entry is a node ID (`lfs:ch-bootable-kernel`),
+the ID without its book prefix, or the package name with or without its version
+(`Linux-7.3.6` or `linux`), ignoring case:
+
+```toml
+[build]
+keep_build_trees = ["linux"]
+```
+
+After a successful build the tree is moved to `/usr/src/<tree>` in the
+target, for example `/usr/src/linux-6.18.1`, replacing a tree of the same
+name kept earlier. The kernel's `/lib/modules/<version>/build` (and `source`)
+link is repointed there, so out-of-tree modules such as the NVIDIA driver build
+against the configured and compiled kernel tree. The kept tree is not part of
+the package's file manifest or binary package, but it is part of the final
+rootfs archive and disk image; a compiled kernel tree takes a few GB. Only
+packages built in that run are kept: a package that a resumed build skips as
+already completed keeps no tree, so rebuild it to get one. `--dry-run` shows a
+`[DRY-RUN KEEP-TREE]` line for each kept tree, and entries that match no package
+of the plan are reported as warnings.
 
 ## Prefetch sources before building
 

@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 /// @brief Verifies configuration parsing, source-cache round trips, and repository defaults.
 ///
@@ -445,6 +446,71 @@ packages = ["glfs:mesa"]
     }
     assert(invalid_test_level_rejected);
 
+    // First-group options: kept build trees, downloads, console, locales, fstab, DNS.
+    const auto options_path = config_path.string() + ".options";
+    {
+        std::ofstream options_config(options_path);
+        options_config << "[build]\n"
+                       << "keep_build_trees = [\"linux\", \"\", \"blfs:nvidia\"]\n"
+                       << "download_retries = 7\n"
+                       << "download_timeout = 45\n"
+                       << "[system]\n"
+                       << "locale_set = \"minimal\"\n"
+                       << "console_font = \"Lat2-Terminus16\"\n"
+                       << "console_loglevel = 4\n"
+                       << "fstab_file = \"/etc/my-fstab\"\n"
+                       << "secondary_dns_server = \"9.9.9.9\"\n";
+    }
+    auto options = DistroConfig::load_from_file(options_path);
+    assert((options.keep_build_trees == std::vector<std::string>{"linux", "blfs:nvidia"}));
+    assert(options.download_retries == 7 && options.download_timeout == 45);
+    assert(options.locale_set == "minimal");
+    assert(options.console_font == "Lat2-Terminus16" && options.console_font_configured);
+    assert(options.console_loglevel == 4 && options.console_loglevel_configured);
+    assert(options.fstab_file == "/etc/my-fstab" && options.fstab_file_configured);
+    assert(options.secondary_dns_server == "9.9.9.9" && options.secondary_dns_server_configured);
+    SystemConfig option_system;
+    options.apply_system_overrides(option_system);
+    assert(option_system.console_font == "Lat2-Terminus16");
+    assert(option_system.console_loglevel == 4);
+    assert(option_system.fstab_file == "/etc/my-fstab");
+    assert(option_system.secondary_dns_server == "9.9.9.9");
+    options.save_to_file(options_path);
+    const auto reloaded_options = DistroConfig::load_from_file(options_path);
+    assert(reloaded_options.keep_build_trees == options.keep_build_trees);
+    assert(reloaded_options.download_retries == 7 && reloaded_options.download_timeout == 45);
+    assert(reloaded_options.locale_set == "minimal");
+    assert(reloaded_options.console_loglevel == 4);
+    assert(reloaded_options.fstab_file == "/etc/my-fstab");
+    const DistroConfig defaults;
+    assert(defaults.keep_build_trees.empty() && defaults.download_retries == 4 &&
+           defaults.download_timeout == 30 && defaults.locale_set == "full" &&
+           defaults.console_loglevel == 0);
+
+    for (const std::string &invalid : {std::string("[build]\ndownload_retries = 21\n"),
+                                       std::string("[build]\ndownload_timeout = 0\n"),
+                                       std::string("[build]\nkeep_build_trees = \"linux\"\n"),
+                                       std::string("[system]\nlocale_set = \"some\"\n"),
+                                       std::string("[system]\nconsole_loglevel = 9\n"),
+                                       std::string("[system]\nconsole_font = \"bad font\"\n")})
+    {
+        {
+            std::ofstream invalid_config(options_path);
+            invalid_config << invalid;
+        }
+        bool rejected = false;
+        try
+        {
+            (void)DistroConfig::load_from_file(options_path);
+        }
+        catch (const std::runtime_error &)
+        {
+            rejected = true;
+        }
+        assert(rejected);
+    }
+
+    std::filesystem::remove(options_path);
     std::filesystem::remove(config_path);
     std::filesystem::remove(invalid_test_level_path);
     std::cout << "All config tests passed!\n";

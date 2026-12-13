@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -19,13 +20,13 @@ namespace alfs::tui
 /// @throws None.
 bool ConfigMenu::Session::save_configuration()
 {
-    std::uint64_t esp_size_mb = 0;
-    int jobs = 0;
-    if (!validate_build_settings(esp_size_mb) || !validate_selection_settings(jobs))
+    detail::ParsedNumbers numbers;
+    if (!validate_build_settings(numbers.esp_size_mb) ||
+        !validate_selection_settings(numbers.jobs) || !validate_system_settings(numbers))
     {
         return false;
     }
-    apply_settings(esp_size_mb, jobs);
+    apply_settings(numbers);
     config_error_.clear();
     saved_ = true;
     return true;
@@ -145,19 +146,71 @@ bool ConfigMenu::Session::validate_selection_settings(int &jobs)
     return true;
 }
 
+/// @brief Checks the download limits, console settings, and locale set.
+///
+/// @param numbers Receives the download limits and console log level.
+/// @return False with `config_error_` set when a value is invalid.
+/// @throws None.
+bool ConfigMenu::Session::validate_system_settings(detail::ParsedNumbers &numbers)
+{
+    const auto parse = [](const std::string &text, int &value, int low, int high)
+    {
+        const char *end = text.data() + text.size();
+        const auto parsed = std::from_chars(text.data(), end, value);
+        return parsed.ec == std::errc{} && parsed.ptr == end && value >= low && value <= high;
+    };
+    if (!parse(download_retries_text_, numbers.download_retries, 0, 20))
+    {
+        config_error_ = "Download retries must be a whole number from 0 to 20.";
+        return false;
+    }
+    if (!parse(download_timeout_text_, numbers.download_timeout, 1, 600))
+    {
+        config_error_ = "Download timeout must be a whole number of seconds from 1 to 600.";
+        return false;
+    }
+    if (!parse(console_loglevel_text_.empty() ? std::string("0") : console_loglevel_text_,
+               numbers.console_loglevel, 0, 8))
+    {
+        config_error_ = "Console log level must be 1 to 8, or 0 for the kernel default.";
+        return false;
+    }
+    if (std::any_of(console_font_.begin(), console_font_.end(),
+                    [](unsigned char ch)
+                    {
+                        return !std::isalnum(ch) && ch != '.' && ch != '_' && ch != '-' &&
+                               ch != '+' && ch != '/';
+                    }))
+    {
+        config_error_ = "Console font may contain only letters, digits, and . _ - + /.";
+        return false;
+    }
+    if (selected_locale_set_ < 0 ||
+        selected_locale_set_ >= static_cast<int>(locale_set_values_.size()))
+    {
+        config_error_ = "Locale set selection is invalid.";
+        return false;
+    }
+    return true;
+}
+
 /// @brief Copies every validated value into the configuration.
 ///
-/// @param esp_size_mb Parsed ESP size.
-/// @param jobs Parsed job count.
+/// @param numbers Parsed numeric settings.
 /// @throws None.
-void ConfigMenu::Session::apply_settings(std::uint64_t esp_size_mb, int jobs)
+void ConfigMenu::Session::apply_settings(const detail::ParsedNumbers &numbers)
 {
+    const int jobs = numbers.jobs;
+    const std::uint64_t esp_size_mb = numbers.esp_size_mb;
     config_.name = distro_name_;
     config_.target_arch = target_arch_;
     config_.custom_file = custom_file_;
     config_.jobs = jobs;
     config_.cache_dir = cache_dir_;
     config_.source_cache_dir = source_cache_dir_;
+    config_.download_retries = numbers.download_retries;
+    config_.download_timeout = numbers.download_timeout;
+    config_.keep_build_trees = detail::split_comma_list(keep_build_trees_text_);
     config_.image_output = image_output_;
     config_.image_format = image_formats_[static_cast<std::size_t>(image_format_index_)];
     config_.image_boot_mode = image_boot_modes_[static_cast<std::size_t>(image_boot_mode_index_)];
@@ -176,6 +229,11 @@ void ConfigMenu::Session::apply_settings(std::uint64_t esp_size_mb, int jobs)
     config_.timezone = timezone_;
     config_.locale = locale_;
     config_.keymap = keymap_;
+    config_.locale_set = locale_set_values_[static_cast<std::size_t>(selected_locale_set_)];
+    config_.console_font = console_font_;
+    config_.console_loglevel = numbers.console_loglevel;
+    config_.fstab_file = fstab_file_;
+    config_.secondary_dns_server = secondary_dns_server_;
     config_.paper_size = paper_size_;
     config_.kernel_config = kernel_config_;
     config_.root_device = root_device_;
@@ -189,6 +247,10 @@ void ConfigMenu::Session::apply_settings(std::uint64_t esp_size_mb, int jobs)
     config_.ip_address_configured = true;
     config_.gateway_configured = true;
     config_.dns_server_configured = true;
+    config_.secondary_dns_server_configured = true;
+    config_.console_font_configured = true;
+    config_.console_loglevel_configured = true;
+    config_.fstab_file_configured = true;
     config_.domain_name_configured = true;
     config_.init_system = init_systems_[static_cast<std::size_t>(selected_init_system_)];
     config_.profile =

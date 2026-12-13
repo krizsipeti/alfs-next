@@ -60,6 +60,8 @@ int run_prefetch(const PrefetchCommandOptions &options)
                                             ? std::filesystem::path(options.cache_dir)
                                             : std::filesystem::path(config.source_cache_dir);
     prefetch_options.mirrors = config.mirrors;
+    prefetch_options.download_retries = config.download_retries;
+    prefetch_options.download_timeout = config.download_timeout;
     prefetch_options.verify_only = options.verify_only;
     prefetch_options.quiet = false;
     if (options.jobs > 0)
