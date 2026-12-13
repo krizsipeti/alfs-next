@@ -1,0 +1,84 @@
+#pragma once
+
+#include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/Config.hpp"
+#include "alfs/core/PackageNode.hpp"
+
+#include <CLI/CLI.hpp>
+
+#include <string>
+#include <vector>
+
+namespace alfs::cli
+{
+
+/// @brief Default configuration file used by every subcommand's `-c,--config`.
+inline constexpr const char *kDefaultConfigPath = "distro.toml";
+
+/// @brief Default cycle-breaker rules used by `plan` and `add`.
+inline constexpr const char *kDefaultRulesPath = "rules/cycle_breakers.toml";
+
+/// @brief Validator for `--test-level` (none, critical, or all).
+/// @return CLI11 membership validator.
+/// @throws None.
+[[nodiscard]] CLI::IsMember test_level_validator();
+
+/// @brief Validator for `--track-method` (auto, overlay, or snapshot).
+/// @return CLI11 membership validator.
+/// @throws None.
+[[nodiscard]] CLI::IsMember track_method_validator();
+
+/// @brief Loads a configuration file, or returns defaults when it does not exist.
+///
+/// @param path Configuration file path.
+/// @return Loaded configuration, or a default-constructed one.
+/// @throws std::runtime_error If an existing file cannot be parsed.
+[[nodiscard]] core::DistroConfig load_config_if_present(const std::string &path);
+
+/// @brief Loads all configured books and the optional custom package file.
+///
+/// @param config Distribution settings naming the book checkouts.
+/// @return Parsed package nodes from every configured source.
+/// @throws std::runtime_error If a repository or book XML file is invalid.
+[[nodiscard]] std::vector<core::PackageNode>
+load_configured_packages(const core::DistroConfig &config);
+
+/// @brief Resolves the configured selection into a build plan.
+///
+/// @param packages Every loaded package node.
+/// @param config Distribution settings and package selection.
+/// @param rules_path Cycle-breaker rules file.
+/// @param optional_flags_path Optional-dependency flag rules; empty selects
+///        `optional_flags.toml` next to @p rules_path.
+/// @return Resolved plan in execution order.
+/// @throws std::runtime_error If a rule file is invalid or resolution fails.
+[[nodiscard]] core::BuildPlan resolve_plan(const std::vector<core::PackageNode> &packages,
+                                           const core::DistroConfig &config,
+                                           const std::string &rules_path,
+                                           const std::string &optional_flags_path);
+
+/// @brief Embeds the base book's host checks and bootstrap setup into a plan.
+///
+/// @details Stores the book's `version-check.sh`, the Chapter 4/7 setup
+/// commands, and gives every HostCrossUser node the cross-toolchain
+/// environment preamble.
+///
+/// @param plan Plan to complete.
+/// @param host_book Path of the LFS or MLFS book checkout.
+/// @param uses_mlfs_base Whether @p host_book is the MLFS book.
+/// @param init_system Active init system (`systemd` or `sysv`).
+/// @throws std::runtime_error If the book's setup pages cannot be read.
+void attach_host_setup(core::BuildPlan &plan, const std::string &host_book, bool uses_mlfs_base,
+                       const std::string &init_system);
+
+/// @brief Refuses to start a build when required host programs are missing.
+///
+/// @details Runs the "core" checks of `doctor` (programs, versions, kernel,
+/// and for staged targets a rootless sandbox test). Warnings are printed but
+/// do not stop the build.
+///
+/// @param live True for live mode (no rootless sandbox checks; setpriv).
+/// @throws std::runtime_error When a required check fails.
+void require_host_tools(bool live);
+
+} // namespace alfs::cli

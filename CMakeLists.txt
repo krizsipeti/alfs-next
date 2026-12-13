@@ -133,7 +133,27 @@ target_link_libraries(alfs_tui
 target_compile_options(alfs_tui PRIVATE -Wall -Wextra -Wpedantic)
 
 # --- 6. Main CLI Executable ---
-add_executable(alfs-builder src/main.cpp)
+add_executable(alfs-builder
+    src/main.cpp
+    src/cli/AddCommand.cpp
+    src/cli/BuildCommand.cpp
+    src/cli/CheckCommand.cpp
+    src/cli/CommandSupport.cpp
+    src/cli/Commands.cpp
+    src/cli/DoctorCommand.cpp
+    src/cli/FetchCommand.cpp
+    src/cli/FilesCommand.cpp
+    src/cli/ImageCommand.cpp
+    src/cli/InstalledCommand.cpp
+    src/cli/MenuCommand.cpp
+    src/cli/OwnerCommand.cpp
+    src/cli/PackCommand.cpp
+    src/cli/PlanCommand.cpp
+    src/cli/PrefetchCommand.cpp
+    src/cli/RemoveCommand.cpp
+    src/cli/ReportCommand.cpp
+    src/cli/StatusCommand.cpp
+)
 target_link_libraries(alfs-builder PRIVATE alfs_core alfs_tui)
 target_compile_options(alfs-builder PRIVATE -Wall -Wextra -Wpedantic)
 

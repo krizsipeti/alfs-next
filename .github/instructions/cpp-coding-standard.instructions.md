@@ -1,5 +1,5 @@
 ---
-applyTo: "include/alfs/**,src/**/*.cpp,tests/**"
+applyTo: "include/alfs/**,src/**/*.cpp,src/**/*.hpp,tests/**"
 ---
 # C++20 Coding Standard & Documentation Rules (`alfs-next`)
 
@@ -29,7 +29,7 @@ Strictly adhere to the following formatting, naming, language, and documentation
 - **Braces (Allman Style):** Place opening `{` on a new line for functions, classes, structs, loops, and conditional blocks.
 - **Indentation:** 4 spaces (tabs are forbidden). Namespace contents are **not** indented (`NamespaceIndentation: None`), and every namespace closes with `} // namespace <name>`.
 - **Formatter and Linter:** The repository's `.clang-format` (Allman, 4 spaces, 100 columns, regrouped includes) and `.clang-tidy` (bugprone, CERT, Core Guidelines, modernize, performance, readability, naming, and function-size checks) are the source of truth for layout and naming; run `clang-format -i` on changed files and keep `clang-tidy -p build` clean for new code.
-- **Internal Helpers:** Place file-local helper functions and constants inside an anonymous namespace (`namespace { ... }`) in `.cpp` files rather than using `static` (this includes `src/main.cpp`).
+- **Internal Helpers:** Place file-local helper functions and constants inside an anonymous namespace (`namespace { ... }`) in `.cpp` files rather than using `static` (this includes the `src/cli/` command files).
 
 ## 2a. File Organization & Function Size
 Based on the C++ Core Guidelines (SF.*, F.2, F.3, C.1) and LLVM/Google practice:
@@ -38,7 +38,7 @@ Based on the C++ Core Guidelines (SF.*, F.2, F.3, C.1) and LLVM/Google practice:
 - **Self-contained headers:** Every header compiles on its own (SF.11), never contains `using namespace` (SF.7), and includes what it uses.
 - **Function size:** A function does one thing (F.2) and fits on one screen: aim for at most ~60 lines and treat anything over 100 lines as a refactoring task (F.3). Long lambdas count as functions; move them into named helpers in the anonymous namespace.
 - **File size:** Keep `.cpp` files under ~1,000 lines; split by responsibility before that.
-- **Subcommands and phases:** Each CLI subcommand has its own handler function and file under `src/cli/`; long workflows (`Executor::execute_plan`, `DependencyResolver::resolve`, `ConfigMenu::run`) are a sequence of named phase functions operating on one explicit context struct.
+- **Subcommands and phases:** Each CLI subcommand has its own `src/cli/<Name>Command.cpp` with an options struct, `register_<name>_command()`, and `run_<name>()` (add new ones to `register_commands()` in `Commands.cpp`, which fixes the help order); `src/main.cpp` only parses and dispatches; long workflows (`Executor::execute_plan`, `DependencyResolver::resolve`, `ConfigMenu::run`) are a sequence of named phase functions operating on one explicit context struct.
 
 ## 3. Modern C++20 & GCC Guidelines
 - **Memory Management:** Strict RAII. Raw `new` and `delete` are forbidden; use value semantics, `std::unique_ptr`, or standard containers.

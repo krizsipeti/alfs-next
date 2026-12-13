@@ -1,0 +1,118 @@
+#include "CommandSupport.hpp"
+
+#include "alfs/core/BookSource.hpp"
+#include "alfs/core/ExecContext.hpp"
+#include "alfs/parser/BookFetcher.hpp"
+#include "alfs/parser/BookLoader.hpp"
+#include "alfs/parser/BookLoaderFactory.hpp"
+#include "alfs/parser/DependencyResolver.hpp"
+#include "alfs/parser/HostRequirements.hpp"
+#include "alfs/runner/HostTools.hpp"
+
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <utility>
+
+namespace alfs::cli
+{
+
+CLI::IsMember test_level_validator()
+{
+    return CLI::IsMember(std::vector<std::string>{"none", "critical", "all"});
+}
+
+CLI::IsMember track_method_validator()
+{
+    return CLI::IsMember(std::vector<std::string>{"auto", "overlay", "snapshot"});
+}
+
+core::DistroConfig load_config_if_present(const std::string &path)
+{
+    if (std::filesystem::exists(path))
+    {
+        return core::DistroConfig::load_from_file(path);
+    }
+    return {};
+}
+
+std::vector<core::PackageNode> load_configured_packages(const core::DistroConfig &config)
+{
+    parser::BookFetcher::validate_repositories(config);
+    std::vector<core::PackageNode> packages;
+    for (const auto &[directory, source] : {std::pair{config.lfs_dir, core::BookSource::LFS},
+                                            std::pair{config.mlfs_dir, core::BookSource::MLFS},
+                                            std::pair{config.blfs_dir, core::BookSource::BLFS},
+                                            std::pair{config.glfs_dir, core::BookSource::GLFS},
+                                            std::pair{config.slfs_dir, core::BookSource::SLFS}})
+    {
+        auto loader = parser::make_book_loader(source, config.init_system, config.paper_size);
+        auto loaded = loader->load_book_directory(directory);
+        packages.insert(packages.end(), loaded.begin(), loaded.end());
+    }
+    if (!config.custom_file.empty())
+    {
+        auto custom_packages = parser::BookLoader::load_custom_packages(config.custom_file);
+        packages.insert(packages.end(), custom_packages.begin(), custom_packages.end());
+    }
+    return packages;
+}
+
+core::BuildPlan resolve_plan(const std::vector<core::PackageNode> &packages,
+                             const core::DistroConfig &config, const std::string &rules_path,
+                             const std::string &optional_flags_path)
+{
+    parser::DependencyResolver resolver;
+    resolver.load_cycle_breakers(rules_path);
+    const std::filesystem::path effective_optional_flags =
+        optional_flags_path.empty()
+            ? std::filesystem::path(rules_path).parent_path() / "optional_flags.toml"
+            : std::filesystem::path(optional_flags_path);
+    resolver.load_optional_flag_rules(effective_optional_flags);
+    return resolver.resolve(packages, config);
+}
+
+void attach_host_setup(core::BuildPlan &plan, const std::string &host_book, bool uses_mlfs_base,
+                       const std::string &init_system)
+{
+    plan.host_requirements_book = uses_mlfs_base ? "mlfs" : "lfs";
+    plan.host_requirements_script = parser::HostRequirements::extract_script(host_book);
+    parser::BookLoader::extract_bootstrap_setup(host_book, init_system, plan);
+    for (auto &entry : plan.nodes)
+    {
+        core::PackageNode &node = entry.second;
+        if (node.context == core::ExecContext::HostCrossUser)
+        {
+            node.env_preamble = plan.host_cross_env_script;
+        }
+    }
+}
+
+void require_host_tools(bool live)
+{
+    runner::HostCheckOptions options;
+    options.features = {runner::ToolFeature::Core};
+    if (live)
+    {
+        options.features.insert(runner::ToolFeature::Live);
+    }
+    options.rootless = !live;
+    const auto results = runner::run_host_checks(options);
+    for (const auto &result : results)
+    {
+        if (result.status == runner::CheckStatus::Ok)
+        {
+            continue;
+        }
+        std::cerr << (result.status == runner::CheckStatus::Failed ? "[ERROR] " : "[WARN] ")
+                  << result.label << ": " << result.detail << '\n';
+    }
+    if (!runner::host_checks_passed(results))
+    {
+        throw std::runtime_error(
+            "Required host programs are missing or too old; run 'alfs-builder doctor' for "
+            "details (or pass --skip-tool-check).");
+    }
+}
+
+} // namespace alfs::cli
