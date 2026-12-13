@@ -1,5 +1,8 @@
 #include "alfs/parser/HostRequirements.hpp"
+
 #include "alfs/parser/EntityResolver.hpp"
+
+#include <pugixml.hpp>
 
 #include <array>
 #include <cerrno>
@@ -7,11 +10,11 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
-#include <pugixml.hpp>
 #include <stdexcept>
+#include <vector>
+
 #include <sys/wait.h>
 #include <unistd.h>
-#include <vector>
 
 namespace alfs::parser
 {
@@ -49,7 +52,8 @@ std::string read_version_check_script(const std::filesystem::path &book_root)
     const auto host_requirements = book_root / "chapter02" / "hostreqs.xml";
     std::ifstream input(host_requirements);
     if (!input)
-        throw std::runtime_error("Cannot read host requirements page: " + host_requirements.string());
+        throw std::runtime_error("Cannot read host requirements page: " +
+                                 host_requirements.string());
 
     const std::string raw_xml((std::istreambuf_iterator<char>(input)),
                               std::istreambuf_iterator<char>());
@@ -61,13 +65,14 @@ std::string read_version_check_script(const std::filesystem::path &book_root)
     const std::string expanded_xml = entities.expand(raw_xml);
     const auto parsed = document.load_string(expanded_xml.c_str());
     if (!parsed)
-        throw std::runtime_error("Cannot parse host requirements page: " + host_requirements.string());
+        throw std::runtime_error("Cannot parse host requirements page: " +
+                                 host_requirements.string());
 
     const pugi::xpath_node script_node =
         document.select_node("//screen[@role='nodump']/userinput/literal");
     if (!script_node)
-        throw std::runtime_error(
-            "No version-check.sh script found in " + host_requirements.string());
+        throw std::runtime_error("No version-check.sh script found in " +
+                                 host_requirements.string());
 
     const char *script = script_node.node().text().get();
     if (!script || *script == '\0')
@@ -107,8 +112,7 @@ HostRequirementsResult execute_script(const std::string &script,
     if (pid == 0)
     {
         close(pipe_fds[0]);
-        if (dup2(pipe_fds[1], STDOUT_FILENO) < 0 ||
-            dup2(pipe_fds[1], STDERR_FILENO) < 0)
+        if (dup2(pipe_fds[1], STDOUT_FILENO) < 0 || dup2(pipe_fds[1], STDERR_FILENO) < 0)
             _exit(126);
         close(pipe_fds[1]);
         if (chdir(working_directory.c_str()) != 0)
@@ -146,8 +150,7 @@ HostRequirementsResult execute_script(const std::string &script,
             throw std::runtime_error("Unable to wait for the host requirements check.");
     }
     result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
-    result.passed = result.exit_code == 0 &&
-                    result.output.find("ERROR:") == std::string::npos &&
+    result.passed = result.exit_code == 0 && result.output.find("ERROR:") == std::string::npos &&
                     result.output.find("FATAL:") == std::string::npos;
     return result;
 }
@@ -165,8 +168,7 @@ std::string HostRequirements::extract_script(const std::filesystem::path &book_r
 
 HostRequirementsResult HostRequirements::run_script(const std::string &script)
 {
-    if (!script.starts_with("#!/bin/bash") ||
-        script.find("ver_check") == std::string::npos)
+    if (!script.starts_with("#!/bin/bash") || script.find("ver_check") == std::string::npos)
         throw std::runtime_error(
             "Build plan does not contain a recognized version-check.sh script.");
 

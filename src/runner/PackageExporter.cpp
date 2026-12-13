@@ -1,4 +1,5 @@
 #include "alfs/runner/PackageExporter.hpp"
+
 #include "alfs/runner/ArchiveIO.hpp"
 
 #include <openssl/evp.h>
@@ -37,11 +38,9 @@ struct StagingDirectory
     explicit StagingDirectory(const std::filesystem::path &parent)
     {
         std::filesystem::create_directories(parent);
-        const auto stamp =
-            std::chrono::steady_clock::now().time_since_epoch().count();
-        path = parent /
-               (".alfs-pkg-" + std::to_string(static_cast<long long>(getpid())) +
-                "-" + std::to_string(stamp));
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = parent / (".alfs-pkg-" + std::to_string(static_cast<long long>(getpid())) + "-" +
+                         std::to_string(stamp));
         std::filesystem::create_directories(path);
     }
 
@@ -63,10 +62,8 @@ std::string sanitize_pkg_name(std::string_view node_id)
     out.reserve(node_id.size());
     for (const unsigned char ch : node_id)
     {
-        const unsigned char lower =
-            static_cast<unsigned char>(std::tolower(ch));
-        if (std::isalnum(lower) || lower == '+' || lower == '.' ||
-            lower == '-')
+        const unsigned char lower = static_cast<unsigned char>(std::tolower(ch));
+        if (std::isalnum(lower) || lower == '+' || lower == '.' || lower == '-')
             out.push_back(static_cast<char>(lower));
         else
             out.push_back('-');
@@ -84,16 +81,14 @@ std::string infer_package_version(const core::PackageNode &node)
     if (!node.version.empty())
         return node.version;
 
-    static const std::regex ver_regex(
-        R"(-([0-9]+(?:\.[0-9]+)*(?:[a-zA-Z0-9+.~-]*)?))");
+    static const std::regex ver_regex(R"(-([0-9]+(?:\.[0-9]+)*(?:[a-zA-Z0-9+.~-]*)?))");
     std::smatch match;
     if (std::regex_search(node.name, match, ver_regex) && match.size() > 1)
         return match[1].str();
 
     for (const auto &archive : node.artifacts)
     {
-        if (archive.is_patch ||
-            archive.filename.find(".patch") != std::string::npos)
+        if (archive.is_patch || archive.filename.find(".patch") != std::string::npos)
             continue;
         std::string stem = archive.filename;
         for (const std::string_view ext :
@@ -131,27 +126,19 @@ std::string map_deb_arch(std::string_view target_arch)
 /// @param member_name Member filename (<= 15 chars).
 /// @param data Raw member bytes.
 /// @throws std::runtime_error If writing fails.
-void write_ar_member(
-    std::ofstream &ar_out,
-    const std::string &member_name,
-    const std::string &data)
+void write_ar_member(std::ofstream &ar_out, const std::string &member_name, const std::string &data)
 {
     std::ostringstream hdr;
-    hdr << std::left << std::setw(16) << member_name
-        << std::setw(12) << 0
-        << std::setw(6) << 0
-        << std::setw(6) << 0
-        << std::setw(8) << std::oct << 0100644 << std::dec
-        << std::setw(10) << data.size()
-        << "`\n";
+    hdr << std::left << std::setw(16) << member_name << std::setw(12) << 0 << std::setw(6) << 0
+        << std::setw(6) << 0 << std::setw(8) << std::oct << 0100644 << std::dec << std::setw(10)
+        << data.size() << "`\n";
     const std::string header_str = hdr.str();
     ar_out.write(header_str.data(), 60);
     ar_out.write(data.data(), static_cast<std::streamsize>(data.size()));
     if ((data.size() % 2) != 0)
         ar_out.put('\n');
     if (!ar_out)
-        throw std::runtime_error(
-            "Failed writing ar member: " + member_name);
+        throw std::runtime_error("Failed writing ar member: " + member_name);
 }
 
 /// @brief Reads an entire file into a std::string.
@@ -180,10 +167,8 @@ bool parse_decimal_id(std::string_view text, std::uint64_t &value)
     if (text.empty())
         return false;
     std::uint64_t parsed = 0;
-    const auto result = std::from_chars(
-        text.data(), text.data() + text.size(), parsed);
-    if (result.ec != std::errc{} ||
-        result.ptr != text.data() + text.size())
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
         return false;
     value = parsed;
     return true;
@@ -195,27 +180,21 @@ bool parse_decimal_id(std::string_view text, std::uint64_t &value)
 /// @param id_field Zero-based colon-delimited field containing the numeric ID.
 /// @param names Destination map of numeric IDs to account names.
 /// @throws std::runtime_error If an existing database cannot be read.
-void load_account_names(
-    const std::filesystem::path &account_file,
-    std::size_t id_field,
-    std::map<std::uint64_t, std::string> &names)
+void load_account_names(const std::filesystem::path &account_file, std::size_t id_field,
+                        std::map<std::uint64_t, std::string> &names)
 {
     std::error_code exists_error;
     if (!std::filesystem::exists(account_file, exists_error))
     {
         if (exists_error)
-            throw std::runtime_error(
-                "Unable to inspect account database " +
-                account_file.string() + ": " +
-                exists_error.message());
+            throw std::runtime_error("Unable to inspect account database " + account_file.string() +
+                                     ": " + exists_error.message());
         return;
     }
 
     std::ifstream input(account_file);
     if (!input)
-        throw std::runtime_error(
-            "Unable to read account database " +
-            account_file.string());
+        throw std::runtime_error("Unable to read account database " + account_file.string());
     std::string line;
     while (std::getline(input, line))
     {
@@ -236,9 +215,7 @@ void load_account_names(
             names.insert_or_assign(id, std::string(fields.front()));
     }
     if (input.bad())
-        throw std::runtime_error(
-            "Failed while reading account database " +
-            account_file.string());
+        throw std::runtime_error("Failed while reading account database " + account_file.string());
 }
 
 /// @brief Computes the lowercase hex MD5 digest of a file.
@@ -252,11 +229,12 @@ std::string compute_file_md5(const std::filesystem::path &file_path)
                                                                     EVP_MD_CTX_free);
     if (!context || EVP_DigestInit_ex(context.get(), EVP_md5(), nullptr) != 1)
         throw std::runtime_error("Failed to initialize MD5");
-    read_file_chunks(file_path, [&](const char *data, std::size_t size)
-    {
-        if (EVP_DigestUpdate(context.get(), data, size) != 1)
-            throw std::runtime_error("Failed to update MD5");
-    });
+    read_file_chunks(file_path,
+                     [&](const char *data, std::size_t size)
+                     {
+                         if (EVP_DigestUpdate(context.get(), data, size) != 1)
+                             throw std::runtime_error("Failed to update MD5");
+                     });
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int digest_length = 0;
     if (EVP_DigestFinal_ex(context.get(), digest, &digest_length) != 1)
@@ -279,9 +257,8 @@ PackageFormat parse_package_format(std::string_view value)
         return PackageFormat::Deb;
     if (value == "pacman")
         return PackageFormat::Pacman;
-    throw std::runtime_error(
-        "Invalid package_format '" + std::string(value) +
-        "': expected none, tar.zst, deb, or pacman");
+    throw std::runtime_error("Invalid package_format '" + std::string(value) +
+                             "': expected none, tar.zst, deb, or pacman");
 }
 
 std::string to_string(PackageFormat format)
@@ -305,8 +282,7 @@ std::string to_string(PackageFormat format)
 /// @param rootfs Target root filesystem.
 /// @return User and group names indexed by numeric ID.
 /// @throws std::runtime_error If account files exist but cannot be read.
-ArchiveAccountNames load_archive_account_names(
-    const std::filesystem::path &rootfs)
+ArchiveAccountNames load_archive_account_names(const std::filesystem::path &rootfs)
 {
     ArchiveAccountNames names;
     load_account_names(rootfs / "etc" / "passwd", 2, names.users);
@@ -314,17 +290,16 @@ ArchiveAccountNames load_archive_account_names(
     return names;
 }
 
-std::filesystem::path export_binary_package(
-    const core::PackageNode &node,
-    const PackageManifest &manifest,
-    const std::filesystem::path &rootfs,
-    const PackageExportOptions &options)
+std::filesystem::path export_binary_package(const core::PackageNode &node,
+                                            const PackageManifest &manifest,
+                                            const std::filesystem::path &rootfs,
+                                            const PackageExportOptions &options)
 {
     if (options.format == PackageFormat::None)
         throw std::runtime_error("Cannot export binary package with format 'none'");
     if (manifest.files.empty())
-        throw std::runtime_error(
-            "Cannot export binary package for empty manifest: " + node.node_id);
+        throw std::runtime_error("Cannot export binary package for empty manifest: " +
+                                 node.node_id);
 
     namespace fs = std::filesystem;
     const std::string pkg_name = sanitize_pkg_name(node.node_id);
@@ -338,8 +313,7 @@ std::filesystem::path export_binary_package(
         owner.gid = gid;
         if (const auto user = account_names.users.find(uid); user != account_names.users.end())
             owner.uname = user->second;
-        if (const auto group = account_names.groups.find(gid);
-            group != account_names.groups.end())
+        if (const auto group = account_names.groups.find(gid); group != account_names.groups.end())
             owner.gname = group->second;
         return owner;
     };
@@ -379,16 +353,14 @@ std::filesystem::path export_binary_package(
     {
         for (const Member &member : members)
             writer.add_path(member.source, "./" + member.rel,
-                            owner_of(member.entry->uid, member.entry->gid),
-                            member.entry->mode);
+                            owner_of(member.entry->uid, member.entry->gid), member.entry->mode);
     };
 
     fs::create_directories(options.output_dir);
     if (options.format == PackageFormat::TarZst)
     {
-        const fs::path out_file =
-            options.output_dir /
-            (pkg_name + "-" + version + "-" + options.target_arch + ".tar.zst");
+        const fs::path out_file = options.output_dir / (pkg_name + "-" + version + "-" +
+                                                        options.target_arch + ".tar.zst");
         TarWriter writer(out_file, ArchiveCompression::Zstd);
         write_members(writer);
         writer.close();
@@ -458,9 +430,8 @@ std::filesystem::path export_binary_package(
             << "packager = alfs-next <builder@localhost>\n"
             << "size = " << total_size_bytes << '\n'
             << "arch = " << options.target_arch << '\n';
-    const fs::path out_file =
-        options.output_dir /
-        (pkg_name + "-" + version + "-1-" + options.target_arch + ".pkg.tar.zst");
+    const fs::path out_file = options.output_dir / (pkg_name + "-" + version + "-1-" +
+                                                    options.target_arch + ".pkg.tar.zst");
     TarWriter writer(out_file, ArchiveCompression::Zstd);
     writer.add_data(".PKGINFO", pkginfo.str());
     write_members(writer);

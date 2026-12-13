@@ -1,6 +1,7 @@
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -8,11 +9,12 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
+
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/xattr.h>
 #include <unistd.h>
-#include <vector>
 
 namespace fs = std::filesystem;
 using namespace alfs::runner;
@@ -49,8 +51,7 @@ void write_file(const fs::path &path, const std::string &text)
 std::string read_file(const fs::path &path)
 {
     std::ifstream input(path);
-    return std::string((std::istreambuf_iterator<char>(input)),
-                       std::istreambuf_iterator<char>());
+    return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
 }
 
 /// @brief Creates an overlay whiteout the way the kernel or newer kernels do.
@@ -86,9 +87,10 @@ const MergedEntry *find(const std::vector<MergedEntry> &entries, const std::stri
 /// @return Zero on success.
 int main()
 {
-    const fs::path root = fs::temp_directory_path() /
-                          ("alfs-next-overlay-" +
-                           std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const fs::path root =
+        fs::temp_directory_path() /
+        ("alfs-next-overlay-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const fs::path rootfs = root / "rootfs";
 
     // Methods and mount detection.
@@ -107,28 +109,25 @@ int main()
     }
     require(rejected, "unknown tracking methods are rejected");
 
-    const std::string mountinfo =
-        "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n"
-        "23 22 0:5 / /proc rw - proc proc rw\n"
-        "30 22 8:3 / /mnt/lfs rw - ext4 /dev/sda3 rw\n"
-        "31 30 8:4 / /mnt/lfs/boot rw - ext4 /dev/sda4 rw\n"
-        "32 31 8:1 / /mnt/lfs/boot/efi rw - vfat /dev/sda1 rw\n"
-        "33 30 8:5 / /mnt/lfs/home rw - ext4 /dev/sda5 rw\n"
-        "34 30 0:40 / /mnt/lfs/var/tmp rw - tmpfs tmpfs rw\n"
-        "35 30 8:6 / /mnt/lfs/sources rw - ext4 /dev/sda6 rw\n"
-        "36 30 8:7 / /mnt/lfs/opt/my\\040apps rw - ext4 /dev/sda7 rw\n"
-        "37 30 0:41 / /mnt/lfs/proc rw - proc proc rw\n";
+    const std::string mountinfo = "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n"
+                                  "23 22 0:5 / /proc rw - proc proc rw\n"
+                                  "30 22 8:3 / /mnt/lfs rw - ext4 /dev/sda3 rw\n"
+                                  "31 30 8:4 / /mnt/lfs/boot rw - ext4 /dev/sda4 rw\n"
+                                  "32 31 8:1 / /mnt/lfs/boot/efi rw - vfat /dev/sda1 rw\n"
+                                  "33 30 8:5 / /mnt/lfs/home rw - ext4 /dev/sda5 rw\n"
+                                  "34 30 0:40 / /mnt/lfs/var/tmp rw - tmpfs tmpfs rw\n"
+                                  "35 30 8:6 / /mnt/lfs/sources rw - ext4 /dev/sda6 rw\n"
+                                  "36 30 8:7 / /mnt/lfs/opt/my\\040apps rw - ext4 /dev/sda7 rw\n"
+                                  "37 30 0:41 / /mnt/lfs/proc rw - proc proc rw\n";
     const std::vector<std::string> staged_points =
         overlay_submount_points("/mnt/lfs", "/mnt/lfs/sources", mountinfo);
-    require((staged_points ==
-             std::vector<std::string>{"/boot", "/boot/efi", "/opt/my apps"}),
+    require((staged_points == std::vector<std::string>{"/boot", "/boot/efi", "/opt/my apps"}),
             "system submounts get layers, parents first; home, var/tmp, sources, "
             "and pseudo filesystems do not");
     const std::vector<std::string> live_points =
         overlay_submount_points("/", "/var/tmp/alfs-sources", mountinfo);
     require(std::find(live_points.begin(), live_points.end(), "/proc") == live_points.end() &&
-                std::find(live_points.begin(), live_points.end(), "/mnt/lfs") ==
-                    live_points.end(),
+                std::find(live_points.begin(), live_points.end(), "/mnt/lfs") == live_points.end(),
             "a live root layers neither /proc nor unrelated mounts");
 
     // Staging layout and sandbox arguments.
@@ -177,8 +176,8 @@ int main()
     fs::create_directories(upper / "usr/share/demo");
     write_file(upper / "usr/share/demo/new", "new");
     const bool whiteouts = make_whiteout(upper / "usr/lib/libgone.la");
-    const bool opaque = ::setxattr((upper / "usr/share/demo").c_str(), "user.overlay.opaque",
-                                   "y", 1, 0) == 0;
+    const bool opaque =
+        ::setxattr((upper / "usr/share/demo").c_str(), "user.overlay.opaque", "y", 1, 0) == 0;
     if (!whiteouts || !opaque)
         std::cout << "[SKIP] whiteout/opaque checks need user xattrs or mknod here\n";
     ::chmod((upper / "usr/share").c_str(), 0555); // read-only upper dirs still merge
@@ -197,9 +196,7 @@ int main()
     require(fs::read_symlink(rootfs / "usr/bin/demo-link") == "demo", "symlinks are merged");
     require(fs::equivalent(rootfs / "usr/bin/demo", rootfs / "usr/bin/demo-hard"),
             "hard links stay hard links");
-    struct stat demo_info
-    {
-    };
+    struct stat demo_info{};
     require(::stat((rootfs / "usr/bin/demo").c_str(), &demo_info) == 0 &&
                 (demo_info.st_mode & 07777) == 04755,
             "modes, including set-user-ID, survive the merge");
@@ -220,7 +217,8 @@ int main()
     require(demo && !demo->preexisting && old_tool && old_tool->preexisting && usr &&
                 usr->preexisting && kernel && !kernel->preexisting,
             "the journal knows which paths are new and which were replaced");
-    require(find(merged, "/usr/share/doc/keep") == nullptr && find(merged, "/boot/existing") == nullptr,
+    require(find(merged, "/usr/share/doc/keep") == nullptr &&
+                find(merged, "/boot/existing") == nullptr,
             "untouched rootfs content is not attributed to the package");
 
     // Manifest from the merged paths.
@@ -229,8 +227,8 @@ int main()
         paths.emplace_back(entry.path, entry.preexisting);
     paths.emplace_back("/sources/build/junk", false);
     fs::remove(rootfs / "usr/bin/demo-hard"); // e.g. removed by post-processing
-    const PackageManifest manifest = compute_manifest_for_paths(
-        "blfs:demo", "hash", rootfs, paths, {}, {"/sources", "/var/lib/alfs"});
+    const PackageManifest manifest = compute_manifest_for_paths("blfs:demo", "hash", rootfs, paths,
+                                                                {}, {"/sources", "/var/lib/alfs"});
     const auto tracked = [&](const std::string &path) -> const TrackedFile *
     {
         for (const TrackedFile &file : manifest.files)
@@ -242,7 +240,8 @@ int main()
                 tracked("/usr/bin/demo")->sha256.size() == 64 &&
                 tracked("/usr/bin/demo")->uid == ::getuid(),
             "files are recorded with digest and real owner");
-    require(tracked("/usr/bin/demo-link") && tracked("/usr/bin/demo-link")->symlink_target == "demo",
+    require(tracked("/usr/bin/demo-link") &&
+                tracked("/usr/bin/demo-link")->symlink_target == "demo",
             "symlink targets are recorded");
     require(tracked("/usr/bin/old-tool") && tracked("/usr/bin/old-tool")->preexisting,
             "replaced files stay marked as pre-existing");

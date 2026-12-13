@@ -1,6 +1,7 @@
 #pragma once
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+
 #include <cstddef>
 #include <filesystem>
 #include <map>
@@ -54,9 +55,8 @@ struct PrefetchSummary
 /// @param path Local file to verify.
 /// @return True when the checksum is absent or matches the file contents.
 /// @throws None.
-[[nodiscard]] bool artifact_checksum_matches(
-    const core::SourceArtifact &artifact,
-    const std::filesystem::path &path);
+[[nodiscard]] bool artifact_checksum_matches(const core::SourceArtifact &artifact,
+                                             const std::filesystem::path &path);
 
 /// @brief Expands an original artifact URL into mirror-first download candidates.
 ///
@@ -69,9 +69,9 @@ struct PrefetchSummary
 /// @param mirrors Original URL prefixes mapped to replacement mirror prefixes.
 /// @return One or two candidate URLs ordered by download priority.
 /// @throws None.
-[[nodiscard]] std::vector<std::string> resolve_artifact_urls(
-    std::string_view original_url,
-    const std::map<std::string, std::string> &mirrors);
+[[nodiscard]] std::vector<std::string>
+resolve_artifact_urls(std::string_view original_url,
+                      const std::map<std::string, std::string> &mirrors);
 
 /// @brief Prefetches every source artifact of a build plan in parallel.
 ///

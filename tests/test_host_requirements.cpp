@@ -18,8 +18,7 @@ std::filesystem::path make_book(const std::string &script)
     std::ofstream xml(root / "chapter02" / "hostreqs.xml");
     xml << "<!DOCTYPE sect1 [<!ENTITY min-kernel \"5.10\">]>"
            "<sect1><screen role=\"nodump\"><userinput><literal>"
-        << script
-        << "</literal></userinput></screen></sect1>";
+        << script << "</literal></userinput></screen></sect1>";
     assert(xml.good());
     return root;
 }
@@ -30,12 +29,12 @@ void remove_book(const std::filesystem::path &root)
     std::filesystem::remove_all(root, error);
     assert(!error);
 }
-}
+} // namespace
 
 int main()
 {
-    const auto passing_book = make_book(
-        "#!/bin/bash\nver_check() { :; }\nprintf 'OK: host check passed\\n'\npwd\n");
+    const auto passing_book =
+        make_book("#!/bin/bash\nver_check() { :; }\nprintf 'OK: host check passed\\n'\npwd\n");
     const auto passed = alfs::parser::HostRequirements::run(passing_book);
     assert(passed.passed);
     assert(passed.exit_code == 0);
@@ -57,9 +56,10 @@ int main()
     assert(nonzero.exit_code == 7);
     remove_book(nonzero_book);
 
-    const auto missing_book = std::filesystem::temp_directory_path() /
-                              ("alfs-host-requirements-missing-" +
-                               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto missing_book =
+        std::filesystem::temp_directory_path() /
+        ("alfs-host-requirements-missing-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(missing_book);
     bool missing_script_rejected = false;
     try

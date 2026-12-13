@@ -1,5 +1,6 @@
 #pragma once
 #include "alfs/runner/NamespaceJail.hpp"
+
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -50,18 +51,17 @@ enum class TrackingMethod
 /// @param mountinfo Contents of /proc/self/mountinfo.
 /// @return In-root mount points ("/boot"), parents first.
 /// @throws None.
-[[nodiscard]] std::vector<std::string> overlay_submount_points(
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &sources,
-    std::string_view mountinfo);
+[[nodiscard]] std::vector<std::string> overlay_submount_points(const std::filesystem::path &rootfs,
+                                                               const std::filesystem::path &sources,
+                                                               std::string_view mountinfo);
 
 /// @brief Returns the overlay staging directory of one package.
 /// @param rootfs Target rootfs.
 /// @param node_id Package node identifier.
 /// @return `<rootfs>/var/lib/alfs/overlay/<sanitized id>`.
 /// @throws None.
-[[nodiscard]] std::filesystem::path overlay_staging_directory(
-    const std::filesystem::path &rootfs, std::string_view node_id);
+[[nodiscard]] std::filesystem::path overlay_staging_directory(const std::filesystem::path &rootfs,
+                                                              std::string_view node_id);
 
 /// @brief A path the merge placed into the rootfs.
 struct MergedEntry
@@ -86,8 +86,7 @@ public:
     /// @param base Staging directory (overlay_staging_directory()).
     /// @param rootfs Target rootfs (lower layer of layer-0).
     /// @param submounts In-root mount points layered separately.
-    OverlayStaging(std::filesystem::path base,
-                   std::filesystem::path rootfs,
+    OverlayStaging(std::filesystem::path base, std::filesystem::path rootfs,
                    std::vector<std::string> submounts);
 
     /// @brief Returns the overlay mounts for the sandbox, parents first.

@@ -1,8 +1,10 @@
 #include "alfs/runner/ImageBuilder.hpp"
+
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -11,8 +13,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
-#include <iterator>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -20,6 +22,7 @@
 #include <string>
 #include <system_error>
 #include <vector>
+
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -59,10 +62,7 @@ public:
     /// @brief Returns the temporary directory path.
     /// @return Directory owned by this guard.
     /// @throws None.
-    const std::filesystem::path &path() const
-    {
-        return path_;
-    }
+    const std::filesystem::path &path() const { return path_; }
 
 private:
     std::filesystem::path path_;
@@ -103,7 +103,8 @@ int run_process(const std::vector<std::string> &arguments, std::string_view inpu
         std::size_t written = 0;
         while (written < input.size())
         {
-            const ssize_t count = write(pipe_fds[1], input.data() + written, input.size() - written);
+            const ssize_t count =
+                write(pipe_fds[1], input.data() + written, input.size() - written);
             if (count < 0)
             {
                 close(pipe_fds[1]);
@@ -201,8 +202,7 @@ std::string stable_uuid(std::string_view seed, std::string_view label)
 /// @param prefix Directory to match.
 /// @return True when prefix consumes the full path or an initial path segment.
 /// @throws None.
-bool is_path_within(const std::filesystem::path &path,
-                    const std::filesystem::path &prefix)
+bool is_path_within(const std::filesystem::path &path, const std::filesystem::path &prefix)
 {
     if (prefix.empty())
         return false;
@@ -221,9 +221,8 @@ bool is_path_within(const std::filesystem::path &path,
 /// @param sources_dir Configured source archive directory.
 /// @return Contained relative path, or empty when sources_dir is outside rootfs.
 /// @throws std::filesystem::filesystem_error If path normalization fails.
-std::filesystem::path sources_path_relative_to_root(
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &sources_dir)
+std::filesystem::path sources_path_relative_to_root(const std::filesystem::path &rootfs,
+                                                    const std::filesystem::path &sources_dir)
 {
     const auto absolute_rootfs = std::filesystem::absolute(rootfs).lexically_normal();
     const auto absolute_sources = std::filesystem::absolute(sources_dir).lexically_normal();
@@ -252,8 +251,7 @@ void copy_staged_rootfs(const std::filesystem::path &source,
         const auto first = relative.begin();
         if ((first != relative.end() && (*first == "sources" || *first == "tmp")) ||
             is_path_within(relative, sources_relative) ||
-            is_path_within(relative, "var/lib/alfs/overlay") ||
-            relative == "var/lib/alfs/lock")
+            is_path_within(relative, "var/lib/alfs/overlay") || relative == "var/lib/alfs/lock")
         {
             if (it->is_directory())
                 it.disable_recursion_pending();
@@ -293,8 +291,7 @@ std::uint64_t estimate_rootfs_size(const std::filesystem::path &rootfs,
         const auto first = relative.begin();
         if ((first != relative.end() && (*first == "sources" || *first == "tmp")) ||
             is_path_within(relative, sources_relative) ||
-            is_path_within(relative, "var/lib/alfs/overlay") ||
-            relative == "var/lib/alfs/lock")
+            is_path_within(relative, "var/lib/alfs/overlay") || relative == "var/lib/alfs/lock")
         {
             if (it->is_directory())
                 it.disable_recursion_pending();
@@ -324,8 +321,7 @@ std::uint64_t align_sectors(std::uint64_t sectors)
 /// @param destination Raw disk image to update.
 /// @param offset Byte offset in the disk image.
 /// @throws std::runtime_error If files cannot be opened or written.
-void write_at_offset(const std::filesystem::path &source,
-                     const std::filesystem::path &destination,
+void write_at_offset(const std::filesystem::path &source, const std::filesystem::path &destination,
                      std::uint64_t offset)
 {
     std::ifstream input(source, std::ios::binary);
@@ -351,10 +347,8 @@ void write_at_offset(const std::filesystem::path &source,
 /// @param esp_partuuid EFI System Partition UUID when present.
 /// @param has_esp Whether the layout includes an EFI System Partition.
 /// @throws std::runtime_error If the fstab cannot be written.
-void rewrite_fstab(const std::filesystem::path &rootfs,
-                   std::string_view root_partuuid,
-                   std::string_view esp_partuuid,
-                   bool has_esp)
+void rewrite_fstab(const std::filesystem::path &rootfs, std::string_view root_partuuid,
+                   std::string_view esp_partuuid, bool has_esp)
 {
     const auto path = rootfs / "etc/fstab";
     std::vector<std::string> lines;
@@ -393,8 +387,7 @@ void write_hex32(std::ostream &output, std::uint32_t value)
 /// @param tree Root tree to archive.
 /// @param output_file Destination CPIO file.
 /// @throws std::runtime_error If an entry cannot be read or written.
-void write_newc(const std::filesystem::path &tree,
-                const std::filesystem::path &output_file)
+void write_newc(const std::filesystem::path &tree, const std::filesystem::path &output_file)
 {
     std::ofstream output(output_file, std::ios::binary | std::ios::trunc);
     if (!output)
@@ -421,7 +414,8 @@ void write_newc(const std::filesystem::path &tree,
         {
             std::ifstream file(path, std::ios::binary);
             data.assign(std::istreambuf_iterator<char>(file), {});
-            if ((status.permissions() & std::filesystem::perms::owner_exec) != std::filesystem::perms::none)
+            if ((status.permissions() & std::filesystem::perms::owner_exec) !=
+                std::filesystem::perms::none)
                 mode = 0100755U;
         }
         const std::uint32_t namesize = static_cast<std::uint32_t>(name.size() + 1);
@@ -469,8 +463,7 @@ void write_newc(const std::filesystem::path &tree,
 /// @param rootfs Root filesystem supplying candidate utility binaries.
 /// @param name Utility basename.
 /// @param bin_dir Initramfs /bin directory.
-void copy_utility(const std::filesystem::path &rootfs,
-                  std::string_view name,
+void copy_utility(const std::filesystem::path &rootfs, std::string_view name,
                   const std::filesystem::path &bin_dir)
 {
     for (const auto &candidate : {rootfs / "bin" / name, rootfs / "usr/bin" / name,
@@ -480,13 +473,14 @@ void copy_utility(const std::filesystem::path &rootfs,
         if (std::filesystem::is_regular_file(candidate, error))
         {
             std::filesystem::copy_file(candidate, bin_dir / name,
-                std::filesystem::copy_options::overwrite_existing, error);
+                                       std::filesystem::copy_options::overwrite_existing, error);
             if (!error)
             {
                 std::filesystem::permissions(bin_dir / name,
-                    std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec |
-                        std::filesystem::perms::others_exec,
-                    std::filesystem::perm_options::add, error);
+                                             std::filesystem::perms::owner_exec |
+                                                 std::filesystem::perms::group_exec |
+                                                 std::filesystem::perms::others_exec,
+                                             std::filesystem::perm_options::add, error);
                 return;
             }
         }
@@ -497,8 +491,7 @@ void copy_utility(const std::filesystem::path &rootfs,
 /// @param rootfs Target root filesystem containing runtime libraries.
 /// @param tree Initramfs root receiving libraries under their original paths.
 /// @throws std::runtime_error If a library entry cannot be copied.
-void copy_runtime_libraries(const std::filesystem::path &rootfs,
-                            const std::filesystem::path &tree)
+void copy_runtime_libraries(const std::filesystem::path &rootfs, const std::filesystem::path &tree)
 {
     for (const auto &directory : {rootfs / "lib", rootfs / "lib64", rootfs / "usr/lib"})
     {
@@ -514,10 +507,11 @@ void copy_runtime_libraries(const std::filesystem::path &rootfs,
             const auto destination = tree / relative;
             std::filesystem::create_directories(destination.parent_path());
             if (it->is_symlink())
-                std::filesystem::create_symlink(std::filesystem::read_symlink(it->path()), destination);
+                std::filesystem::create_symlink(std::filesystem::read_symlink(it->path()),
+                                                destination);
             else if (it->is_regular_file())
                 std::filesystem::copy_file(it->path(), destination,
-                    std::filesystem::copy_options::overwrite_existing);
+                                           std::filesystem::copy_options::overwrite_existing);
         }
     }
 }
@@ -528,7 +522,7 @@ void copy_runtime_libraries(const std::filesystem::path &rootfs,
 /// @return Its in-root path, or an empty path when it is unavailable.
 /// @throws None.
 std::filesystem::path find_rootfs_executable(const std::filesystem::path &rootfs,
-                                              std::string_view name)
+                                             std::string_view name)
 {
     for (const auto &directory : {"bin", "sbin", "usr/bin", "usr/sbin"})
     {
@@ -563,8 +557,7 @@ void ImageBuilder::stage_rootfs(const std::filesystem::path &rootfs,
                                 const std::filesystem::path &destination,
                                 const std::filesystem::path &sources_dir)
 {
-    copy_staged_rootfs(rootfs, destination,
-                       sources_path_relative_to_root(rootfs, sources_dir));
+    copy_staged_rootfs(rootfs, destination, sources_path_relative_to_root(rootfs, sources_dir));
 }
 
 /// @brief Converts a textual boot mode to its typed representation.
@@ -591,7 +584,8 @@ std::uint64_t parse_disk_size_bytes(std::string_view value)
     if (value == "auto")
         return 0;
     if (value.size() < 2)
-        throw std::runtime_error("Disk size must be auto or a positive integer followed by M or G.");
+        throw std::runtime_error(
+            "Disk size must be auto or a positive integer followed by M or G.");
     const char suffix = value.back();
     const std::uint64_t multiplier = suffix == 'M' ? kMiB : suffix == 'G' ? kGiB : 0;
     if (multiplier == 0)
@@ -623,21 +617,22 @@ void ImageBuilder::write_newc_archive(const std::filesystem::path &tree,
 /// @return None.
 /// @throws std::runtime_error If files cannot be staged or written.
 void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
-                                          std::string_view kernel_version,
-                                          const std::filesystem::path &output_file,
-                                          std::string_view root_partuuid)
+                                         std::string_view kernel_version,
+                                         const std::filesystem::path &output_file,
+                                         std::string_view root_partuuid)
 {
     TemporaryDirectory temporary("alfs-initramfs");
     const auto tree = temporary.path() / "tree";
     const auto bin_dir = tree / "bin";
     std::filesystem::create_directories(bin_dir);
-    for (const std::string_view utility : {"busybox", "sh", "mount", "switch_root", "blkid",
-                                            "sleep", "mkdir", "mdev", "modprobe"})
+    for (const std::string_view utility :
+         {"busybox", "sh", "mount", "switch_root", "blkid", "sleep", "mkdir", "mdev", "modprobe"})
         copy_utility(rootfs, utility, bin_dir);
     const auto busybox = bin_dir / "busybox";
     if (std::filesystem::is_regular_file(busybox))
     {
-        for (const std::string_view applet : {"sh", "mount", "switch_root", "blkid", "sleep", "mkdir", "mdev", "modprobe"})
+        for (const std::string_view applet :
+             {"sh", "mount", "switch_root", "blkid", "sleep", "mkdir", "mdev", "modprobe"})
         {
             const auto link = bin_dir / applet;
             if (!std::filesystem::exists(link))
@@ -653,7 +648,8 @@ void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
         for (const auto &entry : std::filesystem::recursive_directory_iterator(modules))
         {
             const auto relative = entry.path().lexically_relative(modules);
-            const bool wanted = relative == "modules.dep" || relative == "modules.order" ||
+            const bool wanted =
+                relative == "modules.dep" || relative == "modules.order" ||
                 relative.generic_string().starts_with("kernel/drivers/ata/") ||
                 relative.generic_string().starts_with("kernel/drivers/nvme/") ||
                 relative.generic_string().starts_with("kernel/drivers/scsi/") ||
@@ -671,14 +667,15 @@ void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
                 const auto target = staged_modules / relative;
                 std::filesystem::create_directories(target.parent_path());
                 std::filesystem::copy_file(entry.path(), target,
-                    std::filesystem::copy_options::overwrite_existing);
+                                           std::filesystem::copy_options::overwrite_existing);
             }
         }
     }
     const auto init = tree / "init";
     std::ofstream script(init);
     script << "#!/bin/sh\n"
-              "mount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount -t devtmpfs devtmpfs /dev 2>/dev/null || true\n"
+              "mount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount -t devtmpfs devtmpfs "
+              "/dev 2>/dev/null || true\n"
               "modprobe ahci 2>/dev/null || true\nmodprobe ata_piix 2>/dev/null || true\n"
               "modprobe sd_mod 2>/dev/null || true\nmodprobe nvme 2>/dev/null || true\n"
               "modprobe virtio_pci 2>/dev/null || true\nmodprobe virtio_blk 2>/dev/null || true\n"
@@ -686,16 +683,19 @@ void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
               "modprobe usb_storage 2>/dev/null || true\nmodprobe ext4 2>/dev/null || true\n"
               "modprobe jbd2 2>/dev/null || true\nmodprobe mbcache 2>/dev/null || true\n"
               "modprobe crc16 2>/dev/null || true\n"
-              "ROOT='" << root_partuuid << "'\n"
+              "ROOT='"
+           << root_partuuid
+           << "'\n"
               "DEV=$(blkid -t PARTUUID=$ROOT -o device 2>/dev/null)\n"
               "[ -n \"$DEV\" ] || DEV=/dev/disk/by-partuuid/$ROOT\n"
               "mkdir -p /newroot\nmount -o rw \"$DEV\" /newroot\n"
               "exec switch_root /newroot /sbin/init\n";
     script.close();
     std::filesystem::permissions(init,
-        std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec |
-            std::filesystem::perms::others_exec,
-        std::filesystem::perm_options::add);
+                                 std::filesystem::perms::owner_exec |
+                                     std::filesystem::perms::group_exec |
+                                     std::filesystem::perms::others_exec,
+                                 std::filesystem::perm_options::add);
     const auto raw_archive = temporary.path() / "initramfs.cpio";
     write_newc(tree, raw_archive);
     if (!output_file.parent_path().empty())
@@ -711,25 +711,31 @@ void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
 /// @throws std::runtime_error If validation, staging, or a host tool fails.
 void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &opts) const
 {
-    const ImageFormat format = opts.format_explicit ? opts.format :
-        (opts.output_file.extension() == ".qcow2" ? ImageFormat::Qcow2 : opts.format);
+    const ImageFormat format =
+        opts.format_explicit
+            ? opts.format
+            : (opts.output_file.extension() == ".qcow2" ? ImageFormat::Qcow2 : opts.format);
     const bool x86_64 = opts.target_arch == "x86_64" || opts.target_arch == "x86-64";
-    const bool has_bios = x86_64 && (opts.boot_mode == BootMode::Hybrid || opts.boot_mode == BootMode::Bios);
+    const bool has_bios =
+        x86_64 && (opts.boot_mode == BootMode::Hybrid || opts.boot_mode == BootMode::Bios);
     const bool has_esp = opts.boot_mode == BootMode::Hybrid || opts.boot_mode == BootMode::Uefi;
     if (opts.root_fstype != "ext4")
         throw std::runtime_error("ImageBuilder currently supports ext4 root filesystems only.");
-    if (opts.target_arch != "x86_64" && opts.target_arch != "x86-64" && opts.target_arch != "aarch64")
+    if (opts.target_arch != "x86_64" && opts.target_arch != "x86-64" &&
+        opts.target_arch != "aarch64")
         throw std::runtime_error("ImageBuilder supports x86_64 and aarch64 targets only.");
     if (opts.boot_mode == BootMode::Bios && !x86_64)
         throw std::runtime_error("Legacy BIOS boot is available only for x86_64 images.");
     // FAT32 needs at least 65525 clusters; with one-sector clusters that is ~33 MiB.
     if (has_esp && opts.esp_size_mb < 33)
         throw std::runtime_error("ESP size must be at least 33 MiB (FAT32 minimum).");
-    if (opts.kernel_cmdline.find_first_of("\r\n") != std::string::npos || opts.kernel_cmdline.find('\0') != std::string::npos)
+    if (opts.kernel_cmdline.find_first_of("\r\n") != std::string::npos ||
+        opts.kernel_cmdline.find('\0') != std::string::npos)
         throw std::runtime_error("Kernel command line must not contain newline or NUL characters.");
     const auto excluded_sources = sources_path_relative_to_root(opts.rootfs_dir, opts.sources_dir);
     const std::uint64_t requested_size = parse_disk_size_bytes(opts.disk_size);
-    const std::string seed = std::filesystem::absolute(opts.output_file).lexically_normal().string() + plan.distro_name;
+    const std::string seed =
+        std::filesystem::absolute(opts.output_file).lexically_normal().string() + plan.distro_name;
     const std::string disk_uuid = stable_uuid(seed, "disk");
     const std::string bios_uuid = stable_uuid(seed, "bios");
     const std::string esp_uuid = stable_uuid(seed, "esp");
@@ -808,17 +814,37 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     {
         std::cout << "[IMAGE] GPT disk UUID: " << disk_uuid << "\n"
                   << "[IMAGE] Format: " << (format == ImageFormat::Qcow2 ? "qcow2" : "raw") << "\n"
-                  << "[IMAGE] Boot mode: " << (opts.boot_mode == BootMode::Hybrid ? "hybrid" : opts.boot_mode == BootMode::Uefi ? "uefi" : "bios") << "\n"
+                  << "[IMAGE] Boot mode: "
+                  << (opts.boot_mode == BootMode::Hybrid ? "hybrid"
+                      : opts.boot_mode == BootMode::Uefi ? "uefi"
+                                                         : "bios")
+                  << "\n"
                   << "[IMAGE] Size: " << disk_bytes << " bytes\n"
-                  << "[IMAGE] BIOS partition: " << (has_bios ? "start=" + std::to_string(bios_start) + ", size=" + std::to_string(bios_size) + " sectors, PARTUUID=" + bios_uuid : "none") << "\n"
-                  << "[IMAGE] ESP partition: " << (has_esp ? "start=" + std::to_string(esp_start) + ", size=" + std::to_string(esp_size) + " sectors, PARTUUID=" + esp_uuid : "none") << "\n"
-                  << "[IMAGE] Root partition: start=" << root_start << ", size=" << root_size << " sectors, PARTUUID=" << root_uuid << ", UUID=" << fs_uuid << "\n"
-                  << "[IMAGE] Initramfs: " << (initramfs_path.empty() && opts.generate_initramfs
-                      ? (!find_rootfs_executable(opts.rootfs_dir, "dracut").empty() ||
-                         !find_rootfs_executable(opts.rootfs_dir, "mkinitfs").empty()
-                             ? "generate in ChrootRoot context" : "generate rootlessly with newc + compression")
-                      : initramfs_path.empty() ? "disabled" : initramfs_path.string()) << "\n"
-                  << "[IMAGE] Planned tools: built-in GPT/FAT32 writer, mkfs.ext4 debugfs" << (has_esp ? " grub-mkstandalone (unless an EFI loader is staged)" : "") << (has_bios ? " grub-mkimage (boot.img/core.img embedded by alfs-next)" : "") << "\n";
+                  << "[IMAGE] BIOS partition: "
+                  << (has_bios ? "start=" + std::to_string(bios_start) + ", size=" +
+                                     std::to_string(bios_size) + " sectors, PARTUUID=" + bios_uuid
+                               : "none")
+                  << "\n"
+                  << "[IMAGE] ESP partition: "
+                  << (has_esp ? "start=" + std::to_string(esp_start) + ", size=" +
+                                    std::to_string(esp_size) + " sectors, PARTUUID=" + esp_uuid
+                              : "none")
+                  << "\n"
+                  << "[IMAGE] Root partition: start=" << root_start << ", size=" << root_size
+                  << " sectors, PARTUUID=" << root_uuid << ", UUID=" << fs_uuid << "\n"
+                  << "[IMAGE] Initramfs: "
+                  << (initramfs_path.empty() && opts.generate_initramfs
+                          ? (!find_rootfs_executable(opts.rootfs_dir, "dracut").empty() ||
+                                     !find_rootfs_executable(opts.rootfs_dir, "mkinitfs").empty()
+                                 ? "generate in ChrootRoot context"
+                                 : "generate rootlessly with newc + compression")
+                      : initramfs_path.empty() ? "disabled"
+                                               : initramfs_path.string())
+                  << "\n"
+                  << "[IMAGE] Planned tools: built-in GPT/FAT32 writer, mkfs.ext4 debugfs"
+                  << (has_esp ? " grub-mkstandalone (unless an EFI loader is staged)" : "")
+                  << (has_bios ? " grub-mkimage (boot.img/core.img embedded by alfs-next)" : "")
+                  << "\n";
         return;
     }
 
@@ -836,9 +862,12 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         if (!dracut.empty() || !mkinitfs.empty())
         {
             NamespaceJail jail(staged_rootfs, opts.log_dir / "ownership-map.tsv");
-            const std::string command = !dracut.empty()
-                ? "dracut --force " + shell_quote("/boot/" + generated.filename().string()) + " " + shell_quote(kernel_version)
-                : "mkinitfs -o " + shell_quote("/boot/" + generated.filename().string()) + " " + shell_quote(kernel_version);
+            const std::string command =
+                !dracut.empty()
+                    ? "dracut --force " + shell_quote("/boot/" + generated.filename().string()) +
+                          " " + shell_quote(kernel_version)
+                    : "mkinitfs -o " + shell_quote("/boot/" + generated.filename().string()) + " " +
+                          shell_quote(kernel_version);
             if (jail.run_in_context(core::ExecContext::ChrootRoot, command, {}, "/") != 0)
                 throw std::runtime_error("In-root initramfs generator failed.");
         }
@@ -849,7 +878,8 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     else if (!initramfs_path.empty())
         initramfs_path = staged_rootfs / "boot" / initramfs_path.filename();
 
-    const auto raw_image = format == ImageFormat::Raw ? opts.output_file : temporary.path() / "image.raw";
+    const auto raw_image =
+        format == ImageFormat::Raw ? opts.output_file : temporary.path() / "image.raw";
     if (!raw_image.parent_path().empty())
         std::filesystem::create_directories(raw_image.parent_path());
     std::ofstream sparse(raw_image, std::ios::binary | std::ios::trunc);
@@ -865,17 +895,21 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     if (has_esp)
         partitions.push_back({"C12A7328-F81F-11D2-BA4B-00A0C93EC93B", esp_uuid, esp_start,
                               esp_start + esp_size - 1, "EFI System", 0});
-    const std::string root_type = x86_64 ? "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709" : "B921B045-1DF0-41C3-AF44-04C6F280D3FA";
-    partitions.push_back({root_type, root_uuid, root_start, root_start + root_size - 1, "alfs-root", 0});
+    const std::string root_type =
+        x86_64 ? "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709" : "B921B045-1DF0-41C3-AF44-04C6F280D3FA";
+    partitions.push_back(
+        {root_type, root_uuid, root_start, root_start + root_size - 1, "alfs-root", 0});
     write_gpt(raw_image, disk_bytes / kSectorBytes, disk_uuid, partitions);
 
     // The root file system must contain /boot/grub/grub.cfg, so it is staged
     // before mkfs.ext4 runs.
     std::ostringstream grub_menu;
-    grub_menu << "search --no-floppy --fs-uuid --set=root " << fs_uuid
-              << " || set root=(hd0,gpt" << root_partition_number << ")\n"
+    grub_menu << "search --no-floppy --fs-uuid --set=root " << fs_uuid << " || set root=(hd0,gpt"
+              << root_partition_number
+              << ")\n"
                  "set timeout=5\nmenuentry 'ALFS Linux' {\n"
-              << "  linux /boot/" << kernel_path.filename().string() << " root=PARTUUID=" << root_uuid << " " << opts.kernel_cmdline << "\n";
+              << "  linux /boot/" << kernel_path.filename().string()
+              << " root=PARTUUID=" << root_uuid << " " << opts.kernel_cmdline << "\n";
     if (!initramfs_path.empty())
         grub_menu << "  initrd /boot/" << initramfs_path.filename().string() << "\n";
     grub_menu << "}\n";
@@ -892,8 +926,8 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     root_sparse.seekp(static_cast<std::streamoff>(root_size * kSectorBytes - 1));
     root_sparse.put('\0');
     root_sparse.close();
-    if (run_process({"mkfs.ext4", "-F", "-L", "alfs-root", "-U", fs_uuid,
-                     "-d", staged_rootfs.string(), root_partition.string()}) != 0)
+    if (run_process({"mkfs.ext4", "-F", "-L", "alfs-root", "-U", fs_uuid, "-d",
+                     staged_rootfs.string(), root_partition.string()}) != 0)
         throw std::runtime_error("mkfs.ext4 failed to create the root partition image.");
     const auto ownership_map = opts.log_dir / "ownership-map.tsv";
     std::ifstream ownership(ownership_map);
@@ -902,7 +936,8 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     {
         std::istringstream fields(row);
         std::string path, uid, gid;
-        if (!std::getline(fields, path, '\t') || !std::getline(fields, uid, '\t') || !std::getline(fields, gid))
+        if (!std::getline(fields, path, '\t') || !std::getline(fields, uid, '\t') ||
+            !std::getline(fields, gid))
             continue;
         unsigned long long parsed_uid = 0, parsed_gid = 0;
         const auto uid_result = std::from_chars(uid.data(), uid.data() + uid.size(), parsed_uid);
@@ -910,7 +945,8 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         const auto normalized_path = std::filesystem::path(path).lexically_normal();
         const auto relative_path = normalized_path.relative_path();
         const auto component = relative_path.begin();
-        const std::string first_component = component == relative_path.end() ? std::string{} : component->string();
+        const std::string first_component =
+            component == relative_path.end() ? std::string{} : component->string();
         if (uid_result.ec != std::errc{} || gid_result.ec != std::errc{} || path.empty() ||
             !normalized_path.is_absolute() || path.find("..") != std::string::npos ||
             first_component == "sources" || first_component == "tmp")
@@ -919,8 +955,10 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
             parsed_gid > std::numeric_limits<std::uint32_t>::max())
             continue;
         const std::string target = "\"/" + relative_path.generic_string() + "\"";
-        const std::string uid_cmd = "set_inode_field " + target + " uid " + std::to_string(parsed_uid);
-        const std::string gid_cmd = "set_inode_field " + target + " gid " + std::to_string(parsed_gid);
+        const std::string uid_cmd =
+            "set_inode_field " + target + " uid " + std::to_string(parsed_uid);
+        const std::string gid_cmd =
+            "set_inode_field " + target + " gid " + std::to_string(parsed_gid);
         if (run_process({"debugfs", "-w", "-R", uid_cmd, root_partition.string()}) != 0 ||
             run_process({"debugfs", "-w", "-R", gid_cmd, root_partition.string()}) != 0)
             throw std::runtime_error("debugfs failed to apply a recorded UID/GID override.");
@@ -932,10 +970,9 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     if (has_bios)
     {
         std::filesystem::path grub_modules;
-        for (const auto &candidate : {
-                 staged_rootfs / "usr/lib/grub/i386-pc",
-                 std::filesystem::path("/usr/lib/grub/i386-pc"),
-                 std::filesystem::path("/usr/lib64/grub/i386-pc")})
+        for (const auto &candidate : {staged_rootfs / "usr/lib/grub/i386-pc",
+                                      std::filesystem::path("/usr/lib/grub/i386-pc"),
+                                      std::filesystem::path("/usr/lib64/grub/i386-pc")})
         {
             if (std::filesystem::is_regular_file(candidate / "boot.img"))
             {
@@ -947,11 +984,12 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
             throw std::runtime_error("Unable to locate the GRUB i386-pc modules and boot.img.");
         if (!executable_exists("grub-mkimage"))
             throw std::runtime_error("BIOS boot image creation requires grub-mkimage.");
-        const std::string prefix = "(hd0,gpt" + std::to_string(root_partition_number) + ")/boot/grub";
+        const std::string prefix =
+            "(hd0,gpt" + std::to_string(root_partition_number) + ")/boot/grub";
         const auto core_image = temporary.path() / "core.img";
-        if (run_process({"grub-mkimage", "-d", grub_modules.string(), "-O", "i386-pc",
-                         "-p", prefix, "-o", core_image.string(), "biosdisk", "part_gpt",
-                         "ext2", "search", "search_fs_uuid", "normal", "linux", "configfile"}) != 0)
+        if (run_process({"grub-mkimage", "-d", grub_modules.string(), "-O", "i386-pc", "-p", prefix,
+                         "-o", core_image.string(), "biosdisk", "part_gpt", "ext2", "search",
+                         "search_fs_uuid", "normal", "linux", "configfile"}) != 0)
             throw std::runtime_error("grub-mkimage failed to create the BIOS core image.");
         install_grub_bios(raw_image, grub_modules / "boot.img", core_image, bios_start, bios_size);
     }
@@ -980,16 +1018,19 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
             const auto generated_efi = temporary.path() / efi_name;
             const std::string target = opts.target_arch == "aarch64" ? "arm64-efi" : "x86_64-efi";
             if (run_process({"grub-mkstandalone", "-O", target, "-o", generated_efi.string(),
-                             "--locales=", "--fonts=", "--themes=", "boot/grub/grub.cfg=" + grub_cfg.string()}) != 0)
+                             "--locales=", "--fonts=", "--themes=",
+                             "boot/grub/grub.cfg=" + grub_cfg.string()}) != 0)
                 throw std::runtime_error("grub-mkstandalone failed to create an EFI loader.");
             esp.add_file("EFI/BOOT/" + efi_name, generated_efi);
         }
         else
-            throw std::runtime_error("UEFI boot requires an existing EFI loader or grub-mkstandalone.");
+            throw std::runtime_error(
+                "UEFI boot requires an existing EFI loader or grub-mkstandalone.");
         // The volume serial number is derived from the image seed so rebuilds are stable.
         const std::uint32_t volume_id = static_cast<std::uint32_t>(
             std::stoul(stable_uuid(seed, "esp-fat").substr(0, 8), nullptr, 16));
-        esp.write(raw_image, esp_start * kSectorBytes, esp_size * kSectorBytes, "ALFS-EFI", volume_id);
+        esp.write(raw_image, esp_start * kSectorBytes, esp_size * kSectorBytes, "ALFS-EFI",
+                  volume_id);
     }
 
     if (format == ImageFormat::Qcow2)
@@ -998,7 +1039,8 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
             std::filesystem::create_directories(opts.output_file.parent_path());
         if (!executable_exists("qemu-img"))
             throw std::runtime_error("qcow2 output requires qemu-img.");
-        if (run_process({"qemu-img", "convert", "-f", "raw", "-O", "qcow2", raw_image.string(), opts.output_file.string()}) != 0)
+        if (run_process({"qemu-img", "convert", "-f", "raw", "-O", "qcow2", raw_image.string(),
+                         opts.output_file.string()}) != 0)
             throw std::runtime_error("qemu-img failed to convert the raw image to qcow2.");
     }
 }

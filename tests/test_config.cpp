@@ -1,9 +1,10 @@
-#include "alfs/core/Config.hpp"
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/Config.hpp"
 #include "alfs/core/SystemConfig.hpp"
 #include "alfs/parser/BookFetcher.hpp"
-#include <cassert>
+
 #include <array>
+#include <cassert>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -27,10 +28,10 @@ int main()
     assert(!default_config.save_temp_system);
     assert(default_config.temp_system_output == "./alfs-temp-system.tar.zst");
 
-    const auto config_path = std::filesystem::temp_directory_path() /
-                             ("alfs-next-config-" +
-                              std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
-                              ".toml");
+    const auto config_path =
+        std::filesystem::temp_directory_path() /
+        ("alfs-next-config-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
     {
         std::ofstream config_file(config_path);
         if (!config_file)
@@ -116,8 +117,7 @@ glfs_branch = ""
     assert(config.cache_dir == "./test-source-cache");
     assert(config.source_cache_dir == "/var/cache/alfs/prefetched");
     assert(config.mirrors.size() == 2);
-    assert(config.mirrors.at("https://ftp.gnu.org/gnu/") ==
-           "https://mirror.example.com/gnu/");
+    assert(config.mirrors.at("https://ftp.gnu.org/gnu/") == "https://mirror.example.com/gnu/");
     assert(config.mirrors.at("https://www.kernel.org/pub/") ==
            "https://mirrors.example.net/kernel/");
     assert(config.del_la_files);
@@ -126,27 +126,23 @@ glfs_branch = ""
     assert(config.cxxflags == "-O3 -pipe -march=native");
     assert(config.ldflags == "-Wl,-O1,--as-needed");
     assert(config.rustflags == "-C target-cpu=native -C opt-level=3");
-    const OptimizationFlags custom_flags =
-        config.effective_optimization_flags();
+    const OptimizationFlags custom_flags = config.effective_optimization_flags();
     assert(custom_flags.cflags == config.cflags);
     assert(custom_flags.cxxflags == config.cxxflags);
     assert(custom_flags.ldflags == config.ldflags);
     assert(custom_flags.rustflags == config.rustflags);
     DistroConfig preset_config;
-    const OptimizationFlags none_flags =
-        preset_config.effective_optimization_flags();
-    assert(none_flags.cflags.empty() && none_flags.cxxflags.empty() &&
-           none_flags.ldflags.empty() && none_flags.rustflags.empty());
+    const OptimizationFlags none_flags = preset_config.effective_optimization_flags();
+    assert(none_flags.cflags.empty() && none_flags.cxxflags.empty() && none_flags.ldflags.empty() &&
+           none_flags.rustflags.empty());
     preset_config.optimize_preset = "safe";
-    const OptimizationFlags safe_flags =
-        preset_config.effective_optimization_flags();
+    const OptimizationFlags safe_flags = preset_config.effective_optimization_flags();
     assert(safe_flags.cflags == "-O2 -pipe");
     assert(safe_flags.cxxflags == "-O2 -pipe");
     assert(safe_flags.ldflags == "-Wl,-O1,--as-needed");
     assert(safe_flags.rustflags == "-C opt-level=2");
     preset_config.optimize_preset = "native";
-    const OptimizationFlags native_flags =
-        preset_config.effective_optimization_flags();
+    const OptimizationFlags native_flags = preset_config.effective_optimization_flags();
     assert(native_flags.cflags == "-O3 -pipe -march=native");
     assert(native_flags.cxxflags == "-O3 -pipe -march=native");
     assert(native_flags.ldflags == "-Wl,-O1,--as-needed");
@@ -403,8 +399,7 @@ packages = ["glfs:mesa"]
 
     config.source_cache_dir = "./prefetched-sources";
     config.mirrors.clear();
-    config.mirrors["https://example.org/sources/"] =
-        "https://cdn.example.net/sources/";
+    config.mirrors["https://example.org/sources/"] = "https://cdn.example.net/sources/";
     config.save_to_file(config_path.string());
     const auto reloaded_prefetch = DistroConfig::load_from_file(config_path.string());
     assert(reloaded_prefetch.source_cache_dir == "./prefetched-sources");
@@ -414,8 +409,7 @@ packages = ["glfs:mesa"]
 
     config.mirrors.clear();
     config.save_to_file(config_path.string());
-    const auto reloaded_without_mirrors =
-        DistroConfig::load_from_file(config_path.string());
+    const auto reloaded_without_mirrors = DistroConfig::load_from_file(config_path.string());
     assert(reloaded_without_mirrors.mirrors.empty());
     assert(reloaded_without_mirrors.source_cache_dir == "./prefetched-sources");
 

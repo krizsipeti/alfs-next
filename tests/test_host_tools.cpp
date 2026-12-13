@@ -1,4 +1,5 @@
 #include "alfs/runner/HostTools.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -28,8 +29,7 @@ void require(bool condition, const std::string &message)
 /// @param name Program name.
 /// @param output Text printed on every invocation.
 /// @throws std::runtime_error If the script cannot be written.
-void fake_program(const fs::path &directory, const std::string &name,
-                  const std::string &output)
+void fake_program(const fs::path &directory, const std::string &name, const std::string &output)
 {
     const fs::path path = directory / name;
     std::ofstream script(path);
@@ -38,9 +38,8 @@ void fake_program(const fs::path &directory, const std::string &name,
     // printf is a shell builtin: the checks run with only this directory on PATH.
     script << "#!/bin/sh\nprintf '%s\\n' '" << output << "'\n";
     script.close();
-    fs::permissions(path, fs::perms::owner_all | fs::perms::group_read |
-                              fs::perms::group_exec | fs::perms::others_read |
-                              fs::perms::others_exec);
+    fs::permissions(path, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                              fs::perms::others_read | fs::perms::others_exec);
 }
 
 /// @brief Finds a result by label and feature.
@@ -52,9 +51,9 @@ void fake_program(const fs::path &directory, const std::string &name,
 const HostCheckResult &result_for(const std::vector<HostCheckResult> &results,
                                   const std::string &label, ToolFeature feature)
 {
-    const auto found = std::find_if(results.begin(), results.end(),
-                                    [&](const HostCheckResult &result)
-                                    { return result.label == label && result.feature == feature; });
+    const auto found =
+        std::find_if(results.begin(), results.end(), [&](const HostCheckResult &result)
+                     { return result.label == label && result.feature == feature; });
     if (found == results.end())
         throw std::runtime_error("no result for " + label);
     return *found;
@@ -97,18 +96,20 @@ int main()
                 "requirements explain themselves");
         programs.insert(programs.end(), requirement.programs.begin(), requirement.programs.end());
     }
-    for (const char *program : {"bwrap", "bash", "git", "mkfs.ext4", "debugfs", "grub-mkstandalone", "grub-mkimage",
-                                "qemu-img", "setpriv"})
+    for (const char *program : {"bwrap", "bash", "git", "mkfs.ext4", "debugfs", "grub-mkstandalone",
+                                "grub-mkimage", "qemu-img", "setpriv"})
         require(std::find(programs.begin(), programs.end(), program) != programs.end(),
                 std::string("missing requirement for ") + program);
     // The GPT, the ESP, and the GRUB BIOS embedding are written in-process.
-    for (const char *program : {"sfdisk", "mkfs.vfat", "mkfs.fat", "mmd", "mcopy", "grub-bios-setup", "grub-install"})
+    for (const char *program :
+         {"sfdisk", "mkfs.vfat", "mkfs.fat", "mmd", "mcopy", "grub-bios-setup", "grub-install"})
         require(std::find(programs.begin(), programs.end(), program) == programs.end(),
                 std::string("no longer required: ") + program);
 
-    const fs::path bin = fs::temp_directory_path() /
-                         ("alfs-next-tools-" +
-                          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const fs::path bin =
+        fs::temp_directory_path() /
+        ("alfs-next-tools-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(bin);
     fake_program(bin, "bwrap", "bubblewrap 0.9.0");
     fake_program(bin, "tar", "BusyBox v1.36.1 (2024-01-01) multi-call binary.");
@@ -158,8 +159,7 @@ int main()
                 archive_library.found.find("libzstd") != std::string::npos &&
                 archive_library.found.find("liblzma") != std::string::npos,
             "the linked libarchive brings its own compressors");
-    const HostCheckResult &recorder =
-        result_for(results, "Ownership recorder", ToolFeature::Core);
+    const HostCheckResult &recorder = result_for(results, "Ownership recorder", ToolFeature::Core);
     require(recorder.status == CheckStatus::Ok &&
                 fs::path(recorder.found).filename() == "libalfs_chown_shim.so",
             "the prebuilt ownership recorder is found in the build tree");
@@ -177,8 +177,8 @@ int main()
     live.rootless = false;
     live.features = {ToolFeature::Core, ToolFeature::Live};
     const auto live_results = run_host_checks(live);
-    require(std::none_of(live_results.begin(), live_results.end(),
-                         [](const HostCheckResult &result) { return result.label == "Linux kernel"; }),
+    require(std::none_of(live_results.begin(), live_results.end(), [](const HostCheckResult &result)
+                         { return result.label == "Linux kernel"; }),
             "live mode does not need the rootless kernel features");
     require(result_for(live_results, "setpriv (util-linux)", ToolFeature::Live).status ==
                 CheckStatus::Failed,

@@ -12,9 +12,7 @@ namespace alfs::parser::BootstrapSetup
 /// @param init_system Init system used to filter revision-specific XML.
 /// @param plan Build plan receiving bootstrap and chroot setup.
 /// @throws std::runtime_error If XML parsing or hostname validation fails.
-void extract_bootstrap_setup(
-    const std::filesystem::path &book_root,
-    std::string_view init_system,
-    core::BuildPlan &plan);
+void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string_view init_system,
+                             core::BuildPlan &plan);
 
 } // namespace alfs::parser::BootstrapSetup

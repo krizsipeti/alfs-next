@@ -4,12 +4,14 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/BuildStatus.hpp"
+
+#include <nlohmann/json.hpp>
+
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -61,8 +63,8 @@ struct TemporaryDirectory
 /// @param entries Ordered pairs of node IDs and their dependency IDs.
 /// @return Build plan containing one build step for each node.
 /// @throws None.
-alfs::core::BuildPlan make_plan(
-    const std::vector<std::pair<std::string, std::vector<std::string>>> &entries)
+alfs::core::BuildPlan
+make_plan(const std::vector<std::pair<std::string, std::vector<std::string>>> &entries)
 {
     alfs::core::BuildPlan plan;
     plan.distro_name = "status-test";
@@ -76,10 +78,7 @@ alfs::core::BuildPlan make_plan(
         node.name = node_id;
         node.context = alfs::core::ExecContext::HostCrossUser;
         node.resolved_dependencies = dependencies;
-        node.steps.push_back({
-            alfs::core::CommandRole::Build,
-            {"printf " + node_id},
-            false});
+        node.steps.push_back({alfs::core::CommandRole::Build, {"printf " + node_id}, false});
         plan.execution_order.push_back(node_id);
         plan.nodes.emplace(node_id, std::move(node));
     }
@@ -106,16 +105,13 @@ alfs::runner::BuildOptions make_options(const std::filesystem::path &directory)
 /// @param run_tests Whether package tests were enabled for that build.
 /// @return JSON package checkpoint state.
 /// @throws std::runtime_error If computing the node hash fails.
-nlohmann::json package_state(
-    const alfs::core::PackageNode &node,
-    const std::string &status = "completed",
-    bool run_tests = false)
+nlohmann::json package_state(const alfs::core::PackageNode &node,
+                             const std::string &status = "completed", bool run_tests = false)
 {
-    return {
-        {"status", status},
-        {"node_hash", node.compute_node_hash()},
-        {"run_tests", run_tests},
-        {"units", nlohmann::json::object()}};
+    return {{"status", status},
+            {"node_hash", node.compute_node_hash()},
+            {"run_tests", run_tests},
+            {"units", nlohmann::json::object()}};
 }
 
 /// @brief Writes a schema-v7 checkpoint for the supplied package states.
@@ -124,25 +120,22 @@ nlohmann::json package_state(
 /// @param plan Plan whose environment identifies the checkpoint.
 /// @param packages Package states keyed by node ID.
 /// @throws std::runtime_error If the checkpoint file cannot be created.
-void write_checkpoint(
-    const alfs::runner::BuildOptions &options,
-    const alfs::core::BuildPlan &plan,
-    const nlohmann::json &packages)
+void write_checkpoint(const alfs::runner::BuildOptions &options, const alfs::core::BuildPlan &plan,
+                      const nlohmann::json &packages)
 {
     const auto normalized = alfs::runner::normalize_build_options(options);
     std::filesystem::create_directories(normalized.log_dir);
-    const nlohmann::json checkpoint = {
-        {"version", 7},
-        {"rootfs", normalized.rootfs_dir.string()},
-        {"sources", normalized.sources_dir.string()},
-        {"profile", plan.profile},
-        {"target_arch", plan.target_arch},
-        {"init_system", plan.init_system},
-        {"host_requirements_passed", true},
-        {"bootstrap_completed", false},
-        {"chroot_setup_completed", true},
-        {"system_config_completed", false},
-        {"packages", packages}};
+    const nlohmann::json checkpoint = {{"version", 7},
+                                       {"rootfs", normalized.rootfs_dir.string()},
+                                       {"sources", normalized.sources_dir.string()},
+                                       {"profile", plan.profile},
+                                       {"target_arch", plan.target_arch},
+                                       {"init_system", plan.init_system},
+                                       {"host_requirements_passed", true},
+                                       {"bootstrap_completed", false},
+                                       {"chroot_setup_completed", true},
+                                       {"system_config_completed", false},
+                                       {"packages", packages}};
     std::ofstream output(normalized.log_dir / "build-state.json");
     if (!output)
     {
@@ -157,9 +150,8 @@ void write_checkpoint(
 /// @param node_id Node identifier to locate.
 /// @return Matching status entry.
 /// @throws std::runtime_error If the node is not present in the report.
-const alfs::runner::BuildNodeStatus &find_node(
-    const alfs::runner::BuildStatusReport &report,
-    const std::string &node_id)
+const alfs::runner::BuildNodeStatus &find_node(const alfs::runner::BuildStatusReport &report,
+                                               const std::string &node_id)
 {
     for (const auto &node : report.nodes)
     {
@@ -186,12 +178,11 @@ void test_fresh_plan_reports_builds_and_pending_phases()
     plan.nodes.at("second").estimated_disk_mb = 1024.0;
     require(plan.nodes.at("first").compute_node_hash() == first_hash,
             "Disk estimates must not change content-addressed node hashes.");
-    const auto report =
-        alfs::runner::inspect_build_status(plan, make_options(temporary.path));
+    const auto report = alfs::runner::inspect_build_status(plan, make_options(temporary.path));
 
     require(!report.checkpoint_exists, "Fresh plan must report no checkpoint.");
-    require(report.total == 2 && report.build_count == 2 &&
-                report.skip_count == 0 && report.rebuild_count == 0,
+    require(report.total == 2 && report.build_count == 2 && report.skip_count == 0 &&
+                report.rebuild_count == 0,
             "Fresh plan must classify every node as BUILD.");
     require(find_node(report, "first").action == alfs::runner::BuildNodeAction::Build &&
                 find_node(report, "second").action == alfs::runner::BuildNodeAction::Build,
@@ -210,8 +201,7 @@ void test_fresh_plan_reports_builds_and_pending_phases()
     require(formatted.find("[PENDING] Host requirements") != std::string::npos &&
                 formatted.find("Next node: first") != std::string::npos &&
                 formatted.find("[BUILD] first") != std::string::npos &&
-                formatted.find("Estimated SBU: 1.0 total | 1.0 remaining") !=
-                    std::string::npos &&
+                formatted.find("Estimated SBU: 1.0 total | 1.0 remaining") != std::string::npos &&
                 formatted.find("Estimated disk: 1.50 GB total | 1.50 GB remaining") !=
                     std::string::npos,
             "Status output must show setup, next node, action, and both estimates.");
@@ -224,11 +214,8 @@ void test_fresh_plan_reports_builds_and_pending_phases()
 void test_partial_checkpoint_cascade_predictions()
 {
     TemporaryDirectory temporary;
-    auto plan = make_plan({
-        {"base", {}},
-        {"failed", {"base"}},
-        {"consumer", {"failed"}},
-        {"leaf", {"consumer"}}});
+    auto plan = make_plan(
+        {{"base", {}}, {"failed", {"base"}}, {"consumer", {"failed"}}, {"leaf", {"consumer"}}});
     plan.nodes.at("base").estimated_sbu = 0.5;
     plan.nodes.at("failed").estimated_sbu = 1.2;
     plan.nodes.at("consumer").estimated_sbu = 2.3;
@@ -246,8 +233,7 @@ void test_partial_checkpoint_cascade_predictions()
     write_checkpoint(options, plan, packages);
 
     const auto cascaded = alfs::runner::inspect_build_status(plan, options);
-    require(cascaded.checkpoint_exists && cascaded.skip_count == 1 &&
-                cascaded.rebuild_count == 3,
+    require(cascaded.checkpoint_exists && cascaded.skip_count == 1 && cascaded.rebuild_count == 3,
             "Completed base should skip while failed node and dependents rebuild.");
     require(find_node(cascaded, "base").action == alfs::runner::BuildNodeAction::Skip &&
                 find_node(cascaded, "failed").action == alfs::runner::BuildNodeAction::Rebuild &&
@@ -255,9 +241,9 @@ void test_partial_checkpoint_cascade_predictions()
                 find_node(cascaded, "leaf").action == alfs::runner::BuildNodeAction::Rebuild,
             "Default cascade classification must match executor resume behavior.");
     require(find_node(cascaded, "failed").reasons ==
-                std::vector<std::string>{"previous build incomplete/failed"} &&
+                    std::vector<std::string>{"previous build incomplete/failed"} &&
                 find_node(cascaded, "consumer").reasons ==
-                std::vector<std::string>{"dependency failed changed"},
+                    std::vector<std::string>{"dependency failed changed"},
             "Rebuild explanations must identify failure and dependency cascade.");
     require(cascaded.host_requirements_passed && !cascaded.bootstrap_completed &&
                 cascaded.chroot_setup_completed && !cascaded.system_config_completed,
@@ -272,8 +258,7 @@ void test_partial_checkpoint_cascade_predictions()
                 "Estimated SBU: 7.0 total | 6.5 remaining") != std::string::npos,
             "Formatted status must report total and remaining SBU.");
     require(alfs::runner::format_build_status(cascaded).find(
-                "Estimated disk: 3.75 GB total | 3.25 GB remaining") !=
-                std::string::npos,
+                "Estimated disk: 3.75 GB total | 3.25 GB remaining") != std::string::npos,
             "Formatted status must report total and remaining disk space.");
 
     options.cascade_rebuild = false;
@@ -282,10 +267,8 @@ void test_partial_checkpoint_cascade_predictions()
                 std::abs(uncascaded.total_estimated_sbu - 7.0) < 1e-9 &&
                 std::abs(uncascaded.remaining_estimated_sbu - 1.2) < 1e-9 &&
                 std::abs(uncascaded.remaining_estimated_disk_mb - 256.0) < 1e-9 &&
-                find_node(uncascaded, "consumer").action ==
-                    alfs::runner::BuildNodeAction::Skip &&
-                find_node(uncascaded, "leaf").action ==
-                    alfs::runner::BuildNodeAction::Skip,
+                find_node(uncascaded, "consumer").action == alfs::runner::BuildNodeAction::Skip &&
+                find_node(uncascaded, "leaf").action == alfs::runner::BuildNodeAction::Skip,
             "Disabling cascade must preserve completed downstream nodes.");
 }
 
@@ -305,8 +288,7 @@ void test_enabling_tests_is_a_rebuild_reason()
 
     const auto report = alfs::runner::inspect_build_status(plan, options);
     require(find_node(report, "tested").action == alfs::runner::BuildNodeAction::Rebuild &&
-                find_node(report, "tested").reasons ==
-                    std::vector<std::string>{"tests enabled"},
+                find_node(report, "tested").reasons == std::vector<std::string>{"tests enabled"},
             "Turning tests on must rebuild and explain the changed test setting.");
 }
 
@@ -317,9 +299,7 @@ void test_enabling_tests_is_a_rebuild_reason()
 void test_critical_test_level_selects_toolchain_packages()
 {
     TemporaryDirectory temporary;
-    auto plan = make_plan({
-        {"lfs:ch-system-gcc", {}},
-        {"lfs:ch-system-bash", {}}});
+    auto plan = make_plan({{"lfs:ch-system-gcc", {}}, {"lfs:ch-system-bash", {}}});
     auto &gcc = plan.nodes.at("lfs:ch-system-gcc");
     gcc.book = alfs::core::BookSource::LFS;
     gcc.xml_id = "ch-system-gcc";
@@ -335,16 +315,13 @@ void test_critical_test_level_selects_toolchain_packages()
     write_checkpoint(options, plan, packages);
 
     const auto report = alfs::runner::inspect_build_status(plan, options);
-    require(
-        find_node(report, "lfs:ch-system-gcc").action ==
-                alfs::runner::BuildNodeAction::Rebuild &&
-            find_node(report, "lfs:ch-system-gcc").reasons ==
-                std::vector<std::string>{"tests enabled"},
-        "Critical test level must rebuild the GCC toolchain node to run tests.");
-    require(
-        find_node(report, "lfs:ch-system-bash").action ==
-            alfs::runner::BuildNodeAction::Skip,
-        "Critical test level must leave non-critical completed nodes skipped.");
+    require(find_node(report, "lfs:ch-system-gcc").action ==
+                    alfs::runner::BuildNodeAction::Rebuild &&
+                find_node(report, "lfs:ch-system-gcc").reasons ==
+                    std::vector<std::string>{"tests enabled"},
+            "Critical test level must rebuild the GCC toolchain node to run tests.");
+    require(find_node(report, "lfs:ch-system-bash").action == alfs::runner::BuildNodeAction::Skip,
+            "Critical test level must leave non-critical completed nodes skipped.");
 }
 
 /// @brief Checks completed grouped units and the remaining unit count.
@@ -357,31 +334,25 @@ void test_grouped_recipe_unit_progress()
     auto plan = make_plan({{"group", {}}});
     auto &node = plan.nodes.at("group");
     node.steps.clear();
-    node.steps.push_back({
-        alfs::core::CommandRole::Build, {"printf one"}, false, "package:one"});
-    node.steps.push_back({
-        alfs::core::CommandRole::Build, {"printf two"}, false, "package:two"});
-    node.steps.push_back({
-        alfs::core::CommandRole::Build, {"printf three"}, false, "package:three"});
+    node.steps.push_back({alfs::core::CommandRole::Build, {"printf one"}, false, "package:one"});
+    node.steps.push_back({alfs::core::CommandRole::Build, {"printf two"}, false, "package:two"});
+    node.steps.push_back(
+        {alfs::core::CommandRole::Build, {"printf three"}, false, "package:three"});
 
     nlohmann::json state = package_state(node, "failed");
-    state["units"]["package:one"] = {
-        {"status", "completed"},
-        {"node_hash", node.compute_step_hash(node.steps[0])}};
-    state["units"]["package:two"] = {
-        {"status", "completed"},
-        {"node_hash", node.compute_step_hash(node.steps[1])}};
+    state["units"]["package:one"] = {{"status", "completed"},
+                                     {"node_hash", node.compute_step_hash(node.steps[0])}};
+    state["units"]["package:two"] = {{"status", "completed"},
+                                     {"node_hash", node.compute_step_hash(node.steps[1])}};
     nlohmann::json packages = {{"group", state}};
     const auto options = make_options(temporary.path);
     write_checkpoint(options, plan, packages);
 
     const auto report = alfs::runner::inspect_build_status(plan, options);
     const auto &group = find_node(report, "group");
-    require(group.has_resume_units && group.completed_units == 2 &&
-                group.total_units == 3,
+    require(group.has_resume_units && group.completed_units == 2 && group.total_units == 3,
             "Grouped recipe must report two completed units out of three.");
-    require(alfs::runner::format_build_status(report).find("[2/3 units]") !=
-                std::string::npos,
+    require(alfs::runner::format_build_status(report).find("[2/3 units]") != std::string::npos,
             "Default status output must include grouped unit progress.");
 }
 
@@ -394,8 +365,7 @@ void test_checkpoint_environment_mismatch()
     TemporaryDirectory temporary;
     const auto plan = make_plan({{"node", {}}});
     const auto options = make_options(temporary.path);
-    nlohmann::json packages = {
-        {"node", package_state(plan.nodes.at("node"))}};
+    nlohmann::json packages = {{"node", package_state(plan.nodes.at("node"))}};
     write_checkpoint(options, plan, packages);
 
     auto wrong_rootfs = options;
@@ -432,18 +402,12 @@ void test_checkpoint_environment_mismatch()
 void test_optimization_flags_hash_only_eligible_packages()
 {
     TemporaryDirectory temporary;
-    auto plan = make_plan({
-        {"lfs:host-tool", {}},
-        {"lfs:ch-system-glibc", {}},
-        {"blfs:sample", {}}});
-    plan.nodes.at("lfs:host-tool").context =
-        alfs::core::ExecContext::HostCrossUser;
-    plan.nodes.at("lfs:ch-system-glibc").context =
-        alfs::core::ExecContext::ChrootRoot;
-    plan.nodes.at("lfs:ch-system-glibc").xml_id =
-        "ch-system-glibc";
-    plan.nodes.at("blfs:sample").context =
-        alfs::core::ExecContext::ChrootRoot;
+    auto plan =
+        make_plan({{"lfs:host-tool", {}}, {"lfs:ch-system-glibc", {}}, {"blfs:sample", {}}});
+    plan.nodes.at("lfs:host-tool").context = alfs::core::ExecContext::HostCrossUser;
+    plan.nodes.at("lfs:ch-system-glibc").context = alfs::core::ExecContext::ChrootRoot;
+    plan.nodes.at("lfs:ch-system-glibc").xml_id = "ch-system-glibc";
+    plan.nodes.at("blfs:sample").context = alfs::core::ExecContext::ChrootRoot;
     plan.nodes.at("blfs:sample").xml_id = "sample";
 
     auto options = make_options(temporary.path);
@@ -459,16 +423,12 @@ void test_optimization_flags_hash_only_eligible_packages()
         packages[node_id] = package_state(plan.nodes.at(node_id));
     write_checkpoint(options, plan, packages);
 
-    const auto report =
-        alfs::runner::inspect_build_status(plan, options);
-    require(
-        find_node(report, "lfs:host-tool").action ==
-                alfs::runner::BuildNodeAction::Skip &&
-            find_node(report, "lfs:ch-system-glibc").action ==
-                alfs::runner::BuildNodeAction::Skip &&
-            find_node(report, "blfs:sample").action ==
-                alfs::runner::BuildNodeAction::Rebuild,
-        "Optimization changes must hash only eligible, non-blacklisted chroot packages.");
+    const auto report = alfs::runner::inspect_build_status(plan, options);
+    require(find_node(report, "lfs:host-tool").action == alfs::runner::BuildNodeAction::Skip &&
+                find_node(report, "lfs:ch-system-glibc").action ==
+                    alfs::runner::BuildNodeAction::Skip &&
+                find_node(report, "blfs:sample").action == alfs::runner::BuildNodeAction::Rebuild,
+            "Optimization changes must hash only eligible, non-blacklisted chroot packages.");
 }
 } // namespace
 

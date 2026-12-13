@@ -1,5 +1,6 @@
 #pragma once
 #include "alfs/core/ExecContext.hpp"
+
 #include <filesystem>
 #include <map>
 #include <string>
@@ -54,8 +55,7 @@ inline constexpr const char *kOwnershipRecorderName = "libalfs_chown_shim.so";
 ///        the process PATH).
 /// @return Program path, or "bwrap" when nothing was found (exec fails then).
 /// @throws None.
-[[nodiscard]] std::filesystem::path bubblewrap_program_path(
-    std::string_view search_path = {});
+[[nodiscard]] std::filesystem::path bubblewrap_program_path(std::string_view search_path = {});
 
 /// @brief Runs build commands inside isolated Bubblewrap namespaces.
 class NamespaceJail
@@ -70,19 +70,16 @@ public:
     /// @param live_system True when @p rootfs_dir is the running system: the
     ///        sandbox then runs with the caller's real root privileges (no
     ///        user namespace), so ownership changes are real.
-    explicit NamespaceJail(
-        std::filesystem::path rootfs_dir,
-        std::filesystem::path ownership_log_path = {},
-        std::filesystem::path sources_dir = {},
-        bool live_system = false);
+    explicit NamespaceJail(std::filesystem::path rootfs_dir,
+                           std::filesystem::path ownership_log_path = {},
+                           std::filesystem::path sources_dir = {}, bool live_system = false);
 
     /// @brief Returns the Bubblewrap namespace options used for a context.
     ///
     /// @param context Execution context.
     /// @return Leading bwrap arguments (program name and isolation flags).
     /// @throws std::runtime_error For a host-cross context on a live system.
-    [[nodiscard]] std::vector<std::string> namespace_arguments(
-        core::ExecContext context) const;
+    [[nodiscard]] std::vector<std::string> namespace_arguments(core::ExecContext context) const;
 
     /// @brief Captures chroot writes in overlays instead of the rootfs.
     ///
@@ -96,8 +93,8 @@ public:
     /// @param rootfs Normalized rootfs path.
     /// @return `--bind rootfs /`, or the overlay arguments when set.
     /// @throws None.
-    [[nodiscard]] std::vector<std::string> root_mount_arguments(
-        const std::filesystem::path &rootfs) const;
+    [[nodiscard]] std::vector<std::string>
+    root_mount_arguments(const std::filesystem::path &rootfs) const;
 
     /// @brief Runs a command sequence in a Bubblewrap-isolated execution context.
     ///
@@ -111,14 +108,10 @@ public:
     /// ChrootRoot also binds the configured host ownership map at `/tmp`.
     /// @return Process exit status, or -1 if the process did not exit normally.
     /// @throws std::runtime_error If process creation, output capture, or waiting fails.
-    int run_in_context(
-        core::ExecContext context,
-        const std::string &script,
-        const std::map<std::string, std::string> &env,
-        const std::filesystem::path &workdir,
-        const std::string &env_preamble = "",
-        const std::filesystem::path &log_file = {},
-        bool verbose = false) const;
+    int run_in_context(core::ExecContext context, const std::string &script,
+                       const std::map<std::string, std::string> &env,
+                       const std::filesystem::path &workdir, const std::string &env_preamble = "",
+                       const std::filesystem::path &log_file = {}, bool verbose = false) const;
 
 private:
     std::filesystem::path rootfs_dir_;

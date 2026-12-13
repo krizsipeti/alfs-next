@@ -62,8 +62,7 @@ struct ArchiveAccountNames
 /// @param rootfs Target root filesystem directory.
 /// @return Populated ArchiveAccountNames.
 /// @throws None.
-[[nodiscard]] ArchiveAccountNames load_archive_account_names(
-    const std::filesystem::path &rootfs);
+[[nodiscard]] ArchiveAccountNames load_archive_account_names(const std::filesystem::path &rootfs);
 
 /// @brief Exports a binary package from a PackageManifest and rootfs.
 ///
@@ -73,9 +72,8 @@ struct ArchiveAccountNames
 /// @param options Export format, output directory, and architecture options.
 /// @return Path to the generated binary package file.
 /// @throws std::runtime_error If format is None, manifest is empty, or packaging fails.
-[[nodiscard]] std::filesystem::path export_binary_package(
-    const core::PackageNode &node,
-    const PackageManifest &manifest,
-    const std::filesystem::path &rootfs,
-    const PackageExportOptions &options);
+[[nodiscard]] std::filesystem::path export_binary_package(const core::PackageNode &node,
+                                                          const PackageManifest &manifest,
+                                                          const std::filesystem::path &rootfs,
+                                                          const PackageExportOptions &options);
 } // namespace alfs::runner

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alfs/core/BuildPlan.hpp"
+
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -22,9 +23,8 @@ namespace alfs::core
 /// @param from First offset to inspect.
 /// @return Offset of the matching `cmake` word, or `std::string_view::npos`.
 /// @throws None.
-[[nodiscard]] std::size_t find_cmake_configure_invocation(
-    std::string_view command,
-    std::size_t from = 0);
+[[nodiscard]] std::size_t find_cmake_configure_invocation(std::string_view command,
+                                                          std::size_t from = 0);
 
 /// @brief Declares configure flags to use when an optional package is absent.
 struct OptionalFlagRule
@@ -64,4 +64,4 @@ public:
 private:
     std::vector<OptionalFlagRule> rules_;
 };
-}
+} // namespace alfs::core

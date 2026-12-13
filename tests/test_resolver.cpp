@@ -2,8 +2,9 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/PackageNode.hpp"
-#include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
+#include "alfs/parser/DependencyResolver.hpp"
+
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -118,9 +119,9 @@ ninja install</userinput></screen>
     cfg.selected_packages = {"glfs:gamescope"};
 
     DependencyResolver resolver;
-    BuildPlan plan = resolver.resolve(
-        {lfs_first, lfs_second, lfs_mesa, mlfs_first, mlfs_second, mlfs_mesa,
-         *glfs_node, blfs_mesa}, cfg);
+    BuildPlan plan = resolver.resolve({lfs_first, lfs_second, lfs_mesa, mlfs_first, mlfs_second,
+                                       mlfs_mesa, *glfs_node, blfs_mesa},
+                                      cfg);
 
     assert(plan.profile == "glfs");
     plan.host_requirements_book = "mlfs";
@@ -146,10 +147,9 @@ ninja install</userinput></screen>
     slfs_package.xml_id = "sample";
     slfs_package.book = BookSource::SLFS;
 
-    const std::vector<PackageNode> profile_nodes = {
-        lfs_first, lfs_second, mlfs_first, mlfs_second, blfs_mesa, slfs_package};
-    auto verify_book_profile = [&](const std::string &profile,
-                                   const std::string &selected,
+    const std::vector<PackageNode> profile_nodes = {lfs_first,   lfs_second, mlfs_first,
+                                                    mlfs_second, blfs_mesa,  slfs_package};
+    auto verify_book_profile = [&](const std::string &profile, const std::string &selected,
                                    const std::string &first_base_node)
     {
         DistroConfig profile_config;
@@ -187,51 +187,36 @@ ninja install</userinput></screen>
     exim.book = BookSource::BLFS;
     exim.auto_schedule = false;
     exim.steps.push_back({CommandRole::Build, {"true"}, false});
-    const std::vector<PackageNode> mail_nodes = {
-        lfs_first, lfs_second, mail_client, postfix, exim};
+    const std::vector<PackageNode> mail_nodes = {lfs_first, lfs_second, mail_client, postfix, exim};
     DistroConfig postfix_config;
     postfix_config.profile = "blfs-lfs";
     postfix_config.selected_packages = {"blfs:mail-client"};
     postfix_config.mta = "postfix";
-    const BuildPlan postfix_plan =
-        resolver.resolve(mail_nodes, postfix_config);
-    assert(std::find(
-               postfix_plan.execution_order.begin(),
-               postfix_plan.execution_order.end(), "blfs:postfix") !=
-           postfix_plan.execution_order.end());
-    assert(std::find(
-               postfix_plan.nodes.at("blfs:mail-client").resolved_dependencies.begin(),
-               postfix_plan.nodes.at("blfs:mail-client").resolved_dependencies.end(),
-               "blfs:postfix") !=
+    const BuildPlan postfix_plan = resolver.resolve(mail_nodes, postfix_config);
+    assert(std::find(postfix_plan.execution_order.begin(), postfix_plan.execution_order.end(),
+                     "blfs:postfix") != postfix_plan.execution_order.end());
+    assert(std::find(postfix_plan.nodes.at("blfs:mail-client").resolved_dependencies.begin(),
+                     postfix_plan.nodes.at("blfs:mail-client").resolved_dependencies.end(),
+                     "blfs:postfix") !=
            postfix_plan.nodes.at("blfs:mail-client").resolved_dependencies.end());
-    assert(std::none_of(
-        postfix_plan.warnings.begin(), postfix_plan.warnings.end(),
-        [](const std::string &warning)
-        {
-            return warning.find("server-mail") != std::string::npos;
-        }));
+    assert(std::none_of(postfix_plan.warnings.begin(), postfix_plan.warnings.end(),
+                        [](const std::string &warning)
+                        { return warning.find("server-mail") != std::string::npos; }));
 
     DistroConfig exim_config = postfix_config;
     exim_config.mta = "exim";
     const BuildPlan exim_plan = resolver.resolve(mail_nodes, exim_config);
-    assert(std::find(
-               exim_plan.execution_order.begin(),
-               exim_plan.execution_order.end(), "blfs:exim") !=
-           exim_plan.execution_order.end());
-    assert(std::find(
-               exim_plan.execution_order.begin(),
-               exim_plan.execution_order.end(), "blfs:postfix") ==
-           exim_plan.execution_order.end());
+    assert(std::find(exim_plan.execution_order.begin(), exim_plan.execution_order.end(),
+                     "blfs:exim") != exim_plan.execution_order.end());
+    assert(std::find(exim_plan.execution_order.begin(), exim_plan.execution_order.end(),
+                     "blfs:postfix") == exim_plan.execution_order.end());
 
     DistroConfig no_mta_config = postfix_config;
     no_mta_config.mta.clear();
     const BuildPlan no_mta_plan = resolver.resolve(mail_nodes, no_mta_config);
-    assert(std::any_of(
-        no_mta_plan.warnings.begin(), no_mta_plan.warnings.end(),
-        [](const std::string &warning)
-        {
-            return warning.find("server-mail") != std::string::npos;
-        }));
+    assert(std::any_of(no_mta_plan.warnings.begin(), no_mta_plan.warnings.end(),
+                       [](const std::string &warning)
+                       { return warning.find("server-mail") != std::string::npos; }));
 
     DistroConfig invalid_mta_config = postfix_config;
     invalid_mta_config.mta = "invalid";
@@ -288,12 +273,11 @@ ninja install</userinput></screen>
         "glfs:shared-source",
         "glfs:preserved-source",
     };
-    const BuildPlan checksum_plan = resolver.resolve(
-        {lfs_first, lfs_second, mlfs_first, mlfs_second, blfs_checksum_source,
-         glfs_checksum_target, glfs_preserved_checksum},
-        checksum_config);
-    const auto &matched_artifact =
-        checksum_plan.nodes.at("glfs:shared-source").artifacts.front();
+    const BuildPlan checksum_plan =
+        resolver.resolve({lfs_first, lfs_second, mlfs_first, mlfs_second, blfs_checksum_source,
+                          glfs_checksum_target, glfs_preserved_checksum},
+                         checksum_config);
+    const auto &matched_artifact = checksum_plan.nodes.at("glfs:shared-source").artifacts.front();
     assert(matched_artifact.hash_algo == "md5");
     assert(matched_artifact.checksum == "0123456789abcdef0123456789abcdef");
     const auto &preserved_artifact =
@@ -346,25 +330,24 @@ ninja install</userinput></screen>
     glfs_dbus_consumer.steps.push_back({CommandRole::Build, {"true"}, false});
     cfg.profile = "glfs";
     cfg.selected_packages = {"glfs:dbus-consumer"};
-    const BuildPlan dbus_plan = resolver.resolve(
-        {lfs_first, lfs_second, mlfs_first, mlfs_second, mlfs_dbus,
-         glfs_dbus_metadata, glfs_dbus_consumer}, cfg);
+    const BuildPlan dbus_plan =
+        resolver.resolve({lfs_first, lfs_second, mlfs_first, mlfs_second, mlfs_dbus,
+                          glfs_dbus_metadata, glfs_dbus_consumer},
+                         cfg);
     const auto base_dbus_position = std::find(
-        dbus_plan.execution_order.begin(), dbus_plan.execution_order.end(),
-        "mlfs:ch-system-dbus");
-    const auto glfs_dbus_position = std::find(
-        dbus_plan.execution_order.begin(), dbus_plan.execution_order.end(), "glfs:dbus");
-    const auto consumer_position = std::find(
-        dbus_plan.execution_order.begin(), dbus_plan.execution_order.end(),
-        "glfs:dbus-consumer");
+        dbus_plan.execution_order.begin(), dbus_plan.execution_order.end(), "mlfs:ch-system-dbus");
+    const auto glfs_dbus_position =
+        std::find(dbus_plan.execution_order.begin(), dbus_plan.execution_order.end(), "glfs:dbus");
+    const auto consumer_position = std::find(dbus_plan.execution_order.begin(),
+                                             dbus_plan.execution_order.end(), "glfs:dbus-consumer");
     assert(base_dbus_position != dbus_plan.execution_order.end());
     assert(glfs_dbus_position != dbus_plan.execution_order.end());
     assert(consumer_position != dbus_plan.execution_order.end());
     assert(base_dbus_position < glfs_dbus_position);
     assert(glfs_dbus_position < consumer_position);
-    assert(std::none_of(
-        dbus_plan.warnings.begin(), dbus_plan.warnings.end(),
-        [](const std::string &warning) { return warning.find("dbus") != std::string::npos; }));
+    assert(std::none_of(dbus_plan.warnings.begin(), dbus_plan.warnings.end(),
+                        [](const std::string &warning)
+                        { return warning.find("dbus") != std::string::npos; }));
 
     auto make_glfs_package = [](const std::string &id)
     {
@@ -393,13 +376,14 @@ ninja install</userinput></screen>
     xinit_config.profile = "glfs";
     xinit_config.selected_packages = {"glfs:xinit"};
     xinit_config.include_recommended = true;
-    const BuildPlan xinit_plan = resolver.resolve(
-        {lfs_first, lfs_second, mlfs_first, mlfs_second, xinit, xorg7_lib,
-         freetype2, harfbuzz, glib2, desktop_file_utils}, xinit_config);
+    const BuildPlan xinit_plan =
+        resolver.resolve({lfs_first, lfs_second, mlfs_first, mlfs_second, xinit, xorg7_lib,
+                          freetype2, harfbuzz, glib2, desktop_file_utils},
+                         xinit_config);
     auto xinit_position = [&](const std::string &id)
     {
-        const auto position = std::find(
-            xinit_plan.execution_order.begin(), xinit_plan.execution_order.end(), id);
+        const auto position =
+            std::find(xinit_plan.execution_order.begin(), xinit_plan.execution_order.end(), id);
         assert(position != xinit_plan.execution_order.end());
         return position;
     };
@@ -433,8 +417,8 @@ ninja install</userinput></screen>
     cfg.selected_packages = {"glfs:not-a-package"};
     try
     {
-        resolver.resolve(
-            {lfs_first, lfs_second, mlfs_first, mlfs_second, *glfs_node, blfs_mesa}, cfg);
+        resolver.resolve({lfs_first, lfs_second, mlfs_first, mlfs_second, *glfs_node, blfs_mesa},
+                         cfg);
     }
     catch (const std::runtime_error &)
     {
@@ -453,17 +437,19 @@ ninja install</userinput></screen>
     cfg.selected_packages = {"slfs:companion"};
     {
         // In the glfs profile GLFS is the preferred companion book.
-        const auto glfs_companion_plan = resolver.resolve(
-            {lfs_first, lfs_second, mlfs_first, mlfs_second, *glfs_node,
-             blfs_mesa, other_mesa, companion_source}, cfg);
+        const auto glfs_companion_plan =
+            resolver.resolve({lfs_first, lfs_second, mlfs_first, mlfs_second, *glfs_node, blfs_mesa,
+                              other_mesa, companion_source},
+                             cfg);
         assert(glfs_companion_plan.nodes.count("glfs:mesa") == 1);
         assert(glfs_companion_plan.nodes.count("blfs:mesa") == 0);
         // Outside the glfs profile GLFS candidates are never schedulable.
         DistroConfig slfs_config = cfg;
         slfs_config.profile = "slfs-lfs";
-        const auto slfs_companion_plan = resolver.resolve(
-            {lfs_first, lfs_second, mlfs_first, mlfs_second,
-             blfs_mesa, other_mesa, companion_source}, slfs_config);
+        const auto slfs_companion_plan =
+            resolver.resolve({lfs_first, lfs_second, mlfs_first, mlfs_second, blfs_mesa, other_mesa,
+                              companion_source},
+                             slfs_config);
         assert(slfs_companion_plan.nodes.count("blfs:mesa") == 1);
         assert(slfs_companion_plan.nodes.count("glfs:mesa") == 0);
     }
@@ -479,9 +465,9 @@ ninja install</userinput></screen>
     bool ambiguous_reference_rejected = false;
     try
     {
-        resolver.resolve(
-            {lfs_first, lfs_second, mlfs_first, mlfs_second, *glfs_node,
-             blfs_mesa, slfs_mesa, ambiguous_source}, cfg);
+        resolver.resolve({lfs_first, lfs_second, mlfs_first, mlfs_second, *glfs_node, blfs_mesa,
+                          slfs_mesa, ambiguous_source},
+                         cfg);
     }
     catch (const std::runtime_error &)
     {
@@ -504,16 +490,15 @@ ninja install</userinput></screen>
     cycle_before.xml_id = "cycle-before";
     cycle_before.book = BookSource::LFS;
     cycle_before.auto_schedule = false;
-    cycle_before.dependencies.required = {
-        "lfs:cycle-target", "lfs:cycle-target-second"};
-    cycle_before.steps.push_back({
-        CommandRole::Build,
-        {"./configure --prefix=/usr &&\nmake",
-         "meson setup build &&\nninja",
-         "cmake -S . -B build \\\n  --prefix=/usr \\",
-         "meson setup build \\\r\n  --wrap-mode=nodownload \\\r\n  .. &&\nninja"},
-        false});
-    const auto rules_root = std::filesystem::temp_directory_path() /
+    cycle_before.dependencies.required = {"lfs:cycle-target", "lfs:cycle-target-second"};
+    cycle_before.steps.push_back(
+        {CommandRole::Build,
+         {"./configure --prefix=/usr &&\nmake", "meson setup build &&\nninja",
+          "cmake -S . -B build \\\n  --prefix=/usr \\",
+          "meson setup build \\\r\n  --wrap-mode=nodownload \\\r\n  .. &&\nninja"},
+         false});
+    const auto rules_root =
+        std::filesystem::temp_directory_path() /
         ("alfs-next-cycle-rule-" +
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(rules_root);
@@ -563,33 +548,26 @@ ninja install</userinput></screen>
                        << "configure_target = \"all\"\n";
     }
     DistroConfig cycle_config;
-    cycle_config.selected_packages = {
-        "lfs:cycle-target", "lfs:cycle-target-second"};
+    cycle_config.selected_packages = {"lfs:cycle-target", "lfs:cycle-target-second"};
     DependencyResolver no_flags_resolver;
     no_flags_resolver.load_cycle_breakers(no_flags_path);
     const auto no_flags_plan = no_flags_resolver.resolve(
-        {lfs_first, lfs_second, cycle_target, cycle_target_second, cycle_before},
-        cycle_config);
+        {lfs_first, lfs_second, cycle_target, cycle_target_second, cycle_before}, cycle_config);
     DependencyResolver flags_resolver;
     flags_resolver.load_cycle_breakers(flags_path);
     const auto flags_plan = flags_resolver.resolve(
-        {lfs_first, lfs_second, cycle_target, cycle_target_second, cycle_before},
-        cycle_config);
+        {lfs_first, lfs_second, cycle_target, cycle_target_second, cycle_before}, cycle_config);
     const auto &pass1_node = flags_plan.nodes.at("lfs:cycle-before-pass1");
     const auto &configure_commands = pass1_node.steps.front().commands;
     assert(configure_commands.size() == 4);
-    assert(configure_commands[0].find(
-               "./configure --prefix=/usr '-Dfeature=enabled' &&\nmake") !=
+    assert(configure_commands[0].find("./configure --prefix=/usr '-Dfeature=enabled' &&\nmake") !=
            std::string::npos);
-    assert(configure_commands[1].find(
-               "meson setup build '-Dfeature=enabled' &&\nninja") !=
+    assert(configure_commands[1].find("meson setup build '-Dfeature=enabled' &&\nninja") !=
            std::string::npos);
-    assert(configure_commands[2].find(
-               "--prefix=/usr \\\n    '-Dfeature=enabled'") !=
+    assert(configure_commands[2].find("--prefix=/usr \\\n    '-Dfeature=enabled'") !=
            std::string::npos);
-    assert(configure_commands[3].find(
-               "meson setup build \\\r\n  --wrap-mode=nodownload \\\r\n  "
-               "'-Dfeature=enabled' .. &&\nninja") != std::string::npos);
+    assert(configure_commands[3].find("meson setup build \\\r\n  --wrap-mode=nodownload \\\r\n  "
+                                      "'-Dfeature=enabled' .. &&\nninja") != std::string::npos);
     const auto count_feature_flag = [](const std::string &command)
     {
         constexpr std::string_view flag = "'-Dfeature=enabled'";
@@ -611,52 +589,35 @@ ninja install</userinput></screen>
     single_cycle_before.dependencies.required = {"lfs:cycle-target"};
     DistroConfig single_cycle_config = cycle_config;
     single_cycle_config.selected_packages = {"lfs:cycle-target"};
-    const std::vector<PackageNode> single_cycle_nodes = {
-        lfs_first, lfs_second, cycle_target, single_cycle_before};
+    const std::vector<PackageNode> single_cycle_nodes = {lfs_first, lfs_second, cycle_target,
+                                                         single_cycle_before};
     DependencyResolver tool_specific_resolver;
     tool_specific_resolver.load_cycle_breakers(tool_specific_flags_path);
-    const auto tool_specific_plan = tool_specific_resolver.resolve(
-        single_cycle_nodes, single_cycle_config);
+    const auto tool_specific_plan =
+        tool_specific_resolver.resolve(single_cycle_nodes, single_cycle_config);
     const auto &tool_specific_commands =
         tool_specific_plan.nodes.at("lfs:cycle-before-pass1").steps.front().commands;
-    assert(tool_specific_commands[0].find(
-               "'--without-harfbuzz' &&\nmake") != std::string::npos);
-    assert(tool_specific_commands[0].find("--legacy-fallback") ==
-           std::string::npos);
-    assert(tool_specific_commands[0].find("-Dharfbuzz=disabled") ==
-           std::string::npos);
-    assert(tool_specific_commands[0].find("-DPROJECT_FEATURE=ON") ==
-           std::string::npos);
-    assert(tool_specific_commands[1].find(
-               "'-Dharfbuzz=disabled' &&\nninja") != std::string::npos);
-    assert(tool_specific_commands[1].find("--legacy-fallback") ==
-           std::string::npos);
-    assert(tool_specific_commands[1].find("--without-harfbuzz") ==
-           std::string::npos);
-    assert(tool_specific_commands[1].find("-DPROJECT_FEATURE=ON") ==
-           std::string::npos);
-    assert(tool_specific_commands[2].find("'-DPROJECT_FEATURE=ON'") !=
-           std::string::npos);
-    assert(tool_specific_commands[2].find("--legacy-fallback") ==
-           std::string::npos);
-    assert(tool_specific_commands[2].find("--without-harfbuzz") ==
-           std::string::npos);
-    assert(tool_specific_commands[2].find("-Dharfbuzz=disabled") ==
-           std::string::npos);
+    assert(tool_specific_commands[0].find("'--without-harfbuzz' &&\nmake") != std::string::npos);
+    assert(tool_specific_commands[0].find("--legacy-fallback") == std::string::npos);
+    assert(tool_specific_commands[0].find("-Dharfbuzz=disabled") == std::string::npos);
+    assert(tool_specific_commands[0].find("-DPROJECT_FEATURE=ON") == std::string::npos);
+    assert(tool_specific_commands[1].find("'-Dharfbuzz=disabled' &&\nninja") != std::string::npos);
+    assert(tool_specific_commands[1].find("--legacy-fallback") == std::string::npos);
+    assert(tool_specific_commands[1].find("--without-harfbuzz") == std::string::npos);
+    assert(tool_specific_commands[1].find("-DPROJECT_FEATURE=ON") == std::string::npos);
+    assert(tool_specific_commands[2].find("'-DPROJECT_FEATURE=ON'") != std::string::npos);
+    assert(tool_specific_commands[2].find("--legacy-fallback") == std::string::npos);
+    assert(tool_specific_commands[2].find("--without-harfbuzz") == std::string::npos);
+    assert(tool_specific_commands[2].find("-Dharfbuzz=disabled") == std::string::npos);
 
     DependencyResolver fallback_resolver;
     fallback_resolver.load_cycle_breakers(fallback_flags_path);
-    const auto fallback_plan = fallback_resolver.resolve(
-        single_cycle_nodes, single_cycle_config);
+    const auto fallback_plan = fallback_resolver.resolve(single_cycle_nodes, single_cycle_config);
     const auto &fallback_commands =
         fallback_plan.nodes.at("lfs:cycle-before-pass1").steps.front().commands;
-    assert(std::all_of(
-        fallback_commands.begin(),
-        fallback_commands.end(),
-        [](const std::string &command)
-        {
-            return command.find("'--legacy-fallback'") != std::string::npos;
-        }));
+    assert(std::all_of(fallback_commands.begin(), fallback_commands.end(),
+                       [](const std::string &command)
+                       { return command.find("'--legacy-fallback'") != std::string::npos; }));
     // Runtime (post-install) links schedule the package without a build edge.
     {
         PackageNode server;
@@ -673,11 +634,13 @@ ninja install</userinput></screen>
         runtime_config.profile = "blfs-lfs";
         runtime_config.selected_packages = {"blfs:print-filters"};
         DependencyResolver runtime_resolver;
-        const auto runtime_plan = runtime_resolver.resolve(
-            {lfs_first, lfs_second, server, filters}, runtime_config);
+        const auto runtime_plan =
+            runtime_resolver.resolve({lfs_first, lfs_second, server, filters}, runtime_config);
         const auto &order = runtime_plan.execution_order;
         const auto position = [&](const std::string &id)
-        { return std::find(order.begin(), order.end(), id) - order.begin(); };
+        {
+            return std::find(order.begin(), order.end(), id) - order.begin();
+        };
         assert(position("blfs:print-server") < static_cast<long>(order.size()));
         assert(position("blfs:print-filters") < position("blfs:print-server"));
         assert(runtime_plan.nodes.at("blfs:print-filters").resolved_runtime_dependencies ==
@@ -696,10 +659,10 @@ ninja install</userinput></screen>
         shaper.xml_id = "shaper";
         shaper.dependencies.recommended = {"font-lib"};
         shaper.steps.push_back({CommandRole::Build, {"true"}, false});
-        const auto active_rules = rules_root.parent_path() /
+        const auto active_rules =
+            rules_root.parent_path() /
             ("alfs-next-active-rule-" +
-             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
-             ".toml");
+             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
         {
             std::ofstream rule(active_rules);
             rule << "[[break]]\ntarget = \"blfs:shaper\"\nbefore = \"blfs:font-lib\"\n"
@@ -712,21 +675,25 @@ ninja install</userinput></screen>
         active_config.selected_packages = {"blfs:shaper"};
         DependencyResolver active_resolver;
         active_resolver.load_cycle_breakers(active_rules);
-        const auto active_plan = active_resolver.resolve(
-            {lfs_first, lfs_second, font, shaper}, active_config);
+        const auto active_plan =
+            active_resolver.resolve({lfs_first, lfs_second, font, shaper}, active_config);
         const auto &order = active_plan.execution_order;
         const auto position = [&](const std::string &id)
-        { return std::find(order.begin(), order.end(), id) - order.begin(); };
+        {
+            return std::find(order.begin(), order.end(), id) - order.begin();
+        };
         assert(position("blfs:font-lib-pass1") < position("blfs:shaper"));
         assert(position("blfs:shaper") < position("blfs:font-lib"));
         assert(position("blfs:font-lib") < static_cast<long>(order.size()));
-        assert(active_plan.nodes.at("blfs:font-lib-pass1").steps.front().commands.front().find(
-                   "'--without-shaper'") != std::string::npos);
+        assert(active_plan.nodes.at("blfs:font-lib-pass1")
+                   .steps.front()
+                   .commands.front()
+                   .find("'--without-shaper'") != std::string::npos);
 
         // Without recommended dependencies there is no cycle and no pass 1.
         active_config.include_recommended = false;
-        const auto inactive_plan = active_resolver.resolve(
-            {lfs_first, lfs_second, font, shaper}, active_config);
+        const auto inactive_plan =
+            active_resolver.resolve({lfs_first, lfs_second, font, shaper}, active_config);
         assert(inactive_plan.nodes.count("blfs:font-lib-pass1") == 0);
         std::filesystem::remove(active_rules);
     }
@@ -739,10 +706,10 @@ ninja install</userinput></screen>
         group.steps.push_back({CommandRole::Build, {"cat > list"}, false, "download:0"});
         for (const std::string file : {"libA-1.0.tar.xz", "libB-2.1.tar.xz", "libC-3.tar.xz"})
         {
-            group.steps.push_back({CommandRole::Build, {"build " + file}, false,
-                                   "package:" + file});
-            group.steps.push_back({CommandRole::Build, {"build32 " + file}, false,
-                                   "package:" + file + ":phase-2"});
+            group.steps.push_back(
+                {CommandRole::Build, {"build " + file}, false, "package:" + file});
+            group.steps.push_back(
+                {CommandRole::Build, {"build32 " + file}, false, "package:" + file + ":phase-2"});
             group.artifacts.push_back({"https://example.test/" + file, file, "", "", false});
         }
         PackageNode user;
@@ -754,8 +721,8 @@ ninja install</userinput></screen>
         member_config.profile = "blfs-lfs";
         member_config.selected_packages = {"blfs:xorg7-lib/libB"};
         DependencyResolver member_resolver;
-        const auto member_plan = member_resolver.resolve(
-            {lfs_first, lfs_second, group, user}, member_config);
+        const auto member_plan =
+            member_resolver.resolve({lfs_first, lfs_second, group, user}, member_config);
         const auto &partial = member_plan.nodes.at("blfs:xorg7-lib");
         assert(partial.selected_subpackages == std::vector<std::string>{"libB"});
         assert(partial.steps.size() == 3);
@@ -764,8 +731,8 @@ ninja install</userinput></screen>
 
         // Another scheduled package needing the group forces the whole group.
         member_config.selected_packages = {"blfs:xorg7-lib/libB", "blfs:user"};
-        const auto full_plan = member_resolver.resolve(
-            {lfs_first, lfs_second, group, user}, member_config);
+        const auto full_plan =
+            member_resolver.resolve({lfs_first, lfs_second, group, user}, member_config);
         assert(full_plan.nodes.at("blfs:xorg7-lib").steps.size() == 7);
         assert(full_plan.nodes.at("blfs:xorg7-lib").selected_subpackages.empty());
 
@@ -791,9 +758,10 @@ ninja install</userinput></screen>
         sdk.book = BookSource::GLFS;
         for (const std::string word : {"Vulkan-Loader", "glslang"})
             sdk.steps.push_back({CommandRole::Build, {"build " + word}, false, "package:" + word});
-        sdk.artifacts = {
-            {"https://example.test/Vulkan-Loader-sdk-1.4.tar.gz", "Vulkan-Loader-sdk-1.4.tar.gz", "", "", false},
-            {"https://example.test/glslang-sdk-1.4.tar.gz", "glslang-sdk-1.4.tar.gz", "", "", false}};
+        sdk.artifacts = {{"https://example.test/Vulkan-Loader-sdk-1.4.tar.gz",
+                          "Vulkan-Loader-sdk-1.4.tar.gz", "", "", false},
+                         {"https://example.test/glslang-sdk-1.4.tar.gz", "glslang-sdk-1.4.tar.gz",
+                          "", "", false}};
         DistroConfig sdk_config;
         sdk_config.profile = "glfs";
         sdk_config.selected_packages = {"glfs:vulkan-sdk/glslang"};

@@ -5,8 +5,8 @@
 
 #include <cassert>
 #include <cmath>
-#include <string>
 #include <iostream>
+#include <string>
 #include <vector>
 
 /// @brief Verifies package browser tree, filtering, selection, and closure behavior.
@@ -19,20 +19,15 @@ int main()
     using namespace alfs::tui;
 
     const std::vector<std::pair<std::string, ProfileComponents>> profile_cases = {
-        {"lfs", {"lfs", "base"}},
-        {"mlfs", {"mlfs", "base"}},
-        {"blfs-lfs", {"lfs", "blfs"}},
-        {"blfs-mlfs", {"mlfs", "blfs"}},
-        {"glfs", {"mlfs", "glfs"}},
-        {"slfs-lfs", {"lfs", "slfs"}},
+        {"lfs", {"lfs", "base"}},        {"mlfs", {"mlfs", "base"}}, {"blfs-lfs", {"lfs", "blfs"}},
+        {"blfs-mlfs", {"mlfs", "blfs"}}, {"glfs", {"mlfs", "glfs"}}, {"slfs-lfs", {"lfs", "slfs"}},
         {"slfs-mlfs", {"mlfs", "slfs"}}};
     for (const auto &[profile, expected] : profile_cases)
     {
         const ProfileComponents decomposed = decompose_profile(profile);
         assert(decomposed.base_system == expected.base_system);
         assert(decomposed.book_focus == expected.book_focus);
-        assert(compose_profile(decomposed.base_system, decomposed.book_focus) ==
-               profile);
+        assert(compose_profile(decomposed.base_system, decomposed.book_focus) == profile);
     }
     assert(compose_profile("lfs", "glfs") == "glfs");
     assert(compose_profile("mlfs", "glfs") == "glfs");
@@ -85,36 +80,31 @@ int main()
     optional.buildable = true;
     optional.estimated_sbu = 8.0;
     optional.estimated_disk_mb = 80.0;
-    optional.menu_path = {
-        "Desktop", "Applications", "Support", "Extras", "Tools"};
+    optional.menu_path = {"Desktop", "Applications", "Support", "Extras", "Tools"};
 
     app.dependencies.required = {"required"};
     required.dependencies.recommended = {"recommended"};
     recommended.dependencies.optional = {"optional"};
-    const std::vector<PackageNode> packages =
-        {base, app, required, recommended, optional};
+    const std::vector<PackageNode> packages = {base, app, required, recommended, optional};
 
-    PackageBrowserState state(
-        packages, {"blfs:app"}, false, false);
+    PackageBrowserState state(packages, {"blfs:app"}, false, false);
     assert(state.is_explicitly_selected("blfs:app"));
     assert(state.is_implied("blfs:required"));
     assert(!state.is_implied("blfs:recommended"));
     assert(!state.is_implied("blfs:optional"));
     assert((state.dependency_paths_to("blfs:required") ==
-            std::vector<std::vector<std::string>>{
-                {"blfs:app", "blfs:required"}}));
+            std::vector<std::vector<std::string>>{{"blfs:app", "blfs:required"}}));
     assert(state.dependency_paths_to("blfs:recommended").empty());
     assert(state.selected_estimated_sbu() == 13.0);
     assert(state.selected_estimated_disk_mb() == 1084.0);
-    assert(state.required_by_roots("blfs:required") ==
-           std::vector<std::string>{"blfs:app"});
+    assert(state.required_by_roots("blfs:required") == std::vector<std::string>{"blfs:app"});
 
     state.set_include_recommended(true);
     assert(state.is_implied("blfs:recommended"));
     assert(!state.is_implied("blfs:optional"));
-    assert((state.dependency_paths_to("blfs:recommended") ==
-            std::vector<std::vector<std::string>>{
-                {"blfs:app", "blfs:required", "blfs:recommended"}}));
+    assert(
+        (state.dependency_paths_to("blfs:recommended") ==
+         std::vector<std::vector<std::string>>{{"blfs:app", "blfs:required", "blfs:recommended"}}));
     assert(state.dependency_paths_to("blfs:optional").empty());
     assert(state.selected_estimated_sbu() == 17.0);
     assert(state.selected_estimated_disk_mb() == 1144.0);
@@ -122,8 +112,7 @@ int main()
     assert(state.is_implied("blfs:optional"));
     assert((state.dependency_paths_to("blfs:optional") ==
             std::vector<std::vector<std::string>>{
-                {"blfs:app", "blfs:required", "blfs:recommended",
-                 "blfs:optional"}}));
+                {"blfs:app", "blfs:required", "blfs:recommended", "blfs:optional"}}));
     assert(state.selected_estimated_sbu() == 25.0);
     assert(state.selected_estimated_disk_mb() == 1224.0);
     state.set_include_optional(false);
@@ -183,8 +172,7 @@ int main()
     assert(jump_state.breadcrumb(2) == "Desktop / Applications / Support");
     const int jumped_index = jump_state.selected_indexes[2];
     assert(jumped_index >= 0);
-    assert(jump_state.menu_entries[2][static_cast<std::size_t>(jumped_index)]
-               .package_index == 2);
+    assert(jump_state.menu_entries[2][static_cast<std::size_t>(jumped_index)].package_index == 2);
     jump_state.clear_search();
     assert(jump_state.breadcrumb(2) == "Desktop / Applications / Support");
 
@@ -198,8 +186,7 @@ int main()
     {
         if (!entry.is_submenu)
         {
-            const PackageNode &package =
-                packages[entry.package_index];
+            const PackageNode &package = packages[entry.package_index];
             if (!state.is_explicitly_selected(package.node_id) &&
                 !state.is_implied(package.node_id))
                 has_unselected = true;
@@ -221,15 +208,12 @@ int main()
     exim.node_id = "blfs:exim";
     exim.xml_id = "exim";
     exim.book = BookSource::BLFS;
-    const std::vector<PackageNode> mail_packages = {
-        mail_client, postfix, exim};
-    PackageBrowserState mail_state(
-        mail_packages, {"blfs:mail-client"}, false, false, "exim");
+    const std::vector<PackageNode> mail_packages = {mail_client, postfix, exim};
+    PackageBrowserState mail_state(mail_packages, {"blfs:mail-client"}, false, false, "exim");
     assert(mail_state.is_implied("blfs:exim"));
     assert(!mail_state.is_implied("blfs:postfix"));
     assert((mail_state.dependency_paths_to("blfs:exim") ==
-            std::vector<std::vector<std::string>>{
-                {"blfs:mail-client", "blfs:exim"}}));
+            std::vector<std::vector<std::string>>{{"blfs:mail-client", "blfs:exim"}}));
     mail_state.set_mta("postfix");
     assert(mail_state.is_implied("blfs:postfix"));
     assert(!mail_state.is_implied("blfs:exim"));
@@ -257,8 +241,7 @@ int main()
     folder_b_pkg2.name = "Package B2";
     folder_b_pkg2.book = BookSource::BLFS;
     folder_b_pkg2.menu_path = {"Folder B"};
-    const std::vector<PackageNode> nav_packages = {
-        folder_a_pkg, folder_b_pkg1, folder_b_pkg2};
+    const std::vector<PackageNode> nav_packages = {folder_a_pkg, folder_b_pkg1, folder_b_pkg2};
     PackageBrowserState nav_state(nav_packages, {}, false, false);
     const size_t blfs_book = 2;
     assert(nav_state.menu_entries[blfs_book].size() == 2);
@@ -313,8 +296,8 @@ int main()
         group.menu_path = {"X"};
         for (const std::string file : {"libA-1.0.tar.xz", "libB-2.1.tar.xz", "libC-3.tar.xz"})
         {
-            group.steps.push_back({CommandRole::Build, {"build " + file}, false,
-                                   "package:" + file});
+            group.steps.push_back(
+                {CommandRole::Build, {"build " + file}, false, "package:" + file});
             group.artifacts.push_back({"https://example.test/" + file, file, "", "", false});
         }
         PackageNode single = app;
@@ -328,8 +311,7 @@ int main()
         assert(state.members_of(0)[1].label == "libB-2.1");
         assert(state.display_labels[2].front() == "[+] X");
         state.open_selected_folder(2);
-        assert(state.menu_entries[2][1].is_submenu &&
-               state.menu_entries[2][1].submenu->is_group());
+        assert(state.menu_entries[2][1].is_submenu && state.menu_entries[2][1].submenu->is_group());
         assert(state.display_labels[2][1] == "[+] Xorg Libraries  (0/3)");
 
         assert(state.toggle_member(group, 1));

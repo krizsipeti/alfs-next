@@ -4,10 +4,11 @@
 #include <array>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
-#include <fstream>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <iterator>
 #include <optional>
@@ -15,8 +16,8 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <cstdlib>
 #include <vector>
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -34,50 +35,41 @@ namespace
 bool supports_dynamic_preload(const std::filesystem::path &rootfs)
 {
     const std::array<std::filesystem::path, 4> shells = {
-        rootfs / "bin" / "sh", rootfs / "bin" / "bash",
-        rootfs / "usr" / "bin" / "sh",
+        rootfs / "bin" / "sh", rootfs / "bin" / "bash", rootfs / "usr" / "bin" / "sh",
         rootfs / "usr" / "bin" / "bash"};
-    const bool shell_present = std::any_of(
-        shells.begin(), shells.end(),
-        [](const std::filesystem::path &shell)
-        {
-            std::error_code error;
-            return std::filesystem::is_regular_file(shell, error) ||
-                   std::filesystem::is_symlink(shell, error);
-        });
+    const bool shell_present =
+        std::any_of(shells.begin(), shells.end(),
+                    [](const std::filesystem::path &shell)
+                    {
+                        std::error_code error;
+                        return std::filesystem::is_regular_file(shell, error) ||
+                               std::filesystem::is_symlink(shell, error);
+                    });
     if (!shell_present)
         return false;
 
     const std::array<std::filesystem::path, 4> library_directories = {
-        rootfs / "lib", rootfs / "lib64",
-        rootfs / "usr" / "lib", rootfs / "usr" / "lib64"};
+        rootfs / "lib", rootfs / "lib64", rootfs / "usr" / "lib", rootfs / "usr" / "lib64"};
     for (const std::filesystem::path &directory : library_directories)
     {
         std::error_code error;
         std::filesystem::directory_iterator current(
-            directory,
-            std::filesystem::directory_options::skip_permission_denied,
-            error);
+            directory, std::filesystem::directory_options::skip_permission_denied, error);
         if (error)
             continue;
 
         const std::filesystem::directory_iterator end;
         while (current != end)
         {
-            const std::string filename =
-                current->path().filename().string();
-            const bool loader_name =
-                filename.starts_with("ld-linux") ||
-                filename.starts_with("ld-musl") ||
-                filename.starts_with("ld-") ||
-                filename == "ld.so" ||
-                filename.starts_with("ld64.so");
+            const std::string filename = current->path().filename().string();
+            const bool loader_name = filename.starts_with("ld-linux") ||
+                                     filename.starts_with("ld-musl") ||
+                                     filename.starts_with("ld-") || filename == "ld.so" ||
+                                     filename.starts_with("ld64.so");
             if (loader_name)
             {
                 std::error_code exists_error;
-                if (std::filesystem::exists(
-                        current->path(), exists_error) &&
-                    !exists_error)
+                if (std::filesystem::exists(current->path(), exists_error) && !exists_error)
                     return true;
             }
 
@@ -101,8 +93,7 @@ const std::optional<std::filesystem::path> &cached_chown_shim()
         std::filesystem::path path = ownership_recorder_path();
         if (!path.empty())
             return path;
-        std::cerr << "[WARN] Rootless ownership recorder "
-                  << kOwnershipRecorderName
+        std::cerr << "[WARN] Rootless ownership recorder " << kOwnershipRecorderName
                   << " was not found next to alfs-builder or in its install "
                      "directory; staged files will be owned by root.\n";
         return std::nullopt;
@@ -137,34 +128,25 @@ void write_all(int descriptor, const char *buffer, size_t size)
 /// @param path Host-side path used by the build's ownership map.
 /// @return Absolute normalized path to the prepared file.
 /// @throws std::runtime_error If the file cannot be safely opened and restricted.
-std::filesystem::path prepare_ownership_log(
-    const std::filesystem::path &path)
+std::filesystem::path prepare_ownership_log(const std::filesystem::path &path)
 {
-    const std::filesystem::path absolute_path =
-        std::filesystem::absolute(path).lexically_normal();
+    const std::filesystem::path absolute_path = std::filesystem::absolute(path).lexically_normal();
     std::filesystem::create_directories(absolute_path.parent_path());
-    const int descriptor = ::open(
-        absolute_path.c_str(),
-        O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW,
-        S_IRUSR | S_IWUSR);
+    const int descriptor =
+        ::open(absolute_path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW,
+               S_IRUSR | S_IWUSR);
     if (descriptor < 0)
-        throw std::runtime_error(
-            "Unable to open ownership log " + absolute_path.string() +
-            ": " + std::strerror(errno));
+        throw std::runtime_error("Unable to open ownership log " + absolute_path.string() + ": " +
+                                 std::strerror(errno));
 
-    struct stat status
-    {
-    };
+    struct stat status{};
     const int stat_result = fstat(descriptor, &status);
-    const int permission_result =
-        fchmod(descriptor, S_IRUSR | S_IWUSR);
+    const int permission_result = fchmod(descriptor, S_IRUSR | S_IWUSR);
     const int close_result = ::close(descriptor);
-    if (stat_result != 0 || !S_ISREG(status.st_mode) ||
-        permission_result != 0 || close_result != 0)
+    if (stat_result != 0 || !S_ISREG(status.st_mode) || permission_result != 0 || close_result != 0)
     {
-        throw std::runtime_error(
-            "Ownership log must be a writable regular file: " +
-            absolute_path.string());
+        throw std::runtime_error("Ownership log must be a writable regular file: " +
+                                 absolute_path.string());
     }
     return absolute_path;
 }
@@ -181,16 +163,13 @@ std::filesystem::path ownership_recorder_path()
         override_path != nullptr && *override_path != '\0')
         candidates.emplace_back(override_path);
     std::error_code error;
-    const std::filesystem::path executable =
-        std::filesystem::read_symlink("/proc/self/exe", error);
+    const std::filesystem::path executable = std::filesystem::read_symlink("/proc/self/exe", error);
     if (!error)
     {
         const std::filesystem::path directory = executable.parent_path();
         candidates.push_back(directory / kOwnershipRecorderName);
-        candidates.push_back(directory / ".." / "libexec" / "alfs-next" /
-                             kOwnershipRecorderName);
-        candidates.push_back(directory / ".." / "lib" / "alfs-next" /
-                             kOwnershipRecorderName);
+        candidates.push_back(directory / ".." / "libexec" / "alfs-next" / kOwnershipRecorderName);
+        candidates.push_back(directory / ".." / "lib" / "alfs-next" / kOwnershipRecorderName);
     }
 #ifdef ALFS_CHOWN_SHIM_INSTALL_PATH
     candidates.emplace_back(ALFS_CHOWN_SHIM_INSTALL_PATH);
@@ -211,8 +190,7 @@ std::filesystem::path bundled_bubblewrap_path()
 {
     std::vector<std::filesystem::path> candidates;
     std::error_code error;
-    const std::filesystem::path executable =
-        std::filesystem::read_symlink("/proc/self/exe", error);
+    const std::filesystem::path executable = std::filesystem::read_symlink("/proc/self/exe", error);
     if (!error)
     {
         const std::filesystem::path directory = executable.parent_path();
@@ -228,9 +206,7 @@ std::filesystem::path bundled_bubblewrap_path()
 #endif
     for (const std::filesystem::path &candidate : candidates)
     {
-        struct stat info
-        {
-        };
+        struct stat info{};
         if (::stat(candidate.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
             (info.st_mode & S_ISUID) == 0 && ::access(candidate.c_str(), X_OK) == 0)
             return std::filesystem::absolute(candidate).lexically_normal();
@@ -269,15 +245,13 @@ std::filesystem::path bubblewrap_program_path(std::string_view search_path)
     return "bwrap";
 }
 
-NamespaceJail::NamespaceJail(
-    std::filesystem::path rootfs_dir,
-    std::filesystem::path ownership_log_path,
-    std::filesystem::path sources_dir,
-    bool live_system)
-    : rootfs_dir_(std::move(rootfs_dir)),
-      ownership_log_path_(std::move(ownership_log_path)),
-      sources_dir_(std::move(sources_dir)),
-      live_system_(live_system)
+NamespaceJail::NamespaceJail(std::filesystem::path rootfs_dir,
+                             std::filesystem::path ownership_log_path,
+                             std::filesystem::path sources_dir, bool live_system)
+    : rootfs_dir_(std::move(rootfs_dir))
+    , ownership_log_path_(std::move(ownership_log_path))
+    , sources_dir_(std::move(sources_dir))
+    , live_system_(live_system)
 {
 }
 
@@ -286,34 +260,38 @@ void NamespaceJail::set_overlay_mounts(std::vector<OverlayMount> mounts)
     overlay_mounts_ = std::move(mounts);
 }
 
-std::vector<std::string> NamespaceJail::root_mount_arguments(
-    const std::filesystem::path &rootfs) const
+std::vector<std::string>
+NamespaceJail::root_mount_arguments(const std::filesystem::path &rootfs) const
 {
     if (overlay_mounts_.empty())
         return {"--bind", rootfs.string(), "/"};
     std::vector<std::string> args;
     for (const OverlayMount &mount : overlay_mounts_)
-        args.insert(args.end(), {"--overlay-src", mount.lower.string(),
-                                 "--overlay", mount.upper.string(),
-                                 mount.work.string(), mount.destination});
+        args.insert(args.end(), {"--overlay-src", mount.lower.string(), "--overlay",
+                                 mount.upper.string(), mount.work.string(), mount.destination});
     return args;
 }
 
-std::vector<std::string> NamespaceJail::namespace_arguments(
-    core::ExecContext context) const
+std::vector<std::string> NamespaceJail::namespace_arguments(core::ExecContext context) const
 {
     if (!live_system_)
-        return {bubblewrap_program_path().string(), "--unshare-all", "--unshare-user",
+        return {bubblewrap_program_path().string(),
+                "--unshare-all",
+                "--unshare-user",
                 "--disable-userns",
-                "--die-with-parent", "--new-session"};
+                "--die-with-parent",
+                "--new-session"};
     if (context == core::ExecContext::HostCrossUser)
-        throw std::runtime_error(
-            "Cross-toolchain (host) steps cannot run in live mode.");
+        throw std::runtime_error("Cross-toolchain (host) steps cannot run in live mode.");
     // The running system is changed by the real root user: no user
     // namespace, so chown/chgrp to any system account really happens.
-    return {bubblewrap_program_path().string(), "--unshare-ipc", "--unshare-pid",
+    return {bubblewrap_program_path().string(),
+            "--unshare-ipc",
+            "--unshare-pid",
             "--unshare-net",
-            "--unshare-uts", "--unshare-cgroup-try", "--die-with-parent",
+            "--unshare-uts",
+            "--unshare-cgroup-try",
+            "--die-with-parent",
             "--new-session"};
 }
 
@@ -333,25 +311,20 @@ std::vector<std::string> NamespaceJail::namespace_arguments(
 /// @param verbose Whether command output is also streamed to the terminal.
 /// @return Process exit status, or -1 if the process did not exit normally.
 /// @throws std::runtime_error If process creation, output capture, or waiting fails.
-int NamespaceJail::run_in_context(
-    core::ExecContext context,
-    const std::string &script,
-    const std::map<std::string, std::string> &env,
-    const std::filesystem::path &workdir,
-    const std::string &env_preamble,
-    const std::filesystem::path &log_file,
-    bool verbose) const
+int NamespaceJail::run_in_context(core::ExecContext context, const std::string &script,
+                                  const std::map<std::string, std::string> &env,
+                                  const std::filesystem::path &workdir,
+                                  const std::string &env_preamble,
+                                  const std::filesystem::path &log_file, bool verbose) const
 {
-    std::filesystem::path rootfs =
-        std::filesystem::absolute(rootfs_dir_).lexically_normal();
+    std::filesystem::path rootfs = std::filesystem::absolute(rootfs_dir_).lexically_normal();
     while (rootfs != rootfs.root_path() && rootfs.filename().empty())
     {
         rootfs = rootfs.parent_path();
     }
     std::optional<std::filesystem::path> ownership_shim;
     std::optional<std::filesystem::path> ownership_log;
-    if (context == core::ExecContext::ChrootRoot &&
-        !live_system_ && !ownership_log_path_.empty())
+    if (context == core::ExecContext::ChrootRoot && !live_system_ && !ownership_log_path_.empty())
     {
         ownership_log = prepare_ownership_log(ownership_log_path_);
         if (supports_dynamic_preload(rootfs))
@@ -363,23 +336,16 @@ int NamespaceJail::run_in_context(
     if (context == core::ExecContext::HostCrossUser)
     {
         args.insert(args.end(), {"--ro-bind", "/", "/"});
-        args.insert(args.end(), {
-            "--proc", "/proc",
-            "--dev", "/dev",
-            "--tmpfs", "/tmp",
-            "--tmpfs", "/dev/shm"});
+        args.insert(args.end(),
+                    {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/dev/shm"});
         if (!workdir.empty())
         {
-            host_workdir =
-                std::filesystem::absolute(workdir).lexically_normal();
-            const std::filesystem::path relative_workdir =
-                host_workdir.lexically_relative(rootfs);
+            host_workdir = std::filesystem::absolute(workdir).lexically_normal();
+            const std::filesystem::path relative_workdir = host_workdir.lexically_relative(rootfs);
             const bool workdir_inside_rootfs =
-                !relative_workdir.empty() &&
-                *relative_workdir.begin() != "..";
+                !relative_workdir.empty() && *relative_workdir.begin() != "..";
             if (!workdir_inside_rootfs)
-                args.insert(args.end(), {
-                    "--bind", host_workdir.string(), host_workdir.string()});
+                args.insert(args.end(), {"--bind", host_workdir.string(), host_workdir.string()});
         }
         args.insert(args.end(), {"--bind", rootfs.string(), rootfs.string()});
     }
@@ -402,8 +368,7 @@ int NamespaceJail::run_in_context(
         {
             const std::filesystem::path sources =
                 std::filesystem::absolute(sources_dir_).lexically_normal();
-            if (!overlay_mounts_.empty() ||
-                sources != (rootfs / "sources").lexically_normal())
+            if (!overlay_mounts_.empty() || sources != (rootfs / "sources").lexically_normal())
             {
                 std::filesystem::create_directories(sources);
                 args.insert(args.end(), {"--bind", sources.string(), "/sources"});
@@ -413,20 +378,17 @@ int NamespaceJail::run_in_context(
 
     if (context != core::ExecContext::HostCrossUser)
     {
-        args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev",
-                                 "--tmpfs", "/tmp", "--tmpfs", "/run",
-                                 "--tmpfs", "/dev/shm"});
+        args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs",
+                                 "/run", "--tmpfs", "/dev/shm"});
         if (ownership_shim)
         {
-            args.insert(args.end(), {
-                "--ro-bind", ownership_shim->string(),
-                "/tmp/.alfs-chown-shim.so"});
+            args.insert(args.end(),
+                        {"--ro-bind", ownership_shim->string(), "/tmp/.alfs-chown-shim.so"});
         }
         if (ownership_log)
         {
-            args.insert(args.end(), {
-                "--bind", ownership_log->string(),
-                "/tmp/.alfs-ownership.tsv"});
+            args.insert(args.end(),
+                        {"--bind", ownership_log->string(), "/tmp/.alfs-ownership.tsv"});
         }
     }
 
@@ -439,12 +401,10 @@ int NamespaceJail::run_in_context(
     }
     else
     {
-        args.insert(args.end(), {
-            "--setenv", "PATH",
-            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            "--setenv", "HOME", "/root",
-            "--setenv", "TERM", "xterm-256color",
-            "--setenv", "PS1", "(lfs chroot) \\u:\\w\\$ "});
+        args.insert(args.end(), {"--setenv", "PATH",
+                                 "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                                 "--setenv", "HOME", "/root", "--setenv", "TERM", "xterm-256color",
+                                 "--setenv", "PS1", "(lfs chroot) \\u:\\w\\$ "});
     }
     std::map<std::string, std::string> sandbox_env = env;
     if (ownership_shim)
@@ -453,19 +413,16 @@ int NamespaceJail::run_in_context(
         if (preload == sandbox_env.end() || preload->second.empty())
             sandbox_env["LD_PRELOAD"] = "/tmp/.alfs-chown-shim.so";
         else
-            preload->second =
-                "/tmp/.alfs-chown-shim.so:" + preload->second;
+            preload->second = "/tmp/.alfs-chown-shim.so:" + preload->second;
     }
     if (ownership_log)
-        sandbox_env["ALFS_OWNERSHIP_LOG"] =
-            "/tmp/.alfs-ownership.tsv";
+        sandbox_env["ALFS_OWNERSHIP_LOG"] = "/tmp/.alfs-ownership.tsv";
     for (const auto &[key, value] : sandbox_env)
     {
         std::string environment_value = value;
         if (key == "LFS")
         {
-            while (environment_value.size() > 1 &&
-                   environment_value.back() == '/')
+            while (environment_value.size() > 1 && environment_value.back() == '/')
             {
                 environment_value.pop_back();
             }
@@ -473,11 +430,9 @@ int NamespaceJail::run_in_context(
         args.insert(args.end(), {"--setenv", key, environment_value});
     }
     if (!workdir.empty())
-        args.insert(args.end(), {
-            "--chdir",
-            context == core::ExecContext::HostCrossUser
-                ? host_workdir.string()
-                : workdir.string()});
+        args.insert(args.end(),
+                    {"--chdir", context == core::ExecContext::HostCrossUser ? host_workdir.string()
+                                                                            : workdir.string()});
     // Live mode has no user namespace, so --uid/--gid are unavailable:
     // root steps already run as root, unprivileged ones drop privileges.
     if (!live_system_ && context == core::ExecContext::ChrootRoot)
@@ -488,26 +443,23 @@ int NamespaceJail::run_in_context(
     if (context == core::ExecContext::ChrootRoot ||
         context == core::ExecContext::ChrootUnprivileged)
     {
-        command +=
-            "if [ -d /etc/profile.d ]; then\n"
-            "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
-            "    if [ -r \"$_alfs_profile\" ]; then\n"
-            "      . \"$_alfs_profile\" || true\n"
-            "    fi\n"
-            "  done\n"
-            "  unset _alfs_profile\n"
-            "fi\n"
-            "set -e\n";
+        command += "if [ -d /etc/profile.d ]; then\n"
+                   "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
+                   "    if [ -r \"$_alfs_profile\" ]; then\n"
+                   "      . \"$_alfs_profile\" || true\n"
+                   "    fi\n"
+                   "  done\n"
+                   "  unset _alfs_profile\n"
+                   "fi\n"
+                   "set -e\n";
     }
     if (context == core::ExecContext::HostCrossUser && !env_preamble.empty())
         command += "export LFS\n" + env_preamble + "\n";
     command += script;
     args.push_back("--");
     if (live_system_ && context == core::ExecContext::ChrootUnprivileged)
-        args.insert(args.end(), {"setpriv", "--reuid=65534", "--regid=65534",
-                                 "--clear-groups"});
-    args.insert(args.end(), {"/bin/bash", "--noprofile", "--norc", "-c",
-                             std::move(command)});
+        args.insert(args.end(), {"setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"});
+    args.insert(args.end(), {"/bin/bash", "--noprofile", "--norc", "-c", std::move(command)});
 
     int log_descriptor = -1;
     int output_pipe[2] = {-1, -1};

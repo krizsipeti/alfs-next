@@ -1,9 +1,11 @@
 #include "alfs/runner/TargetSystem.hpp"
+
 #include <cerrno>
 #include <cstring>
-#include <fcntl.h>
 #include <stdexcept>
 #include <string>
+
+#include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
 
@@ -21,14 +23,14 @@ bool is_host_root_directory(const std::filesystem::path &rootfs)
     return canonical == canonical.root_path();
 }
 
-TargetMode resolve_target_mode(
-    const std::filesystem::path &rootfs, bool live_requested)
+TargetMode resolve_target_mode(const std::filesystem::path &rootfs, bool live_requested)
 {
     const bool host_root = is_host_root_directory(rootfs);
     if (live_requested && !host_root)
         throw std::runtime_error(
             "--live works on the running system only; it cannot be combined with "
-            "--rootfs " + rootfs.string() + ".");
+            "--rootfs " +
+            rootfs.string() + ".");
     if (!live_requested && host_root)
         throw std::runtime_error(
             "Refusing to use the running system's / as a staged target. To install "
@@ -39,8 +41,7 @@ TargetMode resolve_target_mode(
 void require_live_privileges(unsigned effective_uid)
 {
     if (effective_uid != 0)
-        throw std::runtime_error(
-            "--live changes the running system and must be run as root.");
+        throw std::runtime_error("--live changes the running system and must be run as root.");
 }
 
 std::filesystem::path alfs_state_directory(const std::filesystem::path &rootfs)
@@ -51,8 +52,8 @@ std::filesystem::path alfs_state_directory(const std::filesystem::path &rootfs)
 bool require_existing_system(const std::filesystem::path &rootfs)
 {
     std::error_code error;
-    const bool has_database = std::filesystem::is_regular_file(
-        alfs_state_directory(rootfs) / "installed.json", error);
+    const bool has_database =
+        std::filesystem::is_regular_file(alfs_state_directory(rootfs) / "installed.json", error);
     if (has_database)
         return true;
     if (std::filesystem::is_regular_file(rootfs / "etc" / "passwd", error))
@@ -70,17 +71,17 @@ TargetLock::TargetLock(const std::filesystem::path &rootfs)
     std::filesystem::create_directories(path_.parent_path());
     descriptor_ = ::open(path_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
     if (descriptor_ < 0)
-        throw std::runtime_error("Unable to open target lock " + path_.string() +
-                                 ": " + std::strerror(errno));
+        throw std::runtime_error("Unable to open target lock " + path_.string() + ": " +
+                                 std::strerror(errno));
     if (::flock(descriptor_, LOCK_EX | LOCK_NB) != 0)
     {
         const int lock_error = errno;
         ::close(descriptor_);
         descriptor_ = -1;
         if (lock_error == EWOULDBLOCK)
-            throw std::runtime_error(
-                "Another alfs-builder process is working on " + rootfs.string() +
-                " (lock " + path_.string() + "); wait for it to finish.");
+            throw std::runtime_error("Another alfs-builder process is working on " +
+                                     rootfs.string() + " (lock " + path_.string() +
+                                     "); wait for it to finish.");
         throw std::runtime_error("Unable to lock " + path_.string() + ": " +
                                  std::strerror(lock_error));
     }

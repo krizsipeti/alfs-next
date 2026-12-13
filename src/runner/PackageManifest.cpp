@@ -3,10 +3,12 @@
 #include <openssl/evp.h>
 
 #include <algorithm>
-#include <cctype>
 #include <array>
+#include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -20,8 +22,6 @@
 #include <utility>
 #include <vector>
 
-#include <cerrno>
-#include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -119,9 +119,7 @@ public:
     explicit TemporaryOwnerReadFile(const std::filesystem::path &path)
         : path_(path)
     {
-        struct stat status
-        {
-        };
+        struct stat status{};
         if (lstat(path_.c_str(), &status) != 0 || !S_ISREG(status.st_mode))
             return;
 
@@ -139,10 +137,10 @@ public:
     /// @return No value.
     /// @throws None.
     TemporaryOwnerReadFile(TemporaryOwnerReadFile &&other) noexcept
-        : path_(std::move(other.path_)),
-          original_mode_(other.original_mode_),
-          fd_(other.fd_),
-          mode_changed_(other.mode_changed_)
+        : path_(std::move(other.path_))
+        , original_mode_(other.original_mode_)
+        , fd_(other.fd_)
+        , mode_changed_(other.mode_changed_)
     {
         other.fd_ = -1;
         other.mode_changed_ = false;
@@ -175,8 +173,7 @@ public:
                 const int restore_error = errno;
                 try
                 {
-                    std::cerr << "[WARN] Unable to restore mode for "
-                              << path_.c_str() << ": "
+                    std::cerr << "[WARN] Unable to restore mode for " << path_.c_str() << ": "
                               << std::strerror(restore_error) << '\n';
                 }
                 catch (...)
@@ -192,19 +189,13 @@ public:
     ///
     /// @return True when the descriptor is valid.
     /// @throws None.
-    [[nodiscard]] explicit operator bool() const noexcept
-    {
-        return fd_ >= 0;
-    }
+    [[nodiscard]] explicit operator bool() const noexcept { return fd_ >= 0; }
 
     /// @brief Returns the opened file descriptor.
     ///
     /// @return Readable descriptor, or -1 when opening failed.
     /// @throws None.
-    [[nodiscard]] int fd() const noexcept
-    {
-        return fd_;
-    }
+    [[nodiscard]] int fd() const noexcept { return fd_; }
 
 private:
     std::filesystem::path path_;
@@ -218,8 +209,8 @@ private:
 /// @param path File path; symlinks and non-regular files are rejected.
 /// @return RAII handle that restores the full original permission and special-bit mode.
 /// @throws None.
-[[nodiscard]] TemporaryOwnerReadFile open_with_temporary_owner_read(
-    const std::filesystem::path &path)
+[[nodiscard]] TemporaryOwnerReadFile
+open_with_temporary_owner_read(const std::filesystem::path &path)
 {
     return TemporaryOwnerReadFile(path);
 }
@@ -258,8 +249,7 @@ load_ownership_map(const std::filesystem::path &ownership_log)
         {
             const std::uint64_t uid =
                 std::stoull(line.substr(first_tab + 1, second_tab - first_tab - 1));
-            const std::uint64_t gid =
-                std::stoull(line.substr(second_tab + 1));
+            const std::uint64_t gid = std::stoull(line.substr(second_tab + 1));
             result[path] = {uid, gid};
         }
         catch (const std::exception &)
@@ -276,9 +266,7 @@ load_ownership_map(const std::filesystem::path &ownership_log)
 /// @param excluded Directory prefix to exclude.
 /// @return True when `candidate` matches or is a descendant of `excluded`.
 /// @throws None.
-bool is_same_or_under(
-    const std::filesystem::path &candidate,
-    const std::filesystem::path &excluded)
+bool is_same_or_under(const std::filesystem::path &candidate, const std::filesystem::path &excluded)
 {
     if (excluded.empty())
         return false;
@@ -301,8 +289,8 @@ std::string compute_file_sha256(const std::filesystem::path &file_path)
 {
     const int fd = open(file_path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
-        throw std::runtime_error("Failed to open file for SHA-256: " + file_path.string() +
-                                 ": " + std::strerror(errno));
+        throw std::runtime_error("Failed to open file for SHA-256: " + file_path.string() + ": " +
+                                 std::strerror(errno));
     try
     {
         const std::string digest = compute_fd_sha256(fd);
@@ -322,9 +310,8 @@ std::string compute_file_sha256(const std::filesystem::path &file_path)
 /// @param destination Staging file created with owner-only access.
 /// @return True after a complete copy, or false with the destination removed on failure.
 /// @throws None.
-bool copy_unreadable_file(
-    const std::filesystem::path &source,
-    const std::filesystem::path &destination)
+bool copy_unreadable_file(const std::filesystem::path &source,
+                          const std::filesystem::path &destination)
 {
     auto remove_destination = [&destination]()
     {
@@ -336,9 +323,7 @@ bool copy_unreadable_file(
     if (!input)
         return false;
 
-    const int output = open(destination.c_str(),
-                            O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
-                            0600);
+    const int output = open(destination.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (output < 0)
     {
         remove_destination();
@@ -379,8 +364,7 @@ SnapshotScope snapshot_scope_for(bool live_system)
     if (live_system)
     {
         scope.skipped.insert(scope.skipped.end(),
-                             {"/home", "/root", "/media", "/mnt", "/lost+found",
-                              "/var/tmp"});
+                             {"/home", "/root", "/media", "/mnt", "/lost+found", "/var/tmp"});
         scope.directories_only = {"/var/log", "/var/cache", "/var/spool", "/var/mail"};
     }
     return scope;
@@ -401,8 +385,7 @@ enum class ScopeDecision
 /// @param scope Snapshot scope.
 /// @return Decision for the entry.
 /// @throws None.
-ScopeDecision classify_scope(const std::string &in_root_path,
-                             const SnapshotScope &scope)
+ScopeDecision classify_scope(const std::string &in_root_path, const SnapshotScope &scope)
 {
     for (const std::string &skipped : scope.skipped)
     {
@@ -411,8 +394,7 @@ ScopeDecision classify_scope(const std::string &in_root_path,
     }
     for (const std::string &directory : scope.directories_only)
     {
-        if (in_root_path.size() > directory.size() &&
-            in_root_path.starts_with(directory) &&
+        if (in_root_path.size() > directory.size() && in_root_path.starts_with(directory) &&
             in_root_path[directory.size()] == '/')
             return ScopeDecision::DirectoriesOnly;
     }
@@ -426,10 +408,8 @@ ScopeDecision classify_scope(const std::string &in_root_path,
 /// @param visit Called with (absolute path, in-root path, status, decision).
 /// @throws None.
 template <typename Visitor>
-void walk_rootfs(const std::filesystem::path &rootfs,
-                 const std::filesystem::path &sources,
-                 const SnapshotScope &scope,
-                 Visitor &&visit)
+void walk_rootfs(const std::filesystem::path &rootfs, const std::filesystem::path &sources,
+                 const SnapshotScope &scope, Visitor &&visit)
 {
     std::error_code ec;
     if (!std::filesystem::exists(rootfs, ec))
@@ -452,8 +432,7 @@ void walk_rootfs(const std::filesystem::path &rootfs,
             continue;
         }
         const std::filesystem::path current = it->path().lexically_normal();
-        if (is_same_or_under(current, norm_sources) ||
-            is_same_or_under(current, norm_tmp))
+        if (is_same_or_under(current, norm_sources) || is_same_or_under(current, norm_tmp))
         {
             it.disable_recursion_pending();
             continue;
@@ -471,69 +450,66 @@ void walk_rootfs(const std::filesystem::path &rootfs,
             ec.clear();
             continue;
         }
-        if (decision == ScopeDecision::DirectoriesOnly &&
-            !std::filesystem::is_directory(st))
+        if (decision == ScopeDecision::DirectoriesOnly && !std::filesystem::is_directory(st))
             continue;
         visit(current, in_root_path, st);
     }
 }
 } // namespace
 
-RootfsSnapshot take_rootfs_snapshot(
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &sources,
-    const SnapshotScope &scope)
+RootfsSnapshot take_rootfs_snapshot(const std::filesystem::path &rootfs,
+                                    const std::filesystem::path &sources,
+                                    const SnapshotScope &scope)
 {
     RootfsSnapshot snapshot;
     walk_rootfs(rootfs, sources, scope,
-                [&](const std::filesystem::path &current,
-                    const std::string &in_chroot_path,
+                [&](const std::filesystem::path &current, const std::string &in_chroot_path,
                     const std::filesystem::file_status &st)
-    {
-        std::error_code ec;
-        SnapshotEntry entry;
-        entry.mode = static_cast<std::uint32_t>(
-            st.permissions() & std::filesystem::perms::mask);
+                {
+                    std::error_code ec;
+                    SnapshotEntry entry;
+                    entry.mode =
+                        static_cast<std::uint32_t>(st.permissions() & std::filesystem::perms::mask);
 
-        if (std::filesystem::is_symlink(st))
-        {
-            entry.type = "symlink";
-            entry.size = 0;
-            const std::filesystem::path target =
-                std::filesystem::read_symlink(current, ec);
-            if (!ec)
-                entry.symlink_target = target.string();
-            ec.clear();
-        }
-        else if (std::filesystem::is_directory(st))
-        {
-            entry.type = "dir";
-            entry.size = 0;
-        }
-        else if (std::filesystem::is_regular_file(st))
-        {
-            entry.type = "file";
-            entry.size = std::filesystem::file_size(current, ec);
-            if (ec)
-            {
-                entry.size = 0;
-                ec.clear();
-            }
-        }
-        else
-        {
-            return;
-        }
+                    if (std::filesystem::is_symlink(st))
+                    {
+                        entry.type = "symlink";
+                        entry.size = 0;
+                        const std::filesystem::path target =
+                            std::filesystem::read_symlink(current, ec);
+                        if (!ec)
+                            entry.symlink_target = target.string();
+                        ec.clear();
+                    }
+                    else if (std::filesystem::is_directory(st))
+                    {
+                        entry.type = "dir";
+                        entry.size = 0;
+                    }
+                    else if (std::filesystem::is_regular_file(st))
+                    {
+                        entry.type = "file";
+                        entry.size = std::filesystem::file_size(current, ec);
+                        if (ec)
+                        {
+                            entry.size = 0;
+                            ec.clear();
+                        }
+                    }
+                    else
+                    {
+                        return;
+                    }
 
-        const auto mtime = std::filesystem::last_write_time(current, ec);
-        if (!ec)
-        {
-            entry.mtime_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                 mtime.time_since_epoch())
-                                 .count();
-        }
-        snapshot.emplace(in_chroot_path, std::move(entry));
-    });
+                    const auto mtime = std::filesystem::last_write_time(current, ec);
+                    if (!ec)
+                    {
+                        entry.mtime_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                             mtime.time_since_epoch())
+                                             .count();
+                    }
+                    snapshot.emplace(in_chroot_path, std::move(entry));
+                });
     return snapshot;
 }
 
@@ -548,8 +524,7 @@ std::string manifest_stem(std::string_view node_id)
     std::string result;
     result.reserve(node_id.size());
     for (const unsigned char character : node_id)
-        result.push_back(std::isalnum(character) != 0 || character == '-' ||
-                                 character == '_'
+        result.push_back(std::isalnum(character) != 0 || character == '-' || character == '_'
                              ? static_cast<char>(character)
                              : '-');
     return result.empty() ? "package" : result;
@@ -559,8 +534,7 @@ std::string manifest_stem(std::string_view node_id)
 /// @param directory Directory to scan (may be missing).
 /// @return Sorted manifest file paths.
 /// @throws None.
-std::vector<std::filesystem::path> manifest_files_in(
-    const std::filesystem::path &directory)
+std::vector<std::filesystem::path> manifest_files_in(const std::filesystem::path &directory)
 {
     std::vector<std::filesystem::path> files;
     std::error_code ec;
@@ -582,22 +556,21 @@ std::filesystem::path manifest_store_directory(const std::filesystem::path &root
     return rootfs / "var" / "lib" / "alfs" / "manifests";
 }
 
-std::filesystem::path package_manifest_path(
-    const std::filesystem::path &rootfs, std::string_view node_id)
+std::filesystem::path package_manifest_path(const std::filesystem::path &rootfs,
+                                            std::string_view node_id)
 {
     return manifest_store_directory(rootfs) / (manifest_stem(node_id) + ".json");
 }
 
-std::filesystem::path legacy_package_manifest_path(
-    const std::filesystem::path &log_dir, std::string_view node_id)
+std::filesystem::path legacy_package_manifest_path(const std::filesystem::path &log_dir,
+                                                   std::string_view node_id)
 {
     return log_dir / "manifests" / (manifest_stem(node_id) + ".json");
 }
 
-std::filesystem::path find_package_manifest(
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &log_dir,
-    std::string_view node_id)
+std::filesystem::path find_package_manifest(const std::filesystem::path &rootfs,
+                                            const std::filesystem::path &log_dir,
+                                            std::string_view node_id)
 {
     std::error_code ec;
     const std::filesystem::path stored = package_manifest_path(rootfs, node_id);
@@ -613,8 +586,7 @@ std::filesystem::path find_package_manifest(
 }
 
 std::map<std::string, std::pair<std::filesystem::path, PackageManifest>>
-load_package_manifests(const std::filesystem::path &rootfs,
-                       const std::filesystem::path &log_dir)
+load_package_manifests(const std::filesystem::path &rootfs, const std::filesystem::path &log_dir)
 {
     std::map<std::string, std::pair<std::filesystem::path, PackageManifest>> manifests;
     for (const std::filesystem::path &directory :
@@ -649,29 +621,27 @@ std::size_t migrate_legacy_manifests(const std::filesystem::path &rootfs,
         }
         std::filesystem::remove(legacy, ec);
         if (ec)
-            throw std::runtime_error("Unable to delete migrated manifest " +
-                                     legacy.string() + ": " + ec.message());
+            throw std::runtime_error("Unable to delete migrated manifest " + legacy.string() +
+                                     ": " + ec.message());
     }
     return moved;
 }
 
-std::uintmax_t rootfs_used_bytes(
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &sources,
-    const SnapshotScope &scope)
+std::uintmax_t rootfs_used_bytes(const std::filesystem::path &rootfs,
+                                 const std::filesystem::path &sources, const SnapshotScope &scope)
 {
     std::uintmax_t total = 0;
     walk_rootfs(rootfs, sources, scope,
                 [&](const std::filesystem::path &current, const std::string &,
                     const std::filesystem::file_status &st)
-    {
-        if (!std::filesystem::is_regular_file(st))
-            return;
-        std::error_code ec;
-        const std::uintmax_t size = std::filesystem::file_size(current, ec);
-        if (!ec)
-            total += size;
-    });
+                {
+                    if (!std::filesystem::is_regular_file(st))
+                        return;
+                    std::error_code ec;
+                    const std::uintmax_t size = std::filesystem::file_size(current, ec);
+                    if (!ec)
+                        total += size;
+                });
     return total;
 }
 
@@ -684,79 +654,69 @@ namespace
 /// @param ownership_log Ownership log path; empty means real owners.
 /// @throws std::runtime_error If a readable file cannot be hashed.
 void fill_owner_and_digest(
-    TrackedFile &tracked,
-    const std::filesystem::path &norm_rootfs,
-    const std::unordered_map<std::string, std::pair<std::uint64_t, std::uint64_t>>
-        &ownership_map,
+    TrackedFile &tracked, const std::filesystem::path &norm_rootfs,
+    const std::unordered_map<std::string, std::pair<std::uint64_t, std::uint64_t>> &ownership_map,
     const std::filesystem::path &ownership_log)
 {
     const std::string &path = tracked.path;
-        if (ownership_log.empty())
+    if (ownership_log.empty())
+    {
+        // Real ownership (live system): what is on disk is the truth.
+        const std::string rel = (!path.empty() && path.front() == '/') ? path.substr(1) : path;
+        struct stat file_info{};
+        if (::lstat((norm_rootfs / rel).c_str(), &file_info) == 0)
         {
-            // Real ownership (live system): what is on disk is the truth.
-            const std::string rel =
-                (!path.empty() && path.front() == '/') ? path.substr(1) : path;
-            struct stat file_info
-            {
-            };
-            if (::lstat((norm_rootfs / rel).c_str(), &file_info) == 0)
-            {
-                tracked.uid = file_info.st_uid;
-                tracked.gid = file_info.st_gid;
-            }
+            tracked.uid = file_info.st_uid;
+            tracked.gid = file_info.st_gid;
         }
-        else if (const auto own_it = ownership_map.find(path);
-                 own_it != ownership_map.end())
-        {
-            tracked.uid = own_it->second.first;
-            tracked.gid = own_it->second.second;
-        }
+    }
+    else if (const auto own_it = ownership_map.find(path); own_it != ownership_map.end())
+    {
+        tracked.uid = own_it->second.first;
+        tracked.gid = own_it->second.second;
+    }
 
-        if (tracked.type == "file")
+    if (tracked.type == "file")
+    {
+        const std::string rel = (!path.empty() && path.front() == '/') ? path.substr(1) : path;
+        const int fd = open((norm_rootfs / rel).c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0)
         {
-            const std::string rel =
-                (!path.empty() && path.front() == '/') ? path.substr(1) : path;
-            const int fd = open((norm_rootfs / rel).c_str(),
-                                O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-            if (fd < 0)
+            const int open_error = errno;
+            if (open_error != EACCES && open_error != EPERM)
+                throw std::runtime_error("Failed to open tracked file for SHA-256: " + path + ": " +
+                                         std::strerror(open_error));
+            auto readable_file = open_with_temporary_owner_read(norm_rootfs / rel);
+            if (readable_file)
             {
-                const int open_error = errno;
-                if (open_error != EACCES && open_error != EPERM)
-                    throw std::runtime_error("Failed to open tracked file for SHA-256: " +
-                                             path + ": " + std::strerror(open_error));
-                auto readable_file = open_with_temporary_owner_read(norm_rootfs / rel);
-                if (readable_file)
+                try
                 {
-                    try
-                    {
-                        tracked.sha256 = compute_fd_sha256(readable_file.fd());
-                    }
-                    catch (const std::exception &)
-                    {
-                        std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
-                                  << path << '\n';
-                    }
+                    tracked.sha256 = compute_fd_sha256(readable_file.fd());
                 }
-                else
+                catch (const std::exception &)
                 {
-                    std::cerr << "[WARN] Unable to read tracked file for SHA-256: "
-                              << path << '\n';
+                    std::cerr << "[WARN] Unable to read tracked file for SHA-256: " << path << '\n';
                 }
             }
             else
             {
-                try
-                {
-                    tracked.sha256 = compute_fd_sha256(fd);
-                    close(fd);
-                }
-                catch (...)
-                {
-                    close(fd);
-                    throw;
-                }
+                std::cerr << "[WARN] Unable to read tracked file for SHA-256: " << path << '\n';
             }
         }
+        else
+        {
+            try
+            {
+                tracked.sha256 = compute_fd_sha256(fd);
+                close(fd);
+            }
+            catch (...)
+            {
+                close(fd);
+                throw;
+            }
+        }
+    }
 }
 } // namespace
 
@@ -770,13 +730,10 @@ void fill_owner_and_digest(
 /// @param ownership_log Optional ownership mapping file.
 /// @return Changed entries sorted by normalized in-root path.
 /// @throws std::runtime_error If a directly readable file cannot be hashed or inspected.
-PackageManifest compute_package_manifest(
-    std::string_view node_id,
-    std::string_view node_hash,
-    const std::filesystem::path &rootfs,
-    const RootfsSnapshot &before,
-    const RootfsSnapshot &after,
-    const std::filesystem::path &ownership_log)
+PackageManifest compute_package_manifest(std::string_view node_id, std::string_view node_hash,
+                                         const std::filesystem::path &rootfs,
+                                         const RootfsSnapshot &before, const RootfsSnapshot &after,
+                                         const std::filesystem::path &ownership_log)
 {
     PackageManifest manifest;
     manifest.node_id = std::string(node_id);
@@ -788,13 +745,12 @@ PackageManifest compute_package_manifest(
     for (const auto &[path, after_entry] : after)
     {
         const auto before_it = before.find(path);
-        const bool changed =
-            before_it == before.end() ||
-            before_it->second.type != after_entry.type ||
-            before_it->second.size != after_entry.size ||
-            before_it->second.mtime_ns != after_entry.mtime_ns ||
-            before_it->second.mode != after_entry.mode ||
-            before_it->second.symlink_target != after_entry.symlink_target;
+        const bool changed = before_it == before.end() ||
+                             before_it->second.type != after_entry.type ||
+                             before_it->second.size != after_entry.size ||
+                             before_it->second.mtime_ns != after_entry.mtime_ns ||
+                             before_it->second.mode != after_entry.mode ||
+                             before_it->second.symlink_target != after_entry.symlink_target;
         if (!changed)
             continue;
 
@@ -802,8 +758,7 @@ PackageManifest compute_package_manifest(
         tracked.path = path;
         tracked.type = after_entry.type;
         tracked.preexisting =
-            before_it != before.end() &&
-            before_it->second.type == after_entry.type;
+            before_it != before.end() && before_it->second.type == after_entry.type;
         tracked.size = after_entry.size;
         tracked.mode = after_entry.mode;
         tracked.symlink_target = after_entry.symlink_target;
@@ -813,24 +768,17 @@ PackageManifest compute_package_manifest(
         manifest.files.push_back(std::move(tracked));
     }
 
-    std::sort(
-        manifest.files.begin(),
-        manifest.files.end(),
-        [](const TrackedFile &lhs, const TrackedFile &rhs)
-        {
-            return lhs.path < rhs.path;
-        });
+    std::sort(manifest.files.begin(), manifest.files.end(),
+              [](const TrackedFile &lhs, const TrackedFile &rhs) { return lhs.path < rhs.path; });
 
     return manifest;
 }
 
-PackageManifest compute_manifest_for_paths(
-    std::string_view node_id,
-    std::string_view node_hash,
-    const std::filesystem::path &rootfs,
-    const std::vector<std::pair<std::string, bool>> &paths,
-    const std::filesystem::path &ownership_log,
-    const std::vector<std::string> &excluded)
+PackageManifest compute_manifest_for_paths(std::string_view node_id, std::string_view node_hash,
+                                           const std::filesystem::path &rootfs,
+                                           const std::vector<std::pair<std::string, bool>> &paths,
+                                           const std::filesystem::path &ownership_log,
+                                           const std::vector<std::string> &excluded)
 {
     PackageManifest manifest;
     manifest.node_id = std::string(node_id);
@@ -846,14 +794,12 @@ PackageManifest compute_manifest_for_paths(
                         [&](const std::string &prefix)
                         {
                             return path == prefix ||
-                                   (path.size() > prefix.size() &&
-                                    path.starts_with(prefix) && path[prefix.size()] == '/');
+                                   (path.size() > prefix.size() && path.starts_with(prefix) &&
+                                    path[prefix.size()] == '/');
                         }))
             continue;
         const std::filesystem::path target = norm_rootfs / path.substr(1);
-        struct stat info
-        {
-        };
+        struct stat info{};
         if (::lstat(target.c_str(), &info) != 0)
             continue; // removed again later (e.g. obsolete .la files)
 
@@ -884,60 +830,49 @@ PackageManifest compute_manifest_for_paths(
         manifest.files.push_back(std::move(tracked));
     }
     std::sort(manifest.files.begin(), manifest.files.end(),
-              [](const TrackedFile &lhs, const TrackedFile &rhs)
-              { return lhs.path < rhs.path; });
+              [](const TrackedFile &lhs, const TrackedFile &rhs) { return lhs.path < rhs.path; });
     return manifest;
 }
 
-void save_package_manifest(
-    const PackageManifest &manifest,
-    const std::filesystem::path &manifest_path)
+void save_package_manifest(const PackageManifest &manifest,
+                           const std::filesystem::path &manifest_path)
 {
     if (manifest_path.has_parent_path())
         std::filesystem::create_directories(manifest_path.parent_path());
 
-    const std::filesystem::path temp_path =
-        manifest_path.string() + ".tmp";
+    const std::filesystem::path temp_path = manifest_path.string() + ".tmp";
     {
         std::ofstream stream(temp_path, std::ios::binary | std::ios::trunc);
         if (!stream)
-            throw std::runtime_error(
-                "Failed to open temporary manifest file: " + temp_path.string());
+            throw std::runtime_error("Failed to open temporary manifest file: " +
+                                     temp_path.string());
         const nlohmann::json json_doc = manifest;
         stream << json_doc.dump(2) << '\n';
         if (!stream)
-            throw std::runtime_error(
-                "Failed to write temporary manifest file: " + temp_path.string());
+            throw std::runtime_error("Failed to write temporary manifest file: " +
+                                     temp_path.string());
     }
     std::filesystem::rename(temp_path, manifest_path);
 }
 
-PackageManifest load_package_manifest(
-    const std::filesystem::path &manifest_path)
+PackageManifest load_package_manifest(const std::filesystem::path &manifest_path)
 {
     std::ifstream stream(manifest_path, std::ios::binary);
     if (!stream)
-        throw std::runtime_error(
-            "Failed to open manifest file: " + manifest_path.string());
+        throw std::runtime_error("Failed to open manifest file: " + manifest_path.string());
     nlohmann::json json_doc;
     stream >> json_doc;
     return json_doc.get<PackageManifest>();
 }
 
-std::size_t uninstall_package_manifest(
-    const PackageManifest &manifest,
-    const std::filesystem::path &rootfs,
-    const std::set<std::string> &protected_paths)
+std::size_t uninstall_package_manifest(const PackageManifest &manifest,
+                                       const std::filesystem::path &rootfs,
+                                       const std::set<std::string> &protected_paths)
 {
     const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
     std::vector<TrackedFile> sorted_files = manifest.files;
-    std::sort(
-        sorted_files.begin(),
-        sorted_files.end(),
-        [](const TrackedFile &lhs, const TrackedFile &rhs)
-        {
-            return lhs.path > rhs.path;
-        });
+    std::sort(sorted_files.begin(), sorted_files.end(),
+              [](const TrackedFile &lhs, const TrackedFile &rhs) { return lhs.path > rhs.path; });
 
     std::size_t removed_count = 0;
     for (const TrackedFile &entry : sorted_files)
@@ -952,40 +887,32 @@ std::size_t uninstall_package_manifest(
         if (entry.preexisting && entry.type != "dir")
             continue;
 
-        const std::string rel_str =
-            entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
-        const std::filesystem::path rel =
-            std::filesystem::path(rel_str).lexically_normal();
-        if (rel.empty() || rel == "." || rel.is_absolute() ||
-            *rel.begin() == "..")
-            throw std::runtime_error(
-                "Manifest path escapes rootfs: " + entry.path);
+        const std::string rel_str = entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
+        const std::filesystem::path rel = std::filesystem::path(rel_str).lexically_normal();
+        if (rel.empty() || rel == "." || rel.is_absolute() || *rel.begin() == "..")
+            throw std::runtime_error("Manifest path escapes rootfs: " + entry.path);
 
         const std::filesystem::path target = (norm_rootfs / rel).lexically_normal();
         if (!is_same_or_under(target, norm_rootfs))
-            throw std::runtime_error(
-                "Resolved manifest path escapes rootfs: " + target.string());
+            throw std::runtime_error("Resolved manifest path escapes rootfs: " + target.string());
 
         std::error_code ec;
-        const std::filesystem::file_status st =
-            std::filesystem::symlink_status(target, ec);
-        if (ec == std::errc::no_such_file_or_directory ||
-            !std::filesystem::exists(st))
+        const std::filesystem::file_status st = std::filesystem::symlink_status(target, ec);
+        if (ec == std::errc::no_such_file_or_directory || !std::filesystem::exists(st))
             continue;
         if (ec)
-            throw std::runtime_error(
-                "Failed to stat manifest target " + target.string() + ": " +
-                ec.message());
+            throw std::runtime_error("Failed to stat manifest target " + target.string() + ": " +
+                                     ec.message());
 
         if (entry.type == "dir")
         {
             static const std::set<std::string> kProtectedSystemDirs = {
-                "/bin", "/boot", "/dev", "/etc", "/home", "/lib",
-                "/lib64", "/mnt", "/opt", "/proc", "/root", "/run",
-                "/sbin", "/srv", "/sys", "/usr", "/usr/bin",
-                "/usr/include", "/usr/lib", "/usr/lib64", "/usr/local",
-                "/usr/local/bin", "/usr/local/lib", "/usr/sbin",
-                "/usr/share", "/var", "/var/lib", "/var/log"};
+                "/bin",       "/boot",          "/dev",           "/etc",      "/home",
+                "/lib",       "/lib64",         "/mnt",           "/opt",      "/proc",
+                "/root",      "/run",           "/sbin",          "/srv",      "/sys",
+                "/usr",       "/usr/bin",       "/usr/include",   "/usr/lib",  "/usr/lib64",
+                "/usr/local", "/usr/local/bin", "/usr/local/lib", "/usr/sbin", "/usr/share",
+                "/var",       "/var/lib",       "/var/log"};
             if (kProtectedSystemDirs.contains(entry.path))
                 continue;
             if (!std::filesystem::is_directory(st))
@@ -993,17 +920,15 @@ std::size_t uninstall_package_manifest(
             if (!std::filesystem::is_empty(target, ec))
             {
                 if (ec)
-                    throw std::runtime_error(
-                        "Failed to check directory emptiness for " +
-                        target.string() + ": " + ec.message());
+                    throw std::runtime_error("Failed to check directory emptiness for " +
+                                             target.string() + ": " + ec.message());
                 continue;
             }
             if (std::filesystem::remove(target, ec))
                 ++removed_count;
             else if (ec && ec != std::errc::no_such_file_or_directory)
-                throw std::runtime_error(
-                    "Failed to remove directory " + target.string() + ": " +
-                    ec.message());
+                throw std::runtime_error("Failed to remove directory " + target.string() + ": " +
+                                         ec.message());
         }
         else
         {
@@ -1014,10 +939,8 @@ std::size_t uninstall_package_manifest(
                 continue;
             const bool real_digest =
                 entry.sha256.size() == 64 &&
-                entry.sha256.find_first_not_of("0123456789abcdef") ==
-                    std::string::npos;
-            if (entry.type == "file" && real_digest &&
-                std::filesystem::is_regular_file(st))
+                entry.sha256.find_first_not_of("0123456789abcdef") == std::string::npos;
+            if (entry.type == "file" && real_digest && std::filesystem::is_regular_file(st))
             {
                 std::string current_digest;
                 try
@@ -1038,9 +961,8 @@ std::size_t uninstall_package_manifest(
             if (std::filesystem::remove(target, ec))
                 ++removed_count;
             else if (ec && ec != std::errc::no_such_file_or_directory)
-                throw std::runtime_error(
-                    "Failed to remove file " + target.string() + ": " +
-                    ec.message());
+                throw std::runtime_error("Failed to remove file " + target.string() + ": " +
+                                         ec.message());
         }
     }
     return removed_count;

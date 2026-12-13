@@ -26,9 +26,9 @@ struct DependencySet
     /// @brief Optional post-install (runtime) dependencies.
     std::vector<std::string> runtime_optional;
 
-    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
-        DependencySet, required, recommended, optional,
-        runtime_required, runtime_recommended, runtime_optional)
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(DependencySet, required, recommended, optional,
+                                                runtime_required, runtime_recommended,
+                                                runtime_optional)
 };
 
 } // namespace alfs::core

@@ -1,4 +1,5 @@
 #include "alfs/parser/EntityResolver.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -40,12 +41,8 @@ std::string trim_ascii(std::string value)
 /// @throws None.
 std::string uppercase_ascii(std::string value)
 {
-    std::transform(
-        value.begin(), value.end(), value.begin(),
-        [](unsigned char character)
-        {
-            return static_cast<char>(std::toupper(character));
-        });
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character)
+                   { return static_cast<char>(std::toupper(character)); });
     return value;
 }
 
@@ -55,14 +52,10 @@ std::string uppercase_ascii(std::string value)
 /// @param comment_start Offset of the opening `<!--` delimiter.
 /// @return Offset after `-->`, or `std::string_view::npos` if unclosed.
 /// @throws None.
-std::size_t find_comment_end(
-    std::string_view source,
-    std::size_t comment_start)
+std::size_t find_comment_end(std::string_view source, std::size_t comment_start)
 {
     const std::size_t closing = source.find("-->", comment_start + 4);
-    return closing == std::string_view::npos
-               ? std::string_view::npos
-               : closing + 3;
+    return closing == std::string_view::npos ? std::string_view::npos : closing + 3;
 }
 
 /// @brief Finds an entity declaration's closing angle bracket outside quotes.
@@ -71,14 +64,10 @@ std::size_t find_comment_end(
 /// @param declaration_start Offset of `<!ENTITY`.
 /// @return Offset of the declaration's closing `>`, or npos when malformed.
 /// @throws None.
-std::size_t find_entity_declaration_end(
-    std::string_view source,
-    std::size_t declaration_start)
+std::size_t find_entity_declaration_end(std::string_view source, std::size_t declaration_start)
 {
     char active_quote = '\0';
-    for (std::size_t position = declaration_start + 8;
-         position < source.size();
-         ++position)
+    for (std::size_t position = declaration_start + 8; position < source.size(); ++position)
     {
         const char character = source[position];
         if (active_quote != '\0')
@@ -91,8 +80,7 @@ std::size_t find_entity_declaration_end(
         }
         if (source.substr(position).starts_with("<!--"))
         {
-            const std::size_t comment_end =
-                find_comment_end(source, position);
+            const std::size_t comment_end = find_comment_end(source, position);
             if (comment_end == std::string_view::npos)
             {
                 return std::string_view::npos;
@@ -118,14 +106,10 @@ std::size_t find_entity_declaration_end(
 /// @param condition_start Offset immediately after `<![`.
 /// @return Offset of the condition's opening `[`, or npos when malformed.
 /// @throws None.
-std::size_t find_condition_delimiter(
-    std::string_view source,
-    std::size_t condition_start)
+std::size_t find_condition_delimiter(std::string_view source, std::size_t condition_start)
 {
     char active_quote = '\0';
-    for (std::size_t position = condition_start;
-         position < source.size();
-         ++position)
+    for (std::size_t position = condition_start; position < source.size(); ++position)
     {
         const char character = source[position];
         if (active_quote != '\0')
@@ -138,8 +122,7 @@ std::size_t find_condition_delimiter(
         }
         if (source.substr(position).starts_with("<!--"))
         {
-            const std::size_t comment_end =
-                find_comment_end(source, position);
+            const std::size_t comment_end = find_comment_end(source, position);
             if (comment_end == std::string_view::npos)
             {
                 return std::string_view::npos;
@@ -165,14 +148,11 @@ std::size_t find_condition_delimiter(
 /// @param content_start Offset immediately after the opening `[`.
 /// @return Offset of the matching `]]>`, or npos when malformed.
 /// @throws None.
-std::size_t find_conditional_section_end(
-    std::string_view source,
-    std::size_t content_start)
+std::size_t find_conditional_section_end(std::string_view source, std::size_t content_start)
 {
     std::size_t depth = 1;
     char active_quote = '\0';
-    for (std::size_t position = content_start;
-         position < source.size();)
+    for (std::size_t position = content_start; position < source.size();)
     {
         if (active_quote != '\0')
         {
@@ -223,14 +203,10 @@ std::size_t find_conditional_section_end(
 /// @param doctype_start Offset of `<!DOCTYPE`.
 /// @return Offset of the subset's opening `[`, or npos when absent.
 /// @throws None.
-std::size_t find_internal_subset_start(
-    std::string_view source,
-    std::size_t doctype_start)
+std::size_t find_internal_subset_start(std::string_view source, std::size_t doctype_start)
 {
     char active_quote = '\0';
-    for (std::size_t position = doctype_start + 9;
-         position < source.size();
-         ++position)
+    for (std::size_t position = doctype_start + 9; position < source.size(); ++position)
     {
         const char character = source[position];
         if (active_quote != '\0')
@@ -243,8 +219,7 @@ std::size_t find_internal_subset_start(
         }
         if (source.substr(position).starts_with("<!--"))
         {
-            const std::size_t comment_end =
-                find_comment_end(source, position);
+            const std::size_t comment_end = find_comment_end(source, position);
             if (comment_end == std::string_view::npos)
             {
                 return std::string_view::npos;
@@ -274,14 +249,11 @@ std::size_t find_internal_subset_start(
 /// @param subset_content_start Offset after the subset's opening `[`.
 /// @return Offset of the closing `]`, or npos when malformed.
 /// @throws None.
-std::size_t find_internal_subset_end(
-    std::string_view source,
-    std::size_t subset_content_start)
+std::size_t find_internal_subset_end(std::string_view source, std::size_t subset_content_start)
 {
     std::size_t conditional_depth = 0;
     char active_quote = '\0';
-    for (std::size_t position = subset_content_start;
-         position < source.size();)
+    for (std::size_t position = subset_content_start; position < source.size();)
     {
         if (active_quote != '\0')
         {
@@ -307,8 +279,7 @@ std::size_t find_internal_subset_end(
             position += 3;
             continue;
         }
-        if (conditional_depth > 0 &&
-            source.substr(position).starts_with("]]>"))
+        if (conditional_depth > 0 && source.substr(position).starts_with("]]>"))
         {
             --conditional_depth;
             position += 3;
@@ -318,8 +289,7 @@ std::size_t find_internal_subset_end(
         {
             active_quote = source[position];
         }
-        else if (conditional_depth == 0 &&
-                 source.substr(position).starts_with("]>"))
+        else if (conditional_depth == 0 && source.substr(position).starts_with("]>"))
         {
             return position;
         }
@@ -379,9 +349,8 @@ struct EntityResolver::Statement
 /// @param base_dir Directory for relative `SYSTEM` paths; empty disables them.
 /// @return Statements in document order.
 /// @throws std::bad_alloc If the statement list cannot grow.
-std::vector<EntityResolver::Statement> EntityResolver::Statement::parse(
-    std::string_view source,
-    const fs::path &base_dir)
+std::vector<EntityResolver::Statement> EntityResolver::Statement::parse(std::string_view source,
+                                                                        const fs::path &base_dir)
 {
     constexpr std::string_view kWhitespace = " \t\r\n";
     std::vector<Statement> statements;
@@ -402,24 +371,21 @@ std::vector<EntityResolver::Statement> EntityResolver::Statement::parse(
         if (rest.starts_with("<!["))
         {
             const std::size_t condition_start = position + 3;
-            const std::size_t delimiter =
-                find_condition_delimiter(source, condition_start);
+            const std::size_t delimiter = find_condition_delimiter(source, condition_start);
             if (delimiter == std::string_view::npos)
             {
                 return statements;
             }
-            const std::size_t section_end =
-                find_conditional_section_end(source, delimiter + 1);
+            const std::size_t section_end = find_conditional_section_end(source, delimiter + 1);
             if (section_end == std::string_view::npos)
             {
                 return statements;
             }
             Statement section;
             section.kind = Kind::ConditionalSection;
-            section.name = std::string(
-                source.substr(condition_start, delimiter - condition_start));
-            section.body = parse(
-                source.substr(delimiter + 1, section_end - delimiter - 1), base_dir);
+            section.name = std::string(source.substr(condition_start, delimiter - condition_start));
+            section.body =
+                parse(source.substr(delimiter + 1, section_end - delimiter - 1), base_dir);
             statements.push_back(std::move(section));
             position = section_end + 3;
             continue;
@@ -433,8 +399,7 @@ std::vector<EntityResolver::Statement> EntityResolver::Statement::parse(
             continue;
         }
 
-        const std::size_t declaration_end =
-            find_entity_declaration_end(source, position);
+        const std::size_t declaration_end = find_entity_declaration_end(source, position);
         if (declaration_end == std::string_view::npos)
         {
             return statements;
@@ -483,8 +448,9 @@ std::vector<EntityResolver::Statement> EntityResolver::Statement::parse(
                 {
                     Statement external;
                     external.kind = Kind::ExternalFile;
-                    external.path = base_dir / std::string(declaration.substr(
-                                                   path_quote + 1, path_end - path_quote - 1));
+                    external.path =
+                        base_dir /
+                        std::string(declaration.substr(path_quote + 1, path_end - path_quote - 1));
                     statements.push_back(std::move(external));
                 }
             }
@@ -505,8 +471,8 @@ std::vector<EntityResolver::Statement> EntityResolver::Statement::parse(
         entity.kind = Kind::Declaration;
         entity.is_parameter = is_parameter;
         entity.name = is_parameter ? "%" + std::string(name) : std::string(name);
-        entity.value = std::string(
-            declaration.substr(value_start + 1, value_end - value_start - 1));
+        entity.value =
+            std::string(declaration.substr(value_start + 1, value_end - value_start - 1));
         statements.push_back(std::move(entity));
     }
     return statements;
@@ -549,11 +515,9 @@ public:
     /// @param init_system_pinned Init pin of the resolver.
     /// @return True when the replay can be skipped.
     /// @throws None.
-    [[nodiscard]] bool is_known_no_op(
-        const fs::path &path,
-        ParseMode mode,
-        const std::shared_ptr<const EntityMap> &frozen,
-        bool init_system_pinned) const
+    [[nodiscard]] bool is_known_no_op(const fs::path &path, ParseMode mode,
+                                      const std::shared_ptr<const EntityMap> &frozen,
+                                      bool init_system_pinned) const
     {
         return no_op_replays_.contains(
             NoOpKey{path.native(), mode, frozen.get(), init_system_pinned});
@@ -566,14 +530,11 @@ public:
     /// @param frozen Frozen layer of the resolver; kept alive so its address stays unique.
     /// @param init_system_pinned Init pin of the resolver.
     /// @throws std::bad_alloc If the memo cannot grow.
-    void remember_no_op(
-        const fs::path &path,
-        ParseMode mode,
-        const std::shared_ptr<const EntityMap> &frozen,
-        bool init_system_pinned)
+    void remember_no_op(const fs::path &path, ParseMode mode,
+                        const std::shared_ptr<const EntityMap> &frozen, bool init_system_pinned)
     {
-        no_op_replays_.emplace(
-            NoOpKey{path.native(), mode, frozen.get(), init_system_pinned}, frozen);
+        no_op_replays_.emplace(NoOpKey{path.native(), mode, frozen.get(), init_system_pinned},
+                               frozen);
     }
 
 private:
@@ -593,10 +554,8 @@ private:
 /// @param base_dir Directory used to resolve external entity paths.
 /// @param mode Controls unconditional vs. conditional section evaluation.
 /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
-void EntityResolver::parse_ent_content(
-    std::string_view content,
-    const fs::path &base_dir,
-    ParseMode mode)
+void EntityResolver::parse_ent_content(std::string_view content, const fs::path &base_dir,
+                                       ParseMode mode)
 {
     execute_statements(Statement::parse(content, base_dir), mode);
 }
@@ -606,9 +565,7 @@ void EntityResolver::parse_ent_content(
 /// @param statements Statements produced from one entity file or subset.
 /// @param mode Controls unconditional vs. conditional section evaluation.
 /// @throws std::filesystem::filesystem_error If an external file cannot be read.
-void EntityResolver::execute_statements(
-    const std::vector<Statement> &statements,
-    ParseMode mode)
+void EntityResolver::execute_statements(const std::vector<Statement> &statements, ParseMode mode)
 {
     for (const Statement &statement : statements)
     {
@@ -727,9 +684,7 @@ void EntityResolver::freeze()
 /// @param ent_path Entity file to parse; missing files are ignored.
 /// @param mode Controls unconditional vs. conditional section evaluation.
 /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
-void EntityResolver::load_ent_file(
-    const std::filesystem::path &ent_path,
-    ParseMode mode)
+void EntityResolver::load_ent_file(const std::filesystem::path &ent_path, ParseMode mode)
 {
     if (!statement_cache_)
     {
@@ -743,8 +698,8 @@ void EntityResolver::load_ent_file(
     // Pages re-include the book's shared entity files from their DOCTYPE;
     // on an unchanged state that replay is a proven no-op.
     const bool memoizable = entities_.empty() && frozen_entities_ != nullptr;
-    if (memoizable && statement_cache_->is_known_no_op(
-                          ent_path, mode, frozen_entities_, init_system_pinned_))
+    if (memoizable &&
+        statement_cache_->is_known_no_op(ent_path, mode, frozen_entities_, init_system_pinned_))
     {
         return;
     }
@@ -760,9 +715,8 @@ void EntityResolver::load_ent_file(
 /// @param raw_xml XML content containing an optional internal subset.
 /// @param base_dir Directory used to resolve external entity paths.
 /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
-void EntityResolver::load_inline_doctype(
-    const std::string &raw_xml,
-    const std::filesystem::path &base_dir)
+void EntityResolver::load_inline_doctype(const std::string &raw_xml,
+                                         const std::filesystem::path &base_dir)
 {
     const std::string_view source(raw_xml);
     const std::size_t doctype_start = source.find("<!DOCTYPE");
@@ -770,20 +724,18 @@ void EntityResolver::load_inline_doctype(
     {
         return;
     }
-    const std::size_t subset_start =
-        find_internal_subset_start(source, doctype_start);
+    const std::size_t subset_start = find_internal_subset_start(source, doctype_start);
     if (subset_start == std::string_view::npos)
     {
         return;
     }
-    const std::size_t subset_end =
-        find_internal_subset_end(source, subset_start + 1);
+    const std::size_t subset_end = find_internal_subset_end(source, subset_start + 1);
     if (subset_end == std::string_view::npos)
     {
         return;
     }
-    const std::vector<Statement> statements = Statement::parse(
-        source.substr(subset_start + 1, subset_end - subset_start - 1), base_dir);
+    const std::vector<Statement> statements =
+        Statement::parse(source.substr(subset_start + 1, subset_end - subset_start - 1), base_dir);
     execute_statements(statements, ParseMode::UnconditionalOnly);
     execute_statements(statements, ParseMode::ConditionalsOnly);
 }
@@ -837,8 +789,8 @@ void EntityResolver::load_book_entities(const std::filesystem::path &book_root)
     if (find_entity("version") == nullptr)
     {
         const std::string *systemd = find_entity("%systemd");
-        assign_default_entity(
-            "version", systemd != nullptr && *systemd == "INCLUDE" ? "systemd" : "sysv");
+        assign_default_entity("version",
+                              systemd != nullptr && *systemd == "INCLUDE" ? "systemd" : "sysv");
     }
     assign_default_entity("versiond", *find_entity("version"));
     assign_default_entity("releasedate", "development");
@@ -859,8 +811,8 @@ std::string EntityResolver::expand(const std::string &raw_xml) const
     // std::regex was the dominant cost of loading a book.
     const auto is_name_character = [](char character)
     {
-        return std::isalnum(static_cast<unsigned char>(character)) != 0 ||
-               character == '.' || character == '_' || character == '-';
+        return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '.' ||
+               character == '_' || character == '-';
     };
     std::string result = raw_xml;
     std::string key;
@@ -882,8 +834,7 @@ std::string EntityResolver::expand(const std::string &raw_xml) const
             std::size_t name_end = marker + 1;
             while (name_end < result.size() && is_name_character(result[name_end]))
                 ++name_end;
-            if (name_end == marker + 1 || name_end >= result.size() ||
-                result[name_end] != ';')
+            if (name_end == marker + 1 || name_end >= result.size() || result[name_end] != ';')
             {
                 next.push_back(result[marker]);
                 position = marker + 1;

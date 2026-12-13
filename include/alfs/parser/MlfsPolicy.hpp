@@ -13,4 +13,4 @@ public:
     bool include_external_dependency_links(bool has_package_section) const override;
     bool uses_material_artifact_pages() const override;
 };
-}
+} // namespace alfs::parser

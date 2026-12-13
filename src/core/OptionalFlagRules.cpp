@@ -1,6 +1,9 @@
 #include "alfs/core/OptionalFlagRules.hpp"
+
 #include "alfs/core/BuildStep.hpp"
+
 #include <toml++/toml.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <stdexcept>
@@ -75,8 +78,7 @@ std::size_t find_command_boundary(const std::string &command, std::size_t start)
             continue;
         }
         if (character == '\n' || character == ';' ||
-            (character == '&' && index + 1 < command.size() &&
-             command[index + 1] == '&'))
+            (character == '&' && index + 1 < command.size() && command[index + 1] == '&'))
         {
             return index;
         }
@@ -88,8 +90,8 @@ std::size_t find_command_boundary(const std::string &command, std::size_t start)
 /// @param flags Rule flags which may contain attached or separated -D options.
 /// @return Ordered key/value assignments found in the flags.
 /// @throws None.
-std::vector<std::pair<std::string, std::string>> meson_definitions(
-    const std::vector<std::string> &flags)
+std::vector<std::pair<std::string, std::string>>
+meson_definitions(const std::vector<std::string> &flags)
 {
     std::vector<std::pair<std::string, std::string>> definitions;
     for (const auto &flag_string : flags)
@@ -112,8 +114,7 @@ std::vector<std::pair<std::string, std::string>> meson_definitions(
             {
                 continue;
             }
-            const std::string_view token(flag_string.data() + token_start,
-                                         cursor - token_start);
+            const std::string_view token(flag_string.data() + token_start, cursor - token_start);
             std::string_view assignment;
             if (token == "-D")
             {
@@ -128,8 +129,8 @@ std::vector<std::pair<std::string, std::string>> meson_definitions(
                 {
                     ++cursor;
                 }
-                assignment = std::string_view(flag_string.data() + value_start,
-                                              cursor - value_start);
+                assignment =
+                    std::string_view(flag_string.data() + value_start, cursor - value_start);
             }
             else if (token.starts_with("-D"))
             {
@@ -206,14 +207,14 @@ bool replace_meson_configure_definitions(
         else
         {
             value_end = value_start;
-            while (value_end < end &&
-                   !std::isspace(static_cast<unsigned char>(command[value_end])))
+            while (value_end < end && !std::isspace(static_cast<unsigned char>(command[value_end])))
             {
                 ++value_end;
             }
         }
-        const auto matching = std::find_if(definitions.begin(), definitions.end(),
-            [&key](const auto &definition) { return definition.first == key; });
+        const auto matching =
+            std::find_if(definitions.begin(), definitions.end(),
+                         [&key](const auto &definition) { return definition.first == key; });
         if (!key.empty() && matching != definitions.end())
         {
             command.replace(value_start, value_end - value_start, matching->second);
@@ -237,7 +238,7 @@ bool replace_meson_configure_definitions(
 /// @return True if any configure segment changed.
 /// @throws None.
 bool rewrite_meson_configure(std::string &command,
-    const std::vector<std::pair<std::string, std::string>> &definitions)
+                             const std::vector<std::pair<std::string, std::string>> &definitions)
 {
     if (definitions.empty())
     {
@@ -262,8 +263,9 @@ bool rewrite_meson_configure(std::string &command,
     bool changed = false;
     for (auto segment = segments.rbegin(); segment != segments.rend(); ++segment)
     {
-        changed = replace_meson_configure_definitions(
-            command, segment->first, segment->second, definitions) || changed;
+        changed = replace_meson_configure_definitions(command, segment->first, segment->second,
+                                                      definitions) ||
+                  changed;
     }
     return changed;
 }
@@ -274,16 +276,14 @@ bool rewrite_meson_configure(std::string &command,
 /// @param flags Flags to append after the tool invocation.
 /// @return True if the command was changed.
 /// @throws None.
-bool inject(std::string &command, const std::string &tool,
-            const std::vector<std::string> &flags)
+bool inject(std::string &command, const std::string &tool, const std::vector<std::string> &flags)
 {
     if (flags.empty())
     {
         return false;
     }
-    const auto pos = tool == "cmake"
-                         ? find_cmake_configure_invocation(command)
-                         : command.find(tool);
+    const auto pos =
+        tool == "cmake" ? find_cmake_configure_invocation(command) : command.find(tool);
     if (pos == std::string::npos)
     {
         return false;
@@ -291,9 +291,8 @@ bool inject(std::string &command, const std::string &tool,
     const std::size_t boundary = find_command_boundary(command, pos);
 
     std::size_t insert_at = boundary;
-    while (insert_at > pos &&
-           (command[insert_at - 1] == ' ' || command[insert_at - 1] == '\t' ||
-            command[insert_at - 1] == '\r'))
+    while (insert_at > pos && (command[insert_at - 1] == ' ' || command[insert_at - 1] == '\t' ||
+                               command[insert_at - 1] == '\r'))
     {
         --insert_at;
     }
@@ -318,21 +317,18 @@ bool inject(std::string &command, const std::string &tool,
     if (tool == "meson setup")
     {
         std::size_t token_end = insert_at;
-        while (token_end > pos &&
-               std::isspace(static_cast<unsigned char>(command[token_end - 1])))
+        while (token_end > pos && std::isspace(static_cast<unsigned char>(command[token_end - 1])))
         {
             --token_end;
         }
         if (token_end >= pos + 2 && command.compare(token_end - 2, 2, "..") == 0 &&
-            token_end - 2 > pos &&
-            std::isspace(static_cast<unsigned char>(command[token_end - 3])))
+            token_end - 2 > pos && std::isspace(static_cast<unsigned char>(command[token_end - 3])))
         {
             insert_at = token_end - 2;
         }
     }
 
-    if (boundary == command.size() && insert_at > pos &&
-        command[insert_at - 1] == '\\')
+    if (boundary == command.size() && insert_at > pos && command[insert_at - 1] == '\\')
     {
         // Keep a trailing continuation marker adjacent to the newline it escapes.
         command.insert(insert_at, "\n    " + flags_to_insert);
@@ -343,7 +339,7 @@ bool inject(std::string &command, const std::string &tool,
     }
     return true;
 }
-}
+} // namespace
 
 /// @brief Finds the next standalone CMake configure invocation.
 /// @param command Shell command text to scan.
@@ -359,11 +355,9 @@ std::size_t find_cmake_configure_invocation(std::string_view command, std::size_
         const std::size_t after = position + kWord.size();
         const bool word_start =
             position == 0 ||
-            std::string_view(" \t\r\n;&|(`").find(command[position - 1]) !=
-                std::string_view::npos;
+            std::string_view(" \t\r\n;&|(`").find(command[position - 1]) != std::string_view::npos;
         const bool word_end =
-            after < command.size() &&
-            std::isspace(static_cast<unsigned char>(command[after]));
+            after < command.size() && std::isspace(static_cast<unsigned char>(command[after]));
         if (!word_start || !word_end)
         {
             position = after;
@@ -381,8 +375,8 @@ std::size_t find_cmake_configure_invocation(std::string_view command, std::size_
         const bool non_configure_mode =
             rest.starts_with("--build") || rest.starts_with("--install") ||
             rest.starts_with("--version") || rest.starts_with("--help") ||
-            rest.starts_with("-E ") || rest.starts_with("-E\t") ||
-            rest.starts_with("-P ") || rest.starts_with("-P\t");
+            rest.starts_with("-E ") || rest.starts_with("-E\t") || rest.starts_with("-P ") ||
+            rest.starts_with("-P\t");
         if (!non_configure_mode)
         {
             return position;
@@ -399,7 +393,8 @@ std::size_t find_cmake_configure_invocation(std::string_view command, std::size_
 OptionalFlagRules OptionalFlagRules::load_from_file(const std::filesystem::path &toml_path)
 {
     OptionalFlagRules result;
-    if (!std::filesystem::exists(toml_path)) return result;
+    if (!std::filesystem::exists(toml_path))
+        return result;
     const auto document = toml::parse_file(toml_path.string());
     if (auto entries = document["rule"].as_array())
         for (const auto &entry : *entries)
@@ -428,13 +423,16 @@ void OptionalFlagRules::apply(BuildPlan &plan) const
 {
     for (const auto &rule : rules_)
     {
-        if (std::find(plan.execution_order.begin(), plan.execution_order.end(), rule.when_missing) != plan.execution_order.end())
+        if (std::find(plan.execution_order.begin(), plan.execution_order.end(),
+                      rule.when_missing) != plan.execution_order.end())
             continue;
         for (const auto &id : plan.execution_order)
         {
-            if (id != rule.package && !(rule.match_pass1 && id == rule.package + "-pass1")) continue;
+            if (id != rule.package && !(rule.match_pass1 && id == rule.package + "-pass1"))
+                continue;
             auto found = plan.nodes.find(id);
-            if (found == plan.nodes.end()) continue;
+            if (found == plan.nodes.end())
+                continue;
             // "primary" means the first command that contains a configure
             // invocation, even when that invocation already carries the
             // flags; later commands (for example lib32 rebuilds) are left
@@ -475,4 +473,4 @@ void OptionalFlagRules::apply(BuildPlan &plan) const
         }
     }
 }
-}
+} // namespace alfs::core

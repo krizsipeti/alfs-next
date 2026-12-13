@@ -1,16 +1,19 @@
 #include "alfs/runner/ArchiveIO.hpp"
+
 #include <archive.h>
 #include <archive_entry.h>
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
 #include <ctime>
-#include <fcntl.h>
 #include <stdexcept>
+#include <vector>
+
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <vector>
 
 namespace alfs::runner
 {
@@ -59,18 +62,14 @@ int open_readable(const std::filesystem::path &path)
     if (fd >= 0)
         return fd;
     const int open_error = errno;
-    struct stat info
-    {
-    };
-    if ((open_error != EACCES && open_error != EPERM) ||
-        ::lstat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
-        info.st_uid != ::geteuid())
+    struct stat info{};
+    if ((open_error != EACCES && open_error != EPERM) || ::lstat(path.c_str(), &info) != 0 ||
+        !S_ISREG(info.st_mode) || info.st_uid != ::geteuid())
         throw std::runtime_error("Unable to read " + path.string() + ": " +
                                  std::strerror(open_error));
     const mode_t original = info.st_mode & 07777;
     if (::chmod(path.c_str(), original | S_IRUSR) != 0)
-        throw std::runtime_error("Unable to read " + path.string() + ": " +
-                                 std::strerror(errno));
+        throw std::runtime_error("Unable to read " + path.string() + ": " + std::strerror(errno));
     fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     const int retry_error = errno;
     // Restore the exact mode, set-user-ID and set-group-ID bits included.
@@ -87,8 +86,7 @@ int open_readable(const std::filesystem::path &path)
 }
 
 /// @brief Copies extracted member data from the reader to the disk writer.
-void copy_member_data(struct archive *reader, struct archive *writer,
-                      const std::string &name)
+void copy_member_data(struct archive *reader, struct archive *writer, const std::string &name)
 {
     const void *block = nullptr;
     size_t size = 0;
@@ -106,13 +104,12 @@ void copy_member_data(struct archive *reader, struct archive *writer,
 }
 } // namespace
 
-void extract_archive(const std::filesystem::path &archive,
-                     const std::filesystem::path &destination)
+void extract_archive(const std::filesystem::path &archive, const std::filesystem::path &destination)
 {
     std::unique_ptr<struct archive, decltype(&archive_read_free)> reader(archive_read_new(),
                                                                          archive_read_free);
-    std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(
-        archive_write_disk_new(), archive_write_free);
+    std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(archive_write_disk_new(),
+                                                                          archive_write_free);
     if (!reader || !writer)
         throw std::runtime_error("Unable to allocate libarchive handles.");
     archive_read_support_filter_all(reader.get());
@@ -121,8 +118,7 @@ void extract_archive(const std::filesystem::path &archive,
                                                      ARCHIVE_EXTRACT_SECURE_SYMLINKS |
                                                      ARCHIVE_EXTRACT_SECURE_NODOTDOT);
     if (archive_read_open_filename(reader.get(), archive.c_str(), 1 << 16) != ARCHIVE_OK)
-        throw std::runtime_error(
-            archive_error(reader.get(), "Unable to open " + archive.string()));
+        throw std::runtime_error(archive_error(reader.get(), "Unable to open " + archive.string()));
 
     const std::filesystem::path base = std::filesystem::absolute(destination).lexically_normal();
     for (;;)
@@ -147,13 +143,11 @@ void extract_archive(const std::filesystem::path &archive,
             archive_entry_copy_hardlink(entry, (base / link).c_str());
         }
         if (archive_write_header(writer.get(), entry) < ARCHIVE_WARN)
-            throw std::runtime_error(
-                archive_error(writer.get(), "Unable to extract " + name));
+            throw std::runtime_error(archive_error(writer.get(), "Unable to extract " + name));
         if (archive_entry_size(entry) > 0)
             copy_member_data(reader.get(), writer.get(), name);
         if (archive_write_finish_entry(writer.get()) < ARCHIVE_WARN)
-            throw std::runtime_error(
-                archive_error(writer.get(), "Unable to finish " + name));
+            throw std::runtime_error(archive_error(writer.get(), "Unable to finish " + name));
     }
     if (archive_write_close(writer.get()) < ARCHIVE_WARN)
         throw std::runtime_error(
@@ -229,15 +223,17 @@ struct TarWriter::Impl
             archive_entry_hardlink(current) == nullptr && archive_entry_size(current) > 0)
         {
             la_int64_t remaining = archive_entry_size(current);
-            read_file_chunks(*source, [&](const char *data, std::size_t size)
-            {
-                // A file that grew meanwhile is cut at its recorded size.
-                const auto usable = static_cast<std::size_t>(
-                    std::min<la_int64_t>(remaining, static_cast<la_int64_t>(size)));
-                if (usable > 0 && archive_write_data(writer, data, usable) < 0)
-                    throw std::runtime_error(archive_error(writer, "Unable to archive " + name));
-                remaining -= static_cast<la_int64_t>(usable);
-            });
+            read_file_chunks(*source,
+                             [&](const char *data, std::size_t size)
+                             {
+                                 // A file that grew meanwhile is cut at its recorded size.
+                                 const auto usable = static_cast<std::size_t>(std::min<la_int64_t>(
+                                     remaining, static_cast<la_int64_t>(size)));
+                                 if (usable > 0 && archive_write_data(writer, data, usable) < 0)
+                                     throw std::runtime_error(
+                                         archive_error(writer, "Unable to archive " + name));
+                                 remaining -= static_cast<la_int64_t>(usable);
+                             });
             if (remaining > 0)
                 throw std::runtime_error(name + " shrank while it was archived.");
         }
@@ -275,14 +271,14 @@ TarWriter::TarWriter(const std::filesystem::path &output, ArchiveCompression com
     }
     if (archive_write_set_format_pax_restricted(impl_->writer) != ARCHIVE_OK ||
         filter_status != ARCHIVE_OK)
-        throw std::runtime_error(archive_error(impl_->writer, "Unable to configure " +
-                                                                  output.string()));
+        throw std::runtime_error(
+            archive_error(impl_->writer, "Unable to configure " + output.string()));
     archive_write_set_bytes_in_last_block(impl_->writer, 1);
     impl_->links = archive_entry_linkresolver_new();
     archive_entry_linkresolver_set_strategy(impl_->links, archive_format(impl_->writer));
     if (archive_write_open_filename(impl_->writer, impl_->temporary.c_str()) != ARCHIVE_OK)
-        throw std::runtime_error(archive_error(impl_->writer, "Unable to create " +
-                                                                  impl_->temporary.string()));
+        throw std::runtime_error(
+            archive_error(impl_->writer, "Unable to create " + impl_->temporary.string()));
 }
 
 TarWriter::~TarWriter() = default;
@@ -290,24 +286,21 @@ TarWriter::~TarWriter() = default;
 void TarWriter::add_path(const std::filesystem::path &source, const std::string &name,
                          const ArchiveEntryOwner &owner, std::optional<std::uint32_t> mode)
 {
-    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(
-        archive_entry_new(), archive_entry_free);
+    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(),
+                                                                               archive_entry_free);
     archive_entry_copy_sourcepath(entry.get(), source.c_str());
     // Regular files are opened here so that files without owner-read
     // permission (rootless builds) still have their xattrs read.
-    struct stat info
-    {
-    };
+    struct stat info{};
     if (::lstat(source.c_str(), &info) != 0)
         throw std::runtime_error("Unable to inspect " + source.string() + ": " +
                                  std::strerror(errno));
     FileDescriptor file;
     if (S_ISREG(info.st_mode))
         file.fd = open_readable(source);
-    if (archive_read_disk_entry_from_file(impl_->disk, entry.get(), file.fd, &info) <
-        ARCHIVE_WARN)
-        throw std::runtime_error(archive_error(impl_->disk, "Unable to inspect " +
-                                                                source.string()));
+    if (archive_read_disk_entry_from_file(impl_->disk, entry.get(), file.fd, &info) < ARCHIVE_WARN)
+        throw std::runtime_error(
+            archive_error(impl_->disk, "Unable to inspect " + source.string()));
     archive_entry_copy_pathname(entry.get(), name.c_str());
     Impl::apply_owner(entry.get(), owner);
     if (mode)
@@ -318,8 +311,8 @@ void TarWriter::add_path(const std::filesystem::path &source, const std::string 
 void TarWriter::add_data(const std::string &name, std::string_view data, std::uint32_t mode,
                          const ArchiveEntryOwner &owner)
 {
-    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(
-        archive_entry_new(), archive_entry_free);
+    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(),
+                                                                               archive_entry_free);
     archive_entry_copy_pathname(entry.get(), name.c_str());
     archive_entry_set_filetype(entry.get(), AE_IFREG);
     archive_entry_set_perm(entry.get(), static_cast<mode_t>(mode & 07777));
@@ -359,9 +352,7 @@ void TarWriter::add_tree(const std::filesystem::path &root, const std::string &p
                 continue;
             const std::filesystem::path source = directory / child;
             add_path(source, prefix + child_in_root, owner_of(child_in_root));
-            struct stat info
-            {
-            };
+            struct stat info{};
             if (::lstat(source.c_str(), &info) == 0 && S_ISDIR(info.st_mode))
                 subdirectories.emplace_back(source, child_in_root);
         }
@@ -376,8 +367,8 @@ void TarWriter::close()
     if (impl_->closed)
         return;
     if (archive_write_close(impl_->writer) != ARCHIVE_OK)
-        throw std::runtime_error(archive_error(impl_->writer, "Unable to finish " +
-                                                                  impl_->output.string()));
+        throw std::runtime_error(
+            archive_error(impl_->writer, "Unable to finish " + impl_->output.string()));
     std::error_code error;
     std::filesystem::rename(impl_->temporary, impl_->output, error);
     if (error)
@@ -389,11 +380,11 @@ void TarWriter::close()
 namespace
 {
 /// @brief Opens an archive for reading with every filter and format.
-std::unique_ptr<struct archive, decltype(&archive_read_free)> open_reader(
-    const std::filesystem::path &path, bool raw)
+std::unique_ptr<struct archive, decltype(&archive_read_free)>
+open_reader(const std::filesystem::path &path, bool raw)
 {
-    std::unique_ptr<struct archive, decltype(&archive_read_free)> reader(
-        archive_read_new(), archive_read_free);
+    std::unique_ptr<struct archive, decltype(&archive_read_free)> reader(archive_read_new(),
+                                                                         archive_read_free);
     if (!reader)
         throw std::runtime_error("Unable to allocate a libarchive reader.");
     archive_read_support_filter_all(reader.get());
@@ -402,8 +393,7 @@ std::unique_ptr<struct archive, decltype(&archive_read_free)> open_reader(
     else
         archive_read_support_format_all(reader.get());
     if (archive_read_open_filename(reader.get(), path.c_str(), 1 << 16) != ARCHIVE_OK)
-        throw std::runtime_error(archive_error(reader.get(), "Unable to open " +
-                                                                 path.string()));
+        throw std::runtime_error(archive_error(reader.get(), "Unable to open " + path.string()));
     return reader;
 }
 
@@ -432,8 +422,8 @@ std::vector<ArchiveMemberInfo> list_archive(const std::filesystem::path &archive
     for (int status; (status = archive_read_next_header(reader.get(), &entry)) != ARCHIVE_EOF;)
     {
         if (status < ARCHIVE_WARN)
-            throw std::runtime_error(archive_error(reader.get(), "Unable to read " +
-                                                                     archive.string()));
+            throw std::runtime_error(
+                archive_error(reader.get(), "Unable to read " + archive.string()));
         ArchiveMemberInfo info;
         info.name = archive_entry_pathname(entry) != nullptr ? archive_entry_pathname(entry) : "";
         const char *hardlink = archive_entry_hardlink(entry);
@@ -464,8 +454,8 @@ std::optional<std::string> read_archive_member(const std::filesystem::path &arch
     for (int status; (status = archive_read_next_header(reader.get(), &entry)) != ARCHIVE_EOF;)
     {
         if (status < ARCHIVE_WARN)
-            throw std::runtime_error(archive_error(reader.get(), "Unable to read " +
-                                                                     archive.string()));
+            throw std::runtime_error(
+                archive_error(reader.get(), "Unable to read " + archive.string()));
         const char *member = archive_entry_pathname(entry);
         if (member != nullptr && name == member)
             return read_member_data(reader.get(), std::string(name));
@@ -478,8 +468,7 @@ std::string decompress_file(const std::filesystem::path &input)
     auto reader = open_reader(input, true);
     struct archive_entry *entry = nullptr;
     if (archive_read_next_header(reader.get(), &entry) != ARCHIVE_OK)
-        throw std::runtime_error(archive_error(reader.get(), "Unable to read " +
-                                                                 input.string()));
+        throw std::runtime_error(archive_error(reader.get(), "Unable to read " + input.string()));
     return read_member_data(reader.get(), input.string());
 }
 
@@ -491,15 +480,15 @@ std::string archive_library_version()
 std::vector<std::string> missing_archive_filters()
 {
     std::vector<std::string> missing;
-    const std::array<std::pair<const char *, int (*)(struct archive *)>, 4> filters = {{
-        {"gzip", archive_write_add_filter_gzip},
-        {"bzip2", archive_write_add_filter_bzip2},
-        {"xz", archive_write_add_filter_xz},
-        {"zstd", archive_write_add_filter_zstd}}};
+    const std::array<std::pair<const char *, int (*)(struct archive *)>, 4> filters = {
+        {{"gzip", archive_write_add_filter_gzip},
+         {"bzip2", archive_write_add_filter_bzip2},
+         {"xz", archive_write_add_filter_xz},
+         {"zstd", archive_write_add_filter_zstd}}};
     for (const auto &[name, add_filter] : filters)
     {
-        std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(
-            archive_write_new(), archive_write_free);
+        std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(archive_write_new(),
+                                                                              archive_write_free);
         // Without the library, libarchive falls back to an external
         // program (ARCHIVE_WARN); alfs-next wants it built in.
         if (!writer || add_filter(writer.get()) != ARCHIVE_OK)
@@ -508,8 +497,7 @@ std::vector<std::string> missing_archive_filters()
     return missing;
 }
 
-void compress_file_zstd(const std::filesystem::path &input,
-                        const std::filesystem::path &output)
+void compress_file_zstd(const std::filesystem::path &input, const std::filesystem::path &output)
 {
     std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(archive_write_new(),
                                                                           archive_write_free);
@@ -520,34 +508,34 @@ void compress_file_zstd(const std::filesystem::path &input,
     const std::filesystem::path temporary =
         output.parent_path() / ("." + output.filename().string() + ".partial");
     if (archive_write_open_filename(writer.get(), temporary.c_str()) != ARCHIVE_OK)
-        throw std::runtime_error(archive_error(writer.get(), "Unable to create " +
-                                                                 temporary.string()));
-    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(
-        archive_entry_new(), archive_entry_free);
+        throw std::runtime_error(
+            archive_error(writer.get(), "Unable to create " + temporary.string()));
+    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(),
+                                                                               archive_entry_free);
     archive_entry_set_pathname(entry.get(), "data");
     archive_entry_set_filetype(entry.get(), AE_IFREG);
     archive_entry_set_perm(entry.get(), 0644);
-    archive_entry_set_size(entry.get(),
-                           static_cast<la_int64_t>(std::filesystem::file_size(input)));
+    archive_entry_set_size(entry.get(), static_cast<la_int64_t>(std::filesystem::file_size(input)));
     bool ok = archive_write_header(writer.get(), entry.get()) >= ARCHIVE_WARN;
     if (ok)
-        read_file_chunks(input, [&](const char *data, std::size_t size)
-        {
-            if (archive_write_data(writer.get(), data, size) < 0)
-                ok = false;
-        });
+        read_file_chunks(input,
+                         [&](const char *data, std::size_t size)
+                         {
+                             if (archive_write_data(writer.get(), data, size) < 0)
+                                 ok = false;
+                         });
     ok = ok && archive_write_close(writer.get()) == ARCHIVE_OK;
     std::error_code error;
     if (!ok)
     {
-        const std::string message = archive_error(writer.get(), "Unable to compress " +
-                                                                    input.string());
+        const std::string message =
+            archive_error(writer.get(), "Unable to compress " + input.string());
         std::filesystem::remove(temporary, error);
         throw std::runtime_error(message);
     }
     std::filesystem::rename(temporary, output, error);
     if (error)
-        throw std::runtime_error("Unable to move " + output.string() + " into place: " +
-                                 error.message());
+        throw std::runtime_error("Unable to move " + output.string() +
+                                 " into place: " + error.message());
 }
 } // namespace alfs::runner

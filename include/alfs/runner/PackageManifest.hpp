@@ -1,10 +1,11 @@
 #pragma once
 
+#include <nlohmann/json.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
-#include <nlohmann/json.hpp>
 #include <set>
 #include <string>
 #include <string_view>
@@ -30,17 +31,8 @@ struct TrackedFile
     ///        are never deleted on uninstall because other software owns them.
     bool preexisting = false;
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
-    TrackedFile,
-    path,
-    type,
-    size,
-    mode,
-    uid,
-    gid,
-    sha256,
-    symlink_target,
-    preexisting)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TrackedFile, path, type, size, mode, uid, gid,
+                                                sha256, symlink_target, preexisting)
 
 /// @brief Manifest of all files added or modified by a package build.
 struct PackageManifest
@@ -50,11 +42,7 @@ struct PackageManifest
     std::vector<TrackedFile> files;
 };
 
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(
-    PackageManifest,
-    node_id,
-    node_hash,
-    files)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PackageManifest, node_id, node_hash, files)
 
 /// @brief Lightweight filesystem entry recorded during a rootfs snapshot.
 struct SnapshotEntry
@@ -105,8 +93,7 @@ struct SnapshotScope
 /// @param rootfs Target root filesystem.
 /// @return Manifest directory path.
 /// @throws None.
-[[nodiscard]] std::filesystem::path manifest_store_directory(
-    const std::filesystem::path &rootfs);
+[[nodiscard]] std::filesystem::path manifest_store_directory(const std::filesystem::path &rootfs);
 
 /// @brief Returns the store path of one package's manifest.
 ///
@@ -114,9 +101,8 @@ struct SnapshotScope
 /// @param node_id Package node identifier.
 /// @return `<store>/<sanitized id>.json`.
 /// @throws None.
-[[nodiscard]] std::filesystem::path package_manifest_path(
-    const std::filesystem::path &rootfs,
-    std::string_view node_id);
+[[nodiscard]] std::filesystem::path package_manifest_path(const std::filesystem::path &rootfs,
+                                                          std::string_view node_id);
 
 /// @brief Returns where releases before the in-target store kept a manifest.
 ///
@@ -124,9 +110,8 @@ struct SnapshotScope
 /// @param node_id Package node identifier.
 /// @return `<log_dir>/manifests/<sanitized id>.json`.
 /// @throws None.
-[[nodiscard]] std::filesystem::path legacy_package_manifest_path(
-    const std::filesystem::path &log_dir,
-    std::string_view node_id);
+[[nodiscard]] std::filesystem::path
+legacy_package_manifest_path(const std::filesystem::path &log_dir, std::string_view node_id);
 
 /// @brief Finds a package manifest in the store, then in the legacy log location.
 ///
@@ -135,10 +120,9 @@ struct SnapshotScope
 /// @param node_id Package node identifier.
 /// @return Existing manifest path, or an empty path.
 /// @throws None.
-[[nodiscard]] std::filesystem::path find_package_manifest(
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &log_dir,
-    std::string_view node_id);
+[[nodiscard]] std::filesystem::path find_package_manifest(const std::filesystem::path &rootfs,
+                                                          const std::filesystem::path &log_dir,
+                                                          std::string_view node_id);
 
 /// @brief Loads every manifest of a target (store first, legacy logs second).
 ///
@@ -147,9 +131,7 @@ struct SnapshotScope
 /// @return Manifest file paths and contents keyed by node ID, sorted.
 /// @throws std::runtime_error If a manifest file cannot be parsed.
 [[nodiscard]] std::map<std::string, std::pair<std::filesystem::path, PackageManifest>>
-load_package_manifests(
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &log_dir);
+load_package_manifests(const std::filesystem::path &rootfs, const std::filesystem::path &log_dir);
 
 /// @brief Moves manifests from `<log_dir>/manifests` into the target store.
 ///
@@ -160,9 +142,8 @@ load_package_manifests(
 /// @param log_dir Build logs directory.
 /// @return Number of manifests moved into the store.
 /// @throws std::runtime_error If a manifest cannot be copied or deleted.
-std::size_t migrate_legacy_manifests(
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &log_dir);
+std::size_t migrate_legacy_manifests(const std::filesystem::path &rootfs,
+                                     const std::filesystem::path &log_dir);
 
 /// @brief Traverses rootfs without following symlinks and records entry metadata.
 ///
@@ -175,10 +156,9 @@ std::size_t migrate_legacy_manifests(
 /// @param scope Paths to skip or to record as directories only.
 /// @return A map of normalized in-chroot paths to snapshot entries.
 /// @throws None.
-[[nodiscard]] RootfsSnapshot take_rootfs_snapshot(
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &sources,
-    const SnapshotScope &scope = snapshot_scope_for(false));
+[[nodiscard]] RootfsSnapshot
+take_rootfs_snapshot(const std::filesystem::path &rootfs, const std::filesystem::path &sources,
+                     const SnapshotScope &scope = snapshot_scope_for(false));
 
 /// @brief Sums the sizes of regular files in a rootfs, honoring a scope.
 ///
@@ -187,18 +167,16 @@ std::size_t migrate_legacy_manifests(
 /// @param scope Paths to skip (directories-only trees count no files).
 /// @return Total bytes of regular files.
 /// @throws None; unreadable or vanished entries are skipped.
-[[nodiscard]] std::uintmax_t rootfs_used_bytes(
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &sources,
-    const SnapshotScope &scope);
+[[nodiscard]] std::uintmax_t rootfs_used_bytes(const std::filesystem::path &rootfs,
+                                               const std::filesystem::path &sources,
+                                               const SnapshotScope &scope);
 
 /// @brief Computes the lowercase hexadecimal SHA-256 digest of a file.
 ///
 /// @param file_path Path to the file whose bytes should be hashed.
 /// @return Lowercase hexadecimal SHA-256 digest.
 /// @throws std::runtime_error If the file cannot be opened or read, or hashing fails.
-[[nodiscard]] std::string compute_file_sha256(
-    const std::filesystem::path &file_path);
+[[nodiscard]] std::string compute_file_sha256(const std::filesystem::path &file_path);
 
 /// @brief Copies a host-unreadable regular file into a staging destination.
 ///
@@ -208,9 +186,8 @@ std::size_t migrate_legacy_manifests(
 /// @param destination Destination file created or truncated with owner-only access.
 /// @return True when the complete file was copied; false when reading or writing fails.
 /// @throws None.
-[[nodiscard]] bool copy_unreadable_file(
-    const std::filesystem::path &source,
-    const std::filesystem::path &destination);
+[[nodiscard]] bool copy_unreadable_file(const std::filesystem::path &source,
+                                        const std::filesystem::path &destination);
 
 /// @brief Computes a PackageManifest by diffing two rootfs snapshots.
 ///
@@ -224,13 +201,10 @@ std::size_t migrate_legacy_manifests(
 ///        systems, where ownership changes really happen).
 /// @return Manifest containing added or modified entries sorted by path.
 /// @throws std::runtime_error If hashing a regular file fails.
-[[nodiscard]] PackageManifest compute_package_manifest(
-    std::string_view node_id,
-    std::string_view node_hash,
-    const std::filesystem::path &rootfs,
-    const RootfsSnapshot &before,
-    const RootfsSnapshot &after,
-    const std::filesystem::path &ownership_log);
+[[nodiscard]] PackageManifest
+compute_package_manifest(std::string_view node_id, std::string_view node_hash,
+                         const std::filesystem::path &rootfs, const RootfsSnapshot &before,
+                         const RootfsSnapshot &after, const std::filesystem::path &ownership_log);
 
 /// @brief Builds a manifest from an explicit list of installed paths.
 ///
@@ -248,31 +222,27 @@ std::size_t migrate_legacy_manifests(
 /// @return Manifest sorted by path.
 /// @throws std::runtime_error If a readable file cannot be hashed.
 [[nodiscard]] PackageManifest compute_manifest_for_paths(
-    std::string_view node_id,
-    std::string_view node_hash,
-    const std::filesystem::path &rootfs,
+    std::string_view node_id, std::string_view node_hash, const std::filesystem::path &rootfs,
     const std::vector<std::pair<std::string, bool>> &paths,
-    const std::filesystem::path &ownership_log,
-    const std::vector<std::string> &excluded);
+    const std::filesystem::path &ownership_log, const std::vector<std::string> &excluded);
 
 /// @brief Atomically writes a PackageManifest as formatted JSON.
 ///
 /// @param manifest Manifest to serialize.
 /// @param manifest_path Destination file path.
 /// @throws std::runtime_error If creating directories or writing fails.
-void save_package_manifest(
-    const PackageManifest &manifest,
-    const std::filesystem::path &manifest_path);
+void save_package_manifest(const PackageManifest &manifest,
+                           const std::filesystem::path &manifest_path);
 
 /// @brief Loads a PackageManifest from a JSON file.
 ///
 /// @param manifest_path Path to the manifest JSON file.
 /// @return Deserialized PackageManifest.
 /// @throws std::runtime_error If opening or parsing the file fails.
-[[nodiscard]] PackageManifest load_package_manifest(
-    const std::filesystem::path &manifest_path);
+[[nodiscard]] PackageManifest load_package_manifest(const std::filesystem::path &manifest_path);
 
-/// @brief Removes files and symlinks recorded in a manifest from rootfs, followed by empty directories.
+/// @brief Removes files and symlinks recorded in a manifest from rootfs, followed by empty
+/// directories.
 ///
 /// Directories are only removed if they become empty and are not shared with other installed files.
 /// Regular files and symlinks are removed in reverse lexicographical path order.
@@ -284,11 +254,11 @@ void save_package_manifest(
 ///
 /// @param manifest Previously recorded manifest for the package being replaced.
 /// @param rootfs Target root filesystem directory.
-/// @param protected_paths Set of normalized in-chroot paths still owned by other packages (must not be deleted).
+/// @param protected_paths Set of normalized in-chroot paths still owned by other packages (must not
+/// be deleted).
 /// @return Number of filesystem entries removed.
 /// @throws std::runtime_error If a path escapes rootfs or an unrecoverable filesystem error occurs.
-[[nodiscard]] std::size_t uninstall_package_manifest(
-    const PackageManifest &manifest,
-    const std::filesystem::path &rootfs,
-    const std::set<std::string> &protected_paths = {});
+[[nodiscard]] std::size_t
+uninstall_package_manifest(const PackageManifest &manifest, const std::filesystem::path &rootfs,
+                           const std::set<std::string> &protected_paths = {});
 } // namespace alfs::runner

@@ -1,4 +1,5 @@
 #include "alfs/tui/PackageBrowserState.hpp"
+
 #include "alfs/core/BookSource.hpp"
 
 #include <algorithm>
@@ -12,14 +13,10 @@ namespace alfs::tui
 namespace
 {
 constexpr std::array<core::BookSource, 6> kBookSources = {
-    core::BookSource::LFS,
-    core::BookSource::MLFS,
-    core::BookSource::BLFS,
-    core::BookSource::GLFS,
-    core::BookSource::SLFS,
-    core::BookSource::Custom};
-constexpr std::array<std::string_view, 6> kBookNames = {
-    "LFS", "MLFS", "BLFS", "GLFS", "SLFS", "CUSTOM"};
+    core::BookSource::LFS,  core::BookSource::MLFS, core::BookSource::BLFS,
+    core::BookSource::GLFS, core::BookSource::SLFS, core::BookSource::Custom};
+constexpr std::array<std::string_view, 6> kBookNames = {"LFS",  "MLFS", "BLFS",
+                                                        "GLFS", "SLFS", "CUSTOM"};
 
 /// @brief Identifies a virtual server-mail dependency reference.
 ///
@@ -28,10 +25,8 @@ constexpr std::array<std::string_view, 6> kBookNames = {
 /// @throws None.
 bool is_server_mail_reference(std::string_view reference)
 {
-    return reference == "server-mail" ||
-           reference == "blfs:server-mail" ||
-           reference == "glfs:server-mail" ||
-           reference == "slfs:server-mail";
+    return reference == "server-mail" || reference == "blfs:server-mail" ||
+           reference == "glfs:server-mail" || reference == "slfs:server-mail";
 }
 
 /// @brief Performs an unsigned-character-safe case-insensitive substring search.
@@ -41,12 +36,9 @@ bool is_server_mail_reference(std::string_view reference)
 /// @throws None.
 bool contains_case_insensitive(std::string_view text, std::string_view query)
 {
-    return std::search(
-               text.begin(), text.end(), query.begin(), query.end(),
-               [](unsigned char left, unsigned char right)
-               {
-                   return std::tolower(left) == std::tolower(right);
-               }) != text.end();
+    return std::search(text.begin(), text.end(), query.begin(), query.end(),
+                       [](unsigned char left, unsigned char right)
+                       { return std::tolower(left) == std::tolower(right); }) != text.end();
 }
 
 /// @brief Builds the selection ID of one grouped-package member.
@@ -66,13 +58,13 @@ std::string member_id(const std::string &group_id, const std::string &member_nam
 std::string selection_package_id(std::string_view selection)
 {
     const std::size_t book = selection.find(':');
-    const std::size_t member = selection.find(
-        core::kGroupMemberSeparator, book == std::string_view::npos ? 0 : book + 1);
+    const std::size_t member =
+        selection.find(core::kGroupMemberSeparator, book == std::string_view::npos ? 0 : book + 1);
     return std::string(selection.substr(0, member));
 }
 
 const std::vector<core::GroupMember> kNoMembers;
-}
+} // namespace
 
 /// @brief Converts each supported profile spelling to its independent selections.
 ///
@@ -104,9 +96,7 @@ ProfileComponents decompose_profile(std::string_view profile)
 /// @param book_focus Book focus selected by the user.
 /// @return Supported profile ID, always using MLFS for GLFS.
 /// @throws std::runtime_error If either selection is unsupported.
-std::string compose_profile(
-    std::string_view base_system,
-    std::string_view book_focus)
+std::string compose_profile(std::string_view base_system, std::string_view book_focus)
 {
     if (base_system != "lfs" && base_system != "mlfs")
         throw std::runtime_error("Unsupported base system '" + std::string(base_system) + "'.");
@@ -128,25 +118,21 @@ std::string compose_profile(
 /// @param mta Provider used for virtual server-mail dependency references.
 /// @return No value.
 /// @throws None.
-PackageBrowserState::PackageBrowserState(
-    const std::vector<core::PackageNode> &available_packages,
-    const std::vector<std::string> &selected_packages,
-    bool include_recommended,
-    bool include_optional,
-    std::string mta)
-    : available_packages_(available_packages),
-      include_recommended_(include_recommended),
-      include_optional_(include_optional),
-      mta_(std::move(mta))
+PackageBrowserState::PackageBrowserState(const std::vector<core::PackageNode> &available_packages,
+                                         const std::vector<std::string> &selected_packages,
+                                         bool include_recommended, bool include_optional,
+                                         std::string mta)
+    : available_packages_(available_packages)
+    , include_recommended_(include_recommended)
+    , include_optional_(include_optional)
+    , mta_(std::move(mta))
 {
     for (const std::string &selected : selected_packages)
     {
         if (!selected.starts_with("lfs:") && !selected.starts_with("mlfs:"))
             selected_set.insert(selected);
     }
-    for (std::size_t package_index = 0;
-         package_index < available_packages_.size();
-         ++package_index)
+    for (std::size_t package_index = 0; package_index < available_packages_.size(); ++package_index)
     {
         const core::PackageNode &package = available_packages_[package_index];
         if (!package.buildable)
@@ -156,9 +142,7 @@ PackageBrowserState::PackageBrowserState(
     }
     // Rendered page names (x7lib.html -> xorg7-lib) are what external ulink
     // references use; register them unless a real section id already exists.
-    for (std::size_t package_index = 0;
-         package_index < available_packages_.size();
-         ++package_index)
+    for (std::size_t package_index = 0; package_index < available_packages_.size(); ++package_index)
     {
         const core::PackageNode &package = available_packages_[package_index];
         if (!package.buildable || package.html_name.empty())
@@ -166,15 +150,12 @@ PackageBrowserState::PackageBrowserState(
         const auto existing = package_indexes_by_xml_id_.find(package.html_name);
         const bool real_id_exists =
             existing != package_indexes_by_xml_id_.end() &&
-            std::any_of(existing->second.begin(), existing->second.end(),
-                        [&](std::size_t index)
+            std::any_of(existing->second.begin(), existing->second.end(), [&](std::size_t index)
                         { return available_packages_[index].xml_id == package.html_name; });
         if (!real_id_exists)
             package_indexes_by_xml_id_[package.html_name].push_back(package_index);
     }
-    for (std::size_t package_index = 0;
-         package_index < available_packages_.size();
-         ++package_index)
+    for (std::size_t package_index = 0; package_index < available_packages_.size(); ++package_index)
     {
         const core::PackageNode &package = available_packages_[package_index];
         if (!package.buildable)
@@ -196,9 +177,7 @@ PackageBrowserState::PackageBrowserState(
 void PackageBrowserState::build_book_tree(std::size_t book_index)
 {
     package_trees[book_index] = {};
-    for (std::size_t package_index = 0;
-         package_index < available_packages_.size();
-         ++package_index)
+    for (std::size_t package_index = 0; package_index < available_packages_.size(); ++package_index)
     {
         const core::PackageNode &package = available_packages_[package_index];
         if (!package.buildable || package.book != kBookSources[book_index])
@@ -206,10 +185,9 @@ void PackageBrowserState::build_book_tree(std::size_t book_index)
         PackageMenuNode *folder = &package_trees[book_index];
         for (const std::string &title : package.menu_path)
         {
-            auto child = std::find_if(
-                folder->children.begin(), folder->children.end(),
-                [&title](const PackageMenuNode &candidate)
-                { return candidate.title == title; });
+            auto child = std::find_if(folder->children.begin(), folder->children.end(),
+                                      [&title](const PackageMenuNode &candidate)
+                                      { return candidate.title == title; });
             if (child == folder->children.end())
             {
                 folder->children.push_back({title, {}, {}});
@@ -221,9 +199,9 @@ void PackageBrowserState::build_book_tree(std::size_t book_index)
     }
 }
 
-const core::PackageNode *PackageBrowserState::resolve_package_reference(
-    std::string_view reference,
-    const core::PackageNode *source) const
+const core::PackageNode *
+PackageBrowserState::resolve_package_reference(std::string_view reference,
+                                               const core::PackageNode *source) const
 {
     if (is_server_mail_reference(reference))
     {
@@ -235,10 +213,8 @@ const core::PackageNode *PackageBrowserState::resolve_package_reference(
         {
             if (book_prefix.empty())
                 return;
-            const std::string candidate =
-                std::string(book_prefix) + ":" + mta_;
-            if (std::find(
-                    candidate_ids.begin(), candidate_ids.end(), candidate) ==
+            const std::string candidate = std::string(book_prefix) + ":" + mta_;
+            if (std::find(candidate_ids.begin(), candidate_ids.end(), candidate) ==
                 candidate_ids.end())
                 candidate_ids.push_back(candidate);
         };
@@ -252,8 +228,7 @@ const core::PackageNode *PackageBrowserState::resolve_package_reference(
             const std::size_t source_separator = source->node_id.find(':');
             if (source_separator != std::string::npos)
             {
-                add_candidate(
-                    std::string_view(source->node_id).substr(0, source_separator));
+                add_candidate(std::string_view(source->node_id).substr(0, source_separator));
             }
         }
         add_candidate("blfs");
@@ -266,15 +241,13 @@ const core::PackageNode *PackageBrowserState::resolve_package_reference(
         return nullptr;
     }
 
-    const auto node_match =
-        package_indexes_by_node_id_.find(std::string(reference));
+    const auto node_match = package_indexes_by_node_id_.find(std::string(reference));
     if (node_match != package_indexes_by_node_id_.end())
         return &available_packages_[node_match->second];
     if (reference.find(':') != std::string_view::npos)
         return nullptr;
 
-    const auto xml_matches =
-        package_indexes_by_xml_id_.find(std::string(reference));
+    const auto xml_matches = package_indexes_by_xml_id_.find(std::string(reference));
     if (xml_matches == package_indexes_by_xml_id_.end())
         return nullptr;
     if (source)
@@ -290,8 +263,7 @@ const core::PackageNode *PackageBrowserState::resolve_package_reference(
     for (const std::size_t index : xml_matches->second)
     {
         const core::PackageNode &candidate = available_packages_[index];
-        if (candidate.book == core::BookSource::LFS ||
-            candidate.book == core::BookSource::MLFS)
+        if (candidate.book == core::BookSource::LFS || candidate.book == core::BookSource::MLFS)
             return &candidate;
     }
     // Mirror the resolver's companion-book preference: GLFS for packages of
@@ -314,18 +286,15 @@ void PackageBrowserState::recompute_implied()
             resolve_package_reference(selection_package_id(selected_id), nullptr);
         if (root == nullptr)
             continue;
-        const std::size_t root_index =
-            package_indexes_by_node_id_.at(root->node_id);
+        const std::size_t root_index = package_indexes_by_node_id_.at(root->node_id);
         std::vector<std::size_t> pending = {root_index};
         std::unordered_set<std::size_t> visited = {root_index};
         while (!pending.empty())
         {
             const std::size_t current_index = pending.back();
             pending.pop_back();
-            const core::PackageNode &current =
-                available_packages_[current_index];
-            auto follow_dependencies =
-                [&](const std::vector<std::string> &references)
+            const core::PackageNode &current = available_packages_[current_index];
+            auto follow_dependencies = [&](const std::vector<std::string> &references)
             {
                 for (const std::string &reference : references)
                 {
@@ -389,8 +358,7 @@ void PackageBrowserState::set_search_query(const std::string &query)
         saved_selected_indexes_ = selected_indexes;
         search_navigation_saved_ = true;
     }
-    else if (!search_query.empty() && query.empty() &&
-             search_navigation_saved_)
+    else if (!search_query.empty() && query.empty() && search_navigation_saved_)
     {
         navigation_stacks = saved_navigation_stacks_;
         selected_indexes = saved_selected_indexes_;
@@ -434,9 +402,8 @@ std::size_t PackageBrowserState::clear_group_selection(const core::PackageNode &
     return removed;
 }
 
-void PackageBrowserState::select_members_except(
-    const core::PackageNode &group,
-    const std::string &excluded)
+void PackageBrowserState::select_members_except(const core::PackageNode &group,
+                                                const std::string &excluded)
 {
     const auto index = package_indexes_by_node_id_.find(group.node_id);
     if (index == package_indexes_by_node_id_.end())
@@ -448,9 +415,7 @@ void PackageBrowserState::select_members_except(
     }
 }
 
-bool PackageBrowserState::toggle_member(
-    const core::PackageNode &group,
-    std::size_t member_index)
+bool PackageBrowserState::toggle_member(const core::PackageNode &group, std::size_t member_index)
 {
     if (is_base_package(group))
         return false;
@@ -470,8 +435,7 @@ bool PackageBrowserState::toggle_member(
     {
         selected_set.insert(id);
         const bool all_selected = std::all_of(
-            members.begin(), members.end(),
-            [&](const core::GroupMember &candidate)
+            members.begin(), members.end(), [&](const core::GroupMember &candidate)
             { return selected_set.contains(member_id(group.node_id, candidate.name)); });
         if (all_selected)
         {
@@ -483,15 +447,14 @@ bool PackageBrowserState::toggle_member(
     return true;
 }
 
-const std::vector<core::GroupMember> &PackageBrowserState::members_of(
-    std::size_t package_index) const
+const std::vector<core::GroupMember> &
+PackageBrowserState::members_of(std::size_t package_index) const
 {
     const auto members = group_members_.find(package_index);
     return members == group_members_.end() ? kNoMembers : members->second;
 }
 
-SelectionState PackageBrowserState::package_selection(
-    const core::PackageNode &package) const
+SelectionState PackageBrowserState::package_selection(const core::PackageNode &package) const
 {
     if (selected_set.contains(package.node_id))
         return SelectionState::Full;
@@ -507,9 +470,8 @@ SelectionState PackageBrowserState::package_selection(
     return selected == members.size() ? SelectionState::Full : SelectionState::Partial;
 }
 
-bool PackageBrowserState::is_member_selected(
-    const core::PackageNode &group,
-    const core::GroupMember &member) const
+bool PackageBrowserState::is_member_selected(const core::PackageNode &group,
+                                             const core::GroupMember &member) const
 {
     return selected_set.contains(group.node_id) ||
            selected_set.contains(member_id(group.node_id, member.name));
@@ -570,15 +532,13 @@ std::string PackageBrowserState::folder_label(const PackageMenuNode &folder) con
         marker = "[+] ";
     std::string label = marker + folder.title;
     if (folder.is_group() || counts.first > 0)
-        label += "  (" + std::to_string(counts.first) + "/" +
-                 std::to_string(counts.second) + ")";
+        label += "  (" + std::to_string(counts.first) + "/" + std::to_string(counts.second) + ")";
     return label;
 }
 
 bool PackageBrowserState::is_base_package(const core::PackageNode &package) const
 {
-    return package.book == core::BookSource::LFS ||
-           package.book == core::BookSource::MLFS;
+    return package.book == core::BookSource::LFS || package.book == core::BookSource::MLFS;
 }
 
 /// @brief Sums estimates for base packages and the active selection closure.
@@ -655,14 +615,12 @@ bool PackageBrowserState::is_implied(std::string_view node_id) const
     return implied_set.contains(std::string(node_id));
 }
 
-std::string PackageBrowserState::package_title(
-    const core::PackageNode &package)
+std::string PackageBrowserState::package_title(const core::PackageNode &package)
 {
     return package.name.empty() ? package.xml_id : package.name;
 }
 
-std::string PackageBrowserState::package_path(
-    const core::PackageNode &package)
+std::string PackageBrowserState::package_path(const core::PackageNode &package)
 {
     std::string path;
     for (const std::string &title : package.menu_path)
@@ -674,8 +632,7 @@ std::string PackageBrowserState::package_path(
     return path;
 }
 
-std::string PackageBrowserState::package_marker(
-    const core::PackageNode &package) const
+std::string PackageBrowserState::package_marker(const core::PackageNode &package) const
 {
     if (is_base_package(package))
         return "[BASE] ";
@@ -697,29 +654,24 @@ void PackageBrowserState::navigate_up(std::size_t book_index)
 {
     if (navigation_stacks[book_index].empty())
         return;
-    const PackageMenuNode *previous_folder =
-        navigation_stacks[book_index].back();
+    const PackageMenuNode *previous_folder = navigation_stacks[book_index].back();
     navigation_stacks[book_index].pop_back();
     rebuild_lists();
-    const auto folder = std::find_if(
-        menu_entries[book_index].begin(),
-        menu_entries[book_index].end(),
-        [previous_folder](const PackageMenuEntry &entry)
-        {
-            return entry.is_submenu && entry.submenu == previous_folder;
-        });
+    const auto folder =
+        std::find_if(menu_entries[book_index].begin(), menu_entries[book_index].end(),
+                     [previous_folder](const PackageMenuEntry &entry)
+                     { return entry.is_submenu && entry.submenu == previous_folder; });
     if (folder != menu_entries[book_index].end())
     {
-        selected_indexes[book_index] = static_cast<int>(
-            std::distance(menu_entries[book_index].begin(), folder));
+        selected_indexes[book_index] =
+            static_cast<int>(std::distance(menu_entries[book_index].begin(), folder));
     }
 }
 
 bool PackageBrowserState::open_selected_folder(std::size_t book_index)
 {
     const int selected_index = selected_indexes[book_index];
-    if (selected_index < 0 ||
-        selected_index >= static_cast<int>(menu_entries[book_index].size()))
+    if (selected_index < 0 || selected_index >= static_cast<int>(menu_entries[book_index].size()))
         return false;
     const PackageMenuEntry &entry =
         menu_entries[book_index][static_cast<std::size_t>(selected_index)];
@@ -739,17 +691,13 @@ bool PackageBrowserState::open_selected_folder(std::size_t book_index)
 /// @param selected Whether to select or deselect descendant packages.
 /// @return Number of packages whose selection state changed.
 /// @throws None.
-std::size_t PackageBrowserState::set_folder_selected(
-    std::size_t book_index,
-    bool selected)
+std::size_t PackageBrowserState::set_folder_selected(std::size_t book_index, bool selected)
 {
-    if (book_index >= menu_entries.size() || !search_query.empty() ||
-        show_selected_only)
+    if (book_index >= menu_entries.size() || !search_query.empty() || show_selected_only)
         return 0;
 
     const int selected_index = selected_indexes[book_index];
-    if (selected_index < 0 ||
-        selected_index >= static_cast<int>(menu_entries[book_index].size()))
+    if (selected_index < 0 || selected_index >= static_cast<int>(menu_entries[book_index].size()))
         return 0;
 
     const PackageMenuEntry &entry =
@@ -807,13 +755,10 @@ std::size_t PackageBrowserState::set_folder_selected(
 /// @param package_index Index of the package in the available package list.
 /// @return True when the package row is found and focused.
 /// @throws None.
-bool PackageBrowserState::jump_to_package(
-    std::size_t book_index,
-    std::size_t package_index,
-    int subpackage_index)
+bool PackageBrowserState::jump_to_package(std::size_t book_index, std::size_t package_index,
+                                          int subpackage_index)
 {
-    if (book_index >= navigation_stacks.size() ||
-        package_index >= available_packages_.size())
+    if (book_index >= navigation_stacks.size() || package_index >= available_packages_.size())
         return false;
 
     const core::PackageNode &package = available_packages_[package_index];
@@ -824,21 +769,16 @@ bool PackageBrowserState::jump_to_package(
     const PackageMenuNode *folder = &package_trees[book_index];
     for (const std::string &title : package.menu_path)
     {
-        const auto child = std::find_if(
-            folder->children.begin(), folder->children.end(),
-            [&title](const PackageMenuNode &candidate)
-            {
-                return candidate.title == title;
-            });
+        const auto child = std::find_if(folder->children.begin(), folder->children.end(),
+                                        [&title](const PackageMenuNode &candidate)
+                                        { return candidate.title == title; });
         if (child == folder->children.end())
             return false;
         target_stack.push_back(&*child);
         folder = &*child;
     }
-    if (std::find(
-            folder->package_indexes.begin(),
-            folder->package_indexes.end(),
-            package_index) == folder->package_indexes.end())
+    if (std::find(folder->package_indexes.begin(), folder->package_indexes.end(), package_index) ==
+        folder->package_indexes.end())
         return false;
 
     search_query.clear();
@@ -852,23 +792,23 @@ bool PackageBrowserState::jump_to_package(
     navigation_stacks[book_index] = std::move(target_stack);
     rebuild_lists();
 
-    const auto target_entry = std::find_if(
-        menu_entries[book_index].begin(),
-        menu_entries[book_index].end(),
-        [&](const PackageMenuEntry &entry)
-        {
-            if (entry.is_back || entry.package_index != package_index)
-                return false;
-            if (subpackage_index >= 0)
-                return entry.subpackage_index == subpackage_index;
-            return entry.is_submenu ? entry.submenu != nullptr &&
+    const auto target_entry =
+        std::find_if(menu_entries[book_index].begin(), menu_entries[book_index].end(),
+                     [&](const PackageMenuEntry &entry)
+                     {
+                         if (entry.is_back || entry.package_index != package_index)
+                             return false;
+                         if (subpackage_index >= 0)
+                             return entry.subpackage_index == subpackage_index;
+                         return entry.is_submenu
+                                    ? entry.submenu != nullptr &&
                                           entry.submenu->group_package_index == package_index
                                     : entry.subpackage_index < 0;
-        });
+                     });
     if (target_entry == menu_entries[book_index].end())
         return false;
-    selected_indexes[book_index] = static_cast<int>(
-        std::distance(menu_entries[book_index].begin(), target_entry));
+    selected_indexes[book_index] =
+        static_cast<int>(std::distance(menu_entries[book_index].begin(), target_entry));
     return true;
 }
 
@@ -892,8 +832,8 @@ std::string PackageBrowserState::breadcrumb(std::size_t book_index) const
     return breadcrumb;
 }
 
-std::pair<std::size_t, std::size_t> PackageBrowserState::folder_counts(
-    const PackageMenuNode *folder) const
+std::pair<std::size_t, std::size_t>
+PackageBrowserState::folder_counts(const PackageMenuNode *folder) const
 {
     std::size_t subfolder_count = 0;
     std::size_t package_count = 0;
@@ -910,8 +850,7 @@ std::pair<std::size_t, std::size_t> PackageBrowserState::folder_counts(
     return {subfolder_count, package_count};
 }
 
-std::vector<std::string> PackageBrowserState::required_by_roots(
-    std::string_view node_id) const
+std::vector<std::string> PackageBrowserState::required_by_roots(std::string_view node_id) const
 {
     std::vector<std::string> parents;
     const auto requiring = required_by.find(std::string(node_id));
@@ -931,21 +870,19 @@ std::vector<std::string> PackageBrowserState::required_by_roots(
 /// @param max_paths Maximum number of dependency chains to return.
 /// @return Ordered paths from explicit roots to the target, capped at max_paths.
 /// @throws None.
-std::vector<std::vector<std::string>> PackageBrowserState::dependency_paths_to(
-    std::string_view target_node_id,
-    std::size_t max_paths) const
+std::vector<std::vector<std::string>>
+PackageBrowserState::dependency_paths_to(std::string_view target_node_id,
+                                         std::size_t max_paths) const
 {
     std::vector<std::vector<std::string>> paths;
     if (max_paths == 0)
         return paths;
 
-    const core::PackageNode *target =
-        resolve_package_reference(target_node_id, nullptr);
+    const core::PackageNode *target = resolve_package_reference(target_node_id, nullptr);
     if (target == nullptr)
         return paths;
 
-    std::vector<std::string> selected_roots(
-        selected_set.begin(), selected_set.end());
+    std::vector<std::string> selected_roots(selected_set.begin(), selected_set.end());
     std::sort(selected_roots.begin(), selected_roots.end());
     std::unordered_set<std::string> unique_paths;
 
@@ -960,15 +897,13 @@ std::vector<std::vector<std::string>> PackageBrowserState::dependency_paths_to(
 
         std::vector<std::string> current_path;
         std::unordered_set<std::size_t> on_path;
-        const std::size_t root_index =
-            package_indexes_by_node_id_.at(root->node_id);
+        const std::size_t root_index = package_indexes_by_node_id_.at(root->node_id);
         const auto visit = [&](const auto &self, std::size_t package_index) -> void
         {
             if (paths.size() >= max_paths)
                 return;
 
-            const core::PackageNode &current =
-                available_packages_[package_index];
+            const core::PackageNode &current = available_packages_[package_index];
             current_path.push_back(current.node_id);
             if (current.node_id == target->node_id)
             {
@@ -1031,27 +966,22 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
         if (!navigation_stacks[book_index].empty())
         {
             folder = navigation_stacks[book_index].back();
-            menu_entries[book_index].push_back(
-                {nullptr, 0, false, true});
+            menu_entries[book_index].push_back({nullptr, 0, false, true});
             display_labels[book_index].push_back("[..] Back to parent");
         }
         if (folder->is_group())
         {
             // Inside a grouped package: one row per member.
-            const core::PackageNode &group =
-                available_packages_[folder->group_package_index];
-            const std::vector<core::GroupMember> &members =
-                members_of(folder->group_package_index);
+            const core::PackageNode &group = available_packages_[folder->group_package_index];
+            const std::vector<core::GroupMember> &members = members_of(folder->group_package_index);
             const bool group_implied = implied_set.contains(group.node_id);
             for (std::size_t member = 0; member < members.size(); ++member)
             {
                 menu_entries[book_index].push_back(
-                    {nullptr, folder->group_package_index, false, false,
-                     static_cast<int>(member)});
-                const std::string marker =
-                    is_member_selected(group, members[member]) ? "[X] "
-                    : group_implied                            ? "[DEP] "
-                                                               : "[ ] ";
+                    {nullptr, folder->group_package_index, false, false, static_cast<int>(member)});
+                const std::string marker = is_member_selected(group, members[member]) ? "[X] "
+                                           : group_implied                            ? "[DEP] "
+                                                                                      : "[ ] ";
                 display_labels[book_index].push_back(marker + members[member].label);
             }
         }
@@ -1059,14 +989,12 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
         {
             for (const PackageMenuNode &child : folder->children)
             {
-                menu_entries[book_index].push_back(
-                    {&child, 0, true, false});
+                menu_entries[book_index].push_back({&child, 0, true, false});
                 display_labels[book_index].push_back(folder_label(child));
             }
             for (const std::size_t package_index : folder->package_indexes)
             {
-                const core::PackageNode &package =
-                    available_packages_[package_index];
+                const core::PackageNode &package = available_packages_[package_index];
                 const auto group = group_nodes_.find(package_index);
                 if (group != group_nodes_.end())
                 {
@@ -1081,45 +1009,37 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
                             : folder_label(group->second));
                     continue;
                 }
-                menu_entries[book_index].push_back(
-                    {nullptr, package_index, false, false});
-                display_labels[book_index].push_back(
-                    package_marker(package) + package_title(package));
+                menu_entries[book_index].push_back({nullptr, package_index, false, false});
+                display_labels[book_index].push_back(package_marker(package) +
+                                                     package_title(package));
             }
         }
     }
     else
     {
-        for (std::size_t package_index = 0;
-             package_index < available_packages_.size();
+        for (std::size_t package_index = 0; package_index < available_packages_.size();
              ++package_index)
         {
-            const core::PackageNode &package =
-                available_packages_[package_index];
+            const core::PackageNode &package = available_packages_[package_index];
             if (!package.buildable || package.book != kBookSources[book_index])
                 continue;
             const std::vector<core::GroupMember> &members = members_of(package_index);
             const std::string path = package_path(package);
             const std::string display_title =
-                path.empty()
-                    ? package_title(package)
-                    : path + " / " + package_title(package);
+                path.empty() ? package_title(package) : path + " / " + package_title(package);
             const SelectionState state = package_selection(package);
             const bool package_listed =
                 (!show_selected_only || state != SelectionState::None ||
                  implied_set.contains(package.node_id)) &&
-                (search_query.empty() ||
-                 contains_case_insensitive(package.node_id, search_query) ||
+                (search_query.empty() || contains_case_insensitive(package.node_id, search_query) ||
                  contains_case_insensitive(package.name, search_query) ||
                  std::any_of(package.menu_path.begin(), package.menu_path.end(),
                              [&](const std::string &title)
                              { return contains_case_insensitive(title, search_query); }));
             if (package_listed)
             {
-                menu_entries[book_index].push_back(
-                    {nullptr, package_index, false, false});
-                display_labels[book_index].push_back(
-                    package_marker(package) + display_title);
+                menu_entries[book_index].push_back({nullptr, package_index, false, false});
+                display_labels[book_index].push_back(package_marker(package) + display_title);
             }
             // Members of grouped packages are listed individually: in search
             // results when their name matches, in the selected-only view when
@@ -1137,19 +1057,17 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
                 menu_entries[book_index].push_back(
                     {nullptr, package_index, false, false, static_cast<int>(member)});
                 display_labels[book_index].push_back(
-                    std::string(member_selected                          ? "[X] "
+                    std::string(member_selected                         ? "[X] "
                                 : implied_set.contains(package.node_id) ? "[DEP] "
                                                                         : "[ ] ") +
                     display_title + " / " + members[member].label);
             }
         }
     }
-    if (selected_indexes[book_index] >=
-        static_cast<int>(display_labels[book_index].size()))
+    if (selected_indexes[book_index] >= static_cast<int>(display_labels[book_index].size()))
     {
-        selected_indexes[book_index] = std::max(
-            0,
-            static_cast<int>(display_labels[book_index].size()) - 1);
+        selected_indexes[book_index] =
+            std::max(0, static_cast<int>(display_labels[book_index].size()) - 1);
     }
 }
 
@@ -1159,26 +1077,19 @@ void PackageBrowserState::rebuild_lists()
     std::array<std::size_t, 6> selected_counts = {};
     for (const core::PackageNode &package : available_packages_)
     {
-        if (package_selection(package) == SelectionState::None ||
-            is_base_package(package))
+        if (package_selection(package) == SelectionState::None || is_base_package(package))
             continue;
-        const auto book = std::find(
-            kBookSources.begin(), kBookSources.end(), package.book);
+        const auto book = std::find(kBookSources.begin(), kBookSources.end(), package.book);
         if (book != kBookSources.end())
-            ++selected_counts[static_cast<std::size_t>(
-                std::distance(kBookSources.begin(), book))];
+            ++selected_counts[static_cast<std::size_t>(std::distance(kBookSources.begin(), book))];
     }
-    for (std::size_t book_index = 0;
-         book_index < kBookNames.size();
-         ++book_index)
+    for (std::size_t book_index = 0; book_index < kBookNames.size(); ++book_index)
     {
         book_tab_labels[book_index] =
-            std::to_string(book_index + 1) + ":" +
-            std::string(kBookNames[book_index]);
+            std::to_string(book_index + 1) + ":" + std::string(kBookNames[book_index]);
         if (selected_counts[book_index] > 0)
         {
-            book_tab_labels[book_index] +=
-                "(" + std::to_string(selected_counts[book_index]) + ")";
+            book_tab_labels[book_index] += "(" + std::to_string(selected_counts[book_index]) + ")";
         }
         rebuild_book_list(book_index);
     }

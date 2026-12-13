@@ -25,9 +25,7 @@ public:
     /// @param ent_path Entity file to parse; missing files are ignored.
     /// @param mode Controls unconditional vs. conditional section evaluation.
     /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
-    void load_ent_file(
-        const std::filesystem::path &ent_path,
-        ParseMode mode = ParseMode::All);
+    void load_ent_file(const std::filesystem::path &ent_path, ParseMode mode = ParseMode::All);
 
     /// @brief Pins the `%sysv` / `%systemd` revision switches to an init system.
     ///
@@ -53,9 +51,8 @@ public:
     /// @param raw_xml XML content containing an optional internal subset.
     /// @param base_dir Directory used to resolve external entity paths.
     /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
-    void load_inline_doctype(
-        const std::string &raw_xml,
-        const std::filesystem::path &base_dir = {});
+    void load_inline_doctype(const std::string &raw_xml,
+                             const std::filesystem::path &base_dir = {});
 
     /// @brief Expands declared general and parameter entities in XML content.
     ///
@@ -81,10 +78,8 @@ private:
     /// @param base_dir Directory used to resolve external entity paths.
     /// @param mode Controls unconditional vs. conditional section evaluation.
     /// @throws std::filesystem::filesystem_error If a filesystem operation fails.
-    void parse_ent_content(
-        std::string_view content,
-        const std::filesystem::path &base_dir,
-        ParseMode mode = ParseMode::All);
+    void parse_ent_content(std::string_view content, const std::filesystem::path &base_dir,
+                           ParseMode mode = ParseMode::All);
 
     /// @brief Applies parsed statements to this resolver.
     ///
@@ -134,11 +129,10 @@ private:
 
     /// @brief Entities declared since the last freeze, with defaults for
     /// init and branch revisions.
-    EntityMap entities_{
-        {"%systemd", "INCLUDE"},
-        {"%sysv", "IGNORE"},
-        {"%development", "INCLUDE"},
-        {"%release", "IGNORE"}};
+    EntityMap entities_{{"%systemd", "INCLUDE"},
+                        {"%sysv", "IGNORE"},
+                        {"%development", "INCLUDE"},
+                        {"%release", "IGNORE"}};
 
     /// @brief Parsed entity files keyed by normalized path, shared by copies.
     std::shared_ptr<StatementCache> statement_cache_;

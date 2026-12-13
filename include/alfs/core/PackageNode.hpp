@@ -58,8 +58,7 @@ struct PackageNode
     /// @param inherited_env_preamble Host environment preamble inherited from the plan.
     /// @return Lowercase hexadecimal SHA-256 hash of the package ID and build inputs.
     /// @throws std::runtime_error If OpenSSL cannot calculate the digest.
-    [[nodiscard]] std::string compute_node_hash(
-        std::string_view inherited_env_preamble = {}) const;
+    [[nodiscard]] std::string compute_node_hash(std::string_view inherited_env_preamble = {}) const;
 
     /// @brief Computes a resume-unit hash from the package's common build inputs.
     ///
@@ -67,17 +66,14 @@ struct PackageNode
     /// @param inherited_env_preamble Host environment preamble inherited from the plan.
     /// @return Deterministic lowercase hexadecimal SHA-256 hash of the build step.
     /// @throws std::runtime_error If OpenSSL cannot calculate the digest.
-    [[nodiscard]] std::string compute_step_hash(
-        const BuildStep &step,
-        std::string_view inherited_env_preamble = {}) const;
+    [[nodiscard]] std::string compute_step_hash(const BuildStep &step,
+                                                std::string_view inherited_env_preamble = {}) const;
 
     NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
-        PackageNode,
-        node_id, xml_id, html_name, name, menu_path, version, book, pass, buildable, auto_schedule,
-        context, artifacts, dependencies, dependency_sections, env_overrides,
-        resolved_dependencies, resolved_runtime_dependencies, selected_subpackages,
-        steps, env_preamble, estimated_disk_mb, estimated_sbu,
-        create_snapshot_after)
+        PackageNode, node_id, xml_id, html_name, name, menu_path, version, book, pass, buildable,
+        auto_schedule, context, artifacts, dependencies, dependency_sections, env_overrides,
+        resolved_dependencies, resolved_runtime_dependencies, selected_subpackages, steps,
+        env_preamble, estimated_disk_mb, estimated_sbu, create_snapshot_after)
 };
 
 /// @brief One member of a grouped package page (Xorg Libraries, XCB

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+
 #include <sys/wait.h>
 
 namespace test_helpers
@@ -53,10 +54,9 @@ inline void prepare_chroot_bash(const std::filesystem::path &rootfs)
     if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
         throw std::runtime_error("Unable to inspect bash runtime dependencies.");
 
-    for (const fs::path &directory : {
-             fs::path("dev/shm"), fs::path("etc"), fs::path("proc"),
-             fs::path("root"), fs::path("run"), fs::path("sources"),
-             fs::path("sys"), fs::path("tmp")})
+    for (const fs::path &directory :
+         {fs::path("dev/shm"), fs::path("etc"), fs::path("proc"), fs::path("root"), fs::path("run"),
+          fs::path("sources"), fs::path("sys"), fs::path("tmp")})
         fs::create_directories(rootfs / directory);
 }
-}
+} // namespace test_helpers

@@ -2,9 +2,11 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/Executor.hpp"
+
+#include <nlohmann/json.hpp>
+
 #include <cstddef>
 #include <filesystem>
-#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,9 +19,8 @@ namespace alfs::runner
 /// @param test_level Test selection: none, critical, or all.
 /// @return True when test commands should run for the package node.
 /// @throws std::runtime_error If test_level is not a supported value.
-[[nodiscard]] bool should_run_tests_for_node(
-    const core::PackageNode &node,
-    std::string_view test_level);
+[[nodiscard]] bool should_run_tests_for_node(const core::PackageNode &node,
+                                             std::string_view test_level);
 
 /// @brief Holds the validated schema-v7 checkpoint shared by execution and inspection.
 struct BuildCheckpoint
@@ -95,11 +96,10 @@ struct BuildStatusReport
 /// @param plan Global profile, architecture, and init-system settings.
 /// @return Validated checkpoint data, or default empty state when no file exists.
 /// @throws std::runtime_error If the checkpoint is unreadable, invalid, or mismatched.
-[[nodiscard]] BuildCheckpoint load_build_checkpoint(
-    const std::filesystem::path &checkpoint_path,
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &sources,
-    const core::BuildPlan &plan);
+[[nodiscard]] BuildCheckpoint load_build_checkpoint(const std::filesystem::path &checkpoint_path,
+                                                    const std::filesystem::path &rootfs,
+                                                    const std::filesystem::path &sources,
+                                                    const core::BuildPlan &plan);
 
 /// @brief Inspects checkpoint state and predicts each node's resume action.
 ///
@@ -107,9 +107,8 @@ struct BuildStatusReport
 /// @param opts Rootfs, sources, logs, test, and cascade options for the preview.
 /// @return Structured build progress and resume-action report.
 /// @throws std::runtime_error If a checkpoint is invalid or belongs to another environment.
-[[nodiscard]] BuildStatusReport inspect_build_status(
-    const core::BuildPlan &plan,
-    const BuildOptions &opts);
+[[nodiscard]] BuildStatusReport inspect_build_status(const core::BuildPlan &plan,
+                                                     const BuildOptions &opts);
 
 /// @brief Formats a build-status report for terminal output.
 ///
@@ -117,7 +116,6 @@ struct BuildStatusReport
 /// @param verbose Whether to include every skipped node.
 /// @return Human-readable status summary and node table.
 /// @throws std::runtime_error If the output stream formatting fails.
-[[nodiscard]] std::string format_build_status(
-    const BuildStatusReport &report,
-    bool verbose = false);
+[[nodiscard]] std::string format_build_status(const BuildStatusReport &report,
+                                              bool verbose = false);
 } // namespace alfs::runner

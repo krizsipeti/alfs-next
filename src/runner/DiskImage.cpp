@@ -1,14 +1,16 @@
 #include "alfs/runner/DiskImage.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstring>
 #include <ctime>
-#include <fcntl.h>
 #include <map>
 #include <memory>
 #include <set>
 #include <stdexcept>
+
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -39,8 +41,7 @@ File open_image(const std::filesystem::path &image, bool writable)
     file.path = image.string();
     file.fd = ::open(image.c_str(), (writable ? O_RDWR : O_RDONLY) | O_CLOEXEC);
     if (file.fd < 0)
-        throw std::runtime_error("Unable to open " + image.string() + ": " +
-                                 std::strerror(errno));
+        throw std::runtime_error("Unable to open " + image.string() + ": " + std::strerror(errno));
     return file;
 }
 
@@ -59,8 +60,7 @@ void write_at(const File &file, std::uint64_t offset, const void *data, std::siz
         if (written < 0 && errno == EINTR)
             continue;
         if (written <= 0)
-            throw std::runtime_error("Unable to write " + file.path + ": " +
-                                     std::strerror(errno));
+            throw std::runtime_error("Unable to write " + file.path + ": " + std::strerror(errno));
         bytes += written;
         size -= static_cast<std::size_t>(written);
         offset += static_cast<std::uint64_t>(written);
@@ -137,8 +137,7 @@ std::uint16_t get16(const std::uint8_t *at)
 std::uint32_t get32(const std::uint8_t *at)
 {
     return static_cast<std::uint32_t>(at[0]) | (static_cast<std::uint32_t>(at[1]) << 8) |
-           (static_cast<std::uint32_t>(at[2]) << 16) |
-           (static_cast<std::uint32_t>(at[3]) << 24);
+           (static_cast<std::uint32_t>(at[2]) << 16) | (static_cast<std::uint32_t>(at[3]) << 24);
 }
 
 /// @brief Loads a little-endian 64-bit value.
@@ -153,8 +152,7 @@ std::uint64_t get64(const std::uint8_t *at)
 
 constexpr std::uint32_t kGptEntries = 128;
 constexpr std::uint32_t kGptEntrySize = 128;
-constexpr std::uint64_t kGptEntrySectors =
-    kGptEntries * kGptEntrySize / kDiskSectorBytes;
+constexpr std::uint64_t kGptEntrySectors = kGptEntries * kGptEntrySize / kDiskSectorBytes;
 
 /// @brief Builds a GPT header sector with its CRC.
 /// @param current LBA of this header.
@@ -167,11 +165,9 @@ constexpr std::uint64_t kGptEntrySectors =
 /// @return One 512-byte sector.
 /// @throws None.
 std::vector<std::uint8_t> gpt_header(std::uint64_t current, std::uint64_t backup,
-                                     std::uint64_t first_usable,
-                                     std::uint64_t last_usable,
+                                     std::uint64_t first_usable, std::uint64_t last_usable,
                                      const std::array<std::uint8_t, 16> &disk_guid,
-                                     std::uint64_t entries_lba,
-                                     std::uint32_t entries_crc)
+                                     std::uint64_t entries_lba, std::uint32_t entries_crc)
 {
     std::vector<std::uint8_t> sector(kDiskSectorBytes, 0);
     std::memcpy(sector.data(), "EFI PART", 8);
@@ -340,18 +336,17 @@ void write_gpt(const std::filesystem::path &image, std::uint64_t total_sectors,
     protective[6] = 0xFF;
     protective[7] = 0xFF;
     put32(protective + 8, 1);
-    put32(protective + 12, static_cast<std::uint32_t>(
-                               std::min<std::uint64_t>(total_sectors - 1, 0xFFFFFFFFULL)));
+    put32(protective + 12,
+          static_cast<std::uint32_t>(std::min<std::uint64_t>(total_sectors - 1, 0xFFFFFFFFULL)));
     mbr[510] = 0x55;
     mbr[511] = 0xAA;
     write_at(file, 0, mbr.data(), mbr.size());
 
     const std::uint64_t backup_lba = total_sectors - 1;
     const std::uint64_t backup_entries = total_sectors - 1 - kGptEntrySectors;
-    const auto primary = gpt_header(1, backup_lba, first_usable, last_usable, guid, 2,
-                                    entries_crc);
-    const auto backup = gpt_header(backup_lba, 1, first_usable, last_usable, guid,
-                                   backup_entries, entries_crc);
+    const auto primary = gpt_header(1, backup_lba, first_usable, last_usable, guid, 2, entries_crc);
+    const auto backup =
+        gpt_header(backup_lba, 1, first_usable, last_usable, guid, backup_entries, entries_crc);
     write_at(file, kDiskSectorBytes, primary.data(), primary.size());
     write_at(file, 2 * kDiskSectorBytes, entries.data(), entries.size());
     write_at(file, backup_entries * kDiskSectorBytes, entries.data(), entries.size());
@@ -481,8 +476,7 @@ bool exact_short_name(const std::string &name, std::array<char, 11> &short_name)
     const std::string base = name.substr(0, dot);
     const std::string ext = dot == std::string::npos ? "" : name.substr(dot + 1);
     if (base.empty() || base.size() > 8 || ext.size() > 3 ||
-        (dot != std::string::npos && ext.empty()) ||
-        ext.find('.') != std::string::npos)
+        (dot != std::string::npos && ext.empty()) || ext.find('.') != std::string::npos)
         return false;
     if (!std::all_of(base.begin(), base.end(), is_short_name_char) ||
         !std::all_of(ext.begin(), ext.end(), is_short_name_char))
@@ -498,8 +492,7 @@ bool exact_short_name(const std::string &name, std::array<char, 11> &short_name)
 /// @param used Short names already taken in the directory; updated.
 /// @return The 11-byte alias.
 /// @throws std::runtime_error If no unique alias is left.
-std::array<char, 11> alias_short_name(const std::string &name,
-                                      std::set<std::string> &used)
+std::array<char, 11> alias_short_name(const std::string &name, std::set<std::string> &used)
 {
     const auto clean = [](std::string part)
     {
@@ -516,8 +509,8 @@ std::array<char, 11> alias_short_name(const std::string &name,
     std::string trimmed = name;
     trimmed.erase(0, trimmed.find_first_not_of(". "));
     const std::size_t dot = trimmed.rfind('.');
-    std::string base = clean(dot == std::string::npos || dot == 0 ? trimmed
-                                                                 : trimmed.substr(0, dot));
+    std::string base =
+        clean(dot == std::string::npos || dot == 0 ? trimmed : trimmed.substr(0, dot));
     const std::string ext =
         dot == std::string::npos || dot == 0 ? "" : clean(trimmed.substr(dot + 1)).substr(0, 3);
     if (base.empty())
@@ -581,9 +574,9 @@ void dos_time(std::time_t when, std::uint16_t &date, std::uint16_t &time)
 /// @param when Modification time.
 /// @return 32-byte entries in on-disk order.
 /// @throws None.
-std::vector<std::array<std::uint8_t, 32>> name_entries(
-    const std::string &name, const std::array<char, 11> &short_name, bool long_name,
-    std::uint8_t attributes, std::uint32_t cluster, std::uint32_t size, std::time_t when)
+std::vector<std::array<std::uint8_t, 32>>
+name_entries(const std::string &name, const std::array<char, 11> &short_name, bool long_name,
+             std::uint8_t attributes, std::uint32_t cluster, std::uint32_t size, std::time_t when)
 {
     std::vector<std::array<std::uint8_t, 32>> entries;
     if (long_name)
@@ -671,9 +664,9 @@ FatImageBuilder::Node &FatImageBuilder::directory_node(const std::string &path)
     for (const std::string &part : split_path(path))
     {
         validate_long_name(part);
-        auto existing = std::find_if(current->children.begin(), current->children.end(),
-                                     [&](const Node &child)
-                                     { return upper(child.name) == upper(part); });
+        auto existing =
+            std::find_if(current->children.begin(), current->children.end(),
+                         [&](const Node &child) { return upper(child.name) == upper(part); });
         if (existing == current->children.end())
         {
             current->children.push_back(Node{part, true, {}, {}});
@@ -746,11 +739,10 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
     const std::uint64_t total_sectors = size_bytes / sector;
     if (total_sectors > 0xFFFFFFFFULL)
         throw std::runtime_error("FAT32 volume too large.");
-    const std::uint32_t sectors_per_cluster =
-        size_bytes <= 260ULL * 1024 * 1024        ? 1
-        : size_bytes <= 8ULL * 1024 * 1024 * 1024  ? 8
-        : size_bytes <= 16ULL * 1024 * 1024 * 1024 ? 16
-                                                   : 32;
+    const std::uint32_t sectors_per_cluster = size_bytes <= 260ULL * 1024 * 1024         ? 1
+                                              : size_bytes <= 8ULL * 1024 * 1024 * 1024  ? 8
+                                              : size_bytes <= 16ULL * 1024 * 1024 * 1024 ? 16
+                                                                                         : 32;
     // Microsoft's FAT32 size formula (fatgen103).
     const std::uint64_t fat_divisor = (256ULL * sectors_per_cluster + 2) / 2;
     const std::uint64_t fat_sectors =
@@ -761,7 +753,8 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
     const std::uint64_t cluster_count = (total_sectors - data_start) / sectors_per_cluster;
     if (cluster_count < 65525 || cluster_count > 0x0FFFFFF4ULL)
         throw std::runtime_error("A FAT32 volume needs at least 65525 clusters (about 33 MiB); "
-                                 "this one has " + std::to_string(cluster_count) + ".");
+                                 "this one has " +
+                                 std::to_string(cluster_count) + ".");
     const std::uint64_t cluster_bytes = sector * sectors_per_cluster;
 
     // Short names and entry counts per directory, then contiguous clusters.
@@ -802,9 +795,7 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
                 item.when = std::time(nullptr);
             else
             {
-                struct stat info
-                {
-                };
+                struct stat info{};
                 if (::stat(child.source.c_str(), &info) != 0)
                     throw std::runtime_error("Unable to read " + child.source.string());
                 item.size = static_cast<std::uint64_t>(info.st_size);
@@ -824,9 +815,8 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
         {
             std::uint64_t entries = index == 0 ? 1 : 2; // label, or "." and ".."
             for (const std::size_t child : item.children)
-                entries += 1 + (placed[child].long_name
-                                    ? (placed[child].node->name.size() + 12) / 13
-                                    : 0);
+                entries +=
+                    1 + (placed[child].long_name ? (placed[child].node->name.size() + 12) / 13 : 0);
             bytes = std::max<std::uint64_t>(entries * 32, 1);
         }
         item.clusters = (bytes + cluster_bytes - 1) / cluster_bytes;
@@ -842,7 +832,9 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
 
     File file = open_image(image, true);
     const auto cluster_offset = [&](std::uint64_t cluster)
-    { return offset_bytes + (data_start + (cluster - 2) * sectors_per_cluster) * sector; };
+    {
+        return offset_bytes + (data_start + (cluster - 2) * sectors_per_cluster) * sector;
+    };
 
     // Boot sector, FSInfo, and their backups (sectors 6 and 7).
     std::vector<std::uint8_t> reserved(kFatReservedSectors * sector, 0);
@@ -957,11 +949,11 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
         for (const std::size_t child_index : item.children)
         {
             const Placed &child = placed[child_index];
-            for (const auto &entry : name_entries(
-                     child.node->name, child.short_name, child.long_name,
-                     child.node->directory ? kAttrDirectory : kAttrArchive, child.cluster,
-                     child.node->directory ? 0 : static_cast<std::uint32_t>(child.size),
-                     child.when))
+            for (const auto &entry :
+                 name_entries(child.node->name, child.short_name, child.long_name,
+                              child.node->directory ? kAttrDirectory : kAttrArchive, child.cluster,
+                              child.node->directory ? 0 : static_cast<std::uint32_t>(child.size),
+                              child.when))
                 append(entry);
         }
         write_at(file, cluster_offset(item.cluster), data.data(), data.size());
@@ -986,12 +978,12 @@ struct FatReader
     /// @param at Byte offset of the file system.
     /// @throws std::runtime_error If no FAT32 file system is there.
     FatReader(const std::filesystem::path &image, std::uint64_t at)
-        : file(open_image(image, false)), offset(at)
+        : file(open_image(image, false))
+        , offset(at)
     {
         std::array<std::uint8_t, 512> boot{};
         read_at(file, offset, boot.data(), boot.size());
-        if (boot[510] != 0x55 || boot[511] != 0xAA ||
-            std::memcmp(&boot[82], "FAT32", 5) != 0)
+        if (boot[510] != 0x55 || boot[511] != 0xAA || std::memcmp(&boot[82], "FAT32", 5) != 0)
             throw std::runtime_error("No FAT32 file system at offset " + std::to_string(at));
         bytes_per_sector = get16(&boot[11]);
         sectors_per_cluster = boot[13];
@@ -1030,7 +1022,8 @@ struct FatReader
         {
             std::string chunk(cluster_bytes, '\0');
             read_at(file,
-                    offset + (data_start + (cluster - 2ULL) * sectors_per_cluster) * bytes_per_sector,
+                    offset +
+                        (data_start + (cluster - 2ULL) * sectors_per_cluster) * bytes_per_sector,
                     chunk.data(), chunk.size());
             data += chunk;
             if (data.size() >= limit)
@@ -1102,8 +1095,8 @@ struct FatReader
             long_name.clear();
             item.info.directory = (entry[11] & kAttrDirectory) != 0;
             item.info.size = get32(entry + 28);
-            item.cluster = (static_cast<std::uint32_t>(get16(entry + 20)) << 16) |
-                           get16(entry + 26);
+            item.cluster =
+                (static_cast<std::uint32_t>(get16(entry + 20)) << 16) | get16(entry + 26);
             entries.push_back(item);
         }
         return entries;
@@ -1123,8 +1116,7 @@ struct FatReader
             if (!current.info.directory)
                 throw std::runtime_error("Not a FAT directory: " + path);
             const std::vector<Entry> entries = list(current.cluster);
-            const auto found = std::find_if(entries.begin(), entries.end(),
-                                            [&](const Entry &entry)
+            const auto found = std::find_if(entries.begin(), entries.end(), [&](const Entry &entry)
                                             { return upper(entry.info.name) == upper(part); });
             if (found == entries.end())
                 throw std::runtime_error("No such FAT path: " + path);
@@ -1178,8 +1170,7 @@ std::string read_fat_file(const std::filesystem::path &image, std::uint64_t offs
 /// @param embed_lba First sector of the BIOS boot partition.
 /// @param embed_sectors Sectors in the BIOS boot partition.
 /// @throws std::runtime_error If an input is invalid or core.img does not fit.
-void install_grub_bios(const std::filesystem::path &image,
-                       const std::filesystem::path &boot_img,
+void install_grub_bios(const std::filesystem::path &image, const std::filesystem::path &boot_img,
                        const std::filesystem::path &core_img, std::uint64_t embed_lba,
                        std::uint64_t embed_sectors)
 {
@@ -1209,8 +1200,7 @@ void install_grub_bios(const std::filesystem::path &image,
     if (boot.size() != kDiskSectorBytes || boot[510] != 0x55 || boot[511] != 0xAA ||
         boot[kDriveCheck] != 0xEB)
         throw std::runtime_error(boot_img.string() + " is not a GRUB i386-pc boot.img.");
-    if (core.size() < 2 * kDiskSectorBytes ||
-        get16(&core[kDiskSectorBytes - 2]) != kCoreSegment)
+    if (core.size() < 2 * kDiskSectorBytes || get16(&core[kDiskSectorBytes - 2]) != kCoreSegment)
         throw std::runtime_error(core_img.string() + " is not a GRUB i386-pc core.img.");
     const std::uint64_t core_sectors = (core.size() + kDiskSectorBytes - 1) / kDiskSectorBytes;
     if (core_sectors > embed_sectors || core_sectors - 1 > 0xFFFF)

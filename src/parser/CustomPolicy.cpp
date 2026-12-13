@@ -12,8 +12,7 @@ std::string CustomPolicy::node_prefix() const
     return "custom:";
 }
 
-core::ExecContext CustomPolicy::default_context(
-    const std::filesystem::path &) const
+core::ExecContext CustomPolicy::default_context(const std::filesystem::path &) const
 {
     return core::ExecContext::ChrootRoot;
 }

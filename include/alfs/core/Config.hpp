@@ -29,9 +29,8 @@ struct OptimizationFlags
 /// @return True when the profile is supported.
 inline constexpr bool is_supported_profile(std::string_view profile)
 {
-    return profile == "lfs" || profile == "mlfs" || profile == "glfs" ||
-           profile == "blfs-lfs" || profile == "blfs-mlfs" ||
-           profile == "slfs-lfs" || profile == "slfs-mlfs";
+    return profile == "lfs" || profile == "mlfs" || profile == "glfs" || profile == "blfs-lfs" ||
+           profile == "blfs-mlfs" || profile == "slfs-lfs" || profile == "slfs-mlfs";
 }
 
 /// @brief Checks whether a profile uses the MLFS base book.
@@ -40,8 +39,8 @@ inline constexpr bool is_supported_profile(std::string_view profile)
 /// @return True when the profile selects the MLFS base.
 inline constexpr bool profile_uses_mlfs_base(std::string_view profile)
 {
-    return profile == "mlfs" || profile == "glfs" ||
-           profile == "blfs-mlfs" || profile == "slfs-mlfs";
+    return profile == "mlfs" || profile == "glfs" || profile == "blfs-mlfs" ||
+           profile == "slfs-mlfs";
 }
 
 /// @brief Stores distribution, book, build, and system settings loaded from TOML.

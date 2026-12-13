@@ -1,5 +1,6 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/parser/BookLoader.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -29,19 +30,14 @@ void require(bool condition, const char *message)
 /// @param environment Chapter 4 shell environment screens.
 /// @return None.
 /// @throws None.
-void write_book(const std::filesystem::path &root,
-                const std::string &layout_commands,
+void write_book(const std::filesystem::path &root, const std::string &layout_commands,
                 const std::string &environment)
 {
     std::filesystem::create_directories(root / "chapter04");
     std::ofstream layout(root / "chapter04" / "creatingminlayout.xml");
-    layout << "<sect1>\n"
-           << layout_commands
-           << "\n</sect1>\n";
+    layout << "<sect1>\n" << layout_commands << "\n</sect1>\n";
     std::ofstream setting(root / "chapter04" / "settingenviron.xml");
-    setting << "<sect1>\n"
-            << environment
-            << "\n</sect1>\n";
+    setting << "<sect1>\n" << environment << "\n</sect1>\n";
 }
 
 /// @brief Writes Chapter 7 screens including ownership operations to filter.
@@ -53,12 +49,11 @@ void write_chroot_setup(const std::filesystem::path &root)
 {
     std::filesystem::create_directories(root / "chapter07");
     std::ofstream creatingdirs(root / "chapter07" / "creatingdirs.xml");
-    creatingdirs
-        << "<sect1>"
-        << "<screen><userinput>mkdir -pv /{boot,home,mnt,opt,srv}</userinput></screen>"
-        << "<screen><userinput>exec /usr/bin/bash --login</userinput></screen>"
-        << "<screen revision=\"sysv\"><userinput>ignored-sysv</userinput></screen>"
-        << "</sect1>";
+    creatingdirs << "<sect1>"
+                 << "<screen><userinput>mkdir -pv /{boot,home,mnt,opt,srv}</userinput></screen>"
+                 << "<screen><userinput>exec /usr/bin/bash --login</userinput></screen>"
+                 << "<screen revision=\"sysv\"><userinput>ignored-sysv</userinput></screen>"
+                 << "</sect1>";
 
     std::ofstream createfiles(root / "chapter07" / "createfiles.xml");
     createfiles
@@ -91,7 +86,8 @@ std::string layout_xml(const std::string &first, const std::string &second)
 {
     return "<screen><userinput>" + first +
            "</userinput></screen>\n"
-           "<screen><userinput>" + second +
+           "<screen><userinput>" +
+           second +
            "</userinput></screen>\n"
            "<screen><userinput>chown -R root:root "
            "$LFS/{usr,lib,var,etc,bin,sbin,tools}</userinput></screen>\n"
@@ -105,21 +101,18 @@ std::string layout_xml(const std::string &first, const std::string &second)
 /// @param exports Environment variables to export.
 /// @return XML screen containing the `.bashrc` heredoc.
 /// @throws None.
-std::string environment_xml(const std::string &targets,
-                            const std::string &exports)
+std::string environment_xml(const std::string &targets, const std::string &exports)
 {
     return "<screen><userinput>cat &gt; ~/.bash_profile &lt;&lt; \"EOF\"\n"
            "<literal>ignored-profile</literal>\nEOF</userinput></screen>\n"
            "<screen><userinput>cat &gt; ~/.bashrc &lt;&lt; \"EOF\"\n"
            "<literal>set +h\numask 022\nLFS=/mnt/lfs\nLC_ALL=POSIX\n" +
-           targets +
-           "\nPATH=/usr/bin\nCONFIG_SITE=$LFS/usr/share/config.site\n" +
-           exports +
+           targets + "\nPATH=/usr/bin\nCONFIG_SITE=$LFS/usr/share/config.site\n" + exports +
            "</literal>\nEOF</userinput></screen>\n"
            "<screen role=\"nodump\"><userinput>cat &gt; ~/.bashrc &lt;&lt; \"EOF\"\n"
            "<literal>ignored-env</literal>\nEOF</userinput></screen>";
 }
-}
+} // namespace
 
 /// @brief Verifies bootstrap setup extraction and rootless-safe command filtering.
 ///
@@ -128,56 +121,50 @@ std::string environment_xml(const std::string &targets,
 int main()
 {
     namespace fs = std::filesystem;
-    const fs::path temp_root = fs::temp_directory_path() /
+    const fs::path temp_root =
+        fs::temp_directory_path() /
         ("alfs-next-bootstrap-" +
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const fs::path lfs_root = temp_root / "lfs";
     const fs::path mlfs_root = temp_root / "mlfs";
 
-    write_book(
-        lfs_root,
-        layout_xml("mkdir -pv $LFS/{etc,var}", "mkdir -pv $LFS/tools"),
-        environment_xml(
-            "LFS_TGT=$(uname -m)-lfs-linux-gnu",
-            "export LFS LC_ALL LFS_TGT PATH CONFIG_SITE"));
+    write_book(lfs_root, layout_xml("mkdir -pv $LFS/{etc,var}", "mkdir -pv $LFS/tools"),
+               environment_xml("LFS_TGT=$(uname -m)-lfs-linux-gnu",
+                               "export LFS LC_ALL LFS_TGT PATH CONFIG_SITE"));
     write_book(
         mlfs_root,
-        layout_xml("mkdir -pv $LFS/{lib64,etc,var}",
-                   "mkdir -pv $LFS/usr/{bin,lib{,32},sbin}"),
-        environment_xml(
-            "LFS_TGT=x86_64-lfs-linux-gnu\n"
-            "LFS_TGT32=i686-lfs-linux-gnu\n"
-            "LFS_TGTX32=x86_64-lfs-linux-gnux32",
-            "export LFS LC_ALL LFS_TGT LFS_TGT32 LFS_TGTX32 PATH"));
+        layout_xml("mkdir -pv $LFS/{lib64,etc,var}", "mkdir -pv $LFS/usr/{bin,lib{,32},sbin}"),
+        environment_xml("LFS_TGT=x86_64-lfs-linux-gnu\n"
+                        "LFS_TGT32=i686-lfs-linux-gnu\n"
+                        "LFS_TGTX32=x86_64-lfs-linux-gnux32",
+                        "export LFS LC_ALL LFS_TGT LFS_TGT32 LFS_TGTX32 PATH"));
     write_chroot_setup(lfs_root);
     write_chroot_setup(mlfs_root);
 
     alfs::core::BuildPlan lfs_plan;
     lfs_plan.system.hostname = "test-host";
-    alfs::parser::BookLoader::extract_bootstrap_setup(
-        lfs_root, "systemd", lfs_plan);
+    alfs::parser::BookLoader::extract_bootstrap_setup(lfs_root, "systemd", lfs_plan);
     require(lfs_plan.bootstrap_layout_commands.size() == 2,
             "LFS bootstrap layout should contain only the two mkdir blocks");
     require(lfs_plan.bootstrap_layout_commands[0] == "mkdir -pv $LFS/{etc,var}",
             "LFS bootstrap should preserve the first mkdir block");
     require(lfs_plan.bootstrap_layout_commands[1] == "mkdir -pv $LFS/tools",
             "LFS bootstrap should preserve the tools mkdir block");
-    require(std::none_of(
-        lfs_plan.bootstrap_layout_commands.begin(),
-        lfs_plan.bootstrap_layout_commands.end(),
-        [](const std::string &command) { return command.find("chown") != std::string::npos; }),
-        "LFS bootstrap must filter out chown commands");
+    require(std::none_of(lfs_plan.bootstrap_layout_commands.begin(),
+                         lfs_plan.bootstrap_layout_commands.end(), [](const std::string &command)
+                         { return command.find("chown") != std::string::npos; }),
+            "LFS bootstrap must filter out chown commands");
     require(lfs_plan.host_cross_env_script.find("set +h") != std::string::npos,
             "LFS environment should disable bash hashing");
     require(lfs_plan.host_cross_env_script.find("umask 022") != std::string::npos,
             "LFS environment should set umask");
     require(lfs_plan.host_cross_env_script.find("LFS=$LFS") != std::string::npos,
             "LFS environment should retain the runtime LFS path");
-    require(lfs_plan.host_cross_env_script.find(
-                "LFS_TGT=$(uname -m)-lfs-linux-gnu") != std::string::npos,
+    require(lfs_plan.host_cross_env_script.find("LFS_TGT=$(uname -m)-lfs-linux-gnu") !=
+                std::string::npos,
             "LFS environment should include its target triple");
-    require(lfs_plan.host_cross_env_script.find(
-                "PATH=/usr/bin:/usr/sbin:/bin:/sbin") != std::string::npos,
+    require(lfs_plan.host_cross_env_script.find("PATH=/usr/bin:/usr/sbin:/bin:/sbin") !=
+                std::string::npos,
             "LFS environment should preserve the sandbox system path");
     require(lfs_plan.host_cross_env_script.find("ignored-env") == std::string::npos,
             "Nodump environment blocks should be excluded");
@@ -185,100 +172,88 @@ int main()
             "The bash profile heredoc should not be extracted");
     require(!lfs_plan.chroot_setup_commands.empty(),
             "LFS Chapter 7 setup commands should be extracted");
-    require(lfs_plan.chroot_setup_commands.front() ==
-                "mkdir -pv /{boot,home,mnt,opt,srv}",
+    require(lfs_plan.chroot_setup_commands.front() == "mkdir -pv /{boot,home,mnt,opt,srv}",
             "LFS Chapter 7 directory setup should be extracted first");
-    require(std::any_of(
-                lfs_plan.chroot_setup_commands.begin(),
-                lfs_plan.chroot_setup_commands.end(),
-                [](const std::string &command)
-                { return command == "ln -snfv /proc/self/mounts /etc/mtab"; }),
+    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
+                        lfs_plan.chroot_setup_commands.end(), [](const std::string &command)
+                        { return command == "ln -snfv /proc/self/mounts /etc/mtab"; }),
             "Chapter 7 symbolic links should be force-replaced on retries");
-    require(std::any_of(
-                lfs_plan.chroot_setup_commands.begin(),
-                lfs_plan.chroot_setup_commands.end(),
-                [](const std::string &command)
-                { return command.find("/etc/passwd") != std::string::npos &&
-                         command.find("tester:x:1000") != std::string::npos; }),
+    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
+                        lfs_plan.chroot_setup_commands.end(),
+                        [](const std::string &command)
+                        {
+                            return command.find("/etc/passwd") != std::string::npos &&
+                                   command.find("tester:x:1000") != std::string::npos;
+                        }),
             "Chapter 7 setup should retain the passwd file including tester");
-    require(std::any_of(
-                lfs_plan.chroot_setup_commands.begin(),
-                lfs_plan.chroot_setup_commands.end(),
-                [](const std::string &command)
-                { return command.find("utmp:x:43") != std::string::npos; }),
+    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
+                        lfs_plan.chroot_setup_commands.end(), [](const std::string &command)
+                        { return command.find("utmp:x:43") != std::string::npos; }),
             "Chapter 7 setup should retain the group file including utmp");
-    require(std::any_of(
-                lfs_plan.chroot_setup_commands.begin(),
-                lfs_plan.chroot_setup_commands.end(),
-                [](const std::string &command)
-                { return command.find("touch /var/log/") != std::string::npos; }),
+    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
+                        lfs_plan.chroot_setup_commands.end(), [](const std::string &command)
+                        { return command.find("touch /var/log/") != std::string::npos; }),
             "Chapter 7 setup should retain log-file creation commands");
-    require(std::any_of(
-                lfs_plan.chroot_setup_commands.begin(),
-                lfs_plan.chroot_setup_commands.end(),
-                [](const std::string &command)
-                { return command.starts_with("install -d /home/tester") &&
-                         command.find("ALFS_OWNERSHIP_LOG") != std::string::npos; }),
+    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
+                        lfs_plan.chroot_setup_commands.end(),
+                        [](const std::string &command)
+                        {
+                            return command.starts_with("install -d /home/tester") &&
+                                   command.find("ALFS_OWNERSHIP_LOG") != std::string::npos;
+                        }),
             "Chapter 7 setup should normalize install and preserve its ownership metadata");
-    require(std::none_of(
-                lfs_plan.chroot_setup_commands.begin(),
-                lfs_plan.chroot_setup_commands.end(),
-                [](const std::string &command)
-                { return command.starts_with("chgrp ") ||
-                         command.starts_with("chown "); }),
-            "Chapter 7 setup should replace unmapped chgrp and chown calls");
-    require(std::any_of(
-                lfs_plan.chroot_setup_commands.begin(),
-                lfs_plan.chroot_setup_commands.end(),
-                [](const std::string &command)
-                { return command.find("/var/log/lastlog") != std::string::npos &&
-                         command.find("account='utmp'") != std::string::npos &&
-                         command.find("ALFS_OWNERSHIP_LOG") != std::string::npos; }),
+    require(
+        std::none_of(lfs_plan.chroot_setup_commands.begin(), lfs_plan.chroot_setup_commands.end(),
+                     [](const std::string &command)
+                     { return command.starts_with("chgrp ") || command.starts_with("chown "); }),
+        "Chapter 7 setup should replace unmapped chgrp and chown calls");
+    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
+                        lfs_plan.chroot_setup_commands.end(),
+                        [](const std::string &command)
+                        {
+                            return command.find("/var/log/lastlog") != std::string::npos &&
+                                   command.find("account='utmp'") != std::string::npos &&
+                                   command.find("ALFS_OWNERSHIP_LOG") != std::string::npos;
+                        }),
             "Chapter 7 setup should record utmp ownership for lastlog");
-    require(std::any_of(
-                lfs_plan.chroot_setup_commands.begin(),
-                lfs_plan.chroot_setup_commands.end(),
-                [](const std::string &command)
-                { return command == "chmod -v 664 /var/log/lastlog"; }),
+    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
+                        lfs_plan.chroot_setup_commands.end(), [](const std::string &command)
+                        { return command == "chmod -v 664 /var/log/lastlog"; }),
             "Chapter 7 setup should retain chmod commands after ownership filtering");
-    require(std::any_of(
-                lfs_plan.chroot_setup_commands.begin(),
-                lfs_plan.chroot_setup_commands.end(),
-                [](const std::string &command)
-                { return command.find("127.0.0.1 localhost test-host") != std::string::npos; }),
-            "Chapter 7 hosts content should use the configured hostname");
-    require(std::none_of(
-                lfs_plan.chroot_setup_commands.begin(),
-                lfs_plan.chroot_setup_commands.end(),
-                [](const std::string &command)
-                { return command.find("exec /usr/bin/bash --login") != std::string::npos ||
-                         command.starts_with("passwd") ||
-                         command.find("ignored-") != std::string::npos; }),
-            "Chapter 7 setup should filter interactive, nodump, and other-revision commands");
+    require(
+        std::any_of(lfs_plan.chroot_setup_commands.begin(), lfs_plan.chroot_setup_commands.end(),
+                    [](const std::string &command)
+                    { return command.find("127.0.0.1 localhost test-host") != std::string::npos; }),
+        "Chapter 7 hosts content should use the configured hostname");
+    require(
+        std::none_of(lfs_plan.chroot_setup_commands.begin(), lfs_plan.chroot_setup_commands.end(),
+                     [](const std::string &command)
+                     {
+                         return command.find("exec /usr/bin/bash --login") != std::string::npos ||
+                                command.starts_with("passwd") ||
+                                command.find("ignored-") != std::string::npos;
+                     }),
+        "Chapter 7 setup should filter interactive, nodump, and other-revision commands");
 
     alfs::core::BuildPlan mlfs_plan;
     mlfs_plan.system.hostname = "test-host";
-    alfs::parser::BookLoader::extract_bootstrap_setup(
-        mlfs_root, "systemd", mlfs_plan);
+    alfs::parser::BookLoader::extract_bootstrap_setup(mlfs_root, "systemd", mlfs_plan);
     require(mlfs_plan.bootstrap_layout_commands.size() == 2,
             "MLFS bootstrap layout should contain only the two mkdir blocks");
-    require(mlfs_plan.bootstrap_layout_commands[0] ==
-                "mkdir -pv $LFS/{lib64,etc,var}",
+    require(mlfs_plan.bootstrap_layout_commands[0] == "mkdir -pv $LFS/{lib64,etc,var}",
             "MLFS bootstrap should preserve the first mkdir block");
-    require(std::none_of(
-        mlfs_plan.bootstrap_layout_commands.begin(),
-        mlfs_plan.bootstrap_layout_commands.end(),
-        [](const std::string &command) { return command.find("chown") != std::string::npos; }),
-        "MLFS bootstrap must filter out chown commands");
-    require(mlfs_plan.host_cross_env_script.find(
-                "LFS_TGT32=i686-lfs-linux-gnu") != std::string::npos,
+    require(std::none_of(mlfs_plan.bootstrap_layout_commands.begin(),
+                         mlfs_plan.bootstrap_layout_commands.end(), [](const std::string &command)
+                         { return command.find("chown") != std::string::npos; }),
+            "MLFS bootstrap must filter out chown commands");
+    require(mlfs_plan.host_cross_env_script.find("LFS_TGT32=i686-lfs-linux-gnu") !=
+                std::string::npos,
             "MLFS environment should include its 32-bit target triple");
-    require(mlfs_plan.host_cross_env_script.find(
-                "LFS_TGTX32=x86_64-lfs-linux-gnux32") != std::string::npos,
+    require(mlfs_plan.host_cross_env_script.find("LFS_TGTX32=x86_64-lfs-linux-gnux32") !=
+                std::string::npos,
             "MLFS environment should include its x32 target triple");
     require(mlfs_plan.host_cross_env_script.find(
-                "export LFS LC_ALL LFS_TGT LFS_TGT32 LFS_TGTX32 PATH") !=
-                std::string::npos,
+                "export LFS LC_ALL LFS_TGT LFS_TGT32 LFS_TGTX32 PATH") != std::string::npos,
             "MLFS environment should export all target triples");
     require(mlfs_plan.chroot_setup_commands == lfs_plan.chroot_setup_commands,
             "MLFS should extract the same matching Chapter 7 setup commands");

@@ -1,6 +1,8 @@
 #include "alfs/runner/HostTools.hpp"
+
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -8,14 +10,15 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <fstream>
 #include <iomanip>
 #include <map>
-#include <poll.h>
-#include <signal.h>
 #include <sstream>
 #include <stdexcept>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -26,8 +29,10 @@ namespace alfs::runner
 ToolFeature parse_tool_feature(std::string_view name)
 {
     static const std::map<std::string_view, ToolFeature> kFeatures = {
-        {"core", ToolFeature::Core},       {"overlay", ToolFeature::Overlay},
-        {"fetch", ToolFeature::Fetch},     {"image", ToolFeature::Image},
+        {"core", ToolFeature::Core},
+        {"overlay", ToolFeature::Overlay},
+        {"fetch", ToolFeature::Fetch},
+        {"image", ToolFeature::Image},
         {"live", ToolFeature::Live}};
     const auto found = kFeatures.find(name);
     if (found == kFeatures.end())
@@ -58,34 +63,92 @@ const std::vector<ToolRequirement> &host_tool_requirements()
 {
     static const std::vector<ToolRequirement> kRequirements = {
         // Core: build, add, remove.
-        {"Bubblewrap", {"bwrap"}, {"--version"}, "0.8.0", "", ToolFeature::Core, true,
+        {"Bubblewrap",
+         {"bwrap"},
+         {"--version"},
+         "0.8.0",
+         "",
+         ToolFeature::Core,
+         true,
          "build sandbox; --disable-userns needs 0.8.0"},
-        {"Bash", {"bash"}, {"--version"}, "3.2", "", ToolFeature::Core, true,
+        {"Bash",
+         {"bash"},
+         {"--version"},
+         "3.2",
+         "",
+         ToolFeature::Core,
+         true,
          "book host-requirement script and host-side build steps"},
         // Overlay file tracking.
-        {"Bubblewrap (overlays)", {"bwrap"}, {"--version"}, "0.10.0", "",
-         ToolFeature::Overlay, false,
+        {"Bubblewrap (overlays)",
+         {"bwrap"},
+         {"--version"},
+         "0.10.0",
+         "",
+         ToolFeature::Overlay,
+         false,
          "--overlay for precise file tracking; older versions use snapshots"},
         // Book checkouts.
-        {"Git", {"git"}, {"--version"}, "2.23", "", ToolFeature::Fetch, true,
+        {"Git",
+         {"git"},
+         {"--version"},
+         "2.23",
+         "",
+         ToolFeature::Fetch,
+         true,
          "fetch: clone/update books (git switch)"},
         // Disk images. The GPT and the FAT32 EFI system partition are
         // written by alfs-next itself (DiskImage), without sfdisk or mtools, and
         // GRUB's boot.img/core.img are embedded without grub-bios-setup.
-        {"mkfs.ext4 (e2fsprogs)", {"mkfs.ext4"}, {"-V"}, "1.43", "", ToolFeature::Image,
-         true, "root filesystem populated with -d"},
-        {"debugfs (e2fsprogs)", {"debugfs"}, {"-V"}, "1.43", "", ToolFeature::Image, true,
+        {"mkfs.ext4 (e2fsprogs)",
+         {"mkfs.ext4"},
+         {"-V"},
+         "1.43",
+         "",
+         ToolFeature::Image,
+         true,
+         "root filesystem populated with -d"},
+        {"debugfs (e2fsprogs)",
+         {"debugfs"},
+         {"-V"},
+         "1.43",
+         "",
+         ToolFeature::Image,
+         true,
          "rootless file ownership in the image"},
-        {"grub-mkstandalone", {"grub-mkstandalone"}, {"--version"}, "2.02", "",
-         ToolFeature::Image, false,
+        {"grub-mkstandalone",
+         {"grub-mkstandalone"},
+         {"--version"},
+         "2.02",
+         "",
+         ToolFeature::Image,
+         false,
          "EFI loader when the rootfs has none (uefi/hybrid boot)"},
-        {"grub-mkimage", {"grub-mkimage"}, {"--version"}, "2.02", "", ToolFeature::Image,
-         false, "BIOS core image with i386-pc boot.img (bios/hybrid boot); alfs-next embeds both itself"},
-        {"qemu-img", {"qemu-img"}, {"--version"}, "", "", ToolFeature::Image, false,
+        {"grub-mkimage",
+         {"grub-mkimage"},
+         {"--version"},
+         "2.02",
+         "",
+         ToolFeature::Image,
+         false,
+         "BIOS core image with i386-pc boot.img (bios/hybrid boot); alfs-next embeds both itself"},
+        {"qemu-img",
+         {"qemu-img"},
+         {"--version"},
+         "",
+         "",
+         ToolFeature::Image,
+         false,
          "qcow2 output only"},
         // Live mode: the running system is the target.
-        {"setpriv (util-linux)", {"setpriv"}, {"--version"}, "2.24", "", ToolFeature::Live,
-         true, "unprivileged build steps without a user namespace"},
+        {"setpriv (util-linux)",
+         {"setpriv"},
+         {"--version"},
+         "2.24",
+         "",
+         ToolFeature::Live,
+         true,
+         "unprivileged build steps without a user namespace"},
     };
     return kRequirements;
 }
@@ -106,10 +169,9 @@ std::optional<std::string> extract_version(std::string_view text)
         }
         std::size_t end = index;
         bool has_dot = false;
-        while (end < text.size() &&
-               (std::isdigit(static_cast<unsigned char>(text[end])) ||
-                (text[end] == '.' && end + 1 < text.size() &&
-                 std::isdigit(static_cast<unsigned char>(text[end + 1])))))
+        while (end < text.size() && (std::isdigit(static_cast<unsigned char>(text[end])) ||
+                                     (text[end] == '.' && end + 1 < text.size() &&
+                                      std::isdigit(static_cast<unsigned char>(text[end + 1])))))
         {
             has_dot = has_dot || text[end] == '.';
             ++end;
@@ -162,8 +224,7 @@ std::filesystem::path find_program(std::string_view program, std::string_view se
     const auto executable = [](const std::filesystem::path &path)
     {
         std::error_code error;
-        return std::filesystem::is_regular_file(path, error) &&
-               ::access(path.c_str(), X_OK) == 0;
+        return std::filesystem::is_regular_file(path, error) && ::access(path.c_str(), X_OK) == 0;
     };
     if (program.find('/') != std::string_view::npos)
         return executable(program) ? std::filesystem::path(program) : std::filesystem::path{};
@@ -200,8 +261,7 @@ struct CommandOutput
 /// @param search_path PATH for the child.
 /// @return Exit code (-1 on start failure or timeout) and combined output.
 /// @throws None.
-CommandOutput capture(const std::vector<std::string> &arguments,
-                      const std::string &search_path)
+CommandOutput capture(const std::vector<std::string> &arguments, const std::string &search_path)
 {
     CommandOutput result;
     int pipe_fds[2];
@@ -305,24 +365,21 @@ std::optional<long> read_sysctl(const char *path)
 }
 
 /// @brief Checks one tool requirement.
-HostCheckResult check_tool(const ToolRequirement &requirement,
-                           const std::string &search_path,
+HostCheckResult check_tool(const ToolRequirement &requirement, const std::string &search_path,
                            const std::filesystem::path &bubblewrap)
 {
     HostCheckResult result;
     result.label = requirement.label;
     result.feature = requirement.feature;
     result.minimum = requirement.minimum;
-    const CheckStatus problem =
-        requirement.required ? CheckStatus::Failed : CheckStatus::Warning;
+    const CheckStatus problem = requirement.required ? CheckStatus::Failed : CheckStatus::Warning;
 
     std::filesystem::path program;
     if (requirement.programs.front() == "bwrap")
     {
         // The sandbox's own choice: $ALFS_BWRAP, bundled, or PATH.
         std::error_code error;
-        if (bubblewrap.has_parent_path() &&
-            std::filesystem::is_regular_file(bubblewrap, error))
+        if (bubblewrap.has_parent_path() && std::filesystem::is_regular_file(bubblewrap, error))
             program = bubblewrap;
     }
     else
@@ -352,8 +409,7 @@ HostCheckResult check_tool(const ToolRequirement &requirement,
     arguments.insert(arguments.end(), requirement.version_arguments.begin(),
                      requirement.version_arguments.end());
     const CommandOutput output = capture(arguments, search_path);
-    if (!requirement.expect.empty() &&
-        output.text.find(requirement.expect) == std::string::npos)
+    if (!requirement.expect.empty() && output.text.find(requirement.expect) == std::string::npos)
     {
         result.status = problem;
         result.detail = "is not " + requirement.expect + " (\"" + first_line(output.text) +
@@ -370,8 +426,8 @@ HostCheckResult check_tool(const ToolRequirement &requirement,
     if (result.version.empty())
     {
         result.status = CheckStatus::Warning;
-        result.detail = "version not recognized (\"" + first_line(output.text) +
-                        "\"): " + requirement.purpose;
+        result.detail =
+            "version not recognized (\"" + first_line(output.text) + "\"): " + requirement.purpose;
         return result;
     }
     if (compare_versions(result.version, requirement.minimum) < 0)
@@ -388,8 +444,7 @@ HostCheckResult check_tool(const ToolRequirement &requirement,
 
 /// @brief Checks the running kernel against a minimum.
 HostCheckResult check_kernel(const std::string &release, ToolFeature feature,
-                             std::string_view minimum, bool required,
-                             const std::string &purpose)
+                             std::string_view minimum, bool required, const std::string &purpose)
 {
     HostCheckResult result;
     result.label = "Linux kernel";
@@ -432,8 +487,8 @@ HostCheckResult check_archive_library()
     for (const std::string &name : missing)
         names += (names.empty() ? "" : ", ") + name;
     result.status = CheckStatus::Failed;
-    result.detail = "libarchive lacks built-in " + names +
-                    " support; rebuild with -DALFS_BUNDLED_ARCHIVE=ON";
+    result.detail =
+        "libarchive lacks built-in " + names + " support; rebuild with -DALFS_BUNDLED_ARCHIVE=ON";
     return result;
 }
 
@@ -480,11 +535,11 @@ HostCheckResult probe_user_namespaces(const std::filesystem::path &bwrap,
     HostCheckResult result;
     result.label = "Rootless sandbox";
     result.feature = ToolFeature::Core;
-    const CommandOutput output = capture(
-        {bwrap.string(), "--unshare-all", "--unshare-user", "--disable-userns",
-         "--die-with-parent", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev",
-         "--", "/bin/sh", "-c", "exit 0"},
-        search_path);
+    const CommandOutput output =
+        capture({bwrap.string(), "--unshare-all", "--unshare-user", "--disable-userns",
+                 "--die-with-parent", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev",
+                 "--", "/bin/sh", "-c", "exit 0"},
+                search_path);
     if (output.exit_code == 0)
     {
         result.found = "user namespaces work";
@@ -492,23 +547,21 @@ HostCheckResult probe_user_namespaces(const std::filesystem::path &bwrap,
         return result;
     }
     result.status = CheckStatus::Failed;
-    result.detail = "bwrap cannot create a user namespace (\"" + first_line(output.text) +
-                    "\")." + user_namespace_hints(bwrap);
+    result.detail = "bwrap cannot create a user namespace (\"" + first_line(output.text) + "\")." +
+                    user_namespace_hints(bwrap);
     return result;
 }
 
 /// @brief Mounts a tiny overlay in a rootless sandbox and checks the capture.
-HostCheckResult probe_overlay(const std::filesystem::path &bwrap,
-                              const std::string &search_path,
+HostCheckResult probe_overlay(const std::filesystem::path &bwrap, const std::string &search_path,
                               const std::filesystem::path &scratch, bool rootless)
 {
     HostCheckResult result;
     result.label = "Overlay capture";
     result.feature = ToolFeature::Overlay;
     std::error_code error;
-    std::filesystem::path base = scratch.empty()
-                                     ? std::filesystem::temp_directory_path(error)
-                                     : scratch;
+    std::filesystem::path base =
+        scratch.empty() ? std::filesystem::temp_directory_path(error) : scratch;
     base /= "alfs-doctor-" + std::to_string(::getpid());
     std::filesystem::remove_all(base, error);
     const auto lower = base / "lower";
@@ -519,15 +572,13 @@ HostCheckResult probe_overlay(const std::filesystem::path &bwrap,
     std::filesystem::create_directories(work, error);
     std::vector<std::string> arguments = {bwrap.string()};
     if (rootless)
-        arguments.insert(arguments.end(), {"--unshare-all", "--unshare-user",
-                                           "--disable-userns"});
+        arguments.insert(arguments.end(), {"--unshare-all", "--unshare-user", "--disable-userns"});
     else
         arguments.insert(arguments.end(), {"--unshare-pid", "--unshare-net"});
     arguments.insert(arguments.end(),
-                     {"--die-with-parent", "--ro-bind", "/", "/", "--overlay-src",
-                      lower.string(), "--overlay", upper.string(), work.string(),
-                      lower.string(), "--", "/bin/sh", "-c",
-                      "echo probe > '" + lower.string() + "/probe'"});
+                     {"--die-with-parent", "--ro-bind", "/", "/", "--overlay-src", lower.string(),
+                      "--overlay", upper.string(), work.string(), lower.string(), "--", "/bin/sh",
+                      "-c", "echo probe > '" + lower.string() + "/probe'"});
     const CommandOutput output = capture(arguments, search_path);
     const bool captured = std::filesystem::exists(upper / "probe", error);
     const bool leaked = std::filesystem::exists(lower / "probe", error);
@@ -558,19 +609,18 @@ std::vector<HostCheckResult> run_host_checks(const HostCheckOptions &options)
     std::string release = options.kernel_release;
     if (release.empty())
     {
-        struct utsname name
-        {
-        };
+        struct utsname name{};
         if (::uname(&name) == 0)
             release = name.release;
     }
 
-    const std::filesystem::path bubblewrap = options.bubblewrap.empty()
-                                                 ? bubblewrap_program_path(search_path)
-                                                 : options.bubblewrap;
+    const std::filesystem::path bubblewrap =
+        options.bubblewrap.empty() ? bubblewrap_program_path(search_path) : options.bubblewrap;
     std::vector<HostCheckResult> results;
     const auto selected = [&](ToolFeature feature)
-    { return options.features.contains(feature); };
+    {
+        return options.features.contains(feature);
+    };
     for (ToolFeature feature : {ToolFeature::Core, ToolFeature::Overlay, ToolFeature::Fetch,
                                 ToolFeature::Image, ToolFeature::Live})
     {
@@ -597,8 +647,8 @@ std::vector<HostCheckResult> run_host_checks(const HostCheckOptions &options)
         if (feature == ToolFeature::Core && options.rootless)
             results.push_back(probe_user_namespaces(bubblewrap, search_path));
         if (feature == ToolFeature::Overlay)
-            results.push_back(probe_overlay(bubblewrap, search_path,
-                                            options.scratch_directory, options.rootless));
+            results.push_back(probe_overlay(bubblewrap, search_path, options.scratch_directory,
+                                            options.rootless));
     }
     return results;
 }
@@ -630,13 +680,13 @@ std::string format_host_checks(const std::vector<HostCheckResult> &results)
         std::string version = result.version.empty() ? "-" : result.version;
         if (!result.minimum.empty())
             version += " (>= " + result.minimum + ")";
-        out << "  " << tag << "  " << std::left << std::setw(24) << result.label
-            << std::setw(22) << version << result.found << '\n';
+        out << "  " << tag << "  " << std::left << std::setw(24) << result.label << std::setw(22)
+            << version << result.found << '\n';
         if (result.status != CheckStatus::Ok)
             out << "        " << result.detail << '\n';
     }
-    out << (failed == 0 ? "All required tools are available" : "Required tools are missing")
-        << " (" << failed << " failed, " << warnings << " warnings).\n";
+    out << (failed == 0 ? "All required tools are available" : "Required tools are missing") << " ("
+        << failed << " failed, " << warnings << " warnings).\n";
     return out.str();
 }
 } // namespace alfs::runner

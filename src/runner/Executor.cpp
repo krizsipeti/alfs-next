@@ -1,42 +1,47 @@
 #include "alfs/runner/Executor.hpp"
+
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildStep.hpp"
+#include "alfs/core/Config.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/core/SystemConfig.hpp"
+#include "alfs/parser/HostRequirements.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
-#include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/BuildStatus.hpp"
+#include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/KernelFirmware.hpp"
 #include "alfs/runner/Optimization.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 #include "alfs/runner/SourcePrefetcher.hpp"
-#include "alfs/core/Config.hpp"
-#include "alfs/parser/HostRequirements.hpp"
+
 #include <curl/curl.h>
 #include <openssl/evp.h>
-#include <array>
+
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
-#include <cerrno>
-#include <cctype>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <ctime>
-#include <unordered_map>
-#include <filesystem>
+#include <deque>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <limits>
-#include <memory>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <regex>
@@ -47,11 +52,10 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
-#include <cstdio>
-#include <cstring>
-#include <deque>
+
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -71,12 +75,9 @@ constexpr std::size_t kMaxPackageDownloadWorkers = 4;
 /// @param plan Global plan settings identifying this checkpoint.
 /// @param progress Build state to persist.
 /// @throws std::runtime_error If the checkpoint cannot be written or replaced atomically.
-void save_build_progress(
-    const std::filesystem::path &checkpoint_path,
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &sources,
-    const core::BuildPlan &plan,
-    const BuildCheckpoint &progress)
+void save_build_progress(const std::filesystem::path &checkpoint_path,
+                         const std::filesystem::path &rootfs, const std::filesystem::path &sources,
+                         const core::BuildPlan &plan, const BuildCheckpoint &progress)
 {
     const auto temporary_path =
         checkpoint_path.string() + ".tmp-" + std::to_string(static_cast<long long>(getpid()));
@@ -84,19 +85,18 @@ void save_build_progress(
     if (!output)
         throw std::runtime_error("Cannot write build checkpoint: " + temporary_path);
 
-    nlohmann::json checkpoint = {
-        {"version", 7},
-        {"rootfs", rootfs.string()},
-        {"sources", sources.string()},
-        {"profile", plan.profile},
-        {"target_arch", plan.target_arch},
-        {"init_system", plan.init_system},
-        {"host_requirements_passed", progress.host_requirements_passed},
-        {"bootstrap_completed", progress.bootstrap_completed},
-        {"chroot_setup_completed", progress.chroot_setup_completed},
-        {"system_config_completed", progress.system_config_completed},
-        {"temp_system_saved", progress.temp_system_saved},
-        {"packages", progress.packages}};
+    nlohmann::json checkpoint = {{"version", 7},
+                                 {"rootfs", rootfs.string()},
+                                 {"sources", sources.string()},
+                                 {"profile", plan.profile},
+                                 {"target_arch", plan.target_arch},
+                                 {"init_system", plan.init_system},
+                                 {"host_requirements_passed", progress.host_requirements_passed},
+                                 {"bootstrap_completed", progress.bootstrap_completed},
+                                 {"chroot_setup_completed", progress.chroot_setup_completed},
+                                 {"system_config_completed", progress.system_config_completed},
+                                 {"temp_system_saved", progress.temp_system_saved},
+                                 {"packages", progress.packages}};
     output << checkpoint.dump(2) << '\n';
     output.close();
     if (!output)
@@ -121,68 +121,52 @@ void save_build_progress(
 /// @param rootfs Target root filesystem whose libraries are pruned.
 /// @return Number of removed Libtool archive files.
 /// @throws std::runtime_error If a directory cannot be traversed or a file removed.
-std::size_t remove_obsolete_libtool_archives(
-    const std::filesystem::path &rootfs)
+std::size_t remove_obsolete_libtool_archives(const std::filesystem::path &rootfs)
 {
     std::size_t removed_count = 0;
-    for (const std::filesystem::path &library_directory : {
-             rootfs / "usr" / "lib",
-             rootfs / "usr" / "local" / "lib"})
+    for (const std::filesystem::path &library_directory :
+         {rootfs / "usr" / "lib", rootfs / "usr" / "local" / "lib"})
     {
         std::error_code status_error;
         const std::filesystem::file_status directory_status =
-            std::filesystem::symlink_status(
-                library_directory, status_error);
+            std::filesystem::symlink_status(library_directory, status_error);
         if (status_error == std::errc::no_such_file_or_directory)
             continue;
         if (status_error)
-            throw std::runtime_error(
-                "Unable to inspect library directory " +
-                library_directory.string() + ": " +
-                status_error.message());
+            throw std::runtime_error("Unable to inspect library directory " +
+                                     library_directory.string() + ": " + status_error.message());
         if (!std::filesystem::is_directory(directory_status))
             continue;
 
         std::filesystem::recursive_directory_iterator current(
-            library_directory,
-            std::filesystem::directory_options::none,
-            status_error);
+            library_directory, std::filesystem::directory_options::none, status_error);
         if (status_error)
-            throw std::runtime_error(
-                "Unable to traverse library directory " +
-                library_directory.string() + ": " +
-                status_error.message());
+            throw std::runtime_error("Unable to traverse library directory " +
+                                     library_directory.string() + ": " + status_error.message());
         const std::filesystem::recursive_directory_iterator end;
         while (current != end)
         {
             const std::filesystem::path entry_path = current->path();
-            const std::filesystem::file_status entry_status =
-                current->symlink_status(status_error);
+            const std::filesystem::file_status entry_status = current->symlink_status(status_error);
             if (status_error)
-                throw std::runtime_error(
-                    "Unable to inspect library file " +
-                    entry_path.string() + ": " + status_error.message());
+                throw std::runtime_error("Unable to inspect library file " + entry_path.string() +
+                                         ": " + status_error.message());
 
-            if (std::filesystem::is_regular_file(entry_status) &&
-                entry_path.extension() == ".la" &&
-                entry_path.string().find("ImageMagick") ==
-                    std::string::npos)
+            if (std::filesystem::is_regular_file(entry_status) && entry_path.extension() == ".la" &&
+                entry_path.string().find("ImageMagick") == std::string::npos)
             {
                 std::filesystem::remove(entry_path, status_error);
                 if (status_error)
-                    throw std::runtime_error(
-                        "Unable to remove obsolete Libtool archive " +
-                        entry_path.string() + ": " +
-                        status_error.message());
+                    throw std::runtime_error("Unable to remove obsolete Libtool archive " +
+                                             entry_path.string() + ": " + status_error.message());
                 ++removed_count;
             }
 
             current.increment(status_error);
             if (status_error)
-                throw std::runtime_error(
-                    "Unable to continue traversing library directory " +
-                    library_directory.string() + ": " +
-                    status_error.message());
+                throw std::runtime_error("Unable to continue traversing library directory " +
+                                         library_directory.string() + ": " +
+                                         status_error.message());
         }
     }
     return removed_count;
@@ -198,8 +182,7 @@ std::string sanitize_package_id(std::string_view node_id)
     result.reserve(node_id.size());
     for (const unsigned char character : node_id)
     {
-        result.push_back(std::isalnum(character) != 0 ||
-                                 character == '-' || character == '_'
+        result.push_back(std::isalnum(character) != 0 || character == '-' || character == '_'
                              ? static_cast<char>(character)
                              : '-');
     }
@@ -286,8 +269,7 @@ done
 /// @throws std::runtime_error If UTC time conversion fails.
 std::string current_utc_timestamp()
 {
-    const std::time_t now = std::chrono::system_clock::to_time_t(
-        std::chrono::system_clock::now());
+    const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     std::tm utc_time{};
     if (gmtime_r(&now, &utc_time) == nullptr)
         throw std::runtime_error("Unable to format the package installation timestamp.");
@@ -331,30 +313,25 @@ std::string installed_book_name(core::BookSource book)
 /// @param explicit_install_packages User-requested package IDs.
 /// @param preserve_timestamp Whether an existing record's install time should remain.
 /// @throws std::runtime_error If timestamp creation or database persistence fails.
-void record_installed_package(
-    const std::filesystem::path &rootfs,
-    InstalledDatabase &database,
-    const core::BuildPlan &plan,
-    const core::PackageNode &node,
-    const std::string &node_hash,
-    const std::vector<std::string> &explicit_install_packages,
-    bool preserve_timestamp)
+void record_installed_package(const std::filesystem::path &rootfs, InstalledDatabase &database,
+                              const core::BuildPlan &plan, const core::PackageNode &node,
+                              const std::string &node_hash,
+                              const std::vector<std::string> &explicit_install_packages,
+                              bool preserve_timestamp)
 {
     const auto existing = database.packages.find(node.node_id);
     const bool was_explicit =
-        existing != database.packages.end() &&
-        existing->second.explicit_install;
-    const bool explicitly_requested = std::any_of(
-        explicit_install_packages.begin(), explicit_install_packages.end(),
-        [&](const std::string &requested)
-        {
-            // "blfs:xorg7-lib/libX11" requests a member of the group.
-            return requested == node.node_id ||
-                   requested.starts_with(node.node_id + core::kGroupMemberSeparator);
-        });
+        existing != database.packages.end() && existing->second.explicit_install;
+    const bool explicitly_requested =
+        std::any_of(explicit_install_packages.begin(), explicit_install_packages.end(),
+                    [&](const std::string &requested)
+                    {
+                        // "blfs:xorg7-lib/libX11" requests a member of the group.
+                        return requested == node.node_id ||
+                               requested.starts_with(node.node_id + core::kGroupMemberSeparator);
+                    });
     const bool is_base_package =
-        node.book == core::BookSource::LFS ||
-        node.book == core::BookSource::MLFS;
+        node.book == core::BookSource::LFS || node.book == core::BookSource::MLFS;
 
     InstalledPackageRecord record;
     record.node_id = node.node_id;
@@ -366,13 +343,11 @@ void record_installed_package(
     record.runtime_dependencies = node.resolved_runtime_dependencies;
     record.dependencies_recorded = true;
     record.subpackages = node.selected_subpackages;
-    record.explicit_install =
-        was_explicit || (explicitly_requested && !is_base_package);
-    record.installed_at =
-        preserve_timestamp && existing != database.packages.end() &&
-                !existing->second.installed_at.empty()
-            ? existing->second.installed_at
-            : current_utc_timestamp();
+    record.explicit_install = was_explicit || (explicitly_requested && !is_base_package);
+    record.installed_at = preserve_timestamp && existing != database.packages.end() &&
+                                  !existing->second.installed_at.empty()
+                              ? existing->second.installed_at
+                              : current_utc_timestamp();
 
     database.schema_version = 1;
     database.distro_name = plan.distro_name;
@@ -390,13 +365,11 @@ void record_installed_package(
 std::string lowercase(std::string value)
 {
     std::transform(value.begin(), value.end(), value.begin(),
-                   [](unsigned char ch)
-                   { return static_cast<char>(std::tolower(ch)); });
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     return value;
 }
 
-std::string file_digest(const std::filesystem::path &path,
-                        const std::string &algorithm)
+std::string file_digest(const std::filesystem::path &path, const std::string &algorithm)
 {
     const std::string normalized_algorithm = lowercase(algorithm);
     const EVP_MD *digest_type = nullptr;
@@ -407,8 +380,8 @@ std::string file_digest(const std::filesystem::path &path,
     else
         throw std::runtime_error("Unsupported checksum algorithm '" + algorithm + "'.");
 
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(
-        EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(),
+                                                                    EVP_MD_CTX_free);
     if (!context || EVP_DigestInit_ex(context.get(), digest_type, nullptr) != 1)
         throw std::runtime_error("Unable to initialize checksum for " + path.string() + ".");
 
@@ -422,8 +395,7 @@ std::string file_digest(const std::filesystem::path &path,
         input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const std::streamsize count = input.gcount();
         if (count > 0 &&
-            EVP_DigestUpdate(context.get(), buffer.data(),
-                             static_cast<size_t>(count)) != 1)
+            EVP_DigestUpdate(context.get(), buffer.data(), static_cast<size_t>(count)) != 1)
             throw std::runtime_error("Unable to calculate checksum for " + path.string() + ".");
     }
     if (input.bad())
@@ -448,9 +420,8 @@ void verify_artifact_checksum(const core::SourceArtifact &artifact,
         return;
     const std::string actual = file_digest(path, artifact.hash_algo);
     if (lowercase(actual) != lowercase(artifact.checksum))
-        throw std::runtime_error(
-            "Checksum mismatch for " + artifact.filename + ": expected " +
-            artifact.checksum + ", got " + actual + ".");
+        throw std::runtime_error("Checksum mismatch for " + artifact.filename + ": expected " +
+                                 artifact.checksum + ", got " + actual + ".");
 }
 
 /// @brief Generates a process- and thread-unique temporary path beside a cache entry.
@@ -458,12 +429,10 @@ void verify_artifact_checksum(const core::SourceArtifact &artifact,
 /// @param destination Final cache file path.
 /// @return Unique temporary path suitable for an atomic replacement.
 /// @throws None.
-std::filesystem::path unique_cache_temporary_path(
-    const std::filesystem::path &destination)
+std::filesystem::path unique_cache_temporary_path(const std::filesystem::path &destination)
 {
     static std::atomic_size_t sequence{0};
-    return destination.string() + ".tmp-" +
-           std::to_string(static_cast<long long>(getpid())) + "-" +
+    return destination.string() + ".tmp-" + std::to_string(static_cast<long long>(getpid())) + "-" +
            std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
 }
 
@@ -473,31 +442,27 @@ std::filesystem::path unique_cache_temporary_path(
 /// @param destination Final file path to replace.
 /// @param temporary_path Unique temporary file path on the destination filesystem.
 /// @throws std::runtime_error If copying, cleanup, or atomic replacement fails.
-void copy_file_atomically(
-    const std::filesystem::path &source,
-    const std::filesystem::path &destination,
-    const std::filesystem::path &temporary_path)
+void copy_file_atomically(const std::filesystem::path &source,
+                          const std::filesystem::path &destination,
+                          const std::filesystem::path &temporary_path)
 {
     std::error_code error;
     std::filesystem::remove(temporary_path, error);
     if (error)
     {
-        throw std::runtime_error(
-            "Unable to remove stale temporary copy " + temporary_path.string() +
-            ": " + error.message());
+        throw std::runtime_error("Unable to remove stale temporary copy " +
+                                 temporary_path.string() + ": " + error.message());
     }
 
     error.clear();
     const bool copied = std::filesystem::copy_file(source, temporary_path, error);
     if (!copied || error)
     {
-        const std::string copy_error =
-            error ? error.message() : "file copy did not complete";
+        const std::string copy_error = error ? error.message() : "file copy did not complete";
         std::error_code cleanup_error;
         std::filesystem::remove(temporary_path, cleanup_error);
-        throw std::runtime_error(
-            "Unable to copy " + source.string() + " to " +
-            temporary_path.string() + ": " + copy_error);
+        throw std::runtime_error("Unable to copy " + source.string() + " to " +
+                                 temporary_path.string() + ": " + copy_error);
     }
 
     error.clear();
@@ -506,9 +471,8 @@ void copy_file_atomically(
     {
         std::error_code cleanup_error;
         std::filesystem::remove(temporary_path, cleanup_error);
-        throw std::runtime_error(
-            "Unable to atomically replace " + destination.string() +
-            ": " + error.message());
+        throw std::runtime_error("Unable to atomically replace " + destination.string() + ": " +
+                                 error.message());
     }
 }
 
@@ -530,8 +494,8 @@ std::string format_byte_size(std::uintmax_t bytes)
     else
     {
         const int precision = value >= 100.0 ? 1 : 2;
-        formatted << std::fixed << std::setprecision(precision) << value
-                  << " " << units[unit_index];
+        formatted << std::fixed << std::setprecision(precision) << value << " "
+                  << units[unit_index];
     }
     return formatted.str();
 }
@@ -552,19 +516,12 @@ std::string format_artifact_label(const core::PackageNode &node,
 bool is_binary_archive_filename(std::string_view filename)
 {
     std::string lowercase_filename(filename);
-    std::transform(
-        lowercase_filename.begin(), lowercase_filename.end(),
-        lowercase_filename.begin(),
-        [](unsigned char character)
-        {
-            return static_cast<char>(std::tolower(character));
-        });
-    return lowercase_filename.ends_with(".tar.xz") ||
-           lowercase_filename.ends_with(".tar.gz") ||
-           lowercase_filename.ends_with(".tar.bz2") ||
-           lowercase_filename.ends_with(".tar.zst") ||
-           lowercase_filename.ends_with(".tgz") ||
-           lowercase_filename.ends_with(".tar") ||
+    std::transform(lowercase_filename.begin(), lowercase_filename.end(), lowercase_filename.begin(),
+                   [](unsigned char character)
+                   { return static_cast<char>(std::tolower(character)); });
+    return lowercase_filename.ends_with(".tar.xz") || lowercase_filename.ends_with(".tar.gz") ||
+           lowercase_filename.ends_with(".tar.bz2") || lowercase_filename.ends_with(".tar.zst") ||
+           lowercase_filename.ends_with(".tgz") || lowercase_filename.ends_with(".tar") ||
            lowercase_filename.ends_with(".zip");
 }
 
@@ -578,35 +535,26 @@ bool has_html_document_prefix(const std::filesystem::path &path)
     std::ifstream input(path, std::ios::binary);
     if (!input)
     {
-        throw std::runtime_error(
-            "Unable to inspect downloaded archive " + path.string() + ".");
+        throw std::runtime_error("Unable to inspect downloaded archive " + path.string() + ".");
     }
 
     std::array<char, 512> bytes{};
     input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     if (input.bad())
     {
-        throw std::runtime_error(
-            "Unable to read downloaded archive " + path.string() + ".");
+        throw std::runtime_error("Unable to read downloaded archive " + path.string() + ".");
     }
 
-    const std::size_t length =
-        static_cast<std::size_t>(input.gcount());
+    const std::size_t length = static_cast<std::size_t>(input.gcount());
     std::size_t first = 0;
-    while (first < length &&
-           std::isspace(static_cast<unsigned char>(bytes[first])) != 0)
+    while (first < length && std::isspace(static_cast<unsigned char>(bytes[first])) != 0)
     {
         ++first;
     }
     std::string prefix(bytes.data() + first, length - first);
-    std::transform(
-        prefix.begin(), prefix.end(), prefix.begin(),
-        [](unsigned char character)
-        {
-            return static_cast<char>(std::tolower(character));
-        });
-    return prefix.starts_with("<!doctype html") ||
-           prefix.starts_with("<html");
+    std::transform(prefix.begin(), prefix.end(), prefix.begin(), [](unsigned char character)
+                   { return static_cast<char>(std::tolower(character)); });
+    return prefix.starts_with("<!doctype html") || prefix.starts_with("<html");
 }
 
 /// @brief Tracks terminal and periodic logging state for one source download.
@@ -631,9 +579,7 @@ struct DownloadProgressState
 /// @param dltotal Total transfer size, when known.
 /// @param dlnow Bytes transferred so far.
 /// @param force Whether to render even if the state did not change.
-void render_download_progress(DownloadProgressState &state,
-                              curl_off_t dltotal,
-                              curl_off_t dlnow,
+void render_download_progress(DownloadProgressState &state, curl_off_t dltotal, curl_off_t dlnow,
                               bool force = false)
 {
     if (!state.is_tty)
@@ -647,10 +593,9 @@ void render_download_progress(DownloadProgressState &state,
         percent = static_cast<int>((clamped * 100) / dltotal);
     }
 
-    const bool elapsed = !state.rendered_any ||
-                         (now - state.last_render) >= std::chrono::milliseconds(150);
-    if (!force && state.rendered_any &&
-        percent == state.last_percent &&
+    const bool elapsed =
+        !state.rendered_any || (now - state.last_render) >= std::chrono::milliseconds(150);
+    if (!force && state.rendered_any && percent == state.last_percent &&
         (!elapsed || dlnow == state.last_dlnow))
     {
         return;
@@ -658,19 +603,17 @@ void render_download_progress(DownloadProgressState &state,
 
     std::ostringstream line;
     const size_t completed = state.completed_count->load(std::memory_order_relaxed);
-    line << "\r\033[K[FETCH] (" << completed << "/" << state.total_count
-         << ") " << state.label << ": ";
+    line << "\r\033[K[FETCH] (" << completed << "/" << state.total_count << ") " << state.label
+         << ": ";
     if (percent >= 0)
     {
         line << std::setw(3) << percent << "% ("
              << format_byte_size(static_cast<std::uintmax_t>(std::max(dlnow, curl_off_t{0})))
-             << " / "
-             << format_byte_size(static_cast<std::uintmax_t>(dltotal)) << ")";
+             << " / " << format_byte_size(static_cast<std::uintmax_t>(dltotal)) << ")";
     }
     else if (dlnow > 0)
     {
-        line << "--% ("
-             << format_byte_size(static_cast<std::uintmax_t>(dlnow)) << ")";
+        line << "--% (" << format_byte_size(static_cast<std::uintmax_t>(dlnow)) << ")";
     }
     else
     {
@@ -692,10 +635,7 @@ void render_download_progress(DownloadProgressState &state,
 /// @param dlnow Bytes transferred so far.
 /// @return None.
 /// @throws None.
-void log_download_progress(
-    DownloadProgressState &state,
-    curl_off_t dltotal,
-    curl_off_t dlnow)
+void log_download_progress(DownloadProgressState &state, curl_off_t dltotal, curl_off_t dlnow)
 {
     const auto now = std::chrono::steady_clock::now();
     if (now - state.last_live_log < std::chrono::seconds(5))
@@ -707,22 +647,16 @@ void log_download_progress(
     line << "[FETCH] " << state.filename << ": ";
     if (dltotal > 0)
     {
-        const curl_off_t clamped =
-            std::clamp(dlnow, curl_off_t{0}, dltotal);
+        const curl_off_t clamped = std::clamp(dlnow, curl_off_t{0}, dltotal);
         const double percentage =
-            static_cast<double>(clamped) * 100.0 /
-            static_cast<double>(dltotal);
-        line << std::fixed << std::setprecision(1)
-             << percentage << "% ("
-             << format_byte_size(static_cast<std::uintmax_t>(clamped))
-             << " / "
-             << format_byte_size(static_cast<std::uintmax_t>(dltotal))
-             << ")";
+            static_cast<double>(clamped) * 100.0 / static_cast<double>(dltotal);
+        line << std::fixed << std::setprecision(1) << percentage << "% ("
+             << format_byte_size(static_cast<std::uintmax_t>(clamped)) << " / "
+             << format_byte_size(static_cast<std::uintmax_t>(dltotal)) << ")";
     }
     else
     {
-        line << format_byte_size(static_cast<std::uintmax_t>(
-                    std::max(dlnow, curl_off_t{0})))
+        line << format_byte_size(static_cast<std::uintmax_t>(std::max(dlnow, curl_off_t{0})))
              << " downloaded";
     }
     line << '\n';
@@ -755,11 +689,8 @@ size_t curl_write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
 /// @param ulnow Bytes uploaded, unused for source downloads.
 /// @return Zero to continue the transfer.
 /// @throws None.
-int curl_progress_callback(void *clientp,
-                           curl_off_t dltotal,
-                           curl_off_t dlnow,
-                           curl_off_t /*ultotal*/,
-                           curl_off_t /*ulnow*/)
+int curl_progress_callback(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
+                           curl_off_t /*ultotal*/, curl_off_t /*ulnow*/)
 {
     auto *state = static_cast<DownloadProgressState *>(clientp);
     log_download_progress(*state, dltotal, dlnow);
@@ -779,14 +710,10 @@ bool is_retryable_curl_error(CURLcode code, long http_code)
     if (code == CURLE_HTTP_RETURNED_ERROR)
         return http_code == 403 || http_code == 408 || http_code == 429 ||
                (http_code >= 500 && http_code <= 599);
-    return code == CURLE_COULDNT_RESOLVE_HOST ||
-           code == CURLE_COULDNT_CONNECT ||
-           code == CURLE_PARTIAL_FILE ||
-           code == CURLE_OPERATION_TIMEDOUT ||
-           code == CURLE_SSL_CONNECT_ERROR ||
-           code == CURLE_GOT_NOTHING ||
-           code == CURLE_SEND_ERROR ||
-           code == CURLE_RECV_ERROR;
+    return code == CURLE_COULDNT_RESOLVE_HOST || code == CURLE_COULDNT_CONNECT ||
+           code == CURLE_PARTIAL_FILE || code == CURLE_OPERATION_TIMEDOUT ||
+           code == CURLE_SSL_CONNECT_ERROR || code == CURLE_GOT_NOTHING ||
+           code == CURLE_SEND_ERROR || code == CURLE_RECV_ERROR;
 }
 
 void ensure_curl_initialized()
@@ -805,12 +732,9 @@ void ensure_curl_initialized()
 /// @param total_count Total number of missing artifacts in the download batch.
 /// @return None.
 /// @throws std::runtime_error If the transfer or temporary-file operation fails.
-void download_artifact(const core::PackageNode &node,
-                       const core::SourceArtifact &artifact,
-                       const std::string &url,
-                       const std::filesystem::path &part_path,
-                       std::mutex &output_mutex,
-                       std::atomic_size_t &completed_count,
+void download_artifact(const core::PackageNode &node, const core::SourceArtifact &artifact,
+                       const std::string &url, const std::filesystem::path &part_path,
+                       std::mutex &output_mutex, std::atomic_size_t &completed_count,
                        size_t total_count)
 {
     ensure_curl_initialized();
@@ -829,16 +753,15 @@ void download_artifact(const core::PackageNode &node,
     {
         std::lock_guard lock(output_mutex);
         const size_t completed = completed_count.load(std::memory_order_relaxed);
-        std::cout << "[FETCH] (" << completed << "/" << total_count
-                  << ") Downloading " << progress.label << "...\n" << std::flush;
+        std::cout << "[FETCH] (" << completed << "/" << total_count << ") Downloading "
+                  << progress.label << "...\n"
+                  << std::flush;
     }
 
     static constexpr int max_attempts = 5;
-    static constexpr std::array<long long, max_attempts - 1>
-        retry_backoff_seconds{2, 5, 12, 25};
+    static constexpr std::array<long long, max_attempts - 1> retry_backoff_seconds{2, 5, 12, 25};
     static constexpr std::array<std::string_view, 4> user_agents = {
-        "Wget/1.21.4",
-        "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0",
+        "Wget/1.21.4", "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0",
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
         "curl/8.12.1"};
@@ -857,12 +780,12 @@ void download_artifact(const core::PackageNode &node,
                 std::lock_guard lock(output_mutex);
                 std::cout << '\n';
             }
-            throw std::runtime_error(
-                "Unable to open temporary download file " + part_path.string() + ".");
+            throw std::runtime_error("Unable to open temporary download file " +
+                                     part_path.string() + ".");
         }
 
-        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(
-            curl_easy_init(), curl_easy_cleanup);
+        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(),
+                                                                 curl_easy_cleanup);
         if (!curl)
         {
             if (progress.rendered_any)
@@ -885,9 +808,7 @@ void download_artifact(const core::PackageNode &node,
         curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_LIMIT, 1024L);
         curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_TIME, 45L);
         curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 900L);
-        curl_easy_setopt(
-            curl.get(), CURLOPT_USERAGENT,
-            user_agents[user_agent_index].data());
+        curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, user_agents[user_agent_index].data());
         curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, curl_write_callback);
         curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &output);
         curl_easy_setopt(curl.get(), CURLOPT_XFERINFOFUNCTION, curl_progress_callback);
@@ -900,16 +821,14 @@ void download_artifact(const core::PackageNode &node,
         last_http_code = 0;
         curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &last_http_code);
         output.close();
-        const bool html_landing_page =
-            last_code == CURLE_OK && output &&
-            is_binary_archive_filename(artifact.filename) &&
-            has_html_document_prefix(part_path);
+        const bool html_landing_page = last_code == CURLE_OK && output &&
+                                       is_binary_archive_filename(artifact.filename) &&
+                                       has_html_document_prefix(part_path);
         if (html_landing_page)
         {
             last_code = CURLE_HTTP_RETURNED_ERROR;
             last_http_code = 403;
-            last_error =
-                "server returned an HTML challenge or landing page instead of an archive";
+            last_error = "server returned an HTML challenge or landing page instead of an archive";
         }
 
         if (last_code == CURLE_OK && output)
@@ -923,9 +842,8 @@ void download_artifact(const core::PackageNode &node,
                     std::lock_guard lock(output_mutex);
                     std::cout << '\n';
                 }
-                throw std::runtime_error(
-                    "Unable to inspect downloaded source file " + part_path.string() +
-                    ": " + size_error.message());
+                throw std::runtime_error("Unable to inspect downloaded source file " +
+                                         part_path.string() + ": " + size_error.message());
             }
             if (progress.is_tty)
             {
@@ -933,9 +851,8 @@ void download_artifact(const core::PackageNode &node,
                 const size_t completed =
                     completed_count.fetch_add(1, std::memory_order_relaxed) + 1;
                 std::cout << "\r\033[K";
-                std::cout << "[FETCH] (" << completed << "/" << total_count
-                          << ") " << progress.label << ": 100% ("
-                          << format_byte_size(final_size) << ")\n"
+                std::cout << "[FETCH] (" << completed << "/" << total_count << ") "
+                          << progress.label << ": 100% (" << format_byte_size(final_size) << ")\n"
                           << std::flush;
             }
             else
@@ -943,9 +860,8 @@ void download_artifact(const core::PackageNode &node,
                 std::lock_guard lock(output_mutex);
                 const size_t completed =
                     completed_count.fetch_add(1, std::memory_order_relaxed) + 1;
-                std::cout << "[FETCH] (" << completed << "/" << total_count
-                          << ") " << progress.label << ": 100% ("
-                          << format_byte_size(final_size) << ")\n"
+                std::cout << "[FETCH] (" << completed << "/" << total_count << ") "
+                          << progress.label << ": 100% (" << format_byte_size(final_size) << ")\n"
                           << std::flush;
             }
             return;
@@ -963,18 +879,15 @@ void download_artifact(const core::PackageNode &node,
 
         if (attempt < max_attempts && is_retryable_curl_error(last_code, last_http_code))
         {
-            long long retry_delay = retry_backoff_seconds[
-                static_cast<std::size_t>(attempt - 1)];
+            long long retry_delay = retry_backoff_seconds[static_cast<std::size_t>(attempt - 1)];
             if (last_http_code == 429 || last_http_code == 503)
             {
                 curl_off_t retry_after = 0;
-                if (curl_easy_getinfo(
-                        curl.get(), CURLINFO_RETRY_AFTER, &retry_after) == CURLE_OK &&
+                if (curl_easy_getinfo(curl.get(), CURLINFO_RETRY_AFTER, &retry_after) == CURLE_OK &&
                     retry_after > 0)
                 {
                     const long long bounded_retry_after =
-                        std::clamp<long long>(
-                            static_cast<long long>(retry_after), 1LL, 60LL);
+                        std::clamp<long long>(static_cast<long long>(retry_after), 1LL, 60LL);
                     retry_delay = std::max(retry_delay, bounded_retry_after);
                 }
             }
@@ -996,28 +909,23 @@ void download_artifact(const core::PackageNode &node,
             }
             else
             {
-                user_agent_index =
-                    (user_agent_index + 1) % user_agents.size();
+                user_agent_index = (user_agent_index + 1) % user_agents.size();
             }
 
             const std::string_view user_agent_profile =
                 user_agent_index == 1 || user_agent_index == 2
                     ? "browser"
                     : (user_agent_index == 0 ? "Wget" : "curl");
-            const std::string retry_reason = last_http_code > 0
-                ? "HTTP " + std::to_string(last_http_code)
-                : last_error;
+            const std::string retry_reason =
+                last_http_code > 0 ? "HTTP " + std::to_string(last_http_code) : last_error;
             {
                 std::lock_guard lock(output_mutex);
-                std::cout << "[FETCH] Retrying " << artifact.filename
-                          << " after " << retry_reason << " in "
-                          << retry_delay << "s (attempt " << attempt
-                          << "/" << max_attempts << "), using "
-                          << user_agent_profile << " User-Agent...\n"
+                std::cout << "[FETCH] Retrying " << artifact.filename << " after " << retry_reason
+                          << " in " << retry_delay << "s (attempt " << attempt << "/"
+                          << max_attempts << "), using " << user_agent_profile << " User-Agent...\n"
                           << std::flush;
             }
-            std::this_thread::sleep_for(
-                std::chrono::seconds(retry_delay));
+            std::this_thread::sleep_for(std::chrono::seconds(retry_delay));
             continue;
         }
         break;
@@ -1031,8 +939,7 @@ void download_artifact(const core::PackageNode &node,
 
     std::error_code remove_error;
     std::filesystem::remove(part_path, remove_error);
-    throw std::runtime_error(
-        "Unable to download " + artifact.filename + ": " + last_error + ".");
+    throw std::runtime_error("Unable to download " + artifact.filename + ": " + last_error + ".");
 }
 
 bool is_archive_filename(const std::string &filename)
@@ -1080,21 +987,17 @@ std::string shell_quote(std::string_view value)
 /// @param context Execution context controlling the in-sandbox paths.
 /// @return A script that enters the source tree, runs the command, and returns to sources.
 /// @throws None.
-std::string command_in_source_tree(
-    std::string_view command,
-    const std::filesystem::path &source_dir,
-    const std::filesystem::path &sources_dir,
-    core::ExecContext context)
+std::string command_in_source_tree(std::string_view command,
+                                   const std::filesystem::path &source_dir,
+                                   const std::filesystem::path &sources_dir,
+                                   core::ExecContext context)
 {
-    const std::filesystem::path sandbox_sources_dir =
-        context == core::ExecContext::HostCrossUser
-            ? sources_dir
-            : std::filesystem::path("/sources");
-    const std::filesystem::path sandbox_source_dir =
-        sandbox_sources_dir / source_dir.filename();
-    return "cd -- " + shell_quote(sandbox_source_dir.string()) + "\n" +
-           std::string(command) + "\ncd -- " +
-           shell_quote(sandbox_sources_dir.string());
+    const std::filesystem::path sandbox_sources_dir = context == core::ExecContext::HostCrossUser
+                                                          ? sources_dir
+                                                          : std::filesystem::path("/sources");
+    const std::filesystem::path sandbox_source_dir = sandbox_sources_dir / source_dir.filename();
+    return "cd -- " + shell_quote(sandbox_source_dir.string()) + "\n" + std::string(command) +
+           "\ncd -- " + shell_quote(sandbox_sources_dir.string());
 }
 
 /// @brief Finds the end of one simple shell command, honoring continuations.
@@ -1113,8 +1016,8 @@ std::size_t find_simple_command_end(std::string_view command, std::size_t start)
         if (character == '\\' && !single_quoted)
         {
             ++index;
-            if (index < command.size() && command[index] == '\r' &&
-                index + 1 < command.size() && command[index + 1] == '\n')
+            if (index < command.size() && command[index] == '\r' && index + 1 < command.size() &&
+                command[index + 1] == '\n')
                 ++index;
             continue;
         }
@@ -1130,8 +1033,7 @@ std::size_t find_simple_command_end(std::string_view command, std::size_t start)
         }
         if (!single_quoted && !double_quoted &&
             (character == '\n' || character == ';' || character == '|' ||
-             (character == '&' && index + 1 < command.size() &&
-              command[index + 1] == '&')))
+             (character == '&' && index + 1 < command.size() && command[index + 1] == '&')))
             return index;
     }
     return command.size();
@@ -1151,9 +1053,8 @@ std::size_t find_simple_command_end(std::string_view command, std::size_t start)
 /// @param node Package whose verified artifacts should be staged.
 /// @return Offline-safe command text.
 /// @throws None.
-std::string stage_grouped_downloads_offline(
-    const std::string &command,
-    const core::PackageNode &node)
+std::string stage_grouped_downloads_offline(const std::string &command,
+                                            const core::PackageNode &node)
 {
     static const std::regex network_tool(R"((^|[\s|;&(])(wget|curl)\s)");
     if (!std::regex_search(command, network_tool))
@@ -1170,26 +1071,23 @@ std::string stage_grouped_downloads_offline(
     for (const core::SourceArtifact &artifact : node.artifacts)
     {
         if (!artifact.filename.empty() &&
-            std::find(filenames.begin(), filenames.end(), artifact.filename) ==
-                filenames.end())
+            std::find(filenames.begin(), filenames.end(), artifact.filename) == filenames.end())
             filenames.push_back(artifact.filename);
     }
 
-    std::string staged =
-        "# [alfs] Offline build: sources were verified by the executor; "
-        "the book's download command is replaced.\n";
+    std::string staged = "# [alfs] Offline build: sources were verified by the executor; "
+                         "the book's download command is replaced.\n";
     if (directory.empty() || filenames.empty())
         return staged + ":";
 
-    staged += "mkdir -p " + shell_quote(directory) + " &&\ncd " +
-              shell_quote(directory) + " &&\nfor _alfs_src in";
+    staged += "mkdir -p " + shell_quote(directory) + " &&\ncd " + shell_quote(directory) +
+              " &&\nfor _alfs_src in";
     for (const std::string &filename : filenames)
         staged += " " + shell_quote(filename);
-    staged +=
-        "; do\n"
-        "  [ -e \"$_alfs_src\" ] || ln \"../$_alfs_src\" \"$_alfs_src\" 2>/dev/null ||"
-        " cp \"../$_alfs_src\" \"$_alfs_src\" || exit 1\n"
-        "done";
+    staged += "; do\n"
+              "  [ -e \"$_alfs_src\" ] || ln \"../$_alfs_src\" \"$_alfs_src\" 2>/dev/null ||"
+              " cp \"../$_alfs_src\" \"$_alfs_src\" || exit 1\n"
+              "done";
     return staged;
 }
 
@@ -1204,8 +1102,7 @@ std::string normalize_primary_name(std::string_view name)
     for (const unsigned char character : name)
     {
         if (std::isalnum(character) != 0)
-           normalized.push_back(
-               static_cast<char>(std::tolower(character)));
+            normalized.push_back(static_cast<char>(std::tolower(character)));
     }
     return normalized;
 }
@@ -1216,49 +1113,38 @@ std::string normalize_primary_name(std::string_view name)
 /// @param artifacts Non-patch archive candidates in package order.
 /// @return Pointer to the best matching archive, or the first archive when no name matches.
 /// @throws None.
-const core::SourceArtifact *select_primary_archive(
-    const core::PackageNode &node,
-    const std::vector<core::SourceArtifact> &artifacts)
+const core::SourceArtifact *
+select_primary_archive(const core::PackageNode &node,
+                       const std::vector<core::SourceArtifact> &artifacts)
 {
     const core::SourceArtifact *fallback = nullptr;
-    const std::string xml_name =
-        normalize_primary_name(node.xml_id);
-    const std::string package_name =
-        normalize_primary_name(node.name);
-    const std::string node_name =
-        normalize_primary_name(
-           node.node_id.find(':') == std::string::npos
-               ? node.node_id
-               : std::string_view(node.node_id).substr(
-                     node.node_id.find(':') + 1));
+    const std::string xml_name = normalize_primary_name(node.xml_id);
+    const std::string package_name = normalize_primary_name(node.name);
+    const std::string node_name = normalize_primary_name(
+        node.node_id.find(':') == std::string::npos
+            ? node.node_id
+            : std::string_view(node.node_id).substr(node.node_id.find(':') + 1));
 
     for (const core::SourceArtifact &artifact : artifacts)
     {
-        if (artifact.is_patch ||
-           !is_archive_filename(artifact.filename))
-           continue;
+        if (artifact.is_patch || !is_archive_filename(artifact.filename))
+            continue;
         if (fallback == nullptr)
-           fallback = &artifact;
+            fallback = &artifact;
 
-        const std::string stem =
-           normalize_primary_name(archive_stem(artifact.filename));
+        const std::string stem = normalize_primary_name(archive_stem(artifact.filename));
         if (!xml_name.empty() && stem == xml_name)
-           return &artifact;
+            return &artifact;
     }
     for (const core::SourceArtifact &artifact : artifacts)
     {
-        if (artifact.is_patch ||
-           !is_archive_filename(artifact.filename))
-           continue;
-        const std::string stem =
-           normalize_primary_name(archive_stem(artifact.filename));
-        for (const std::string &candidate :
-            {xml_name, node_name, package_name})
+        if (artifact.is_patch || !is_archive_filename(artifact.filename))
+            continue;
+        const std::string stem = normalize_primary_name(archive_stem(artifact.filename));
+        for (const std::string &candidate : {xml_name, node_name, package_name})
         {
-           if (!candidate.empty() &&
-               (stem.find(candidate) == 0 ||
-                candidate.find(stem) == 0))
-               return &artifact;
+            if (!candidate.empty() && (stem.find(candidate) == 0 || candidate.find(stem) == 0))
+                return &artifact;
         }
     }
     return fallback;
@@ -1271,28 +1157,25 @@ bool has_path_entry(const std::filesystem::path &path)
     if (ec == std::errc::no_such_file_or_directory)
         return false;
     if (ec)
-        throw std::runtime_error(
-            "Unable to inspect system configuration path " + path.string() +
-            ": " + ec.message());
+        throw std::runtime_error("Unable to inspect system configuration path " + path.string() +
+                                 ": " + ec.message());
     return status.type() != std::filesystem::file_type::not_found;
 }
 
-void write_file_if_missing(
-    const std::filesystem::path &path,
-    const std::string &contents)
+void write_file_if_missing(const std::filesystem::path &path, const std::string &contents)
 {
     if (has_path_entry(path))
         return;
     std::filesystem::create_directories(path.parent_path());
     std::ofstream output(path, std::ios::binary | std::ios::trunc);
     if (!output)
-        throw std::runtime_error(
-            "Unable to create system configuration file " + path.string() + ".");
+        throw std::runtime_error("Unable to create system configuration file " + path.string() +
+                                 ".");
     output << contents;
     output.close();
     if (!output)
-        throw std::runtime_error(
-            "Failed while writing system configuration file " + path.string() + ".");
+        throw std::runtime_error("Failed while writing system configuration file " + path.string() +
+                                 ".");
 }
 
 /// @brief Replaces known template tokens in an existing regular configuration file.
@@ -1301,34 +1184,27 @@ void write_file_if_missing(
 /// @param replacements Ordered token and replacement string pairs.
 /// @return True when the file contents were changed.
 /// @throws std::runtime_error If the file cannot be read or rewritten.
-bool replace_file_placeholders(
-    const std::filesystem::path &path,
-    const std::vector<std::pair<std::string, std::string>> &replacements)
+bool replace_file_placeholders(const std::filesystem::path &path,
+                               const std::vector<std::pair<std::string, std::string>> &replacements)
 {
     std::error_code status_error;
-    const std::filesystem::file_status status =
-        std::filesystem::symlink_status(path, status_error);
+    const std::filesystem::file_status status = std::filesystem::symlink_status(path, status_error);
     if (status_error == std::errc::no_such_file_or_directory)
         return false;
     if (status_error)
-        throw std::runtime_error(
-            "Unable to inspect network configuration file " +
-            path.string() + ": " + status_error.message());
+        throw std::runtime_error("Unable to inspect network configuration file " + path.string() +
+                                 ": " + status_error.message());
     if (!std::filesystem::is_regular_file(status))
         return false;
 
     std::ifstream input(path, std::ios::binary);
     if (!input)
-        throw std::runtime_error(
-            "Unable to read network configuration file " +
-            path.string() + ".");
-    std::string contents{
-        std::istreambuf_iterator<char>(input),
-        std::istreambuf_iterator<char>()};
+        throw std::runtime_error("Unable to read network configuration file " + path.string() +
+                                 ".");
+    std::string contents{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
     if (input.bad())
-        throw std::runtime_error(
-            "Failed while reading network configuration file " +
-            path.string() + ".");
+        throw std::runtime_error("Failed while reading network configuration file " +
+                                 path.string() + ".");
 
     bool changed = false;
     for (const auto &[placeholder, value] : replacements)
@@ -1336,8 +1212,7 @@ bool replace_file_placeholders(
         if (placeholder.empty() || value.empty())
             continue;
         std::size_t position = 0;
-        while ((position = contents.find(placeholder, position)) !=
-               std::string::npos)
+        while ((position = contents.find(placeholder, position)) != std::string::npos)
         {
             contents.replace(position, placeholder.size(), value);
             position += value.size();
@@ -1347,19 +1222,15 @@ bool replace_file_placeholders(
     if (!changed)
         return false;
 
-    std::ofstream output(
-        path, std::ios::binary | std::ios::trunc);
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
     if (!output)
-        throw std::runtime_error(
-            "Unable to update network configuration file " +
-            path.string() + ".");
-    output.write(contents.data(),
-                 static_cast<std::streamsize>(contents.size()));
+        throw std::runtime_error("Unable to update network configuration file " + path.string() +
+                                 ".");
+    output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
     output.close();
     if (!output)
-        throw std::runtime_error(
-            "Failed while writing network configuration file " +
-            path.string() + ".");
+        throw std::runtime_error("Failed while writing network configuration file " +
+                                 path.string() + ".");
     return true;
 }
 
@@ -1369,9 +1240,8 @@ bool replace_file_placeholders(
 /// @param plan Plan metadata and optional network values.
 /// @return None.
 /// @throws std::runtime_error If a target network file cannot be inspected or updated.
-void apply_systemd_network_overrides(
-    const std::filesystem::path &rootfs,
-    const core::BuildPlan &plan)
+void apply_systemd_network_overrides(const std::filesystem::path &rootfs,
+                                     const core::BuildPlan &plan)
 {
     if (plan.init_system != "systemd")
         return;
@@ -1379,83 +1249,62 @@ void apply_systemd_network_overrides(
     const core::SystemConfig &system = plan.system;
     std::vector<std::pair<std::string, std::string>> network_replacements;
     if (!system.network_device.empty())
-        network_replacements.emplace_back(
-            "<network-device-name>", system.network_device);
+        network_replacements.emplace_back("<network-device-name>", system.network_device);
     if (!system.ip_address.empty())
     {
-        network_replacements.emplace_back(
-            "192.168.0.2/24", system.ip_address);
-        network_replacements.emplace_back(
-            "192.168.0.2", system.ip_address);
+        network_replacements.emplace_back("192.168.0.2/24", system.ip_address);
+        network_replacements.emplace_back("192.168.0.2", system.ip_address);
     }
     if (!system.gateway.empty())
-        network_replacements.emplace_back(
-            "192.168.0.1", system.gateway);
+        network_replacements.emplace_back("192.168.0.1", system.gateway);
 
     if (!network_replacements.empty())
     {
-        const std::filesystem::path network_directory =
-            rootfs / "etc" / "systemd" / "network";
+        const std::filesystem::path network_directory = rootfs / "etc" / "systemd" / "network";
         std::error_code directory_error;
         const std::filesystem::file_status directory_status =
-            std::filesystem::symlink_status(
-                network_directory, directory_error);
-        if (directory_error != std::errc::no_such_file_or_directory &&
-            directory_error)
+            std::filesystem::symlink_status(network_directory, directory_error);
+        if (directory_error != std::errc::no_such_file_or_directory && directory_error)
         {
-            throw std::runtime_error(
-                "Unable to inspect systemd network directory " +
-                network_directory.string() + ": " +
-                directory_error.message());
+            throw std::runtime_error("Unable to inspect systemd network directory " +
+                                     network_directory.string() + ": " + directory_error.message());
         }
-        if (!directory_error &&
-            std::filesystem::is_directory(directory_status))
+        if (!directory_error && std::filesystem::is_directory(directory_status))
         {
             std::filesystem::directory_iterator current(
-                network_directory,
-                std::filesystem::directory_options::none,
-                directory_error);
+                network_directory, std::filesystem::directory_options::none, directory_error);
             if (directory_error)
-                throw std::runtime_error(
-                    "Unable to list systemd network directory " +
-                    network_directory.string() + ": " +
-                    directory_error.message());
+                throw std::runtime_error("Unable to list systemd network directory " +
+                                         network_directory.string() + ": " +
+                                         directory_error.message());
             const std::filesystem::directory_iterator end;
             while (current != end)
             {
                 if (current->path().extension() == ".network")
                 {
-                    (void)replace_file_placeholders(
-                        current->path(), network_replacements);
+                    (void)replace_file_placeholders(current->path(), network_replacements);
                 }
                 current.increment(directory_error);
                 if (directory_error)
                     throw std::runtime_error(
                         "Unable to continue listing systemd network directory " +
-                        network_directory.string() + ": " +
-                        directory_error.message());
+                        network_directory.string() + ": " + directory_error.message());
             }
         }
     }
 
     std::vector<std::pair<std::string, std::string>> resolver_replacements;
     if (!system.dns_server.empty())
-        resolver_replacements.emplace_back(
-            "192.168.0.1", system.dns_server);
+        resolver_replacements.emplace_back("192.168.0.1", system.dns_server);
     if (!system.domain_name.empty())
-        resolver_replacements.emplace_back(
-            "<Your Domain Name>", system.domain_name);
+        resolver_replacements.emplace_back("<Your Domain Name>", system.domain_name);
     if (!resolver_replacements.empty())
     {
-        (void)replace_file_placeholders(
-            rootfs / "etc" / "resolv.conf",
-            resolver_replacements);
+        (void)replace_file_placeholders(rootfs / "etc" / "resolv.conf", resolver_replacements);
     }
 }
 
-bool is_default_hosts_file(
-    const std::filesystem::path &path,
-    const std::string &hostname)
+bool is_default_hosts_file(const std::filesystem::path &path, const std::string &hostname)
 {
     std::ifstream input(path);
     if (!input)
@@ -1472,14 +1321,12 @@ bool is_default_hosts_file(
             tokens.push_back(std::move(token));
         if (tokens.empty() || tokens.front().starts_with("#"))
             continue;
-        if ((tokens.size() == 2 || tokens.size() == 3) &&
-            tokens[0] == "127.0.0.1" && tokens[1] == "localhost" &&
-            (tokens.size() == 2 || tokens[2] == hostname))
+        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[0] == "127.0.0.1" &&
+            tokens[1] == "localhost" && (tokens.size() == 2 || tokens[2] == hostname))
         {
             has_ipv4_localhost = true;
         }
-        else if (tokens.size() == 2 && tokens[0] == "::1" &&
-                 tokens[1] == "localhost")
+        else if (tokens.size() == 2 && tokens[0] == "::1" && tokens[1] == "localhost")
         {
             has_ipv6_localhost = true;
         }
@@ -1544,12 +1391,9 @@ std::string fstab_field(std::string_view value)
 /// @param plan Plan containing system identity and network settings.
 /// @return None.
 /// @throws std::runtime_error If configuration values are unsafe or files cannot be written.
-void write_system_configuration(
-    const std::filesystem::path &rootfs,
-    const core::BuildPlan &plan)
+void write_system_configuration(const std::filesystem::path &rootfs, const core::BuildPlan &plan)
 {
-    const std::filesystem::path canonical_rootfs =
-        std::filesystem::weakly_canonical(rootfs);
+    const std::filesystem::path canonical_rootfs = std::filesystem::weakly_canonical(rootfs);
     if (canonical_rootfs == canonical_rootfs.root_path())
         throw std::runtime_error(
             "Refusing to write target system configuration into the host root directory.");
@@ -1559,56 +1403,53 @@ void write_system_configuration(
     const std::string timezone = system.timezone.empty() ? "UTC" : system.timezone;
     const std::string locale = system.locale.empty() ? "C.UTF-8" : system.locale;
     const std::string keymap = system.keymap.empty() ? "us" : system.keymap;
-    const std::string root_device =
-        system.root_device.empty() ? "/dev/sda2" : system.root_device;
-    const std::string root_fstype =
-        system.root_fstype.empty() ? "ext4" : system.root_fstype;
+    const std::string root_device = system.root_device.empty() ? "/dev/sda2" : system.root_device;
+    const std::string root_fstype = system.root_fstype.empty() ? "ext4" : system.root_fstype;
     const std::filesystem::path timezone_relative(timezone);
     if (timezone_relative.is_absolute() ||
         std::any_of(timezone_relative.begin(), timezone_relative.end(),
-                    [](const std::filesystem::path &part)
-                    { return part == ".."; }))
+                    [](const std::filesystem::path &part) { return part == ".."; }))
         throw std::runtime_error("Configured timezone must be a relative zoneinfo path.");
     const std::filesystem::path zoneinfo =
         rootfs / "usr" / "share" / "zoneinfo" / timezone_relative;
     if (std::any_of(hostname.begin(), hostname.end(),
-                    [](unsigned char ch)
-                    { return !std::isalnum(ch) && ch != '-' && ch != '.'; }))
+                    [](unsigned char ch) { return !std::isalnum(ch) && ch != '-' && ch != '.'; }))
         throw std::runtime_error(
             "Configured hostname must contain only letters, digits, dots, and hyphens.");
-    for (const auto &[value, name] : {
-             std::pair<std::string_view, std::string_view>{hostname, "hostname"},
-             {timezone, "timezone"}, {locale, "locale"}, {keymap, "keymap"},
-             {root_device, "root device"}, {root_fstype, "root filesystem type"},
-             {system.network_device, "network device"},
-             {system.ip_address, "IP address"},
-             {system.gateway, "gateway"},
-             {system.dns_server, "DNS server"},
-             {system.domain_name, "domain name"}})
+    for (const auto &[value, name] :
+         {std::pair<std::string_view, std::string_view>{hostname, "hostname"},
+          {timezone, "timezone"},
+          {locale, "locale"},
+          {keymap, "keymap"},
+          {root_device, "root device"},
+          {root_fstype, "root filesystem type"},
+          {system.network_device, "network device"},
+          {system.ip_address, "IP address"},
+          {system.gateway, "gateway"},
+          {system.dns_server, "DNS server"},
+          {system.domain_name, "domain name"}})
     {
         if (value.find_first_of("\r\n") != std::string_view::npos)
-            throw std::runtime_error(
-                "Configured " + std::string(name) + " must be single-line.");
+            throw std::runtime_error("Configured " + std::string(name) + " must be single-line.");
     }
 
     const std::filesystem::path etc = rootfs / "etc";
     write_file_if_missing(etc / "hostname", hostname + "\n");
-    write_file_if_missing(
-        etc / "profile",
-        "if [ -d /etc/profile.d ]; then\n"
-        "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
-        "    if [ -r \"$_alfs_profile\" ]; then\n"
-        "      . \"$_alfs_profile\" || true\n"
-        "    fi\n"
-        "  done\n"
-        "  unset _alfs_profile\n"
-        "fi\n");
+    write_file_if_missing(etc / "profile", "if [ -d /etc/profile.d ]; then\n"
+                                           "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
+                                           "    if [ -r \"$_alfs_profile\" ]; then\n"
+                                           "      . \"$_alfs_profile\" || true\n"
+                                           "    fi\n"
+                                           "  done\n"
+                                           "  unset _alfs_profile\n"
+                                           "fi\n");
 
     const std::filesystem::path hosts = etc / "hosts";
-    const std::string hosts_contents =
-        "127.0.0.1 localhost\n"
-        "127.0.1.1 " + hostname + "\n"
-        "::1 localhost\n";
+    const std::string hosts_contents = "127.0.0.1 localhost\n"
+                                       "127.0.1.1 " +
+                                       hostname +
+                                       "\n"
+                                       "::1 localhost\n";
     if (!has_path_entry(hosts))
         write_file_if_missing(hosts, hosts_contents);
     else
@@ -1616,9 +1457,8 @@ void write_system_configuration(
         std::error_code status_error;
         const auto status = std::filesystem::symlink_status(hosts, status_error);
         if (status_error)
-            throw std::runtime_error(
-                "Unable to inspect hosts file " + hosts.string() + ": " +
-                status_error.message());
+            throw std::runtime_error("Unable to inspect hosts file " + hosts.string() + ": " +
+                                     status_error.message());
         if (status.type() == std::filesystem::file_type::regular &&
             is_default_hosts_file(hosts, hostname))
         {
@@ -1634,36 +1474,30 @@ void write_system_configuration(
 
     write_file_if_missing(etc / "locale.conf", "LANG=" + locale + "\n");
     write_file_if_missing(etc / "vconsole.conf", "KEYMAP=" + keymap + "\n");
-    write_file_if_missing(
-        etc / "os-release",
-        "NAME=" + os_release_quoted(plan.distro_name) + "\n" +
-            "ID=" + release_id(plan.distro_name) + "\n" +
-            "PRETTY_NAME=" +
-            os_release_quoted(plan.distro_name + " (" + plan.profile + ")") + "\n");
+    write_file_if_missing(etc / "os-release",
+                          "NAME=" + os_release_quoted(plan.distro_name) + "\n" +
+                              "ID=" + release_id(plan.distro_name) + "\n" + "PRETTY_NAME=" +
+                              os_release_quoted(plan.distro_name + " (" + plan.profile + ")") +
+                              "\n");
     write_file_if_missing(
         etc / "lsb-release",
         "DISTRIB_ID=" + os_release_quoted(plan.distro_name) + "\n" +
             "DISTRIB_RELEASE=\"rolling\"\n" +
-            "DISTRIB_CODENAME=" + os_release_quoted(plan.profile) + "\n" +
-            "DISTRIB_DESCRIPTION=" +
+            "DISTRIB_CODENAME=" + os_release_quoted(plan.profile) + "\n" + "DISTRIB_DESCRIPTION=" +
             os_release_quoted(plan.distro_name + " (" + plan.profile + ")") + "\n");
-    write_file_if_missing(
-        etc / "shells",
-        "/bin/sh\n"
-        "/bin/bash\n");
-    write_file_if_missing(
-        etc / "inputrc",
-        "set bell-style none\n"
-        "set meta-flag on\n"
-        "set input-meta on\n"
-        "set convert-meta off\n"
-        "set output-meta on\n"
-        "set completion-ignore-case on\n");
+    write_file_if_missing(etc / "shells", "/bin/sh\n"
+                                          "/bin/bash\n");
+    write_file_if_missing(etc / "inputrc", "set bell-style none\n"
+                                           "set meta-flag on\n"
+                                           "set input-meta on\n"
+                                           "set convert-meta off\n"
+                                           "set output-meta on\n"
+                                           "set completion-ignore-case on\n");
     write_file_if_missing(
         etc / "fstab",
         "# file system  mount-point  type     options                 dump fsck\n" +
-            fstab_field(root_device) + "  /         " +
-            fstab_field(root_fstype) + "  defaults                1    1\n" +
+            fstab_field(root_device) + "  /         " + fstab_field(root_fstype) +
+            "  defaults                1    1\n" +
             "proc            /proc        proc     nosuid,noexec,nodev     0    0\n"
             "sysfs           /sys         sysfs    nosuid,noexec,nodev     0    0\n"
             "devpts          /dev/pts     devpts   gid=5,mode=620          0    0\n"
@@ -1675,16 +1509,14 @@ void write_system_configuration(
     {
         std::filesystem::create_directories(etc);
         std::filesystem::create_symlink(
-            std::filesystem::path("/usr/share/zoneinfo") / timezone_relative,
-            localtime);
+            std::filesystem::path("/usr/share/zoneinfo") / timezone_relative, localtime);
     }
     apply_systemd_network_overrides(rootfs, plan);
 }
 
 bool is_kernel_node(const core::PackageNode &node)
 {
-    return node.xml_id == "ch-bootable-kernel" ||
-           node.node_id == "ch-bootable-kernel" ||
+    return node.xml_id == "ch-bootable-kernel" || node.node_id == "ch-bootable-kernel" ||
            node.node_id.ends_with(":ch-bootable-kernel");
 }
 
@@ -1695,8 +1527,7 @@ bool is_make_command(std::string_view command)
         return false;
     const std::string_view trimmed = command.substr(first);
     return trimmed.starts_with("make") &&
-           (trimmed.size() == 4 ||
-            std::isspace(static_cast<unsigned char>(trimmed[4])));
+           (trimmed.size() == 4 || std::isspace(static_cast<unsigned char>(trimmed[4])));
 }
 
 /// @brief Converts a tar member name or chroot path to an absolute rootfs key.
@@ -1720,8 +1551,7 @@ std::string normalize_archive_path(std::string_view path)
             return {};
     }
     std::string normalized_string = normalized.generic_string();
-    while (!normalized_string.empty() &&
-           normalized_string.back() == '/')
+    while (!normalized_string.empty() && normalized_string.back() == '/')
         normalized_string.pop_back();
     if (normalized_string.empty() || normalized_string == ".")
         return "/";
@@ -1735,8 +1565,8 @@ std::string normalize_archive_path(std::string_view path)
 /// @throws None.
 bool is_excluded_ownership_path(std::string_view path)
 {
-    return path == "/sources" || path.starts_with("/sources/") ||
-           path == "/tmp" || path.starts_with("/tmp/");
+    return path == "/sources" || path.starts_with("/sources/") || path == "/tmp" ||
+           path.starts_with("/tmp/");
 }
 
 /// @brief Parses an unsigned decimal account ID without accepting trailing text.
@@ -1749,10 +1579,8 @@ bool parse_decimal_id(std::string_view text, std::uint64_t &value)
 {
     if (text.empty())
         return false;
-    const auto result =
-        std::from_chars(text.data(), text.data() + text.size(), value);
-    return result.ec == std::errc{} &&
-           result.ptr == text.data() + text.size();
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+    return result.ec == std::errc{} && result.ptr == text.data() + text.size();
 }
 
 /// @brief Loads the last valid UID/GID entry for each existing rootfs path.
@@ -1761,9 +1589,8 @@ bool parse_decimal_id(std::string_view text, std::uint64_t &value)
 /// @param rootfs Target root filesystem used to filter stale entries.
 /// @return Ownership entries keyed by normalized in-chroot path.
 /// @throws std::runtime_error If a map row is malformed or cannot be read.
-std::map<std::string, ArchiveOwnership> load_ownership_map(
-    const std::filesystem::path &ownership_log,
-    const std::filesystem::path &rootfs)
+std::map<std::string, ArchiveOwnership>
+load_ownership_map(const std::filesystem::path &ownership_log, const std::filesystem::path &rootfs)
 {
     std::map<std::string, ArchiveOwnership> ownership;
     std::error_code status_error;
@@ -1773,57 +1600,42 @@ std::map<std::string, ArchiveOwnership> load_ownership_map(
         log_status.type() == std::filesystem::file_type::not_found)
         return ownership;
     if (status_error)
-        throw std::runtime_error(
-            "Unable to inspect ownership map " + ownership_log.string() +
-            ": " + status_error.message());
+        throw std::runtime_error("Unable to inspect ownership map " + ownership_log.string() +
+                                 ": " + status_error.message());
     if (!std::filesystem::is_regular_file(log_status))
-        throw std::runtime_error(
-            "Ownership map is not a regular file: " +
-            ownership_log.string());
+        throw std::runtime_error("Ownership map is not a regular file: " + ownership_log.string());
 
     std::ifstream input(ownership_log);
     if (!input)
-        throw std::runtime_error(
-            "Unable to read ownership map " + ownership_log.string());
-    const std::filesystem::path canonical_rootfs =
-        std::filesystem::weakly_canonical(rootfs);
+        throw std::runtime_error("Unable to read ownership map " + ownership_log.string());
+    const std::filesystem::path canonical_rootfs = std::filesystem::weakly_canonical(rootfs);
     std::string line;
     std::size_t line_number = 0;
     while (std::getline(input, line))
     {
         ++line_number;
         const std::size_t uid_separator = line.find('\t');
-        const std::size_t gid_separator =
-            uid_separator == std::string::npos
-                ? std::string::npos
-                : line.find('\t', uid_separator + 1);
-        if (uid_separator == std::string::npos ||
-            gid_separator == std::string::npos ||
+        const std::size_t gid_separator = uid_separator == std::string::npos
+                                              ? std::string::npos
+                                              : line.find('\t', uid_separator + 1);
+        if (uid_separator == std::string::npos || gid_separator == std::string::npos ||
             line.find('\t', gid_separator + 1) != std::string::npos)
-            throw std::runtime_error(
-                "Malformed ownership map row " +
-                std::to_string(line_number) + ".");
+            throw std::runtime_error("Malformed ownership map row " + std::to_string(line_number) +
+                                     ".");
 
         ArchiveOwnership entry;
         if (!parse_decimal_id(
-                std::string_view(line).substr(
-                    uid_separator + 1,
-                    gid_separator - uid_separator - 1),
+                std::string_view(line).substr(uid_separator + 1, gid_separator - uid_separator - 1),
                 entry.uid) ||
-            !parse_decimal_id(
-                std::string_view(line).substr(gid_separator + 1),
-                entry.gid))
-            throw std::runtime_error(
-                "Invalid numeric ID in ownership map row " +
-                std::to_string(line_number) + ".");
+            !parse_decimal_id(std::string_view(line).substr(gid_separator + 1), entry.gid))
+            throw std::runtime_error("Invalid numeric ID in ownership map row " +
+                                     std::to_string(line_number) + ".");
 
         const std::string path =
-            normalize_archive_path(std::string_view(line).substr(
-                0, uid_separator));
+            normalize_archive_path(std::string_view(line).substr(0, uid_separator));
         if (path.empty() || is_excluded_ownership_path(path))
             continue;
-        const std::filesystem::path relative_path =
-            std::filesystem::path(path).relative_path();
+        const std::filesystem::path relative_path = std::filesystem::path(path).relative_path();
         const std::filesystem::path target = rootfs / relative_path;
         std::error_code target_error;
         const std::filesystem::file_status target_status =
@@ -1832,30 +1644,24 @@ std::map<std::string, ArchiveOwnership> load_ownership_map(
             target_status.type() == std::filesystem::file_type::not_found)
             continue;
         if (target_error)
-            throw std::runtime_error(
-                "Unable to inspect ownership target " + target.string() +
-                ": " + target_error.message());
-        if (!std::filesystem::exists(target_status) &&
-            !std::filesystem::is_symlink(target_status))
+            throw std::runtime_error("Unable to inspect ownership target " + target.string() +
+                                     ": " + target_error.message());
+        if (!std::filesystem::exists(target_status) && !std::filesystem::is_symlink(target_status))
             continue;
 
         std::error_code parent_error;
         const std::filesystem::path canonical_parent =
-            std::filesystem::weakly_canonical(
-                target.parent_path(), parent_error);
+            std::filesystem::weakly_canonical(target.parent_path(), parent_error);
         if (parent_error)
             continue;
         const std::filesystem::path relative_parent =
             canonical_parent.lexically_relative(canonical_rootfs);
-        if (relative_parent.empty() ||
-            *relative_parent.begin() == "..")
+        if (relative_parent.empty() || *relative_parent.begin() == "..")
             continue;
         ownership.insert_or_assign(path, entry);
     }
     if (input.bad())
-        throw std::runtime_error(
-            "Failed while reading ownership map " +
-            ownership_log.string());
+        throw std::runtime_error("Failed while reading ownership map " + ownership_log.string());
     return ownership;
 }
 
@@ -1867,8 +1673,7 @@ std::map<std::string, ArchiveOwnership> load_ownership_map(
 /// @param ownership_log TSV map emitted by root-context sandbox commands.
 /// @return None.
 /// @throws std::runtime_error If tar creation, ownership rewriting, or compression fails.
-void export_rootfs(const core::BuildPlan &plan,
-                   const std::filesystem::path &rootfs,
+void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &rootfs,
                    const std::filesystem::path &output_file,
                    const std::filesystem::path &ownership_log)
 {
@@ -1882,8 +1687,7 @@ void export_rootfs(const core::BuildPlan &plan,
 
     const std::map<std::string, ArchiveOwnership> ownership =
         load_ownership_map(ownership_log, rootfs);
-    const ArchiveAccountNames account_names =
-        load_archive_account_names(rootfs);
+    const ArchiveAccountNames account_names = load_archive_account_names(rootfs);
 
     const fs::path staging_dir =
         output_file.parent_path() /
@@ -1894,12 +1698,11 @@ void export_rootfs(const core::BuildPlan &plan,
         throw std::runtime_error("Unable to create temporary output directory: " +
                                  std::string(std::strerror(errno)));
     const fs::path metadata_path = staging_dir / "ALFS-BUILD.json";
-    const nlohmann::json metadata = {
-        {"schema_version", plan.schema_version},
-        {"distribution", plan.distro_name},
-        {"profile", plan.profile},
-        {"target_arch", plan.target_arch},
-        {"book_revisions", plan.book_revisions}};
+    const nlohmann::json metadata = {{"schema_version", plan.schema_version},
+                                     {"distribution", plan.distro_name},
+                                     {"profile", plan.profile},
+                                     {"target_arch", plan.target_arch},
+                                     {"book_revisions", plan.book_revisions}};
     std::ofstream metadata_file(metadata_path);
     if (!metadata_file)
     {
@@ -1983,12 +1786,9 @@ void export_rootfs(const core::BuildPlan &plan,
 /// @return None.
 /// @throws std::runtime_error If filenames are unsafe, checksums fail, or source
 /// preparation fails.
-void prepare_node_artifacts(
-    const core::PackageNode &node,
-    const BuildOptions &options)
+void prepare_node_artifacts(const core::PackageNode &node, const BuildOptions &options)
 {
-    std::map<std::string, std::vector<const core::SourceArtifact *>>
-        artifact_references;
+    std::map<std::string, std::vector<const core::SourceArtifact *>> artifact_references;
     for (const core::SourceArtifact &artifact : node.artifacts)
     {
         if (artifact.filename.empty())
@@ -1998,8 +1798,7 @@ void prepare_node_artifacts(
         if (artifact.filename.find("..") != std::string::npos ||
             artifact.filename.find('/') != std::string::npos)
         {
-            throw std::runtime_error(
-                "Unsafe source artifact filename: " + artifact.filename);
+            throw std::runtime_error("Unsafe source artifact filename: " + artifact.filename);
         }
         artifact_references[artifact.filename].push_back(&artifact);
     }
@@ -2012,9 +1811,8 @@ void prepare_node_artifacts(
         {
             if (!std::filesystem::is_regular_file(destination))
             {
-                throw std::runtime_error(
-                    "Source artifact is not a regular file: " +
-                    destination.string());
+                throw std::runtime_error("Source artifact is not a regular file: " +
+                                         destination.string());
             }
             for (const core::SourceArtifact *artifact : references)
             {
@@ -2025,12 +1823,10 @@ void prepare_node_artifacts(
 
         if (!options.source_cache_dir.empty())
         {
-            const std::filesystem::path prefetched_path =
-                options.source_cache_dir / filename;
+            const std::filesystem::path prefetched_path = options.source_cache_dir / filename;
             std::error_code prefetched_error;
             const bool prefetched_exists =
-                std::filesystem::is_regular_file(
-                    prefetched_path, prefetched_error) &&
+                std::filesystem::is_regular_file(prefetched_path, prefetched_error) &&
                 !prefetched_error;
             if (prefetched_exists)
             {
@@ -2049,47 +1845,39 @@ void prepare_node_artifacts(
 
                 if (invalid_reason.empty())
                 {
-                    copy_file_atomically(
-                        prefetched_path, destination,
-                        destination.string() + ".part");
-                    std::cout << "[CACHE] Using prefetched " << filename
-                              << '\n' << std::flush;
+                    copy_file_atomically(prefetched_path, destination,
+                                         destination.string() + ".part");
+                    std::cout << "[CACHE] Using prefetched " << filename << '\n' << std::flush;
                     continue;
                 }
-                std::cout << "[CACHE] Ignoring checksum-invalid prefetched "
-                          << filename << " (" << invalid_reason << ")\n"
+                std::cout << "[CACHE] Ignoring checksum-invalid prefetched " << filename << " ("
+                          << invalid_reason << ")\n"
                           << std::flush;
             }
         }
 
         if (!options.cache_dir.empty())
         {
-            const std::filesystem::path cache_path =
-                options.cache_dir / filename;
+            const std::filesystem::path cache_path = options.cache_dir / filename;
             std::error_code cache_status_error;
             const auto cache_status =
                 std::filesystem::symlink_status(cache_path, cache_status_error);
-            if (cache_status_error &&
-                cache_status_error != std::errc::no_such_file_or_directory)
+            if (cache_status_error && cache_status_error != std::errc::no_such_file_or_directory)
             {
-                throw std::runtime_error(
-                    "Unable to inspect cached source " + cache_path.string() +
-                    ": " + cache_status_error.message());
+                throw std::runtime_error("Unable to inspect cached source " + cache_path.string() +
+                                         ": " + cache_status_error.message());
             }
 
             const bool cache_entry_exists =
-                !cache_status_error &&
-                cache_status.type() != std::filesystem::file_type::not_found;
+                !cache_status_error && cache_status.type() != std::filesystem::file_type::not_found;
             if (cache_entry_exists)
             {
                 std::string invalid_reason;
                 std::error_code regular_file_error;
-                if (!std::filesystem::is_regular_file(
-                        cache_path, regular_file_error))
+                if (!std::filesystem::is_regular_file(cache_path, regular_file_error))
                 {
-                    invalid_reason = regular_file_error
-                                         ? regular_file_error.message()
-                                         : "cached entry is not a regular file";
+                    invalid_reason = regular_file_error ? regular_file_error.message()
+                                                        : "cached entry is not a regular file";
                 }
                 else
                 {
@@ -2112,48 +1900,39 @@ void prepare_node_artifacts(
                     std::filesystem::remove_all(cache_path, remove_error);
                     if (remove_error)
                     {
-                        throw std::runtime_error(
-                            "Unable to remove invalid cached source " +
-                            cache_path.string() + ": " + remove_error.message());
+                        throw std::runtime_error("Unable to remove invalid cached source " +
+                                                 cache_path.string() + ": " +
+                                                 remove_error.message());
                     }
-                    std::cout << "[CACHE] Invalid cached " << filename << " ("
-                              << invalid_reason << "); downloading fresh\n"
+                    std::cout << "[CACHE] Invalid cached " << filename << " (" << invalid_reason
+                              << "); downloading fresh\n"
                               << std::flush;
                 }
                 else
                 {
-                    copy_file_atomically(
-                        cache_path, destination,
-                        destination.string() + ".part");
-                    std::cout << "[CACHE] Using cached " << filename << "\n"
-                              << std::flush;
+                    copy_file_atomically(cache_path, destination, destination.string() + ".part");
+                    std::cout << "[CACHE] Using cached " << filename << "\n" << std::flush;
                     continue;
                 }
             }
         }
 
-        const auto source_reference = std::find_if(
-            references.begin(), references.end(),
-            [](const core::SourceArtifact *artifact)
-            {
-                return !artifact->url.empty();
-            });
+        const auto source_reference = std::find_if(references.begin(), references.end(),
+                                                   [](const core::SourceArtifact *artifact)
+                                                   { return !artifact->url.empty(); });
         if (source_reference == references.end())
         {
-            throw std::runtime_error(
-                "Missing source file with no download URL: " + filename);
+            throw std::runtime_error("Missing source file with no download URL: " + filename);
         }
 
         missing_artifacts.push_back(filename);
-        const std::filesystem::path part_path =
-            destination.string() + ".part";
+        const std::filesystem::path part_path = destination.string() + ".part";
         std::error_code remove_error;
         std::filesystem::remove(part_path, remove_error);
         if (remove_error)
         {
-            throw std::runtime_error(
-                "Unable to remove stale download " + part_path.string() +
-                ": " + remove_error.message());
+            throw std::runtime_error("Unable to remove stale download " + part_path.string() +
+                                     ": " + remove_error.message());
         }
     }
 
@@ -2168,128 +1947,115 @@ void prepare_node_artifacts(
     std::mutex download_output_mutex;
     std::mutex failure_mutex;
     std::exception_ptr download_failure;
-    const size_t worker_count =
-        std::min<size_t>(4, missing_artifacts.size());
+    const size_t worker_count = std::min<size_t>(4, missing_artifacts.size());
     std::vector<std::thread> workers;
     workers.reserve(worker_count);
     for (size_t worker_index = 0; worker_index < worker_count; ++worker_index)
     {
-        workers.emplace_back([&]
-        {
-            while (true)
+        workers.emplace_back(
+            [&]
             {
+                while (true)
                 {
-                    std::lock_guard lock(failure_mutex);
-                    if (download_failure)
+                    {
+                        std::lock_guard lock(failure_mutex);
+                        if (download_failure)
+                        {
+                            return;
+                        }
+                    }
+                    const size_t index = next_artifact.fetch_add(1);
+                    if (index >= missing_artifacts.size())
                     {
                         return;
                     }
-                }
-                const size_t index = next_artifact.fetch_add(1);
-                if (index >= missing_artifacts.size())
-                {
-                    return;
-                }
 
-                const std::string &filename = missing_artifacts[index];
-                const auto &references = artifact_references.at(filename);
-                const auto source_reference = std::find_if(
-                    references.begin(), references.end(),
-                    [](const core::SourceArtifact *artifact)
+                    const std::string &filename = missing_artifacts[index];
+                    const auto &references = artifact_references.at(filename);
+                    const auto source_reference =
+                        std::find_if(references.begin(), references.end(),
+                                     [](const core::SourceArtifact *artifact)
+                                     { return !artifact->url.empty(); });
+                    const std::filesystem::path destination = options.sources_dir / filename;
+                    const std::filesystem::path part_path = destination.string() + ".part";
+                    try
                     {
-                        return !artifact->url.empty();
-                    });
-                const std::filesystem::path destination =
-                    options.sources_dir / filename;
-                const std::filesystem::path part_path =
-                    destination.string() + ".part";
-                try
-                {
-                    if (source_reference == references.end())
-                    {
-                        throw std::runtime_error(
-                            "Missing source file with no download URL: " +
-                            filename);
-                    }
-                    const std::vector<std::string> candidate_urls =
-                        resolve_artifact_urls(
-                            (*source_reference)->url, options.mirrors);
-                    std::string last_candidate_error;
-                    bool downloaded_any_candidate = false;
-                    for (const std::string &candidate_url : candidate_urls)
-                    {
-                        try
+                        if (source_reference == references.end())
                         {
-                            download_artifact(
-                                node, **source_reference, candidate_url,
-                                part_path, download_output_mutex,
-                                completed_count, missing_artifacts.size());
-                            downloaded_any_candidate = true;
-                            break;
+                            throw std::runtime_error("Missing source file with no download URL: " +
+                                                     filename);
                         }
-                        catch (const std::runtime_error &candidate_error)
+                        const std::vector<std::string> candidate_urls =
+                            resolve_artifact_urls((*source_reference)->url, options.mirrors);
+                        std::string last_candidate_error;
+                        bool downloaded_any_candidate = false;
+                        for (const std::string &candidate_url : candidate_urls)
                         {
-                            last_candidate_error = candidate_error.what();
-                            std::error_code remove_error;
-                            std::filesystem::remove(part_path, remove_error);
-                            if (candidate_url != candidate_urls.back())
+                            try
                             {
-                                std::lock_guard lock(download_output_mutex);
-                                std::cout << "[FETCH] Mirror failed for "
-                                          << filename
-                                          << "; retrying upstream URL\n"
-                                          << std::flush;
+                                download_artifact(node, **source_reference, candidate_url,
+                                                  part_path, download_output_mutex, completed_count,
+                                                  missing_artifacts.size());
+                                downloaded_any_candidate = true;
+                                break;
+                            }
+                            catch (const std::runtime_error &candidate_error)
+                            {
+                                last_candidate_error = candidate_error.what();
+                                std::error_code remove_error;
+                                std::filesystem::remove(part_path, remove_error);
+                                if (candidate_url != candidate_urls.back())
+                                {
+                                    std::lock_guard lock(download_output_mutex);
+                                    std::cout << "[FETCH] Mirror failed for " << filename
+                                              << "; retrying upstream URL\n"
+                                              << std::flush;
+                                }
                             }
                         }
+                        if (!downloaded_any_candidate)
+                        {
+                            throw std::runtime_error(last_candidate_error.empty()
+                                                         ? "Unable to download " + filename + "."
+                                                         : last_candidate_error);
+                        }
+                        if (!std::filesystem::is_regular_file(part_path))
+                        {
+                            throw std::runtime_error(
+                                "Download did not produce a regular source file: " +
+                                part_path.string());
+                        }
+                        for (const core::SourceArtifact *artifact : references)
+                        {
+                            verify_artifact_checksum(*artifact, part_path);
+                        }
+                        if (!options.cache_dir.empty())
+                        {
+                            const std::filesystem::path cache_path = options.cache_dir / filename;
+                            copy_file_atomically(part_path, cache_path,
+                                                 unique_cache_temporary_path(cache_path));
+                        }
+                        std::error_code rename_error;
+                        std::filesystem::rename(part_path, destination, rename_error);
+                        if (rename_error)
+                        {
+                            throw std::runtime_error("Unable to place downloaded source " +
+                                                     filename + ": " + rename_error.message());
+                        }
                     }
-                    if (!downloaded_any_candidate)
+                    catch (...)
                     {
-                        throw std::runtime_error(
-                            last_candidate_error.empty()
-                                ? "Unable to download " + filename + "."
-                                : last_candidate_error);
-                    }
-                    if (!std::filesystem::is_regular_file(part_path))
-                    {
-                        throw std::runtime_error(
-                            "Download did not produce a regular source file: " +
-                            part_path.string());
-                    }
-                    for (const core::SourceArtifact *artifact : references)
-                    {
-                        verify_artifact_checksum(*artifact, part_path);
-                    }
-                    if (!options.cache_dir.empty())
-                    {
-                        const std::filesystem::path cache_path =
-                            options.cache_dir / filename;
-                        copy_file_atomically(
-                            part_path, cache_path,
-                            unique_cache_temporary_path(cache_path));
-                    }
-                    std::error_code rename_error;
-                    std::filesystem::rename(
-                        part_path, destination, rename_error);
-                    if (rename_error)
-                    {
-                        throw std::runtime_error(
-                            "Unable to place downloaded source " + filename +
-                            ": " + rename_error.message());
+                        std::error_code remove_error;
+                        std::filesystem::remove(part_path, remove_error);
+                        std::lock_guard lock(failure_mutex);
+                        if (!download_failure)
+                        {
+                            download_failure = std::current_exception();
+                        }
+                        return;
                     }
                 }
-                catch (...)
-                {
-                    std::error_code remove_error;
-                    std::filesystem::remove(part_path, remove_error);
-                    std::lock_guard lock(failure_mutex);
-                    if (!download_failure)
-                    {
-                        download_failure = std::current_exception();
-                    }
-                    return;
-                }
-            }
-        });
+            });
     }
     for (std::thread &worker : workers)
     {
@@ -2301,8 +2067,7 @@ void prepare_node_artifacts(
         for (const std::string &filename : missing_artifacts)
         {
             std::error_code remove_error;
-            std::filesystem::remove(
-                options.sources_dir / (filename + ".part"), remove_error);
+            std::filesystem::remove(options.sources_dir / (filename + ".part"), remove_error);
         }
         std::rethrow_exception(download_failure);
     }
@@ -2350,13 +2115,11 @@ private:
 /// @param opts Build paths and execution options; relative paths become absolute.
 /// @throws std::filesystem::filesystem_error If path normalization fails.
 Executor::Executor(BuildOptions opts)
-    : opts_(normalize_build_options(std::move(opts))),
-      jail_(opts_.rootfs_dir,
-            opts_.target_mode == TargetMode::Live
-                ? std::filesystem::path{}
-                : opts_.log_dir / "ownership-map.tsv",
-            opts_.sources_dir,
-            opts_.target_mode == TargetMode::Live)
+    : opts_(normalize_build_options(std::move(opts)))
+    , jail_(opts_.rootfs_dir,
+            opts_.target_mode == TargetMode::Live ? std::filesystem::path{}
+                                                  : opts_.log_dir / "ownership-map.tsv",
+            opts_.sources_dir, opts_.target_mode == TargetMode::Live)
 {
 }
 
@@ -2390,18 +2153,17 @@ bool Executor::overlay_tracking_available(const std::vector<std::string> &submou
         {
             std::ofstream truncate_log(probe_log, std::ios::trunc);
         }
-        const int rc = jail_.run_in_context(
-            core::ExecContext::ChrootRoot, "echo probe > /" + probe_file.string(), {},
-            std::filesystem::path("/"), "", probe_log);
+        const int rc = jail_.run_in_context(core::ExecContext::ChrootRoot,
+                                            "echo probe > /" + probe_file.string(), {},
+                                            std::filesystem::path("/"), "", probe_log);
         jail_.set_overlay_mounts({});
         std::error_code error;
-        const bool captured = std::filesystem::exists(
-            probe.mounts().front().upper / probe_file, error);
+        const bool captured =
+            std::filesystem::exists(probe.mounts().front().upper / probe_file, error);
         const bool leaked = std::filesystem::exists(opts_.rootfs_dir / probe_file, error);
         supported = rc == 0 && captured && !leaked;
         if (rc != 0)
-            reason = "sandbox exit code " + std::to_string(rc) + ", see " +
-                     probe_log.string();
+            reason = "sandbox exit code " + std::to_string(rc) + ", see " + probe_log.string();
         else if (!captured || leaked)
             reason = "the write did not land in the overlay";
         if (leaked)
@@ -2438,14 +2200,13 @@ bool Executor::overlay_tracking_available(const std::vector<std::string> &submou
 bool Executor::execute_plan(const core::BuildPlan &plan)
 {
     if (!opts_.break_at.empty() &&
-        std::find(plan.execution_order.begin(), plan.execution_order.end(),
-                  opts_.break_at) == plan.execution_order.end())
+        std::find(plan.execution_order.begin(), plan.execution_order.end(), opts_.break_at) ==
+            plan.execution_order.end())
     {
-        throw std::runtime_error(
-            "Breakpoint node '" + opts_.break_at + "' was not found in the build plan.");
+        throw std::runtime_error("Breakpoint node '" + opts_.break_at +
+                                 "' was not found in the build plan.");
     }
-    if (opts_.target_mode == TargetMode::Staged &&
-        is_host_root_directory(opts_.rootfs_dir))
+    if (opts_.target_mode == TargetMode::Staged && is_host_root_directory(opts_.rootfs_dir))
         throw std::runtime_error(
             "Refusing to use the running system's / as a staged target; use live mode.");
     if (opts_.target_mode == TargetMode::Live)
@@ -2460,11 +2221,9 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                         {
                             const auto node = plan.nodes.find(node_id);
                             return node != plan.nodes.end() &&
-                                   node->second.context ==
-                                       core::ExecContext::HostCrossUser;
+                                   node->second.context == core::ExecContext::HostCrossUser;
                         }))
-            throw std::runtime_error(
-                "Live mode cannot run cross-toolchain (host) packages.");
+            throw std::runtime_error("Live mode cannot run cross-toolchain (host) packages.");
         // A live system is not archived, and stripping every binary of
         // the running system in place is not something to do implicitly.
         opts_.no_export = true;
@@ -2476,22 +2235,19 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         }
     }
     if (opts_.package_format != PackageFormat::None && !opts_.track_files)
-        throw std::runtime_error(
-            "Binary package export requires track_files to be enabled.");
+        throw std::runtime_error("Binary package export requires track_files to be enabled.");
     if (!core::is_supported_profile(plan.profile))
         throw std::runtime_error("Build plan contains unsupported profile '" + plan.profile + "'.");
     const std::string expected_host_book =
         core::profile_uses_mlfs_base(plan.profile) ? "mlfs" : "lfs";
-    if (plan.host_requirements_book != expected_host_book ||
-        plan.host_requirements_script.empty())
-        throw std::runtime_error(
-            "Build plan is missing the profile-matched host requirements script; regenerate the plan.");
+    if (plan.host_requirements_book != expected_host_book || plan.host_requirements_script.empty())
+        throw std::runtime_error("Build plan is missing the profile-matched host requirements "
+                                 "script; regenerate the plan.");
 
     std::optional<std::filesystem::path> configured_kernel;
     if (!plan.system.kernel_config.empty())
     {
-        configured_kernel = std::filesystem::absolute(plan.system.kernel_config)
-                                .lexically_normal();
+        configured_kernel = std::filesystem::absolute(plan.system.kernel_config).lexically_normal();
         if (!std::filesystem::is_regular_file(*configured_kernel))
             throw std::runtime_error(
                 "Configured kernel .config file does not exist or is not a regular file: " +
@@ -2502,8 +2258,8 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
     const auto checkpoint_path = opts_.log_dir / "build-state.json";
     if (opts_.resume)
     {
-        progress = load_build_checkpoint(
-            checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan);
+        progress =
+            load_build_checkpoint(checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan);
     }
     if (opts_.skip_setup)
     {
@@ -2515,18 +2271,14 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
     if (!opts_.dry_run)
     {
         installed_database = load_installed_database(opts_.rootfs_dir);
-        if (const std::size_t migrated =
-                migrate_legacy_manifests(opts_.rootfs_dir, opts_.log_dir))
-            std::cout << "[MIGRATE] Moved " << migrated
-                      << " package manifests into "
+        if (const std::size_t migrated = migrate_legacy_manifests(opts_.rootfs_dir, opts_.log_dir))
+            std::cout << "[MIGRATE] Moved " << migrated << " package manifests into "
                       << manifest_store_directory(opts_.rootfs_dir).string() << '\n';
     }
-    const SnapshotScope snapshot_scope =
-        snapshot_scope_for(opts_.target_mode == TargetMode::Live);
+    const SnapshotScope snapshot_scope = snapshot_scope_for(opts_.target_mode == TargetMode::Live);
     // Separately mounted system trees below the rootfs get overlays too.
     std::vector<std::string> overlay_submounts;
-    if (!opts_.dry_run && opts_.track_files &&
-        opts_.tracking_method != TrackingMethod::Snapshot)
+    if (!opts_.dry_run && opts_.track_files && opts_.tracking_method != TrackingMethod::Snapshot)
     {
         std::ifstream mountinfo_stream("/proc/self/mountinfo");
         const std::string mountinfo((std::istreambuf_iterator<char>(mountinfo_stream)),
@@ -2535,14 +2287,11 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         const std::filesystem::path canonical_rootfs =
             std::filesystem::weakly_canonical(opts_.rootfs_dir, canonical_error);
         overlay_submounts = overlay_submount_points(
-            canonical_error ? opts_.rootfs_dir : canonical_rootfs,
-            opts_.sources_dir, mountinfo);
+            canonical_error ? opts_.rootfs_dir : canonical_rootfs, opts_.sources_dir, mountinfo);
     }
     const OptimizationPolicy optimization_policy(opts_);
     const std::string effective_test_level =
-        opts_.test_level == "none" && opts_.run_tests
-            ? "all"
-            : opts_.test_level;
+        opts_.test_level == "none" && opts_.run_tests ? "all" : opts_.test_level;
 
     if (opts_.skip_setup)
     {
@@ -2583,33 +2332,29 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         {
             std::filesystem::create_directories(opts_.cache_dir);
         }
-        save_build_progress(checkpoint_path, opts_.rootfs_dir, opts_.sources_dir,
-                            plan, progress);
+        save_build_progress(checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan, progress);
 
         if (!progress.bootstrap_completed)
         {
-            if (chmod(opts_.sources_dir.c_str(),
-                      S_IRWXU | S_IRWXG | S_IRWXO | S_ISVTX) != 0)
-                throw std::runtime_error(
-                    "Unable to set writable sticky permissions on " +
-                    opts_.sources_dir.string() + ": " + std::strerror(errno));
+            if (chmod(opts_.sources_dir.c_str(), S_IRWXU | S_IRWXG | S_IRWXO | S_ISVTX) != 0)
+                throw std::runtime_error("Unable to set writable sticky permissions on " +
+                                         opts_.sources_dir.string() + ": " + std::strerror(errno));
 
             for (const std::string &command : plan.bootstrap_layout_commands)
             {
                 std::cout << "[BOOTSTRAP] " << command << "\n";
-                const int rc = jail_.run_in_context(
-                    core::ExecContext::HostCrossUser, command, {},
-                    opts_.rootfs_dir, plan.host_cross_env_script);
+                const int rc = jail_.run_in_context(core::ExecContext::HostCrossUser, command, {},
+                                                    opts_.rootfs_dir, plan.host_cross_env_script);
                 if (rc != 0)
                 {
-                    std::cerr << "[ERROR] Chapter 4 directory setup failed with exit code "
-                              << rc << "\n";
+                    std::cerr << "[ERROR] Chapter 4 directory setup failed with exit code " << rc
+                              << "\n";
                     return false;
                 }
             }
             progress.bootstrap_completed = true;
-            save_build_progress(checkpoint_path, opts_.rootfs_dir,
-                                opts_.sources_dir, plan, progress);
+            save_build_progress(checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan,
+                                progress);
         }
     }
 
@@ -2626,20 +2371,17 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             }
             else
             {
-                save_build_progress(checkpoint_path, opts_.rootfs_dir,
-                                    opts_.sources_dir, plan, progress);
-                std::cout << "[BREAK] Stopping before " << node_id
-                          << " as requested\n";
+                save_build_progress(checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan,
+                                    progress);
+                std::cout << "[BREAK] Stopping before " << node_id << " as requested\n";
             }
             return true;
         }
         const auto &node = plan.nodes.at(node_id);
-        const std::optional<core::PackageNode> optimized_node =
-            optimization_policy.apply(node);
-        const core::PackageNode &effective_node =
-            optimized_node ? *optimized_node : node;
-        const bool run_tests_for_node = should_run_tests_for_node(
-            effective_node, effective_test_level);
+        const std::optional<core::PackageNode> optimized_node = optimization_policy.apply(node);
+        const core::PackageNode &effective_node = optimized_node ? *optimized_node : node;
+        const bool run_tests_for_node =
+            should_run_tests_for_node(effective_node, effective_test_level);
         const bool kernel_node = is_kernel_node(node);
 
         if (node.context != core::ExecContext::HostCrossUser)
@@ -2657,19 +2399,18 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             {
                 for (const std::string &command : plan.chroot_setup_commands)
                 {
-                    const int rc = jail_.run_in_context(
-                        core::ExecContext::ChrootRoot, command, {},
-                        std::filesystem::path("/"));
+                    const int rc = jail_.run_in_context(core::ExecContext::ChrootRoot, command, {},
+                                                        std::filesystem::path("/"));
                     if (rc != 0)
                     {
-                        std::cerr << "[ERROR] Chapter 7 chroot setup failed with exit code "
-                                  << rc << "\n";
+                        std::cerr << "[ERROR] Chapter 7 chroot setup failed with exit code " << rc
+                                  << "\n";
                         return false;
                     }
                 }
                 progress.chroot_setup_completed = true;
-                save_build_progress(checkpoint_path, opts_.rootfs_dir,
-                                    opts_.sources_dir, plan, progress);
+                save_build_progress(checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan,
+                                    progress);
             }
 
             if (opts_.save_temp_system && !progress.temp_system_saved)
@@ -2684,13 +2425,11 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                 {
                     std::cout << "[SNAPSHOT] Saving temporary system archive to "
                               << opts_.temp_system_output << "...\n";
-                    export_rootfs(
-                        plan, opts_.rootfs_dir, opts_.temp_system_output,
-                        opts_.log_dir / "ownership-map.tsv");
+                    export_rootfs(plan, opts_.rootfs_dir, opts_.temp_system_output,
+                                  opts_.log_dir / "ownership-map.tsv");
                     progress.temp_system_saved = true;
-                    save_build_progress(
-                        checkpoint_path, opts_.rootfs_dir,
-                        opts_.sources_dir, plan, progress);
+                    save_build_progress(checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan,
+                                        progress);
                 }
             }
         }
@@ -2707,8 +2446,8 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             {
                 write_system_configuration(opts_.rootfs_dir, plan);
                 progress.system_config_completed = true;
-                save_build_progress(checkpoint_path, opts_.rootfs_dir,
-                                    opts_.sources_dir, plan, progress);
+                save_build_progress(checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan,
+                                    progress);
             }
         }
 
@@ -2716,58 +2455,51 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         const bool has_saved_node = saved_node != progress.packages.end();
         const nlohmann::json previous_state =
             has_saved_node ? saved_node.value() : nlohmann::json::object();
-        const bool dependency_rebuilt = opts_.cascade_rebuild &&
-            std::any_of(
-                node.resolved_dependencies.begin(), node.resolved_dependencies.end(),
-                [&](const std::string &dependency)
-                { return rebuilt_nodes.contains(dependency); });
-        const bool run_tests_enabled = has_saved_node &&
-            !previous_state.value("run_tests", false) && run_tests_for_node;
-        const bool force_reinstall = std::find(
-            opts_.reinstall_packages.begin(), opts_.reinstall_packages.end(),
-            node_id) != opts_.reinstall_packages.end();
+        const bool dependency_rebuilt =
+            opts_.cascade_rebuild &&
+            std::any_of(node.resolved_dependencies.begin(), node.resolved_dependencies.end(),
+                        [&](const std::string &dependency)
+                        { return rebuilt_nodes.contains(dependency); });
+        const bool run_tests_enabled =
+            has_saved_node && !previous_state.value("run_tests", false) && run_tests_for_node;
+        const bool force_reinstall =
+            std::find(opts_.reinstall_packages.begin(), opts_.reinstall_packages.end(), node_id) !=
+            opts_.reinstall_packages.end();
         const std::string effective_env_preamble =
             node.env_preamble.empty() ? plan.host_cross_env_script : node.env_preamble;
-        const std::string inherited_env =
-            node.context == core::ExecContext::HostCrossUser
-                ? effective_env_preamble
-                : std::string{};
-        const std::string node_hash =
-            effective_node.compute_node_hash(inherited_env);
-        const bool unchanged_completed = has_saved_node &&
-            previous_state.value("status", std::string{}) == "completed" &&
+        const std::string inherited_env = node.context == core::ExecContext::HostCrossUser
+                                              ? effective_env_preamble
+                                              : std::string{};
+        const std::string node_hash = effective_node.compute_node_hash(inherited_env);
+        const bool unchanged_completed =
+            has_saved_node && previous_state.value("status", std::string{}) == "completed" &&
             previous_state.value("node_hash", std::string{}) == node_hash &&
             previous_state.value("run_tests", false) == run_tests_for_node;
 
-        if (opts_.resume && unchanged_completed && !dependency_rebuilt &&
-            !force_reinstall)
+        if (opts_.resume && unchanged_completed && !dependency_rebuilt && !force_reinstall)
         {
             std::cout << "[SKIP]  " << node.node_id << " already completed\n";
             if (!opts_.dry_run)
             {
-                record_installed_package(
-                    opts_.rootfs_dir, installed_database, plan, effective_node,
-                    node_hash, opts_.explicit_install_packages, true);
+                record_installed_package(opts_.rootfs_dir, installed_database, plan, effective_node,
+                                         node_hash, opts_.explicit_install_packages, true);
             }
             continue;
         }
 
         rebuilt_nodes.insert(node_id);
-        const bool has_package_units = std::any_of(
-            node.steps.begin(), node.steps.end(),
-            [](const core::BuildStep &step)
-            { return step.resume_unit.starts_with("package:"); });
+        const bool has_package_units =
+            std::any_of(node.steps.begin(), node.steps.end(), [](const core::BuildStep &step)
+                        { return step.resume_unit.starts_with("package:"); });
         // Grouped pages (package:<member> units) unpack every member
         // themselves inside their loop (tar -xf $package / $file /
         // $longpackage, ...), so no single primary archive is extracted.
         const bool self_extracting_package_group = has_package_units;
-        const bool has_resume_units = std::any_of(
-            node.steps.begin(), node.steps.end(),
-            [](const core::BuildStep &step)
-            { return !step.resume_unit.empty(); });
+        const bool has_resume_units =
+            std::any_of(node.steps.begin(), node.steps.end(),
+                        [](const core::BuildStep &step) { return !step.resume_unit.empty(); });
         const std::string build_label = has_saved_node ? "REBUILD" : "BUILD";
-        std::cout << "[" << build_label << "] " << node.node_id
-                  << " (" << node.name << ")\n";
+        std::cout << "[" << build_label << "] " << node.node_id << " (" << node.name << ")\n";
 
         nlohmann::json node_state = previous_state;
         if (!node_state.is_object())
@@ -2788,12 +2520,12 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                 const auto &step = node.steps[step_index];
                 if (step.resume_unit.empty())
                     continue;
-                const std::string step_hash =
-                    effective_node.compute_step_hash(step, inherited_env);
+                const std::string step_hash = effective_node.compute_step_hash(step, inherited_env);
                 const auto &saved_units = node_state["units"];
                 const bool unit_is_complete =
                     saved_units.contains(step.resume_unit) &&
-                    saved_units.at(step.resume_unit).value("status", std::string{}) == "completed" &&
+                    saved_units.at(step.resume_unit).value("status", std::string{}) ==
+                        "completed" &&
                     saved_units.at(step.resume_unit).value("node_hash", std::string{}) == step_hash;
                 if (!unit_is_complete)
                 {
@@ -2803,20 +2535,19 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             }
             if (dependency_rebuilt || run_tests_enabled || force_reinstall)
             {
-                const auto first_unit = std::find_if(
-                    node.steps.begin(), node.steps.end(),
-                    [&](const core::BuildStep &step)
-                    {
-                        return has_package_units
-                                   ? step.resume_unit.starts_with("package:")
-                                   : !step.resume_unit.empty();
-                    });
+                const auto first_unit =
+                    std::find_if(node.steps.begin(), node.steps.end(),
+                                 [&](const core::BuildStep &step)
+                                 {
+                                     return has_package_units
+                                                ? step.resume_unit.starts_with("package:")
+                                                : !step.resume_unit.empty();
+                                 });
                 if (first_unit != node.steps.end())
                 {
                     first_invalid_step = std::min(
                         first_invalid_step,
-                        static_cast<size_t>(
-                            std::distance(node.steps.begin(), first_unit)));
+                        static_cast<size_t>(std::distance(node.steps.begin(), first_unit)));
                 }
             }
         }
@@ -2824,8 +2555,8 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         const auto persist_node_state = [&]
         {
             progress.packages[node_id] = node_state;
-            save_build_progress(checkpoint_path, opts_.rootfs_dir,
-                                opts_.sources_dir, plan, progress);
+            save_build_progress(checkpoint_path, opts_.rootfs_dir, opts_.sources_dir, plan,
+                                progress);
         };
         if (!opts_.dry_run)
             persist_node_state();
@@ -2858,10 +2589,18 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             std::size_t pos = 0;
             while ((pos = command.find("meson setup", pos)) != std::string::npos)
             {
-                const bool left_boundary = pos == 0 || std::string(" \t\r\n;&|(").find(command[pos - 1]) != std::string::npos;
+                const bool left_boundary =
+                    pos == 0 ||
+                    std::string(" \t\r\n;&|(").find(command[pos - 1]) != std::string::npos;
                 const std::size_t token_end = pos + 11;
-                const bool right_boundary = token_end == command.size() || std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
-                if (!left_boundary || !right_boundary) { pos = token_end; continue; }
+                const bool right_boundary =
+                    token_end == command.size() ||
+                    std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
+                if (!left_boundary || !right_boundary)
+                {
+                    pos = token_end;
+                    continue;
+                }
                 const std::size_t limit = find_simple_command_end(command, pos);
                 const std::string meson_segment = command.substr(pos, limit - pos);
                 if (meson_segment.find("--wrap-mode") == std::string::npos &&
@@ -2870,15 +2609,24 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                     command.insert(pos + 11, " --wrap-mode=nodownload");
                     pos += 33;
                 }
-                else pos = limit;
+                else
+                    pos = limit;
             }
             pos = 0;
             while ((pos = command.find("cmake", pos)) != std::string::npos)
             {
-                const bool left_boundary = pos == 0 || std::string(" \t\r\n;&|(").find(command[pos - 1]) != std::string::npos;
+                const bool left_boundary =
+                    pos == 0 ||
+                    std::string(" \t\r\n;&|(").find(command[pos - 1]) != std::string::npos;
                 const std::size_t token_end = pos + 5;
-                const bool right_boundary = token_end == command.size() || std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
-                if (!left_boundary || !right_boundary) { pos = token_end; continue; }
+                const bool right_boundary =
+                    token_end == command.size() ||
+                    std::string(" \t\r\n;&|)").find(command[token_end]) != std::string::npos;
+                if (!left_boundary || !right_boundary)
+                {
+                    pos = token_end;
+                    continue;
+                }
                 const std::size_t limit = find_simple_command_end(command, pos);
                 const std::string segment = command.substr(pos, limit - pos);
                 if (segment.find("-DFETCHCONTENT_FULLY_DISCONNECTED") == std::string::npos &&
@@ -2889,7 +2637,8 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                     command.insert(pos + 5, " -DFETCHCONTENT_FULLY_DISCONNECTED=ON");
                     pos += 39;
                 }
-                else pos = limit;
+                else
+                    pos = limit;
             }
             return command;
         };
@@ -2898,26 +2647,24 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         {
             if (primary_archive)
                 std::cout << "[DRY-RUN EXTRACT] tar -xf "
-                          << (opts_.sources_dir / primary_archive->filename).string()
-                          << " -C " << opts_.sources_dir.string() << "\n";
+                          << (opts_.sources_dir / primary_archive->filename).string() << " -C "
+                          << opts_.sources_dir.string() << "\n";
             bool kernel_config_logged = false;
             const std::string kernel_tree =
                 primary_archive
-                    ? (opts_.sources_dir /
-                       archive_stem(primary_archive->filename)).string()
+                    ? (opts_.sources_dir / archive_stem(primary_archive->filename)).string()
                     : std::string("extracted kernel tree");
             const auto log_kernel_configuration = [&]
             {
                 if (!kernel_node || kernel_config_logged)
                     return;
                 if (configured_kernel)
-                    std::cout << "[DRY-RUN KERNEL-CONFIG] Copy "
-                              << configured_kernel->string() << " to "
-                              << (std::filesystem::path(kernel_tree) / ".config").string()
+                    std::cout << "[DRY-RUN KERNEL-CONFIG] Copy " << configured_kernel->string()
+                              << " to " << (std::filesystem::path(kernel_tree) / ".config").string()
                               << " and run make olddefconfig\n";
                 else
-                    std::cout << "[DRY-RUN KERNEL-CONFIG] Run make defconfig in "
-                              << kernel_tree << "\n";
+                    std::cout << "[DRY-RUN KERNEL-CONFIG] Run make defconfig in " << kernel_tree
+                              << "\n";
                 kernel_config_logged = true;
             };
             for (size_t step_index = 0; step_index < node.steps.size(); ++step_index)
@@ -2952,8 +2699,7 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                 else if (primary_archive)
                 {
                     const std::filesystem::path candidate =
-                        opts_.sources_dir /
-                        archive_stem(primary_archive->filename) / ".config";
+                        opts_.sources_dir / archive_stem(primary_archive->filename) / ".config";
                     std::error_code candidate_error;
                     if (std::filesystem::is_regular_file(candidate, candidate_error) &&
                         !candidate_error)
@@ -2982,45 +2728,38 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         /// @throws std::runtime_error If rootfs traversal fails.
         const auto record_package_metrics = [&]()
         {
-            const auto elapsed_seconds =
-                std::chrono::duration_cast<std::chrono::seconds>(
-                    std::chrono::steady_clock::now() - start)
-                    .count();
+            const auto elapsed_seconds = std::chrono::duration_cast<std::chrono::seconds>(
+                                             std::chrono::steady_clock::now() - start)
+                                             .count();
             const std::uintmax_t rootfs_bytes_after =
                 rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope);
-            const double disk_delta_mb =
-                (static_cast<long double>(rootfs_bytes_after) -
-                 static_cast<long double>(rootfs_bytes_before)) /
-                (1024.0L * 1024.0L);
-            node_state["elapsed_seconds"] =
-                static_cast<std::int64_t>(elapsed_seconds);
+            const double disk_delta_mb = (static_cast<long double>(rootfs_bytes_after) -
+                                          static_cast<long double>(rootfs_bytes_before)) /
+                                         (1024.0L * 1024.0L);
+            node_state["elapsed_seconds"] = static_cast<std::int64_t>(elapsed_seconds);
             node_state["disk_delta_mb"] = disk_delta_mb;
             return elapsed_seconds;
         };
         const std::filesystem::path package_log_path =
-            opts_.log_dir / "packages" /
-            (sanitize_package_id(node.node_id) + ".log");
+            opts_.log_dir / "packages" / (sanitize_package_id(node.node_id) + ".log");
         {
             std::ofstream package_log(package_log_path, std::ios::trunc);
             if (!package_log)
-                throw std::runtime_error(
-                    "Unable to create package log " + package_log_path.string() + ".");
+                throw std::runtime_error("Unable to create package log " +
+                                         package_log_path.string() + ".");
         }
-        std::filesystem::path workdir =
-            node.context == core::ExecContext::HostCrossUser
-                ? opts_.sources_dir
-                : std::filesystem::path("/sources");
+        std::filesystem::path workdir = node.context == core::ExecContext::HostCrossUser
+                                            ? opts_.sources_dir
+                                            : std::filesystem::path("/sources");
         // Manifests live in the target (<rootfs>/var/lib/alfs/manifests).
         const std::filesystem::path manifest_path =
             package_manifest_path(opts_.rootfs_dir, node.node_id);
         const std::filesystem::path previous_manifest_path =
             find_package_manifest(opts_.rootfs_dir, opts_.log_dir, node.node_id);
-        if (!opts_.dry_run &&
-            (!has_resume_units || first_invalid_step == 0) &&
+        if (!opts_.dry_run && (!has_resume_units || first_invalid_step == 0) &&
             !previous_manifest_path.empty())
         {
-            const PackageManifest old_manifest =
-                load_package_manifest(previous_manifest_path);
+            const PackageManifest old_manifest = load_package_manifest(previous_manifest_path);
             std::set<std::string> protected_paths;
             for (const auto &[other_id, other] :
                  load_package_manifests(opts_.rootfs_dir, opts_.log_dir))
@@ -3030,11 +2769,11 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                 for (const TrackedFile &tracked : other.second.files)
                     protected_paths.insert(tracked.path);
             }
-            const std::size_t removed = uninstall_package_manifest(
-                old_manifest, opts_.rootfs_dir, protected_paths);
+            const std::size_t removed =
+                uninstall_package_manifest(old_manifest, opts_.rootfs_dir, protected_paths);
             if (removed > 0)
-                std::cout << "[CLEAN] Removed " << removed
-                          << " previous files for " << node.node_id << '\n';
+                std::cout << "[CLEAN] Removed " << removed << " previous files for " << node.node_id
+                          << '\n';
         }
 
         if (kernel_node)
@@ -3045,8 +2784,7 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             else if (primary_archive)
             {
                 const std::filesystem::path candidate =
-                    opts_.sources_dir /
-                    archive_stem(primary_archive->filename) / ".config";
+                    opts_.sources_dir / archive_stem(primary_archive->filename) / ".config";
                 std::error_code candidate_error;
                 if (std::filesystem::is_regular_file(candidate, candidate_error) &&
                     !candidate_error)
@@ -3064,10 +2802,9 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             }
         }
 
-        const bool should_track_files =
-            opts_.track_files && !opts_.dry_run &&
-            (node.context == core::ExecContext::ChrootRoot ||
-             node.context == core::ExecContext::ChrootUnprivileged);
+        const bool should_track_files = opts_.track_files && !opts_.dry_run &&
+                                        (node.context == core::ExecContext::ChrootRoot ||
+                                         node.context == core::ExecContext::ChrootUnprivileged);
         std::optional<RootfsSnapshot> before_snapshot;
         std::optional<OverlayStaging> overlay_staging;
         // Whatever happens below, later sandbox runs use the plain rootfs.
@@ -3078,13 +2815,12 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         } overlay_mount_reset{jail_};
         if (should_track_files)
         {
-            OverlayStaging staging(
-                overlay_staging_directory(opts_.rootfs_dir, node.node_id),
-                opts_.rootfs_dir, overlay_submounts);
+            OverlayStaging staging(overlay_staging_directory(opts_.rootfs_dir, node.node_id),
+                                   opts_.rootfs_dir, overlay_submounts);
             if (staging.merge_pending())
             {
-                std::cout << "[MERGE] Finishing the interrupted install of "
-                          << node.node_id << '\n';
+                std::cout << "[MERGE] Finishing the interrupted install of " << node.node_id
+                          << '\n';
                 (void)staging.merge();
             }
             // Resuming means completed units are being skipped, not merely
@@ -3092,18 +2828,15 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             const bool resuming_inside_package =
                 has_resume_units &&
                 std::any_of(node.steps.begin(),
-                            node.steps.begin() +
-                                static_cast<std::ptrdiff_t>(
-                                    std::min(first_invalid_step, node.steps.size())),
-                            [](const core::BuildStep &step)
-                            { return !step.resume_unit.empty(); });
+                            node.steps.begin() + static_cast<std::ptrdiff_t>(std::min(
+                                                     first_invalid_step, node.steps.size())),
+                            [](const core::BuildStep &step) { return !step.resume_unit.empty(); });
             bool use_overlay = opts_.tracking_method != TrackingMethod::Snapshot &&
                                overlay_tracking_available(overlay_submounts);
             if (use_overlay && resuming_inside_package && !staging.has_layers())
             {
                 // Earlier steps wrote straight into the rootfs; stay consistent.
-                std::cout << "[TRACK] " << node.node_id
-                          << " resumes a snapshot-tracked install\n";
+                std::cout << "[TRACK] " << node.node_id << " resumes a snapshot-tracked install\n";
                 use_overlay = false;
             }
             if (use_overlay)
@@ -3130,8 +2863,8 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                     }
                 }
                 staging.discard();
-                before_snapshot = take_rootfs_snapshot(
-                    opts_.rootfs_dir, opts_.sources_dir, snapshot_scope);
+                before_snapshot =
+                    take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope);
             }
         }
 
@@ -3150,27 +2883,23 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             else
             {
                 std::vector<std::filesystem::path> stale_directories;
-                for (const auto &entry :
-                     std::filesystem::directory_iterator(opts_.sources_dir))
+                for (const auto &entry : std::filesystem::directory_iterator(opts_.sources_dir))
                 {
                     if (entry.is_directory())
                         stale_directories.push_back(entry.path());
                 }
-                for (const std::filesystem::path &stale_directory :
-                     stale_directories)
+                for (const std::filesystem::path &stale_directory : stale_directories)
                 {
                     std::error_code remove_error;
                     std::filesystem::remove_all(stale_directory, remove_error);
                     if (remove_error)
-                        throw std::runtime_error(
-                            "Unable to remove stale source tree " +
-                            stale_directory.string() + ": " +
-                            remove_error.message());
+                        throw std::runtime_error("Unable to remove stale source tree " +
+                                                 stale_directory.string() + ": " +
+                                                 remove_error.message());
                 }
 
                 std::set<std::string> existing_entries;
-                for (const auto &entry :
-                     std::filesystem::directory_iterator(opts_.sources_dir))
+                for (const auto &entry : std::filesystem::directory_iterator(opts_.sources_dir))
                     existing_entries.insert(entry.path().filename().string());
 
                 const std::filesystem::path archive_path =
@@ -3181,13 +2910,12 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                 }
                 catch (const std::exception &error)
                 {
-                    throw std::runtime_error("Unable to extract " +
-                                             primary_archive->filename + ": " + error.what());
+                    throw std::runtime_error("Unable to extract " + primary_archive->filename +
+                                             ": " + error.what());
                 }
 
                 std::vector<std::filesystem::path> new_directories;
-                for (const auto &entry :
-                     std::filesystem::directory_iterator(opts_.sources_dir))
+                for (const auto &entry : std::filesystem::directory_iterator(opts_.sources_dir))
                 {
                     if (existing_entries.contains(entry.path().filename().string()))
                         continue;
@@ -3222,19 +2950,16 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             const std::filesystem::path config_staging_path =
                 *extracted_source_dir / ".alfs-kernel-config";
             std::error_code copy_error;
-            std::filesystem::copy_file(
-                *configured_kernel, config_staging_path,
-                std::filesystem::copy_options::overwrite_existing,
-                copy_error);
+            std::filesystem::copy_file(*configured_kernel, config_staging_path,
+                                       std::filesystem::copy_options::overwrite_existing,
+                                       copy_error);
             if (copy_error)
-                throw std::runtime_error(
-                    "Unable to stage the configured kernel .config: " +
-                    copy_error.message());
+                throw std::runtime_error("Unable to stage the configured kernel .config: " +
+                                         copy_error.message());
         }
 
         bool kernel_configuration_applied = false;
-        const auto kernel_configuration_command = [&]()
-            -> std::optional<std::string>
+        const auto kernel_configuration_command = [&]() -> std::optional<std::string>
         {
             if (!kernel_node || kernel_configuration_applied)
                 return std::nullopt;
@@ -3247,8 +2972,7 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                 return "cp .alfs-kernel-config .config && make olddefconfig";
             return "make defconfig";
         };
-        const auto append_script = [](std::string &script,
-                                     std::string_view command)
+        const auto append_script = [](std::string &script, std::string_view command)
         {
             if (!script.empty() && script.back() != '\n')
                 script.push_back('\n');
@@ -3262,32 +2986,26 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             std::string script;
             for (const std::string &original_command : step.commands)
             {
-                std::string command =
-                    step.resume_unit.starts_with("download:")
-                        ? stage_grouped_downloads_offline(original_command, node)
-                        : apply_offline_build_wrapping(step, original_command);
-                const bool make_command =
-                    kernel_node && is_make_command(command);
+                std::string command = step.resume_unit.starts_with("download:")
+                                          ? stage_grouped_downloads_offline(original_command, node)
+                                          : apply_offline_build_wrapping(step, original_command);
+                const bool make_command = kernel_node && is_make_command(command);
                 const bool mrproper_command =
-                    make_command &&
-                    command.find("mrproper") != std::string::npos;
+                    make_command && command.find("mrproper") != std::string::npos;
                 if (make_command && !mrproper_command)
                 {
-                    if (const auto config_command =
-                            kernel_configuration_command())
+                    if (const auto config_command = kernel_configuration_command())
                         append_script(script, *config_command);
                 }
                 append_script(script, command);
                 if (mrproper_command)
                 {
-                    if (const auto config_command =
-                            kernel_configuration_command())
+                    if (const auto config_command = kernel_configuration_command())
                         append_script(script, *config_command);
                 }
             }
-            if (!script.empty() &&
-                (node.context == core::ExecContext::ChrootRoot ||
-                 node.context == core::ExecContext::ChrootUnprivileged))
+            if (!script.empty() && (node.context == core::ExecContext::ChrootRoot ||
+                                    node.context == core::ExecContext::ChrootUnprivileged))
             {
                 script = chroot_profile_source + "\n" + script;
             }
@@ -3304,17 +3022,15 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         /// exported variables are written out on exit and sourced back into
         /// the parent session, so later steps keep settings such as
         /// XORG_PREFIX.
-        const auto allow_failure_session_script =
-            [](const std::string &script)
+        const auto allow_failure_session_script = [](const std::string &script)
         {
-            return std::string(
-                       "_alfs_af_env=$(mktemp \"${TMPDIR:-/tmp}/.alfs-af.XXXXXX\") || "
-                       "_alfs_af_env=\n"
-                       "( set -e\n"
-                       "if [ -n \"$_alfs_af_env\" ]; then trap 'export -p | "
-                       "grep -v -E \"^(declare -[a-zA-Z-]* |export )"
-                       "(BASHOPTS|EUID|PPID|SHELLOPTS|UID)=\" > \"$_alfs_af_env\"; "
-                       "declare -fx >> \"$_alfs_af_env\" 2>/dev/null' EXIT; fi\n") +
+            return std::string("_alfs_af_env=$(mktemp \"${TMPDIR:-/tmp}/.alfs-af.XXXXXX\") || "
+                               "_alfs_af_env=\n"
+                               "( set -e\n"
+                               "if [ -n \"$_alfs_af_env\" ]; then trap 'export -p | "
+                               "grep -v -E \"^(declare -[a-zA-Z-]* |export )"
+                               "(BASHOPTS|EUID|PPID|SHELLOPTS|UID)=\" > \"$_alfs_af_env\"; "
+                               "declare -fx >> \"$_alfs_af_env\" 2>/dev/null' EXIT; fi\n") +
                    script +
                    "\n) || true\n"
                    "if [ -n \"$_alfs_af_env\" ]; then "
@@ -3329,8 +3045,7 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             {
                 const nlohmann::json failed_unit = {
                     {"status", "failed"},
-                    {"node_hash",
-                     effective_node.compute_step_hash(step, inherited_env)}};
+                    {"node_hash", effective_node.compute_step_hash(step, inherited_env)}};
                 node_state["units"][step.resume_unit] = failed_unit;
                 if (step.resume_unit.starts_with("package:"))
                     node_state["subpackages"][step.resume_unit] = failed_unit;
@@ -3341,8 +3056,7 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         const bool persist_step_environment_across_steps =
             has_resume_units && node.steps.size() > 1;
         const std::filesystem::path env_state_host_path =
-            opts_.sources_dir /
-            (".alfs-env-" + sanitize_package_id(node.node_id) + ".sh");
+            opts_.sources_dir / (".alfs-env-" + sanitize_package_id(node.node_id) + ".sh");
         std::optional<ScopedEnvStateFile> env_state_cleanup_guard;
         const std::string env_state_sandbox_path =
             node.context == core::ExecContext::HostCrossUser
@@ -3364,8 +3078,7 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             // survive into later resume units as well.
             "declare -fx >> \"$_alfs_env_state\" 2>/dev/null; "
             "exit \"$_alfs_rc\"' EXIT\n";
-        const auto persist_step_environment =
-            [&](const std::string &script)
+        const auto persist_step_environment = [&](const std::string &script)
         {
             std::string body;
             if (script.rfind(chroot_profile_source, 0) == 0)
@@ -3373,8 +3086,7 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                 body = chroot_profile_source;
                 append_script(body, env_state_source);
                 append_script(body, env_state_trap);
-                std::string rest =
-                    script.substr(chroot_profile_source.size());
+                std::string rest = script.substr(chroot_profile_source.size());
                 if (!rest.empty() && rest.front() == '\n')
                     rest.erase(rest.begin());
                 if (!rest.empty())
@@ -3414,16 +3126,15 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             if (!package_script.empty())
             {
                 if (extracted_source_dir)
-                    package_script = command_in_source_tree(
-                        package_script, *extracted_source_dir,
-                        opts_.sources_dir, node.context);
-                const int rc = jail_.run_in_context(
-                    node.context, package_script, env, workdir,
-                    effective_env_preamble, package_log_path, opts_.verbose);
+                    package_script = command_in_source_tree(package_script, *extracted_source_dir,
+                                                            opts_.sources_dir, node.context);
+                const int rc =
+                    jail_.run_in_context(node.context, package_script, env, workdir,
+                                         effective_env_preamble, package_log_path, opts_.verbose);
                 if (rc != 0)
                 {
-                    std::cerr << "[ERROR] Package " << node.node_id
-                              << " failed with exit code " << rc << "\n";
+                    std::cerr << "[ERROR] Package " << node.node_id << " failed with exit code "
+                              << rc << "\n";
                     print_package_log_tail(package_log_path);
                     node_state["status"] = "failed";
                     record_package_metrics();
@@ -3437,16 +3148,14 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             for (size_t step_index = 0; step_index < node.steps.size(); ++step_index)
             {
                 const core::BuildStep &step = node.steps[step_index];
-                if (!step.resume_unit.empty() &&
-                    step_index < first_invalid_step)
+                if (!step.resume_unit.empty() && step_index < first_invalid_step)
                 {
-                    std::cout << "[SKIP]  " << node.node_id << "/"
-                              << step.resume_unit << " already completed\n";
+                    std::cout << "[SKIP]  " << node.node_id << "/" << step.resume_unit
+                              << " already completed\n";
                     continue;
                 }
 
-                const bool skip_tests =
-                    step.role == core::CommandRole::Test && !run_tests_for_node;
+                const bool skip_tests = step.role == core::CommandRole::Test && !run_tests_for_node;
                 if (skip_tests)
                 {
                     // Record a skipped test unit as done; otherwise every
@@ -3456,8 +3165,7 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                     {
                         node_state["units"][step.resume_unit] = {
                             {"status", "completed"},
-                            {"node_hash",
-                             effective_node.compute_step_hash(step, inherited_env)}};
+                            {"node_hash", effective_node.compute_step_hash(step, inherited_env)}};
                         persist_node_state();
                     }
                     continue;
@@ -3471,19 +3179,16 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                     if (step.allow_failure)
                         step_script = allow_failure_script(step_script);
                     if (extracted_source_dir)
-                        step_script = command_in_source_tree(
-                            step_script, *extracted_source_dir,
-                            opts_.sources_dir, node.context);
+                        step_script = command_in_source_tree(step_script, *extracted_source_dir,
+                                                             opts_.sources_dir, node.context);
 
-                    const int rc = jail_.run_in_context(
-                        node.context, step_script, env, workdir,
-                        effective_env_preamble, package_log_path, opts_.verbose);
+                    const int rc = jail_.run_in_context(node.context, step_script, env, workdir,
+                                                        effective_env_preamble, package_log_path,
+                                                        opts_.verbose);
                     if (rc != 0 && !step.allow_failure)
                     {
                         std::cerr << "[ERROR] Package " << node.node_id
-                                  << (step.resume_unit.empty()
-                                          ? ""
-                                          : " unit " + step.resume_unit)
+                                  << (step.resume_unit.empty() ? "" : " unit " + step.resume_unit)
                                   << " failed with exit code " << rc << "\n";
                         print_package_log_tail(package_log_path);
                         persist_failed_step(step);
@@ -3495,14 +3200,13 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                 {
                     const nlohmann::json completed_unit = {
                         {"status", "completed"},
-                        {"node_hash",
-                         effective_node.compute_step_hash(step, inherited_env)}};
+                        {"node_hash", effective_node.compute_step_hash(step, inherited_env)}};
                     node_state["units"][step.resume_unit] = completed_unit;
                     if (step.resume_unit.starts_with("package:"))
                         node_state["subpackages"][step.resume_unit] = completed_unit;
                     persist_node_state();
-                    std::cout << "[OK]    " << node.node_id << "/"
-                              << step.resume_unit << " completed\n";
+                    std::cout << "[OK]    " << node.node_id << "/" << step.resume_unit
+                              << " completed\n";
                 }
             }
         }
@@ -3511,10 +3215,9 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             std::error_code cleanup_error;
             std::filesystem::remove_all(*extracted_source_dir, cleanup_error);
             if (cleanup_error)
-                throw std::runtime_error(
-                    "Package succeeded, but source cleanup failed for " +
-                    extracted_source_dir->string() + ": " +
-                    cleanup_error.message());
+                throw std::runtime_error("Package succeeded, but source cleanup failed for " +
+                                         extracted_source_dir->string() + ": " +
+                                         cleanup_error.message());
         }
         std::vector<MergedEntry> merged_entries;
         if (overlay_staging)
@@ -3534,9 +3237,8 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
             (void)remove_obsolete_libtool_archives(opts_.rootfs_dir);
         }
         const std::filesystem::path manifest_ownership_log =
-            opts_.target_mode == TargetMode::Live
-                ? std::filesystem::path{}
-                : opts_.log_dir / "ownership-map.tsv";
+            opts_.target_mode == TargetMode::Live ? std::filesystem::path{}
+                                                  : opts_.log_dir / "ownership-map.tsv";
         std::optional<PackageManifest> computed_manifest;
         if (overlay_staging)
         {
@@ -3552,13 +3254,9 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         {
             const RootfsSnapshot after_snapshot =
                 take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope);
-            computed_manifest = compute_package_manifest(
-                node.node_id,
-                node_hash,
-                opts_.rootfs_dir,
-                *before_snapshot,
-                after_snapshot,
-                manifest_ownership_log);
+            computed_manifest =
+                compute_package_manifest(node.node_id, node_hash, opts_.rootfs_dir,
+                                         *before_snapshot, after_snapshot, manifest_ownership_log);
         }
         if (computed_manifest)
         {
@@ -3572,15 +3270,13 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                         continue;
                     for (const TrackedFile &other_file : other.second.files)
                     {
-                        if (other_file.type == "file" ||
-                            other_file.type == "symlink")
+                        if (other_file.type == "file" || other_file.type == "symlink")
                             existing_owners[other_file.path] = other_id;
                     }
                 }
                 for (const TrackedFile &tracked : manifest.files)
                 {
-                    if (tracked.type != "file" &&
-                        tracked.type != "symlink")
+                    if (tracked.type != "file" && tracked.type != "symlink")
                         continue;
                     if (tracked.type == "symlink" &&
                         (tracked.path == "/bin" || tracked.path == "/lib" ||
@@ -3589,10 +3285,9 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                     if (const auto owner_it = existing_owners.find(tracked.path);
                         owner_it != existing_owners.end())
                     {
-                        std::cerr << "[WARN] File conflict: "
-                                  << tracked.path << " installed by "
-                                  << node.node_id << " overwrites file from "
-                                  << owner_it->second << '\n';
+                        std::cerr << "[WARN] File conflict: " << tracked.path << " installed by "
+                                  << node.node_id << " overwrites file from " << owner_it->second
+                                  << '\n';
                     }
                 }
             }
@@ -3602,8 +3297,7 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                 std::error_code legacy_error;
                 std::filesystem::remove(previous_manifest_path, legacy_error);
             }
-            if (opts_.package_format != PackageFormat::None &&
-                !manifest.files.empty())
+            if (opts_.package_format != PackageFormat::None && !manifest.files.empty())
             {
                 PackageExportOptions pkg_opts;
                 pkg_opts.format = opts_.package_format;
@@ -3611,25 +3305,21 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
                 pkg_opts.target_arch = plan.target_arch;
                 pkg_opts.distro_name = plan.distro_name;
                 const std::filesystem::path pkg_path =
-                    export_binary_package(
-                        node, manifest, opts_.rootfs_dir, pkg_opts);
-                std::cout << "[PKG]   Exported "
-                          << pkg_path.filename().string() << '\n';
+                    export_binary_package(node, manifest, opts_.rootfs_dir, pkg_opts);
+                std::cout << "[PKG]   Exported " << pkg_path.filename().string() << '\n';
             }
             // The manifest is saved; the journal is no longer needed.
             if (overlay_staging)
                 overlay_staging->discard();
         }
         const auto elapsed_seconds = record_package_metrics();
-        std::cout << "[OK]    " << node.node_id << " finished in "
-                  << elapsed_seconds << "s\n";
+        std::cout << "[OK]    " << node.node_id << " finished in " << elapsed_seconds << "s\n";
         if (!opts_.dry_run)
         {
             node_state["status"] = "completed";
             persist_node_state();
-            record_installed_package(
-                opts_.rootfs_dir, installed_database, plan, effective_node,
-                node_hash, opts_.explicit_install_packages, false);
+            record_installed_package(opts_.rootfs_dir, installed_database, plan, effective_node,
+                                     node_hash, opts_.explicit_install_packages, false);
         }
     }
     if (opts_.strip_binaries)
@@ -3641,22 +3331,20 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
         else
         {
             std::cout << "[STRIP] Stripping debug symbols from libraries and binaries...\n";
-            const int strip_result = jail_.run_in_context(
-                core::ExecContext::ChrootRoot,
-                make_debug_symbol_strip_script(), {},
-                std::filesystem::path("/"));
+            const int strip_result = jail_.run_in_context(core::ExecContext::ChrootRoot,
+                                                          make_debug_symbol_strip_script(), {},
+                                                          std::filesystem::path("/"));
             if (strip_result != 0)
             {
-                std::cerr << "[ERROR] Debug-symbol stripping failed with exit code "
-                          << strip_result << "\n";
+                std::cerr << "[ERROR] Debug-symbol stripping failed with exit code " << strip_result
+                          << "\n";
                 return false;
             }
         }
     }
     if (!opts_.dry_run && !opts_.no_export)
-        export_rootfs(
-            plan, opts_.rootfs_dir, opts_.output_file,
-            opts_.log_dir / "ownership-map.tsv");
+        export_rootfs(plan, opts_.rootfs_dir, opts_.output_file,
+                      opts_.log_dir / "ownership-map.tsv");
     return true;
 }
 } // namespace alfs::runner

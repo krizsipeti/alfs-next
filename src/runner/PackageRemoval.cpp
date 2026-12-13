@@ -1,6 +1,9 @@
 #include "alfs/runner/PackageRemoval.hpp"
+
 #include "alfs/runner/PackageManifest.hpp"
+
 #include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -8,6 +11,7 @@
 #include <set>
 #include <stdexcept>
 #include <system_error>
+
 #include <unistd.h>
 
 namespace alfs::runner
@@ -21,8 +25,7 @@ namespace
 /// @throws None.
 bool is_base_record(const InstalledPackageRecord &record)
 {
-    return record.book == "lfs" || record.book == "mlfs" ||
-           record.node_id.starts_with("lfs:") ||
+    return record.book == "lfs" || record.book == "mlfs" || record.node_id.starts_with("lfs:") ||
            record.node_id.starts_with("mlfs:");
 }
 
@@ -32,13 +35,11 @@ bool is_base_record(const InstalledPackageRecord &record)
 /// @param dependency Fully qualified dependency node ID.
 /// @return True when @p dependency is a recorded build or runtime dependency.
 /// @throws None.
-bool record_needs(const InstalledPackageRecord &record,
-                  const std::string &dependency)
+bool record_needs(const InstalledPackageRecord &record, const std::string &dependency)
 {
-    return std::find(record.dependencies.begin(), record.dependencies.end(),
-                     dependency) != record.dependencies.end() ||
-           std::find(record.runtime_dependencies.begin(),
-                     record.runtime_dependencies.end(),
+    return std::find(record.dependencies.begin(), record.dependencies.end(), dependency) !=
+               record.dependencies.end() ||
+           std::find(record.runtime_dependencies.begin(), record.runtime_dependencies.end(),
                      dependency) != record.runtime_dependencies.end();
 }
 
@@ -47,8 +48,7 @@ bool record_needs(const InstalledPackageRecord &record,
 /// @param log_dir Build log directory containing build-state.json.
 /// @param node_id Package to forget.
 /// @throws std::runtime_error If the checkpoint cannot be parsed or rewritten.
-void forget_checkpoint_entry(const std::filesystem::path &log_dir,
-                             const std::string &node_id)
+void forget_checkpoint_entry(const std::filesystem::path &log_dir, const std::string &node_id)
 {
     const std::filesystem::path checkpoint = log_dir / "build-state.json";
     if (!std::filesystem::exists(checkpoint))
@@ -57,12 +57,11 @@ void forget_checkpoint_entry(const std::filesystem::path &log_dir,
     {
         std::ifstream input(checkpoint);
         if (!input)
-            throw std::runtime_error("Cannot read build checkpoint: " +
-                                     checkpoint.string());
+            throw std::runtime_error("Cannot read build checkpoint: " + checkpoint.string());
         input >> state;
     }
-    if (!state.is_object() || !state.contains("packages") ||
-        !state["packages"].is_object() || !state["packages"].contains(node_id))
+    if (!state.is_object() || !state.contains("packages") || !state["packages"].is_object() ||
+        !state["packages"].contains(node_id))
         return;
     state["packages"].erase(node_id);
 
@@ -71,8 +70,7 @@ void forget_checkpoint_entry(const std::filesystem::path &log_dir,
     {
         std::ofstream output(temporary, std::ios::trunc);
         if (!output)
-            throw std::runtime_error("Cannot write build checkpoint: " +
-                                     temporary.string());
+            throw std::runtime_error("Cannot write build checkpoint: " + temporary.string());
         output << state.dump(2) << '\n';
         if (!output)
             throw std::runtime_error("Failed while writing build checkpoint: " +
@@ -84,16 +82,14 @@ void forget_checkpoint_entry(const std::filesystem::path &log_dir,
     {
         std::error_code cleanup;
         std::filesystem::remove(temporary, cleanup);
-        throw std::runtime_error("Unable to update build checkpoint: " +
-                                 error.message());
+        throw std::runtime_error("Unable to update build checkpoint: " + error.message());
     }
 }
 } // namespace
 
-RemovalPlan plan_package_removal(
-    const InstalledDatabase &database,
-    const std::vector<std::string> &requested,
-    const RemovalOptions &options)
+RemovalPlan plan_package_removal(const InstalledDatabase &database,
+                                 const std::vector<std::string> &requested,
+                                 const RemovalOptions &options)
 {
     RemovalPlan plan;
     if (requested.empty())
@@ -104,24 +100,20 @@ RemovalPlan plan_package_removal(
     {
         const auto record = database.packages.find(node_id);
         if (record == database.packages.end())
-            throw std::runtime_error(
-                "Package " + node_id + " is not recorded as installed in " +
-                installed_db_path(options.rootfs_dir).string() + ".");
+            throw std::runtime_error("Package " + node_id + " is not recorded as installed in " +
+                                     installed_db_path(options.rootfs_dir).string() + ".");
         if (is_base_record(record->second) && !options.force)
-            throw std::runtime_error(
-                "Refusing to remove base-system package " + node_id +
-                "; pass --force if you really mean it.");
+            throw std::runtime_error("Refusing to remove base-system package " + node_id +
+                                     "; pass --force if you really mean it.");
         removal.insert(node_id);
     }
 
-    const bool legacy_records = std::any_of(
-        database.packages.begin(), database.packages.end(),
-        [](const auto &entry)
-        { return !entry.second.dependencies_recorded; });
+    const bool legacy_records =
+        std::any_of(database.packages.begin(), database.packages.end(),
+                    [](const auto &entry) { return !entry.second.dependencies_recorded; });
     if (legacy_records)
-        plan.warnings.push_back(
-            "Some installed records predate dependency tracking; reverse "
-            "dependencies of those packages cannot be checked.");
+        plan.warnings.push_back("Some installed records predate dependency tracking; reverse "
+                                "dependencies of those packages cannot be checked.");
 
     // Reverse dependencies: add them (recursive) or report them as blockers.
     for (bool grew = true; grew;)
@@ -131,8 +123,8 @@ RemovalPlan plan_package_removal(
         {
             if (removal.count(node_id))
                 continue;
-            for (const std::string &target : std::vector<std::string>(
-                     removal.begin(), removal.end()))
+            for (const std::string &target :
+                 std::vector<std::string>(removal.begin(), removal.end()))
             {
                 if (!record_needs(record, target))
                     continue;
@@ -144,8 +136,7 @@ RemovalPlan plan_package_removal(
                     break;
                 }
                 auto &dependents = plan.blockers[target];
-                if (std::find(dependents.begin(), dependents.end(), node_id) ==
-                    dependents.end())
+                if (std::find(dependents.begin(), dependents.end(), node_id) == dependents.end())
                     dependents.push_back(node_id);
             }
         }
@@ -170,8 +161,7 @@ RemovalPlan plan_package_removal(
     {
         if (legacy_records)
         {
-            plan.warnings.push_back(
-                "--autoremove skipped: dependency information is incomplete.");
+            plan.warnings.push_back("--autoremove skipped: dependency information is incomplete.");
         }
         else
         {
@@ -183,22 +173,18 @@ RemovalPlan plan_package_removal(
                     if (removal.count(candidate_id) || candidate.explicit_install ||
                         is_base_record(candidate))
                         continue;
-                    const bool needed = std::any_of(
-                        database.packages.begin(), database.packages.end(),
-                        [&](const auto &entry)
-                        {
-                            return entry.first != candidate_id &&
-                                   !removal.count(entry.first) &&
-                                   record_needs(entry.second, candidate_id);
-                        });
+                    const bool needed =
+                        std::any_of(database.packages.begin(), database.packages.end(),
+                                    [&](const auto &entry)
+                                    {
+                                        return entry.first != candidate_id &&
+                                               !removal.count(entry.first) &&
+                                               record_needs(entry.second, candidate_id);
+                                    });
                     // Only treat it as an orphan when a removed package used it.
                     const bool used_by_removed = std::any_of(
-                        removal.begin(), removal.end(),
-                        [&](const std::string &removed)
-                        {
-                            return record_needs(database.packages.at(removed),
-                                                candidate_id);
-                        });
+                        removal.begin(), removal.end(), [&](const std::string &removed)
+                        { return record_needs(database.packages.at(removed), candidate_id); });
                     if (!needed && used_by_removed)
                     {
                         removal.insert(candidate_id);
@@ -220,12 +206,8 @@ RemovalPlan plan_package_removal(
         for (const std::string &node_id : pending)
         {
             const bool has_pending_dependent = std::any_of(
-                pending.begin(), pending.end(),
-                [&](const std::string &other)
-                {
-                    return other != node_id &&
-                           record_needs(database.packages.at(other), node_id);
-                });
+                pending.begin(), pending.end(), [&](const std::string &other)
+                { return other != node_id && record_needs(database.packages.at(other), node_id); });
             if (!has_pending_dependent)
                 ready.push_back(node_id);
         }
@@ -245,8 +227,7 @@ RemovalPlan plan_package_removal(
     }
     if (!plan.missing_manifests.empty() && !options.force)
     {
-        std::string message =
-            "No file manifest was recorded for (was file tracking disabled?):";
+        std::string message = "No file manifest was recorded for (was file tracking disabled?):";
         for (const std::string &node_id : plan.missing_manifests)
             message += " " + node_id;
         message += "\nPass --force to drop only their database records.";
@@ -255,9 +236,7 @@ RemovalPlan plan_package_removal(
     return plan;
 }
 
-RemovalResult execute_package_removal(
-    const RemovalPlan &plan,
-    const RemovalOptions &options)
+RemovalResult execute_package_removal(const RemovalPlan &plan, const RemovalOptions &options)
 {
     RemovalResult result;
     InstalledDatabase database = load_installed_database(options.rootfs_dir);
@@ -276,8 +255,8 @@ RemovalResult execute_package_removal(
             const PackageManifest manifest = load_package_manifest(manifest_path);
             if (options.dry_run)
             {
-                std::cout << "[DRY-RUN REMOVE] " << node_id << " ("
-                          << manifest.files.size() << " tracked entries)\n";
+                std::cout << "[DRY-RUN REMOVE] " << node_id << " (" << manifest.files.size()
+                          << " tracked entries)\n";
                 result.removed.push_back(node_id);
                 continue;
             }
@@ -292,19 +271,17 @@ RemovalResult execute_package_removal(
                 for (const TrackedFile &tracked : other.second.files)
                     protected_paths.insert(tracked.path);
             }
-            removed_entries = uninstall_package_manifest(
-                manifest, options.rootfs_dir, protected_paths);
+            removed_entries =
+                uninstall_package_manifest(manifest, options.rootfs_dir, protected_paths);
             std::error_code error;
             std::filesystem::remove(manifest_path, error);
             if (error)
-                throw std::runtime_error("Unable to delete manifest " +
-                                         manifest_path.string() + ": " +
-                                         error.message());
+                throw std::runtime_error("Unable to delete manifest " + manifest_path.string() +
+                                         ": " + error.message());
         }
         else if (options.dry_run)
         {
-            std::cout << "[DRY-RUN REMOVE] " << node_id
-                      << " (no manifest; database record only)\n";
+            std::cout << "[DRY-RUN REMOVE] " << node_id << " (no manifest; database record only)\n";
             result.removed.push_back(node_id);
             continue;
         }
@@ -314,8 +291,7 @@ RemovalResult execute_package_removal(
         forget_checkpoint_entry(options.log_dir, node_id);
         result.entries_removed += removed_entries;
         result.removed.push_back(node_id);
-        std::cout << "[REMOVE] " << node_id << " (" << removed_entries
-                  << " entries removed)\n";
+        std::cout << "[REMOVE] " << node_id << " (" << removed_entries << " entries removed)\n";
     }
     return result;
 }

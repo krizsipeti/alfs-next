@@ -1,12 +1,15 @@
 #include "alfs/runner/SourcePrefetcher.hpp"
+
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/runner/HttpDownload.hpp"
+
 #include <openssl/evp.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cerrno>
 #include <cctype>
+#include <cerrno>
 #include <cstddef>
 #include <cstring>
 #include <fstream>
@@ -20,10 +23,11 @@
 #include <string>
 #include <system_error>
 #include <thread>
-#include <unistd.h>
 #include <utility>
 #include <vector>
+
 #include <sys/types.h>
+#include <unistd.h>
 
 namespace alfs::runner
 {
@@ -57,8 +61,7 @@ enum class ArtifactOutcome
 std::string lowercase(std::string value)
 {
     std::transform(value.begin(), value.end(), value.begin(),
-                   [](unsigned char ch)
-                   { return static_cast<char>(std::tolower(ch)); });
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     return value;
 }
 
@@ -69,8 +72,7 @@ std::string lowercase(std::string value)
 /// @throws None.
 bool is_safe_filename(std::string_view filename)
 {
-    return !filename.empty() &&
-           filename.find("..") == std::string_view::npos &&
+    return !filename.empty() && filename.find("..") == std::string_view::npos &&
            filename.find('/') == std::string_view::npos &&
            filename.find('\\') == std::string_view::npos &&
            filename.find('\0') == std::string_view::npos;
@@ -92,8 +94,7 @@ bool is_network_url(std::string_view url)
 /// @param algorithm Digest name, either `sha256` or `md5`.
 /// @return Lowercase hexadecimal digest of the file contents.
 /// @throws std::runtime_error If the algorithm is unsupported or reading fails.
-std::string file_digest(const std::filesystem::path &path,
-                        const std::string &algorithm)
+std::string file_digest(const std::filesystem::path &path, const std::string &algorithm)
 {
     const std::string normalized = lowercase(algorithm);
     const EVP_MD *digest_type = nullptr;
@@ -102,19 +103,16 @@ std::string file_digest(const std::filesystem::path &path,
     else if (normalized == "md5")
         digest_type = EVP_md5();
     else
-        throw std::runtime_error(
-            "Unsupported checksum algorithm '" + algorithm + "'.");
+        throw std::runtime_error("Unsupported checksum algorithm '" + algorithm + "'.");
 
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(
-        EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(),
+                                                                    EVP_MD_CTX_free);
     if (!context || EVP_DigestInit_ex(context.get(), digest_type, nullptr) != 1)
-        throw std::runtime_error(
-            "Unable to initialize checksum for " + path.string() + ".");
+        throw std::runtime_error("Unable to initialize checksum for " + path.string() + ".");
 
     std::ifstream input(path, std::ios::binary);
     if (!input)
-        throw std::runtime_error(
-            "Unable to read source file for checksum: " + path.string());
+        throw std::runtime_error("Unable to read source file for checksum: " + path.string());
 
     std::array<char, kHashBufferSize> buffer{};
     while (input)
@@ -122,20 +120,16 @@ std::string file_digest(const std::filesystem::path &path,
         input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const std::streamsize count = input.gcount();
         if (count > 0 &&
-            EVP_DigestUpdate(context.get(), buffer.data(),
-                             static_cast<std::size_t>(count)) != 1)
-            throw std::runtime_error(
-                "Unable to calculate checksum for " + path.string() + ".");
+            EVP_DigestUpdate(context.get(), buffer.data(), static_cast<std::size_t>(count)) != 1)
+            throw std::runtime_error("Unable to calculate checksum for " + path.string() + ".");
     }
     if (input.bad())
-        throw std::runtime_error(
-            "Failed while reading source file for checksum: " + path.string());
+        throw std::runtime_error("Failed while reading source file for checksum: " + path.string());
 
     std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
     unsigned int digest_size = 0;
     if (EVP_DigestFinal_ex(context.get(), digest.data(), &digest_size) != 1)
-        throw std::runtime_error(
-            "Unable to finalize checksum for " + path.string() + ".");
+        throw std::runtime_error("Unable to finalize checksum for " + path.string() + ".");
 
     std::ostringstream result;
     result << std::hex << std::setfill('0');
@@ -149,13 +143,11 @@ std::string file_digest(const std::filesystem::path &path,
 /// @param destination Final file path that will be replaced atomically.
 /// @return Unique temporary path on the destination filesystem.
 /// @throws None.
-std::filesystem::path unique_temporary_path(
-    const std::filesystem::path &destination)
+std::filesystem::path unique_temporary_path(const std::filesystem::path &destination)
 {
     static std::atomic_size_t sequence{0};
-    return destination.string() + ".part-" +
-           std::to_string(static_cast<long long>(getpid())) + "-" +
-           std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
+    return destination.string() + ".part-" + std::to_string(static_cast<long long>(getpid())) +
+           "-" + std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
 }
 
 /// @brief Removes a file when it exists, ignoring a missing entry.
@@ -176,11 +168,9 @@ bool remove_if_present(const std::filesystem::path &path)
 /// @param destination Final file path to replace.
 /// @return True when the copy and atomic rename both succeeded.
 /// @throws None.
-bool copy_atomically(const std::filesystem::path &source,
-                     const std::filesystem::path &destination)
+bool copy_atomically(const std::filesystem::path &source, const std::filesystem::path &destination)
 {
-    const std::filesystem::path temporary_path =
-        unique_temporary_path(destination);
+    const std::filesystem::path temporary_path = unique_temporary_path(destination);
     std::error_code error;
     std::filesystem::copy_file(source, temporary_path, error);
     if (error)
@@ -231,10 +221,8 @@ std::size_t clamp_parallel_jobs(std::size_t requested)
 /// @param to_stderr When true, the message is written to stderr instead.
 /// @return None.
 /// @throws None.
-void log_message(const PrefetchOptions &options,
-                 std::mutex *console_mutex,
-                 const std::string &message,
-                 bool to_stderr = false)
+void log_message(const PrefetchOptions &options, std::mutex *console_mutex,
+                 const std::string &message, bool to_stderr = false)
 {
     if (options.quiet && !to_stderr)
         return;
@@ -255,21 +243,17 @@ void log_message(const PrefetchOptions &options,
 /// @param console_mutex Optional mutex serializing worker console output.
 /// @return Outcome category used to update the run summary.
 /// @throws None.
-ArtifactOutcome stage_artifact(const PrefetchOptions &options,
-                              const core::SourceArtifact &artifact,
-                              std::mutex *console_mutex)
+ArtifactOutcome stage_artifact(const PrefetchOptions &options, const core::SourceArtifact &artifact,
+                               std::mutex *console_mutex)
 {
     if (!is_safe_filename(artifact.filename))
     {
         log_message(options, console_mutex,
-                    "[PREFETCH] Unsafe source artifact filename: " +
-                        artifact.filename,
-                    true);
+                    "[PREFETCH] Unsafe source artifact filename: " + artifact.filename, true);
         return ArtifactOutcome::Failed;
     }
 
-    const std::filesystem::path destination =
-        options.sources_dir / artifact.filename;
+    const std::filesystem::path destination = options.sources_dir / artifact.filename;
 
     std::error_code status_error;
     const std::filesystem::file_status status =
@@ -280,8 +264,7 @@ ArtifactOutcome stage_artifact(const PrefetchOptions &options,
             artifact_checksum_matches(artifact, destination))
         {
             log_message(options, console_mutex,
-                        "[PREFETCH] Valid " + artifact.filename +
-                            " already present");
+                        "[PREFETCH] Valid " + artifact.filename + " already present");
             return ArtifactOutcome::AlreadyValid;
         }
         std::error_code remove_error;
@@ -289,52 +272,43 @@ ArtifactOutcome stage_artifact(const PrefetchOptions &options,
         if (remove_error)
         {
             log_message(options, console_mutex,
-                        "[PREFETCH] Unable to remove corrupt source " +
-                            destination.string() + ": " +
-                            remove_error.message(),
+                        "[PREFETCH] Unable to remove corrupt source " + destination.string() +
+                            ": " + remove_error.message(),
                         true);
             return ArtifactOutcome::Failed;
         }
         log_message(options, console_mutex,
-                    "[PREFETCH] Removed corrupt " + artifact.filename +
-                        " from sources");
+                    "[PREFETCH] Removed corrupt " + artifact.filename + " from sources");
     }
 
     if (!options.source_cache_dir.empty())
     {
-        const std::filesystem::path cached =
-            options.source_cache_dir / artifact.filename;
+        const std::filesystem::path cached = options.source_cache_dir / artifact.filename;
         std::error_code cache_error;
         const bool cache_entry_exists =
-            std::filesystem::is_regular_file(cached, cache_error) &&
-            !cache_error;
+            std::filesystem::is_regular_file(cached, cache_error) && !cache_error;
         if (cache_entry_exists && artifact_checksum_matches(artifact, cached))
         {
             if (copy_atomically(cached, destination))
             {
                 log_message(options, console_mutex,
-                            "[PREFETCH] Restored " + artifact.filename +
-                                " from source cache");
+                            "[PREFETCH] Restored " + artifact.filename + " from source cache");
                 return ArtifactOutcome::CopiedFromCache;
             }
             log_message(options, console_mutex,
-                        "[PREFETCH] Unable to copy cached source " +
-                            cached.string(),
-                        true);
+                        "[PREFETCH] Unable to copy cached source " + cached.string(), true);
         }
         else if (cache_entry_exists)
         {
             log_message(options, console_mutex,
-                        "[PREFETCH] Ignoring checksum-invalid cached " +
-                            artifact.filename);
+                        "[PREFETCH] Ignoring checksum-invalid cached " + artifact.filename);
         }
     }
 
     if (options.verify_only)
     {
         log_message(options, console_mutex,
-                    "[PREFETCH] Missing source artifact under --verify-only: " +
-                        artifact.filename,
+                    "[PREFETCH] Missing source artifact under --verify-only: " + artifact.filename,
                     true);
         return ArtifactOutcome::Failed;
     }
@@ -346,17 +320,15 @@ ArtifactOutcome stage_artifact(const PrefetchOptions &options,
         if (!is_network_url(candidate))
         {
             log_message(options, console_mutex,
-                        "[PREFETCH] Refusing non-HTTP(S) source URL for " +
-                            artifact.filename + ": " + candidate,
+                        "[PREFETCH] Refusing non-HTTP(S) source URL for " + artifact.filename +
+                            ": " + candidate,
                         true);
             continue;
         }
 
-        const std::filesystem::path part_path =
-            unique_temporary_path(destination);
+        const std::filesystem::path part_path = unique_temporary_path(destination);
         log_message(options, console_mutex,
-                    "[PREFETCH] Downloading " + artifact.filename +
-                        " from " + candidate);
+                    "[PREFETCH] Downloading " + artifact.filename + " from " + candidate);
         bool downloaded = false;
         try
         {
@@ -366,8 +338,7 @@ ArtifactOutcome stage_artifact(const PrefetchOptions &options,
         }
         catch (const std::exception &error)
         {
-            log_message(options, console_mutex,
-                        std::string("[PREFETCH] ") + error.what(), true);
+            log_message(options, console_mutex, std::string("[PREFETCH] ") + error.what(), true);
             downloaded = false;
         }
 
@@ -375,8 +346,7 @@ ArtifactOutcome stage_artifact(const PrefetchOptions &options,
         {
             remove_if_present(part_path);
             log_message(options, console_mutex,
-                        "[PREFETCH] Candidate failed for " +
-                            artifact.filename + ": " + candidate);
+                        "[PREFETCH] Candidate failed for " + artifact.filename + ": " + candidate);
             continue;
         }
 
@@ -386,21 +356,17 @@ ArtifactOutcome stage_artifact(const PrefetchOptions &options,
         {
             remove_if_present(part_path);
             log_message(options, console_mutex,
-                        "[PREFETCH] Unable to place downloaded source " +
-                            artifact.filename + ": " +
+                        "[PREFETCH] Unable to place downloaded source " + artifact.filename + ": " +
                             rename_error.message(),
                         true);
             continue;
         }
-        log_message(options, console_mutex,
-                    "[PREFETCH] Downloaded " + artifact.filename);
+        log_message(options, console_mutex, "[PREFETCH] Downloaded " + artifact.filename);
         return ArtifactOutcome::Downloaded;
     }
 
     log_message(options, console_mutex,
-                "[PREFETCH] Unable to obtain source artifact " +
-                    artifact.filename,
-                true);
+                "[PREFETCH] Unable to obtain source artifact " + artifact.filename, true);
     return ArtifactOutcome::Failed;
 }
 } // namespace
@@ -433,9 +399,8 @@ bool artifact_checksum_matches(const core::SourceArtifact &artifact,
 /// @param mirrors Original URL prefixes mapped to replacement mirror prefixes.
 /// @return Mirror URL followed by the upstream URL, or the upstream URL alone.
 /// @throws None.
-std::vector<std::string> resolve_artifact_urls(
-    std::string_view original_url,
-    const std::map<std::string, std::string> &mirrors)
+std::vector<std::string> resolve_artifact_urls(std::string_view original_url,
+                                               const std::map<std::string, std::string> &mirrors)
 {
     const std::string upstream(original_url);
     const std::string *best_prefix = nullptr;
@@ -481,10 +446,8 @@ PrefetchSummary SourcePrefetcher::prefetch_plan(const core::BuildPlan &plan) con
     std::error_code directory_error;
     std::filesystem::create_directories(options_.sources_dir, directory_error);
     if (directory_error)
-        throw std::runtime_error(
-            "Unable to create sources directory " +
-            options_.sources_dir.string() + ": " +
-            directory_error.message());
+        throw std::runtime_error("Unable to create sources directory " +
+                                 options_.sources_dir.string() + ": " + directory_error.message());
 
     std::vector<const core::SourceArtifact *> artifacts;
     std::set<std::string> unique_filenames;
@@ -509,44 +472,43 @@ PrefetchSummary SourcePrefetcher::prefetch_plan(const core::BuildPlan &plan) con
     std::atomic_size_t next_index{0};
     std::mutex console_mutex;
     std::mutex summary_mutex;
-    const std::size_t worker_count =
-        std::min(options_.parallel_jobs, artifacts.size());
+    const std::size_t worker_count = std::min(options_.parallel_jobs, artifacts.size());
     std::vector<std::thread> workers;
     workers.reserve(worker_count);
     for (std::size_t worker = 0; worker < worker_count; ++worker)
     {
-        workers.emplace_back([&]
-        {
-            while (true)
+        workers.emplace_back(
+            [&]
             {
-                const std::size_t index =
-                    next_index.fetch_add(1, std::memory_order_relaxed);
-                if (index >= artifacts.size())
-                    return;
-
-                const core::SourceArtifact &artifact = *artifacts[index];
-                const ArtifactOutcome outcome =
-                    stage_artifact(options_, artifact, &console_mutex);
-
-                std::lock_guard lock(summary_mutex);
-                switch (outcome)
+                while (true)
                 {
-                case ArtifactOutcome::AlreadyValid:
-                    ++summary.already_valid;
-                    break;
-                case ArtifactOutcome::CopiedFromCache:
-                    ++summary.copied_from_cache;
-                    break;
-                case ArtifactOutcome::Downloaded:
-                    ++summary.downloaded;
-                    break;
-                case ArtifactOutcome::Failed:
-                    ++summary.failed;
-                    summary.failed_artifacts.push_back(artifact.filename);
-                    break;
+                    const std::size_t index = next_index.fetch_add(1, std::memory_order_relaxed);
+                    if (index >= artifacts.size())
+                        return;
+
+                    const core::SourceArtifact &artifact = *artifacts[index];
+                    const ArtifactOutcome outcome =
+                        stage_artifact(options_, artifact, &console_mutex);
+
+                    std::lock_guard lock(summary_mutex);
+                    switch (outcome)
+                    {
+                    case ArtifactOutcome::AlreadyValid:
+                        ++summary.already_valid;
+                        break;
+                    case ArtifactOutcome::CopiedFromCache:
+                        ++summary.copied_from_cache;
+                        break;
+                    case ArtifactOutcome::Downloaded:
+                        ++summary.downloaded;
+                        break;
+                    case ArtifactOutcome::Failed:
+                        ++summary.failed;
+                        summary.failed_artifacts.push_back(artifact.filename);
+                        break;
+                    }
                 }
-            }
-        });
+            });
     }
     for (std::thread &worker : workers)
         worker.join();
@@ -559,10 +521,8 @@ PrefetchSummary SourcePrefetcher::prefetch_plan(const core::BuildPlan &plan) con
 /// @param artifact Source artifact to stage in the sources directory.
 /// @return True when a checksum-valid copy exists in the sources directory.
 /// @throws None.
-bool SourcePrefetcher::fetch_single_artifact(
-    const core::SourceArtifact &artifact) const
+bool SourcePrefetcher::fetch_single_artifact(const core::SourceArtifact &artifact) const
 {
-    return stage_artifact(options_, artifact, nullptr) !=
-           ArtifactOutcome::Failed;
+    return stage_artifact(options_, artifact, nullptr) != ArtifactOutcome::Failed;
 }
 } // namespace alfs::runner

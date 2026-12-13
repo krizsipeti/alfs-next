@@ -1,8 +1,10 @@
 #include "alfs/runner/HttpDownload.hpp"
+
+#include <curl/curl.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <curl/curl.h>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -35,8 +37,7 @@ size_t write_body(char *data, size_t size, size_t count, void *user_data)
 bool is_transient(CURLcode code, long http_code)
 {
     if (code == CURLE_HTTP_RETURNED_ERROR)
-        return http_code == 408 || http_code == 429 ||
-               (http_code >= 500 && http_code <= 599);
+        return http_code == 408 || http_code == 429 || (http_code >= 500 && http_code <= 599);
     return code == CURLE_COULDNT_RESOLVE_HOST || code == CURLE_COULDNT_CONNECT ||
            code == CURLE_PARTIAL_FILE || code == CURLE_OPERATION_TIMEDOUT ||
            code == CURLE_SSL_CONNECT_ERROR || code == CURLE_GOT_NOTHING ||
@@ -46,13 +47,11 @@ bool is_transient(CURLcode code, long http_code)
 /// @brief Tells whether a URL uses a scheme alfs-next downloads from.
 bool has_network_scheme(const std::string &url)
 {
-    return url.starts_with("http://") || url.starts_with("https://") ||
-           url.starts_with("ftp://");
+    return url.starts_with("http://") || url.starts_with("https://") || url.starts_with("ftp://");
 }
 } // namespace
 
-HttpDownloadResult http_download(const std::string &url,
-                                 const std::filesystem::path &destination,
+HttpDownloadResult http_download(const std::string &url, const std::filesystem::path &destination,
                                  const HttpDownloadOptions &options)
 {
     HttpDownloadResult result;
@@ -73,7 +72,7 @@ HttpDownloadResult http_download(const std::string &url,
             return result;
         }
         std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(),
-                                                                  curl_easy_cleanup);
+                                                                 curl_easy_cleanup);
         if (!curl)
         {
             result.error = "unable to allocate a libcurl handle";

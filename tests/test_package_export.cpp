@@ -7,7 +7,6 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
-#include "test_chroot_environment.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -16,10 +15,13 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <vector>
+
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <vector>
+
+#include "test_chroot_environment.hpp"
 
 namespace
 {
@@ -29,8 +31,7 @@ struct TemporaryDirectory
 
     TemporaryDirectory()
     {
-        const auto stamp =
-            std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         path = std::filesystem::temp_directory_path() /
                ("alfs-next-test-pkg-export-" + std::to_string(stamp));
         std::filesystem::create_directories(path);
@@ -67,7 +68,10 @@ std::string list_numeric(const std::filesystem::path &archive)
     for (const alfs::runner::ArchiveMemberInfo &member : alfs::runner::list_archive(archive))
     {
         std::string mode = "-rwxrwxrwx";
-        mode[0] = member.type == 'd' ? 'd' : member.type == 'l' ? 'l' : member.type == 'h' ? 'h' : '-';
+        mode[0] = member.type == 'd'   ? 'd'
+                  : member.type == 'l' ? 'l'
+                  : member.type == 'h' ? 'h'
+                                       : '-';
         for (int bit = 0; bit < 9; ++bit)
         {
             if ((member.mode & (0400U >> bit)) == 0)
@@ -79,8 +83,8 @@ std::string list_numeric(const std::filesystem::path &archive)
             mode[6] = mode[6] == 'x' ? 's' : 'S';
         if (member.mode & 01000U)
             mode[9] = mode[9] == 'x' ? 't' : 'T';
-        listing += mode + " " + std::to_string(member.uid) + "/" +
-                   std::to_string(member.gid) + " " + member.name + "\n";
+        listing += mode + " " + std::to_string(member.uid) + "/" + std::to_string(member.gid) +
+                   " " + member.name + "\n";
     }
     return listing;
 }
@@ -167,11 +171,8 @@ int main()
     write_file(rootfs / "usr" / "bin" / "demo", "#!/bin/sh\necho hi\n");
     write_file(rootfs / "usr" / "share" / "demo" / "unreadable", "archive bytes\n");
     const fs::path unreadable_path = rootfs / "usr" / "share" / "demo" / "unreadable";
-    fs::permissions(unreadable_path, static_cast<fs::perms>(04110),
-                    fs::perm_options::replace);
-    struct stat unreadable_status
-    {
-    };
+    fs::permissions(unreadable_path, static_cast<fs::perms>(04110), fs::perm_options::replace);
+    struct stat unreadable_status{};
     assert(stat(unreadable_path.c_str(), &unreadable_status) == 0);
     assert(unreadable_status.st_uid == geteuid());
     assert((unreadable_status.st_mode & 07777) == 04110);
@@ -200,8 +201,7 @@ int main()
         opts.format = PackageFormat::TarZst;
         opts.output_dir = out_dir;
         opts.target_arch = "x86_64";
-        const fs::path tar_zst =
-            export_binary_package(node, manifest, rootfs, opts);
+        const fs::path tar_zst = export_binary_package(node, manifest, rootfs, opts);
         assert(fs::exists(tar_zst));
         assert(tar_zst.filename() == "blfs-demo-1.2.3-x86_64.tar.zst");
 
@@ -222,8 +222,7 @@ int main()
         opts.format = PackageFormat::Deb;
         opts.output_dir = out_dir;
         opts.target_arch = "x86_64";
-        const fs::path deb_file =
-            export_binary_package(node, manifest, rootfs, opts);
+        const fs::path deb_file = export_binary_package(node, manifest, rootfs, opts);
         assert(fs::exists(deb_file));
         assert(deb_file.filename() == "blfs-demo_1.2.3_amd64.deb");
 
@@ -240,8 +239,7 @@ int main()
         opts.format = PackageFormat::Pacman;
         opts.output_dir = out_dir;
         opts.target_arch = "x86_64";
-        const fs::path pkg_file =
-            export_binary_package(node, manifest, rootfs, opts);
+        const fs::path pkg_file = export_binary_package(node, manifest, rootfs, opts);
         assert(fs::exists(pkg_file));
         assert(pkg_file.filename() == "blfs-demo-1.2.3-1-x86_64.pkg.tar.zst");
 
@@ -272,8 +270,7 @@ int main()
     chroot_node.context = alfs::core::ExecContext::ChrootRoot;
     chroot_node.buildable = true;
     chroot_node.steps = {alfs::core::BuildStep{
-        alfs::core::CommandRole::Install,
-        {"echo hello > /usr/bin/hello"}, false, {}}};
+        alfs::core::CommandRole::Install, {"echo hello > /usr/bin/hello"}, false, {}}};
 
     alfs::core::BuildPlan plan;
     plan.target_arch = "x86_64";
@@ -297,19 +294,10 @@ int main()
     assert(fs::exists(exec_pkgs / "lfs-hello_2.12_amd64.deb"));
 
     const fs::path pack_out = exec_root / "pack-out";
-    const CmdResult pack_res = run_cmd({
-        ALFS_BUILDER_PATH,
-        "pack",
-        "--plan",
-        exec_plan_dir.string(),
-        "--rootfs",
-        exec_rootfs.string(),
-        "--logs",
-        exec_logs.string(),
-        "--format",
-        "pacman",
-        "--out",
-        pack_out.string()});
+    const CmdResult pack_res =
+        run_cmd({ALFS_BUILDER_PATH, "pack", "--plan", exec_plan_dir.string(), "--rootfs",
+                 exec_rootfs.string(), "--logs", exec_logs.string(), "--format", "pacman", "--out",
+                 pack_out.string()});
     assert(pack_res.exit_code == 0);
     assert(fs::exists(pack_out / "lfs-hello-2.12-1-x86_64.pkg.tar.zst"));
 

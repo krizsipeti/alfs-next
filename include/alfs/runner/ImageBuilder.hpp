@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alfs/core/BuildPlan.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -92,20 +93,18 @@ public:
     /// @param root_partuuid PARTUUID the init script must mount as root.
     /// @return None.
     /// @throws std::runtime_error If files cannot be staged or written.
-    static void create_newc_initramfs(
-        const std::filesystem::path &rootfs,
-        std::string_view kernel_version,
-        const std::filesystem::path &output_file,
-        std::string_view root_partuuid);
+    static void create_newc_initramfs(const std::filesystem::path &rootfs,
+                                      std::string_view kernel_version,
+                                      const std::filesystem::path &output_file,
+                                      std::string_view root_partuuid);
 
     /// @brief Writes an uncompressed newc archive for structural validation and reuse.
     /// @param tree Root tree to archive.
     /// @param output_file Destination CPIO file.
     /// @return None.
     /// @throws std::runtime_error If an entry cannot be read or written.
-    static void write_newc_archive(
-        const std::filesystem::path &tree,
-        const std::filesystem::path &output_file);
+    static void write_newc_archive(const std::filesystem::path &tree,
+                                   const std::filesystem::path &output_file);
 
     /// @brief Copies a root filesystem into a staging tree while excluding transient sources.
     /// @param rootfs Source filesystem tree.
@@ -113,9 +112,8 @@ public:
     /// @param sources_dir Configured source directory, which may be inside rootfs.
     /// @return None.
     /// @throws std::runtime_error If a filesystem entry cannot be copied.
-    static void stage_rootfs(
-        const std::filesystem::path &rootfs,
-        const std::filesystem::path &destination,
-        const std::filesystem::path &sources_dir);
+    static void stage_rootfs(const std::filesystem::path &rootfs,
+                             const std::filesystem::path &destination,
+                             const std::filesystem::path &sources_dir);
 };
 } // namespace alfs::runner

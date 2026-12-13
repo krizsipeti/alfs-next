@@ -29,10 +29,10 @@ struct SystemConfig
     /// @brief Optional DNS domain name.
     std::string domain_name;
 
-    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
-        SystemConfig, hostname, timezone, locale, keymap, paper_size,
-        kernel_config, root_device, root_fstype, network_device,
-        ip_address, gateway, dns_server, domain_name)
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(SystemConfig, hostname, timezone, locale, keymap,
+                                                paper_size, kernel_config, root_device, root_fstype,
+                                                network_device, ip_address, gateway, dns_server,
+                                                domain_name)
 };
 
 } // namespace alfs::core

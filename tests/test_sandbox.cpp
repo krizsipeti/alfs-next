@@ -1,10 +1,10 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
-#include "test_chroot_environment.hpp"
+
 #include <algorithm>
 #include <cassert>
-#include <chrono>
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -12,8 +12,11 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "test_chroot_environment.hpp"
 
 namespace
 {
@@ -35,20 +38,16 @@ void require(bool condition, const char *message)
 /// @param output Destination for the compiled probe executable.
 /// @return True when the system C compiler exits successfully.
 /// @throws std::runtime_error If process creation or waiting fails.
-bool compile_ownership_probe(
-    const std::filesystem::path &source,
-    const std::filesystem::path &output)
+bool compile_ownership_probe(const std::filesystem::path &source,
+                             const std::filesystem::path &output)
 {
     const pid_t child = fork();
     if (child < 0)
-        throw std::runtime_error(
-            "Unable to start the ownership regression compiler.");
+        throw std::runtime_error("Unable to start the ownership regression compiler.");
     if (child == 0)
     {
-        execlp(
-            "cc", "cc", "-std=c11", "-Wall", "-Wextra",
-            "-Wpedantic", "-o", output.c_str(), source.c_str(),
-            static_cast<char *>(nullptr));
+        execlp("cc", "cc", "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-o", output.c_str(),
+               source.c_str(), static_cast<char *>(nullptr));
         _exit(127);
     }
 
@@ -56,8 +55,7 @@ bool compile_ownership_probe(
     while (waitpid(child, &status, 0) < 0)
     {
         if (errno != EINTR)
-            throw std::runtime_error(
-                "Unable to wait for the ownership regression compiler.");
+            throw std::runtime_error("Unable to wait for the ownership regression compiler.");
     }
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
@@ -70,23 +68,24 @@ bool compile_ownership_probe(
 int main()
 {
     namespace fs = std::filesystem;
-    const auto temp_root = fs::temp_directory_path() /
-                           ("alfs-next-sandbox-" +
-                            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto temp_root =
+        fs::temp_directory_path() /
+        ("alfs-next-sandbox-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const auto rootfs = temp_root / "rootfs";
     fs::create_directories(rootfs / "etc");
     fs::create_directories(rootfs / "sources");
 
     alfs::runner::NamespaceJail sandbox(rootfs);
-    const int status = sandbox.run_in_context(
-        alfs::core::ExecContext::HostCrossUser,
-        "test ! -w /etc/hostname && "
-        "tmpdir=$(mktemp -d /tmp/alfs-next-sandbox.XXXXXX) && "
-        "printf temporary > \"$tmpdir/result\" && "
-        "test -f \"$tmpdir/result\" && rm \"$tmpdir/result\" && "
-        "rmdir \"$tmpdir\" && "
-        "printf isolated > \"$LFS/etc/sandbox-result\"",
-        {}, rootfs / "sources");
+    const int status =
+        sandbox.run_in_context(alfs::core::ExecContext::HostCrossUser,
+                               "test ! -w /etc/hostname && "
+                               "tmpdir=$(mktemp -d /tmp/alfs-next-sandbox.XXXXXX) && "
+                               "printf temporary > \"$tmpdir/result\" && "
+                               "test -f \"$tmpdir/result\" && rm \"$tmpdir/result\" && "
+                               "rmdir \"$tmpdir\" && "
+                               "printf isolated > \"$LFS/etc/sandbox-result\"",
+                               {}, rootfs / "sources");
     require(status == 0, "HostCrossUser temporary directory setup failed.");
 
     std::ifstream result(rootfs / "etc" / "sandbox-result");
@@ -142,42 +141,30 @@ int main(void)
 )c";
         source.close();
         if (!source)
-            throw std::runtime_error(
-                "Unable to write the ownership regression probe.");
+            throw std::runtime_error("Unable to write the ownership regression probe.");
     }
-    require(
-        compile_ownership_probe(ownership_source, ownership_binary),
-        "Unable to compile the ownership regression probe.");
+    require(compile_ownership_probe(ownership_source, ownership_binary),
+            "Unable to compile the ownership regression probe.");
     const auto ownership_log = ownership_root / "ownership-map.tsv";
-    alfs::runner::NamespaceJail ownership_sandbox(
-        ownership_rootfs, ownership_log);
+    alfs::runner::NamespaceJail ownership_sandbox(ownership_rootfs, ownership_log);
     const int ownership_status = ownership_sandbox.run_in_context(
-        alfs::core::ExecContext::ChrootRoot,
-        "/bin/ownership-probe", {}, {});
-    require(
-        ownership_status == 0,
-        "ChrootRoot ownership calls to unmapped GID 5 should succeed.");
+        alfs::core::ExecContext::ChrootRoot, "/bin/ownership-probe", {}, {});
+    require(ownership_status == 0, "ChrootRoot ownership calls to unmapped GID 5 should succeed.");
     std::ifstream ownership_records(ownership_log);
     std::vector<std::string> ownership_lines;
     std::string ownership_line;
     while (std::getline(ownership_records, ownership_line))
         ownership_lines.push_back(ownership_line);
-    require(
-        std::count(
-            ownership_lines.begin(), ownership_lines.end(),
-            "/ownership-target\t0\t5") == 1 &&
-            std::count(
-                ownership_lines.begin(), ownership_lines.end(),
-                "/ownership-target\t0\t7") == 1 &&
-            std::count(
-                ownership_lines.begin(), ownership_lines.end(),
-                "/ownership-target\t9\t7") == 1,
-        "Ownership records should merge unchanged UID/GID components.");
-    require(
-        std::count(
-            ownership_lines.begin(), ownership_lines.end(),
-            "/ownership-link\t0\t5") == 1,
-        "lchown should append a no-follow ownership record.");
+    require(std::count(ownership_lines.begin(), ownership_lines.end(), "/ownership-target\t0\t5") ==
+                    1 &&
+                std::count(ownership_lines.begin(), ownership_lines.end(),
+                           "/ownership-target\t0\t7") == 1 &&
+                std::count(ownership_lines.begin(), ownership_lines.end(),
+                           "/ownership-target\t9\t7") == 1,
+            "Ownership records should merge unchanged UID/GID components.");
+    require(std::count(ownership_lines.begin(), ownership_lines.end(), "/ownership-link\t0\t5") ==
+                1,
+            "lchown should append a no-follow ownership record.");
 
     // Verify bwrap --uid / --gid arguments across execution contexts using a PATH shim
     const auto shim_dir = temp_root / "bin";
@@ -189,10 +176,10 @@ int main(void)
         shim << "#!/bin/sh\n"
              << "printf '%s\\n' \"$@\" > \"" << args_log.string() << "\"\n";
     }
-    fs::permissions(shim_path,
-                    fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec |
-                        fs::perms::group_read | fs::perms::group_exec |
-                        fs::perms::others_read | fs::perms::others_exec);
+    fs::permissions(shim_path, fs::perms::owner_read | fs::perms::owner_write |
+                                   fs::perms::owner_exec | fs::perms::group_read |
+                                   fs::perms::group_exec | fs::perms::others_read |
+                                   fs::perms::others_exec);
 
     const char *orig_path_env = std::getenv("PATH");
     const std::string orig_path = orig_path_env ? orig_path_env : "";
@@ -201,8 +188,7 @@ int main(void)
     // The bundled Bubblewrap would win over PATH; point the sandbox at the shim.
     setenv("ALFS_BWRAP", shim_path.c_str(), 1);
 
-    auto capture_bwrap_args = [&](alfs::core::ExecContext ctx,
-                                  const fs::path &workdir)
+    auto capture_bwrap_args = [&](alfs::core::ExecContext ctx, const fs::path &workdir)
     {
         fs::remove(args_log);
         const int rc = sandbox.run_in_context(ctx, "true", {}, workdir);
@@ -215,9 +201,9 @@ int main(void)
         return captured;
     };
 
-    auto has_flag_pair = [](const std::vector<std::string> &args,
-                            const std::string &flag,
-                            const std::string &value) {
+    auto has_flag_pair =
+        [](const std::vector<std::string> &args, const std::string &flag, const std::string &value)
+    {
         for (size_t i = 0; i + 1 < args.size(); ++i)
         {
             if (args[i] == flag && args[i + 1] == value)
@@ -226,23 +212,19 @@ int main(void)
         return false;
     };
 
-    auto find_mount = [](const std::vector<std::string> &args,
-                         const std::string &flag,
-                         const std::string &source,
-                         const std::string &destination)
+    auto find_mount = [](const std::vector<std::string> &args, const std::string &flag,
+                         const std::string &source, const std::string &destination)
     {
         for (size_t i = 0; i + 2 < args.size(); ++i)
         {
-            if (args[i] == flag && args[i + 1] == source &&
-                args[i + 2] == destination)
+            if (args[i] == flag && args[i + 1] == source && args[i + 2] == destination)
                 return i;
         }
         return args.size();
     };
 
-    auto find_pair = [](const std::vector<std::string> &args,
-                        const std::string &flag,
-                        const std::string &value)
+    auto find_pair =
+        [](const std::vector<std::string> &args, const std::string &flag, const std::string &value)
     {
         for (size_t i = 0; i + 1 < args.size(); ++i)
         {
@@ -252,41 +234,34 @@ int main(void)
         return args.size();
     };
 
-    const auto root_args = capture_bwrap_args(
-        alfs::core::ExecContext::ChrootRoot, {});
+    const auto root_args = capture_bwrap_args(alfs::core::ExecContext::ChrootRoot, {});
     assert(has_flag_pair(root_args, "--uid", "0"));
     assert(has_flag_pair(root_args, "--gid", "0"));
 
-    const auto unpriv_args = capture_bwrap_args(
-        alfs::core::ExecContext::ChrootUnprivileged, {});
+    const auto unpriv_args = capture_bwrap_args(alfs::core::ExecContext::ChrootUnprivileged, {});
     assert(has_flag_pair(unpriv_args, "--uid", "65534"));
     assert(has_flag_pair(unpriv_args, "--gid", "65534"));
 
-    const auto host_args = capture_bwrap_args(
-        alfs::core::ExecContext::HostCrossUser, {});
+    const auto host_args = capture_bwrap_args(alfs::core::ExecContext::HostCrossUser, {});
     assert(std::find(host_args.begin(), host_args.end(), "--uid") == host_args.end());
     assert(std::find(host_args.begin(), host_args.end(), "--gid") == host_args.end());
 
     const fs::path external_workdir = temp_root / "external-workdir";
     fs::create_directories(external_workdir);
-    const auto external_workdir_args = capture_bwrap_args(
-        alfs::core::ExecContext::HostCrossUser, external_workdir);
-    const size_t tmpfs_tmp_index =
-        find_pair(external_workdir_args, "--tmpfs", "/tmp");
-    const size_t tmpfs_shm_index =
-        find_pair(external_workdir_args, "--tmpfs", "/dev/shm");
+    const auto external_workdir_args =
+        capture_bwrap_args(alfs::core::ExecContext::HostCrossUser, external_workdir);
+    const size_t tmpfs_tmp_index = find_pair(external_workdir_args, "--tmpfs", "/tmp");
+    const size_t tmpfs_shm_index = find_pair(external_workdir_args, "--tmpfs", "/dev/shm");
     const size_t workdir_bind_index = find_mount(
-        external_workdir_args, "--bind",
-        fs::absolute(external_workdir).lexically_normal().string(),
+        external_workdir_args, "--bind", fs::absolute(external_workdir).lexically_normal().string(),
         fs::absolute(external_workdir).lexically_normal().string());
-    const size_t rootfs_bind_index = find_mount(
-        external_workdir_args, "--bind", fs::absolute(rootfs).string(),
-        fs::absolute(rootfs).string());
-    assert(tmpfs_tmp_index < tmpfs_shm_index &&
-           tmpfs_shm_index < workdir_bind_index &&
+    const size_t rootfs_bind_index =
+        find_mount(external_workdir_args, "--bind", fs::absolute(rootfs).string(),
+                   fs::absolute(rootfs).string());
+    assert(tmpfs_tmp_index < tmpfs_shm_index && tmpfs_shm_index < workdir_bind_index &&
            workdir_bind_index < rootfs_bind_index);
-    const auto rootfs_workdir_args = capture_bwrap_args(
-        alfs::core::ExecContext::HostCrossUser, rootfs / "sources");
+    const auto rootfs_workdir_args =
+        capture_bwrap_args(alfs::core::ExecContext::HostCrossUser, rootfs / "sources");
     assert(std::count(rootfs_workdir_args.begin(), rootfs_workdir_args.end(), "--bind") == 1);
 
     {
@@ -297,23 +272,21 @@ int main(void)
              << "exec \"$@\"\n";
     }
     const auto quiet_log = temp_root / "quiet-package.log";
-    const int quiet_status = sandbox.run_in_context(
-        alfs::core::ExecContext::HostCrossUser,
-        "printf 'quiet stdout\\n'; printf 'quiet stderr\\n' >&2",
-        {}, rootfs / "sources", "", quiet_log, false);
+    const int quiet_status =
+        sandbox.run_in_context(alfs::core::ExecContext::HostCrossUser,
+                               "printf 'quiet stdout\\n'; printf 'quiet stderr\\n' >&2", {},
+                               rootfs / "sources", "", quiet_log, false);
     assert(quiet_status == 0);
     std::ifstream quiet_output(quiet_log);
-    const std::string quiet_contents(
-        (std::istreambuf_iterator<char>(quiet_output)),
-        std::istreambuf_iterator<char>());
+    const std::string quiet_contents((std::istreambuf_iterator<char>(quiet_output)),
+                                     std::istreambuf_iterator<char>());
     assert(quiet_contents.find("quiet stdout") != std::string::npos);
     assert(quiet_contents.find("quiet stderr") != std::string::npos);
 
     const auto verbose_log = temp_root / "verbose-package.log";
-    const int verbose_status = sandbox.run_in_context(
-        alfs::core::ExecContext::HostCrossUser,
-        "printf 'verbose output\\n'",
-        {}, rootfs / "sources", "", verbose_log, true);
+    const int verbose_status =
+        sandbox.run_in_context(alfs::core::ExecContext::HostCrossUser, "printf 'verbose output\\n'",
+                               {}, rootfs / "sources", "", verbose_log, true);
     assert(verbose_status == 0);
     std::ifstream verbose_output(verbose_log);
     std::string verbose_contents;

@@ -18,8 +18,7 @@ inline constexpr std::uint64_t kDiskSectorBytes = 512;
 /// @param crc Running value (0 to start).
 /// @return Updated CRC.
 /// @throws None.
-[[nodiscard]] std::uint32_t crc32_ieee(const void *data, std::size_t size,
-                                       std::uint32_t crc = 0);
+[[nodiscard]] std::uint32_t crc32_ieee(const void *data, std::size_t size, std::uint32_t crc = 0);
 
 /// @brief Converts "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" to GPT byte order.
 ///
@@ -108,8 +107,7 @@ public:
     /// @param volume_id Volume serial number.
     /// @throws std::runtime_error If it does not fit or writing fails.
     void write(const std::filesystem::path &image, std::uint64_t offset_bytes,
-               std::uint64_t size_bytes, const std::string &label,
-               std::uint32_t volume_id) const;
+               std::uint64_t size_bytes, const std::string &label, std::uint32_t volume_id) const;
 
 private:
     struct Node
@@ -138,9 +136,9 @@ struct FatDirectoryEntry
 /// @param path Slash-separated directory ("" for the root).
 /// @return Entries other than "." and "..", in directory order.
 /// @throws std::runtime_error If the file system or path is invalid.
-[[nodiscard]] std::vector<FatDirectoryEntry> list_fat_directory(
-    const std::filesystem::path &image, std::uint64_t offset_bytes,
-    const std::string &path);
+[[nodiscard]] std::vector<FatDirectoryEntry> list_fat_directory(const std::filesystem::path &image,
+                                                                std::uint64_t offset_bytes,
+                                                                const std::string &path);
 
 /// @brief Reads a file from a FAT32 file system in an image.
 /// @param image Image file.
@@ -168,8 +166,7 @@ struct FatDirectoryEntry
 /// @param embed_lba First sector of the BIOS boot partition.
 /// @param embed_sectors Size of the BIOS boot partition in sectors.
 /// @throws std::runtime_error If the images look wrong or core.img does not fit.
-void install_grub_bios(const std::filesystem::path &image,
-                       const std::filesystem::path &boot_img,
+void install_grub_bios(const std::filesystem::path &image, const std::filesystem::path &boot_img,
                        const std::filesystem::path &core_img, std::uint64_t embed_lba,
                        std::uint64_t embed_sectors);
 } // namespace alfs::runner

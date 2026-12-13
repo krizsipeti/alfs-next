@@ -7,6 +7,7 @@
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/parser/EntityResolver.hpp"
+
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -23,9 +24,10 @@
 int main()
 {
     namespace fs = std::filesystem;
-    const auto temp_root = fs::temp_directory_path() /
-                           ("alfs-next-book-order-" +
-                            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto temp_root =
+        fs::temp_directory_path() /
+        ("alfs-next-book-order-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(temp_root);
 
     const auto entity_root = temp_root / "conditional-entities";
@@ -54,12 +56,9 @@ int main()
     }
     alfs::parser::EntityResolver conditional_entities;
     conditional_entities.load_book_entities(entity_root);
-    assert(conditional_entities.expand("&patch-root;") ==
-           "https://linuxfromscratch.org");
-    const std::string expanded_patch_url =
-        conditional_entities.expand("&patch-url;");
-    assert(expanded_patch_url ==
-           "https://linuxfromscratch.org/patches/blfs/svn");
+    assert(conditional_entities.expand("&patch-root;") == "https://linuxfromscratch.org");
+    const std::string expanded_patch_url = conditional_entities.expand("&patch-url;");
+    assert(expanded_patch_url == "https://linuxfromscratch.org/patches/blfs/svn");
     assert(expanded_patch_url.find("11.3") == std::string::npos);
     assert(expanded_patch_url.find("0.0") == std::string::npos);
     assert(conditional_entities.expand("%relnum;") == "11.3");
@@ -158,24 +157,23 @@ int main()
     for (int page = 0; page < 2; ++page)
     {
         alfs::parser::EntityResolver plain_page = layered_book;
-        plain_page.load_inline_doctype(
-            page_doctype_prefix + "]>\n<sect1/>", layered_root / "chapter");
+        plain_page.load_inline_doctype(page_doctype_prefix + "]>\n<sect1/>",
+                                       layered_root / "chapter");
         assert(plain_page.expand("&shared;/&branch;") == "book/development");
     }
     alfs::parser::EntityResolver overriding_page = layered_book;
-    overriding_page.load_inline_doctype(
-        "<!DOCTYPE sect1 [\n"
-        "  <!ENTITY shared \"page\">\n"
-        "  <!ENTITY % general-entities SYSTEM \"../general.ent\">\n"
-        "  <!ENTITY local \"only-here\">\n"
-        "]>\n<sect1/>",
-        layered_root / "chapter");
+    overriding_page.load_inline_doctype("<!DOCTYPE sect1 [\n"
+                                        "  <!ENTITY shared \"page\">\n"
+                                        "  <!ENTITY % general-entities SYSTEM \"../general.ent\">\n"
+                                        "  <!ENTITY local \"only-here\">\n"
+                                        "]>\n<sect1/>",
+                                        layered_root / "chapter");
     assert(overriding_page.expand("&shared;") == "book");
     assert(overriding_page.expand("&local;") == "only-here");
     alfs::parser::EntityResolver late_override_page = layered_book;
-    late_override_page.load_inline_doctype(
-        page_doctype_prefix + "  <!ENTITY shared \"late\">\n]>\n<sect1/>",
-        layered_root / "chapter");
+    late_override_page.load_inline_doctype(page_doctype_prefix +
+                                               "  <!ENTITY shared \"late\">\n]>\n<sect1/>",
+                                           layered_root / "chapter");
     assert(late_override_page.expand("&shared;") == "late");
     assert(layered_book.expand("&shared;|&local;") == "book|&local;");
 
@@ -195,8 +193,8 @@ int main()
             std::ofstream package(temp_root / filename);
             package << "<sect1 id=\"" << package_id << "\">"
                     << "<title>" << package_id << "</title>"
-                    << "<sect2 role=\"installation\"><screen><userinput>echo "
-                    << package_id << "</userinput></screen></sect2></sect1>";
+                    << "<sect2 role=\"installation\"><screen><userinput>echo " << package_id
+                    << "</userinput></screen></sect2></sect1>";
         }
     }
 
@@ -263,15 +261,15 @@ int main()
 
     const auto parsing_nodes =
         ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS); return loader->load_book_directory(parsing_root); })();
-    const auto perl_uri_node = std::find_if(
-        parsing_nodes.begin(), parsing_nodes.end(),
-        [](const auto &node) { return node.node_id == "blfs:perl-uri"; });
+    const auto perl_uri_node =
+        std::find_if(parsing_nodes.begin(), parsing_nodes.end(),
+                     [](const auto &node) { return node.node_id == "blfs:perl-uri"; });
     assert(perl_uri_node != parsing_nodes.end() && perl_uri_node->buildable);
     assert(perl_uri_node->steps.size() == 2);
     assert(perl_uri_node->steps.back().commands.front() == "make install");
-    const auto java_bin_node = std::find_if(
-        parsing_nodes.begin(), parsing_nodes.end(),
-        [](const auto &node) { return node.node_id == "blfs:java-bin"; });
+    const auto java_bin_node =
+        std::find_if(parsing_nodes.begin(), parsing_nodes.end(),
+                     [](const auto &node) { return node.node_id == "blfs:java-bin"; });
     assert(java_bin_node != parsing_nodes.end() && java_bin_node->buildable);
     assert(java_bin_node->dependencies.required == std::vector<std::string>{"base-tool"});
     assert(java_bin_node->steps.size() == 1);
@@ -297,9 +295,9 @@ int main()
 
     const auto glfs_dbus_nodes =
         ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS); return loader->load_book_directory(glfs_dbus_root); })();
-    const auto glfs_dbus = std::find_if(
-        glfs_dbus_nodes.begin(), glfs_dbus_nodes.end(),
-        [](const auto &node) { return node.node_id == "glfs:dbus"; });
+    const auto glfs_dbus =
+        std::find_if(glfs_dbus_nodes.begin(), glfs_dbus_nodes.end(),
+                     [](const auto &node) { return node.node_id == "glfs:dbus"; });
     assert(glfs_dbus != glfs_dbus_nodes.end() && glfs_dbus->buildable);
     assert(glfs_dbus->steps.size() == 1);
     assert(glfs_dbus->steps.front().commands.front() == "mkdir build && ninja");
@@ -363,10 +361,10 @@ int main()
     }
 
     const auto lfs_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::LFS); return loader->load_book_directory(lfs_root); })();
-    auto manual_node = std::find_if(lfs_nodes.begin(), lfs_nodes.end(),
-                                    [](const auto &node) { return node.node_id == "lfs:manual-prep"; });
-    auto toolchain_node = std::find_if(lfs_nodes.begin(), lfs_nodes.end(),
-                                       [](const auto &node) { return node.node_id == "lfs:toolchain-recipe"; });
+    auto manual_node = std::find_if(lfs_nodes.begin(), lfs_nodes.end(), [](const auto &node)
+                                    { return node.node_id == "lfs:manual-prep"; });
+    auto toolchain_node = std::find_if(lfs_nodes.begin(), lfs_nodes.end(), [](const auto &node)
+                                       { return node.node_id == "lfs:toolchain-recipe"; });
     assert(manual_node != lfs_nodes.end() && !manual_node->buildable);
     assert(toolchain_node != lfs_nodes.end() && toolchain_node->buildable);
     assert(toolchain_node->context == alfs::core::ExecContext::HostCrossUser);
@@ -375,8 +373,8 @@ int main()
     const auto lfs_plan = alfs::parser::DependencyResolver().resolve(lfs_nodes, lfs_config);
     auto plan_position = [&](const std::string &node_id)
     {
-        const auto node = std::find(
-            lfs_plan.execution_order.begin(), lfs_plan.execution_order.end(), node_id);
+        const auto node =
+            std::find(lfs_plan.execution_order.begin(), lfs_plan.execution_order.end(), node_id);
         assert(node != lfs_plan.execution_order.end());
         return std::distance(lfs_plan.execution_order.begin(), node);
     };
@@ -385,9 +383,9 @@ int main()
     assert(plan_position("lfs:system-prerequisite") < plan_position("lfs:system-binutils"));
 
     const auto mlfs_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::MLFS); return loader->load_book_directory(lfs_root); })();
-    const auto mlfs_toolchain = std::find_if(
-        mlfs_nodes.begin(), mlfs_nodes.end(),
-        [](const auto &node) { return node.node_id == "mlfs:toolchain-recipe"; });
+    const auto mlfs_toolchain =
+        std::find_if(mlfs_nodes.begin(), mlfs_nodes.end(),
+                     [](const auto &node) { return node.node_id == "mlfs:toolchain-recipe"; });
     assert(mlfs_toolchain != mlfs_nodes.end() && mlfs_toolchain->buildable);
     assert(mlfs_toolchain->context == alfs::core::ExecContext::HostCrossUser);
     assert(toolchain_node->steps.size() == 1);
@@ -396,14 +394,17 @@ int main()
     const auto mlfs_plan = alfs::parser::DependencyResolver().resolve(mlfs_nodes, mlfs_config);
     auto mlfs_plan_position = [&](const std::string &node_id)
     {
-        const auto node = std::find(
-            mlfs_plan.execution_order.begin(), mlfs_plan.execution_order.end(), node_id);
+        const auto node =
+            std::find(mlfs_plan.execution_order.begin(), mlfs_plan.execution_order.end(), node_id);
         assert(node != mlfs_plan.execution_order.end());
         return std::distance(mlfs_plan.execution_order.begin(), node);
     };
-    assert(mlfs_plan_position("mlfs:toolchain-pass1") < mlfs_plan_position("mlfs:toolchain-recipe"));
-    assert(mlfs_plan_position("mlfs:toolchain-recipe") < mlfs_plan_position("mlfs:system-prerequisite"));
-    assert(mlfs_plan_position("mlfs:system-prerequisite") < mlfs_plan_position("mlfs:system-binutils"));
+    assert(mlfs_plan_position("mlfs:toolchain-pass1") <
+           mlfs_plan_position("mlfs:toolchain-recipe"));
+    assert(mlfs_plan_position("mlfs:toolchain-recipe") <
+           mlfs_plan_position("mlfs:system-prerequisite"));
+    assert(mlfs_plan_position("mlfs:system-prerequisite") <
+           mlfs_plan_position("mlfs:system-binutils"));
 
     const auto steam_root = temp_root / "steam";
     fs::create_directories(steam_root);
@@ -454,16 +455,15 @@ int main()
     }
 
     auto steam_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS); return loader->load_book_directory(steam_root); })();
-    const auto steam = std::find_if(
-        steam_nodes.begin(), steam_nodes.end(),
-        [](const auto &node) { return node.node_id == "glfs:steam"; });
+    const auto steam = std::find_if(steam_nodes.begin(), steam_nodes.end(),
+                                    [](const auto &node) { return node.node_id == "glfs:steam"; });
     assert(steam != steam_nodes.end());
     assert(steam->dependencies.required == std::vector<std::string>{"curl"});
     assert(steam->dependencies.recommended == std::vector<std::string>{"libva"});
     assert(steam->dependencies.optional == std::vector<std::string>{"zenity"});
-    const auto xorg_server = std::find_if(
-        steam_nodes.begin(), steam_nodes.end(),
-        [](const auto &node) { return node.node_id == "glfs:xorg-server"; });
+    const auto xorg_server =
+        std::find_if(steam_nodes.begin(), steam_nodes.end(),
+                     [](const auto &node) { return node.node_id == "glfs:xorg-server"; });
     assert(xorg_server != steam_nodes.end());
     assert(xorg_server->dependencies.required == std::vector<std::string>{"curl"});
 
@@ -477,8 +477,7 @@ int main()
     steam_config.profile = "glfs";
     steam_config.selected_packages = {"glfs:steam"};
     steam_config.include_optional = true;
-    const auto steam_plan =
-        alfs::parser::DependencyResolver().resolve(steam_nodes, steam_config);
+    const auto steam_plan = alfs::parser::DependencyResolver().resolve(steam_nodes, steam_config);
     assert(steam_plan.nodes.contains("glfs:curl"));
     assert(steam_plan.nodes.contains("glfs:libva"));
     assert(steam_plan.nodes.contains("glfs:zenity"));
@@ -522,7 +521,8 @@ int main()
   </sect2>
 </sect1>)";
         std::ofstream input_drivers(glfs_root / "input-drivers.xml");
-        input_drivers << R"(<sect1 id="xorg7-input-driver" xmlns:xi="http://www.w3.org/2001/XInclude">
+        input_drivers
+            << R"(<sect1 id="xorg7-input-driver" xmlns:xi="http://www.w3.org/2001/XInclude">
   <title>Xorg Input Drivers</title>
   <sect2 role="package"><title>Introduction</title></sect2>
   <xi:include href="libevdev.xml"/>
@@ -543,26 +543,24 @@ int main()
     }
 
     const auto glfs_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS); return loader->load_book_directory(glfs_root); })();
-    const auto manual_env = std::find_if(
-        glfs_nodes.begin(), glfs_nodes.end(),
-        [](const auto &node) { return node.node_id == "glfs:manual-env"; });
-    const auto manual_setup = std::find_if(
-        glfs_nodes.begin(), glfs_nodes.end(),
-        [](const auto &node) { return node.node_id == "glfs:manual-setup"; });
+    const auto manual_env = std::find_if(glfs_nodes.begin(), glfs_nodes.end(), [](const auto &node)
+                                         { return node.node_id == "glfs:manual-env"; });
+    const auto manual_setup =
+        std::find_if(glfs_nodes.begin(), glfs_nodes.end(),
+                     [](const auto &node) { return node.node_id == "glfs:manual-setup"; });
     assert(manual_env != glfs_nodes.end() && manual_env->buildable && !manual_env->auto_schedule);
     assert(manual_env->steps.size() == 1);
     assert(manual_env->menu_path == std::vector<std::string>({"Core System", "Graphics"}));
-    assert(manual_setup != glfs_nodes.end() && manual_setup->buildable && !manual_setup->auto_schedule);
+    assert(manual_setup != glfs_nodes.end() && manual_setup->buildable &&
+           !manual_setup->auto_schedule);
 
-    const auto input_driver_group = std::find_if(
-        glfs_nodes.begin(), glfs_nodes.end(),
-        [](const auto &node) { return node.node_id == "glfs:xorg7-input-driver"; });
-    const auto libevdev = std::find_if(
-        glfs_nodes.begin(), glfs_nodes.end(),
-        [](const auto &node) { return node.node_id == "glfs:libevdev"; });
-    const auto evdev = std::find_if(
-        glfs_nodes.begin(), glfs_nodes.end(),
-        [](const auto &node) { return node.node_id == "glfs:xorg-evdev-driver"; });
+    const auto input_driver_group =
+        std::find_if(glfs_nodes.begin(), glfs_nodes.end(),
+                     [](const auto &node) { return node.node_id == "glfs:xorg7-input-driver"; });
+    const auto libevdev = std::find_if(glfs_nodes.begin(), glfs_nodes.end(), [](const auto &node)
+                                       { return node.node_id == "glfs:libevdev"; });
+    const auto evdev = std::find_if(glfs_nodes.begin(), glfs_nodes.end(), [](const auto &node)
+                                    { return node.node_id == "glfs:xorg-evdev-driver"; });
     assert(input_driver_group != glfs_nodes.end() && !input_driver_group->buildable);
     assert(libevdev != glfs_nodes.end() && libevdev->buildable);
     assert(evdev != glfs_nodes.end() && evdev->buildable);
@@ -693,8 +691,7 @@ int main()
     assert(disk_admonition && disk_admonition->estimated_disk_mb == 0.0);
     assert(disk_inactive_revision && disk_inactive_revision->estimated_disk_mb == 0.0);
     assert(disk_mb &&
-           nlohmann::json(*disk_mb).get<alfs::core::PackageNode>().estimated_disk_mb ==
-               120.0);
+           nlohmann::json(*disk_mb).get<alfs::core::PackageNode>().estimated_disk_mb == 120.0);
 
     const auto grouped_package = glfs_loader->parse_package_xml(R"(<sect1 id="xorg7-lib">
   <title>Xorg Libraries</title>
@@ -719,32 +716,30 @@ EOF</userinput></screen>
   </sect2>
 </sect1>)");
     assert(grouped_package.has_value());
-        assert(grouped_package->artifacts.size() == 2);
-        assert(grouped_package->artifacts[0].url == "https://example.test/lib/libX11-1.tar.xz");
-        assert(grouped_package->steps.size() == 6);
+    assert(grouped_package->artifacts.size() == 2);
+    assert(grouped_package->artifacts[0].url == "https://example.test/lib/libX11-1.tar.xz");
+    assert(grouped_package->steps.size() == 6);
     assert(grouped_package->steps[1].commands[0].find("wget -i") != std::string::npos);
-        assert(grouped_package->steps[2].resume_unit == "package:libX11-1.tar.xz");
-        assert(grouped_package->steps[2].commands[0].starts_with("cd /sources/x7lib &&"));
-    assert(grouped_package->steps[2].commands[0].find(
-               "for package in 'libX11-1.tar.xz'") != std::string::npos);
-        assert(grouped_package->steps[3].resume_unit == "package:libXext-2.tar.xz");
-    assert(grouped_package->steps[3].commands[0].find(
-               "for package in 'libXext-2.tar.xz'") != std::string::npos);
-        assert(grouped_package->steps[4].resume_unit == "package:libX11-1.tar.xz:phase-2");
-        assert(grouped_package->steps[5].resume_unit == "package:libXext-2.tar.xz:phase-2");
-    assert(std::all_of(
-        grouped_package->artifacts.begin(),
-        grouped_package->artifacts.end(),
-        [](const auto &artifact)
-        {
-            return artifact.hash_algo.empty() && artifact.checksum.empty() &&
-                   artifact.filename.find(' ') == std::string::npos;
-        }));
-        const auto restored_grouped_package = nlohmann::json(*grouped_package).get<alfs::core::PackageNode>();
-        assert(restored_grouped_package.steps[2].resume_unit == "package:libX11-1.tar.xz");
+    assert(grouped_package->steps[2].resume_unit == "package:libX11-1.tar.xz");
+    assert(grouped_package->steps[2].commands[0].starts_with("cd /sources/x7lib &&"));
+    assert(grouped_package->steps[2].commands[0].find("for package in 'libX11-1.tar.xz'") !=
+           std::string::npos);
+    assert(grouped_package->steps[3].resume_unit == "package:libXext-2.tar.xz");
+    assert(grouped_package->steps[3].commands[0].find("for package in 'libXext-2.tar.xz'") !=
+           std::string::npos);
+    assert(grouped_package->steps[4].resume_unit == "package:libX11-1.tar.xz:phase-2");
+    assert(grouped_package->steps[5].resume_unit == "package:libXext-2.tar.xz:phase-2");
+    assert(std::all_of(grouped_package->artifacts.begin(), grouped_package->artifacts.end(),
+                       [](const auto &artifact)
+                       {
+                           return artifact.hash_algo.empty() && artifact.checksum.empty() &&
+                                  artifact.filename.find(' ') == std::string::npos;
+                       }));
+    const auto restored_grouped_package =
+        nlohmann::json(*grouped_package).get<alfs::core::PackageNode>();
+    assert(restored_grouped_package.steps[2].resume_unit == "package:libX11-1.tar.xz");
 
-    auto blfs_loader =
-    alfs::parser::make_book_loader(alfs::core::BookSource::BLFS);
+    auto blfs_loader = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS);
     const auto blfs_grouped_package = blfs_loader->parse_package_xml(R"(<sect1 id="blfs-grouped">
   <title>BLFS grouped packages</title>
   <sect2 role="package">
@@ -774,62 +769,46 @@ EOF</userinput></screen>
     const auto &blfs_grouped = *blfs_grouped_package;
     assert(blfs_grouped.artifacts.size() == 2);
     const auto find_grouped_artifact =
-    [&](const std::string &filename) -> const alfs::core::SourceArtifact *
+        [&](const std::string &filename) -> const alfs::core::SourceArtifact *
     {
-    const auto artifact = std::find_if(
-        blfs_grouped.artifacts.begin(),
-        blfs_grouped.artifacts.end(),
-        [&](const auto &candidate)
-        {
-            return candidate.filename == filename;
-        });
-    return artifact == blfs_grouped.artifacts.end() ? nullptr : &*artifact;
+        const auto artifact =
+            std::find_if(blfs_grouped.artifacts.begin(), blfs_grouped.artifacts.end(),
+                         [&](const auto &candidate) { return candidate.filename == filename; });
+        return artifact == blfs_grouped.artifacts.end() ? nullptr : &*artifact;
     };
-    const auto *alpha_artifact =
-    find_grouped_artifact("lib-alpha.tar.xz");
-    const auto *beta_artifact =
-    find_grouped_artifact("lib-beta.tar.xz");
-    assert(alpha_artifact != nullptr &&
-       alpha_artifact->hash_algo == "md5" &&
-       alpha_artifact->checksum == "0123456789abcdef0123456789abcdef");
-    assert(beta_artifact != nullptr &&
-       beta_artifact->hash_algo == "md5" &&
-       beta_artifact->checksum == "fedcba9876543210fedcba9876543210");
-    const auto has_loop_for_filename =
-    [&](const std::string &filename)
+    const auto *alpha_artifact = find_grouped_artifact("lib-alpha.tar.xz");
+    const auto *beta_artifact = find_grouped_artifact("lib-beta.tar.xz");
+    assert(alpha_artifact != nullptr && alpha_artifact->hash_algo == "md5" &&
+           alpha_artifact->checksum == "0123456789abcdef0123456789abcdef");
+    assert(beta_artifact != nullptr && beta_artifact->hash_algo == "md5" &&
+           beta_artifact->checksum == "fedcba9876543210fedcba9876543210");
+    const auto has_loop_for_filename = [&](const std::string &filename)
     {
-        return std::any_of(
-            blfs_grouped.steps.begin(),
-            blfs_grouped.steps.end(),
-            [&](const auto &step)
-            {
-                return std::any_of(
-                    step.commands.begin(),
-                    step.commands.end(),
-                    [&](const std::string &command)
-                    {
-                        return command.find(
-                            "for package in '" + filename + "'") !=
-                               std::string::npos;
-                    });
-            });
+        return std::any_of(blfs_grouped.steps.begin(), blfs_grouped.steps.end(),
+                           [&](const auto &step)
+                           {
+                               return std::any_of(step.commands.begin(), step.commands.end(),
+                                                  [&](const std::string &command)
+                                                  {
+                                                      return command.find("for package in '" +
+                                                                          filename + "'") !=
+                                                             std::string::npos;
+                                                  });
+                           });
     };
     assert(has_loop_for_filename("lib-alpha.tar.xz"));
     assert(has_loop_for_filename("lib-beta.tar.xz"));
-    assert(std::none_of(
-    blfs_grouped.steps.begin(),
-    blfs_grouped.steps.end(),
-    [](const auto &step)
-    {
-        return std::any_of(
-            step.commands.begin(),
-            step.commands.end(),
-            [](const std::string &command)
-            {
-                return command.find("bash -e") != std::string::npos ||
-                       command.find("exit") != std::string::npos;
-            });
-    }));
+    assert(std::none_of(blfs_grouped.steps.begin(), blfs_grouped.steps.end(),
+                        [](const auto &step)
+                        {
+                            return std::any_of(step.commands.begin(), step.commands.end(),
+                                               [](const std::string &command)
+                                               {
+                                                   return command.find("bash -e") !=
+                                                              std::string::npos ||
+                                                          command.find("exit") != std::string::npos;
+                                               });
+                        }));
 
     const auto while_read_group = glfs_loader->parse_package_xml(R"(<sect1 id="while-read-group">
   <title>While-read grouped packages</title>
@@ -855,34 +834,25 @@ exit</userinput></screen>
   </sect2>
 </sect1>)");
     assert(while_read_group.has_value());
-    assert(std::any_of(
-    while_read_group->steps.begin(),
-    while_read_group->steps.end(),
-    [](const auto &step)
-    {
-        return std::any_of(
-            step.commands.begin(),
-            step.commands.end(),
-            [](const std::string &command)
-            {
-                return command.find("while read -r line") !=
-                       std::string::npos;
-            });
-    }));
-    assert(std::none_of(
-    while_read_group->steps.begin(),
-    while_read_group->steps.end(),
-    [](const auto &step)
-    {
-        return std::any_of(
-            step.commands.begin(),
-            step.commands.end(),
-            [](const std::string &command)
-            {
-                return command.find("bash -e") != std::string::npos ||
-                       command.find("exit") != std::string::npos;
-            });
-    }));
+    assert(std::any_of(while_read_group->steps.begin(), while_read_group->steps.end(),
+                       [](const auto &step)
+                       {
+                           return std::any_of(
+                               step.commands.begin(), step.commands.end(),
+                               [](const std::string &command)
+                               { return command.find("while read -r line") != std::string::npos; });
+                       }));
+    assert(std::none_of(while_read_group->steps.begin(), while_read_group->steps.end(),
+                        [](const auto &step)
+                        {
+                            return std::any_of(step.commands.begin(), step.commands.end(),
+                                               [](const std::string &command)
+                                               {
+                                                   return command.find("bash -e") !=
+                                                              std::string::npos ||
+                                                          command.find("exit") != std::string::npos;
+                                               });
+                        }));
 
     alfs::core::PackageNode base;
     base.node_id = "mlfs:base";
@@ -909,8 +879,7 @@ exit</userinput></screen>
                      "glfs:xorg-input-drivers") == driver_plan.execution_order.end());
 
     const auto mlfs_material_root = temp_root / "mlfs-materials";
-    for (const std::string &chapter :
-         {"chapter03", "chapter05", "chapter06", "chapter08"})
+    for (const std::string &chapter : {"chapter03", "chapter05", "chapter06", "chapter08"})
         fs::create_directories(mlfs_material_root / chapter);
     {
         std::ofstream packages(mlfs_material_root / "chapter03" / "packages.xml");
@@ -970,9 +939,8 @@ exit</userinput></screen>
 </variablelist></sect1>)";
     }
 
-    const auto write_mlfs_package =
-        [&](const std::string &chapter, const std::string &filename,
-            const std::string &id, const std::string &title)
+    const auto write_mlfs_package = [&](const std::string &chapter, const std::string &filename,
+                                        const std::string &id, const std::string &title)
     {
         std::ofstream package(mlfs_material_root / chapter / filename);
         package << "<sect1 id=\"" << id << "\"><title>" << title
@@ -994,20 +962,13 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
   </sect2>
 </sect1>)";
     }
-    write_mlfs_package("chapter06", "xz-tools.xml", "ch-tools-xz",
-                       "Xz-5.8.4");
-    write_mlfs_package("chapter06", "patch-tools.xml", "ch-tools-patch",
-                       "Patch-2.8.1");
-    write_mlfs_package("chapter08", "libelf.xml", "ch-system-libelf",
-                       "Libelf from Elfutils-0.197");
-    write_mlfs_package("chapter08", "xz-system.xml", "ch-system-xz",
-                       "Xz-5.8.4");
-    write_mlfs_package("chapter08", "patch-system.xml", "ch-system-patch",
-                       "Patch-2.8.1");
-    write_mlfs_package("chapter08", "meson.xml", "ch-system-meson",
-                       "Meson-1.0.0");
-    write_mlfs_package("chapter08", "kernel.xml", "ch-bootable-kernel",
-                       "Linux-7.3.4");
+    write_mlfs_package("chapter06", "xz-tools.xml", "ch-tools-xz", "Xz-5.8.4");
+    write_mlfs_package("chapter06", "patch-tools.xml", "ch-tools-patch", "Patch-2.8.1");
+    write_mlfs_package("chapter08", "libelf.xml", "ch-system-libelf", "Libelf from Elfutils-0.197");
+    write_mlfs_package("chapter08", "xz-system.xml", "ch-system-xz", "Xz-5.8.4");
+    write_mlfs_package("chapter08", "patch-system.xml", "ch-system-patch", "Patch-2.8.1");
+    write_mlfs_package("chapter08", "meson.xml", "ch-system-meson", "Meson-1.0.0");
+    write_mlfs_package("chapter08", "kernel.xml", "ch-bootable-kernel", "Linux-7.3.4");
     {
         std::ofstream groff(mlfs_material_root / "chapter08" / "groff.xml");
         groff << R"(<sect1 id="ch-system-groff"><title>Groff-1.0</title>
@@ -1034,9 +995,8 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
          })();
     const auto find_mlfs_node = [&](const std::string &id)
     {
-        return std::find_if(
-            mlfs_material_nodes.begin(), mlfs_material_nodes.end(),
-            [&](const auto &node) { return node.node_id == id; });
+        return std::find_if(mlfs_material_nodes.begin(), mlfs_material_nodes.end(),
+                            [&](const auto &node) { return node.node_id == id; });
     };
     const auto require = [](bool condition, const char *message)
     {
@@ -1051,30 +1011,23 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
                             { return artifact.filename == "gcc-16.2.0.tar.xz"; }),
             "Libstdc++ should inherit the GCC source artifact");
     const auto gcc_pass1 = find_mlfs_node("mlfs:ch-tools-gcc-pass1");
-    require(gcc_pass1 != mlfs_material_nodes.end() &&
-                gcc_pass1->artifacts.size() == 4,
+    require(gcc_pass1 != mlfs_material_nodes.end() && gcc_pass1->artifacts.size() == 4,
             "GCC pass 1 should receive its primary archive and referenced dependencies");
     const auto has_gcc_pass1_artifact =
         [&](const std::string &filename, const std::string &checksum)
     {
-        return std::any_of(
-            gcc_pass1->artifacts.begin(), gcc_pass1->artifacts.end(),
-            [&](const auto &artifact)
-            {
-                return artifact.filename == filename &&
-                       artifact.checksum == checksum &&
-                       artifact.hash_algo == "md5";
-            });
+        return std::any_of(gcc_pass1->artifacts.begin(), gcc_pass1->artifacts.end(),
+                           [&](const auto &artifact)
+                           {
+                               return artifact.filename == filename &&
+                                      artifact.checksum == checksum && artifact.hash_algo == "md5";
+                           });
     };
     require(gcc_pass1->artifacts.front().filename == "gcc-16.2.0.tar.xz" &&
-                has_gcc_pass1_artifact(
-                    "gcc-16.2.0.tar.xz", "11111111111111111111111111111111") &&
-                has_gcc_pass1_artifact(
-                    "mpfr-4.2.2.tar.xz", "66666666666666666666666666666666") &&
-                has_gcc_pass1_artifact(
-                    "gmp-6.3.0.tar.xz", "77777777777777777777777777777777") &&
-                has_gcc_pass1_artifact(
-                    "mpc-1.4.0.tar.gz", "88888888888888888888888888888888"),
+                has_gcc_pass1_artifact("gcc-16.2.0.tar.xz", "11111111111111111111111111111111") &&
+                has_gcc_pass1_artifact("mpfr-4.2.2.tar.xz", "66666666666666666666666666666666") &&
+                has_gcc_pass1_artifact("gmp-6.3.0.tar.xz", "77777777777777777777777777777777") &&
+                has_gcc_pass1_artifact("mpc-1.4.0.tar.gz", "88888888888888888888888888888888"),
             "GCC pass 1 must retain the GCC archive first and attach referenced "
             "MPFR, GMP, and MPC archives with their MD5 checksums");
     const auto libelf = find_mlfs_node("mlfs:ch-system-libelf");
@@ -1083,8 +1036,7 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
                             [](const auto &artifact)
                             { return artifact.filename == "elfutils-0.197.tar.xz"; }),
             "Libelf should inherit the Elfutils source artifact");
-    for (const std::string &xz_id :
-         {"mlfs:ch-tools-xz", "mlfs:ch-system-xz"})
+    for (const std::string &xz_id : {"mlfs:ch-tools-xz", "mlfs:ch-system-xz"})
     {
         const auto xz_node = find_mlfs_node(xz_id);
         require(xz_node != mlfs_material_nodes.end() &&
@@ -1093,8 +1045,7 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
                                 { return artifact.filename == "xz-5.8.4.tar.xz"; }),
                 "Both Xz nodes should match the Xz Utils source artifact");
     }
-    for (const std::string &patch_id :
-         {"mlfs:ch-tools-patch", "mlfs:ch-system-patch"})
+    for (const std::string &patch_id : {"mlfs:ch-tools-patch", "mlfs:ch-system-patch"})
     {
         const auto patch_node = find_mlfs_node(patch_id);
         require(patch_node != mlfs_material_nodes.end() &&
@@ -1108,8 +1059,7 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
     }
     const auto meson = find_mlfs_node("mlfs:ch-system-meson");
     require(meson != mlfs_material_nodes.end() && meson->artifacts.size() == 1 &&
-                meson->artifacts.front().url ==
-                    "https://downloads.test/meson-1.0.0.tar.gz",
+                meson->artifacts.front().url == "https://downloads.test/meson-1.0.0.tar.gz",
             "Meson homepage links must be filtered while retaining the download link");
     const auto kernel = find_mlfs_node("mlfs:ch-bootable-kernel");
     require(kernel != mlfs_material_nodes.end() && kernel->artifacts.size() == 1 &&
@@ -1118,15 +1068,13 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
             "Links inside <note> admonitions must not be added to package artifacts");
     const auto groff = find_mlfs_node("mlfs:ch-system-groff");
     require(groff != mlfs_material_nodes.end() && !groff->steps.empty() &&
-                groff->steps.front().commands.front() ==
-                    "PAGE=letter ./configure --prefix=/usr",
+                groff->steps.front().commands.front() == "PAGE=letter ./configure --prefix=/usr",
             "Groff paper-size placeholders should use the configured paper size");
     const auto xorg_env = find_mlfs_node("mlfs:xorg-env");
     require(xorg_env != mlfs_material_nodes.end() &&
-                xorg_env->steps.front().commands.front().find(
-                    "export XORG_PREFIX=\"/usr\"") != std::string::npos &&
-                xorg_env->steps.front().commands.front().find("<PREFIX>") ==
-                    std::string::npos,
+                xorg_env->steps.front().commands.front().find("export XORG_PREFIX=\"/usr\"") !=
+                    std::string::npos &&
+                xorg_env->steps.front().commands.front().find("<PREFIX>") == std::string::npos,
             "BookLoader should expand the standard prefix placeholder");
 
     const auto admonition_pkg = glfs_loader->parse_package_xml(R"(<sect1 id="admonition-pkg">
@@ -1152,18 +1100,15 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
     require(admonition_pkg.has_value() && admonition_pkg->artifacts.size() == 1 &&
                 admonition_pkg->artifacts.front().filename == "real-1.0.tar.xz" &&
                 admonition_pkg->artifacts.front().checksum == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" &&
-                std::none_of(
-                    admonition_pkg->artifacts.begin(),
-                    admonition_pkg->artifacts.end(),
-                    [](const auto &artifact)
-                    {
-                        return artifact.filename.empty() && artifact.url.empty();
-                    }),
+                std::none_of(admonition_pkg->artifacts.begin(), admonition_pkg->artifacts.end(),
+                             [](const auto &artifact)
+                             { return artifact.filename.empty() && artifact.url.empty(); }),
             "MD5 checksums should attach to downloads without leaving empty artifacts");
     require(admonition_pkg->dependency_sections == std::vector<std::string>{"real-dep"},
             "extract_dependency_section_links must ignore xrefs inside admonitions");
 
-    const auto dependency_patterns = glfs_loader->parse_package_xml(R"(<sect1 id="dependency-patterns">
+    const auto dependency_patterns =
+        glfs_loader->parse_package_xml(R"(<sect1 id="dependency-patterns">
   <title>Dependency Pattern Coverage</title>
   <sect2 role="package">
     <para role="required">
@@ -1223,34 +1168,26 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
     <para role="required"><xref linkend="installation-dependency"/></para>
   </sect2>
 </sect1>)");
-    require(dependency_patterns.has_value(),
-            "The dependency-pattern XML fixture should parse");
-    require(
-        dependency_patterns->dependencies.required ==
-            std::vector<std::string>{
-                "fuse3", "gdk-pixbuf", "json-glib", "pipewire",
-                "required-primary"},
-        "Required dependencies should omit nodep, runtime, examples, admonitions, "
-        "inactive revisions, and non-overview paragraphs");
-    require(
-        dependency_patterns->dependencies.runtime_required ==
-            std::vector<std::string>{"dbus"},
-        "role=\"runtime\" links should be recorded as post-install dependencies");
-    require(
-        dependency_patterns->dependencies.recommended ==
-            std::vector<std::string>{
-                "mesa-choice-a", "wlroots-item", "lxqt-item-a", "lxqt-item-b",
-                "revision-primary", "revision-follow-up",
-                "dep-a", "dep-b", "dep-c", "recommended-primary"},
-        "Nested list items should be independent and conjunctive links retained");
-    require(
-        dependency_patterns->dependencies.optional ==
-            std::vector<std::string>{
-                "alsa-lib", "alternative-a", "and-or-fallback",
-                "nodep-alternative-fallback", "always-optional"},
-        "Only the first alternative should be selected and illustrative links ignored");
+    require(dependency_patterns.has_value(), "The dependency-pattern XML fixture should parse");
+    require(dependency_patterns->dependencies.required ==
+                std::vector<std::string>{"fuse3", "gdk-pixbuf", "json-glib", "pipewire",
+                                         "required-primary"},
+            "Required dependencies should omit nodep, runtime, examples, admonitions, "
+            "inactive revisions, and non-overview paragraphs");
+    require(dependency_patterns->dependencies.runtime_required == std::vector<std::string>{"dbus"},
+            "role=\"runtime\" links should be recorded as post-install dependencies");
+    require(dependency_patterns->dependencies.recommended ==
+                std::vector<std::string>{"mesa-choice-a", "wlroots-item", "lxqt-item-a",
+                                         "lxqt-item-b", "revision-primary", "revision-follow-up",
+                                         "dep-a", "dep-b", "dep-c", "recommended-primary"},
+            "Nested list items should be independent and conjunctive links retained");
+    require(dependency_patterns->dependencies.optional ==
+                std::vector<std::string>{"alsa-lib", "alternative-a", "and-or-fallback",
+                                         "nodep-alternative-fallback", "always-optional"},
+            "Only the first alternative should be selected and illustrative links ignored");
 
-    const auto multilib_installation = glfs_loader->parse_package_xml(R"(<sect1 id="multilib-installation">
+    const auto multilib_installation =
+        glfs_loader->parse_package_xml(R"(<sect1 id="multilib-installation">
   <title>Glibc</title>
   <sect2 role="package">
     <screen><userinput>echo package-section</userinput></screen>
@@ -1276,18 +1213,16 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
     <screen><userinput>echo configuration-section</userinput></screen>
   </sect2>
 </sect1>)");
-    require(multilib_installation.has_value() &&
-                multilib_installation->steps.size() == 3 &&
-                multilib_installation->steps[0].commands ==
-                    std::vector<std::string>{"echo 64-bit"} &&
-                multilib_installation->steps[1].commands ==
-                    std::vector<std::string>{"echo 32-bit"} &&
-                multilib_installation->steps[2].commands ==
-                    std::vector<std::string>{"echo empty-role"},
-            "MLFS multilib installation sections must preserve order while excluding "
-            "package, content, and configuration sections");
+    require(
+        multilib_installation.has_value() && multilib_installation->steps.size() == 3 &&
+            multilib_installation->steps[0].commands == std::vector<std::string>{"echo 64-bit"} &&
+            multilib_installation->steps[1].commands == std::vector<std::string>{"echo 32-bit"} &&
+            multilib_installation->steps[2].commands == std::vector<std::string>{"echo empty-role"},
+        "MLFS multilib installation sections must preserve order while excluding "
+        "package, content, and configuration sections");
 
-    const auto additional_downloads = glfs_loader->parse_package_xml(R"(<sect1 id="additional-downloads">
+    const auto additional_downloads =
+        glfs_loader->parse_package_xml(R"(<sect1 id="additional-downloads">
   <title>Additional Downloads</title>
   <sect2 role="package">
     <itemizedlist>
@@ -1314,26 +1249,19 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
   </sect2>
   <sect2 role="installation"><screen><userinput>true</userinput></screen></sect2>
 </sect1>)");
-    require(additional_downloads.has_value() &&
-                additional_downloads->artifacts.size() == 5,
+    require(additional_downloads.has_value() && additional_downloads->artifacts.size() == 5,
             "Each download list item should yield one artifact.");
     const auto find_download_artifact = [&](const std::string &filename)
     {
-        return std::find_if(
-            additional_downloads->artifacts.begin(),
-            additional_downloads->artifacts.end(),
-            [&](const auto &artifact)
-            {
-                return artifact.filename == filename;
-            });
+        return std::find_if(additional_downloads->artifacts.begin(),
+                            additional_downloads->artifacts.end(),
+                            [&](const auto &artifact) { return artifact.filename == filename; });
     };
     const auto dict_one = find_download_artifact("dict-one.tar.xz");
     const auto dict_two = find_download_artifact("dict-two.tar.xz");
     const auto dict_three = find_download_artifact("dict-three.tar.xz");
-    const auto no_checksum =
-        find_download_artifact("no-checksum.tar.xz");
-    const auto sibling_checksum =
-        find_download_artifact("sibling-checksum.tar.xz");
+    const auto no_checksum = find_download_artifact("no-checksum.tar.xz");
+    const auto sibling_checksum = find_download_artifact("sibling-checksum.tar.xz");
     require(dict_one != additional_downloads->artifacts.end() &&
                 dict_one->checksum == "5cd73fe88b5832154d0410cbd36039c1" &&
                 dict_two != additional_downloads->artifacts.end() &&
@@ -1341,11 +1269,9 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
                 dict_three != additional_downloads->artifacts.end() &&
                 dict_three->checksum == "0cc1002139b60f41241ee84e06147eb4",
             "Checksums in separate paragraphs must attach to their own download item.");
-    require(no_checksum != additional_downloads->artifacts.end() &&
-                no_checksum->checksum.empty() &&
+    require(no_checksum != additional_downloads->artifacts.end() && no_checksum->checksum.empty() &&
                 sibling_checksum != additional_downloads->artifacts.end() &&
-                sibling_checksum->checksum ==
-                    "dddddddddddddddddddddddddddddddd",
+                sibling_checksum->checksum == "dddddddddddddddddddddddddddddddd",
             "A download must not steal a checksum from the next download entry.");
 
     const auto grouped_admonition = glfs_loader->parse_package_xml(R"(<sect1 id="xorg7-admonition">
@@ -1372,7 +1298,8 @@ EOF</userinput></screen>
   </sect2>
 </sect1>)");
     require(grouped_admonition.has_value() && grouped_admonition->artifacts.size() == 1 &&
-                grouped_admonition->artifacts.front().url == "https://right.test/lib/realpkg-1.0.tar.xz",
+                grouped_admonition->artifacts.front().url ==
+                    "https://right.test/lib/realpkg-1.0.tar.xz",
             "Grouped package parsing must ignore base URLs and filenames inside admonitions");
 
     // Test <prompt> heredoc conversion, <replaceable> expansion, and <screen><prompt> ignoring
@@ -1390,9 +1317,11 @@ EOF</userinput></screen>
     require(prompt_pkg.has_value(), "Prompt test package should parse");
     require(prompt_pkg->steps.size() == 2,
             "Documentation-only <screen><prompt> without <userinput> must be ignored");
-    require(prompt_pkg->steps[0].commands.front().find("<< \"ALFS_PROMPT_EOF\"") != std::string::npos,
+    require(prompt_pkg->steps[0].commands.front().find("<< \"ALFS_PROMPT_EOF\"") !=
+                std::string::npos,
             "<prompt> inside <userinput> must be converted to ALFS_PROMPT_EOF heredoc");
-    require(prompt_pkg->steps[0].commands.front().find("alfs-default\nalfs-default\nALFS_PROMPT_EOF") != std::string::npos,
+    require(prompt_pkg->steps[0].commands.front().find(
+                "alfs-default\nalfs-default\nALFS_PROMPT_EOF") != std::string::npos,
             "<password> prompt responses must expand to alfs-default");
     require(prompt_pkg->steps[1].commands.front() ==
                 "export XORG_PREFIX=\"/usr\" && usermod -a -G kvm tester && echo CUSTOM_REALM",
@@ -1416,8 +1345,7 @@ EOF</userinput></screen>
             message.find("blfs:unexpanded-entity-test") != std::string::npos &&
             message.find("&unknown-entity;") != std::string::npos;
     }
-    require(unexpanded_entity_rejected,
-            "Unexpanded XML entities in <userinput> must be rejected");
+    require(unexpanded_entity_rejected, "Unexpanded XML entities in <userinput> must be rejected");
 
     // Predefined entities, shell "&&", "&9;", and a bare "&" are not entity references.
     const auto shell_ampersands = blfs_loader->parse_package_xml(R"(
@@ -1458,7 +1386,8 @@ id = "my-tool"
 name = "My Custom Tool"
 version = "1.0.0"
 menu_path = ["Custom", "Tools"]
-required = [")" << lfs_nodes.front().node_id << R"("]
+required = [")"
+            << lfs_nodes.front().node_id << R"("]
 commands = ["make install"]
 
 [[package.artifacts]]
@@ -1468,10 +1397,8 @@ hash_algo = "sha256"
 checksum = "0123456789abcdef"
 )";
     }
-    const auto custom_nodes =
-        alfs::parser::BookLoader::load_custom_packages(custom_toml);
-    require(custom_nodes.size() == 1 &&
-                custom_nodes[0].node_id == "custom:my-tool" &&
+    const auto custom_nodes = alfs::parser::BookLoader::load_custom_packages(custom_toml);
+    require(custom_nodes.size() == 1 && custom_nodes[0].node_id == "custom:my-tool" &&
                 custom_nodes[0].book == alfs::core::BookSource::Custom &&
                 custom_nodes[0].artifacts.size() == 1 &&
                 custom_nodes[0].menu_path == std::vector<std::string>({"Custom", "Tools"}),
@@ -1482,10 +1409,8 @@ checksum = "0123456789abcdef"
     alfs::core::DistroConfig custom_cfg = config;
     custom_cfg.profile = "lfs";
     custom_cfg.selected_packages = {"custom:my-tool"};
-    const alfs::core::BuildPlan custom_plan =
-        resolver.resolve(custom_all, custom_cfg);
-    require(std::find(custom_plan.execution_order.begin(),
-                      custom_plan.execution_order.end(),
+    const alfs::core::BuildPlan custom_plan = resolver.resolve(custom_all, custom_cfg);
+    require(std::find(custom_plan.execution_order.begin(), custom_plan.execution_order.end(),
                       "custom:my-tool") != custom_plan.execution_order.end(),
             "DependencyResolver should include selected custom:my-tool in execution_order");
 
@@ -1542,16 +1467,17 @@ done &lt; frameworks-6.1.md5</userinput></screen>
                     kf6->artifacts[0].checksum == "0123456789abcdef0123456789abcdef",
                 "while-read members should get URL and MD5 from url= and the list");
         const auto kf6_units = units_of(*kf6);
-        require(std::find(kf6_units.begin(), kf6_units.end(),
-                          "package:kconfig-6.1.tar.xz") != kf6_units.end(),
+        require(std::find(kf6_units.begin(), kf6_units.end(), "package:kconfig-6.1.tar.xz") !=
+                    kf6_units.end(),
                 "while-read members should become resume units");
-        const auto &kconfig_step = *std::find_if(
-            kf6->steps.begin(), kf6->steps.end(),
-            [](const auto &step) { return step.resume_unit == "package:kconfig-6.1.tar.xz"; });
-        require(kconfig_step.commands.front().find(
-                    "done <<'ALFS_GROUP_MEMBER'\nfedcba9876543210fedcba9876543210 kconfig-6.1.tar.xz\n"
-                    "ALFS_GROUP_MEMBER") != std::string::npos,
-                "while-read loops should be fed exactly one list line");
+        const auto &kconfig_step =
+            *std::find_if(kf6->steps.begin(), kf6->steps.end(), [](const auto &step)
+                          { return step.resume_unit == "package:kconfig-6.1.tar.xz"; });
+        require(
+            kconfig_step.commands.front().find(
+                "done <<'ALFS_GROUP_MEMBER'\nfedcba9876543210fedcba9876543210 kconfig-6.1.tar.xz\n"
+                "ALFS_GROUP_MEMBER") != std::string::npos,
+            "while-read loops should be fed exactly one list line");
 
         // Xorg Legacy style: "md5 dir/ file" list (.dat) while the loop reads
         // the derived .md5 file; GLFS page links must not become artifacts.
@@ -1661,8 +1587,7 @@ done</userinput></screen>
                  std::vector<std::string>{"Vulkan-Headers", "Vulkan-Loader", "glslang"}),
                 "brace expansion should yield one member per word");
         const auto vulkan_units = units_of(*vulkan);
-        require(std::count_if(vulkan_units.begin(), vulkan_units.end(),
-                              [](const std::string &unit)
+        require(std::count_if(vulkan_units.begin(), vulkan_units.end(), [](const std::string &unit)
                               { return unit.ends_with(":phase-2"); }) == 2,
                 "the second loop should only cover its own words");
         require(vulkan->steps[2].commands.front().find("for package in 'Vulkan-Headers'\ndo") !=
@@ -1709,14 +1634,16 @@ done</userinput></screen>
   <xi:include href="gitd.xml"/>
 </book>)";
             std::ofstream units(init_root / "units.xml");
-            units << R"(<sect1 id="systemd-units" revision="systemd"><title>BLFS Systemd Units</title>
+            units
+                << R"(<sect1 id="systemd-units" revision="systemd"><title>BLFS Systemd Units</title>
   <itemizedlist><listitem><para>Download:
     <ulink url="https://www.linuxfromscratch.org/blfs/downloads/systemd/blfs-systemd-units-20260101.tar.xz"/>
   </para></listitem></itemizedlist>
   <para>Run <command>make install-unit</command> inside the package.</para>
 </sect1>)";
             std::ofstream bootscripts(init_root / "bootscripts.xml");
-            bootscripts << R"(<sect1 id="bootscripts" revision="sysv"><title>BLFS Boot Scripts</title>
+            bootscripts
+                << R"(<sect1 id="bootscripts" revision="sysv"><title>BLFS Boot Scripts</title>
   <itemizedlist><listitem><para>Download:
     <ulink url="https://anduin.linuxfromscratch.org/BLFS/blfs-bootscripts/blfs-bootscripts-20260202.tar.xz"/>
   </para></listitem></itemizedlist>
@@ -1759,14 +1686,13 @@ done</userinput></screen>
             const auto nodes = loader->load_book_directory(init_root);
             const auto find_node = [&](const std::string &id) -> const alfs::core::PackageNode *
             {
-                const auto node = std::find_if(nodes.begin(), nodes.end(),
-                                               [&](const auto &candidate)
-                                               { return candidate.node_id == id; });
+                const auto node =
+                    std::find_if(nodes.begin(), nodes.end(),
+                                 [&](const auto &candidate) { return candidate.node_id == id; });
                 return node == nodes.end() ? nullptr : &*node;
             };
-            const std::string tarball = init == "systemd"
-                                            ? "blfs-systemd-units-20260101.tar.xz"
-                                            : "blfs-bootscripts-20260202.tar.xz";
+            const std::string tarball = init == "systemd" ? "blfs-systemd-units-20260101.tar.xz"
+                                                          : "blfs-bootscripts-20260202.tar.xz";
             const auto *webd = find_node("blfs:webd");
             require(webd != nullptr && webd->buildable, "webd should be buildable");
             const auto *unit_entry = find_node("blfs:webd-init");
@@ -1776,8 +1702,7 @@ done</userinput></screen>
                                 [&](const auto &artifact) { return artifact.filename == tarball; }),
                     "the init-script tarball must be downloaded with the package");
             const auto install_unit = std::find_if(
-                webd->steps.begin(), webd->steps.end(),
-                [](const auto &step)
+                webd->steps.begin(), webd->steps.end(), [](const auto &step)
                 { return step.commands.front().find("make install-webd") != std::string::npos; });
             require(install_unit != webd->steps.end(), "the unit install step should be merged");
             require(install_unit->role == alfs::core::CommandRole::PostInstall,

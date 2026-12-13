@@ -5,8 +5,9 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
-#include "test_chroot_environment.hpp"
+
 #include <nlohmann/json.hpp>
+
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -16,10 +17,13 @@
 #include <regex>
 #include <stdexcept>
 #include <string>
-#include <sys/wait.h>
-#include <unistd.h>
 #include <utility>
 #include <vector>
+
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "test_chroot_environment.hpp"
 
 #ifndef ALFS_BUILDER_PATH
 #define ALFS_BUILDER_PATH "alfs-builder"
@@ -57,8 +61,7 @@ struct TemporaryDirectory
     {
         path = fs::temp_directory_path() /
                ("alfs-next-installed-db-" +
-                std::to_string(
-                    std::chrono::steady_clock::now().time_since_epoch().count()));
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         fs::create_directories(path);
     }
 
@@ -185,21 +188,16 @@ void test_database_round_trip_and_version_inference(const fs::path &test_root)
     require(fs::is_regular_file(installed_db_path(rootfs)),
             "Saving should create the database under the target rootfs.");
     const InstalledDatabase loaded = load_installed_database(rootfs);
-    require(loaded.schema_version == 1 &&
-                loaded.distro_name == database.distro_name &&
-                loaded.profile == database.profile &&
-                loaded.target_arch == database.target_arch &&
-                loaded.init_system == database.init_system &&
-                loaded.packages.size() == 1,
+    require(loaded.schema_version == 1 && loaded.distro_name == database.distro_name &&
+                loaded.profile == database.profile && loaded.target_arch == database.target_arch &&
+                loaded.init_system == database.init_system && loaded.packages.size() == 1,
             "Database metadata should survive JSON round-trip serialization.");
     const InstalledPackageRecord &loaded_package = loaded.packages.at("blfs:demo");
-    require(loaded_package.name == package.name &&
-                loaded_package.version == package.version &&
-                loaded_package.book == package.book &&
-                loaded_package.node_hash == package.node_hash &&
-                loaded_package.installed_at == package.installed_at &&
-                loaded_package.explicit_install,
-            "Package fields should survive JSON round-trip serialization.");
+    require(
+        loaded_package.name == package.name && loaded_package.version == package.version &&
+            loaded_package.book == package.book && loaded_package.node_hash == package.node_hash &&
+            loaded_package.installed_at == package.installed_at && loaded_package.explicit_install,
+        "Package fields should survive JSON round-trip serialization.");
 
     alfs::core::PackageNode node;
     node.name = "Demo Application 4.5.6";
@@ -233,10 +231,9 @@ void test_executor_records_completed_packages(const fs::path &test_root)
     package.name = "Executor Demo 2.4.6";
     package.book = alfs::core::BookSource::BLFS;
     package.context = alfs::core::ExecContext::HostCrossUser;
-    package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"printf 'executor-demo\\n' > \"$LFS/executor-demo-installed\""},
-        false});
+    package.steps.push_back({alfs::core::CommandRole::Build,
+                             {"printf 'executor-demo\\n' > \"$LFS/executor-demo-installed\""},
+                             false});
     plan.execution_order.push_back(package.node_id);
     plan.nodes.emplace(package.node_id, package);
 
@@ -249,23 +246,20 @@ void test_executor_records_completed_packages(const fs::path &test_root)
     options.no_export = true;
     options.explicit_install_packages = {package.node_id};
     alfs::runner::Executor executor(options);
-    require(executor.execute_plan(plan),
-            "The executor should complete the test package plan.");
+    require(executor.execute_plan(plan), "The executor should complete the test package plan.");
 
-    const auto database =
-        alfs::runner::load_installed_database(options.rootfs_dir);
+    const auto database = alfs::runner::load_installed_database(options.rootfs_dir);
     const auto record = database.packages.find(package.node_id);
     require(record != database.packages.end(),
             "Completed packages should be recorded in installed.json.");
-    require(record->second.version == "2.4.6" &&
-                record->second.book == "blfs" &&
+    require(record->second.version == "2.4.6" && record->second.book == "blfs" &&
                 record->second.node_hash == package.compute_node_hash() &&
                 record->second.explicit_install,
             "Executor records should include inferred metadata and explicit status.");
-    require(std::regex_match(
-                record->second.installed_at,
-                std::regex(R"(^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$)")),
-            "Executor installation times should use ISO-8601 UTC format.");
+    require(
+        std::regex_match(record->second.installed_at,
+                         std::regex(R"(^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$)")),
+        "Executor installation times should use ISO-8601 UTC format.");
 }
 
 /// @brief Checks installed/add CLI output and skips database-known dependencies.
@@ -280,58 +274,47 @@ void test_installed_and_add_cli(const fs::path &test_root)
     const fs::path blfs_book = test_root / "books" / "blfs";
     const fs::path glfs_book = test_root / "books" / "glfs";
     const fs::path slfs_book = test_root / "books" / "slfs";
-    for (const fs::path &book : {
-             lfs_book, mlfs_book, blfs_book, glfs_book, slfs_book})
+    for (const fs::path &book : {lfs_book, mlfs_book, blfs_book, glfs_book, slfs_book})
         fs::create_directories(book);
 
-    write_file(
-        lfs_book / "index.xml",
-        "<book xmlns:xi=\"http://www.w3.org/2001/XInclude\">"
-        "<xi:include href=\"chapter06/base-system.xml\"/>"
-        "</book>");
-    write_file(
-        lfs_book / "chapter06" / "base-system.xml",
-        "<sect1 id=\"base-system\"><title>Base System</title>"
-        "<sect2 role=\"package\"><title>Base System 1.0</title></sect2>"
-        "<sect2 role=\"installation\"><screen><userinput>"
-        "printf 'base\\n'"
-        "</userinput></screen></sect2></sect1>");
-    write_file(
-        lfs_book / "chapter02" / "hostreqs.xml",
-        "<page><screen role=\"nodump\"><userinput><literal><![CDATA["
-        "#!/bin/bash\nver_check() { :; }\ntrue"
-        "]]></literal></userinput></screen></page>");
+    write_file(lfs_book / "index.xml", "<book xmlns:xi=\"http://www.w3.org/2001/XInclude\">"
+                                       "<xi:include href=\"chapter06/base-system.xml\"/>"
+                                       "</book>");
+    write_file(lfs_book / "chapter06" / "base-system.xml",
+               "<sect1 id=\"base-system\"><title>Base System</title>"
+               "<sect2 role=\"package\"><title>Base System 1.0</title></sect2>"
+               "<sect2 role=\"installation\"><screen><userinput>"
+               "printf 'base\\n'"
+               "</userinput></screen></sect2></sect1>");
+    write_file(lfs_book / "chapter02" / "hostreqs.xml",
+               "<page><screen role=\"nodump\"><userinput><literal><![CDATA["
+               "#!/bin/bash\nver_check() { :; }\ntrue"
+               "]]></literal></userinput></screen></page>");
 
-    write_file(
-        blfs_book / "index.xml",
-        "<book xmlns:xi=\"http://www.w3.org/2001/XInclude\">"
-        "<xi:include href=\"installed-dep.xml\"/>"
-        "<xi:include href=\"missing-dep.xml\"/>"
-        "<xi:include href=\"addon.xml\"/>"
-        "</book>");
-    write_file(
-        blfs_book / "installed-dep.xml",
-        "<sect1 id=\"installed-dep\"><title>Installed Dependency 1.0.0</title>"
-        "<sect2 role=\"package\"><title>installed-dep-1.0.0</title></sect2>"
-        "<sect2 role=\"installation\"><screen><userinput>"
-        "printf 'installed-dep\\n' >> /install-log"
-        "</userinput></screen></sect2></sect1>");
-    write_file(
-        blfs_book / "missing-dep.xml",
-        "<sect1 id=\"missing-dep\"><title>Missing Dependency 2.0.0</title>"
-        "<sect2 role=\"package\"><title>missing-dep-2.0.0</title></sect2>"
-        "<sect2 role=\"installation\"><screen><userinput>"
-        "printf 'missing-dep\\n' >> /install-log"
-        "</userinput></screen></sect2></sect1>");
-    write_file(
-        blfs_book / "addon.xml",
-        "<sect1 id=\"addon\"><title>Add-on 3.0.0</title>"
-        "<sect2 role=\"package\"><title>addon-3.0.0</title>"
-        "<para role=\"required\"><xref linkend=\"installed-dep\"/>"
-        "<xref linkend=\"missing-dep\"/></para></sect2>"
-        "<sect2 role=\"installation\"><screen><userinput>"
-        "printf 'addon\\n' >> /install-log"
-        "</userinput></screen></sect2></sect1>");
+    write_file(blfs_book / "index.xml", "<book xmlns:xi=\"http://www.w3.org/2001/XInclude\">"
+                                        "<xi:include href=\"installed-dep.xml\"/>"
+                                        "<xi:include href=\"missing-dep.xml\"/>"
+                                        "<xi:include href=\"addon.xml\"/>"
+                                        "</book>");
+    write_file(blfs_book / "installed-dep.xml",
+               "<sect1 id=\"installed-dep\"><title>Installed Dependency 1.0.0</title>"
+               "<sect2 role=\"package\"><title>installed-dep-1.0.0</title></sect2>"
+               "<sect2 role=\"installation\"><screen><userinput>"
+               "printf 'installed-dep\\n' >> /install-log"
+               "</userinput></screen></sect2></sect1>");
+    write_file(blfs_book / "missing-dep.xml",
+               "<sect1 id=\"missing-dep\"><title>Missing Dependency 2.0.0</title>"
+               "<sect2 role=\"package\"><title>missing-dep-2.0.0</title></sect2>"
+               "<sect2 role=\"installation\"><screen><userinput>"
+               "printf 'missing-dep\\n' >> /install-log"
+               "</userinput></screen></sect2></sect1>");
+    write_file(blfs_book / "addon.xml", "<sect1 id=\"addon\"><title>Add-on 3.0.0</title>"
+                                        "<sect2 role=\"package\"><title>addon-3.0.0</title>"
+                                        "<para role=\"required\"><xref linkend=\"installed-dep\"/>"
+                                        "<xref linkend=\"missing-dep\"/></para></sect2>"
+                                        "<sect2 role=\"installation\"><screen><userinput>"
+                                        "printf 'addon\\n' >> /install-log"
+                                        "</userinput></screen></sect2></sect1>");
 
     const fs::path config_path = test_root / "distro.toml";
     std::ostringstream config_text;
@@ -374,27 +357,20 @@ void test_installed_and_add_cli(const fs::path &test_root)
     installed_dependency.book = "blfs";
     installed_dependency.node_hash = "already-present";
     installed_dependency.installed_at = "2026-12-09T20:30:00Z";
-    database.packages.emplace(
-        installed_dependency.node_id, installed_dependency);
+    database.packages.emplace(installed_dependency.node_id, installed_dependency);
     alfs::runner::save_installed_database(rootfs, database);
 
-    const std::vector<std::string> common_arguments = {
-        "--config", config_path.string(),
-        "--rootfs", rootfs.string()};
-    std::vector<std::string> add_arguments = {
-        ALFS_BUILDER_PATH, "add", "blfs:addon"};
+    const std::vector<std::string> common_arguments = {"--config", config_path.string(), "--rootfs",
+                                                       rootfs.string()};
+    std::vector<std::string> add_arguments = {ALFS_BUILDER_PATH, "add", "blfs:addon"};
+    add_arguments.insert(add_arguments.end(), common_arguments.begin(), common_arguments.end());
     add_arguments.insert(
-        add_arguments.end(), common_arguments.begin(), common_arguments.end());
-    add_arguments.insert(add_arguments.end(), {
-        "--rules", (fs::path(ALFS_SOURCE_DIR) / "rules" / "cycle_breakers.toml").string(),
-        "--opt-blacklist", (fs::path(ALFS_SOURCE_DIR) / "rules" / "opt_blacklist.toml").string(),
-        "--logs", logs.string(),
-        "--jobs", "1",
-        "--no-track-files",
-        "--no-export"});
+        add_arguments.end(),
+        {"--rules", (fs::path(ALFS_SOURCE_DIR) / "rules" / "cycle_breakers.toml").string(),
+         "--opt-blacklist", (fs::path(ALFS_SOURCE_DIR) / "rules" / "opt_blacklist.toml").string(),
+         "--logs", logs.string(), "--jobs", "1", "--no-track-files", "--no-export"});
     const CommandResult add_result = run_command(add_arguments);
-    require(add_result.exit_code == 0,
-            "The add CLI should succeed: " + add_result.output);
+    require(add_result.exit_code == 0, "The add CLI should succeed: " + add_result.output);
     require(add_result.output.find("[ADD] blfs:missing-dep") != std::string::npos &&
                 add_result.output.find("[ADD] blfs:addon") != std::string::npos,
             "Add should announce the missing dependency and requested package.");
@@ -402,16 +378,14 @@ void test_installed_and_add_cli(const fs::path &test_root)
             "Add should omit a dependency already present in installed.json.");
 
     std::ifstream install_log_file(rootfs / "install-log");
-    const std::string install_log(
-        (std::istreambuf_iterator<char>(install_log_file)),
-        std::istreambuf_iterator<char>());
+    const std::string install_log((std::istreambuf_iterator<char>(install_log_file)),
+                                  std::istreambuf_iterator<char>());
     require(install_log == "installed-dep\nmissing-dep\naddon\n",
             "Only missing dependencies and the add-on should execute.");
 
-    const auto installed_after_add =
-        alfs::runner::load_installed_database(rootfs);
+    const auto installed_after_add = alfs::runner::load_installed_database(rootfs);
     require(installed_after_add.packages.at("blfs:installed-dep").installed_at ==
-                installed_dependency.installed_at &&
+                    installed_dependency.installed_at &&
                 !installed_after_add.packages.at("blfs:installed-dep").explicit_install,
             "An installed dependency should retain its record without becoming explicit.");
     require(installed_after_add.packages.at("blfs:missing-dep").version == "2.0.0" &&
@@ -420,15 +394,14 @@ void test_installed_and_add_cli(const fs::path &test_root)
                 installed_after_add.packages.at("blfs:addon").explicit_install,
             "New dependency and requested package records should retain versions and intent.");
 
-    const CommandResult installed_json = run_command({
-        ALFS_BUILDER_PATH, "installed", "--rootfs", rootfs.string(), "--json"});
+    const CommandResult installed_json =
+        run_command({ALFS_BUILDER_PATH, "installed", "--rootfs", rootfs.string(), "--json"});
     require(installed_json.exit_code == 0 &&
                 installed_json.output.find("blfs:addon") != std::string::npos &&
                 installed_json.output.find("blfs:missing-dep") != std::string::npos,
             "The installed --json CLI should list newly recorded packages.");
-    const CommandResult explicit_table = run_command({
-        ALFS_BUILDER_PATH, "installed", "--rootfs", rootfs.string(),
-        "--explicit-only"});
+    const CommandResult explicit_table = run_command(
+        {ALFS_BUILDER_PATH, "installed", "--rootfs", rootfs.string(), "--explicit-only"});
     require(explicit_table.exit_code == 0 &&
                 explicit_table.output.find("blfs:addon") != std::string::npos &&
                 explicit_table.output.find("blfs:missing-dep") == std::string::npos,

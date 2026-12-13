@@ -110,8 +110,7 @@ struct HostCheckResult
 struct HostCheckOptions
 {
     /// @brief Features to check.
-    std::set<ToolFeature> features = {ToolFeature::Core, ToolFeature::Overlay,
-                                      ToolFeature::Fetch};
+    std::set<ToolFeature> features = {ToolFeature::Core, ToolFeature::Overlay, ToolFeature::Fetch};
     /// @brief Also run bwrap to test user namespaces and overlays.
     bool functional = true;
     /// @brief Rootless sandbox (staged targets) rather than live mode.

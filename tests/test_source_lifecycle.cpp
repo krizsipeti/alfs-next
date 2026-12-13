@@ -1,10 +1,12 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/BuildStep.hpp"
+#include "alfs/core/Config.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/Executor.hpp"
-#include "alfs/core/Config.hpp"
-#include "test_chroot_environment.hpp"
+
+#include <nlohmann/json.hpp>
+
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -13,20 +15,22 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <nlohmann/json.hpp>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
+
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <vector>
+
+#include "test_chroot_environment.hpp"
 
 namespace
 {
@@ -61,9 +65,7 @@ public:
             address.sin_family = AF_INET;
             address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             address.sin_port = 0;
-            if (bind(
-                    listener_, reinterpret_cast<const sockaddr *>(&address),
-                    sizeof(address)) < 0)
+            if (bind(listener_, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) < 0)
             {
                 throw std::runtime_error("Unable to bind the test HTTP listener.");
             }
@@ -73,15 +75,12 @@ public:
             }
 
             socklen_t address_length = sizeof(address);
-            if (getsockname(
-                    listener_, reinterpret_cast<sockaddr *>(&address),
-                    &address_length) < 0)
+            if (getsockname(listener_, reinterpret_cast<sockaddr *>(&address), &address_length) < 0)
             {
                 throw std::runtime_error("Unable to inspect the test HTTP port.");
             }
             port_ = ntohs(address.sin_port);
-            worker_ = std::thread([this]
-                                  { serve(); });
+            worker_ = std::thread([this] { serve(); });
         }
         catch (...)
         {
@@ -113,18 +112,14 @@ public:
     /// @throws None.
     [[nodiscard]] std::string url() const
     {
-        return "http://127.0.0.1:" + std::to_string(port_) +
-               "/challenge.tar.gz";
+        return "http://127.0.0.1:" + std::to_string(port_) + "/challenge.tar.gz";
     }
 
     /// @brief Returns the User-Agent headers observed by the server.
     ///
     /// @return Headers in request order; valid to inspect after joining the worker.
     /// @throws None.
-    [[nodiscard]] const std::vector<std::string> &user_agents() const
-    {
-        return user_agents_;
-    }
+    [[nodiscard]] const std::vector<std::string> &user_agents() const { return user_agents_; }
 
     /// @brief Waits for both requests and rethrows any server-side failure.
     ///
@@ -156,8 +151,7 @@ private:
                 const int ready = poll(&listener_poll, 1, 10000);
                 if (ready <= 0 || (listener_poll.revents & POLLIN) == 0)
                 {
-                    throw std::runtime_error(
-                        "Timed out waiting for a test HTTP request.");
+                    throw std::runtime_error("Timed out waiting for a test HTTP request.");
                 }
 
                 const int client = accept(listener_, nullptr, nullptr);
@@ -173,54 +167,44 @@ private:
                     {
                         if (request.size() >= 16384)
                         {
-                            throw std::runtime_error(
-                                "Test HTTP request headers are too large.");
+                            throw std::runtime_error("Test HTTP request headers are too large.");
                         }
-                        const ssize_t received =
-                            recv(client, buffer.data(), buffer.size(), 0);
+                        const ssize_t received = recv(client, buffer.data(), buffer.size(), 0);
                         if (received <= 0)
                         {
-                            throw std::runtime_error(
-                                "Unable to read a test HTTP request.");
+                            throw std::runtime_error("Unable to read a test HTTP request.");
                         }
-                        request.append(
-                            buffer.data(), static_cast<std::size_t>(received));
+                        request.append(buffer.data(), static_cast<std::size_t>(received));
                     }
 
                     constexpr std::string_view user_agent_header = "User-Agent: ";
-                    const std::size_t user_agent_start =
-                        request.find(user_agent_header);
+                    const std::size_t user_agent_start = request.find(user_agent_header);
                     if (user_agent_start == std::string::npos)
                     {
-                        throw std::runtime_error(
-                            "Test HTTP request omitted its User-Agent.");
+                        throw std::runtime_error("Test HTTP request omitted its User-Agent.");
                     }
-                    const std::size_t value_start =
-                        user_agent_start + user_agent_header.size();
+                    const std::size_t value_start = user_agent_start + user_agent_header.size();
                     const std::size_t value_end = request.find("\r\n", value_start);
-                    user_agents_.push_back(
-                        request.substr(value_start, value_end - value_start));
+                    user_agents_.push_back(request.substr(value_start, value_end - value_start));
 
-                    const std::string_view body = request_index == 0
-                        ? "<!DOCTYPE html><html><body>Challenge</body></html>"
-                        : std::string_view(archive_payload_);
-                    const std::string headers =
-                        "HTTP/1.1 200 OK\r\n"
-                        "Content-Type: application/octet-stream\r\n"
-                        "Content-Length: " + std::to_string(body.size()) +
-                        "\r\nConnection: close\r\n\r\n";
+                    const std::string_view body =
+                        request_index == 0 ? "<!DOCTYPE html><html><body>Challenge</body></html>"
+                                           : std::string_view(archive_payload_);
+                    const std::string headers = "HTTP/1.1 200 OK\r\n"
+                                                "Content-Type: application/octet-stream\r\n"
+                                                "Content-Length: " +
+                                                std::to_string(body.size()) +
+                                                "\r\nConnection: close\r\n\r\n";
                     const auto send_all = [client](std::string_view data)
                     {
                         std::size_t sent = 0;
                         while (sent < data.size())
                         {
-                            const ssize_t count = send(
-                                client, data.data() + sent, data.size() - sent,
-                                MSG_NOSIGNAL);
+                            const ssize_t count =
+                                send(client, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
                             if (count <= 0)
                             {
-                                throw std::runtime_error(
-                                    "Unable to send a test HTTP response.");
+                                throw std::runtime_error("Unable to send a test HTTP response.");
                             }
                             sent += static_cast<std::size_t>(count);
                         }
@@ -259,10 +243,8 @@ private:
 /// @param configure_script Optional configure script content stored in the source tree.
 /// @return None.
 /// @throws std::runtime_error If tar cannot be started or the archive cannot be created.
-void create_source_archive(const fs::path &sources,
-                           const std::string &directory_name,
-                           const std::string &archive_name,
-                           const std::string &compression_flag,
+void create_source_archive(const fs::path &sources, const std::string &directory_name,
+                           const std::string &archive_name, const std::string &compression_flag,
                            std::string_view configure_script = {})
 {
     const fs::path source_dir = sources / directory_name;
@@ -278,11 +260,9 @@ void create_source_archive(const fs::path &sources,
         configure.close();
         if (!configure)
             throw std::runtime_error("Unable to create the test configure script.");
-        fs::permissions(
-            source_dir / "configure",
-            fs::perms::owner_all | fs::perms::group_read |
-                fs::perms::group_exec | fs::perms::others_read |
-                fs::perms::others_exec);
+        fs::permissions(source_dir / "configure",
+                        fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                            fs::perms::others_read | fs::perms::others_exec);
     }
 
     const fs::path archive_path = sources / archive_name;
@@ -291,9 +271,8 @@ void create_source_archive(const fs::path &sources,
         throw std::runtime_error("Unable to start tar for test archive.");
     if (pid == 0)
     {
-        const std::vector<std::string> arguments = {
-            "tar", compression_flag, archive_path.string(),
-            "-C", sources.string(), directory_name};
+        const std::vector<std::string> arguments = {"tar", compression_flag, archive_path.string(),
+                                                    "-C",  sources.string(), directory_name};
         std::vector<char *> argv;
         argv.reserve(arguments.size() + 1);
         for (const std::string &argument : arguments)
@@ -303,8 +282,7 @@ void create_source_archive(const fs::path &sources,
         _exit(127);
     }
     int status = 0;
-    if (waitpid(pid, &status, 0) != pid ||
-        !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+    if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
         throw std::runtime_error("Unable to create test source archive.");
     fs::remove_all(source_dir);
 }
@@ -339,10 +317,9 @@ void create_mock_make(const fs::path &rootfs)
     make.close();
     if (!make)
         throw std::runtime_error("Unable to create the mock make executable.");
-    fs::permissions(
-        make_path,
-        fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
-            fs::perms::others_read | fs::perms::others_exec);
+    fs::permissions(make_path, fs::perms::owner_all | fs::perms::group_read |
+                                   fs::perms::group_exec | fs::perms::others_read |
+                                   fs::perms::others_exec);
 }
 
 alfs::core::BuildPlan make_plan(const alfs::core::PackageNode &node)
@@ -350,8 +327,7 @@ alfs::core::BuildPlan make_plan(const alfs::core::PackageNode &node)
     alfs::core::BuildPlan plan;
     plan.profile = "lfs";
     plan.host_requirements_book = "lfs";
-    plan.host_requirements_script =
-        "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
     plan.execution_order.push_back(node.node_id);
     plan.nodes.emplace(node.node_id, node);
     return plan;
@@ -365,9 +341,7 @@ alfs::core::BuildPlan make_plan(const alfs::core::PackageNode &node)
 /// @param cache_dir Optional persistent cache for downloaded artifacts.
 /// @return True when the build plan succeeds.
 /// @throws std::runtime_error If the executor encounters an invalid plan or artifact.
-bool run_plan(const fs::path &temp_root,
-              const alfs::core::BuildPlan &plan,
-              bool resume = false,
+bool run_plan(const fs::path &temp_root, const alfs::core::BuildPlan &plan, bool resume = false,
               const fs::path &cache_dir = {})
 {
     const fs::path rootfs = temp_root / "rootfs";
@@ -395,10 +369,8 @@ bool run_plan(const fs::path &temp_root, const alfs::core::PackageNode &node)
 /// @param options Options whose test-specific values are retained.
 /// @return True when the build plan succeeds.
 /// @throws std::runtime_error If the executor encounters an invalid plan or filesystem error.
-bool run_plan_with_options(
-    const fs::path &temp_root,
-    const alfs::core::BuildPlan &plan,
-    alfs::runner::BuildOptions options)
+bool run_plan_with_options(const fs::path &temp_root, const alfs::core::BuildPlan &plan,
+                           alfs::runner::BuildOptions options)
 {
     const fs::path rootfs = temp_root / "rootfs";
     fs::create_directories(rootfs / "sources");
@@ -428,8 +400,7 @@ void test_optional_debug_symbol_stripping(const fs::path &test_root)
 {
     alfs::core::BuildPlan plan;
     plan.host_requirements_book = "lfs";
-    plan.host_requirements_script =
-        "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
 
     const fs::path dry_run_directory = test_root / "strip-dry-run";
     alfs::runner::BuildOptions dry_run_options;
@@ -455,11 +426,9 @@ void test_optional_debug_symbol_stripping(const fs::path &test_root)
     }
     std::cout.rdbuf(original_output);
     require(dry_run_succeeded, "Strip dry-run should complete successfully");
-    require(
-        dry_run_output.str().find(
-            "[DRY-RUN STRIP] Stripping debug symbols in ChrootRoot\n") !=
-            std::string::npos,
-        "Strip dry-run should announce the planned ChrootRoot operation");
+    require(dry_run_output.str().find("[DRY-RUN STRIP] Stripping debug symbols in ChrootRoot\n") !=
+                std::string::npos,
+            "Strip dry-run should announce the planned ChrootRoot operation");
     require(!fs::exists(dry_run_options.output_file),
             "Strip dry-run must not export a rootfs archive");
 
@@ -488,13 +457,11 @@ void test_optional_debug_symbol_stripping(const fs::path &test_root)
         throw;
     }
     std::cout.rdbuf(original_output);
-    require(chroot_succeeded,
-            "A missing chroot strip command should not fail the build");
-    require(
-        chroot_output.str().find(
-            "[STRIP] Stripping debug symbols from libraries and binaries...\n") !=
-            std::string::npos,
-        "The non-dry-run build should invoke the final strip phase");
+    require(chroot_succeeded, "A missing chroot strip command should not fail the build");
+    require(chroot_output.str().find(
+                "[STRIP] Stripping debug symbols from libraries and binaries...\n") !=
+                std::string::npos,
+            "The non-dry-run build should invoke the final strip phase");
     require(fs::is_regular_file(chroot_options.output_file),
             "Build should export its rootfs after strip is unavailable");
 }
@@ -509,19 +476,16 @@ void test_temp_system_snapshot_after_chroot_setup(const fs::path &test_root)
     const fs::path snapshot_directory = test_root / "temp-system-snapshot";
     alfs::core::BuildPlan plan;
     plan.host_requirements_book = "lfs";
-    plan.host_requirements_script =
-        "#!/bin/bash\nver_check() { :; }\ntrue\n";
-    plan.chroot_setup_commands = {
-        "printf 'chapter7-ready\\n' > /chapter7-ready"};
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    plan.chroot_setup_commands = {"printf 'chapter7-ready\\n' > /chapter7-ready"};
 
     alfs::core::PackageNode package;
     package.node_id = "test:after-chapter-7";
     package.name = package.node_id;
     package.context = alfs::core::ExecContext::ChrootRoot;
-    package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"test -f /chapter7-ready && printf 'package-ran\\n' > /package-ran"},
-        false});
+    package.steps.push_back({alfs::core::CommandRole::Build,
+                             {"test -f /chapter7-ready && printf 'package-ran\\n' > /package-ran"},
+                             false});
     plan.execution_order.push_back(package.node_id);
     plan.nodes.emplace(package.node_id, package);
 
@@ -531,8 +495,7 @@ void test_temp_system_snapshot_after_chroot_setup(const fs::path &test_root)
     options.log_dir = snapshot_directory / "logs";
     options.output_file = snapshot_directory / "rootfs.tar.zst";
     options.save_temp_system = true;
-    options.temp_system_output =
-        snapshot_directory / "alfs-temp-system.tar.zst";
+    options.temp_system_output = snapshot_directory / "alfs-temp-system.tar.zst";
     test_helpers::prepare_chroot_bash(options.rootfs_dir);
 
     alfs::runner::Executor executor(options);
@@ -549,15 +512,12 @@ void test_temp_system_snapshot_after_chroot_setup(const fs::path &test_root)
         std::ifstream checkpoint_file(options.log_dir / "build-state.json");
         checkpoint_file >> checkpoint;
     }
-    require(checkpoint["chroot_setup_completed"] == true &&
-                checkpoint["temp_system_saved"] == true,
+    require(checkpoint["chroot_setup_completed"] == true && checkpoint["temp_system_saved"] == true,
             "Checkpoint should mark Chapter 7 setup and snapshot export complete");
 
-    const auto old_timestamp =
-        fs::file_time_type::clock::now() - std::chrono::hours(2);
+    const auto old_timestamp = fs::file_time_type::clock::now() - std::chrono::hours(2);
     fs::last_write_time(options.temp_system_output, old_timestamp);
-    const auto snapshot_timestamp =
-        fs::last_write_time(options.temp_system_output);
+    const auto snapshot_timestamp = fs::last_write_time(options.temp_system_output);
     options.resume = true;
     alfs::runner::Executor resumed_executor(options);
     require(resumed_executor.execute_plan(plan),
@@ -565,7 +525,7 @@ void test_temp_system_snapshot_after_chroot_setup(const fs::path &test_root)
     require(fs::last_write_time(options.temp_system_output) == snapshot_timestamp,
             "Resume must not regenerate an already-saved temporary system archive");
 }
-}
+} // namespace
 
 /// @brief Verifies source downloads, persistent caching, extraction, cleanup, and checkpoints.
 ///
@@ -573,7 +533,8 @@ void test_temp_system_snapshot_after_chroot_setup(const fs::path &test_root)
 /// @throws std::runtime_error If a source lifecycle assertion fails.
 int main()
 {
-    const fs::path temp_root = fs::temp_directory_path() /
+    const fs::path temp_root =
+        fs::temp_directory_path() /
         ("alfs-next-source-lifecycle-" +
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const fs::path checksum_root = temp_root / "checksums";
@@ -594,11 +555,10 @@ int main()
         {"", "sha256.txt", "sha256",
          "5891B5B522D5DF086D0FF0B110FBD9D21BB4FC7163AF34D08286A2E846F6BE03", false},
         {"", "md5.txt", "md5", "b1946ac92492d2347c6235b4d2611184", false},
-        {"file://" + (temp_root / "download-source.txt").string(),
-         "downloaded.txt", "sha256",
+        {"file://" + (temp_root / "download-source.txt").string(), "downloaded.txt", "sha256",
          "30031a9831674dd684c3817399acebc88a116ce5a7a3fbc0cf34d92521a534e6", false}};
-    checksum_node.steps.push_back({
-        alfs::core::CommandRole::Build, {"printf 'logged build output\\n'"}, false});
+    checksum_node.steps.push_back(
+        {alfs::core::CommandRole::Build, {"printf 'logged build output\\n'"}, false});
     std::ostringstream download_output;
     std::streambuf *original_checksum_output = std::cout.rdbuf(download_output.rdbuf());
     bool checksums_succeeded = false;
@@ -615,84 +575,72 @@ int main()
     require(checksums_succeeded, "Valid sha256/md5 artifacts should build");
     require(fs::is_regular_file(sources / "downloaded.txt"),
             "Missing artifacts should be downloaded into sources");
-    require(download_output.str().find("[FETCH] (1/1) downloaded.txt (test:checksums): 100% (11 B)") !=
-                std::string::npos,
+    require(download_output.str().find(
+                "[FETCH] (1/1) downloaded.txt (test:checksums): 100% (11 B)") != std::string::npos,
             "Download output should identify the artifact, package, percentage, and full size");
     require(download_output.str().find("% Total") == std::string::npos &&
                 download_output.str().find("Dload") == std::string::npos,
             "Download output should not emit raw curl progress table headers");
-    const fs::path checksum_log =
-        checksum_root / "logs" / "packages" / "test-checksums.log";
-    require(fs::is_regular_file(checksum_log),
-            "Build commands should write per-package logs");
+    const fs::path checksum_log = checksum_root / "logs" / "packages" / "test-checksums.log";
+    require(fs::is_regular_file(checksum_log), "Build commands should write per-package logs");
     {
         std::ifstream package_log(checksum_log);
-        const std::string contents(
-            (std::istreambuf_iterator<char>(package_log)),
-            std::istreambuf_iterator<char>());
+        const std::string contents((std::istreambuf_iterator<char>(package_log)),
+                                   std::istreambuf_iterator<char>());
         require(contents.find("logged build output") != std::string::npos,
                 "Per-package logs should contain build stdout");
         require(download_output.str().find("logged build output") == std::string::npos,
                 "Quiet builds should not stream full command output to the terminal");
     }
 
-        const fs::path html_retry_root = temp_root / "html-retry";
-        const fs::path archive_fixtures = html_retry_root / "archive-fixtures";
-        fs::create_directories(archive_fixtures);
-        create_source_archive(
-            archive_fixtures, "valid-source", "valid-source.tar.gz", "-czf");
-        std::ifstream valid_archive_file(
-            archive_fixtures / "valid-source.tar.gz", std::ios::binary);
-        const std::string valid_archive(
-            (std::istreambuf_iterator<char>(valid_archive_file)),
-            std::istreambuf_iterator<char>());
-        require(!valid_archive.empty(), "The HTTP retry fixture archive should not be empty");
+    const fs::path html_retry_root = temp_root / "html-retry";
+    const fs::path archive_fixtures = html_retry_root / "archive-fixtures";
+    fs::create_directories(archive_fixtures);
+    create_source_archive(archive_fixtures, "valid-source", "valid-source.tar.gz", "-czf");
+    std::ifstream valid_archive_file(archive_fixtures / "valid-source.tar.gz", std::ios::binary);
+    const std::string valid_archive((std::istreambuf_iterator<char>(valid_archive_file)),
+                                    std::istreambuf_iterator<char>());
+    require(!valid_archive.empty(), "The HTTP retry fixture archive should not be empty");
 
-        auto html_retry_package = make_host_package("test:html-challenge-retry");
-        OneRetryHttpServer html_server(valid_archive);
-        html_retry_package.artifacts.push_back(
-            {html_server.url(), "challenge.tar.gz", "", "", false});
-        html_retry_package.steps.push_back({
-            alfs::core::CommandRole::Build,
-            {"test -f README && touch \"$LFS/html-retry-succeeded\""},
-            false});
-        std::ostringstream html_retry_output;
-        std::vector<std::string> observed_user_agents;
-        bool html_retry_succeeded = false;
+    auto html_retry_package = make_host_package("test:html-challenge-retry");
+    OneRetryHttpServer html_server(valid_archive);
+    html_retry_package.artifacts.push_back({html_server.url(), "challenge.tar.gz", "", "", false});
+    html_retry_package.steps.push_back({alfs::core::CommandRole::Build,
+                                        {"test -f README && touch \"$LFS/html-retry-succeeded\""},
+                                        false});
+    std::ostringstream html_retry_output;
+    std::vector<std::string> observed_user_agents;
+    bool html_retry_succeeded = false;
+    {
+        std::streambuf *original_output = std::cout.rdbuf(html_retry_output.rdbuf());
+        try
         {
-            std::streambuf *original_output = std::cout.rdbuf(html_retry_output.rdbuf());
-            try
+            html_retry_succeeded = run_plan(html_retry_root / "build", html_retry_package);
+            if (html_retry_succeeded)
             {
-                html_retry_succeeded = run_plan(html_retry_root / "build", html_retry_package);
-                if (html_retry_succeeded)
-                {
-                    html_server.join_and_rethrow();
-                    observed_user_agents = html_server.user_agents();
-                }
+                html_server.join_and_rethrow();
+                observed_user_agents = html_server.user_agents();
             }
-            catch (...)
-            {
-                std::cout.rdbuf(original_output);
-                throw;
-            }
-            std::cout.rdbuf(original_output);
         }
-        require(html_retry_succeeded,
-                "An HTML challenge payload should be rejected and retried as an archive");
-        require(observed_user_agents.size() == 2 &&
-                    observed_user_agents[0] == "Wget/1.21.4" &&
-                    observed_user_agents[1] ==
-                        "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) "
-                        "Gecko/20100101 Firefox/136.0",
-                "The HTML challenge retry should rotate from Wget to Firefox User-Agent");
-        require(
-            html_retry_output.str().find(
-                "[FETCH] Retrying challenge.tar.gz after HTTP 403") != std::string::npos &&
+        catch (...)
+        {
+            std::cout.rdbuf(original_output);
+            throw;
+        }
+        std::cout.rdbuf(original_output);
+    }
+    require(html_retry_succeeded,
+            "An HTML challenge payload should be rejected and retried as an archive");
+    require(observed_user_agents.size() == 2 && observed_user_agents[0] == "Wget/1.21.4" &&
+                observed_user_agents[1] == "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) "
+                                           "Gecko/20100101 Firefox/136.0",
+            "The HTML challenge retry should rotate from Wget to Firefox User-Agent");
+    require(html_retry_output.str().find("[FETCH] Retrying challenge.tar.gz after HTTP 403") !=
+                    std::string::npos &&
                 html_retry_output.str().find("using browser User-Agent") != std::string::npos,
             "HTML challenge retries should report a 403-style error and browser User-Agent");
-        require(fs::is_regular_file(
-                    html_retry_root / "build" / "rootfs" / "html-retry-succeeded"),
-                "The retried valid archive should be extracted and built");
+    require(fs::is_regular_file(html_retry_root / "build" / "rootfs" / "html-retry-succeeded"),
+            "The retried valid archive should be extracted and built");
 
     const fs::path parallel_root = temp_root / "parallel-downloads";
     const fs::path parallel_sources = temp_root / "parallel-fixtures";
@@ -726,8 +674,7 @@ int main()
     parallel_plan.nodes.emplace(parallel_second.node_id, parallel_second);
     require(run_plan(parallel_root, parallel_plan),
             "Multiple missing source artifacts should download and verify");
-    const fs::path parallel_downloaded =
-        parallel_root / "rootfs" / "sources";
+    const fs::path parallel_downloaded = parallel_root / "rootfs" / "sources";
     require(fs::is_regular_file(parallel_downloaded / "parallel-one.txt") &&
                 fs::is_regular_file(parallel_downloaded / "parallel-two.txt") &&
                 fs::is_regular_file(parallel_downloaded / "shared-source.txt"),
@@ -735,18 +682,13 @@ int main()
 
     const fs::path just_in_time_root = temp_root / "just-in-time-order";
     auto first_package = make_host_package("test:first-before-fetch");
-    first_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"touch \"$LFS/first-package-completed\""},
-        false});
+    first_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"touch \"$LFS/first-package-completed\""}, false});
     auto second_package = make_host_package("test:unreachable-source");
-    second_package.artifacts.push_back({
-        "file://" + (temp_root / "unreachable-source.txt").string(),
-        "unreachable-source.txt", "", "", false});
-    second_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"touch \"$LFS/second-package-ran\""},
-        false});
+    second_package.artifacts.push_back({"file://" + (temp_root / "unreachable-source.txt").string(),
+                                        "unreachable-source.txt", "", "", false});
+    second_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"touch \"$LFS/second-package-ran\""}, false});
     auto just_in_time_plan = make_plan(first_package);
     just_in_time_plan.execution_order.push_back(second_package.node_id);
     just_in_time_plan.nodes.emplace(second_package.node_id, second_package);
@@ -769,19 +711,16 @@ int main()
     std::cout.rdbuf(original_jit_output);
     require(missing_second_source_rejected,
             "The second package should fail when its source cannot be downloaded");
-    require(fs::is_regular_file(
-                just_in_time_root / "rootfs" / "first-package-completed"),
+    require(fs::is_regular_file(just_in_time_root / "rootfs" / "first-package-completed"),
             "The first package should complete before the second package fetches sources");
     require(just_in_time_output.str().find("[OK]    test:first-before-fetch finished") <
                 just_in_time_output.str().find("[FETCH] (0/1) Downloading"),
             "The first package completion should precede the second package fetch");
     {
-        std::ifstream checkpoint_file(
-            just_in_time_root / "logs" / "build-state.json");
+        std::ifstream checkpoint_file(just_in_time_root / "logs" / "build-state.json");
         nlohmann::json checkpoint;
         checkpoint_file >> checkpoint;
-        require(checkpoint["packages"]["test:first-before-fetch"]["status"] ==
-                    "completed",
+        require(checkpoint["packages"]["test:first-before-fetch"]["status"] == "completed",
                 "The first package should be checkpointed before the second fetch fails");
     }
 
@@ -795,29 +734,23 @@ int main()
     }
     auto cache_package = make_host_package("test:persistent-cache");
     cache_package.artifacts.push_back(
-        {"file://" + cache_source.string(),
-         "cached-source.txt", "sha256",
+        {"file://" + cache_source.string(), "cached-source.txt", "sha256",
          "30031a9831674dd684c3817399acebc88a116ce5a7a3fbc0cf34d92521a534e6", false});
-    cache_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"test -f \"$LFS/sources/cached-source.txt\""},
-        false});
+    cache_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"test -f \"$LFS/sources/cached-source.txt\""}, false});
     const auto cache_plan = make_plan(cache_package);
     require(run_plan(cache_root / "first-build", cache_plan, false, source_cache),
             "The first cached-source build should download and complete");
     require(fs::is_regular_file(source_cache / "cached-source.txt"),
             "A verified download should populate the persistent source cache");
     {
-        std::ifstream checkpoint_file(
-            cache_root / "first-build" / "logs" / "build-state.json");
+        std::ifstream checkpoint_file(cache_root / "first-build" / "logs" / "build-state.json");
         nlohmann::json checkpoint;
         checkpoint_file >> checkpoint;
         require(!checkpoint.contains("cache_dir"),
                 "The source cache path must not enter build environment checkpoints");
     }
-    require(run_plan(
-                cache_root / "first-build", cache_plan, true,
-                cache_root / "different-cache"),
+    require(run_plan(cache_root / "first-build", cache_plan, true, cache_root / "different-cache"),
             "Changing cache_dir must not invalidate an existing resume checkpoint");
     fs::remove(cache_source);
 
@@ -849,8 +782,7 @@ int main()
     }
 
     {
-        std::ofstream corrupted_cache(
-            source_cache / "cached-source.txt", std::ios::trunc);
+        std::ofstream corrupted_cache(source_cache / "cached-source.txt", std::ios::trunc);
         corrupted_cache << "corrupted cache\n";
     }
     const fs::path repaired_source = cache_root / "repair-source.txt";
@@ -863,8 +795,7 @@ int main()
     repair_package.artifacts.front().url = "file://" + repaired_source.string();
     const auto repair_plan = make_plan(repair_package);
     std::ostringstream cache_repair_output;
-    std::streambuf *original_repair_output =
-        std::cout.rdbuf(cache_repair_output.rdbuf());
+    std::streambuf *original_repair_output = std::cout.rdbuf(cache_repair_output.rdbuf());
     bool cache_repair_succeeded = false;
     try
     {
@@ -896,8 +827,7 @@ int main()
     fs::remove(completed_source);
     fs::remove(source_cache / "cached-source.txt");
     std::ostringstream skipped_source_output;
-    std::streambuf *original_skipped_source_output =
-        std::cout.rdbuf(skipped_source_output.rdbuf());
+    std::streambuf *original_skipped_source_output = std::cout.rdbuf(skipped_source_output.rdbuf());
     bool skipped_source_resume_succeeded = false;
     try
     {
@@ -917,15 +847,14 @@ int main()
                 skipped_source_output.str().find("[FETCH]") == std::string::npos &&
                 skipped_source_output.str().find("[CACHE]") == std::string::npos,
             "A skipped node should not fetch or restore its source artifact");
-    require(!fs::exists(completed_source) &&
-                !fs::exists(source_cache / "cached-source.txt"),
+    require(!fs::exists(completed_source) && !fs::exists(source_cache / "cached-source.txt"),
             "A skipped node should leave absent source and cache entries untouched");
 
     const fs::path missing_download_root = temp_root / "missing-download";
     auto missing_download_node = make_host_package("test:missing-download");
     missing_download_node.artifacts.push_back(
-        {"file://" + (temp_root / "does-not-exist.tar.xz").string(),
-         "does-not-exist.tar.xz", "", "", false});
+        {"file://" + (temp_root / "does-not-exist.tar.xz").string(), "does-not-exist.tar.xz", "",
+         "", false});
     bool missing_download_rejected = false;
     try
     {
@@ -947,27 +876,24 @@ int main()
         missing_download_rejected = true;
     }
     require(missing_download_rejected, "Missing download target must fail cleanly");
-    require(!fs::exists(missing_download_root / "rootfs" / "sources" / "does-not-exist.tar.xz.part"),
-            "Failed downloads must remove partial temporary files");
+    require(
+        !fs::exists(missing_download_root / "rootfs" / "sources" / "does-not-exist.tar.xz.part"),
+        "Failed downloads must remove partial temporary files");
 
     const fs::path bootstrap_root = temp_root / "bootstrap";
     auto bootstrap_package = make_host_package("test:bootstrap");
-    bootstrap_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"test -e \"$LFS/bootstrap-marker\""},
-        false});
+    bootstrap_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"test -e \"$LFS/bootstrap-marker\""}, false});
     auto bootstrap_plan = make_plan(bootstrap_package);
     bootstrap_plan.bootstrap_layout_commands = {"touch \"$LFS/bootstrap-marker\""};
-    bootstrap_plan.host_cross_env_script =
-        "LFS=$LFS\n"
-        "PATH=/usr/bin:/usr/sbin:/bin:/sbin\n"
-        "export LFS PATH";
+    bootstrap_plan.host_cross_env_script = "LFS=$LFS\n"
+                                           "PATH=/usr/bin:/usr/sbin:/bin:/sbin\n"
+                                           "export LFS PATH";
     const bool bootstrap_build_succeeded = run_plan(bootstrap_root, bootstrap_plan);
     require(bootstrap_build_succeeded, "Chapter 4 bootstrap command should execute");
     require(fs::is_regular_file(bootstrap_root / "rootfs" / "bootstrap-marker"),
             "Bootstrap command should create its marker");
-    std::ifstream bootstrap_state_file(
-        bootstrap_root / "logs" / "build-state.json");
+    std::ifstream bootstrap_state_file(bootstrap_root / "logs" / "build-state.json");
     nlohmann::json bootstrap_state;
     bootstrap_state_file >> bootstrap_state;
     require(bootstrap_state["bootstrap_completed"] == true,
@@ -977,13 +903,10 @@ int main()
     const fs::path trailing_lfs_rootfs = trailing_lfs_root / "rootfs";
     fs::create_directories(trailing_lfs_rootfs / "sources");
     auto lfs_environment_package = make_host_package("test:lfs-environment");
-    lfs_environment_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"printf '%s\\n' \"$LFS\" > \"$LFS/lfs-value\""},
-        false});
+    lfs_environment_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"printf '%s\\n' \"$LFS\" > \"$LFS/lfs-value\""}, false});
     alfs::runner::BuildOptions trailing_lfs_options;
-    trailing_lfs_options.rootfs_dir =
-        fs::path(trailing_lfs_rootfs.string() + "/");
+    trailing_lfs_options.rootfs_dir = fs::path(trailing_lfs_rootfs.string() + "/");
     trailing_lfs_options.sources_dir = trailing_lfs_rootfs / "sources";
     trailing_lfs_options.log_dir = trailing_lfs_root / "logs";
     trailing_lfs_options.output_file = trailing_lfs_root / "rootfs.tar.zst";
@@ -993,8 +916,7 @@ int main()
     std::ifstream lfs_environment_file(trailing_lfs_rootfs / "lfs-value");
     std::string lfs_environment_value;
     std::getline(lfs_environment_file, lfs_environment_value);
-    require(lfs_environment_value ==
-                fs::absolute(trailing_lfs_rootfs).lexically_normal().string(),
+    require(lfs_environment_value == fs::absolute(trailing_lfs_rootfs).lexically_normal().string(),
             "The sandbox LFS environment must not have a trailing slash");
 
     const fs::path chroot_root = temp_root / "chroot-setup";
@@ -1002,10 +924,8 @@ int main()
     test_helpers::prepare_chroot_bash(chroot_rootfs);
     auto chroot_package = make_host_package("test:chroot-package");
     chroot_package.context = alfs::core::ExecContext::ChrootRoot;
-    chroot_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"printf package >> /chroot-order"},
-        false});
+    chroot_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"printf package >> /chroot-order"}, false});
     auto chroot_plan = make_plan(chroot_package);
     chroot_plan.chroot_setup_commands = {"printf setup >> /chroot-order"};
     alfs::runner::BuildOptions chroot_options;
@@ -1024,8 +944,7 @@ int main()
     std::ifstream chroot_state_file(chroot_root / "logs" / "build-state.json");
     nlohmann::json chroot_state;
     chroot_state_file >> chroot_state;
-    require(chroot_state["version"] == 7 &&
-                chroot_state["chroot_setup_completed"] == true,
+    require(chroot_state["version"] == 7 && chroot_state["chroot_setup_completed"] == true,
             "Checkpoint v7 should persist completed Chapter 7 setup");
 
     const fs::path la_cleanup_root = temp_root / "la-cleanup";
@@ -1033,25 +952,21 @@ int main()
     test_helpers::prepare_chroot_bash(la_cleanup_rootfs);
     fs::create_directories(la_cleanup_rootfs / "usr" / "lib");
     fs::create_directories(la_cleanup_rootfs / "usr" / "local" / "lib");
-    fs::create_directories(
-        la_cleanup_rootfs / "usr" / "lib" / "ImageMagick-7.1.1" /
-        "modules-Q16HDRI" / "coders");
+    fs::create_directories(la_cleanup_rootfs / "usr" / "lib" / "ImageMagick-7.1.1" /
+                           "modules-Q16HDRI" / "coders");
     {
-        std::ofstream obsolete_la(
-            la_cleanup_rootfs / "usr" / "lib" / "libfoo.la");
+        std::ofstream obsolete_la(la_cleanup_rootfs / "usr" / "lib" / "libfoo.la");
         obsolete_la << "obsolete\n";
-        std::ofstream local_obsolete_la(
-            la_cleanup_rootfs / "usr" / "local" / "lib" / "liblocal.la");
+        std::ofstream local_obsolete_la(la_cleanup_rootfs / "usr" / "local" / "lib" /
+                                        "liblocal.la");
         local_obsolete_la << "obsolete\n";
-        std::ofstream imagemagick_la(
-            la_cleanup_rootfs / "usr" / "lib" / "ImageMagick-7.1.1" /
-            "modules-Q16HDRI" / "coders" / "png.la");
+        std::ofstream imagemagick_la(la_cleanup_rootfs / "usr" / "lib" / "ImageMagick-7.1.1" /
+                                     "modules-Q16HDRI" / "coders" / "png.la");
         imagemagick_la << "required module metadata\n";
     }
     auto la_cleanup_package = make_host_package("test:la-cleanup");
     la_cleanup_package.context = alfs::core::ExecContext::ChrootRoot;
-    la_cleanup_package.steps.push_back({
-        alfs::core::CommandRole::Build, {"true"}, false});
+    la_cleanup_package.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
     const auto la_cleanup_plan = make_plan(la_cleanup_package);
     alfs::runner::BuildOptions la_cleanup_options;
     la_cleanup_options.rootfs_dir = la_cleanup_rootfs;
@@ -1063,14 +978,10 @@ int main()
     require(la_cleanup_executor.execute_plan(la_cleanup_plan),
             "Chroot package should finish with Libtool archive cleanup enabled");
     require(!fs::exists(la_cleanup_rootfs / "usr" / "lib" / "libfoo.la") &&
-                !fs::exists(
-                    la_cleanup_rootfs / "usr" / "local" / "lib" /
-                    "liblocal.la"),
+                !fs::exists(la_cleanup_rootfs / "usr" / "local" / "lib" / "liblocal.la"),
             "Obsolete .la files should be removed from both library directories");
-    require(fs::is_regular_file(
-                la_cleanup_rootfs / "usr" / "lib" /
-                "ImageMagick-7.1.1" / "modules-Q16HDRI" / "coders" /
-                "png.la"),
+    require(fs::is_regular_file(la_cleanup_rootfs / "usr" / "lib" / "ImageMagick-7.1.1" /
+                                "modules-Q16HDRI" / "coders" / "png.la"),
             "ImageMagick .la files should be preserved");
 
     const fs::path profile_root = temp_root / "profile-environment";
@@ -1086,46 +997,38 @@ int main()
     profile_writer.node_id = "glfs:xorg-env";
     profile_writer.name = "Xorg environment";
     profile_writer.context = alfs::core::ExecContext::ChrootRoot;
-    profile_writer.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"printf '%s\\n' 'export XORG_CONFIG=\"--prefix=/usr\"' "
-         "> /etc/profile.d/xorg.sh; source /etc/profile; "
-         "test \"$XORG_CONFIG\" = \"--prefix=/usr\""},
-        false});
+    profile_writer.steps.push_back({alfs::core::CommandRole::Build,
+                                    {"printf '%s\\n' 'export XORG_CONFIG=\"--prefix=/usr\"' "
+                                     "> /etc/profile.d/xorg.sh; source /etc/profile; "
+                                     "test \"$XORG_CONFIG\" = \"--prefix=/usr\""},
+                                    false});
     alfs::core::PackageNode host_cross_check;
     host_cross_check.node_id = "test:host-cross-profile-isolation";
     host_cross_check.name = host_cross_check.node_id;
     host_cross_check.context = alfs::core::ExecContext::HostCrossUser;
-    host_cross_check.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"test -z \"${XORG_CONFIG+x}\""},
-        false});
+    host_cross_check.steps.push_back(
+        {alfs::core::CommandRole::Build, {"test -z \"${XORG_CONFIG+x}\""}, false});
     alfs::core::PackageNode profile_consumer;
     profile_consumer.node_id = "glfs:xorg-consumer";
     profile_consumer.name = "Xorg environment consumer";
     profile_consumer.context = alfs::core::ExecContext::ChrootRoot;
-    profile_consumer.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"test \"$XORG_CONFIG\" = \"--prefix=/usr\""},
-        false});
+    profile_consumer.steps.push_back(
+        {alfs::core::CommandRole::Build, {"test \"$XORG_CONFIG\" = \"--prefix=/usr\""}, false});
     alfs::core::PackageNode unprivileged_profile_consumer;
     unprivileged_profile_consumer.node_id = "glfs:xorg-unprivileged-consumer";
     unprivileged_profile_consumer.name = "Unprivileged Xorg environment consumer";
     unprivileged_profile_consumer.context = alfs::core::ExecContext::ChrootUnprivileged;
-    unprivileged_profile_consumer.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"test \"$XORG_CONFIG\" = \"--prefix=/usr\""},
-        false});
+    unprivileged_profile_consumer.steps.push_back(
+        {alfs::core::CommandRole::Build, {"test \"$XORG_CONFIG\" = \"--prefix=/usr\""}, false});
     alfs::core::BuildPlan profile_plan;
     profile_plan.profile = "lfs";
     profile_plan.host_requirements_book = "lfs";
-    profile_plan.host_requirements_script =
-        "#!/bin/bash\nver_check() { :; }\ntrue\n";
-    profile_plan.execution_order = {
-        profile_kernel.node_id, profile_writer.node_id, host_cross_check.node_id,
-        profile_consumer.node_id, unprivileged_profile_consumer.node_id};
-    for (const auto &node : {profile_kernel, profile_writer, host_cross_check,
-                             profile_consumer, unprivileged_profile_consumer})
+    profile_plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    profile_plan.execution_order = {profile_kernel.node_id, profile_writer.node_id,
+                                    host_cross_check.node_id, profile_consumer.node_id,
+                                    unprivileged_profile_consumer.node_id};
+    for (const auto &node : {profile_kernel, profile_writer, host_cross_check, profile_consumer,
+                             unprivileged_profile_consumer})
         profile_plan.nodes.emplace(node.node_id, node);
     alfs::runner::BuildOptions profile_options;
     profile_options.rootfs_dir = profile_rootfs;
@@ -1139,9 +1042,8 @@ int main()
             "System configuration should create a missing /etc/profile");
     {
         std::ifstream profile_file(profile_rootfs / "etc" / "profile");
-        const std::string profile_contents(
-            (std::istreambuf_iterator<char>(profile_file)),
-            std::istreambuf_iterator<char>());
+        const std::string profile_contents((std::istreambuf_iterator<char>(profile_file)),
+                                           std::istreambuf_iterator<char>());
         require(profile_contents.find("/etc/profile.d/*.sh") != std::string::npos,
                 "Default /etc/profile should source profile.d scripts");
     }
@@ -1149,10 +1051,8 @@ int main()
     const fs::path dry_run_root = temp_root / "dry-run";
     auto dry_run_package = make_host_package("test:dry-run-archive");
     dry_run_package.context = alfs::core::ExecContext::ChrootRoot;
-    dry_run_package.artifacts.push_back(
-        {"", "dry-run-package.tar.xz", "", "", false});
-    dry_run_package.steps.push_back({
-        alfs::core::CommandRole::Build, {"make"}, false});
+    dry_run_package.artifacts.push_back({"", "dry-run-package.tar.xz", "", "", false});
+    dry_run_package.steps.push_back({alfs::core::CommandRole::Build, {"make"}, false});
     auto dry_run_plan = make_plan(dry_run_package);
     dry_run_plan.bootstrap_layout_commands = {"mkdir -pv $LFS/tools"};
     dry_run_plan.chroot_setup_commands = {"mkdir -pv /etc"};
@@ -1171,14 +1071,11 @@ int main()
     require(dry_run_output.str().find("[DRY-RUN BOOTSTRAP] mkdir -pv $LFS/tools") !=
                 std::string::npos,
             "Dry-run should display Chapter 4 bootstrap commands");
-    require(dry_run_output.str().find("[DRY-RUN CHROOT-SETUP] mkdir -pv /etc") !=
-                std::string::npos,
+    require(dry_run_output.str().find("[DRY-RUN CHROOT-SETUP] mkdir -pv /etc") != std::string::npos,
             "Dry-run should display Chapter 7 setup commands before chroot nodes");
-    require(dry_run_output.str().find("[DRY-RUN EXTRACT] tar -xf ") !=
-                std::string::npos,
+    require(dry_run_output.str().find("[DRY-RUN EXTRACT] tar -xf ") != std::string::npos,
             "Dry-run should display primary archive extraction");
-    require(dry_run_output.str().find("dry-run-package.tar.xz") !=
-                std::string::npos,
+    require(dry_run_output.str().find("dry-run-package.tar.xz") != std::string::npos,
             "Dry-run extraction log should include the archive filename");
 
     const fs::path corrupt_root = temp_root / "corrupt";
@@ -1189,8 +1086,7 @@ int main()
         corrupt_file << "bad content\n";
     }
     auto corrupt_node = make_host_package("test:corrupt-checksum");
-    corrupt_node.artifacts.push_back(
-        {"", "corrupt.txt", "sha256", std::string(64, '0'), false});
+    corrupt_node.artifacts.push_back({"", "corrupt.txt", "sha256", std::string(64, '0'), false});
     bool corrupted_checksum_rejected = false;
     try
     {
@@ -1200,8 +1096,7 @@ int main()
     {
         corrupted_checksum_rejected = true;
     }
-    require(corrupted_checksum_rejected,
-            "Corrupted source checksums must be rejected");
+    require(corrupted_checksum_rejected, "Corrupted source checksums must be rejected");
 
     for (const auto &[suffix, compression] :
          {std::pair{".tar.gz", "-czf"}, std::pair{".tar.xz", "-cJf"}})
@@ -1219,20 +1114,17 @@ int main()
                       << "printf 'configured\\n' > \"$LFS/configure-ran\"\n";
             std::ofstream secondary_archive(case_sources / "secondary.tar.xz");
             secondary_archive << "secondary source archive\n";
-            fs::permissions(
-                case_sources / "configure",
-                fs::perms::owner_all | fs::perms::group_read |
-                    fs::perms::group_exec | fs::perms::others_read |
-                    fs::perms::others_exec);
+            fs::permissions(case_sources / "configure",
+                            fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                                fs::perms::others_read | fs::perms::others_exec);
         }
 
         auto package = make_host_package("test:" + directory_name);
         package.artifacts.push_back({"", archive_name, "", "", false});
-        package.steps.push_back({
-            alfs::core::CommandRole::Build,
-            {"../configure && test -f ../secondary.tar.xz && "
-             "pwd > \"$LFS/build-pwd\""},
-            false});
+        package.steps.push_back({alfs::core::CommandRole::Build,
+                                 {"../configure && test -f ../secondary.tar.xz && "
+                                  "pwd > \"$LFS/build-pwd\""},
+                                 false});
         const bool archive_build_succeeded = run_plan(case_root, package);
         require(archive_build_succeeded, "Local source archive should build");
         require(!fs::exists(case_sources / directory_name),
@@ -1251,34 +1143,24 @@ int main()
     const fs::path chroot_archive_sources = chroot_archive_rootfs / "sources";
     test_helpers::prepare_chroot_bash(chroot_archive_rootfs);
     fs::create_directories(chroot_archive_sources);
-    create_source_archive(
-        chroot_archive_sources,
-        "chroot-source",
-        "chroot-source.tar.gz",
-        "-czf");
+    create_source_archive(chroot_archive_sources, "chroot-source", "chroot-source.tar.gz", "-czf");
     {
         std::ofstream configure(chroot_archive_sources / "configure");
         configure << "#!/bin/bash\n"
                   << "printf 'configured\\n' > \"$LFS/configure-ran\"\n";
-        std::ofstream secondary_archive(
-            chroot_archive_sources / "secondary.tar.xz");
+        std::ofstream secondary_archive(chroot_archive_sources / "secondary.tar.xz");
         secondary_archive << "secondary source archive\n";
-        fs::permissions(
-            chroot_archive_sources / "configure",
-            fs::perms::owner_all | fs::perms::group_read |
-                fs::perms::group_exec | fs::perms::others_read |
-                fs::perms::others_exec);
+        fs::permissions(chroot_archive_sources / "configure",
+                        fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                            fs::perms::others_read | fs::perms::others_exec);
     }
-    auto chroot_archive_package =
-        make_host_package("test:chroot-source-directory");
+    auto chroot_archive_package = make_host_package("test:chroot-source-directory");
     chroot_archive_package.context = alfs::core::ExecContext::ChrootRoot;
-    chroot_archive_package.artifacts.push_back(
-        {"", "chroot-source.tar.gz", "", "", false});
-    chroot_archive_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"../configure && test -f ../secondary.tar.xz && "
-         "pwd > /source-pwd"},
-        false});
+    chroot_archive_package.artifacts.push_back({"", "chroot-source.tar.gz", "", "", false});
+    chroot_archive_package.steps.push_back({alfs::core::CommandRole::Build,
+                                            {"../configure && test -f ../secondary.tar.xz && "
+                                             "pwd > /source-pwd"},
+                                            false});
     require(run_plan(chroot_archive_root, chroot_archive_package),
             "Chroot package should enter the extracted source directory");
     require(!fs::exists(chroot_archive_sources / "chroot-source"),
@@ -1296,13 +1178,10 @@ int main()
     const fs::path continuous_sources = continuous_rootfs / "sources";
     const fs::path continuous_bin = continuous_rootfs / "test-bin";
     fs::create_directories(continuous_bin);
-    create_source_archive(
-        continuous_sources,
-        "continuous-source",
-        "continuous-source.tar.gz",
-        "-czf",
-        "#!/bin/bash\n"
-        "printf '%s\\n' \"$PWD\" > \"$LFS/configure-pwd\"\n");
+    create_source_archive(continuous_sources, "continuous-source", "continuous-source.tar.gz",
+                          "-czf",
+                          "#!/bin/bash\n"
+                          "printf '%s\\n' \"$PWD\" > \"$LFS/configure-pwd\"\n");
     {
         std::ofstream mock_make(continuous_bin / "make");
         mock_make << "#!/bin/bash\n"
@@ -1312,40 +1191,29 @@ int main()
         mock_make.close();
         if (!mock_make)
             throw std::runtime_error("Unable to create the continuous-shell mock make.");
-        fs::permissions(
-            continuous_bin / "make",
-            fs::perms::owner_all | fs::perms::group_read |
-                fs::perms::group_exec | fs::perms::others_read |
-                fs::perms::others_exec);
+        fs::permissions(continuous_bin / "make",
+                        fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                            fs::perms::others_read | fs::perms::others_exec);
     }
 
     auto continuous_package = make_host_package("test:continuous-package-shell");
-    continuous_package.artifacts.push_back(
-        {"", "continuous-source.tar.gz", "", "", false});
+    continuous_package.artifacts.push_back({"", "continuous-source.tar.gz", "", "", false});
     continuous_package.env_overrides["PATH"] =
         continuous_bin.string() + ":/usr/bin:/usr/sbin:/bin:/sbin";
-    continuous_package.steps.push_back({
-        alfs::core::CommandRole::Build, {"mkdir build && cd build"}, false});
-    continuous_package.steps.push_back({
-        alfs::core::CommandRole::Build, {"../configure"}, false});
-    continuous_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"export ALFS_CONTINUOUS_STATE=persisted"},
-        false});
-    continuous_package.steps.push_back({
-        alfs::core::CommandRole::Build, {"printf 'continued' \\"}, false});
-    continuous_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"> \"$LFS/continued-output\""},
-        false});
-    continuous_package.steps.push_back({
-        alfs::core::CommandRole::Build, {"make"}, false});
-    continuous_package.steps.push_back({
-        alfs::core::CommandRole::Test,
-        {"printf 'ran\\n' > \"$LFS/test-step-ran\"; cd / && false"},
-        true});
-    continuous_package.steps.push_back({
-        alfs::core::CommandRole::Build, {"make install"}, false});
+    continuous_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"mkdir build && cd build"}, false});
+    continuous_package.steps.push_back({alfs::core::CommandRole::Build, {"../configure"}, false});
+    continuous_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"export ALFS_CONTINUOUS_STATE=persisted"}, false});
+    continuous_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"printf 'continued' \\"}, false});
+    continuous_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"> \"$LFS/continued-output\""}, false});
+    continuous_package.steps.push_back({alfs::core::CommandRole::Build, {"make"}, false});
+    continuous_package.steps.push_back({alfs::core::CommandRole::Test,
+                                        {"printf 'ran\\n' > \"$LFS/test-step-ran\"; cd / && false"},
+                                        true});
+    continuous_package.steps.push_back({alfs::core::CommandRole::Build, {"make install"}, false});
 
     const auto continuous_plan = make_plan(continuous_package);
     alfs::runner::BuildOptions continuous_options;
@@ -1360,8 +1228,7 @@ int main()
     const std::string expected_build_directory =
         (continuous_sources / "continuous-source" / "build").string();
     {
-        std::ifstream configure_pwd_file(
-            continuous_rootfs / "configure-pwd");
+        std::ifstream configure_pwd_file(continuous_rootfs / "configure-pwd");
         std::string configure_pwd;
         std::getline(configure_pwd_file, configure_pwd);
         require(configure_pwd == expected_build_directory,
@@ -1374,10 +1241,8 @@ int main()
         while (std::getline(make_events_file, event))
             make_events.push_back(event);
         require(make_events.size() == 2 &&
-                    make_events[0] ==
-                        "|" + expected_build_directory + "|persisted" &&
-                    make_events[1] ==
-                        "install|" + expected_build_directory + "|persisted",
+                    make_events[0] == "|" + expected_build_directory + "|persisted" &&
+                    make_events[1] == "install|" + expected_build_directory + "|persisted",
                 "Directory and exported environment should survive build and test steps");
     }
     require(!fs::exists(continuous_sources / "continuous-source"),
@@ -1385,97 +1250,84 @@ int main()
     require(fs::is_regular_file(continuous_rootfs / "test-step-ran"),
             "Enabled allow-failure test step should execute in its subshell");
     {
-        std::ifstream continued_output_file(
-            continuous_rootfs / "continued-output");
+        std::ifstream continued_output_file(continuous_rootfs / "continued-output");
         std::string continued_output;
         std::getline(continued_output_file, continued_output);
         require(continued_output == "continued",
                 "Trailing backslash continuations should span adjacent steps");
     }
 
-        const fs::path mismatched_root = temp_root / "mismatched-stem";
-        const fs::path mismatched_sources = mismatched_root / "rootfs" / "sources";
-        fs::create_directories(mismatched_sources);
-        create_source_archive(
-            mismatched_sources, "pkg-1.0", "pkg-1.0-src.tar.gz", "-czf");
-        auto mismatched_package = make_host_package("test:mismatched-archive-stem");
-        mismatched_package.artifacts.push_back(
-            {"", "pkg-1.0-src.tar.gz", "", "", false});
-        mismatched_package.steps.push_back({
-            alfs::core::CommandRole::Build,
-            {"if [ ! -e \"$LFS/fail-once\" ]; then "
-             "touch \"$LFS/fail-once\"; touch failed-attempt-tree; exit 1; fi; "
-             "test ! -e failed-attempt-tree && test -f README && "
-             "pwd > \"$LFS/retry-pwd\""},
-            false});
-        const bool first_mismatched_build_succeeded =
-            run_plan(mismatched_root, mismatched_package);
-        require(!first_mismatched_build_succeeded,
-                "The first mismatched-stem package attempt should fail");
-        require(fs::is_regular_file(
-                    mismatched_sources / "pkg-1.0" / "failed-attempt-tree"),
-                "Failed package source trees should be retained for inspection");
+    const fs::path mismatched_root = temp_root / "mismatched-stem";
+    const fs::path mismatched_sources = mismatched_root / "rootfs" / "sources";
+    fs::create_directories(mismatched_sources);
+    create_source_archive(mismatched_sources, "pkg-1.0", "pkg-1.0-src.tar.gz", "-czf");
+    auto mismatched_package = make_host_package("test:mismatched-archive-stem");
+    mismatched_package.artifacts.push_back({"", "pkg-1.0-src.tar.gz", "", "", false});
+    mismatched_package.steps.push_back(
+        {alfs::core::CommandRole::Build,
+         {"if [ ! -e \"$LFS/fail-once\" ]; then "
+          "touch \"$LFS/fail-once\"; touch failed-attempt-tree; exit 1; fi; "
+          "test ! -e failed-attempt-tree && test -f README && "
+          "pwd > \"$LFS/retry-pwd\""},
+         false});
+    const bool first_mismatched_build_succeeded = run_plan(mismatched_root, mismatched_package);
+    require(!first_mismatched_build_succeeded,
+            "The first mismatched-stem package attempt should fail");
+    require(fs::is_regular_file(mismatched_sources / "pkg-1.0" / "failed-attempt-tree"),
+            "Failed package source trees should be retained for inspection");
 
-        const bool retried_mismatched_build_succeeded =
-            run_plan(mismatched_root, mismatched_package);
-        require(retried_mismatched_build_succeeded,
-                "Retry should start cleanly for an archive with a mismatched stem");
-        require(!fs::exists(mismatched_sources / "pkg-1.0"),
-                "Successful retry should clean the extracted directory");
-        std::ifstream retry_pwd_file(mismatched_root / "rootfs" / "retry-pwd");
-        std::string retry_pwd;
-        std::getline(retry_pwd_file, retry_pwd);
-        require(retry_pwd == (mismatched_sources / "pkg-1.0").string(),
-                "Retry should use the archive's actual top-level directory");
+    const bool retried_mismatched_build_succeeded = run_plan(mismatched_root, mismatched_package);
+    require(retried_mismatched_build_succeeded,
+            "Retry should start cleanly for an archive with a mismatched stem");
+    require(!fs::exists(mismatched_sources / "pkg-1.0"),
+            "Successful retry should clean the extracted directory");
+    std::ifstream retry_pwd_file(mismatched_root / "rootfs" / "retry-pwd");
+    std::string retry_pwd;
+    std::getline(retry_pwd_file, retry_pwd);
+    require(retry_pwd == (mismatched_sources / "pkg-1.0").string(),
+            "Retry should use the archive's actual top-level directory");
 
-        const fs::path resume_root = temp_root / "resume-extraction";
-        const fs::path resume_sources = resume_root / "rootfs" / "sources";
-        fs::create_directories(resume_sources);
-        create_source_archive(
-            resume_sources, "resume-source", "resume-source.tar.gz", "-czf");
-        auto resumable_package = make_host_package("test:resume-existing-source-tree");
-        resumable_package.artifacts.push_back(
-            {"", "resume-source.tar.gz", "", "", false});
-        alfs::core::BuildStep setup_step{
-            alfs::core::CommandRole::Build, {"touch completed-setup"}, false};
-        setup_step.resume_unit = "setup";
-        resumable_package.steps.push_back(setup_step);
-        resumable_package.steps.push_back({
-            alfs::core::CommandRole::Build,
-            {"if [ ! -e \"$LFS/resume-failure-marker\" ]; then "
-             "touch \"$LFS/resume-failure-marker\"; exit 1; fi; "
-             "test -f README && touch \"$LFS/resume-success-marker\""},
-            false});
-        const auto resumable_plan = make_plan(resumable_package);
-        const bool first_resume_build_succeeded = run_plan(resume_root, resumable_plan);
-        require(!first_resume_build_succeeded,
-                "First resumable build should stop after its recorded setup step");
-        require(fs::is_directory(resume_sources / "resume-source"),
-                "Resumable build should retain the source tree");
-        {
-            std::ofstream invalid_archive(resume_sources / "resume-source.tar.gz",
-                                          std::ios::trunc);
-            invalid_archive << "not a tar archive\n";
-        }
-        const bool resumed_build_succeeded = run_plan(resume_root, resumable_plan, true);
-        require(resumed_build_succeeded,
-                "Resume should reuse the existing source tree without extracting the archive again");
-        require(fs::is_regular_file(resume_root / "rootfs" / "resume-success-marker"),
-                "Resumed package step should complete");
-        require(!fs::exists(resume_sources / "resume-source"),
-                "Resumed package success should clean the source tree");
+    const fs::path resume_root = temp_root / "resume-extraction";
+    const fs::path resume_sources = resume_root / "rootfs" / "sources";
+    fs::create_directories(resume_sources);
+    create_source_archive(resume_sources, "resume-source", "resume-source.tar.gz", "-czf");
+    auto resumable_package = make_host_package("test:resume-existing-source-tree");
+    resumable_package.artifacts.push_back({"", "resume-source.tar.gz", "", "", false});
+    alfs::core::BuildStep setup_step{
+        alfs::core::CommandRole::Build, {"touch completed-setup"}, false};
+    setup_step.resume_unit = "setup";
+    resumable_package.steps.push_back(setup_step);
+    resumable_package.steps.push_back({alfs::core::CommandRole::Build,
+                                       {"if [ ! -e \"$LFS/resume-failure-marker\" ]; then "
+                                        "touch \"$LFS/resume-failure-marker\"; exit 1; fi; "
+                                        "test -f README && touch \"$LFS/resume-success-marker\""},
+                                       false});
+    const auto resumable_plan = make_plan(resumable_package);
+    const bool first_resume_build_succeeded = run_plan(resume_root, resumable_plan);
+    require(!first_resume_build_succeeded,
+            "First resumable build should stop after its recorded setup step");
+    require(fs::is_directory(resume_sources / "resume-source"),
+            "Resumable build should retain the source tree");
+    {
+        std::ofstream invalid_archive(resume_sources / "resume-source.tar.gz", std::ios::trunc);
+        invalid_archive << "not a tar archive\n";
+    }
+    const bool resumed_build_succeeded = run_plan(resume_root, resumable_plan, true);
+    require(resumed_build_succeeded,
+            "Resume should reuse the existing source tree without extracting the archive again");
+    require(fs::is_regular_file(resume_root / "rootfs" / "resume-success-marker"),
+            "Resumed package step should complete");
+    require(!fs::exists(resume_sources / "resume-source"),
+            "Resumed package success should clean the source tree");
 
     const fs::path failure_root = temp_root / "failure";
     const fs::path failure_sources = failure_root / "rootfs" / "sources";
     fs::create_directories(failure_sources);
-    create_source_archive(
-        failure_sources, "failed-source", "failed-source.tar.gz", "-czf");
+    create_source_archive(failure_sources, "failed-source", "failed-source.tar.gz", "-czf");
     auto failing_package = make_host_package("test:failed-source");
-    failing_package.artifacts.push_back(
-        {"", "failed-source.tar.gz", "", "", false});
-    failing_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"printf 'failure detail\\n'; false"}, false});
+    failing_package.artifacts.push_back({"", "failed-source.tar.gz", "", "", false});
+    failing_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"printf 'failure detail\\n'; false"}, false});
     std::ostringstream failure_error;
     std::streambuf *original_error = std::cerr.rdbuf(failure_error.rdbuf());
     bool failing_build_succeeded = false;
@@ -1501,11 +1353,9 @@ int main()
     const fs::path group_root = temp_root / "group";
     const fs::path group_sources = group_root / "rootfs" / "sources";
     fs::create_directories(group_sources);
-    create_source_archive(
-        group_sources, "group-source", "group-source.tar.gz", "-czf");
+    create_source_archive(group_sources, "group-source", "group-source.tar.gz", "-czf");
     auto group_package = make_host_package("test:package-group");
-    group_package.artifacts.push_back(
-        {"", "group-source.tar.gz", "", "", false});
+    group_package.artifacts.push_back({"", "group-source.tar.gz", "", "", false});
     alfs::core::BuildStep group_step{
         alfs::core::CommandRole::Build,
         {"test ! -d \"$LFS/sources/group-source\" && "
@@ -1533,17 +1383,14 @@ int main()
         mock_cp.close();
         if (!mock_cp)
             throw std::runtime_error("Unable to create the configured-kernel mock cp.");
-        fs::permissions(
-            mock_cp_path,
-            fs::perms::owner_all | fs::perms::group_read |
-                fs::perms::group_exec | fs::perms::others_read |
-                fs::perms::others_exec);
+        fs::permissions(mock_cp_path, fs::perms::owner_all | fs::perms::group_read |
+                                          fs::perms::group_exec | fs::perms::others_read |
+                                          fs::perms::others_exec);
     }
-    fs::create_directories(
-        configured_kernel_rootfs / "usr" / "share" / "zoneinfo" / "Test");
+    fs::create_directories(configured_kernel_rootfs / "usr" / "share" / "zoneinfo" / "Test");
     {
-        std::ofstream zoneinfo(
-            configured_kernel_rootfs / "usr" / "share" / "zoneinfo" / "Test" / "Zone");
+        std::ofstream zoneinfo(configured_kernel_rootfs / "usr" / "share" / "zoneinfo" / "Test" /
+                               "Zone");
         zoneinfo << "test zone\n";
     }
     const fs::path host_kernel_config = temp_root / "host-kernel.config";
@@ -1551,22 +1398,18 @@ int main()
         std::ofstream kernel_config(host_kernel_config);
         kernel_config << "CONFIG_TEST_SETTING=y\n";
     }
-    const fs::path configured_kernel_sources =
-        configured_kernel_rootfs / "sources";
+    const fs::path configured_kernel_sources = configured_kernel_rootfs / "sources";
     fs::create_directories(configured_kernel_sources);
-    create_source_archive(
-        configured_kernel_sources, "linux-configured", "linux-configured.tar.gz", "-czf");
+    create_source_archive(configured_kernel_sources, "linux-configured", "linux-configured.tar.gz",
+                          "-czf");
     alfs::core::PackageNode configured_kernel;
     configured_kernel.node_id = "lfs:ch-bootable-kernel";
     configured_kernel.xml_id = "ch-bootable-kernel";
     configured_kernel.name = "Linux kernel";
     configured_kernel.context = alfs::core::ExecContext::ChrootRoot;
-    configured_kernel.artifacts.push_back(
-        {"", "linux-configured.tar.gz", "", "", false});
-    configured_kernel.steps.push_back({
-        alfs::core::CommandRole::Build, {"make mrproper"}, false});
-    configured_kernel.steps.push_back({
-        alfs::core::CommandRole::Build, {"make"}, false});
+    configured_kernel.artifacts.push_back({"", "linux-configured.tar.gz", "", "", false});
+    configured_kernel.steps.push_back({alfs::core::CommandRole::Build, {"make mrproper"}, false});
+    configured_kernel.steps.push_back({alfs::core::CommandRole::Build, {"make"}, false});
     auto configured_kernel_plan = make_plan(configured_kernel);
     configured_kernel_plan.system.hostname = "plan-host";
     configured_kernel_plan.system.paper_size = "A4";
@@ -1583,8 +1426,7 @@ int main()
                      << "root_device = \"/dev/test-root\"\n"
                      << "root_fstype = \"xfs\"\n";
     }
-    const auto build_config =
-        alfs::core::DistroConfig::load_from_file(build_config_path.string());
+    const auto build_config = alfs::core::DistroConfig::load_from_file(build_config_path.string());
     build_config.apply_system_overrides(configured_kernel_plan.system);
     require(configured_kernel_plan.system.paper_size == "A4",
             "Build-time system overrides should not change plan-time paper size");
@@ -1597,16 +1439,13 @@ int main()
             "Kernel .config should be copied and normalized with olddefconfig");
 
     std::ifstream kernel_events_file(configured_kernel_rootfs / "kernel-events");
-    const std::string kernel_events(
-        (std::istreambuf_iterator<char>(kernel_events_file)),
-        std::istreambuf_iterator<char>());
+    const std::string kernel_events((std::istreambuf_iterator<char>(kernel_events_file)),
+                                    std::istreambuf_iterator<char>());
     require(kernel_events.find("mrproper:system-config-ready\n") == 0,
             "Chapter 9-10 files should exist before the kernel starts");
-    require(kernel_events.find("olddefconfig:CONFIG_TEST_SETTING=y\n") !=
-                std::string::npos,
+    require(kernel_events.find("olddefconfig:CONFIG_TEST_SETTING=y\n") != std::string::npos,
             "The provided kernel config should be copied after mrproper");
-    require(kernel_events.find("olddefconfig:") <
-                kernel_events.find("build:"),
+    require(kernel_events.find("olddefconfig:") < kernel_events.find("build:"),
             "olddefconfig should run before the kernel build");
     require(!fs::exists(configured_kernel_sources / "linux-configured"),
             "The configured kernel source tree should be cleaned after success");
@@ -1615,25 +1454,21 @@ int main()
     auto read_system_file = [&](const std::string &name)
     {
         std::ifstream input(configured_etc / name);
-        return std::string(
-            (std::istreambuf_iterator<char>(input)),
-            std::istreambuf_iterator<char>());
+        return std::string((std::istreambuf_iterator<char>(input)),
+                           std::istreambuf_iterator<char>());
     };
     require(read_system_file("hostname") == "test-kernel-host\n",
             "System setup should generate the configured hostname");
-    require(read_system_file("hosts") ==
-                "127.0.0.1 localhost\n"
-                "127.0.1.1 test-kernel-host\n"
-                "::1 localhost\n",
+    require(read_system_file("hosts") == "127.0.0.1 localhost\n"
+                                         "127.0.1.1 test-kernel-host\n"
+                                         "::1 localhost\n",
             "System setup should generate hosts entries for the configured hostname");
     require(read_system_file("locale.conf") == "LANG=en_US.UTF-8\n",
             "System setup should generate the configured locale");
     require(read_system_file("vconsole.conf") == "KEYMAP=uk\n",
             "System setup should generate the configured keymap");
-    require(read_system_file("os-release").find("Test Distro (lfs)") !=
-                std::string::npos &&
-                read_system_file("lsb-release").find("Test Distro") !=
-                    std::string::npos,
+    require(read_system_file("os-release").find("Test Distro (lfs)") != std::string::npos &&
+                read_system_file("lsb-release").find("Test Distro") != std::string::npos,
             "System release files should use the plan distribution and profile");
     require(fs::is_regular_file(configured_etc / "shells") &&
                 fs::is_regular_file(configured_etc / "inputrc"),
@@ -1650,26 +1485,22 @@ int main()
         std::ifstream state_file(configured_kernel_root / "logs" / "build-state.json");
         nlohmann::json state;
         state_file >> state;
-        require(state["version"] == 7 &&
-                    state["system_config_completed"] == true,
+        require(state["version"] == 7 && state["system_config_completed"] == true,
                 "Checkpoint v7 should persist completed system configuration");
     }
 
     const fs::path network_root = temp_root / "systemd-network";
     const fs::path network_rootfs = network_root / "rootfs";
-    const fs::path network_directory =
-        network_rootfs / "etc" / "systemd" / "network";
+    const fs::path network_directory = network_rootfs / "etc" / "systemd" / "network";
     fs::create_directories(network_directory);
     {
-        std::ofstream example_network(
-            network_directory / "10-eth-static.network");
+        std::ofstream example_network(network_directory / "10-eth-static.network");
         example_network << "[Match]\n"
                         << "Name=<network-device-name>\n"
                         << "[Network]\n"
                         << "Address=192.168.0.2/24\n"
                         << "Gateway=192.168.0.1\n";
-        std::ofstream custom_network(
-            network_directory / "50-custom.network");
+        std::ofstream custom_network(network_directory / "50-custom.network");
         custom_network << "[Match]\n"
                        << "Name=custom0\n"
                        << "[Network]\n"
@@ -1683,8 +1514,7 @@ int main()
     network_kernel.xml_id = "ch-bootable-kernel";
     network_kernel.name = "Network configuration trigger";
     network_kernel.context = alfs::core::ExecContext::HostCrossUser;
-    network_kernel.steps.push_back({
-        alfs::core::CommandRole::Build, {"true"}, false});
+    network_kernel.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
     auto network_plan = make_plan(network_kernel);
     network_plan.system.network_device = "enp0s3";
     network_plan.system.ip_address = "192.168.1.10/24";
@@ -1694,30 +1524,22 @@ int main()
     require(run_plan(network_root, network_plan),
             "Systemd kernel setup should apply network placeholder overrides");
     {
-        std::ifstream configured_network(
-            network_directory / "10-eth-static.network");
-        const std::string contents(
-            (std::istreambuf_iterator<char>(configured_network)),
-            std::istreambuf_iterator<char>());
+        std::ifstream configured_network(network_directory / "10-eth-static.network");
+        const std::string contents((std::istreambuf_iterator<char>(configured_network)),
+                                   std::istreambuf_iterator<char>());
         require(contents.find("Name=enp0s3") != std::string::npos &&
-                    contents.find("Address=192.168.1.10/24") !=
-                        std::string::npos &&
+                    contents.find("Address=192.168.1.10/24") != std::string::npos &&
                     contents.find("Gateway=192.168.1.1") != std::string::npos,
                 "Network interface, address, and gateway placeholders should be replaced");
-        std::ifstream untouched_network(
-            network_directory / "50-custom.network");
-        std::string custom_contents(
-            (std::istreambuf_iterator<char>(untouched_network)),
-            std::istreambuf_iterator<char>());
-        require(custom_contents ==
-                    "[Match]\nName=custom0\n[Network]\nAddress=10.0.0.2/24\n",
+        std::ifstream untouched_network(network_directory / "50-custom.network");
+        std::string custom_contents((std::istreambuf_iterator<char>(untouched_network)),
+                                    std::istreambuf_iterator<char>());
+        require(custom_contents == "[Match]\nName=custom0\n[Network]\nAddress=10.0.0.2/24\n",
                 "Network files without standard placeholders should remain unchanged");
         std::ifstream configured_resolv(network_rootfs / "etc" / "resolv.conf");
-        const std::string resolv_contents(
-            (std::istreambuf_iterator<char>(configured_resolv)),
-            std::istreambuf_iterator<char>());
-        require(resolv_contents ==
-                    "domain localdomain\nnameserver 1.1.1.1\n",
+        const std::string resolv_contents((std::istreambuf_iterator<char>(configured_resolv)),
+                                          std::istreambuf_iterator<char>());
+        require(resolv_contents == "domain localdomain\nnameserver 1.1.1.1\n",
                 "DNS placeholders should be replaced in /etc/resolv.conf");
     }
 
@@ -1725,27 +1547,22 @@ int main()
     kernel_dry_run_options.rootfs_dir = temp_root / "kernel-dry-run" / "rootfs";
     kernel_dry_run_options.sources_dir = kernel_dry_run_options.rootfs_dir / "sources";
     kernel_dry_run_options.log_dir = temp_root / "kernel-dry-run" / "logs";
-    kernel_dry_run_options.output_file =
-        temp_root / "kernel-dry-run" / "rootfs.tar.zst";
+    kernel_dry_run_options.output_file = temp_root / "kernel-dry-run" / "rootfs.tar.zst";
     kernel_dry_run_options.dry_run = true;
     alfs::runner::Executor kernel_dry_run_executor(kernel_dry_run_options);
     std::ostringstream kernel_dry_run_output;
-    std::streambuf *kernel_original_output =
-        std::cout.rdbuf(kernel_dry_run_output.rdbuf());
+    std::streambuf *kernel_original_output = std::cout.rdbuf(kernel_dry_run_output.rdbuf());
     const bool kernel_dry_run_succeeded =
         kernel_dry_run_executor.execute_plan(configured_kernel_plan);
     std::cout.rdbuf(kernel_original_output);
-    require(kernel_dry_run_succeeded,
-            "Kernel configuration dry-run should complete");
+    require(kernel_dry_run_succeeded, "Kernel configuration dry-run should complete");
     require(!fs::exists(kernel_dry_run_options.log_dir),
             "Dry-run must not create log directories or package log files");
     const std::string kernel_dry_run_text = kernel_dry_run_output.str();
     const size_t mrproper_log = kernel_dry_run_text.find("$ make mrproper");
-    const size_t kernel_config_log =
-        kernel_dry_run_text.find("[DRY-RUN KERNEL-CONFIG]");
+    const size_t kernel_config_log = kernel_dry_run_text.find("[DRY-RUN KERNEL-CONFIG]");
     const size_t make_log = kernel_dry_run_text.find("$ make\n", mrproper_log);
-    require(mrproper_log != std::string::npos &&
-                kernel_config_log > mrproper_log &&
+    require(mrproper_log != std::string::npos && kernel_config_log > mrproper_log &&
                 make_log > kernel_config_log,
             "Dry-run should show kernel config handling after mrproper and before make");
 
@@ -1759,14 +1576,12 @@ int main()
     create_mock_make(default_kernel_rootfs);
     const fs::path default_kernel_sources = default_kernel_rootfs / "sources";
     fs::create_directories(default_kernel_sources);
-    create_source_archive(
-        default_kernel_sources, "linux-default", "linux-default.tar.gz", "-czf");
+    create_source_archive(default_kernel_sources, "linux-default", "linux-default.tar.gz", "-czf");
     auto default_kernel = configured_kernel;
     default_kernel.node_id = "lfs:ch-bootable-kernel";
     default_kernel.artifacts = {{"", "linux-default.tar.gz", "", "", false}};
     auto default_kernel_plan = make_plan(default_kernel);
-    const bool default_kernel_succeeded =
-        run_plan(default_kernel_root, default_kernel_plan);
+    const bool default_kernel_succeeded = run_plan(default_kernel_root, default_kernel_plan);
     require(default_kernel_succeeded,
             "Kernel builds without a custom config should run make defconfig");
     std::ifstream default_kernel_events_file(default_kernel_rootfs / "kernel-events");
@@ -1785,8 +1600,7 @@ int main()
     }
 
     auto invalid_kernel_plan = make_plan(make_host_package("test:invalid-kernel-config"));
-    invalid_kernel_plan.system.kernel_config =
-        (temp_root / "missing-kernel.config").string();
+    invalid_kernel_plan.system.kernel_config = (temp_root / "missing-kernel.config").string();
     bool missing_kernel_config_rejected = false;
     try
     {
@@ -1800,98 +1614,78 @@ int main()
             "A configured kernel .config path must be validated before build execution");
 
     const fs::path multi_archive_root = temp_root / "multi-primary-archive";
-    const fs::path multi_archive_sources =
-        multi_archive_root / "rootfs" / "sources";
+    const fs::path multi_archive_sources = multi_archive_root / "rootfs" / "sources";
     fs::create_directories(multi_archive_sources);
-    create_source_archive(
-        multi_archive_sources,
-        "main-package-1.0",
-        "main-package-1.0.tar.gz",
-        "-czf");
-    create_source_archive(
-        multi_archive_sources,
-        "data-submodule",
-        "data-submodule-1.0.tar.gz",
-        "-czf");
-    auto multi_archive_package =
-        make_host_package("test:main-package");
+    create_source_archive(multi_archive_sources, "main-package-1.0", "main-package-1.0.tar.gz",
+                          "-czf");
+    create_source_archive(multi_archive_sources, "data-submodule", "data-submodule-1.0.tar.gz",
+                          "-czf");
+    auto multi_archive_package = make_host_package("test:main-package");
     multi_archive_package.xml_id = "main-package";
-    multi_archive_package.artifacts = {
-        {"", "data-submodule-1.0.tar.gz", "", "", false},
-        {"", "main-package-1.0.tar.gz", "", "", false}};
-    multi_archive_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"pwd > \"$LFS/multi-primary-workdir\""},
-        false});
+    multi_archive_package.artifacts = {{"", "data-submodule-1.0.tar.gz", "", "", false},
+                                       {"", "main-package-1.0.tar.gz", "", "", false}};
+    multi_archive_package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"pwd > \"$LFS/multi-primary-workdir\""}, false});
     require(run_plan(multi_archive_root, multi_archive_package),
             "Multi-archive package should build");
-    std::ifstream multi_workdir_file(
-        multi_archive_root / "rootfs" / "multi-primary-workdir");
+    std::ifstream multi_workdir_file(multi_archive_root / "rootfs" / "multi-primary-workdir");
     std::string multi_workdir;
     std::getline(multi_workdir_file, multi_workdir);
-    require(multi_workdir ==
-                (multi_archive_sources / "main-package-1.0").string(),
+    require(multi_workdir == (multi_archive_sources / "main-package-1.0").string(),
             "Primary archive should match package XML ID instead of artifact order");
 
     const fs::path optimization_root = temp_root / "optimization-flags";
-    const fs::path optimization_blacklist =
-        optimization_root / "opt_blacklist.toml";
+    const fs::path optimization_blacklist = optimization_root / "opt_blacklist.toml";
     fs::create_directories(optimization_root);
     {
         std::ofstream blacklist(optimization_blacklist);
         blacklist << "packages = [\"ch-system-glibc\"]\n";
     }
     auto optimization_host = make_host_package("test:optimization-host");
-    optimization_host.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"if [[ -v CFLAGS || -v CXXFLAGS || -v LDFLAGS || -v RUSTFLAGS ]]; "
-         "then exit 31; fi"},
-        false});
+    optimization_host.steps.push_back(
+        {alfs::core::CommandRole::Build,
+         {"if [[ -v CFLAGS || -v CXXFLAGS || -v LDFLAGS || -v RUSTFLAGS ]]; "
+          "then exit 31; fi"},
+         false});
     auto optimization_plan = make_plan(optimization_host);
     alfs::core::PackageNode blacklisted_package;
     blacklisted_package.node_id = "lfs:ch-system-glibc";
     blacklisted_package.xml_id = "ch-system-glibc";
     blacklisted_package.name = "glibc";
     blacklisted_package.context = alfs::core::ExecContext::ChrootRoot;
-    blacklisted_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"if [[ -v CFLAGS || -v CXXFLAGS || -v LDFLAGS || -v RUSTFLAGS ]]; "
-         "then exit 32; fi"},
-        false});
-    optimization_plan.execution_order.push_back(
-        blacklisted_package.node_id);
-    optimization_plan.nodes.emplace(
-        blacklisted_package.node_id, blacklisted_package);
+    blacklisted_package.steps.push_back(
+        {alfs::core::CommandRole::Build,
+         {"if [[ -v CFLAGS || -v CXXFLAGS || -v LDFLAGS || -v RUSTFLAGS ]]; "
+          "then exit 32; fi"},
+         false});
+    optimization_plan.execution_order.push_back(blacklisted_package.node_id);
+    optimization_plan.nodes.emplace(blacklisted_package.node_id, blacklisted_package);
     alfs::core::PackageNode optimized_package;
     optimized_package.node_id = "test:optimization-target";
     optimized_package.xml_id = "optimization-target";
     optimized_package.name = "optimization-target";
     optimized_package.context = alfs::core::ExecContext::ChrootRoot;
-    optimized_package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"test \"$CFLAGS\" = '-O3 -pipe -march=native' && "
-         "test \"$CXXFLAGS\" = '-O3 -pipe -march=native' && "
-         "test \"$LDFLAGS\" = '-Wl,-O1,--as-needed' && "
-         "test \"$RUSTFLAGS\" = '-C target-cpu=native -C opt-level=3'"},
-        false});
+    optimized_package.steps.push_back(
+        {alfs::core::CommandRole::Build,
+         {"test \"$CFLAGS\" = '-O3 -pipe -march=native' && "
+          "test \"$CXXFLAGS\" = '-O3 -pipe -march=native' && "
+          "test \"$LDFLAGS\" = '-Wl,-O1,--as-needed' && "
+          "test \"$RUSTFLAGS\" = '-C target-cpu=native -C opt-level=3'"},
+         false});
     optimization_plan.execution_order.push_back(optimized_package.node_id);
-    optimization_plan.nodes.emplace(
-        optimized_package.node_id, optimized_package);
+    optimization_plan.nodes.emplace(optimized_package.node_id, optimized_package);
 
     alfs::runner::BuildOptions optimization_options;
     optimization_options.cflags = "-O3 -pipe -march=native";
     optimization_options.cxxflags = "-O3 -pipe -march=native";
     optimization_options.ldflags = "-Wl,-O1,--as-needed";
-    optimization_options.rustflags =
-        "-C target-cpu=native -C opt-level=3";
+    optimization_options.rustflags = "-C target-cpu=native -C opt-level=3";
     optimization_options.opt_blacklist_path = optimization_blacklist;
-    test_helpers::prepare_chroot_bash(
-        optimization_root / "build" / "rootfs");
+    test_helpers::prepare_chroot_bash(optimization_root / "build" / "rootfs");
     require(
-        run_plan_with_options(
-            optimization_root / "build", optimization_plan,
-            optimization_options),
-        "Optimization flags should be absent for host and blacklisted builds and exported to eligible chroot builds");
+        run_plan_with_options(optimization_root / "build", optimization_plan, optimization_options),
+        "Optimization flags should be absent for host and blacklisted builds and exported to "
+        "eligible chroot builds");
 
     test_optional_debug_symbol_stripping(temp_root);
     test_temp_system_snapshot_after_chroot_setup(temp_root);

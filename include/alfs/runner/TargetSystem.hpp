@@ -41,8 +41,8 @@ enum class TargetMode
 /// @return The validated target mode.
 /// @throws std::runtime_error When a staged command targets `/`, or a live
 ///         command targets anything other than `/`.
-[[nodiscard]] TargetMode resolve_target_mode(
-    const std::filesystem::path &rootfs, bool live_requested);
+[[nodiscard]] TargetMode resolve_target_mode(const std::filesystem::path &rootfs,
+                                             bool live_requested);
 
 /// @brief Ensures the process can change the running system.
 ///
@@ -55,8 +55,7 @@ void require_live_privileges(unsigned effective_uid);
 /// @param rootfs Target root filesystem.
 /// @return Directory holding installed.json, manifests, and the lock file.
 /// @throws None.
-[[nodiscard]] std::filesystem::path alfs_state_directory(
-    const std::filesystem::path &rootfs);
+[[nodiscard]] std::filesystem::path alfs_state_directory(const std::filesystem::path &rootfs);
 
 /// @brief Ensures a target is an existing system before adding packages.
 ///

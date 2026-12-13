@@ -1,7 +1,9 @@
 #pragma once
 
 #include "alfs/core/PackageNode.hpp"
+
 #include <nlohmann/json.hpp>
+
 #include <filesystem>
 #include <map>
 #include <string>
@@ -36,10 +38,10 @@ struct InstalledPackageRecord
     ///        empty when the whole group (or an ordinary package) is installed.
     std::vector<std::string> subpackages;
 
-    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
-        InstalledPackageRecord, node_id, name, version, book, node_hash,
-        installed_at, explicit_install, dependencies, runtime_dependencies,
-        dependencies_recorded, subpackages)
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(InstalledPackageRecord, node_id, name, version,
+                                                book, node_hash, installed_at, explicit_install,
+                                                dependencies, runtime_dependencies,
+                                                dependencies_recorded, subpackages)
 };
 
 /// @brief Stores target identity and all known installed package records.
@@ -58,9 +60,8 @@ struct InstalledDatabase
     /// @brief Installed package records keyed by fully qualified node ID.
     std::map<std::string, InstalledPackageRecord> packages;
 
-    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
-        InstalledDatabase, schema_version, distro_name, profile,
-        target_arch, init_system, packages)
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(InstalledDatabase, schema_version, distro_name,
+                                                profile, target_arch, init_system, packages)
 };
 
 /// @brief Returns the installed database path within a target root filesystem.
@@ -68,25 +69,21 @@ struct InstalledDatabase
 /// @param rootfs_dir Target root filesystem directory.
 /// @return `<rootfs>/var/lib/alfs/installed.json`.
 /// @throws None.
-[[nodiscard]] std::filesystem::path installed_db_path(
-    const std::filesystem::path &rootfs_dir);
+[[nodiscard]] std::filesystem::path installed_db_path(const std::filesystem::path &rootfs_dir);
 
 /// @brief Loads installed package state, returning an empty database when absent.
 ///
 /// @param rootfs_dir Target root filesystem directory.
 /// @return Parsed installed database or a default empty database.
 /// @throws std::runtime_error If the existing database cannot be read or parsed.
-[[nodiscard]] InstalledDatabase load_installed_database(
-    const std::filesystem::path &rootfs_dir);
+[[nodiscard]] InstalledDatabase load_installed_database(const std::filesystem::path &rootfs_dir);
 
 /// @brief Atomically persists installed package state inside the target rootfs.
 ///
 /// @param rootfs_dir Target root filesystem directory.
 /// @param db Database contents to save.
 /// @throws std::runtime_error If the directory or database file cannot be written.
-void save_installed_database(
-    const std::filesystem::path &rootfs_dir,
-    const InstalledDatabase &db);
+void save_installed_database(const std::filesystem::path &rootfs_dir, const InstalledDatabase &db);
 
 /// @brief Infers a package version from explicit metadata, its name, or primary archive.
 ///

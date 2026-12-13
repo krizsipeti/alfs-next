@@ -1,4 +1,5 @@
 #include "alfs/runner/Optimization.hpp"
+
 #include "alfs/core/ExecContext.hpp"
 
 #include <toml++/toml.hpp>
@@ -32,33 +33,29 @@ OptimizationPolicy::OptimizationPolicy(const BuildOptions &options)
     }
     catch (const toml::parse_error &error)
     {
-        throw std::runtime_error(
-            "Unable to parse optimization blacklist " +
-            options.opt_blacklist_path.string() + ": " +
-            std::string(error.description()));
+        throw std::runtime_error("Unable to parse optimization blacklist " +
+                                 options.opt_blacklist_path.string() + ": " +
+                                 std::string(error.description()));
     }
     catch (const std::exception &error)
     {
-        throw std::runtime_error(
-            "Unable to load optimization blacklist " +
-            options.opt_blacklist_path.string() + ": " + error.what());
+        throw std::runtime_error("Unable to load optimization blacklist " +
+                                 options.opt_blacklist_path.string() + ": " + error.what());
     }
 
     const toml::array *packages = rules["packages"].as_array();
     if (packages == nullptr)
     {
-        throw std::runtime_error(
-            "Optimization blacklist must contain a packages array: " +
-            options.opt_blacklist_path.string());
+        throw std::runtime_error("Optimization blacklist must contain a packages array: " +
+                                 options.opt_blacklist_path.string());
     }
     for (const toml::node &entry : *packages)
     {
         const auto package = entry.value<std::string>();
         if (!package || package->empty())
         {
-            throw std::runtime_error(
-                "Optimization blacklist entries must be non-empty strings: " +
-                options.opt_blacklist_path.string());
+            throw std::runtime_error("Optimization blacklist entries must be non-empty strings: " +
+                                     options.opt_blacklist_path.string());
         }
         blacklist_.insert(*package);
     }
@@ -69,13 +66,10 @@ OptimizationPolicy::OptimizationPolicy(const BuildOptions &options)
 /// @param node Package node being hashed and executed.
 /// @return Effective node copy when flags apply, or no value when unchanged.
 /// @throws None.
-std::optional<core::PackageNode> OptimizationPolicy::apply(
-    const core::PackageNode &node) const
+std::optional<core::PackageNode> OptimizationPolicy::apply(const core::PackageNode &node) const
 {
-    if (flags_.empty() ||
-        node.context == core::ExecContext::HostCrossUser ||
-        blacklist_.contains(node.node_id) ||
-        blacklist_.contains(node.xml_id))
+    if (flags_.empty() || node.context == core::ExecContext::HostCrossUser ||
+        blacklist_.contains(node.node_id) || blacklist_.contains(node.xml_id))
     {
         return std::nullopt;
     }

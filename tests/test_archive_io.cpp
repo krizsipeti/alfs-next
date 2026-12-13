@@ -1,4 +1,5 @@
 #include "alfs/runner/ArchiveIO.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -7,9 +8,10 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
+
 #include <sys/stat.h>
 #include <unistd.h>
-#include <vector>
 
 namespace fs = std::filesystem;
 using namespace alfs::runner;
@@ -57,9 +59,9 @@ std::string read_file(const fs::path &path)
 const ArchiveMemberInfo *member(const std::vector<ArchiveMemberInfo> &members,
                                 const std::string &name)
 {
-    const auto found = std::find_if(members.begin(), members.end(),
-                                    [&](const ArchiveMemberInfo &info)
-                                    { return info.name == name || info.name == name + "/"; });
+    const auto found =
+        std::find_if(members.begin(), members.end(), [&](const ArchiveMemberInfo &info)
+                     { return info.name == name || info.name == name + "/"; });
     return found == members.end() ? nullptr : &*found;
 }
 
@@ -86,9 +88,10 @@ bool throws(Action &&action)
 /// @return Zero on success.
 int main()
 {
-    const fs::path root = fs::temp_directory_path() /
-                          ("alfs-next-archive-" +
-                           std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const fs::path root =
+        fs::temp_directory_path() /
+        ("alfs-next-archive-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const fs::path tree = root / "tree";
     write_file(tree / "usr/bin/tool", "#!/bin/sh\necho tool\n");
     fs::permissions(tree / "usr/bin/tool", static_cast<fs::perms>(0755));
@@ -119,7 +122,10 @@ int main()
         }
         return owner;
     };
-    const auto skip = [](const std::string &path) { return path == "/sources"; };
+    const auto skip = [](const std::string &path)
+    {
+        return path == "/sources";
+    };
 
     for (const auto &[compression, suffix] :
          std::vector<std::pair<ArchiveCompression, std::string>>{
@@ -147,8 +153,7 @@ int main()
         require(!member(members, "./sources") && !member(members, "./sources/pkg-1.0.tar.xz"),
                 "skipped trees are left out " + suffix);
         const ArchiveMemberInfo *tool = member(members, "./usr/bin/tool");
-        require(tool->type == 'f' && tool->mode == 0755 && tool->uid == 0 &&
-                    tool->uname == "root",
+        require(tool->type == 'f' && tool->mode == 0755 && tool->uid == 0 && tool->uname == "root",
                 "modes and owners are recorded " + suffix);
         const ArchiveMemberInfo *notes = member(members, "./home/user/notes");
         require(notes && notes->uid == 1000 && notes->gid == 1000 && notes->uname == "user" &&
@@ -159,8 +164,7 @@ int main()
                 "symlinks are kept " + suffix);
         const ArchiveMemberInfo *first_copy = member(members, "./usr/share/doc/readme");
         const ArchiveMemberInfo *second_copy = member(members, "./usr/share/doc/readme-again");
-        require(first_copy && second_copy &&
-                    (first_copy->type == 'h' || second_copy->type == 'h'),
+        require(first_copy && second_copy && (first_copy->type == 'h' || second_copy->type == 'h'),
                 "hard links are stored once " + suffix);
         require(member(members, "./usr/lib/" + long_name), "long names survive " + suffix);
         require(member(members, "./usr/libexec/helper")->mode == 04110 &&
@@ -180,9 +184,7 @@ int main()
                     read_file(extracted / "usr/lib" / long_name) == "long\n",
                 "extraction restores files, symlinks, hard links, long names " + suffix);
     }
-    struct stat helper_info
-    {
-    };
+    struct stat helper_info{};
     require(::stat((tree / "usr/libexec/helper").c_str(), &helper_info) == 0 &&
                 (helper_info.st_mode & 07777) == 04110,
             "the temporarily granted read permission is taken back");

@@ -2,6 +2,7 @@
 
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+
 #include <cstddef>
 #include <filesystem>
 #include <map>
@@ -69,10 +70,9 @@ struct RemovalResult
 /// @param options Removal settings.
 /// @return Validated removal plan; `blockers` is empty unless `force` is set.
 /// @throws std::runtime_error If the request cannot be satisfied safely.
-[[nodiscard]] RemovalPlan plan_package_removal(
-    const InstalledDatabase &database,
-    const std::vector<std::string> &requested,
-    const RemovalOptions &options);
+[[nodiscard]] RemovalPlan plan_package_removal(const InstalledDatabase &database,
+                                               const std::vector<std::string> &requested,
+                                               const RemovalOptions &options);
 
 /// @brief Removes the planned packages' files, manifests, and records.
 ///
@@ -87,7 +87,5 @@ struct RemovalResult
 /// @return Summary of removed packages and filesystem entries.
 /// @throws std::runtime_error If a manifest, the database, or the checkpoint
 ///         cannot be read or written, or a manifest path escapes the rootfs.
-RemovalResult execute_package_removal(
-    const RemovalPlan &plan,
-    const RemovalOptions &options);
+RemovalResult execute_package_removal(const RemovalPlan &plan, const RemovalOptions &options);
 } // namespace alfs::runner

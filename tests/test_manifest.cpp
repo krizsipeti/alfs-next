@@ -5,7 +5,6 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/PackageManifest.hpp"
-#include "test_chroot_environment.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,9 +19,12 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "test_chroot_environment.hpp"
 
 namespace
 {
@@ -32,8 +34,7 @@ struct TemporaryDirectory
 
     TemporaryDirectory()
     {
-        const auto stamp =
-            std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         path = std::filesystem::temp_directory_path() /
                ("alfs-next-test-manifest-" + std::to_string(stamp));
         std::filesystem::create_directories(path);
@@ -117,9 +118,8 @@ CliResult run_cli(const std::vector<std::string> &args)
     return result;
 }
 
-const alfs::runner::TrackedFile *find_entry(
-    const alfs::runner::PackageManifest &manifest,
-    const std::string &path)
+const alfs::runner::TrackedFile *find_entry(const alfs::runner::PackageManifest &manifest,
+                                            const std::string &path)
 {
     for (const auto &entry : manifest.files)
     {
@@ -129,9 +129,7 @@ const alfs::runner::TrackedFile *find_entry(
     return nullptr;
 }
 
-void write_text_file(
-    const std::filesystem::path &path,
-    const std::string &content)
+void write_text_file(const std::filesystem::path &path, const std::string &content)
 {
     std::filesystem::create_directories(path.parent_path());
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -163,13 +161,10 @@ int main()
     write_text_file(rootfs / "usr" / "share" / "unreadable", "namespace bytes\n");
 
     const RootfsSnapshot before = take_rootfs_snapshot(rootfs, sources);
-    fs::permissions(rootfs / "usr" / "share" / "unreadable",
-                    static_cast<fs::perms>(04110), fs::perm_options::replace);
-    struct stat unreadable_status
-    {
-    };
-    assert(stat((rootfs / "usr" / "share" / "unreadable").c_str(),
-                &unreadable_status) == 0);
+    fs::permissions(rootfs / "usr" / "share" / "unreadable", static_cast<fs::perms>(04110),
+                    fs::perm_options::replace);
+    struct stat unreadable_status{};
+    assert(stat((rootfs / "usr" / "share" / "unreadable").c_str(), &unreadable_status) == 0);
     assert(unreadable_status.st_uid == geteuid());
     assert((unreadable_status.st_mode & 07777) == 04110);
 
@@ -186,18 +181,11 @@ int main()
     const RootfsSnapshot after = take_rootfs_snapshot(rootfs, sources);
 
     const fs::path ownership_log = logs / "ownership-map.tsv";
-    write_text_file(
-        ownership_log,
-        "/usr/bin/hello\t0\t5\n"
-        "/usr/bin/hello\t1000\t1000\n");
+    write_text_file(ownership_log, "/usr/bin/hello\t0\t5\n"
+                                   "/usr/bin/hello\t1000\t1000\n");
 
-    const PackageManifest manifest = compute_package_manifest(
-        "lfs:hello",
-        "deadbeef",
-        rootfs,
-        before,
-        after,
-        ownership_log);
+    const PackageManifest manifest =
+        compute_package_manifest("lfs:hello", "deadbeef", rootfs, before, after, ownership_log);
 
     assert(manifest.node_id == "lfs:hello");
     assert(manifest.node_hash == "deadbeef");
@@ -214,8 +202,7 @@ int main()
     assert(hello->type == "file");
     assert(hello->uid == 1000);
     assert(hello->gid == 1000);
-    assert(hello->sha256 ==
-           "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03");
+    assert(hello->sha256 == "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03");
 
     const TrackedFile *unreadable = find_entry(manifest, "/usr/share/unreadable");
     assert(unreadable != nullptr);
@@ -274,7 +261,8 @@ int main()
     host_node.book = alfs::core::BookSource::LFS;
     host_node.context = alfs::core::ExecContext::HostCrossUser;
     host_node.buildable = true;
-    host_node.steps = {alfs::core::BuildStep{alfs::core::CommandRole::Install, {"true"}, false, {}}};
+    host_node.steps = {
+        alfs::core::BuildStep{alfs::core::CommandRole::Install, {"true"}, false, {}}};
 
     alfs::core::PackageNode chroot_node;
     chroot_node.node_id = "lfs:chroot-tool";
@@ -283,8 +271,8 @@ int main()
     chroot_node.book = alfs::core::BookSource::LFS;
     chroot_node.context = alfs::core::ExecContext::ChrootRoot;
     chroot_node.buildable = true;
-    chroot_node.steps = {
-        alfs::core::BuildStep{alfs::core::CommandRole::Install, {"echo installed > /installed.txt"}, false, {}}};
+    chroot_node.steps = {alfs::core::BuildStep{
+        alfs::core::CommandRole::Install, {"echo installed > /installed.txt"}, false, {}}};
 
     alfs::core::BuildPlan plan;
     plan.profile = "lfs";
@@ -308,11 +296,9 @@ int main()
     // Manifests are stored inside the target, next to installed.json.
     assert(!fs::exists(package_manifest_path(exec_rootfs, "lfs:host-tool")));
     assert(!fs::exists(exec_logs / "manifests"));
-    const fs::path chroot_manifest_path =
-        package_manifest_path(exec_rootfs, "lfs:chroot-tool");
+    const fs::path chroot_manifest_path = package_manifest_path(exec_rootfs, "lfs:chroot-tool");
     assert(fs::exists(chroot_manifest_path));
-    const PackageManifest chroot_manifest =
-        load_package_manifest(chroot_manifest_path);
+    const PackageManifest chroot_manifest = load_package_manifest(chroot_manifest_path);
     const TrackedFile *installed = find_entry(chroot_manifest, "/installed.txt");
     assert(installed != nullptr);
     assert(installed->type == "file");
@@ -327,10 +313,8 @@ int main()
 
     write_text_file(uninstall_rootfs / "usr" / "bin" / "old-tool", "old\n");
     fs::create_symlink("old-tool", uninstall_rootfs / "usr" / "bin" / "old-link");
-    write_text_file(
-        uninstall_rootfs / "usr" / "share" / "old-pkg" / "data.txt", "data\n");
-    write_text_file(
-        uninstall_rootfs / "usr" / "share" / "shared-dir" / "other.txt", "other\n");
+    write_text_file(uninstall_rootfs / "usr" / "share" / "old-pkg" / "data.txt", "data\n");
+    write_text_file(uninstall_rootfs / "usr" / "share" / "shared-dir" / "other.txt", "other\n");
     write_text_file(uninstall_rootfs / "usr" / "bin" / "shared-bin", "shared\n");
 
     PackageManifest old_pkg_manifest;
@@ -344,12 +328,11 @@ int main()
         TrackedFile{"/usr/share/old-pkg/data.txt", "file", 5, 0644, 0, 0, "ghi", ""},
         TrackedFile{"/usr/share/shared-dir", "dir", 0, 0755, 0, 0, "", ""}};
 
-    const std::size_t removed_count = uninstall_package_manifest(
-        old_pkg_manifest, uninstall_rootfs, {"/usr/bin/shared-bin"});
+    const std::size_t removed_count =
+        uninstall_package_manifest(old_pkg_manifest, uninstall_rootfs, {"/usr/bin/shared-bin"});
     assert(removed_count == 4);
     assert(!fs::exists(uninstall_rootfs / "usr" / "bin" / "old-tool"));
-    assert(!fs::exists(fs::symlink_status(
-        uninstall_rootfs / "usr" / "bin" / "old-link")));
+    assert(!fs::exists(fs::symlink_status(uninstall_rootfs / "usr" / "bin" / "old-link")));
     assert(!fs::exists(uninstall_rootfs / "usr" / "share" / "old-pkg" / "data.txt"));
     assert(!fs::exists(uninstall_rootfs / "usr" / "share" / "old-pkg"));
     assert(fs::exists(uninstall_rootfs / "usr" / "bin" / "shared-bin"));
@@ -372,9 +355,11 @@ int main()
     pkg_a.book = alfs::core::BookSource::LFS;
     pkg_a.context = alfs::core::ExecContext::ChrootRoot;
     pkg_a.buildable = true;
-    pkg_a.steps = {alfs::core::BuildStep{
-        alfs::core::CommandRole::Install,
-        {"echo v1 > /usr/bin/v1-only && echo common-a > /usr/bin/common"}, false, {}}};
+    pkg_a.steps = {
+        alfs::core::BuildStep{alfs::core::CommandRole::Install,
+                              {"echo v1 > /usr/bin/v1-only && echo common-a > /usr/bin/common"},
+                              false,
+                              {}}};
 
     const auto init_test_plan = [](alfs::core::BuildPlan &p)
     {
@@ -401,9 +386,11 @@ int main()
     assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v1-only"));
     assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"));
 
-    pkg_a.steps = {alfs::core::BuildStep{
-        alfs::core::CommandRole::Install,
-        {"echo v2 > /usr/bin/v2-only && echo common-a > /usr/bin/common"}, false, {}}};
+    pkg_a.steps = {
+        alfs::core::BuildStep{alfs::core::CommandRole::Install,
+                              {"echo v2 > /usr/bin/v2-only && echo common-a > /usr/bin/common"},
+                              false,
+                              {}}};
     alfs::core::BuildPlan plan_a2;
     init_test_plan(plan_a2);
     plan_a2.nodes[pkg_a.node_id] = pkg_a;
@@ -432,9 +419,8 @@ int main()
     for (const std::string path : {"/bin", "/lib", "/lib64", "/sbin"})
         pkg_a_with_usr_aliases.files.push_back(
             TrackedFile{path, "symlink", 0, 0777, 0, 0, "", "usr"});
-    save_package_manifest(
-        pkg_a_with_usr_aliases,
-        package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
+    save_package_manifest(pkg_a_with_usr_aliases,
+                          package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
 
     pkg_b.steps = {alfs::core::BuildStep{
         alfs::core::CommandRole::Install,
@@ -442,38 +428,38 @@ int main()
          // Bounded busy wait: the test chroot only has bash (no sleep).
          "_alfs_wait=0; while [ ! -e /root/aliases-continue ] && "
          "[ $_alfs_wait -lt 5000000 ]; do _alfs_wait=$((_alfs_wait + 1)); done; "
-         "echo common-b > /usr/bin/common"}, false, {}}};
+         "echo common-b > /usr/bin/common"},
+        false,
+        {}}};
     alfs::core::BuildPlan plan_b;
     init_test_plan(plan_b);
     plan_b.nodes[pkg_b.node_id] = pkg_b;
     plan_b.execution_order = {pkg_b.node_id};
 
-    const std::array<std::pair<std::string, std::string>, 4> merged_usr_aliases = {{
-        {"bin", "usr/bin"},
-        {"lib", "usr/lib"},
-        {"lib64", "usr/lib64"},
-        {"sbin", "usr/sbin"}}};
+    const std::array<std::pair<std::string, std::string>, 4> merged_usr_aliases = {
+        {{"bin", "usr/bin"}, {"lib", "usr/lib"}, {"lib64", "usr/lib64"}, {"sbin", "usr/sbin"}}};
     bool aliases_installed = false;
-    std::thread alias_setup([&]()
-    {
-        const fs::path ready = rebuild_rootfs / "root" / "aliases-ready";
-        const fs::path proceed = rebuild_rootfs / "root" / "aliases-continue";
-        for (int attempt = 0; attempt < 1000 && !fs::exists(ready); ++attempt)
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        if (!fs::exists(ready))
+    std::thread alias_setup(
+        [&]()
         {
+            const fs::path ready = rebuild_rootfs / "root" / "aliases-ready";
+            const fs::path proceed = rebuild_rootfs / "root" / "aliases-continue";
+            for (int attempt = 0; attempt < 1000 && !fs::exists(ready); ++attempt)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (!fs::exists(ready))
+            {
+                write_text_file(proceed, "continue\n");
+                return;
+            }
+            for (const auto &[alias, target] : merged_usr_aliases)
+            {
+                std::error_code ec;
+                fs::remove_all(rebuild_rootfs / alias, ec);
+                fs::create_symlink(target, rebuild_rootfs / alias);
+            }
+            aliases_installed = true;
             write_text_file(proceed, "continue\n");
-            return;
-        }
-        for (const auto &[alias, target] : merged_usr_aliases)
-        {
-            std::error_code ec;
-            fs::remove_all(rebuild_rootfs / alias, ec);
-            fs::create_symlink(target, rebuild_rootfs / alias);
-        }
-        aliases_installed = true;
-        write_text_file(proceed, "continue\n");
-    });
+        });
 
     std::ostringstream captured_cerr;
     std::streambuf *old_cerr = std::cerr.rdbuf(captured_cerr.rdbuf());
@@ -494,46 +480,46 @@ int main()
     assert(err_output.find("lfs:pkg-b") != std::string::npos);
     assert(err_output.find("lfs:pkg-a") != std::string::npos);
     for (const std::string_view alias : {"/bin", "/lib", "/lib64", "/sbin"})
-        assert(err_output.find("File conflict: " + std::string(alias)) ==
-               std::string::npos);
+        assert(err_output.find("File conflict: " + std::string(alias)) == std::string::npos);
 
     // CLI integration tests for `files` and `owner`
-    const CliResult files_ok = run_cli(
-        {"files", "lfs:pkg-a", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string()});
+    const CliResult files_ok = run_cli({"files", "lfs:pkg-a", "--rootfs", rebuild_rootfs.string(),
+                                        "--logs", rebuild_logs.string()});
     assert(files_ok.exit_code == 0);
     assert(files_ok.stdout_text.find("Package: lfs:pkg-a") != std::string::npos);
     assert(files_ok.stdout_text.find("/usr/bin/v2-only") != std::string::npos);
     assert(files_ok.stdout_text.find("/usr/bin/common") != std::string::npos);
     assert(files_ok.stdout_text.find("/usr/bin/v1-only") == std::string::npos);
 
-    const CliResult files_json = run_cli(
-        {"files", "lfs:pkg-a", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string(), "--json"});
+    const CliResult files_json = run_cli({"files", "lfs:pkg-a", "--rootfs", rebuild_rootfs.string(),
+                                          "--logs", rebuild_logs.string(), "--json"});
     assert(files_json.exit_code == 0);
-    const nlohmann::json parsed_files_json =
-        nlohmann::json::parse(files_json.stdout_text);
+    const nlohmann::json parsed_files_json = nlohmann::json::parse(files_json.stdout_text);
     assert(parsed_files_json.at("node_id").get<std::string>() == "lfs:pkg-a");
 
-    const CliResult files_missing = run_cli(
-        {"files", "lfs:nonexistent", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string()});
+    const CliResult files_missing =
+        run_cli({"files", "lfs:nonexistent", "--rootfs", rebuild_rootfs.string(), "--logs",
+                 rebuild_logs.string()});
     assert(files_missing.exit_code == 1);
 
-    const CliResult owner_common = run_cli(
-        {"owner", "/usr/bin/common", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string()});
+    const CliResult owner_common =
+        run_cli({"owner", "/usr/bin/common", "--rootfs", rebuild_rootfs.string(), "--logs",
+                 rebuild_logs.string()});
     assert(owner_common.exit_code == 0);
     assert(owner_common.stdout_text.find("lfs:pkg-a") != std::string::npos);
     assert(owner_common.stdout_text.find("lfs:pkg-b") != std::string::npos);
 
-    const CliResult owner_norm = run_cli(
-        {"owner", "usr/bin/v2-only/", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string()});
+    const CliResult owner_norm =
+        run_cli({"owner", "usr/bin/v2-only/", "--rootfs", rebuild_rootfs.string(), "--logs",
+                 rebuild_logs.string()});
     assert(owner_norm.exit_code == 0);
-    assert(owner_norm.stdout_text.find("lfs:pkg-a: /usr/bin/v2-only (file)") !=
-           std::string::npos);
+    assert(owner_norm.stdout_text.find("lfs:pkg-a: /usr/bin/v2-only (file)") != std::string::npos);
 
-    const CliResult owner_none = run_cli(
-        {"owner", "/usr/bin/unowned", "--rootfs", rebuild_rootfs.string(), "--logs", rebuild_logs.string()});
+    const CliResult owner_none =
+        run_cli({"owner", "/usr/bin/unowned", "--rootfs", rebuild_rootfs.string(), "--logs",
+                 rebuild_logs.string()});
     assert(owner_none.exit_code == 1);
-    assert(owner_none.stdout_text.find(
-               "No package manifest owns: /usr/bin/unowned") !=
+    assert(owner_none.stdout_text.find("No package manifest owns: /usr/bin/unowned") !=
            std::string::npos);
 
     std::cout << "All package manifest tests passed!\n";

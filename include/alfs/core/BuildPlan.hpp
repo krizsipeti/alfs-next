@@ -44,13 +44,12 @@ struct BuildPlan
     /// @throws std::out_of_range If execution order references a missing node.
     [[nodiscard]] double total_estimated_disk_mb() const;
 
-    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
-        BuildPlan, schema_version, distro_name, profile, target_arch,
-        init_system,
-        host_requirements_book, host_requirements_script,
-        bootstrap_layout_commands, host_cross_env_script,
-        chroot_setup_commands, system, book_revisions,
-        execution_order, nodes, warnings)
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(BuildPlan, schema_version, distro_name, profile,
+                                                target_arch, init_system, host_requirements_book,
+                                                host_requirements_script, bootstrap_layout_commands,
+                                                host_cross_env_script, chroot_setup_commands,
+                                                system, book_revisions, execution_order, nodes,
+                                                warnings)
 };
 
 /// @brief Saves a directory-based build plan as a manifest and numbered node files.

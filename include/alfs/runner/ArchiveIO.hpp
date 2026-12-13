@@ -85,8 +85,7 @@ public:
     /// @param mode Permission bits to record instead of the on-disk ones.
     /// @throws std::runtime_error If the entry cannot be read or written.
     void add_path(const std::filesystem::path &source, const std::string &name,
-                  const ArchiveEntryOwner &owner,
-                  std::optional<std::uint32_t> mode = std::nullopt);
+                  const ArchiveEntryOwner &owner, std::optional<std::uint32_t> mode = std::nullopt);
 
     /// @brief Adds a regular file with the given content.
     /// @param name Member name.
@@ -144,8 +143,8 @@ struct ArchiveMemberInfo
 /// @param name Member name as listed ("./usr/bin/foo").
 /// @return Content, or no value when the member does not exist.
 /// @throws std::runtime_error If the archive cannot be read.
-[[nodiscard]] std::optional<std::string> read_archive_member(
-    const std::filesystem::path &archive, std::string_view name);
+[[nodiscard]] std::optional<std::string> read_archive_member(const std::filesystem::path &archive,
+                                                             std::string_view name);
 
 /// @brief Decompresses a single compressed stream (zstd, gzip, xz, ...).
 /// @param input Compressed file.
@@ -167,6 +166,5 @@ struct ArchiveMemberInfo
 /// @param input File to compress.
 /// @param output Compressed file (replaced).
 /// @throws std::runtime_error If reading or writing fails.
-void compress_file_zstd(const std::filesystem::path &input,
-                        const std::filesystem::path &output);
+void compress_file_zstd(const std::filesystem::path &input, const std::filesystem::path &output);
 } // namespace alfs::runner

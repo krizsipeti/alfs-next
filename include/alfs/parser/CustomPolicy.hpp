@@ -25,24 +25,22 @@ public:
     /// @param relative_path Unused relative path.
     /// @return core::ExecContext::ChrootRoot.
     /// @throws None.
-    [[nodiscard]] core::ExecContext default_context(
-        const std::filesystem::path &relative_path) const override;
+    [[nodiscard]] core::ExecContext
+    default_context(const std::filesystem::path &relative_path) const override;
 
     /// @brief Indicates whether a custom package is buildable.
     ///
     /// @param relative_path Unused relative path.
     /// @return Always true.
     /// @throws None.
-    [[nodiscard]] bool is_buildable(
-        const std::filesystem::path &relative_path) const override;
+    [[nodiscard]] bool is_buildable(const std::filesystem::path &relative_path) const override;
 
     /// @brief Indicates whether external dependency links are included.
     ///
     /// @param has_package_section Unused package section flag.
     /// @return Always false.
     /// @throws None.
-    [[nodiscard]] bool include_external_dependency_links(
-        bool has_package_section) const override;
+    [[nodiscard]] bool include_external_dependency_links(bool has_package_section) const override;
 
     /// @brief Indicates whether material artifact pages are used.
     ///

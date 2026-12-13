@@ -1,5 +1,6 @@
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/HostTools.hpp"
+
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -90,9 +91,10 @@ std::string run(const std::string &command)
 /// @return Zero on success.
 int main()
 {
-    const fs::path root = fs::temp_directory_path() /
-                          ("alfs-next-disk-" +
-                           std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const fs::path root =
+        fs::temp_directory_path() /
+        ("alfs-next-disk-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(root);
 
     require(crc32_ieee("123456789", 9) == 0xCBF43926U, "CRC-32 check value");
@@ -101,8 +103,7 @@ int main()
                 esp_type[4] == 0x1F && esp_type[6] == 0xD2 && esp_type[8] == 0xBA &&
                 esp_type[15] == 0x3B,
             "GUIDs are stored mixed-endian");
-    require(guid_to_string(esp_type) == "C12A7328-F81F-11D2-BA4B-00A0C93EC93B",
-            "GUIDs round-trip");
+    require(guid_to_string(esp_type) == "C12A7328-F81F-11D2-BA4B-00A0C93EC93B", "GUIDs round-trip");
     require(throws([] { (void)guid_to_bytes("not-a-guid"); }), "malformed GUIDs are refused");
 
     // GPT: protective MBR, both tables, CRCs; the MBR boot code is kept.
@@ -117,10 +118,10 @@ int main()
     const std::uint64_t esp_first = 4096;
     const std::uint64_t esp_last = esp_first + 64ULL * 2048 - 1;
     const std::vector<GptPartition> partitions = {
-        {"21686148-6449-6E6F-744E-656564454649", "11111111-2222-3333-4444-555555555555", 2048,
-         4095, "BIOS boot", 0},
-        {"C12A7328-F81F-11D2-BA4B-00A0C93EC93B", "66666666-7777-8888-9999-AAAAAAAAAAAA",
-         esp_first, esp_last, "EFI System", 0},
+        {"21686148-6449-6E6F-744E-656564454649", "11111111-2222-3333-4444-555555555555", 2048, 4095,
+         "BIOS boot", 0},
+        {"C12A7328-F81F-11D2-BA4B-00A0C93EC93B", "66666666-7777-8888-9999-AAAAAAAAAAAA", esp_first,
+         esp_last, "EFI System", 0},
         {"4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709", "BBBBBBBB-CCCC-DDDD-EEEE-FFFFFFFFFFFF",
          esp_last + 1, total_sectors - 2048 - 1, "alfs-root", 0}};
     write_gpt(image, total_sectors, "01234567-89AB-CDEF-0123-456789ABCDEF", partitions);
@@ -145,19 +146,22 @@ int main()
                     static_cast<unsigned char>(head[510]) == 0x55,
                 "the protective MBR keeps the boot code area");
     }
-    require(throws([&]
-                   {
-                       write_gpt(image, total_sectors, "01234567-89AB-CDEF-0123-456789ABCDEF",
-                                 {partitions[0], {partitions[1].type_guid, partitions[1].unique_guid,
-                                                  4000, 5000, "overlap", 0}});
-                   }),
+    require(throws(
+                [&]
+                {
+                    write_gpt(image, total_sectors, "01234567-89AB-CDEF-0123-456789ABCDEF",
+                              {partitions[0],
+                               {partitions[1].type_guid, partitions[1].unique_guid, 4000, 5000,
+                                "overlap", 0}});
+                }),
             "overlapping partitions are refused");
-    require(throws([&]
-                   {
-                       write_gpt(image, total_sectors, "01234567-89AB-CDEF-0123-456789ABCDEF",
-                                 {{partitions[0].type_guid, partitions[0].unique_guid, 2048,
-                                   total_sectors - 1, "too-far", 0}});
-                   }),
+    require(throws(
+                [&]
+                {
+                    write_gpt(image, total_sectors, "01234567-89AB-CDEF-0123-456789ABCDEF",
+                              {{partitions[0].type_guid, partitions[0].unique_guid, 2048,
+                                total_sectors - 1, "too-far", 0}});
+                }),
             "partitions over the backup GPT are refused");
 
     // FAT32 ESP inside the image.
@@ -231,30 +235,41 @@ int main()
         file.seekg(2048 * 512);
         file.read(first.data(), static_cast<std::streamsize>(first.size()));
         const auto byte = [](const std::string &text, std::size_t at)
-        { return static_cast<unsigned>(static_cast<unsigned char>(text[at])); };
+        {
+            return static_cast<unsigned>(static_cast<unsigned char>(text[at]));
+        };
         require(byte(mbr, 0) == 0x11 && byte(mbr, 0x5C) == 0x00 && byte(mbr, 0x5D) == 0x08 &&
                     byte(mbr, 0x5E) == 0 && byte(mbr, 0x66) == 0x90 && byte(mbr, 0x67) == 0x90,
                 "boot.img is patched with the core.img sector and the drive-check NOPs");
-        require(byte(mbr, 4) == 0xAB && byte(mbr, 0x5A) == 0x11 && byte(mbr, 450) == 0xEE && byte(mbr, 510) == 0x55,
+        require(byte(mbr, 4) == 0xAB && byte(mbr, 0x5A) == 0x11 && byte(mbr, 450) == 0xEE &&
+                    byte(mbr, 510) == 0x55,
                 "the BPB area and the protective MBR partition table are kept");
         require(byte(first, 0x1F4) == 0x01 && byte(first, 0x1F5) == 0x08 && // LBA 2049
-                    byte(first, 0x1FC) == 3 && byte(first, 0x1FD) == 0 &&     // 3 more sectors
+                    byte(first, 0x1FC) == 3 && byte(first, 0x1FD) == 0 &&   // 3 more sectors
                     byte(first, 0x1FE) == 0x20 && byte(first, 0x1FF) == 0x08 &&
                     byte(first, 512) == 0x22 && byte(first, 3 * 512 + 99) == 0x22 &&
                     byte(first, 3 * 512 + 100) == 0,
                 "core.img is embedded with its block list");
         require(read_gpt(image).partitions.size() == 3, "GRUB embedding keeps the GPT intact");
-        require(throws([&] { install_grub_bios(image, payload / "boot.img", payload / "core.img", 2048, 3); }),
-                "core.img larger than the BIOS boot partition is refused");
-        require(throws([&] { install_grub_bios(image, payload / "core.img", payload / "core.img", 2048, 2048); }),
+        require(
+            throws(
+                [&]
+                { install_grub_bios(image, payload / "boot.img", payload / "core.img", 2048, 3); }),
+            "core.img larger than the BIOS boot partition is refused");
+        require(throws(
+                    [&]
+                    {
+                        install_grub_bios(image, payload / "core.img", payload / "core.img", 2048,
+                                          2048);
+                    }),
                 "a wrong boot.img is refused");
     }
 
     // Independent cross-checks with util-linux when it is installed.
     if (!find_program("blkid", "/usr/sbin:/sbin:/usr/bin:/bin").empty())
     {
-        const std::string probe =
-            run("blkid -p -o export -O " + std::to_string(esp_offset) + " '" + image.string() + "'");
+        const std::string probe = run("blkid -p -o export -O " + std::to_string(esp_offset) + " '" +
+                                      image.string() + "'");
         require(probe.find("TYPE=vfat") != std::string::npos &&
                     probe.find("LABEL=ALFS-EFI") != std::string::npos &&
                     probe.find("VERSION=FAT32") != std::string::npos,
@@ -265,7 +280,8 @@ int main()
     }
     if (!find_program("partx", "/usr/sbin:/sbin:/usr/bin:/bin").empty())
     {
-        const std::string listing = run("partx --show -o NR,START,END,TYPE '" + image.string() + "'");
+        const std::string listing =
+            run("partx --show -o NR,START,END,TYPE '" + image.string() + "'");
         require(listing.find("c12a7328-f81f-11d2-ba4b-00a0c93ec93b") != std::string::npos &&
                     listing.find(std::to_string(esp_last)) != std::string::npos,
                 "partx reads the partitions:\n" + listing);

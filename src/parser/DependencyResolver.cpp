@@ -1,20 +1,23 @@
 #include "alfs/parser/DependencyResolver.hpp"
+
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+
 #include <toml++/toml.hpp>
-#include <unordered_map>
-#include <unordered_set>
-#include <set>
-#include <queue>
-#include <map>
+
 #include <algorithm>
-#include <sstream>
+#include <cctype>
 #include <functional>
 #include <limits>
-#include <cctype>
+#include <map>
+#include <queue>
+#include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace alfs::parser
@@ -28,10 +31,8 @@ namespace
 /// @throws None.
 bool is_server_mail_reference(std::string_view reference)
 {
-    return reference == "server-mail" ||
-           reference == "blfs:server-mail" ||
-           reference == "glfs:server-mail" ||
-           reference == "slfs:server-mail";
+    return reference == "server-mail" || reference == "blfs:server-mail" ||
+           reference == "glfs:server-mail" || reference == "slfs:server-mail";
 }
 
 /// @brief Quotes a configure flag as one shell argument.
@@ -72,16 +73,12 @@ struct ConfigureInvocation
 /// @return The earliest `./configure`, `meson setup`, or CMake configure
 ///         invocation; `start` is npos when none follows.
 /// @throws None.
-ConfigureInvocation find_configure_invocation(
-    const std::string &command,
-    std::size_t from,
-    const CycleBreakRule &rule)
+ConfigureInvocation find_configure_invocation(const std::string &command, std::size_t from,
+                                              const CycleBreakRule &rule)
 {
     ConfigureInvocation result;
     const auto consider =
-        [&](std::size_t position,
-            const std::vector<std::string> &flags,
-            bool is_meson)
+        [&](std::size_t position, const std::vector<std::string> &flags, bool is_meson)
     {
         if (position != std::string::npos &&
             (result.start == std::string::npos || position < result.start))
@@ -93,8 +90,7 @@ ConfigureInvocation find_configure_invocation(
     };
     consider(command.find("./configure", from), rule.configure_flags, false);
     consider(command.find("meson setup", from), rule.meson_flags, true);
-    consider(core::find_cmake_configure_invocation(command, from),
-             rule.cmake_flags, false);
+    consider(core::find_cmake_configure_invocation(command, from), rule.cmake_flags, false);
     return result;
 }
 
@@ -107,9 +103,7 @@ ConfigureInvocation find_configure_invocation(
 /// @param start Offset of the invocation.
 /// @return Offset of the separator, or the command length.
 /// @throws None.
-std::size_t find_invocation_boundary(
-    const std::string &command,
-    std::size_t start)
+std::size_t find_invocation_boundary(const std::string &command, std::size_t start)
 {
     bool single_quoted = false;
     bool double_quoted = false;
@@ -129,8 +123,7 @@ std::size_t find_invocation_boundary(
                 ++index;
                 continue;
             }
-            if (index + 2 < command.size() &&
-                command[index + 1] == '\r' &&
+            if (index + 2 < command.size() && command[index + 1] == '\r' &&
                 command[index + 2] == '\n')
             {
                 index += 2;
@@ -152,8 +145,7 @@ std::size_t find_invocation_boundary(
         if (single_quoted || double_quoted)
             continue;
         if (character == '\n' || character == ';' || character == '|' ||
-            (character == '&' && index + 1 < command.size() &&
-             command[index + 1] == '&'))
+            (character == '&' && index + 1 < command.size() && command[index + 1] == '&'))
         {
             return index;
         }
@@ -171,23 +163,18 @@ std::size_t find_invocation_boundary(
 /// @param rule Cycle-break rule supplying the fallback flag list.
 /// @return Offset just past the (possibly extended) invocation.
 /// @throws None.
-std::size_t inject_into_invocation(
-    std::string &command,
-    const ConfigureInvocation &invocation,
-    const CycleBreakRule &rule)
+std::size_t inject_into_invocation(std::string &command, const ConfigureInvocation &invocation,
+                                   const CycleBreakRule &rule)
 {
     const std::size_t invocation_start = invocation.start;
-    const std::size_t boundary =
-        find_invocation_boundary(command, invocation_start);
+    const std::size_t boundary = find_invocation_boundary(command, invocation_start);
     const std::vector<std::string> &flags =
-        invocation.flags->empty() ? rule.extra_configure_flags
-                                  : *invocation.flags;
+        invocation.flags->empty() ? rule.extra_configure_flags : *invocation.flags;
     if (flags.empty())
         return boundary;
 
-    const std::string_view invocation_command(
-        command.data() + invocation_start,
-        boundary - invocation_start);
+    const std::string_view invocation_command(command.data() + invocation_start,
+                                              boundary - invocation_start);
     std::string flags_to_insert;
     for (const std::string &flag : flags)
     {
@@ -205,19 +192,14 @@ std::size_t inject_into_invocation(
     {
         std::size_t source_end = boundary;
         while (source_end > invocation_start &&
-               (command[source_end - 1] == ' ' ||
-                command[source_end - 1] == '\t' ||
-                command[source_end - 1] == '\r' ||
-                command[source_end - 1] == '\n'))
+               (command[source_end - 1] == ' ' || command[source_end - 1] == '\t' ||
+                command[source_end - 1] == '\r' || command[source_end - 1] == '\n'))
         {
             --source_end;
         }
-        if (source_end >= invocation_start + 3 &&
-            command.compare(source_end - 2, 2, "..") == 0 &&
-            (command[source_end - 3] == ' ' ||
-             command[source_end - 3] == '\t' ||
-             command[source_end - 3] == '\r' ||
-             command[source_end - 3] == '\n'))
+        if (source_end >= invocation_start + 3 && command.compare(source_end - 2, 2, "..") == 0 &&
+            (command[source_end - 3] == ' ' || command[source_end - 3] == '\t' ||
+             command[source_end - 3] == '\r' || command[source_end - 3] == '\n'))
         {
             command.insert(source_end - 2, flags_to_insert + " ");
             return boundary + flags_to_insert.size() + 1;
@@ -226,15 +208,13 @@ std::size_t inject_into_invocation(
 
     std::size_t insertion = boundary;
     while (insertion > invocation_start &&
-           (command[insertion - 1] == ' ' ||
-            command[insertion - 1] == '\t' ||
+           (command[insertion - 1] == ' ' || command[insertion - 1] == '\t' ||
             command[insertion - 1] == '\r'))
     {
         --insertion;
     }
     std::string inserted;
-    if (boundary == command.size() &&
-        insertion > invocation_start &&
+    if (boundary == command.size() && insertion > invocation_start &&
         command[insertion - 1] == '\\')
     {
         inserted = "\n    " + flags_to_insert;
@@ -254,17 +234,13 @@ std::size_t inject_into_invocation(
 /// @param all_invocations When false, only the first invocation is edited.
 /// @return True when the block contains at least one configure invocation.
 /// @throws None.
-bool inject_configure_flags(
-    std::string &command,
-    const CycleBreakRule &rule,
-    bool all_invocations)
+bool inject_configure_flags(std::string &command, const CycleBreakRule &rule, bool all_invocations)
 {
     bool found = false;
     std::size_t cursor = 0;
     while (cursor < command.size())
     {
-        const ConfigureInvocation invocation =
-            find_configure_invocation(command, cursor, rule);
+        const ConfigureInvocation invocation = find_configure_invocation(command, cursor, rule);
         if (invocation.start == std::string::npos)
             break;
         found = true;
@@ -282,17 +258,11 @@ bool inject_configure_flags(
 /// @param resolve Resolver for unqualified references.
 /// @return True when any reference resolves to @p target.
 /// @throws std::runtime_error If @p resolve throws for an ambiguous reference.
-bool references_node(
-    const std::vector<std::string> &dependencies,
-    const std::string &target,
-    const std::function<std::string(const std::string &)> &resolve)
+bool references_node(const std::vector<std::string> &dependencies, const std::string &target,
+                     const std::function<std::string(const std::string &)> &resolve)
 {
-    return std::any_of(
-        dependencies.begin(), dependencies.end(),
-        [&](const std::string &dependency)
-        {
-            return dependency == target || resolve(dependency) == target;
-        });
+    return std::any_of(dependencies.begin(), dependencies.end(), [&](const std::string &dependency)
+                       { return dependency == target || resolve(dependency) == target; });
 }
 
 /// @brief Detects whether a shell command references an Xorg environment variable.
@@ -305,21 +275,18 @@ bool command_references_xorg_environment(std::string_view command)
     auto references_name = [&](std::string_view name)
     {
         std::size_t position = 0;
-        while ((position = command.find(name, position)) !=
-               std::string_view::npos)
+        while ((position = command.find(name, position)) != std::string_view::npos)
         {
             if (position > 0 && command[position - 1] == '$')
                 return true;
-            if (position > 1 && command[position - 2] == '$' &&
-                command[position - 1] == '{')
+            if (position > 1 && command[position - 2] == '$' && command[position - 1] == '{')
                 return true;
             ++position;
         }
         return false;
     };
 
-    return references_name("XORG_PREFIX") ||
-           references_name("XORG_CONFIG");
+    return references_name("XORG_PREFIX") || references_name("XORG_CONFIG");
 }
 
 /// @brief Detects whether any build step references an Xorg environment variable.
@@ -376,8 +343,7 @@ void DependencyResolver::load_cycle_breakers(const std::filesystem::path &toml_p
                 rule.configure_target = (*t)["configure_target"].value_or("primary");
                 if (rule.configure_target != "primary" && rule.configure_target != "all")
                     throw std::runtime_error("configure_target must be 'primary' or 'all'");
-                const auto read_flags =
-                    [&](const char *key, std::vector<std::string> &destination)
+                const auto read_flags = [&](const char *key, std::vector<std::string> &destination)
                 {
                     if (auto flags = (*t)[key].as_array())
                     {
@@ -391,8 +357,7 @@ void DependencyResolver::load_cycle_breakers(const std::filesystem::path &toml_p
                 read_flags("configure_flags", rule.configure_flags);
                 read_flags("meson_flags", rule.meson_flags);
                 read_flags("cmake_flags", rule.cmake_flags);
-                read_flags(
-                    "extra_configure_flags", rule.extra_configure_flags);
+                read_flags("extra_configure_flags", rule.extra_configure_flags);
 
                 if (!rule.target.empty() && !rule.before.empty() && !rule.pass1_id.empty())
                 {
@@ -409,24 +374,23 @@ void DependencyResolver::load_cycle_breakers(const std::filesystem::path &toml_p
 /// @param config Profile, dependency, and package-selection settings.
 /// @return A build plan containing scheduled nodes and resolved direct dependencies.
 /// @throws std::runtime_error If the profile is invalid or a dependency cannot be resolved.
-BuildPlan DependencyResolver::resolve(
-    const std::vector<PackageNode> &all_nodes,
-    const DistroConfig &config) const
+BuildPlan DependencyResolver::resolve(const std::vector<PackageNode> &all_nodes,
+                                      const DistroConfig &config) const
 {
     BuildPlan plan;
     if (!is_supported_profile(config.profile))
         throw std::runtime_error(
             "Unsupported build profile '" + config.profile +
             "'. Expected lfs, mlfs, glfs, blfs-lfs, blfs-mlfs, slfs-lfs, or slfs-mlfs.");
-    if (config.mta != "" && config.mta != "postfix" &&
-        config.mta != "sendmail" && config.mta != "exim")
-        throw std::runtime_error(
-            "MTA must be empty, postfix, sendmail, or exim.");
+    if (config.mta != "" && config.mta != "postfix" && config.mta != "sendmail" &&
+        config.mta != "exim")
+        throw std::runtime_error("MTA must be empty, postfix, sendmail, or exim.");
     if (std::any_of(config.selected_packages.begin(), config.selected_packages.end(),
                     [&](const std::string &package)
                     { return package.starts_with("glfs:") && config.profile != "glfs"; }))
     {
-        throw std::runtime_error("GLFS selections require the glfs profile, which uses the MLFS base.");
+        throw std::runtime_error(
+            "GLFS selections require the glfs profile, which uses the MLFS base.");
     }
     if (config.jobs < 1)
         throw std::runtime_error("Build jobs must be a positive integer.");
@@ -434,8 +398,7 @@ BuildPlan DependencyResolver::resolve(
         throw std::runtime_error("Distribution name and target architecture must not be empty.");
     if (config.init_system != "systemd" && config.init_system != "sysv")
         throw std::runtime_error("Init system must be either systemd or sysv.");
-    if (!config.paper_size.empty() &&
-        config.paper_size != "A4" && config.paper_size != "letter")
+    if (!config.paper_size.empty() && config.paper_size != "A4" && config.paper_size != "letter")
         throw std::runtime_error("Paper size must be either A4 or letter.");
     const BookSource base_book =
         profile_uses_mlfs_base(config.profile) ? BookSource::MLFS : BookSource::LFS;
@@ -478,8 +441,7 @@ BuildPlan DependencyResolver::resolve(
             continue;
         auto &candidates = xml_to_nodes[node.html_name];
         if (std::find(candidates.begin(), candidates.end(), node.node_id) == candidates.end() &&
-            std::none_of(candidates.begin(), candidates.end(),
-                         [&](const std::string &candidate)
+            std::none_of(candidates.begin(), candidates.end(), [&](const std::string &candidate)
                          { return plan.nodes.at(candidate).xml_id == node.html_name; }))
             candidates.push_back(node.node_id);
     }
@@ -492,8 +454,7 @@ BuildPlan DependencyResolver::resolve(
             continue;
         for (const auto &artifact : node.artifacts)
         {
-            if (artifact.filename.empty() ||
-                artifact.hash_algo.empty() ||
+            if (artifact.filename.empty() || artifact.hash_algo.empty() ||
                 artifact.checksum.empty())
                 continue;
             blfs_checksum_by_filename[artifact.filename].insert(
@@ -521,7 +482,8 @@ BuildPlan DependencyResolver::resolve(
         }
     }
 
-    auto resolve_id = [&](const std::string &raw, const PackageNode *source = nullptr) -> std::string
+    auto resolve_id = [&](const std::string &raw,
+                          const PackageNode *source = nullptr) -> std::string
     {
         if (is_server_mail_reference(raw))
         {
@@ -533,11 +495,9 @@ BuildPlan DependencyResolver::resolve(
             {
                 if (book_prefix.empty())
                     return;
-                const std::string candidate =
-                    std::string(book_prefix) + ":" + config.mta;
-                if (std::find(
-                        candidate_ids.begin(), candidate_ids.end(),
-                        candidate) == candidate_ids.end())
+                const std::string candidate = std::string(book_prefix) + ":" + config.mta;
+                if (std::find(candidate_ids.begin(), candidate_ids.end(), candidate) ==
+                    candidate_ids.end())
                     candidate_ids.push_back(candidate);
             };
             const std::size_t raw_separator = raw.find(':');
@@ -545,12 +505,10 @@ BuildPlan DependencyResolver::resolve(
                 add_candidate(std::string_view(raw).substr(0, raw_separator));
             if (source)
             {
-                const std::size_t source_separator =
-                    source->node_id.find(':');
+                const std::size_t source_separator = source->node_id.find(':');
                 if (source_separator != std::string::npos)
                 {
-                    add_candidate(std::string_view(source->node_id)
-                                      .substr(0, source_separator));
+                    add_candidate(std::string_view(source->node_id).substr(0, source_separator));
                 }
             }
             add_candidate("blfs");
@@ -581,15 +539,14 @@ BuildPlan DependencyResolver::resolve(
         {
             if (it->second.size() == 1)
                 return it->second.front();
-            const auto base_candidate = std::find_if(
-                it->second.begin(), it->second.end(),
-                [&](const std::string &candidate)
-                {
-                    const auto node = plan.nodes.find(candidate);
-                    return node != plan.nodes.end() &&
-                           node->second.book == base_book &&
-                           node->second.buildable;
-                });
+            const auto base_candidate =
+                std::find_if(it->second.begin(), it->second.end(),
+                             [&](const std::string &candidate)
+                             {
+                                 const auto node = plan.nodes.find(candidate);
+                                 return node != plan.nodes.end() &&
+                                        node->second.book == base_book && node->second.buildable;
+                             });
             if (base_candidate != it->second.end())
                 return *base_candidate;
 
@@ -605,8 +562,7 @@ BuildPlan DependencyResolver::resolve(
                 if (node == plan.nodes.end())
                     continue;
                 const BookSource book = node->second.book;
-                if ((book == BookSource::LFS || book == BookSource::MLFS) &&
-                    book != base_book)
+                if ((book == BookSource::LFS || book == BookSource::MLFS) && book != base_book)
                     continue;
                 if (book == BookSource::GLFS && config.profile != "glfs")
                     continue;
@@ -638,10 +594,9 @@ BuildPlan DependencyResolver::resolve(
             // never scheduled, so any of them yields the same warning.
             if (buildable.empty() && !usable.empty())
             {
-                const auto companion = std::find_if(
-                    usable.begin(), usable.end(),
-                    [&](const std::string &candidate)
-                    { return plan.nodes.at(candidate).book == preferred_companion; });
+                const auto companion =
+                    std::find_if(usable.begin(), usable.end(), [&](const std::string &candidate)
+                                 { return plan.nodes.at(candidate).book == preferred_companion; });
                 return companion != usable.end() ? *companion : usable.front();
             }
             std::ostringstream message;
@@ -674,14 +629,12 @@ BuildPlan DependencyResolver::resolve(
             return resolve_id(dependency, &original_before);
         };
         const bool cycle_active =
-            references_node(original_before.dependencies.required,
-                            rule.target, resolve_from_before) ||
-            (config.include_recommended &&
-             references_node(original_before.dependencies.recommended,
-                             rule.target, resolve_from_before)) ||
-            (config.include_optional &&
-             references_node(original_before.dependencies.optional,
-                             rule.target, resolve_from_before));
+            references_node(original_before.dependencies.required, rule.target,
+                            resolve_from_before) ||
+            (config.include_recommended && references_node(original_before.dependencies.recommended,
+                                                           rule.target, resolve_from_before)) ||
+            (config.include_optional && references_node(original_before.dependencies.optional,
+                                                        rule.target, resolve_from_before));
         // The rewrite below only redirects *direct* references from the
         // target to the pass-1 node, so the rule is only meaningful when
         // the target really references `before`. Without that edge there
@@ -693,23 +646,20 @@ BuildPlan DependencyResolver::resolve(
             return resolve_id(dependency, &original_target);
         };
         const bool target_needs_before =
-            references_node(original_target.dependencies.required,
-                            rule.before, resolve_from_target) ||
-            (config.include_recommended &&
-             references_node(original_target.dependencies.recommended,
-                             rule.before, resolve_from_target)) ||
-            (config.include_optional &&
-             references_node(original_target.dependencies.optional,
-                             rule.before, resolve_from_target)) ||
+            references_node(original_target.dependencies.required, rule.before,
+                            resolve_from_target) ||
+            (config.include_recommended && references_node(original_target.dependencies.recommended,
+                                                           rule.before, resolve_from_target)) ||
+            (config.include_optional && references_node(original_target.dependencies.optional,
+                                                        rule.before, resolve_from_target)) ||
             (plan.nodes.count(rule.pass1_id) &&
-             references_node(original_target.dependencies.required,
-                             rule.pass1_id, resolve_from_target));
+             references_node(original_target.dependencies.required, rule.pass1_id,
+                             resolve_from_target));
         if (!cycle_active || !target_needs_before)
             continue;
 
-        PackageNode pass1 = plan.nodes.count(rule.pass1_id)
-                                ? plan.nodes[rule.pass1_id]
-                                : plan.nodes[rule.before];
+        PackageNode pass1 =
+            plan.nodes.count(rule.pass1_id) ? plan.nodes[rule.pass1_id] : plan.nodes[rule.before];
         pass1.node_id = rule.pass1_id;
         pass1.pass = 1;
 
@@ -722,8 +672,7 @@ BuildPlan DependencyResolver::resolve(
                 if (primary_seen && !all_invocations)
                     break;
                 primary_seen =
-                    inject_configure_flags(command, rule, all_invocations) ||
-                    primary_seen;
+                    inject_configure_flags(command, rule, all_invocations) || primary_seen;
             }
             if (primary_seen && !all_invocations)
                 break;
@@ -735,9 +684,10 @@ BuildPlan DependencyResolver::resolve(
             return dep == rule.target || resolve_id(dep, &before_node) == rule.target;
         };
 
-        pass1.dependencies.required.erase(
-            std::remove_if(pass1.dependencies.required.begin(), pass1.dependencies.required.end(), matches_target),
-            pass1.dependencies.required.end());
+        pass1.dependencies.required.erase(std::remove_if(pass1.dependencies.required.begin(),
+                                                         pass1.dependencies.required.end(),
+                                                         matches_target),
+                                          pass1.dependencies.required.end());
         pass1.dependencies.recommended.clear();
         pass1.dependencies.optional.clear();
 
@@ -765,12 +715,10 @@ BuildPlan DependencyResolver::resolve(
     std::unordered_set<std::string> needed;
     std::queue<std::string> worklist;
 
-    auto enqueue_dependencies =
-        [&](const PackageNode &node, std::queue<std::string> &queue)
+    auto enqueue_dependencies = [&](const PackageNode &node, std::queue<std::string> &queue)
     {
-        auto enqueue_list = [&](const std::vector<std::string> &list,
-                                const std::string &kind,
-                                bool required)
+        auto enqueue_list =
+            [&](const std::vector<std::string> &list, const std::string &kind, bool required)
         {
             for (const auto &dep : list)
             {
@@ -778,11 +726,8 @@ BuildPlan DependencyResolver::resolve(
                 if (resolved.empty())
                 {
                     const std::string message =
-                        "Unresolved " + kind + " reference '" + dep +
-                        "' from " + node.node_id;
-                    if (required &&
-                        !(config.mta.empty() &&
-                          is_server_mail_reference(dep)))
+                        "Unresolved " + kind + " reference '" + dep + "' from " + node.node_id;
+                    if (required && !(config.mta.empty() && is_server_mail_reference(dep)))
                         throw std::runtime_error(message);
                     plan.warnings.push_back(message);
                     continue;
@@ -790,8 +735,7 @@ BuildPlan DependencyResolver::resolve(
                 if (!plan.nodes.at(resolved).buildable)
                 {
                     plan.warnings.push_back(
-                        "Dependency reference '" + dep + "' from " +
-                        node.node_id +
+                        "Dependency reference '" + dep + "' from " + node.node_id +
                         " points to a non-buildable book section and was not scheduled.");
                     continue;
                 }
@@ -802,25 +746,17 @@ BuildPlan DependencyResolver::resolve(
 
         enqueue_list(node.dependencies.required, "required dependency", true);
         if (config.include_recommended)
-            enqueue_list(
-                node.dependencies.recommended,
-                "recommended dependency",
-                false);
+            enqueue_list(node.dependencies.recommended, "recommended dependency", false);
         if (config.include_optional)
-            enqueue_list(
-                node.dependencies.optional,
-                "optional dependency",
-                false);
+            enqueue_list(node.dependencies.optional, "optional dependency", false);
         // Post-install (runtime) dependencies are scheduled with the same
         // class rules but never add an ordering edge (see step 3).
-        enqueue_list(node.dependencies.runtime_required,
-                     "required runtime dependency", false);
+        enqueue_list(node.dependencies.runtime_required, "required runtime dependency", false);
         if (config.include_recommended)
-            enqueue_list(node.dependencies.runtime_recommended,
-                         "recommended runtime dependency", false);
+            enqueue_list(node.dependencies.runtime_recommended, "recommended runtime dependency",
+                         false);
         if (config.include_optional)
-            enqueue_list(node.dependencies.runtime_optional,
-                         "optional runtime dependency", false);
+            enqueue_list(node.dependencies.runtime_optional, "optional runtime dependency", false);
     };
 
     {
@@ -835,9 +771,9 @@ BuildPlan DependencyResolver::resolve(
         }
         if (!found_base)
         {
-            throw std::runtime_error(
-                "No " + std::string(base_book == BookSource::LFS ? "LFS" : "MLFS") +
-                " build steps were found; cannot create a base system plan.");
+            throw std::runtime_error("No " +
+                                     std::string(base_book == BookSource::LFS ? "LFS" : "MLFS") +
+                                     " build steps were found; cannot create a base system plan.");
         }
     }
 
@@ -851,8 +787,7 @@ BuildPlan DependencyResolver::resolve(
         std::string member_name;
         const std::size_t book_separator = sel.find(':');
         const std::size_t member_separator = sel.find(
-            kGroupMemberSeparator,
-            book_separator == std::string::npos ? 0 : book_separator + 1);
+            kGroupMemberSeparator, book_separator == std::string::npos ? 0 : book_separator + 1);
         if (member_separator != std::string::npos)
         {
             member_name = sel.substr(member_separator + 1);
@@ -860,26 +795,26 @@ BuildPlan DependencyResolver::resolve(
         }
         std::string resolved = resolve_id(sel);
         if (resolved.empty())
-            throw std::runtime_error("Selected package '" + sel + "' was not found in the loaded books.");
+            throw std::runtime_error("Selected package '" + sel +
+                                     "' was not found in the loaded books.");
         if (!plan.nodes.at(resolved).buildable)
-            throw std::runtime_error("Selected section '" + sel + "' has no executable build steps.");
+            throw std::runtime_error("Selected section '" + sel +
+                                     "' has no executable build steps.");
         if ((plan.nodes.at(resolved).book == BookSource::LFS ||
              plan.nodes.at(resolved).book == BookSource::MLFS) &&
             plan.nodes.at(resolved).book != base_book)
-            throw std::runtime_error(
-                "Selected package '" + sel + "' belongs to the inactive LFS/MLFS base; "
-                "choose the matching profile instead.");
+            throw std::runtime_error("Selected package '" + sel +
+                                     "' belongs to the inactive LFS/MLFS base; "
+                                     "choose the matching profile instead.");
         if (!member_name.empty())
         {
             const auto members = group_members(plan.nodes.at(resolved));
-            const bool known = std::any_of(
-                members.begin(), members.end(),
-                [&](const GroupMember &member)
-                { return member.name == member_name || member.label == member_name; });
+            const bool known =
+                std::any_of(members.begin(), members.end(), [&](const GroupMember &member)
+                            { return member.name == member_name || member.label == member_name; });
             if (!known)
-                throw std::runtime_error(
-                    "Selected package '" + raw_selection + "' names no member of " +
-                    resolved + ".");
+                throw std::runtime_error("Selected package '" + raw_selection +
+                                         "' names no member of " + resolved + ".");
             for (const GroupMember &member : members)
             {
                 if (member.name == member_name || member.label == member_name)
@@ -976,28 +911,17 @@ BuildPlan DependencyResolver::resolve(
             for (auto &step : xorg_node.steps)
             {
                 const bool writes_sudoers_dropin = std::any_of(
-                    step.commands.begin(),
-                    step.commands.end(),
-                    [](const std::string &command)
-                    {
-                        return command.find("/etc/sudoers.d") !=
-                               std::string::npos;
-                    });
+                    step.commands.begin(), step.commands.end(), [](const std::string &command)
+                    { return command.find("/etc/sudoers.d") != std::string::npos; });
                 if (!writes_sudoers_dropin)
                     continue;
 
                 const bool already_creates_dir = std::any_of(
-                    step.commands.begin(),
-                    step.commands.end(),
-                    [](const std::string &command)
-                    {
-                        return command.find("mkdir -p /etc/sudoers.d") !=
-                               std::string::npos;
-                    });
+                    step.commands.begin(), step.commands.end(), [](const std::string &command)
+                    { return command.find("mkdir -p /etc/sudoers.d") != std::string::npos; });
                 if (!already_creates_dir)
                 {
-                    step.commands.insert(
-                        step.commands.begin(), "mkdir -p /etc/sudoers.d");
+                    step.commands.insert(step.commands.begin(), "mkdir -p /etc/sudoers.d");
                 }
             }
         }
@@ -1024,10 +948,10 @@ BuildPlan DependencyResolver::resolve(
             std::string dep = resolve_id(raw, &node);
             if (dep.empty())
             {
-                if (config.mta.empty() &&
-                    is_server_mail_reference(raw))
+                if (config.mta.empty() && is_server_mail_reference(raw))
                     continue;
-                throw std::runtime_error("Unresolved dependency '" + raw + "' from " + node.node_id);
+                throw std::runtime_error("Unresolved dependency '" + raw + "' from " +
+                                         node.node_id);
             }
             if (!plan.nodes.at(dep).buildable)
                 continue;
@@ -1113,8 +1037,8 @@ BuildPlan DependencyResolver::resolve(
             return left_selected;
         return left > right;
     };
-    std::priority_queue<std::string, std::vector<std::string>, decltype(compare_ready)>
-        ready(compare_ready);
+    std::priority_queue<std::string, std::vector<std::string>, decltype(compare_ready)> ready(
+        compare_ready);
     for (const auto &[id, deg] : in_degree)
     {
         if (deg == 0)
@@ -1187,8 +1111,7 @@ BuildPlan DependencyResolver::resolve(
                 std::vector<std::string> soft_dependencies;
                 for (const auto &dependency : soft_deps[id])
                 {
-                    const bool optional_edge =
-                        optional_only_deps[id].count(dependency) != 0;
+                    const bool optional_edge = optional_only_deps[id].count(dependency) != 0;
                     if (optional_edge == optional_pass)
                         soft_dependencies.push_back(dependency);
                 }
@@ -1215,9 +1138,7 @@ BuildPlan DependencyResolver::resolve(
         }
         plan.warnings.push_back(
             "Dependency cycle relaxed: " + candidate + " is built before its " +
-            (optional_only_deps[candidate].count(dependency_to_drop)
-                 ? "optional"
-                 : "recommended") +
+            (optional_only_deps[candidate].count(dependency_to_drop) ? "optional" : "recommended") +
             " dependency " + dependency_to_drop + ".");
         soft_deps[candidate].erase(dependency_to_drop);
         optional_only_deps[candidate].erase(dependency_to_drop);
@@ -1244,13 +1165,11 @@ BuildPlan DependencyResolver::resolve(
         {
             std::unordered_map<std::string, int> state;
             std::vector<std::string> stack;
-            std::function<bool(const std::string &)> visit =
-                [&](const std::string &id) -> bool
+            std::function<bool(const std::string &)> visit = [&](const std::string &id) -> bool
             {
                 state[id] = 1;
                 stack.push_back(id);
-                std::vector<std::string> dependencies(
-                    hard_deps[id].begin(), hard_deps[id].end());
+                std::vector<std::string> dependencies(hard_deps[id].begin(), hard_deps[id].end());
                 std::sort(dependencies.begin(), dependencies.end());
                 for (const auto &dependency : dependencies)
                 {
@@ -1258,8 +1177,7 @@ BuildPlan DependencyResolver::resolve(
                         continue;
                     if (state[dependency] == 1)
                     {
-                        const auto first =
-                            std::find(stack.begin(), stack.end(), dependency);
+                        const auto first = std::find(stack.begin(), stack.end(), dependency);
                         cycle.assign(first, stack.end());
                         cycle.push_back(dependency);
                         return true;
@@ -1292,8 +1210,7 @@ BuildPlan DependencyResolver::resolve(
         for (const auto &id : blocked)
         {
             oss << "  - " << id << " <- ";
-            std::vector<std::string> dependencies(
-                hard_deps[id].begin(), hard_deps[id].end());
+            std::vector<std::string> dependencies(hard_deps[id].begin(), hard_deps[id].end());
             std::sort(dependencies.begin(), dependencies.end());
             for (const auto &dep : dependencies)
             {
@@ -1366,17 +1283,17 @@ BuildPlan DependencyResolver::resolve(
     {
         if (fully_selected.count(group_id))
             continue;
-        const bool needed_in_full = std::any_of(
-            needed.begin(), needed.end(),
-            [&](const std::string &id)
-            {
-                return id != group_id &&
-                       (hard_deps[id].count(group_id) || soft_deps[id].count(group_id));
-            });
+        const bool needed_in_full =
+            std::any_of(needed.begin(), needed.end(),
+                        [&](const std::string &id)
+                        {
+                            return id != group_id &&
+                                   (hard_deps[id].count(group_id) || soft_deps[id].count(group_id));
+                        });
         if (needed_in_full)
         {
-            plan.warnings.push_back(
-                group_id + " is built completely because other packages depend on it.");
+            plan.warnings.push_back(group_id +
+                                    " is built completely because other packages depend on it.");
             continue;
         }
         PackageNode &group = plan.nodes.at(group_id);
@@ -1392,15 +1309,16 @@ BuildPlan DependencyResolver::resolve(
             if (member.artifact_index >= 0)
                 (keep ? kept_artifacts : dropped_artifacts).insert(member.artifact_index);
         }
-        std::erase_if(group.steps, [&](const BuildStep &step)
-        {
-            if (!step.resume_unit.starts_with("package:"))
-                return false;
-            std::string file = step.resume_unit.substr(8);
-            if (const auto phase = file.find(":phase-"); phase != std::string::npos)
-                file.resize(phase);
-            return dropped_units.count(file) != 0;
-        });
+        std::erase_if(group.steps,
+                      [&](const BuildStep &step)
+                      {
+                          if (!step.resume_unit.starts_with("package:"))
+                              return false;
+                          std::string file = step.resume_unit.substr(8);
+                          if (const auto phase = file.find(":phase-"); phase != std::string::npos)
+                              file.resize(phase);
+                          return dropped_units.count(file) != 0;
+                      });
         std::vector<SourceArtifact> remaining_artifacts;
         for (std::size_t index = 0; index < group.artifacts.size(); ++index)
         {
@@ -1415,11 +1333,10 @@ BuildPlan DependencyResolver::resolve(
     std::map<std::string, PackageNode> filtered_nodes;
     for (const auto &id : plan.execution_order)
     {
-        std::set<std::string> resolved_dependencies(
-            hard_deps[id].begin(), hard_deps[id].end());
+        std::set<std::string> resolved_dependencies(hard_deps[id].begin(), hard_deps[id].end());
         resolved_dependencies.insert(soft_deps[id].begin(), soft_deps[id].end());
-        plan.nodes.at(id).resolved_dependencies.assign(
-            resolved_dependencies.begin(), resolved_dependencies.end());
+        plan.nodes.at(id).resolved_dependencies.assign(resolved_dependencies.begin(),
+                                                       resolved_dependencies.end());
         {
             PackageNode &planned = plan.nodes.at(id);
             std::set<std::string> runtime_dependencies;
@@ -1437,8 +1354,8 @@ BuildPlan DependencyResolver::resolve(
                 add_runtime(planned.dependencies.runtime_recommended);
             if (config.include_optional)
                 add_runtime(planned.dependencies.runtime_optional);
-            planned.resolved_runtime_dependencies.assign(
-                runtime_dependencies.begin(), runtime_dependencies.end());
+            planned.resolved_runtime_dependencies.assign(runtime_dependencies.begin(),
+                                                         runtime_dependencies.end());
         }
         filtered_nodes[id] = std::move(plan.nodes[id]);
     }

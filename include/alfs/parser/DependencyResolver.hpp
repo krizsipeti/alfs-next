@@ -1,8 +1,9 @@
 #pragma once
 #include "alfs/core/BuildPlan.hpp"
-#include "alfs/core/PackageNode.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/OptionalFlagRules.hpp"
+#include "alfs/core/PackageNode.hpp"
+
 #include <filesystem>
 #include <map>
 #include <string>
@@ -52,10 +53,10 @@ public:
     /// @param all_nodes Package nodes loaded from the books.
     /// @param config Profile and package-selection settings.
     /// @return Plan containing selected packages and their resolved direct dependencies.
-    /// @throws std::runtime_error If a dependency is missing, the profile is invalid, or a hard cycle exists.
-    core::BuildPlan resolve(
-        const std::vector<core::PackageNode> &all_nodes,
-        const core::DistroConfig &config) const;
+    /// @throws std::runtime_error If a dependency is missing, the profile is invalid, or a hard
+    /// cycle exists.
+    core::BuildPlan resolve(const std::vector<core::PackageNode> &all_nodes,
+                            const core::DistroConfig &config) const;
 
 private:
     std::vector<CycleBreakRule> cycle_rules_;

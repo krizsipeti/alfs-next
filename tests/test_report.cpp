@@ -3,9 +3,11 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/BuildReport.hpp"
-#include "alfs/runner/Executor.hpp"
 #include "alfs/runner/BuildStatus.hpp"
+#include "alfs/runner/Executor.hpp"
+
 #include <nlohmann/json.hpp>
+
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -44,8 +46,7 @@ struct TemporaryDirectory
     {
         path = std::filesystem::temp_directory_path() /
                ("alfs-next-report-" +
-                std::to_string(
-                    std::chrono::steady_clock::now().time_since_epoch().count()));
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(path);
     }
 
@@ -90,8 +91,7 @@ alfs::core::BuildPlan make_plan(const std::vector<std::string> &node_ids)
 /// @param directory Temporary directory reserved for the test.
 /// @return Build options whose paths are contained under the directory.
 /// @throws None.
-alfs::runner::BuildOptions make_options(
-    const std::filesystem::path &directory)
+alfs::runner::BuildOptions make_options(const std::filesystem::path &directory)
 {
     alfs::runner::BuildOptions options;
     options.rootfs_dir = directory / "rootfs";
@@ -107,25 +107,22 @@ alfs::runner::BuildOptions make_options(
 /// @param packages Per-node checkpoint entries.
 /// @return No value.
 /// @throws std::runtime_error If the checkpoint cannot be written.
-void write_checkpoint(
-    const alfs::runner::BuildOptions &options,
-    const alfs::core::BuildPlan &plan,
-    const nlohmann::json &packages)
+void write_checkpoint(const alfs::runner::BuildOptions &options, const alfs::core::BuildPlan &plan,
+                      const nlohmann::json &packages)
 {
     const auto normalized = alfs::runner::normalize_build_options(options);
     std::filesystem::create_directories(normalized.log_dir);
-    const nlohmann::json checkpoint = {
-        {"version", 7},
-        {"rootfs", normalized.rootfs_dir.string()},
-        {"sources", normalized.sources_dir.string()},
-        {"profile", plan.profile},
-        {"target_arch", plan.target_arch},
-        {"init_system", plan.init_system},
-        {"host_requirements_passed", true},
-        {"bootstrap_completed", true},
-        {"chroot_setup_completed", true},
-        {"system_config_completed", true},
-        {"packages", packages}};
+    const nlohmann::json checkpoint = {{"version", 7},
+                                       {"rootfs", normalized.rootfs_dir.string()},
+                                       {"sources", normalized.sources_dir.string()},
+                                       {"profile", plan.profile},
+                                       {"target_arch", plan.target_arch},
+                                       {"init_system", plan.init_system},
+                                       {"host_requirements_passed", true},
+                                       {"bootstrap_completed", true},
+                                       {"chroot_setup_completed", true},
+                                       {"system_config_completed", true},
+                                       {"packages", packages}};
     std::ofstream output(normalized.log_dir / "build-state.json");
     if (!output)
         throw std::runtime_error("Unable to create report test checkpoint.");
@@ -140,9 +137,8 @@ void write_checkpoint(
 /// @param node_id Identifier to locate.
 /// @return Matching report entry.
 /// @throws std::runtime_error If no matching entry exists.
-const alfs::runner::BuildReportEntry &find_entry(
-    const alfs::runner::BuildReport &report,
-    const std::string &node_id)
+const alfs::runner::BuildReportEntry &find_entry(const alfs::runner::BuildReport &report,
+                                                 const std::string &node_id)
 {
     for (const auto &entry : report.nodes)
     {
@@ -162,30 +158,24 @@ void test_executor_records_metrics_and_preserves_resume_hashes()
     auto options = make_options(temporary.path);
     std::filesystem::create_directories(options.rootfs_dir / "etc");
     std::filesystem::create_directories(options.rootfs_dir / "sources");
-    std::filesystem::create_directory_symlink(
-        "/proc", options.rootfs_dir / "proc");
+    std::filesystem::create_directory_symlink("/proc", options.rootfs_dir / "proc");
 
     alfs::core::BuildPlan plan;
     plan.profile = "lfs";
     plan.host_requirements_book = "lfs";
-    plan.host_requirements_script =
-        "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
     alfs::core::PackageNode package;
     package.node_id = "test:metrics";
     package.name = "Metrics package";
     package.context = alfs::core::ExecContext::HostCrossUser;
-    package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"printf x >> \"$LFS/etc/report-marker\""},
-        false});
+    package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"printf x >> \"$LFS/etc/report-marker\""}, false});
     plan.execution_order.push_back(package.node_id);
     plan.nodes.emplace(package.node_id, package);
-    const std::string original_hash =
-        plan.nodes.at(package.node_id).compute_node_hash();
+    const std::string original_hash = plan.nodes.at(package.node_id).compute_node_hash();
 
     alfs::runner::Executor executor(options);
-    require(executor.execute_plan(plan),
-            "Package should complete with a symlink-heavy rootfs.");
+    require(executor.execute_plan(plan), "Package should complete with a symlink-heavy rootfs.");
 
     nlohmann::json checkpoint;
     {
@@ -199,14 +189,12 @@ void test_executor_records_metrics_and_preserves_resume_hashes()
             "Recorded metrics must not alter the content-addressed node hash.");
     require(state["elapsed_seconds"].is_number_integer(),
             "Completed package should record integer elapsed_seconds.");
-    require(state["disk_delta_mb"].is_number() &&
-                state["disk_delta_mb"].get<double>() > 0.0,
+    require(state["disk_delta_mb"].is_number() && state["disk_delta_mb"].get<double>() > 0.0,
             "Completed package should record a positive rootfs disk delta.");
     require(std::filesystem::is_symlink(options.rootfs_dir / "proc"),
             "Rootfs measurement must leave symlinked proc entries untouched.");
 
-    const auto report =
-        alfs::runner::generate_build_report(plan, options);
+    const auto report = alfs::runner::generate_build_report(plan, options);
     require(find_entry(report, "test:metrics").actual_disk_delta_mb.has_value(),
             "Report should expose recorded package disk deltas.");
 
@@ -214,13 +202,11 @@ void test_executor_records_metrics_and_preserves_resume_hashes()
     alfs::runner::Executor resumed_executor(options);
     require(resumed_executor.execute_plan(plan),
             "Unchanged package should remain resumable after metric recording.");
-    std::ifstream resumed_input(
-        alfs::runner::normalize_build_options(options).log_dir /
-        "build-state.json");
+    std::ifstream resumed_input(alfs::runner::normalize_build_options(options).log_dir /
+                                "build-state.json");
     nlohmann::json resumed_checkpoint;
     resumed_input >> resumed_checkpoint;
-    require(resumed_checkpoint["packages"]["test:metrics"]["node_hash"] ==
-                original_hash &&
+    require(resumed_checkpoint["packages"]["test:metrics"]["node_hash"] == original_hash &&
                 resumed_checkpoint["packages"]["test:metrics"]["elapsed_seconds"] ==
                     state["elapsed_seconds"],
             "Resume should preserve the completed node hash and recorded metrics.");
@@ -245,32 +231,26 @@ void test_executor_records_failed_package_metrics()
     alfs::core::BuildPlan plan;
     plan.profile = "lfs";
     plan.host_requirements_book = "lfs";
-    plan.host_requirements_script =
-        "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
     alfs::core::PackageNode package;
     package.node_id = "test:failed-metrics";
     package.name = "Failed metrics package";
     package.context = alfs::core::ExecContext::HostCrossUser;
-    package.steps.push_back({
-        alfs::core::CommandRole::Build,
-        {"printf partial > \"$LFS/etc/partial-install\"; false"},
-        false});
+    package.steps.push_back({alfs::core::CommandRole::Build,
+                             {"printf partial > \"$LFS/etc/partial-install\"; false"},
+                             false});
     plan.execution_order.push_back(package.node_id);
     plan.nodes.emplace(package.node_id, package);
 
     alfs::runner::Executor executor(options);
-    require(!executor.execute_plan(plan),
-            "Deliberately failing package should report failure.");
+    require(!executor.execute_plan(plan), "Deliberately failing package should report failure.");
     const auto normalized = alfs::runner::normalize_build_options(options);
     std::ifstream input(normalized.log_dir / "build-state.json");
     nlohmann::json checkpoint;
     input >> checkpoint;
-    const auto &state =
-        checkpoint["packages"]["test:failed-metrics"];
-    require(state["status"] == "failed" &&
-                state["elapsed_seconds"].is_number_integer() &&
-                state["disk_delta_mb"].is_number() &&
-                state["disk_delta_mb"].get<double>() > 0.0,
+    const auto &state = checkpoint["packages"]["test:failed-metrics"];
+    require(state["status"] == "failed" && state["elapsed_seconds"].is_number_integer() &&
+                state["disk_delta_mb"].is_number() && state["disk_delta_mb"].get<double>() > 0.0,
             "Failed package should checkpoint elapsed time and rootfs disk delta.");
 }
 
@@ -282,11 +262,8 @@ void test_report_calibrates_sbu_and_handles_legacy_entries()
 {
     TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
-    auto plan = make_plan({
-        "mlfs:ch-tools-binutils-pass1",
-        "mlfs:package-fast",
-        "mlfs:package-slow",
-        "mlfs:legacy-package"});
+    auto plan = make_plan({"mlfs:ch-tools-binutils-pass1", "mlfs:package-fast", "mlfs:package-slow",
+                           "mlfs:legacy-package"});
     plan.nodes.at("mlfs:ch-tools-binutils-pass1").estimated_sbu = 1.0;
     plan.nodes.at("mlfs:package-fast").estimated_sbu = 0.5;
     plan.nodes.at("mlfs:package-slow").estimated_sbu = 2.0;
@@ -296,24 +273,19 @@ void test_report_calibrates_sbu_and_handles_legacy_entries()
 
     nlohmann::json packages = nlohmann::json::object();
     packages["mlfs:ch-tools-binutils-pass1"] = {
-        {"status", "completed"}, {"elapsed_seconds", 100},
-        {"disk_delta_mb", 12.5}};
+        {"status", "completed"}, {"elapsed_seconds", 100}, {"disk_delta_mb", 12.5}};
     packages["mlfs:package-fast"] = {
-        {"status", "completed"}, {"elapsed_seconds", 50},
-        {"disk_delta_mb", -2.0}};
+        {"status", "completed"}, {"elapsed_seconds", 50}, {"disk_delta_mb", -2.0}};
     packages["mlfs:package-slow"] = {
-        {"status", "failed"}, {"elapsed_seconds", 300},
-        {"disk_delta_mb", 10.0}};
+        {"status", "failed"}, {"elapsed_seconds", 300}, {"disk_delta_mb", 10.0}};
     packages["mlfs:legacy-package"] = {{"status", "completed"}};
     write_checkpoint(options, plan, packages);
 
-    const auto report =
-        alfs::runner::generate_build_report(plan, options);
+    const auto report = alfs::runner::generate_build_report(plan, options);
     require(report.measured_sbu_seconds == 100.0,
             "MLFS Binutils pass 1 duration should calibrate one SBU.");
     require(find_entry(report, "mlfs:package-fast").actual_sbu.has_value() &&
-                std::abs(*find_entry(report, "mlfs:package-fast").actual_sbu -
-                         0.5) < 1e-9,
+                std::abs(*find_entry(report, "mlfs:package-fast").actual_sbu - 0.5) < 1e-9,
             "Downstream actual SBU should use the measured baseline.");
     require(!find_entry(report, "mlfs:legacy-package").actual_sbu &&
                 !find_entry(report, "mlfs:legacy-package").elapsed_seconds &&
@@ -323,19 +295,15 @@ void test_report_calibrates_sbu_and_handles_legacy_entries()
             "Report should count completed nodes and all planned nodes.");
     require(report.slowest_nodes.size() == 3 &&
                 report.slowest_nodes[0].node_id == "mlfs:package-slow" &&
-                report.slowest_nodes[1].node_id ==
-                    "mlfs:ch-tools-binutils-pass1",
+                report.slowest_nodes[1].node_id == "mlfs:ch-tools-binutils-pass1",
             "Slowest nodes should be ranked by descending wall-clock duration.");
-    require(report.total_actual_sbu.has_value() &&
-                std::abs(*report.total_actual_sbu - 4.5) < 1e-9,
+    require(report.total_actual_sbu.has_value() && std::abs(*report.total_actual_sbu - 4.5) < 1e-9,
             "Total actual SBU should sum entries with recorded durations.");
     require(report.total_actual_disk_mb.has_value() &&
                 std::abs(*report.total_actual_disk_mb - 20.5) < 1e-9,
             "Total actual disk delta should retain signed package changes.");
-    const std::string formatted =
-        alfs::runner::format_build_report(report, true);
-    require(formatted.find("Measured 1 SBU baseline: 0h 1m 40s") !=
-                std::string::npos &&
+    const std::string formatted = alfs::runner::format_build_report(report, true);
+    require(formatted.find("Measured 1 SBU baseline: 0h 1m 40s") != std::string::npos &&
                 formatted.find("mlfs:package-slow") != std::string::npos &&
                 formatted.find("Act Disk") != std::string::npos,
             "Formatted report should include baseline, slowest nodes, and full table.");
@@ -350,15 +318,12 @@ void test_report_without_checkpoint()
     TemporaryDirectory temporary;
     const auto options = make_options(temporary.path);
     const auto plan = make_plan({"lfs:pending"});
-    const auto report =
-        alfs::runner::generate_build_report(plan, options);
+    const auto report = alfs::runner::generate_build_report(plan, options);
     require(report.total_count == 1 && report.completed_count == 0 &&
-                report.nodes[0].status == "pending" &&
-                !report.nodes[0].elapsed_seconds &&
+                report.nodes[0].status == "pending" && !report.nodes[0].elapsed_seconds &&
                 !report.total_actual_sbu,
             "Missing checkpoint should produce a pending report without actual metrics.");
-    require(alfs::runner::format_build_report(report).find(
-                "not yet measured") != std::string::npos,
+    require(alfs::runner::format_build_report(report).find("not yet measured") != std::string::npos,
             "Missing checkpoint output should describe the unmeasured baseline.");
 }
 } // namespace

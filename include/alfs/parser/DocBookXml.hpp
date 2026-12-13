@@ -1,11 +1,11 @@
 #pragma once
 
+#include <pugixml.hpp>
+
 #include <filesystem>
 #include <set>
 #include <string>
 #include <string_view>
-
-#include <pugixml.hpp>
 
 namespace alfs::parser
 {
@@ -18,9 +18,7 @@ namespace alfs::parser::DocBookXml
 /// @param node XML node to inspect.
 /// @param init_system Active init-system identifier.
 /// @return True when all revision ancestors permit the node.
-[[nodiscard]] bool matches_revision(
-    const pugi::xml_node &node,
-    std::string_view init_system);
+[[nodiscard]] bool matches_revision(const pugi::xml_node &node, std::string_view init_system);
 
 /// @brief Checks whether an XML node belongs to an admonition element.
 /// @param node XML node to inspect.
@@ -31,9 +29,7 @@ namespace alfs::parser::DocBookXml
 /// @param node XML node to inspect.
 /// @param stop_at Ancestor at which traversal stops.
 /// @return True when an admonition ancestor exists.
-[[nodiscard]] bool is_in_admonition(
-    const pugi::xml_node &node,
-    const pugi::xml_node &stop_at);
+[[nodiscard]] bool is_in_admonition(const pugi::xml_node &node, const pugi::xml_node &stop_at);
 
 /// @brief Collects text recursively with revision and optional admonition filtering.
 /// @param node XML node whose descendants are collected.
@@ -41,11 +37,8 @@ namespace alfs::parser::DocBookXml
 /// @param out Destination receiving collected text.
 /// @param skip_admonitions Whether admonition elements should be excluded.
 /// @throws None.
-void collect_text_recursive(
-    const pugi::xml_node &node,
-    std::string_view init_system,
-    std::string &out,
-    bool skip_admonitions = false);
+void collect_text_recursive(const pugi::xml_node &node, std::string_view init_system,
+                            std::string &out, bool skip_admonitions = false);
 
 /// @brief Expands installation-role xi:include nodes.
 /// @param xml XML document text to expand.
@@ -53,9 +46,8 @@ void collect_text_recursive(
 /// @param entities Entity resolver used for included XML.
 /// @return XML text with installation includes expanded.
 /// @throws std::runtime_error If an include is missing, cyclic, unreadable, or invalid.
-std::string expand_installation_xincludes(
-    const std::string &xml,
-    const std::filesystem::path &source_path,
-    const EntityResolver &entities);
+std::string expand_installation_xincludes(const std::string &xml,
+                                          const std::filesystem::path &source_path,
+                                          const EntityResolver &entities);
 
 } // namespace alfs::parser::DocBookXml

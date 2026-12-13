@@ -1,11 +1,13 @@
 #include "alfs/parser/BookFetcher.hpp"
+
+#include <array>
+#include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
-#include <array>
-#include <cerrno>
-#include <cstdio>
+
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -87,12 +89,11 @@ void require_success(const std::vector<std::string> &args, const std::string &me
 
 std::vector<BookRepoSpec> BookFetcher::default_repos(const core::DistroConfig &cfg)
 {
-    return {
-        {"LFS", cfg.lfs_dir, cfg.lfs_repo, cfg.lfs_branch},
-        {"MLFS", cfg.mlfs_dir, cfg.mlfs_repo, "multilib"},
-        {"BLFS", cfg.blfs_dir, cfg.blfs_repo, cfg.blfs_branch},
-        {"GLFS", cfg.glfs_dir, cfg.glfs_repo, cfg.glfs_branch},
-        {"SLFS", cfg.slfs_dir, cfg.slfs_repo, cfg.slfs_branch}};
+    return {{"LFS", cfg.lfs_dir, cfg.lfs_repo, cfg.lfs_branch},
+            {"MLFS", cfg.mlfs_dir, cfg.mlfs_repo, "multilib"},
+            {"BLFS", cfg.blfs_dir, cfg.blfs_repo, cfg.blfs_branch},
+            {"GLFS", cfg.glfs_dir, cfg.glfs_repo, cfg.glfs_branch},
+            {"SLFS", cfg.slfs_dir, cfg.slfs_repo, cfg.slfs_branch}};
 }
 
 void BookFetcher::sync_all(const core::DistroConfig &cfg, bool update_existing)
@@ -115,7 +116,8 @@ void BookFetcher::sync_repo(const BookRepoSpec &repo, bool update_existing)
     {
         if (!repo.branch.empty())
         {
-            auto switched = run_process({"git", "-C", repo.target_dir, "switch", repo.branch}, true);
+            auto switched =
+                run_process({"git", "-C", repo.target_dir, "switch", repo.branch}, true);
             if (switched.status != 0)
             {
                 const auto local_branch = run_process(
@@ -123,8 +125,9 @@ void BookFetcher::sync_repo(const BookRepoSpec &repo, bool update_existing)
                 if (local_branch.status != 0 || !local_branch.output.empty())
                     throw std::runtime_error("Unable to switch " + repo.name + " to branch '" +
                                              repo.branch + "': " + switched.output);
-                auto fetched = run_process({"git", "-C", repo.target_dir, "fetch", "--depth", "1",
-                                            "origin", repo.branch}, true);
+                auto fetched = run_process(
+                    {"git", "-C", repo.target_dir, "fetch", "--depth", "1", "origin", repo.branch},
+                    true);
                 if (fetched.status != 0)
                     throw std::runtime_error("Failed to fetch branch " + repo.branch + " for " +
                                              repo.name + ": " + fetched.output);
@@ -147,8 +150,8 @@ void BookFetcher::sync_repo(const BookRepoSpec &repo, bool update_existing)
     }
     else
     {
-        std::cout << "[" << repo.name << "] Cloning " << repo.repo_url
-                  << " -> " << repo.target_dir << "...\n";
+        std::cout << "[" << repo.name << "] Cloning " << repo.repo_url << " -> " << repo.target_dir
+                  << "...\n";
         if (target.has_parent_path())
         {
             fs::create_directories(target.parent_path());
@@ -179,10 +182,11 @@ void BookFetcher::validate_repositories(const core::DistroConfig &cfg)
         if (!fs::exists(fs::path(repo.target_dir) / ".git"))
             throw std::runtime_error(repo.name + " must be fetched from branch '" + repo.branch +
                                      "' for profile " + cfg.profile + ".");
-        const auto result = run_process(
-            {"git", "-C", repo.target_dir, "branch", "--show-current"}, true);
+        const auto result =
+            run_process({"git", "-C", repo.target_dir, "branch", "--show-current"}, true);
         if (result.status != 0)
-            throw std::runtime_error("Unable to inspect the checked-out branch for " + repo.name + ".");
+            throw std::runtime_error("Unable to inspect the checked-out branch for " + repo.name +
+                                     ".");
         std::string branch = result.output;
         while (!branch.empty() && (branch.back() == '\n' || branch.back() == '\r'))
             branch.pop_back();
@@ -195,8 +199,7 @@ void BookFetcher::validate_repositories(const core::DistroConfig &cfg)
 
 std::string BookFetcher::current_revision(const BookRepoSpec &repo)
 {
-    const auto result = run_process(
-        {"git", "-C", repo.target_dir, "rev-parse", "HEAD"}, true);
+    const auto result = run_process({"git", "-C", repo.target_dir, "rev-parse", "HEAD"}, true);
     if (result.status != 0)
         throw std::runtime_error("Unable to read the current revision for " + repo.name + ".");
     std::string revision = result.output;

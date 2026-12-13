@@ -1,11 +1,14 @@
 #include "alfs/runner/InstalledDatabase.hpp"
+
 #include "alfs/core/SourceArtifact.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <fstream>
 #include <string_view>
 #include <system_error>
+
 #include <unistd.h>
 
 namespace alfs::runner
@@ -56,9 +59,9 @@ std::string find_version_token(std::string_view text)
 std::string archive_stem(std::string_view filename)
 {
     std::string stem(filename);
-    constexpr std::array<std::string_view, 9> suffixes = {
-        ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz",
-        ".tar.lzma", ".tgz", ".zip", ".tar"};
+    constexpr std::array<std::string_view, 9> suffixes = {".tar.gz",  ".tar.xz", ".tar.bz2",
+                                                          ".tar.zst", ".tar.lz", ".tar.lzma",
+                                                          ".tgz",     ".zip",    ".tar"};
     for (const std::string_view suffix : suffixes)
     {
         if (stem.ends_with(suffix))
@@ -76,8 +79,7 @@ std::string archive_stem(std::string_view filename)
 /// @param rootfs_dir Target root filesystem directory.
 /// @return Path to `var/lib/alfs/installed.json` under rootfs_dir.
 /// @throws None.
-std::filesystem::path installed_db_path(
-    const std::filesystem::path &rootfs_dir)
+std::filesystem::path installed_db_path(const std::filesystem::path &rootfs_dir)
 {
     return rootfs_dir / "var" / "lib" / "alfs" / "installed.json";
 }
@@ -87,8 +89,7 @@ std::filesystem::path installed_db_path(
 /// @param rootfs_dir Target root filesystem directory.
 /// @return Parsed database or a default database if no file exists.
 /// @throws std::runtime_error If the existing database cannot be opened or parsed.
-InstalledDatabase load_installed_database(
-    const std::filesystem::path &rootfs_dir)
+InstalledDatabase load_installed_database(const std::filesystem::path &rootfs_dir)
 {
     const std::filesystem::path path = installed_db_path(rootfs_dir);
     if (!std::filesystem::exists(path))
@@ -96,15 +97,13 @@ InstalledDatabase load_installed_database(
 
     std::ifstream input(path);
     if (!input)
-        throw std::runtime_error(
-            "Cannot read installed package database: " + path.string());
+        throw std::runtime_error("Cannot read installed package database: " + path.string());
 
     nlohmann::json contents;
     input >> contents;
     if (!contents.is_object())
-        throw std::runtime_error(
-            "Installed package database must contain a JSON object: " +
-            path.string());
+        throw std::runtime_error("Installed package database must contain a JSON object: " +
+                                 path.string());
     return contents.get<InstalledDatabase>();
 }
 
@@ -113,30 +112,25 @@ InstalledDatabase load_installed_database(
 /// @param rootfs_dir Target root filesystem directory.
 /// @param db Database contents to persist.
 /// @throws std::runtime_error If the database cannot be written or replaced.
-void save_installed_database(
-    const std::filesystem::path &rootfs_dir,
-    const InstalledDatabase &db)
+void save_installed_database(const std::filesystem::path &rootfs_dir, const InstalledDatabase &db)
 {
     const std::filesystem::path path = installed_db_path(rootfs_dir);
     std::filesystem::create_directories(path.parent_path());
     const std::filesystem::path temporary_path =
-        path.string() + ".tmp-" +
-        std::to_string(static_cast<long long>(getpid()));
+        path.string() + ".tmp-" + std::to_string(static_cast<long long>(getpid()));
 
     std::ofstream output(temporary_path, std::ios::trunc);
     if (!output)
-        throw std::runtime_error(
-            "Cannot write installed package database: " +
-            temporary_path.string());
+        throw std::runtime_error("Cannot write installed package database: " +
+                                 temporary_path.string());
     output << nlohmann::json(db).dump(2) << '\n';
     output.close();
     if (!output)
     {
         std::error_code cleanup_error;
         std::filesystem::remove(temporary_path, cleanup_error);
-        throw std::runtime_error(
-            "Failed while writing installed package database: " +
-            temporary_path.string());
+        throw std::runtime_error("Failed while writing installed package database: " +
+                                 temporary_path.string());
     }
 
     std::error_code rename_error;
@@ -145,9 +139,8 @@ void save_installed_database(
     {
         std::error_code cleanup_error;
         std::filesystem::remove(temporary_path, cleanup_error);
-        throw std::runtime_error(
-            "Unable to update installed package database: " +
-            rename_error.message());
+        throw std::runtime_error("Unable to update installed package database: " +
+                                 rename_error.message());
     }
 }
 
@@ -166,11 +159,8 @@ std::string infer_node_version(const core::PackageNode &node)
         return version;
 
     const auto primary_archive = std::find_if(
-        node.artifacts.begin(), node.artifacts.end(),
-        [](const core::SourceArtifact &artifact)
-        {
-            return !artifact.is_patch && !artifact.filename.empty();
-        });
+        node.artifacts.begin(), node.artifacts.end(), [](const core::SourceArtifact &artifact)
+        { return !artifact.is_patch && !artifact.filename.empty(); });
     if (primary_archive == node.artifacts.end())
         return {};
 

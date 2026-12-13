@@ -4,7 +4,9 @@
 #include "alfs/runner/PackageManifest.hpp"
 #include "alfs/runner/PackageRemoval.hpp"
 #include "alfs/runner/TargetSystem.hpp"
+
 #include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -14,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -76,7 +79,8 @@ bool throws(Action action)
 /// @return Zero when all assertions pass.
 int main()
 {
-    const fs::path root = fs::temp_directory_path() /
+    const fs::path root =
+        fs::temp_directory_path() /
         ("alfs-next-removal-" +
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const fs::path rootfs = root / "rootfs";
@@ -92,7 +96,9 @@ int main()
     write_file(rootfs / "usr/share/a/edited", "original");
 
     const auto sha = [&](const std::string &path)
-    { return compute_file_sha256(rootfs / path.substr(1)); };
+    {
+        return compute_file_sha256(rootfs / path.substr(1));
+    };
 
     PackageManifest liba{"blfs:liba", "h1", {}};
     liba.files = {
@@ -103,9 +109,9 @@ int main()
         {"/usr/share/shared/file", "file", 6, 0644, 0, 0, sha("/usr/share/shared/file"), "", false},
         {"/etc/shells", "file", 17, 0644, 0, 0, sha("/etc/shells"), "", true}};
     PackageManifest app{"blfs:app", "h2", {}};
-    app.files = {
-        {"/usr/bin/app", "file", 3, 0755, 0, 0, sha("/usr/bin/app"), "", false},
-        {"/usr/share/shared/file", "file", 6, 0644, 0, 0, sha("/usr/share/shared/file"), "", false}};
+    app.files = {{"/usr/bin/app", "file", 3, 0755, 0, 0, sha("/usr/bin/app"), "", false},
+                 {"/usr/share/shared/file", "file", 6, 0644, 0, 0, sha("/usr/share/shared/file"),
+                  "", false}};
     // liba still sits where older releases kept manifests (the build logs);
     // app is already in the in-target store next to installed.json.
     save_package_manifest(liba, legacy_package_manifest_path(logs, "blfs:liba"));
@@ -124,9 +130,10 @@ int main()
 
     {
         std::ofstream checkpoint(logs / "build-state.json");
-        checkpoint << nlohmann::json{
-            {"packages", {{"blfs:liba", {{"status", "completed"}}},
-                          {"blfs:app", {{"status", "completed"}}}}}}.dump();
+        checkpoint << nlohmann::json{{"packages",
+                                      {{"blfs:liba", {{"status", "completed"}}},
+                                       {"blfs:app", {{"status", "completed"}}}}}}
+                          .dump();
     }
 
     RemovalOptions options;
@@ -190,9 +197,9 @@ int main()
 
     // Legacy manifests without the preexisting flag still load.
     {
-        const nlohmann::json legacy = {{"path", "/x"}, {"type", "file"}, {"size", 1},
-                                       {"mode", 420}, {"uid", 0}, {"gid", 0},
-                                       {"sha256", ""}, {"symlink_target", ""}};
+        const nlohmann::json legacy = {
+            {"path", "/x"}, {"type", "file"}, {"size", 1},    {"mode", 420},
+            {"uid", 0},     {"gid", 0},       {"sha256", ""}, {"symlink_target", ""}};
         assert(!legacy.get<TrackedFile>().preexisting);
     }
 
@@ -263,12 +270,9 @@ int main()
                staged_args.end());
         const NamespaceJail live("/", {}, "/var/tmp/alfs-sources", true);
         const auto live_args = live.namespace_arguments(alfs::core::ExecContext::ChrootRoot);
-        assert(std::find(live_args.begin(), live_args.end(), "--unshare-user") ==
-               live_args.end());
-        assert(std::find(live_args.begin(), live_args.end(), "--unshare-all") ==
-               live_args.end());
-        assert(std::find(live_args.begin(), live_args.end(), "--unshare-net") !=
-               live_args.end());
+        assert(std::find(live_args.begin(), live_args.end(), "--unshare-user") == live_args.end());
+        assert(std::find(live_args.begin(), live_args.end(), "--unshare-all") == live_args.end());
+        assert(std::find(live_args.begin(), live_args.end(), "--unshare-net") != live_args.end());
         assert(throws([&]
                       { (void)live.namespace_arguments(alfs::core::ExecContext::HostCrossUser); }));
     }
@@ -292,12 +296,10 @@ int main()
         const RootfsSnapshot staged = take_rootfs_snapshot(tree, sources);
         assert(staged.count("/usr/bin/tool") && staged.count("/proc") &&
                !staged.count("/proc/1/status") && !staged.count("/run/lock/x") &&
-               !staged.count("/var/lib/alfs/installed.json") &&
-               staged.count("/home/user/notes") && staged.count("/var/log/messages") &&
-               !staged.count("/sources/pkg-1.0/configure"));
+               !staged.count("/var/lib/alfs/installed.json") && staged.count("/home/user/notes") &&
+               staged.count("/var/log/messages") && !staged.count("/sources/pkg-1.0/configure"));
 
-        const RootfsSnapshot live =
-            take_rootfs_snapshot(tree, sources, snapshot_scope_for(true));
+        const RootfsSnapshot live = take_rootfs_snapshot(tree, sources, snapshot_scope_for(true));
         assert(live.count("/usr/bin/tool") && live.count("/home") &&
                !live.count("/home/user/notes") && !live.count("/var/log/messages") &&
                live.count("/var/log/kea") && live.count("/var/lib/pkg/state"));

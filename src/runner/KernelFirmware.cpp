@@ -1,9 +1,11 @@
 #include "alfs/runner/KernelFirmware.hpp"
+
 #include "alfs/runner/HttpDownload.hpp"
+
 #include <atomic>
 #include <cerrno>
-#include <cstring>
 #include <cstddef>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -15,6 +17,7 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
 #include <unistd.h>
 
 namespace alfs::runner
@@ -46,36 +49,29 @@ constexpr std::string_view kGitLabFirmwareRaw =
 void validate_firmware_entry(std::string_view entry)
 {
     if (entry.empty())
-        throw std::runtime_error(
-            "Invalid CONFIG_EXTRA_FIRMWARE entry: entry is empty.");
+        throw std::runtime_error("Invalid CONFIG_EXTRA_FIRMWARE entry: entry is empty.");
     if (entry.front() == '/')
-        throw std::runtime_error(
-            "Invalid CONFIG_EXTRA_FIRMWARE entry '" + std::string(entry) +
-            "': absolute paths are not allowed.");
+        throw std::runtime_error("Invalid CONFIG_EXTRA_FIRMWARE entry '" + std::string(entry) +
+                                 "': absolute paths are not allowed.");
     if (entry.find('\\') != std::string_view::npos)
-        throw std::runtime_error(
-            "Invalid CONFIG_EXTRA_FIRMWARE entry '" + std::string(entry) +
-            "': backslashes are not allowed.");
+        throw std::runtime_error("Invalid CONFIG_EXTRA_FIRMWARE entry '" + std::string(entry) +
+                                 "': backslashes are not allowed.");
     if (entry.find('\0') != std::string_view::npos)
-        throw std::runtime_error(
-            "Invalid CONFIG_EXTRA_FIRMWARE entry: NUL bytes are not allowed.");
+        throw std::runtime_error("Invalid CONFIG_EXTRA_FIRMWARE entry: NUL bytes are not allowed.");
 
     std::size_t component_start = 0;
     while (component_start <= entry.size())
     {
         const std::size_t slash = entry.find('/', component_start);
-        const std::size_t component_end =
-            slash == std::string_view::npos ? entry.size() : slash;
+        const std::size_t component_end = slash == std::string_view::npos ? entry.size() : slash;
         const std::string_view component =
             entry.substr(component_start, component_end - component_start);
         if (component.empty())
-            throw std::runtime_error(
-                "Invalid CONFIG_EXTRA_FIRMWARE entry '" + std::string(entry) +
-                "': empty path components are not allowed.");
+            throw std::runtime_error("Invalid CONFIG_EXTRA_FIRMWARE entry '" + std::string(entry) +
+                                     "': empty path components are not allowed.");
         if (component == "." || component == "..")
-            throw std::runtime_error(
-                "Invalid CONFIG_EXTRA_FIRMWARE entry '" + std::string(entry) +
-                "': '.' and '..' path components are not allowed.");
+            throw std::runtime_error("Invalid CONFIG_EXTRA_FIRMWARE entry '" + std::string(entry) +
+                                     "': '.' and '..' path components are not allowed.");
         if (slash == std::string_view::npos)
             break;
         component_start = slash + 1;
@@ -119,12 +115,9 @@ std::string unquote_config_value(std::string_view value)
 /// @param candidate Candidate path to test.
 /// @return True when candidate equals base or lies beneath it.
 /// @throws None.
-bool is_path_under(
-    const std::filesystem::path &base,
-    const std::filesystem::path &candidate)
+bool is_path_under(const std::filesystem::path &base, const std::filesystem::path &candidate)
 {
-    const std::filesystem::path relative =
-        candidate.lexically_relative(base);
+    const std::filesystem::path relative = candidate.lexically_relative(base);
     if (relative.empty())
         return false;
     if (relative == ".")
@@ -138,13 +131,11 @@ bool is_path_under(
 /// @param destination Final file path that will be replaced atomically.
 /// @return Unique temporary path on the destination filesystem.
 /// @throws None.
-std::filesystem::path unique_temporary_path(
-    const std::filesystem::path &destination)
+std::filesystem::path unique_temporary_path(const std::filesystem::path &destination)
 {
     static std::atomic_size_t sequence{0};
-    return destination.string() + ".part-" +
-           std::to_string(static_cast<long long>(getpid())) + "-" +
-           std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
+    return destination.string() + ".part-" + std::to_string(static_cast<long long>(getpid())) +
+           "-" + std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
 }
 
 /// @brief Removes a file when it exists, ignoring a missing entry.
@@ -177,10 +168,7 @@ struct TemporaryFirmwareFile
     /// @brief Deletes the temporary blob, including when staging throws.
     ///
     /// @throws None.
-    ~TemporaryFirmwareFile()
-    {
-        remove_if_present(path);
-    }
+    ~TemporaryFirmwareFile() { remove_if_present(path); }
 };
 
 /// @brief Copies a file through a temporary path and atomically renames it into place.
@@ -189,12 +177,9 @@ struct TemporaryFirmwareFile
 /// @param destination Final file path to replace.
 /// @return True when the copy and atomic rename both succeeded.
 /// @throws None.
-bool copy_atomically(
-    const std::filesystem::path &source,
-    const std::filesystem::path &destination)
+bool copy_atomically(const std::filesystem::path &source, const std::filesystem::path &destination)
 {
-    const std::filesystem::path temporary_path =
-        unique_temporary_path(destination);
+    const std::filesystem::path temporary_path = unique_temporary_path(destination);
     std::error_code error;
     std::filesystem::copy_file(source, temporary_path, error);
     if (error)
@@ -226,8 +211,7 @@ bool lib_symlink_targets_usr_lib(const std::filesystem::path &rootfs_dir)
         return false;
 
     error.clear();
-    const std::filesystem::path target =
-        std::filesystem::read_symlink(lib_link, error);
+    const std::filesystem::path target = std::filesystem::read_symlink(lib_link, error);
     if (error)
         return false;
 
@@ -247,9 +231,8 @@ bool lib_symlink_targets_usr_lib(const std::filesystem::path &rootfs_dir)
 /// @param destination Resolved host destination path.
 /// @return None.
 /// @throws std::runtime_error If a symlink escapes the rootfs or cannot be resolved.
-void verify_no_symlink_escape(
-    const std::filesystem::path &rootfs_dir,
-    const std::filesystem::path &destination)
+void verify_no_symlink_escape(const std::filesystem::path &rootfs_dir,
+                              const std::filesystem::path &destination)
 {
     std::error_code error;
     std::filesystem::path canonical_rootfs;
@@ -257,17 +240,14 @@ void verify_no_symlink_escape(
     {
         canonical_rootfs = std::filesystem::canonical(rootfs_dir, error);
         if (error)
-            canonical_rootfs =
-                std::filesystem::absolute(rootfs_dir).lexically_normal();
+            canonical_rootfs = std::filesystem::absolute(rootfs_dir).lexically_normal();
     }
     else
     {
-        canonical_rootfs =
-            std::filesystem::absolute(rootfs_dir).lexically_normal();
+        canonical_rootfs = std::filesystem::absolute(rootfs_dir).lexically_normal();
     }
 
-    const std::filesystem::path relative =
-        destination.lexically_relative(rootfs_dir);
+    const std::filesystem::path relative = destination.lexically_relative(rootfs_dir);
     if (relative.empty() || relative == ".")
         return;
 
@@ -286,17 +266,14 @@ void verify_no_symlink_escape(
             continue;
 
         std::error_code canonical_error;
-        const std::filesystem::path resolved =
-            std::filesystem::canonical(current, canonical_error);
+        const std::filesystem::path resolved = std::filesystem::canonical(current, canonical_error);
         if (canonical_error)
-            throw std::runtime_error(
-                "Firmware destination contains an unresolvable symlink: " +
-                current.string());
+            throw std::runtime_error("Firmware destination contains an unresolvable symlink: " +
+                                     current.string());
 
         if (!is_path_under(canonical_rootfs, resolved))
-            throw std::runtime_error(
-                "Firmware destination symlink escapes the rootfs: " +
-                current.string() + " -> " + resolved.string());
+            throw std::runtime_error("Firmware destination symlink escapes the rootfs: " +
+                                     current.string() + " -> " + resolved.string());
     }
 }
 
@@ -306,9 +283,7 @@ void verify_no_symlink_escape(
 /// @param part_path Temporary destination for the download.
 /// @return True when the transfer succeeded.
 /// @throws std::runtime_error If libcurl cannot be initialized.
-bool download_firmware_url(
-    const std::string &url,
-    const std::filesystem::path &part_path)
+bool download_firmware_url(const std::string &url, const std::filesystem::path &part_path)
 {
     HttpDownloadOptions options;
     options.connect_timeout_seconds = kConnectTimeoutSeconds;
@@ -327,24 +302,20 @@ bool download_firmware_url(
 /// @param downloader Optional injectable transfer callback.
 /// @return True when one candidate was downloaded and installed.
 /// @throws std::runtime_error If the destination directory cannot be created.
-bool fetch_firmware_candidates(
-    const std::vector<std::string> &urls,
-    const std::filesystem::path &destination,
-    const FirmwareDownloader &downloader)
+bool fetch_firmware_candidates(const std::vector<std::string> &urls,
+                               const std::filesystem::path &destination,
+                               const FirmwareDownloader &downloader)
 {
     std::error_code directory_error;
-    std::filesystem::create_directories(
-        destination.parent_path(), directory_error);
+    std::filesystem::create_directories(destination.parent_path(), directory_error);
     if (directory_error)
-        throw std::runtime_error(
-            "Unable to create firmware directory " +
-            destination.parent_path().string() + ": " +
-            directory_error.message());
+        throw std::runtime_error("Unable to create firmware directory " +
+                                 destination.parent_path().string() + ": " +
+                                 directory_error.message());
 
     for (const std::string &url : urls)
     {
-        const std::filesystem::path temporary_path =
-            unique_temporary_path(destination);
+        const std::filesystem::path temporary_path = unique_temporary_path(destination);
         bool downloaded = false;
         try
         {
@@ -357,8 +328,7 @@ bool fetch_firmware_candidates(
         }
 
         std::error_code size_error;
-        const auto downloaded_size =
-            std::filesystem::file_size(temporary_path, size_error);
+        const auto downloaded_size = std::filesystem::file_size(temporary_path, size_error);
         if (!downloaded || size_error || downloaded_size == 0)
         {
             remove_if_present(temporary_path);
@@ -383,13 +353,11 @@ bool fetch_firmware_candidates(
 /// @param urls Attempted candidate URLs in order.
 /// @return Human-readable error describing the blob, URLs, and recovery hint.
 /// @throws None.
-std::string firmware_fetch_failure_message(
-    std::string_view rel_path,
-    const std::vector<std::string> &urls)
+std::string firmware_fetch_failure_message(std::string_view rel_path,
+                                           const std::vector<std::string> &urls)
 {
     std::ostringstream message;
-    message << "Unable to fetch firmware blob '" << rel_path
-            << "' from any upstream URL (tried: ";
+    message << "Unable to fetch firmware blob '" << rel_path << "' from any upstream URL (tried: ";
     for (std::size_t index = 0; index < urls.size(); ++index)
     {
         if (index > 0)
@@ -411,16 +379,12 @@ void set_firmware_mode(const std::filesystem::path &destination)
     std::error_code error;
     std::filesystem::permissions(
         destination,
-        std::filesystem::perms::owner_read |
-            std::filesystem::perms::owner_write |
-            std::filesystem::perms::group_read |
-            std::filesystem::perms::others_read,
-        std::filesystem::perm_options::replace,
-        error);
+        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write |
+            std::filesystem::perms::group_read | std::filesystem::perms::others_read,
+        std::filesystem::perm_options::replace, error);
     if (error)
-        throw std::runtime_error(
-            "Unable to set mode 0644 on firmware blob " +
-            destination.string() + ": " + error.message());
+        throw std::runtime_error("Unable to set mode 0644 on firmware blob " +
+                                 destination.string() + ": " + error.message());
 }
 
 /// @brief Copies a cached firmware blob into the rootfs and logs the staging.
@@ -430,25 +394,20 @@ void set_firmware_mode(const std::filesystem::path &destination)
 /// @param rel_path Blob path used for the log line.
 /// @return None.
 /// @throws std::runtime_error If directories cannot be created or copying fails.
-void stage_from_cache(
-    const std::filesystem::path &cache_path,
-    const std::filesystem::path &destination,
-    std::string_view rel_path)
+void stage_from_cache(const std::filesystem::path &cache_path,
+                      const std::filesystem::path &destination, std::string_view rel_path)
 {
     std::error_code directory_error;
-    std::filesystem::create_directories(
-        destination.parent_path(), directory_error);
+    std::filesystem::create_directories(destination.parent_path(), directory_error);
     if (directory_error)
-        throw std::runtime_error(
-            "Unable to create firmware directory " +
-            destination.parent_path().string() + ": " +
-            directory_error.message());
+        throw std::runtime_error("Unable to create firmware directory " +
+                                 destination.parent_path().string() + ": " +
+                                 directory_error.message());
 
     if (!copy_atomically(cache_path, destination))
-        throw std::runtime_error(
-            "Unable to stage firmware blob '" + std::string(rel_path) +
-            "' from " + cache_path.string() + " to " +
-            destination.string() + ".");
+        throw std::runtime_error("Unable to stage firmware blob '" + std::string(rel_path) +
+                                 "' from " + cache_path.string() + " to " + destination.string() +
+                                 ".");
 
     set_firmware_mode(destination);
     std::cout << "[FIRMWARE] Staged " << rel_path << '\n' << std::flush;
@@ -460,14 +419,12 @@ void stage_from_cache(
 /// @param config_path Path to the kernel `.config` file to parse.
 /// @return Parsed firmware directory and validated blob entries.
 /// @throws std::runtime_error If the file cannot be opened or an entry is invalid.
-ExtraFirmwareConfig parse_extra_firmware_config(
-    const std::filesystem::path &config_path)
+ExtraFirmwareConfig parse_extra_firmware_config(const std::filesystem::path &config_path)
 {
     std::ifstream input(config_path, std::ios::binary);
     if (!input)
-        throw std::runtime_error(
-            "Unable to open kernel .config for firmware parsing: " +
-            config_path.string());
+        throw std::runtime_error("Unable to open kernel .config for firmware parsing: " +
+                                 config_path.string());
 
     std::string raw_firmware;
     bool has_firmware = false;
@@ -490,8 +447,7 @@ ExtraFirmwareConfig parse_extra_firmware_config(
         if (equals == std::string_view::npos)
             continue;
 
-        const std::string_view key =
-            trim_whitespace(trimmed_line.substr(0, equals));
+        const std::string_view key = trim_whitespace(trimmed_line.substr(0, equals));
         const std::string_view value = trimmed_line.substr(equals + 1);
 
         if (key == "CONFIG_EXTRA_FIRMWARE")
@@ -506,8 +462,7 @@ ExtraFirmwareConfig parse_extra_firmware_config(
         }
     }
     if (input.bad())
-        throw std::runtime_error(
-            "Failed while reading kernel .config: " + config_path.string());
+        throw std::runtime_error("Failed while reading kernel .config: " + config_path.string());
 
     ExtraFirmwareConfig result;
     if (has_firmware_dir && !trim_whitespace(raw_firmware_dir).empty())
@@ -542,8 +497,7 @@ std::vector<std::string> candidate_firmware_urls(std::string_view rel_path)
     if (rel_path.starts_with("intel-ucode/"))
         return {std::string(kIntelMicrocodeRaw) + relative,
                 std::string(kKernelFirmwareRaw) + relative};
-    return {std::string(kKernelFirmwareRaw) + relative,
-            std::string(kGitLabFirmwareRaw) + relative};
+    return {std::string(kKernelFirmwareRaw) + relative, std::string(kGitLabFirmwareRaw) + relative};
 }
 
 /// @brief Resolves the host destination path for one firmware blob under the rootfs.
@@ -553,22 +507,19 @@ std::vector<std::string> candidate_firmware_urls(std::string_view rel_path)
 /// @param rel_path Firmware blob path relative to the firmware directory.
 /// @return Host path where the blob must be staged.
 /// @throws std::runtime_error If the entry is invalid or a symlink escapes the rootfs.
-std::filesystem::path resolve_firmware_destination(
-    const std::filesystem::path &rootfs_dir,
-    std::string_view firmware_dir,
-    std::string_view rel_path)
+std::filesystem::path resolve_firmware_destination(const std::filesystem::path &rootfs_dir,
+                                                   std::string_view firmware_dir,
+                                                   std::string_view rel_path)
 {
     validate_firmware_entry(rel_path);
 
     const std::string firmware_dir_text =
-        firmware_dir.empty() ? std::string(kDefaultFirmwareDir)
-                             : std::string(firmware_dir);
+        firmware_dir.empty() ? std::string(kDefaultFirmwareDir) : std::string(firmware_dir);
     if (firmware_dir_text.find('\\') != std::string::npos ||
         firmware_dir_text.find('\0') != std::string::npos)
         throw std::runtime_error(
             "Invalid CONFIG_EXTRA_FIRMWARE_DIR: backslashes and NUL bytes are not allowed.");
-    for (const std::filesystem::path &component :
-         std::filesystem::path(firmware_dir_text))
+    for (const std::filesystem::path &component : std::filesystem::path(firmware_dir_text))
     {
         if (component == "..")
             throw std::runtime_error(
@@ -592,8 +543,7 @@ std::filesystem::path resolve_firmware_destination(
     }
     else if (map_lib && firmware_dir_text.starts_with("/lib/"))
     {
-        base = rootfs_dir / "usr" / "lib" /
-               std::filesystem::path(firmware_dir_text.substr(5));
+        base = rootfs_dir / "usr" / "lib" / std::filesystem::path(firmware_dir_text.substr(5));
     }
     else
     {
@@ -607,18 +557,15 @@ std::filesystem::path resolve_firmware_destination(
     const std::filesystem::path destination =
         (base / std::filesystem::path(rel_path)).lexically_normal();
 
-    const std::filesystem::path relative =
-        destination.lexically_relative(rootfs_dir);
+    const std::filesystem::path relative = destination.lexically_relative(rootfs_dir);
     if (relative.empty())
-        throw std::runtime_error(
-            "Firmware destination escapes the rootfs for '" +
-            std::string(rel_path) + "'.");
+        throw std::runtime_error("Firmware destination escapes the rootfs for '" +
+                                 std::string(rel_path) + "'.");
     for (const std::filesystem::path &component : relative)
     {
         if (component == "..")
-            throw std::runtime_error(
-                "Firmware destination escapes the rootfs for '" +
-                std::string(rel_path) + "'.");
+            throw std::runtime_error("Firmware destination escapes the rootfs for '" +
+                                     std::string(rel_path) + "'.");
     }
 
     verify_no_symlink_escape(rootfs_dir, destination);
@@ -631,15 +578,14 @@ std::filesystem::path resolve_firmware_destination(
 /// @param options Rootfs, cache, dry-run, and downloader settings.
 /// @return None.
 /// @throws std::runtime_error If a blob cannot be fetched, staged, or safely resolved.
-void ensure_kernel_firmware(
-    const ExtraFirmwareConfig &config,
-    const FirmwareStagingOptions &options)
+void ensure_kernel_firmware(const ExtraFirmwareConfig &config,
+                            const FirmwareStagingOptions &options)
 {
     for (const std::string &entry : config.entries)
     {
         validate_firmware_entry(entry);
-        const std::filesystem::path destination = resolve_firmware_destination(
-            options.rootfs_dir, config.firmware_dir, entry);
+        const std::filesystem::path destination =
+            resolve_firmware_destination(options.rootfs_dir, config.firmware_dir, entry);
 
         if (options.dry_run)
         {
@@ -650,12 +596,10 @@ void ensure_kernel_firmware(
         }
 
         std::error_code status_error;
-        if (std::filesystem::is_regular_file(destination, status_error) &&
-            !status_error)
+        if (std::filesystem::is_regular_file(destination, status_error) && !status_error)
         {
             std::error_code size_error;
-            const auto existing_size =
-                std::filesystem::file_size(destination, size_error);
+            const auto existing_size = std::filesystem::file_size(destination, size_error);
             if (!size_error && existing_size > 0)
                 continue;
         }
@@ -663,19 +607,16 @@ void ensure_kernel_firmware(
         const bool has_cache = !options.source_cache_dir.empty();
         std::filesystem::path cache_path;
         if (has_cache)
-            cache_path = options.source_cache_dir / "firmware" /
-                         std::filesystem::path(entry);
+            cache_path = options.source_cache_dir / "firmware" / std::filesystem::path(entry);
 
         bool cache_hit = false;
         if (has_cache)
         {
             std::error_code cache_error;
-            if (std::filesystem::is_regular_file(cache_path, cache_error) &&
-                !cache_error)
+            if (std::filesystem::is_regular_file(cache_path, cache_error) && !cache_error)
             {
                 std::error_code size_error;
-                const auto cached_size =
-                    std::filesystem::file_size(cache_path, size_error);
+                const auto cached_size = std::filesystem::file_size(cache_path, size_error);
                 if (!size_error && cached_size > 0)
                     cache_hit = true;
             }
@@ -683,27 +624,20 @@ void ensure_kernel_firmware(
 
         if (!cache_hit)
         {
-            const std::vector<std::string> urls =
-                candidate_firmware_urls(entry);
+            const std::vector<std::string> urls = candidate_firmware_urls(entry);
             if (!has_cache)
             {
-                const TemporaryFirmwareFile temporary_file(
-                    unique_temporary_path(
-                        std::filesystem::temp_directory_path() /
-                        "alfs-kernel-firmware"));
-                if (!fetch_firmware_candidates(
-                        urls, temporary_file.path, options.downloader))
-                    throw std::runtime_error(
-                        firmware_fetch_failure_message(entry, urls));
+                const TemporaryFirmwareFile temporary_file(unique_temporary_path(
+                    std::filesystem::temp_directory_path() / "alfs-kernel-firmware"));
+                if (!fetch_firmware_candidates(urls, temporary_file.path, options.downloader))
+                    throw std::runtime_error(firmware_fetch_failure_message(entry, urls));
 
                 stage_from_cache(temporary_file.path, destination, entry);
                 continue;
             }
 
-            if (!fetch_firmware_candidates(
-                    urls, cache_path, options.downloader))
-                throw std::runtime_error(
-                    firmware_fetch_failure_message(entry, urls));
+            if (!fetch_firmware_candidates(urls, cache_path, options.downloader))
+                throw std::runtime_error(firmware_fetch_failure_message(entry, urls));
         }
 
         stage_from_cache(cache_path, destination, entry);

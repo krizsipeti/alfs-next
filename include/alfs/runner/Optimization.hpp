@@ -25,8 +25,7 @@ public:
     /// @param node Package node being hashed and executed.
     /// @return Effective node copy when flags apply, or no value when unchanged.
     /// @throws None.
-    [[nodiscard]] std::optional<core::PackageNode> apply(
-        const core::PackageNode &node) const;
+    [[nodiscard]] std::optional<core::PackageNode> apply(const core::PackageNode &node) const;
 
 private:
     std::set<std::string> blacklist_;

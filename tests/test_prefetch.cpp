@@ -4,7 +4,6 @@
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/SourcePrefetcher.hpp"
 
-#include <arpa/inet.h>
 #include <array>
 #include <cassert>
 #include <chrono>
@@ -14,17 +13,19 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <netinet/in.h>
-#include <poll.h>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <sys/socket.h>
-#include <sys/wait.h>
 #include <thread>
-#include <unistd.h>
 #include <utility>
 #include <vector>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace
 {
@@ -47,10 +48,8 @@ struct TemporaryDirectory
     /// @throws std::filesystem::filesystem_error If the directory cannot be created.
     TemporaryDirectory()
     {
-        const auto stamp =
-            std::chrono::steady_clock::now().time_since_epoch().count();
-        path = fs::temp_directory_path() /
-               ("alfs-next-test-prefetch-" + std::to_string(stamp));
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = fs::temp_directory_path() / ("alfs-next-test-prefetch-" + std::to_string(stamp));
         fs::create_directories(path);
     }
 
@@ -112,8 +111,7 @@ std::string read_file(const fs::path &path)
     std::ifstream input(path, std::ios::binary);
     if (!input)
         throw std::runtime_error("Unable to read " + path.string() + ".");
-    return std::string(std::istreambuf_iterator<char>(input),
-                       std::istreambuf_iterator<char>());
+    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
 }
 
 /// @brief Serves exactly one scripted HTTP response over a loopback listener.
@@ -131,8 +129,8 @@ public:
     /// @param body Response body bytes, sent verbatim after the headers.
     /// @throws std::runtime_error If the listener cannot be created, bound, or inspected.
     SingleResponseHttpServer(std::string status_line, std::string body)
-        : status_line_(std::move(status_line)),
-          body_(std::move(body))
+        : status_line_(std::move(status_line))
+        , body_(std::move(body))
     {
         listener_ = socket(AF_INET, SOCK_STREAM, 0);
         if (listener_ < 0)
@@ -144,9 +142,7 @@ public:
             address.sin_family = AF_INET;
             address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             address.sin_port = 0;
-            if (bind(
-                    listener_, reinterpret_cast<const sockaddr *>(&address),
-                    sizeof(address)) < 0)
+            if (bind(listener_, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) < 0)
             {
                 throw std::runtime_error("Unable to bind the test HTTP listener.");
             }
@@ -154,15 +150,12 @@ public:
                 throw std::runtime_error("Unable to listen on the test HTTP port.");
 
             socklen_t address_length = sizeof(address);
-            if (getsockname(
-                    listener_, reinterpret_cast<sockaddr *>(&address),
-                    &address_length) < 0)
+            if (getsockname(listener_, reinterpret_cast<sockaddr *>(&address), &address_length) < 0)
             {
                 throw std::runtime_error("Unable to inspect the test HTTP port.");
             }
             port_ = ntohs(address.sin_port);
-            worker_ = std::thread([this]
-                                  { serve(); });
+            worker_ = std::thread([this] { serve(); });
         }
         catch (...)
         {
@@ -204,10 +197,7 @@ public:
     ///
     /// @return Request target such as `/mirror/sample.tar.xz`, empty before a request.
     /// @throws None.
-    [[nodiscard]] std::string request_target() const
-    {
-        return request_target_;
-    }
+    [[nodiscard]] std::string request_target() const { return request_target_; }
 
     /// @brief Waits for the scripted request and rethrows any server-side failure.
     ///
@@ -244,25 +234,22 @@ private:
                 const std::string request = read_request(client);
                 const std::size_t line_end = request.find("\r\n");
                 const std::size_t first_space = request.find(' ');
-                const std::size_t second_space =
-                    first_space == std::string::npos
-                        ? std::string::npos
-                        : request.find(' ', first_space + 1);
-                if (line_end == std::string::npos ||
-                    first_space == std::string::npos ||
-                    second_space == std::string::npos ||
-                    second_space > line_end)
+                const std::size_t second_space = first_space == std::string::npos
+                                                     ? std::string::npos
+                                                     : request.find(' ', first_space + 1);
+                if (line_end == std::string::npos || first_space == std::string::npos ||
+                    second_space == std::string::npos || second_space > line_end)
                 {
                     throw std::runtime_error("The test HTTP request line is malformed.");
                 }
-                request_target_ = request.substr(
-                    first_space + 1, second_space - first_space - 1);
+                request_target_ = request.substr(first_space + 1, second_space - first_space - 1);
 
-                const std::string headers =
-                    status_line_ + "\r\n" +
-                    "Content-Type: application/octet-stream\r\n"
-                    "Content-Length: " + std::to_string(body_.size()) + "\r\n"
-                    "Connection: close\r\n\r\n";
+                const std::string headers = status_line_ + "\r\n" +
+                                            "Content-Type: application/octet-stream\r\n"
+                                            "Content-Length: " +
+                                            std::to_string(body_.size()) +
+                                            "\r\n"
+                                            "Connection: close\r\n\r\n";
                 send_all(client, headers);
                 send_all(client, body_);
             }
@@ -310,8 +297,8 @@ private:
         std::size_t sent = 0;
         while (sent < data.size())
         {
-            const ssize_t count = send(
-                client, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+            const ssize_t count =
+                send(client, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
             if (count <= 0)
                 throw std::runtime_error("Unable to send a test HTTP response.");
             sent += static_cast<std::size_t>(count);
@@ -425,35 +412,29 @@ void test_resolve_artifact_urls()
 
     const auto longest =
         alfs::runner::resolve_artifact_urls("https://gnu.org/software/bash.tar.xz", mirrors);
-    require(longest.size() == 2,
-            "A matching mirror must produce a mirror-first candidate pair");
+    require(longest.size() == 2, "A matching mirror must produce a mirror-first candidate pair");
     require(longest.front() == "https://fast.example.net/software/bash.tar.xz",
             "The longest matching mirror prefix must win");
     require(longest.back() == "https://gnu.org/software/bash.tar.xz",
             "The upstream URL must remain available as the last fallback");
 
-    const auto shorter =
-        alfs::runner::resolve_artifact_urls("https://gnu.org/gcc.tar.xz", mirrors);
-    require(shorter.size() == 2 && shorter.front() ==
-                                       "https://mirror.example.org/gnu/gcc.tar.xz",
+    const auto shorter = alfs::runner::resolve_artifact_urls("https://gnu.org/gcc.tar.xz", mirrors);
+    require(shorter.size() == 2 && shorter.front() == "https://mirror.example.org/gnu/gcc.tar.xz",
             "A shorter prefix must still rewrite a non-overlapping URL");
 
     const auto identity =
         alfs::runner::resolve_artifact_urls("https://kernel.org/pub/linux.tar.xz", mirrors);
-    require(identity.size() == 1 &&
-                identity.front() == "https://kernel.org/pub/linux.tar.xz",
+    require(identity.size() == 1 && identity.front() == "https://kernel.org/pub/linux.tar.xz",
             "An unchanged mirror mapping must not add a duplicate candidate");
 
     const auto passthrough =
         alfs::runner::resolve_artifact_urls("https://unmapped.example/a.tar.gz", mirrors);
-    require(passthrough.size() == 1 &&
-                passthrough.front() == "https://unmapped.example/a.tar.gz",
+    require(passthrough.size() == 1 && passthrough.front() == "https://unmapped.example/a.tar.gz",
             "Unmapped URLs must pass through unchanged");
 
-    const auto no_mirrors = alfs::runner::resolve_artifact_urls(
-        "https://gnu.org/software/bash.tar.xz", {});
-    require(no_mirrors.size() == 1 &&
-                no_mirrors.front() == "https://gnu.org/software/bash.tar.xz",
+    const auto no_mirrors =
+        alfs::runner::resolve_artifact_urls("https://gnu.org/software/bash.tar.xz", {});
+    require(no_mirrors.size() == 1 && no_mirrors.front() == "https://gnu.org/software/bash.tar.xz",
             "An empty mirror table must return the upstream URL only");
 }
 
@@ -485,12 +466,10 @@ void test_cache_repair(const fs::path &root)
     options.quiet = true;
     const alfs::runner::SourcePrefetcher prefetcher(options);
 
-    require(alfs::runner::artifact_checksum_matches(
-                artifact, cache / "payload.tar.xz"),
+    require(alfs::runner::artifact_checksum_matches(artifact, cache / "payload.tar.xz"),
             "The cache fixture must match its recorded SHA-256 checksum");
 
-    const alfs::runner::PrefetchSummary summary =
-        prefetcher.prefetch_plan(make_plan({artifact}));
+    const alfs::runner::PrefetchSummary summary = prefetcher.prefetch_plan(make_plan({artifact}));
     require(summary.total_unique == 1, "One unique artifact must be discovered");
     require(summary.copied_from_cache == 1,
             "A corrupt sources entry must be replaced from the source cache");
@@ -498,12 +477,10 @@ void test_cache_repair(const fs::path &root)
             "Offline cache restoration must not report failures");
     require(read_file(sources / "payload.tar.xz") == "prefetch payload",
             "The corrupt sources file must be overwritten by the cached payload");
-    require(alfs::runner::artifact_checksum_matches(
-                artifact, sources / "payload.tar.xz"),
+    require(alfs::runner::artifact_checksum_matches(artifact, sources / "payload.tar.xz"),
             "The restored file must pass checksum verification");
 
-    const alfs::runner::PrefetchSummary second =
-        prefetcher.prefetch_plan(make_plan({artifact}));
+    const alfs::runner::PrefetchSummary second = prefetcher.prefetch_plan(make_plan({artifact}));
     require(second.already_valid == 1 && second.copied_from_cache == 0,
             "A second run must recognize the verified local artifact");
 }
@@ -542,8 +519,7 @@ void test_verify_only_missing(const fs::path &root)
             "Verify-only mode must not create the missing artifact");
 
     const CliResult cli = run_cli(
-        {"prefetch", "-p", plan_dir.string(), "--sources", sources.string(),
-         "--verify-only"});
+        {"prefetch", "-p", plan_dir.string(), "--sources", sources.string(), "--verify-only"});
     require(cli.exit_code == 1,
             "alfs-builder prefetch --verify-only must exit with status 1 on failure");
     require(cli.stdout_text.find("[PREFETCH] Total: 1") != std::string::npos,
@@ -603,8 +579,7 @@ void test_reject_non_http_url(const fs::path &root)
         if (entry.path().filename().string().find(".part") != std::string::npos)
             leftover_partial = true;
     }
-    require(!leftover_partial,
-            "Rejected downloads must not leave partial files behind");
+    require(!leftover_partial, "Rejected downloads must not leave partial files behind");
 }
 
 /// @brief Verifies that path-traversal artifact names are rejected and counted.
@@ -618,8 +593,7 @@ void test_reject_unsafe_filename(const fs::path &root)
     std::filesystem::create_directories(sources);
 
     std::vector<alfs::core::SourceArtifact> artifacts;
-    for (const std::string &name :
-         std::vector<std::string>{"../escape.txt", "sub/dir.txt"})
+    for (const std::string &name : std::vector<std::string>{"../escape.txt", "sub/dir.txt"})
     {
         alfs::core::SourceArtifact artifact;
         artifact.url = "https://example.invalid/" + name;
@@ -632,12 +606,10 @@ void test_reject_unsafe_filename(const fs::path &root)
     options.verify_only = true;
     options.quiet = true;
     const alfs::runner::SourcePrefetcher prefetcher(options);
-    const alfs::runner::PrefetchSummary summary =
-        prefetcher.prefetch_plan(make_plan(artifacts));
+    const alfs::runner::PrefetchSummary summary = prefetcher.prefetch_plan(make_plan(artifacts));
     require(summary.total_unique == 2,
             "Both unsafe filenames must still be counted as unique artifacts");
-    require(summary.failed == 2,
-            "Path traversal and separator filenames must be rejected");
+    require(summary.failed == 2, "Path traversal and separator filenames must be rejected");
     require(!fs::exists(root / "escape.txt"),
             "A rejected traversal filename must not write outside sources_dir");
     require(!fs::exists(sources / "sub"),
@@ -664,20 +636,17 @@ void test_mirror_download(const fs::path &root)
 
     alfs::runner::PrefetchOptions options;
     options.sources_dir = sources;
-    options.mirrors.emplace("https://upstream.invalid/pub/",
-                            mirror.base_url() + "/mirror/");
+    options.mirrors.emplace("https://upstream.invalid/pub/", mirror.base_url() + "/mirror/");
     options.parallel_jobs = 1;
     options.quiet = true;
 
     const alfs::runner::SourcePrefetcher prefetcher(options);
-    const alfs::runner::PrefetchSummary summary =
-        prefetcher.prefetch_plan(make_plan({artifact}));
+    const alfs::runner::PrefetchSummary summary = prefetcher.prefetch_plan(make_plan({artifact}));
     mirror.join_and_rethrow();
 
     require(summary.downloaded == 1,
             "A mirror download must be counted as one downloaded artifact");
-    require(summary.failed == 0,
-            "A mirror that serves the valid payload must not fail");
+    require(summary.failed == 0, "A mirror that serves the valid payload must not fail");
     require(mirror.request_target() == "/mirror/sample.tar.xz",
             "The prefetcher must request the mirrored path, not the upstream URL");
     require(read_file(sources / "sample.tar.xz") == std::string(kPayload),
@@ -713,8 +682,7 @@ void test_mirror_fallback(const fs::path &root)
         const fs::path sources = case_root / "sources";
         fs::create_directories(sources);
 
-        SingleResponseHttpServer mirror(
-            scenario.mirror_status_line, scenario.mirror_body);
+        SingleResponseHttpServer mirror(scenario.mirror_status_line, scenario.mirror_body);
         SingleResponseHttpServer upstream("HTTP/1.1 200 OK", std::string(kPayload));
 
         alfs::core::SourceArtifact artifact;
@@ -725,8 +693,7 @@ void test_mirror_fallback(const fs::path &root)
 
         alfs::runner::PrefetchOptions options;
         options.sources_dir = sources;
-        options.mirrors.emplace(upstream.base_url() + "/pub/",
-                                mirror.base_url() + "/mirror/");
+        options.mirrors.emplace(upstream.base_url() + "/pub/", mirror.base_url() + "/mirror/");
         options.parallel_jobs = 1;
         options.quiet = true;
 
@@ -743,8 +710,7 @@ void test_mirror_fallback(const fs::path &root)
                 "The prefetcher must fall back to the upstream URL");
         require(summary.downloaded == 1,
                 "A successful upstream fallback must be counted as downloaded");
-        require(summary.failed == 0,
-                "An absorbed mirror failure must not fail the artifact");
+        require(summary.failed == 0, "An absorbed mirror failure must not fail the artifact");
         require(read_file(sources / "sample.tar.xz") == std::string(kPayload),
                 "The upstream payload must replace the rejected mirror copy");
     }

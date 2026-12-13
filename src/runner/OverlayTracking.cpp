@@ -1,21 +1,25 @@
 #include "alfs/runner/OverlayTracking.hpp"
+
 #include "alfs/runner/PackageManifest.hpp"
+
 #include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
-#include <fcntl.h>
 #include <fstream>
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <utility>
+
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
 #include <sys/xattr.h>
 #include <unistd.h>
-#include <utility>
 
 namespace alfs::runner
 {
@@ -57,8 +61,7 @@ bool same_or_below(std::string_view path, std::string_view prefix)
     if (prefix == "/")
         return true;
     return path == prefix ||
-           (path.size() > prefix.size() && path.starts_with(prefix) &&
-            path[prefix.size()] == '/');
+           (path.size() > prefix.size() && path.starts_with(prefix) && path[prefix.size()] == '/');
 }
 
 /// @brief Decodes the octal escapes (\040 etc.) used in mountinfo paths.
@@ -73,12 +76,11 @@ std::string unescape_mountinfo(std::string_view text)
         if (text[index] == '\\' && index + 3 < text.size())
         {
             const std::string_view digits = text.substr(index + 1, 3);
-            if (digits.size() == 3 &&
-                std::all_of(digits.begin(), digits.end(),
-                            [](char c) { return c >= '0' && c <= '7'; }))
+            if (digits.size() == 3 && std::all_of(digits.begin(), digits.end(),
+                                                  [](char c) { return c >= '0' && c <= '7'; }))
             {
-                result.push_back(static_cast<char>(
-                    (digits[0] - '0') * 64 + (digits[1] - '0') * 8 + (digits[2] - '0')));
+                result.push_back(static_cast<char>((digits[0] - '0') * 64 + (digits[1] - '0') * 8 +
+                                                   (digits[2] - '0')));
                 index += 3;
                 continue;
             }
@@ -89,11 +91,11 @@ std::string unescape_mountinfo(std::string_view text)
 }
 
 /// @brief Names of the overlay "whiteout" attributes (privileged and userxattr mounts).
-constexpr std::array<const char *, 2> kWhiteoutAttributes = {
-    "trusted.overlay.whiteout", "user.overlay.whiteout"};
+constexpr std::array<const char *, 2> kWhiteoutAttributes = {"trusted.overlay.whiteout",
+                                                             "user.overlay.whiteout"};
 /// @brief Names of the overlay "opaque directory" attributes.
-constexpr std::array<const char *, 2> kOpaqueAttributes = {
-    "trusted.overlay.opaque", "user.overlay.opaque"};
+constexpr std::array<const char *, 2> kOpaqueAttributes = {"trusted.overlay.opaque",
+                                                           "user.overlay.opaque"};
 
 /// @brief Tells whether an upper entry is an overlay whiteout.
 /// @param path Upper-layer path.
@@ -124,8 +126,7 @@ bool is_opaque_directory(const std::filesystem::path &path)
     for (const char *name : kOpaqueAttributes)
     {
         char value[4] = {};
-        if (::lgetxattr(path.c_str(), name, value, sizeof(value)) >= 1 &&
-            value[0] == 'y')
+        if (::lgetxattr(path.c_str(), name, value, sizeof(value)) >= 1 && value[0] == 'y')
             return true;
     }
     return false;
@@ -179,8 +180,7 @@ void strip_overlay_attributes(const std::filesystem::path &path)
 /// @param source Upper-layer path.
 /// @param destination Rootfs path.
 /// @throws None; unsupported attributes are skipped.
-void copy_attributes(const std::filesystem::path &source,
-                     const std::filesystem::path &destination)
+void copy_attributes(const std::filesystem::path &source, const std::filesystem::path &destination)
 {
     for (const std::string &name : list_attributes(source))
     {
@@ -190,8 +190,7 @@ void copy_attributes(const std::filesystem::path &source,
         if (size < 0)
             continue;
         std::string value(static_cast<std::size_t>(size), '\0');
-        const ssize_t read =
-            ::lgetxattr(source.c_str(), name.c_str(), value.data(), value.size());
+        const ssize_t read = ::lgetxattr(source.c_str(), name.c_str(), value.data(), value.size());
         if (read >= 0)
             (void)::lsetxattr(destination.c_str(), name.c_str(), value.data(),
                               static_cast<std::size_t>(read), 0);
@@ -203,9 +202,7 @@ void copy_attributes(const std::filesystem::path &source,
 /// @throws None.
 void make_directory_accessible(const std::filesystem::path &path)
 {
-    struct stat info
-    {
-    };
+    struct stat info{};
     if (::lstat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode) &&
         (info.st_mode & S_IRWXU) != S_IRWXU)
         (void)::chmod(path.c_str(), (info.st_mode & 07777) | S_IRWXU);
@@ -234,10 +231,9 @@ void apply_metadata(const std::filesystem::path &path, const struct stat &info)
 /// @param destination Rootfs path (replaced atomically).
 /// @param hard_links Already copied inodes (dev, ino) -> rootfs path.
 /// @throws std::runtime_error If the copy fails.
-void copy_across_filesystems(
-    const std::filesystem::path &source, const struct stat &info,
-    const std::filesystem::path &destination,
-    std::map<std::pair<dev_t, ino_t>, std::filesystem::path> &hard_links)
+void copy_across_filesystems(const std::filesystem::path &source, const struct stat &info,
+                             const std::filesystem::path &destination,
+                             std::map<std::pair<dev_t, ino_t>, std::filesystem::path> &hard_links)
 {
     const std::filesystem::path temporary =
         destination.parent_path() / (".alfs-merge-" + destination.filename().string());
@@ -246,8 +242,8 @@ void copy_across_filesystems(
     {
         const int error = errno;
         (void)::unlink(temporary.c_str());
-        throw std::runtime_error("Unable to " + what + " " + destination.string() +
-                                 ": " + std::strerror(error));
+        throw std::runtime_error("Unable to " + what + " " + destination.string() + ": " +
+                                 std::strerror(error));
     };
 
     if (info.st_nlink > 1)
@@ -270,9 +266,8 @@ void copy_across_filesystems(
         const int input = ::open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         if (input < 0)
             fail("read the captured copy of");
-        const int output = ::open(temporary.c_str(),
-                                  O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-                                  0600);
+        const int output =
+            ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
         if (output < 0)
         {
             ::close(input);
@@ -294,9 +289,8 @@ void copy_across_filesystems(
             }
             for (ssize_t written = 0; written < count;)
             {
-                const ssize_t step =
-                    ::write(output, buffer.data() + written,
-                            static_cast<std::size_t>(count - written));
+                const ssize_t step = ::write(output, buffer.data() + written,
+                                             static_cast<std::size_t>(count - written));
                 if (step < 0 && errno == EINTR)
                     continue;
                 if (step <= 0)
@@ -349,7 +343,8 @@ class LayerMerger
 {
 public:
     LayerMerger(std::ofstream &journal, std::vector<std::string> skipped)
-        : journal_(journal), skipped_(std::move(skipped))
+        : journal_(journal)
+        , skipped_(std::move(skipped))
     {
     }
 
@@ -358,8 +353,7 @@ public:
     /// @param lower Matching rootfs directory.
     /// @param in_root In-root path of both.
     /// @throws std::runtime_error If an entry cannot be merged.
-    void merge_directory(const std::filesystem::path &upper,
-                         const std::filesystem::path &lower,
+    void merge_directory(const std::filesystem::path &upper, const std::filesystem::path &lower,
                          const std::string &in_root)
     {
         make_directory_accessible(upper);
@@ -369,8 +363,8 @@ public:
         for (const auto &entry : std::filesystem::directory_iterator(upper, error))
             names.push_back(entry.path().filename().string());
         if (error)
-            throw std::runtime_error("Unable to read captured directory " +
-                                     upper.string() + ": " + error.message());
+            throw std::runtime_error("Unable to read captured directory " + upper.string() + ": " +
+                                     error.message());
         std::sort(names.begin(), names.end());
 
         for (const std::string &name : names)
@@ -379,18 +373,13 @@ public:
             const std::filesystem::path low = lower / name;
             const std::string path = in_root == "/" ? "/" + name : in_root + "/" + name;
             if (std::any_of(skipped_.begin(), skipped_.end(),
-                            [&](const std::string &skip)
-                            { return same_or_below(path, skip); }))
+                            [&](const std::string &skip) { return same_or_below(path, skip); }))
                 continue;
 
-            struct stat up_info
-            {
-            };
+            struct stat up_info{};
             if (::lstat(up.c_str(), &up_info) != 0)
                 continue;
-            struct stat low_info
-            {
-            };
+            struct stat low_info{};
             const bool low_exists = ::lstat(low.c_str(), &low_info) == 0;
 
             if (is_whiteout(up, up_info))
@@ -411,8 +400,8 @@ public:
                 if (low_exists && !S_ISDIR(low_info.st_mode))
                     remove_tree_forcibly(low);
                 if (!preexisting && ::mkdir(low.c_str(), 0700) != 0 && errno != EEXIST)
-                    throw std::runtime_error("Unable to create " + low.string() +
-                                             ": " + std::strerror(errno));
+                    throw std::runtime_error("Unable to create " + low.string() + ": " +
+                                             std::strerror(errno));
                 if (preexisting && is_opaque_directory(up))
                     drop_hidden_children(up, low);
                 merge_directory(up, low, path);
@@ -461,9 +450,7 @@ private:
         std::vector<std::filesystem::path> hidden;
         for (const auto &entry : std::filesystem::directory_iterator(lower, error))
         {
-            struct stat info
-            {
-            };
+            struct stat info{};
             if (::lstat((upper / entry.path().filename()).c_str(), &info) != 0)
                 hidden.push_back(entry.path());
         }
@@ -495,9 +482,7 @@ void remove_tree_forcibly(const std::filesystem::path &path)
     {
         const std::filesystem::path current = pending.back();
         pending.pop_back();
-        struct stat info
-        {
-        };
+        struct stat info{};
         if (::lstat(current.c_str(), &info) != 0 || !S_ISDIR(info.st_mode))
             continue;
         make_directory_accessible(current);
@@ -508,22 +493,19 @@ void remove_tree_forcibly(const std::filesystem::path &path)
     error.clear();
     std::filesystem::remove_all(path, error);
     if (error)
-        throw std::runtime_error("Unable to remove " + path.string() + ": " +
-                                 error.message());
+        throw std::runtime_error("Unable to remove " + path.string() + ": " + error.message());
 }
 
-std::vector<std::string> overlay_submount_points(
-    const std::filesystem::path &rootfs,
-    const std::filesystem::path &sources,
-    std::string_view mountinfo)
+std::vector<std::string> overlay_submount_points(const std::filesystem::path &rootfs,
+                                                 const std::filesystem::path &sources,
+                                                 std::string_view mountinfo)
 {
     static const std::array<std::string_view, 12> kLayeredTrees = {
-        "/usr", "/opt", "/etc", "/var", "/boot", "/srv",
+        "/usr", "/opt",  "/etc", "/var",   "/boot",  "/srv",
         "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"};
     const std::string root = rootfs.lexically_normal().string();
-    const std::string sources_path = sources.empty()
-                                         ? std::string()
-                                         : sources.lexically_normal().string();
+    const std::string sources_path =
+        sources.empty() ? std::string() : sources.lexically_normal().string();
     std::set<std::string> points;
     std::size_t line_start = 0;
     while (line_start < mountinfo.size())
@@ -581,17 +563,18 @@ std::vector<std::string> overlay_submount_points(
     return ordered;
 }
 
-std::filesystem::path overlay_staging_directory(
-    const std::filesystem::path &rootfs, std::string_view node_id)
+std::filesystem::path overlay_staging_directory(const std::filesystem::path &rootfs,
+                                                std::string_view node_id)
 {
     return rootfs / "var" / "lib" / "alfs" / "overlay" /
            package_manifest_path(rootfs, node_id).stem();
 }
 
-OverlayStaging::OverlayStaging(std::filesystem::path base,
-                               std::filesystem::path rootfs,
+OverlayStaging::OverlayStaging(std::filesystem::path base, std::filesystem::path rootfs,
                                std::vector<std::string> submounts)
-    : base_(std::move(base)), rootfs_(std::move(rootfs)), submounts_(std::move(submounts))
+    : base_(std::move(base))
+    , rootfs_(std::move(rootfs))
+    , submounts_(std::move(submounts))
 {
 }
 
@@ -602,8 +585,8 @@ std::vector<OverlayMount> OverlayStaging::mounts() const
     for (std::size_t index = 0; index < submounts_.size(); ++index)
     {
         const std::filesystem::path layer = base_ / ("layer-" + std::to_string(index + 1));
-        result.push_back({rootfs_ / submounts_[index].substr(1), layer / "upper",
-                          layer / "work", submounts_[index]});
+        result.push_back({rootfs_ / submounts_[index].substr(1), layer / "upper", layer / "work",
+                          submounts_[index]});
     }
     return result;
 }
@@ -671,7 +654,7 @@ std::vector<MergedEntry> OverlayStaging::merge()
             // Never merge alfs-next state, the sandbox's own mount points
             // (pseudo filesystems, scratch space, the bound sources), or
             // what other layers own (their mount points belong to them).
-            std::vector<std::string> skipped = {"/var/lib/alfs", "/proc", "/sys", "/dev",
+            std::vector<std::string> skipped = {"/var/lib/alfs", "/proc", "/sys",    "/dev",
                                                 "/run",          "/tmp",  "/sources"};
             if (index == 0)
                 skipped.insert(skipped.end(), submounts_.begin(), submounts_.end());

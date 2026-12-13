@@ -1,10 +1,13 @@
 #include "alfs/core/Config.hpp"
+
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/SystemConfig.hpp"
+
+#include <toml++/toml.hpp>
+
 #include <algorithm>
 #include <fstream>
 #include <stdexcept>
-#include <toml++/toml.hpp>
 
 namespace alfs::core
 {
@@ -78,8 +81,7 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
             const auto test_level = test_level_node->value<std::string>();
             if (!test_level)
             {
-                throw std::runtime_error(
-                    "Invalid [build].test_level: expected a string value");
+                throw std::runtime_error("Invalid [build].test_level: expected a string value");
             }
             cfg.test_level = *test_level;
         }
@@ -87,12 +89,10 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         {
             cfg.test_level = "all";
         }
-        if (cfg.test_level != "none" && cfg.test_level != "critical" &&
-            cfg.test_level != "all")
+        if (cfg.test_level != "none" && cfg.test_level != "critical" && cfg.test_level != "all")
         {
-            throw std::runtime_error(
-                "Invalid [build].test_level '" + cfg.test_level +
-                "': expected none, critical, or all");
+            throw std::runtime_error("Invalid [build].test_level '" + cfg.test_level +
+                                     "': expected none, critical, or all");
         }
         cfg.run_tests = cfg.test_level != "none";
         read_value(*build, "cache_dir", cfg.cache_dir);
@@ -109,14 +109,11 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
                                      "'; expected auto, overlay, or snapshot.");
         read_value(*build, "package_format", cfg.package_format);
         read_value(*build, "package_dir", cfg.package_dir);
-        if (cfg.package_format != "none" &&
-            cfg.package_format != "tar.zst" &&
-            cfg.package_format != "deb" &&
-            cfg.package_format != "pacman")
+        if (cfg.package_format != "none" && cfg.package_format != "tar.zst" &&
+            cfg.package_format != "deb" && cfg.package_format != "pacman")
         {
-            throw std::runtime_error(
-                "Invalid [build].package_format '" + cfg.package_format +
-                "': expected none, tar.zst, deb, or pacman");
+            throw std::runtime_error("Invalid [build].package_format '" + cfg.package_format +
+                                     "': expected none, tar.zst, deb, or pacman");
         }
         read_value(*build, "optimize_preset", cfg.optimize_preset);
         read_value(*build, "cflags", cfg.cflags);
@@ -130,11 +127,9 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         cfg.mirrors.clear();
         for (const auto &[suffix, node] : *mirrors_table)
         {
-            if (const auto target = node.value<std::string>();
-                target && !suffix.str().empty())
+            if (const auto target = node.value<std::string>(); target && !suffix.str().empty())
             {
-                cfg.mirrors.insert_or_assign(
-                    std::string(suffix.str()), *target);
+                cfg.mirrors.insert_or_assign(std::string(suffix.str()), *target);
             }
         }
     }
@@ -156,8 +151,7 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         cfg.root_fstype_configured = system->get("root_fstype") != nullptr;
         read_value(*system, "root_device", cfg.root_device);
         read_value(*system, "root_fstype", cfg.root_fstype);
-        cfg.network_device_configured =
-            system->get("network_device") != nullptr;
+        cfg.network_device_configured = system->get("network_device") != nullptr;
         cfg.ip_address_configured = system->get("ip_address") != nullptr;
         cfg.gateway_configured = system->get("gateway") != nullptr;
         cfg.dns_server_configured = system->get("dns_server") != nullptr;
@@ -215,9 +209,8 @@ void DistroConfig::save_to_file(const std::string &path)
 {
     if (test_level != "none" && test_level != "critical" && test_level != "all")
     {
-        throw std::runtime_error(
-            "Invalid [build].test_level '" + test_level +
-            "': expected none, critical, or all");
+        throw std::runtime_error("Invalid [build].test_level '" + test_level +
+                                 "': expected none, critical, or all");
     }
     run_tests = test_level != "none";
     toml::array pkgs;
@@ -227,69 +220,66 @@ void DistroConfig::save_to_file(const std::string &path)
     }
 
     toml::table root{
-        {"distro", toml::table{
-                       {"name", name},
-                       {"profile", profile},
-                       {"target_arch", target_arch},
-                       {"init_system", init_system},
-                       {"jobs", jobs}}},
-        {"books", toml::table{
-                      {"lfs_dir", lfs_dir},
-                      {"mlfs_dir", mlfs_dir},
-                      {"blfs_dir", blfs_dir},
-                      {"glfs_dir", glfs_dir},
-                      {"slfs_dir", slfs_dir},
-                      {"lfs_repo", lfs_repo},
-                      {"mlfs_repo", mlfs_repo},
-                      {"blfs_repo", blfs_repo},
-                      {"glfs_repo", glfs_repo},
-                      {"slfs_repo", slfs_repo},
-                      {"lfs_branch", lfs_branch},
-                      {"blfs_branch", blfs_branch},
-                      {"glfs_branch", glfs_branch},
-                      {"slfs_branch", slfs_branch},
-                      {"custom_file", custom_file}}},
-        {"dependencies", toml::table{
-                             {"include_recommended", include_recommended},
-                             {"include_optional", include_optional},
-                             {"mta", mta}}},
-        {"build", toml::table{
-                      {"test_level", test_level},
-                      {"run_tests", run_tests},
-                      {"cache_dir", cache_dir},
-                      {"source_cache_dir", source_cache_dir},
-                      {"del_la_files", del_la_files},
-                      {"strip", strip_binaries},
-                      {"save_temp_system", save_temp_system},
-                      {"temp_system_output", temp_system_output},
-                      {"track_files", track_files},
-                      {"track_method", track_method},
-                      {"package_format", package_format},
-                      {"package_dir", package_dir},
-                      {"optimize_preset", optimize_preset},
-                      {"cflags", cflags},
-                      {"cxxflags", cxxflags},
-                      {"ldflags", ldflags},
-                      {"rustflags", rustflags}}},
-        {"system", toml::table{
-                       {"hostname", hostname},
-                       {"timezone", timezone},
-                       {"locale", locale},
-                       {"keymap", keymap},
-                       {"paper_size", paper_size},
-                       {"kernel_config", kernel_config},
-                       {"root_device", root_device},
-                       {"root_fstype", root_fstype},
-                       {"network_device", network_device},
-                       {"ip_address", ip_address},
-                       {"gateway", gateway},
-                       {"dns_server", dns_server},
-                       {"domain_name", domain_name}}},
-        {"image", toml::table{{"output", image_output}, {"format", image_format},
-                               {"boot_mode", image_boot_mode}, {"size", image_size},
-                               {"esp_size_mb", static_cast<std::int64_t>(image_esp_size_mb)},
-                               {"generate_initramfs", image_generate_initramfs},
-                               {"kernel_cmdline", image_kernel_cmdline}}},
+        {"distro", toml::table{{"name", name},
+                               {"profile", profile},
+                               {"target_arch", target_arch},
+                               {"init_system", init_system},
+                               {"jobs", jobs}}},
+        {"books", toml::table{{"lfs_dir", lfs_dir},
+                              {"mlfs_dir", mlfs_dir},
+                              {"blfs_dir", blfs_dir},
+                              {"glfs_dir", glfs_dir},
+                              {"slfs_dir", slfs_dir},
+                              {"lfs_repo", lfs_repo},
+                              {"mlfs_repo", mlfs_repo},
+                              {"blfs_repo", blfs_repo},
+                              {"glfs_repo", glfs_repo},
+                              {"slfs_repo", slfs_repo},
+                              {"lfs_branch", lfs_branch},
+                              {"blfs_branch", blfs_branch},
+                              {"glfs_branch", glfs_branch},
+                              {"slfs_branch", slfs_branch},
+                              {"custom_file", custom_file}}},
+        {"dependencies", toml::table{{"include_recommended", include_recommended},
+                                     {"include_optional", include_optional},
+                                     {"mta", mta}}},
+        {"build", toml::table{{"test_level", test_level},
+                              {"run_tests", run_tests},
+                              {"cache_dir", cache_dir},
+                              {"source_cache_dir", source_cache_dir},
+                              {"del_la_files", del_la_files},
+                              {"strip", strip_binaries},
+                              {"save_temp_system", save_temp_system},
+                              {"temp_system_output", temp_system_output},
+                              {"track_files", track_files},
+                              {"track_method", track_method},
+                              {"package_format", package_format},
+                              {"package_dir", package_dir},
+                              {"optimize_preset", optimize_preset},
+                              {"cflags", cflags},
+                              {"cxxflags", cxxflags},
+                              {"ldflags", ldflags},
+                              {"rustflags", rustflags}}},
+        {"system", toml::table{{"hostname", hostname},
+                               {"timezone", timezone},
+                               {"locale", locale},
+                               {"keymap", keymap},
+                               {"paper_size", paper_size},
+                               {"kernel_config", kernel_config},
+                               {"root_device", root_device},
+                               {"root_fstype", root_fstype},
+                               {"network_device", network_device},
+                               {"ip_address", ip_address},
+                               {"gateway", gateway},
+                               {"dns_server", dns_server},
+                               {"domain_name", domain_name}}},
+        {"image", toml::table{{"output", image_output},
+                              {"format", image_format},
+                              {"boot_mode", image_boot_mode},
+                              {"size", image_size},
+                              {"esp_size_mb", static_cast<std::int64_t>(image_esp_size_mb)},
+                              {"generate_initramfs", image_generate_initramfs},
+                              {"kernel_cmdline", image_kernel_cmdline}}},
         {"selection", toml::table{{"packages", std::move(pkgs)}}}};
 
     if (!mirrors.empty())
@@ -353,26 +343,18 @@ OptimizationFlags DistroConfig::effective_optimization_flags() const
         return {};
     if (optimize_preset == "safe")
     {
-        return {
-            "-O2 -pipe",
-            "-O2 -pipe",
-            "-Wl,-O1,--as-needed",
-            "-C opt-level=2"};
+        return {"-O2 -pipe", "-O2 -pipe", "-Wl,-O1,--as-needed", "-C opt-level=2"};
     }
     if (optimize_preset == "native")
     {
-        return {
-            "-O3 -pipe -march=native",
-            "-O3 -pipe -march=native",
-            "-Wl,-O1,--as-needed",
-            "-C target-cpu=native -C opt-level=3"};
+        return {"-O3 -pipe -march=native", "-O3 -pipe -march=native", "-Wl,-O1,--as-needed",
+                "-C target-cpu=native -C opt-level=3"};
     }
     if (optimize_preset == "custom")
     {
         return {cflags, cxxflags, ldflags, rustflags};
     }
-    throw std::runtime_error(
-        "Unsupported optimization preset '" + optimize_preset +
-        "'; expected none, safe, native, or custom.");
+    throw std::runtime_error("Unsupported optimization preset '" + optimize_preset +
+                             "'; expected none, safe, native, or custom.");
 }
 } // namespace alfs::core

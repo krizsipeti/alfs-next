@@ -2,6 +2,7 @@
 
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/runner/Executor.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -68,9 +69,8 @@ struct BuildReport
 /// @param opts Rootfs and logs paths identifying the checkpoint environment.
 /// @return Actual-versus-estimated report, with absent optional metrics left unset.
 /// @throws std::runtime_error If the checkpoint is invalid or belongs to another environment.
-[[nodiscard]] BuildReport generate_build_report(
-    const core::BuildPlan &plan,
-    const BuildOptions &opts);
+[[nodiscard]] BuildReport generate_build_report(const core::BuildPlan &plan,
+                                                const BuildOptions &opts);
 
 /// @brief Formats a build report summary and optional complete node table.
 ///
@@ -78,8 +78,6 @@ struct BuildReport
 /// @param all_nodes Whether to include every node in execution order.
 /// @return Human-readable metadata, totals, slowest nodes, and optional table.
 /// @throws None.
-[[nodiscard]] std::string format_build_report(
-    const BuildReport &report,
-    bool all_nodes = false);
+[[nodiscard]] std::string format_build_report(const BuildReport &report, bool all_nodes = false);
 
 } // namespace alfs::runner

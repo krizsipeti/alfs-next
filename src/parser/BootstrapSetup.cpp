@@ -26,10 +26,7 @@ namespace
 /// @param search Text to find.
 /// @param replacement Replacement text.
 /// @throws None.
-void replace_all(
-    std::string &text,
-    std::string_view search,
-    std::string_view replacement)
+void replace_all(std::string &text, std::string_view search, std::string_view replacement)
 {
     std::size_t position = 0;
     while ((position = text.find(search, position)) != std::string::npos)
@@ -65,10 +62,8 @@ std::string shell_quote(std::string_view value)
 /// @param group Optional group name supplying the GID.
 /// @return Shell commands that merge unspecified IDs and append one TSV entry.
 /// @throws None.
-std::string ownership_record_command(
-    std::string_view path,
-    const std::optional<std::string> &owner,
-    const std::optional<std::string> &group)
+std::string ownership_record_command(std::string_view path, const std::optional<std::string> &owner,
+                                     const std::optional<std::string> &group)
 {
     std::filesystem::path in_chroot_path(path);
     if (!in_chroot_path.is_absolute())
@@ -78,18 +73,15 @@ std::string ownership_record_command(
     const std::string quoted_path = shell_quote(normalized_path);
     std::ostringstream command;
     command << "if [ -n \"${ALFS_OWNERSHIP_LOG:-}\" ]; then\n"
-            << "  _alfs_ownership_uid=$(awk -F '\\t' -v path="
-            << quoted_path
+            << "  _alfs_ownership_uid=$(awk -F '\\t' -v path=" << quoted_path
             << " '$1 == path { value = $2 } END { if (value == \"\") value = 0; print value }' "
                "\"$ALFS_OWNERSHIP_LOG\")\n"
-            << "  _alfs_ownership_gid=$(awk -F '\\t' -v path="
-            << quoted_path
+            << "  _alfs_ownership_gid=$(awk -F '\\t' -v path=" << quoted_path
             << " '$1 == path { value = $3 } END { if (value == \"\") value = 0; print value }' "
                "\"$ALFS_OWNERSHIP_LOG\")\n";
     if (owner)
     {
-        command << "  _alfs_ownership_uid=$(awk -F: -v account="
-                << shell_quote(*owner)
+        command << "  _alfs_ownership_uid=$(awk -F: -v account=" << shell_quote(*owner)
                 << " '$1 == account { print $3; exit }' /etc/passwd)\n"
                 << "  if [ -z \"$_alfs_ownership_uid\" ]; then "
                    "echo \"Unable to resolve Chapter 7 owner\" >&2; "
@@ -97,8 +89,7 @@ std::string ownership_record_command(
     }
     if (group)
     {
-        command << "  _alfs_ownership_gid=$(awk -F: -v account="
-                << shell_quote(*group)
+        command << "  _alfs_ownership_gid=$(awk -F: -v account=" << shell_quote(*group)
                 << " '$1 == account { print $3; exit }' /etc/group)\n"
                 << "  if [ -z \"$_alfs_ownership_gid\" ]; then "
                    "echo \"Unable to resolve Chapter 7 group\" >&2; "
@@ -135,8 +126,7 @@ std::string normalize_install_directory_command(std::string_view line)
     normalized_tokens.reserve(tokens.size());
     for (std::size_t index = 0; index < tokens.size(); ++index)
     {
-        if ((tokens[index] == "-o" || tokens[index] == "-g") &&
-            index + 1 < tokens.size())
+        if ((tokens[index] == "-o" || tokens[index] == "-g") && index + 1 < tokens.size())
         {
             if (tokens[index] == "-o")
                 owner = tokens[index + 1];
@@ -155,8 +145,7 @@ std::string normalize_install_directory_command(std::string_view line)
             group = tokens[index].substr(8);
             continue;
         }
-        if ((tokens[index] == "-m" || tokens[index] == "-t" ||
-             tokens[index] == "-S") &&
+        if ((tokens[index] == "-m" || tokens[index] == "-t" || tokens[index] == "-S") &&
             index + 1 < tokens.size())
         {
             normalized_tokens.push_back(tokens[index]);
@@ -174,15 +163,13 @@ std::string normalize_install_directory_command(std::string_view line)
             skip_next = false;
             continue;
         }
-        if (tokens[index] == "-o" || tokens[index] == "-g" ||
-            tokens[index] == "-m" || tokens[index] == "-t" ||
-            tokens[index] == "-S")
+        if (tokens[index] == "-o" || tokens[index] == "-g" || tokens[index] == "-m" ||
+            tokens[index] == "-t" || tokens[index] == "-S")
         {
             skip_next = true;
             continue;
         }
-        if (tokens[index].starts_with("--owner=") ||
-            tokens[index].starts_with("--group=") ||
+        if (tokens[index].starts_with("--owner=") || tokens[index].starts_with("--group=") ||
             tokens[index] == "-d" || tokens[index].starts_with("-"))
             continue;
         targets.push_back(tokens[index]);
@@ -199,8 +186,7 @@ std::string normalize_install_directory_command(std::string_view line)
     {
         for (const std::string &target : targets)
         {
-            normalized << '\n'
-                       << ownership_record_command(target, owner, group);
+            normalized << '\n' << ownership_record_command(target, owner, group);
         }
     }
     return normalized.str();
@@ -218,14 +204,12 @@ std::string normalize_ownership_command(std::string_view line)
     std::string token;
     while (input >> token)
         tokens.push_back(std::move(token));
-    if (tokens.size() < 3 ||
-        (tokens.front() != "chgrp" && tokens.front() != "chown"))
+    if (tokens.size() < 3 || (tokens.front() != "chgrp" && tokens.front() != "chown"))
         return {};
 
     const bool group_only = tokens.front() == "chgrp";
     std::size_t operand_index = 1;
-    while (operand_index < tokens.size() &&
-           tokens[operand_index].starts_with("-"))
+    while (operand_index < tokens.size() && tokens[operand_index].starts_with("-"))
         ++operand_index;
     if (operand_index + 1 >= tokens.size())
         return {};
@@ -256,8 +240,7 @@ std::string normalize_ownership_command(std::string_view line)
     {
         if (!command.str().empty())
             command << '\n';
-        command << ownership_record_command(
-            tokens[operand_index], owner, group);
+        command << ownership_record_command(tokens[operand_index], owner, group);
     }
     return command.str();
 }
@@ -268,10 +251,8 @@ std::string normalize_ownership_command(std::string_view line)
 /// @param document Destination XML document.
 /// @return True when the file exists and loads successfully.
 /// @throws std::runtime_error If the XML exists but cannot be parsed.
-bool load_document(
-    const std::filesystem::path &path,
-    const EntityResolver &entities,
-    pugi::xml_document &document)
+bool load_document(const std::filesystem::path &path, const EntityResolver &entities,
+                   pugi::xml_document &document)
 {
     std::ifstream input(path);
     if (!input)
@@ -285,13 +266,12 @@ bool load_document(
         document.load_string(file_entities.expand(raw_xml).c_str());
     if (!result)
     {
-        throw std::runtime_error(
-            "Unable to parse bootstrap XML " + path.string() +
-            ": " + result.description());
+        throw std::runtime_error("Unable to parse bootstrap XML " + path.string() + ": " +
+                                 result.description());
     }
     return true;
 }
-}
+} // namespace
 
 /// @brief Extracts Chapter 4 and Chapter 7 setup commands into the build plan.
 ///
@@ -300,10 +280,8 @@ bool load_document(
 /// @param plan Build plan receiving bootstrap and chroot setup.
 /// @return None.
 /// @throws std::runtime_error If XML parsing or hostname validation fails.
-void extract_bootstrap_setup(
-    const std::filesystem::path &book_root,
-    std::string_view init_system,
-    core::BuildPlan &plan)
+void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string_view init_system,
+                             core::BuildPlan &plan)
 {
     namespace fs = std::filesystem;
     EntityResolver entities;
@@ -311,27 +289,23 @@ void extract_bootstrap_setup(
     entities.load_book_entities(book_root);
 
     pugi::xml_document layout_document;
-    const fs::path layout_path =
-        book_root / "chapter04" / "creatingminlayout.xml";
+    const fs::path layout_path = book_root / "chapter04" / "creatingminlayout.xml";
     if (load_document(layout_path, entities, layout_document))
     {
-        for (pugi::xpath_node screen_node :
-             layout_document.select_nodes(".//screen"))
+        for (pugi::xpath_node screen_node : layout_document.select_nodes(".//screen"))
         {
             const pugi::xml_node screen = screen_node.node();
             if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
                 !DocBookXml::matches_revision(screen, init_system))
                 continue;
-            for (pugi::xpath_node input_node :
-                 screen.select_nodes(".//userinput"))
+            for (pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
             {
                 const pugi::xml_node userinput = input_node.node();
                 if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
                     !DocBookXml::matches_revision(userinput, init_system))
                     continue;
                 std::string command;
-                DocBookXml::collect_text_recursive(
-                    userinput, init_system, command);
+                DocBookXml::collect_text_recursive(userinput, init_system, command);
                 command = BookArtifactHelpers::trim_text(std::move(command));
                 std::istringstream command_lines(command);
                 std::ostringstream filtered_command;
@@ -339,8 +313,7 @@ void extract_bootstrap_setup(
                 bool has_filtered_line = false;
                 while (std::getline(command_lines, line))
                 {
-                    const std::string trimmed_line =
-                        BookArtifactHelpers::trim_text(line);
+                    const std::string trimmed_line = BookArtifactHelpers::trim_text(line);
                     if (trimmed_line.starts_with("chown") ||
                         line.find("chown -R root:root") != std::string::npos)
                         continue;
@@ -349,8 +322,7 @@ void extract_bootstrap_setup(
                     filtered_command << line;
                     has_filtered_line = true;
                 }
-                command = BookArtifactHelpers::trim_text(
-                    filtered_command.str());
+                command = BookArtifactHelpers::trim_text(filtered_command.str());
                 if (!command.empty())
                     plan.bootstrap_layout_commands.push_back(std::move(command));
             }
@@ -358,13 +330,11 @@ void extract_bootstrap_setup(
     }
 
     pugi::xml_document environment_document;
-    const fs::path environment_path =
-        book_root / "chapter04" / "settingenviron.xml";
+    const fs::path environment_path = book_root / "chapter04" / "settingenviron.xml";
     if (load_document(environment_path, entities, environment_document))
     {
         bool environment_found = false;
-        for (pugi::xpath_node screen_node :
-             environment_document.select_nodes(".//screen"))
+        for (pugi::xpath_node screen_node : environment_document.select_nodes(".//screen"))
         {
             if (environment_found)
                 break;
@@ -372,45 +342,35 @@ void extract_bootstrap_setup(
             if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
                 !DocBookXml::matches_revision(screen, init_system))
                 continue;
-            for (pugi::xpath_node input_node :
-                 screen.select_nodes(".//userinput"))
+            for (pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
             {
                 const pugi::xml_node userinput = input_node.node();
                 if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
                     !DocBookXml::matches_revision(userinput, init_system))
                     continue;
                 std::string command;
-                DocBookXml::collect_text_recursive(
-                    userinput, init_system, command);
-                const std::size_t bashrc =
-                    command.find("cat > ~/.bashrc");
+                DocBookXml::collect_text_recursive(userinput, init_system, command);
+                const std::size_t bashrc = command.find("cat > ~/.bashrc");
                 if (bashrc == std::string::npos)
                     continue;
-                const std::size_t heredoc =
-                    command.find("<< \"EOF\"", bashrc);
+                const std::size_t heredoc = command.find("<< \"EOF\"", bashrc);
                 if (heredoc == std::string::npos)
                     continue;
-                std::size_t body_start =
-                    heredoc + std::string_view("<< \"EOF\"").size();
+                std::size_t body_start = heredoc + std::string_view("<< \"EOF\"").size();
                 while (body_start < command.size() &&
-                       (command[body_start] == '\r' ||
-                        command[body_start] == '\n'))
+                       (command[body_start] == '\r' || command[body_start] == '\n'))
                     ++body_start;
-                const std::size_t body_end =
-                    command.find("\nEOF", body_start);
+                const std::size_t body_end = command.find("\nEOF", body_start);
                 if (body_end == std::string::npos)
                     continue;
-                std::string body =
-                    command.substr(body_start, body_end - body_start);
+                std::string body = command.substr(body_start, body_end - body_start);
                 std::istringstream lines(body);
                 std::string line;
                 std::string normalized_script;
                 while (std::getline(lines, line))
                 {
-                    const std::string trimmed =
-                        BookArtifactHelpers::trim_text(line);
-                    if (trimmed.starts_with("LFS=") &&
-                        !trimmed.starts_with("LFS_TGT"))
+                    const std::string trimmed = BookArtifactHelpers::trim_text(line);
+                    if (trimmed.starts_with("LFS=") && !trimmed.starts_with("LFS_TGT"))
                         line = "LFS=$LFS";
                     else if (trimmed == "PATH=/usr/bin")
                         line = "PATH=/usr/bin:/usr/sbin:/bin:/sbin";
@@ -419,73 +379,55 @@ void extract_bootstrap_setup(
                     normalized_script += line;
                 }
                 plan.host_cross_env_script =
-                    BookArtifactHelpers::trim_text(
-                        std::move(normalized_script));
+                    BookArtifactHelpers::trim_text(std::move(normalized_script));
                 environment_found = true;
                 break;
             }
         }
     }
 
-    const auto append_chroot_setup =
-        [&](const fs::path &path)
+    const auto append_chroot_setup = [&](const fs::path &path)
     {
         pugi::xml_document document;
         if (!load_document(path, entities, document))
             return;
-        for (pugi::xpath_node screen_node :
-             document.select_nodes(".//screen"))
+        for (pugi::xpath_node screen_node : document.select_nodes(".//screen"))
         {
             const pugi::xml_node screen = screen_node.node();
             if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
                 !DocBookXml::matches_revision(screen, init_system))
                 continue;
-            for (pugi::xpath_node input_node :
-                 screen.select_nodes(".//userinput"))
+            for (pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
             {
                 const pugi::xml_node userinput = input_node.node();
                 if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
                     !DocBookXml::matches_revision(userinput, init_system))
                     continue;
                 std::string command;
-                DocBookXml::collect_text_recursive(
-                    userinput, init_system, command);
+                DocBookXml::collect_text_recursive(userinput, init_system, command);
                 replace_all(command, "ln -sv ", "ln -snfv ");
                 if (command.find("/etc/hosts") != std::string::npos)
                 {
                     const std::string hostname =
-                        plan.system.hostname.empty()
-                            ? "lfs"
-                            : plan.system.hostname;
-                    if (std::any_of(
-                            hostname.begin(),
-                            hostname.end(),
-                            [](unsigned char ch)
-                            {
-                                return !std::isalnum(ch) &&
-                                       ch != '-' &&
-                                       ch != '.';
-                            }))
+                        plan.system.hostname.empty() ? "lfs" : plan.system.hostname;
+                    if (std::any_of(hostname.begin(), hostname.end(), [](unsigned char ch)
+                                    { return !std::isalnum(ch) && ch != '-' && ch != '.'; }))
                     {
-                        throw std::runtime_error(
-                            "Configured hostname must contain only letters, digits, dots, and hyphens.");
+                        throw std::runtime_error("Configured hostname must contain only letters, "
+                                                 "digits, dots, and hyphens.");
                     }
                     replace_all(command, "$(hostname)", hostname);
                 }
-                std::istringstream lines(
-                    BookArtifactHelpers::trim_text(std::move(command)));
+                std::istringstream lines(BookArtifactHelpers::trim_text(std::move(command)));
                 std::ostringstream filtered_command;
                 std::string line;
                 bool has_command = false;
                 while (std::getline(lines, line))
                 {
-                    const std::string trimmed_line =
-                        BookArtifactHelpers::trim_text(line);
-                    const std::size_t command_end =
-                        trimmed_line.find_first_of(" \t");
+                    const std::string trimmed_line = BookArtifactHelpers::trim_text(line);
+                    const std::size_t command_end = trimmed_line.find_first_of(" \t");
                     const std::string_view trimmed_view(trimmed_line);
-                    const std::string_view command_name =
-                        trimmed_view.substr(0, command_end);
+                    const std::string_view command_name = trimmed_view.substr(0, command_end);
                     if (trimmed_line.starts_with("exec /usr/bin/bash --login") ||
                         trimmed_line.starts_with("passwd"))
                         continue;
@@ -504,24 +446,18 @@ void extract_bootstrap_setup(
                     }
                     if (has_command)
                         filtered_command << '\n';
-                    filtered_command
-                        << normalize_install_directory_command(line);
+                    filtered_command << normalize_install_directory_command(line);
                     has_command = true;
                 }
-                std::string filtered =
-                    BookArtifactHelpers::trim_text(
-                        filtered_command.str());
+                std::string filtered = BookArtifactHelpers::trim_text(filtered_command.str());
                 if (!filtered.empty())
-                    plan.chroot_setup_commands.push_back(
-                        std::move(filtered));
+                    plan.chroot_setup_commands.push_back(std::move(filtered));
             }
         }
     };
 
-    append_chroot_setup(
-        book_root / "chapter07" / "creatingdirs.xml");
-    append_chroot_setup(
-        book_root / "chapter07" / "createfiles.xml");
+    append_chroot_setup(book_root / "chapter07" / "creatingdirs.xml");
+    append_chroot_setup(book_root / "chapter07" / "createfiles.xml");
 }
 
 } // namespace alfs::parser::BootstrapSetup

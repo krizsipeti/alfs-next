@@ -6,9 +6,9 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace alfs::tui
@@ -72,9 +72,8 @@ struct ProfileComponents
 /// @param book_focus Add-on focus ID, one of `base`, `blfs`, `glfs`, or `slfs`.
 /// @return Supported profile ID for DistroConfig.
 /// @throws std::runtime_error If either input is unsupported.
-[[nodiscard]] std::string compose_profile(
-    std::string_view base_system,
-    std::string_view book_focus);
+[[nodiscard]] std::string compose_profile(std::string_view base_system,
+                                          std::string_view book_focus);
 
 /// @brief Testable package-tree, navigation, filtering, selection, and dependency state.
 class PackageBrowserState
@@ -89,12 +88,9 @@ public:
     /// @param mta Configured MTA provider for virtual server-mail references.
     /// @return No value.
     /// @throws None.
-    PackageBrowserState(
-        const std::vector<core::PackageNode> &available_packages,
-        const std::vector<std::string> &selected_packages,
-        bool include_recommended,
-        bool include_optional,
-        std::string mta = "postfix");
+    PackageBrowserState(const std::vector<core::PackageNode> &available_packages,
+                        const std::vector<std::string> &selected_packages, bool include_recommended,
+                        bool include_optional, std::string mta = "postfix");
 
     /// @brief Recomputes dependencies and rebuilds every visible book list.
     /// @throws None.
@@ -152,8 +148,7 @@ public:
     /// @param package_index Index of the package in the available package list.
     /// @return Members in build order.
     /// @throws None.
-    [[nodiscard]] const std::vector<core::GroupMember> &members_of(
-        std::size_t package_index) const;
+    [[nodiscard]] const std::vector<core::GroupMember> &members_of(std::size_t package_index) const;
 
     /// @brief Returns the explicit selection state of a package or group.
     /// @param package Package to inspect.
@@ -167,9 +162,8 @@ public:
     /// @param member Member to inspect.
     /// @return True when the whole group or this member is selected.
     /// @throws None.
-    [[nodiscard]] bool is_member_selected(
-        const core::PackageNode &group,
-        const core::GroupMember &member) const;
+    [[nodiscard]] bool is_member_selected(const core::PackageNode &group,
+                                          const core::GroupMember &member) const;
 
     /// @brief Counts selected packages beneath a folder.
     /// @param folder Folder to inspect recursively (a group counts its members).
@@ -228,9 +222,7 @@ public:
     /// @param selected True to select packages, or false to deselect them.
     /// @return Number of packages whose explicit selection state changed.
     /// @throws None.
-    [[nodiscard]] std::size_t set_folder_selected(
-        std::size_t book_index,
-        bool selected);
+    [[nodiscard]] std::size_t set_folder_selected(std::size_t book_index, bool selected);
 
     /// @brief Opens a package's actual hierarchical location from a flat package list.
     ///
@@ -248,9 +240,8 @@ public:
     /// @param max_paths Maximum number of distinct discovered chains to return.
     /// @return Ordered paths from explicit roots through dependencies to the target.
     /// @throws None.
-    [[nodiscard]] std::vector<std::vector<std::string>> dependency_paths_to(
-        std::string_view target_node_id,
-        std::size_t max_paths = 8) const;
+    [[nodiscard]] std::vector<std::vector<std::string>>
+    dependency_paths_to(std::string_view target_node_id, std::size_t max_paths = 8) const;
 
     /// @brief Describes the active search, selected-only, or folder mode.
     /// @param book_index Index of the book tab.
@@ -281,16 +272,15 @@ public:
     /// @param source Package whose book should be preferred.
     /// @return Matching package, or nullptr.
     /// @throws None.
-    [[nodiscard]] const core::PackageNode *resolve_package_reference(
-        std::string_view reference,
-        const core::PackageNode *source) const;
+    [[nodiscard]] const core::PackageNode *
+    resolve_package_reference(std::string_view reference, const core::PackageNode *source) const;
 
     /// @brief Counts subfolders and buildable packages beneath a folder.
     /// @param folder Folder to inspect recursively.
     /// @return Pair of subfolder count and buildable package count.
     /// @throws None.
-    [[nodiscard]] std::pair<std::size_t, std::size_t> folder_counts(
-        const PackageMenuNode *folder) const;
+    [[nodiscard]] std::pair<std::size_t, std::size_t>
+    folder_counts(const PackageMenuNode *folder) const;
 
     /// @brief Returns sorted explicit roots that pull in a package.
     /// @param node_id Package node identifier.
@@ -308,8 +298,8 @@ public:
     std::array<std::vector<PackageMenuEntry>, 6> menu_entries;
     std::array<std::vector<std::string>, 6> display_labels;
     std::array<int, 6> selected_indexes = {};
-    std::vector<std::string> book_tab_labels = {
-        "1:LFS", "2:MLFS", "3:BLFS", "4:GLFS", "5:SLFS", "6:CUSTOM"};
+    std::vector<std::string> book_tab_labels = {"1:LFS",  "2:MLFS", "3:BLFS",
+                                                "4:GLFS", "5:SLFS", "6:CUSTOM"};
 
 private:
     const std::vector<core::PackageNode> &available_packages_;

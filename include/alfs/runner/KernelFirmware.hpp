@@ -47,8 +47,8 @@ struct FirmwareStagingOptions
 /// @param config_path Path to the kernel `.config` file to parse.
 /// @return Parsed firmware directory and validated blob entries.
 /// @throws std::runtime_error If the file cannot be opened or an entry is invalid.
-[[nodiscard]] ExtraFirmwareConfig parse_extra_firmware_config(
-    const std::filesystem::path &config_path);
+[[nodiscard]] ExtraFirmwareConfig
+parse_extra_firmware_config(const std::filesystem::path &config_path);
 
 /// @brief Resolves official upstream download candidates for one firmware blob.
 ///
@@ -72,10 +72,9 @@ struct FirmwareStagingOptions
 /// @param rel_path Firmware blob path relative to the firmware directory.
 /// @return Host path where the blob must be staged.
 /// @throws std::runtime_error If the entry is invalid or a symlink escapes the rootfs.
-[[nodiscard]] std::filesystem::path resolve_firmware_destination(
-    const std::filesystem::path &rootfs_dir,
-    std::string_view firmware_dir,
-    std::string_view rel_path);
+[[nodiscard]] std::filesystem::path
+resolve_firmware_destination(const std::filesystem::path &rootfs_dir, std::string_view firmware_dir,
+                             std::string_view rel_path);
 
 /// @brief Ensures every configured firmware blob is cached and staged into the rootfs.
 ///
@@ -89,7 +88,6 @@ struct FirmwareStagingOptions
 /// @param options Rootfs, cache, dry-run, and downloader settings.
 /// @return None.
 /// @throws std::runtime_error If a blob cannot be fetched, staged, or safely resolved.
-void ensure_kernel_firmware(
-    const ExtraFirmwareConfig &config,
-    const FirmwareStagingOptions &options);
+void ensure_kernel_firmware(const ExtraFirmwareConfig &config,
+                            const FirmwareStagingOptions &options);
 } // namespace alfs::runner

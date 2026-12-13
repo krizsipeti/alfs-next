@@ -6,6 +6,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/runner/Executor.hpp"
+
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
@@ -46,9 +47,7 @@ struct TemporaryDirectory
 /// @param plan Plan to display.
 /// @return Captured standard output.
 /// @throws std::runtime_error If execution throws.
-std::string capture_dry_run(
-    alfs::runner::BuildOptions options,
-    const alfs::core::BuildPlan &plan)
+std::string capture_dry_run(alfs::runner::BuildOptions options, const alfs::core::BuildPlan &plan)
 {
     std::ostringstream captured;
     std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
@@ -65,7 +64,7 @@ std::string capture_dry_run(
     std::cout.rdbuf(original);
     return captured.str();
 }
-}
+} // namespace
 
 /// @brief Exercises optional flag loading, resolution, and offline executor rewriting.
 /// @return Zero when all assertions pass.
@@ -74,15 +73,14 @@ int main()
 {
     using namespace alfs::core;
     TemporaryDirectory temporary;
-    const auto shipped = OptionalFlagRules::load_from_file(
-        std::filesystem::path(ALFS_SOURCE_DIR) / "rules" / "optional_flags.toml");
+    const auto shipped = OptionalFlagRules::load_from_file(std::filesystem::path(ALFS_SOURCE_DIR) /
+                                                           "rules" / "optional_flags.toml");
     BuildPlan optional_plan;
     PackageNode main_node;
     main_node.node_id = "blfs:glib2";
-    main_node.steps.push_back(BuildStep{CommandRole::Configure,
-                                       {"meson setup --prefix=/usr .."}, false, {}});
-    main_node.steps.push_back(BuildStep{CommandRole::Build,
-                                       {"meson setup embedded"}, false, {}});
+    main_node.steps.push_back(
+        BuildStep{CommandRole::Configure, {"meson setup --prefix=/usr .."}, false, {}});
+    main_node.steps.push_back(BuildStep{CommandRole::Build, {"meson setup embedded"}, false, {}});
     PackageNode pass_one = main_node;
     pass_one.node_id = "blfs:glib2-pass1";
     optional_plan.nodes.emplace(main_node.node_id, main_node);
@@ -92,8 +90,10 @@ int main()
     const auto &rewritten = optional_plan.nodes.at("blfs:glib2").steps[0].commands[0];
     assert(rewritten.find("-Ddocumentation=false") != std::string::npos);
     assert(rewritten.find("..") != std::string::npos);
-    assert(optional_plan.nodes.at("blfs:glib2-pass1").steps[0].commands[0].find(
-               "-Ddocumentation=false") != std::string::npos);
+    assert(optional_plan.nodes.at("blfs:glib2-pass1")
+               .steps[0]
+               .commands[0]
+               .find("-Ddocumentation=false") != std::string::npos);
 
     const auto custom_path = temporary.path / "custom.toml";
     {
@@ -106,17 +106,18 @@ int main()
     PackageNode continuation_node;
     continuation_node.node_id = "blfs:glib2";
     continuation_node.steps.push_back(BuildStep{CommandRole::Configure,
-        {"meson setup gi-build \\\n"
-         "                --prefix=/usr \\\n"
-         "                --buildtype=release"}, false, {}});
+                                                {"meson setup gi-build \\\n"
+                                                 "                --prefix=/usr \\\n"
+                                                 "                --buildtype=release"},
+                                                false,
+                                                {}});
     continuation_plan.nodes.emplace(continuation_node.node_id, continuation_node);
     continuation_plan.execution_order = {continuation_node.node_id};
     custom.apply(continuation_plan);
     const auto &continued_command = continuation_plan.nodes.at("blfs:glib2").steps[0].commands[0];
-    assert(continued_command ==
-           "meson setup gi-build \\\n"
-           "                --prefix=/usr \\\n"
-           "                --buildtype=release -Ddocumentation=false");
+    assert(continued_command == "meson setup gi-build \\\n"
+                                "                --prefix=/usr \\\n"
+                                "                --buildtype=release -Ddocumentation=false");
 
     BuildPlan missing_docgen_plan;
     for (const std::string package_id : {"blfs:glib2", "blfs:glib2-pass1"})
@@ -124,9 +125,11 @@ int main()
         PackageNode node;
         node.node_id = package_id;
         node.steps.push_back(BuildStep{CommandRole::Configure,
-            {"meson setup .. --prefix=/usr -D introspection=disabled"}, false, {}});
-        node.steps.push_back(BuildStep{CommandRole::Build,
-            {"meson configure -D documentation=true && ninja"}, false, {}});
+                                       {"meson setup .. --prefix=/usr -D introspection=disabled"},
+                                       false,
+                                       {}});
+        node.steps.push_back(BuildStep{
+            CommandRole::Build, {"meson configure -D documentation=true && ninja"}, false, {}});
         missing_docgen_plan.nodes.emplace(package_id, std::move(node));
         missing_docgen_plan.execution_order.push_back(package_id);
     }
@@ -135,8 +138,7 @@ int main()
     {
         const auto &node = missing_docgen_plan.nodes.at(package_id);
         assert(node.steps[0].commands[0].find("-Ddocumentation=false") != std::string::npos);
-        assert(node.steps[1].commands[0] ==
-               "meson configure -D documentation=false && ninja");
+        assert(node.steps[1].commands[0] == "meson configure -D documentation=false && ninja");
     }
 
     BuildPlan present_docgen_plan;
@@ -145,9 +147,11 @@ int main()
         PackageNode node;
         node.node_id = package_id;
         node.steps.push_back(BuildStep{CommandRole::Configure,
-            {"meson setup .. --prefix=/usr -D introspection=disabled"}, false, {}});
-        node.steps.push_back(BuildStep{CommandRole::Build,
-            {"meson configure -D documentation=true && ninja"}, false, {}});
+                                       {"meson setup .. --prefix=/usr -D introspection=disabled"},
+                                       false,
+                                       {}});
+        node.steps.push_back(BuildStep{
+            CommandRole::Build, {"meson configure -D documentation=true && ninja"}, false, {}});
         present_docgen_plan.nodes.emplace(package_id, std::move(node));
         present_docgen_plan.execution_order.push_back(package_id);
     }
@@ -162,8 +166,9 @@ int main()
     optional_plan.execution_order.push_back("blfs:gi-docgen");
     optional_plan.nodes.at("blfs:glib2").steps[0].commands[0] = "meson setup build";
     custom.apply(optional_plan);
-    assert(optional_plan.nodes.at("blfs:glib2").steps[0].commands[0].find(
-               "-Ddocumentation=false") == std::string::npos);
+    assert(
+        optional_plan.nodes.at("blfs:glib2").steps[0].commands[0].find("-Ddocumentation=false") ==
+        std::string::npos);
 
     const auto cycle_rules = temporary.path / "cycle.toml";
     auto resolve_with_target = [&](const std::string &configure_target)
@@ -185,14 +190,14 @@ int main()
         target.node_id = "lfs:target";
         target.xml_id = "target";
         target.dependencies.required = {"before"};
-        target.steps.push_back(BuildStep{CommandRole::Configure,
-                                         {"meson setup target"}, false, {}});
+        target.steps.push_back(
+            BuildStep{CommandRole::Configure, {"meson setup target"}, false, {}});
         PackageNode before;
         before.node_id = "lfs:before";
         before.xml_id = "before";
         before.dependencies.required = {"target"};
-        before.steps.push_back(BuildStep{CommandRole::Configure,
-                                         {"meson setup primary", "meson setup embedded"}, false, {}});
+        before.steps.push_back(BuildStep{
+            CommandRole::Configure, {"meson setup primary", "meson setup embedded"}, false, {}});
         DistroConfig config;
         config.selected_packages = {"lfs:target"};
         alfs::parser::DependencyResolver resolver;
@@ -214,18 +219,17 @@ int main()
     PackageNode chroot_node;
     chroot_node.node_id = "blfs:meson-cmake-demo";
     chroot_node.context = ExecContext::ChrootRoot;
-    chroot_node.steps.push_back(BuildStep{CommandRole::Build,
-        {"meson setup build --prefix=/usr",
-         "meson setup already --wrap-mode=default",
-         "meson configure -Dintrospection=enabled",
-         "cmake -B build -G Ninja",
-         "cmake --build build && cmake --install build",
-         "echo cmake_minimum_required"}, false, {}});
+    chroot_node.steps.push_back(
+        BuildStep{CommandRole::Build,
+                  {"meson setup build --prefix=/usr", "meson setup already --wrap-mode=default",
+                   "meson configure -Dintrospection=enabled", "cmake -B build -G Ninja",
+                   "cmake --build build && cmake --install build", "echo cmake_minimum_required"},
+                  false,
+                  {}});
     PackageNode host_node;
     host_node.node_id = "lfs:host-meson";
     host_node.context = ExecContext::HostCrossUser;
-    host_node.steps.push_back(BuildStep{CommandRole::Build,
-                                       {"meson setup host-build"}, false, {}});
+    host_node.steps.push_back(BuildStep{CommandRole::Build, {"meson setup host-build"}, false, {}});
     executor_plan.nodes.emplace(chroot_node.node_id, chroot_node);
     executor_plan.nodes.emplace(host_node.node_id, host_node);
     executor_plan.execution_order = {chroot_node.node_id, host_node.node_id};
@@ -238,13 +242,20 @@ int main()
     options.log_dir = temporary.path / "logs";
     options.output_file = temporary.path / "rootfs.tar.zst";
     const std::string output = capture_dry_run(options, executor_plan);
-    assert(output.find("meson setup --wrap-mode=nodownload build --prefix=/usr") != std::string::npos);
-    assert(output.find("meson setup already --wrap-mode=default --wrap-mode=nodownload") == std::string::npos);
-    assert(output.find("meson configure -Dintrospection=enabled --wrap-mode=nodownload") == std::string::npos);
-    assert(output.find("cmake -DFETCHCONTENT_FULLY_DISCONNECTED=ON -B build -G Ninja") != std::string::npos ||
-           output.find("cmake -B build -G Ninja -DFETCHCONTENT_FULLY_DISCONNECTED=ON") != std::string::npos);
-    assert(output.find("cmake --build build -DFETCHCONTENT_FULLY_DISCONNECTED=ON") == std::string::npos);
-    assert(output.find("cmake_minimum_required -DFETCHCONTENT_FULLY_DISCONNECTED=ON") == std::string::npos);
+    assert(output.find("meson setup --wrap-mode=nodownload build --prefix=/usr") !=
+           std::string::npos);
+    assert(output.find("meson setup already --wrap-mode=default --wrap-mode=nodownload") ==
+           std::string::npos);
+    assert(output.find("meson configure -Dintrospection=enabled --wrap-mode=nodownload") ==
+           std::string::npos);
+    assert(output.find("cmake -DFETCHCONTENT_FULLY_DISCONNECTED=ON -B build -G Ninja") !=
+               std::string::npos ||
+           output.find("cmake -B build -G Ninja -DFETCHCONTENT_FULLY_DISCONNECTED=ON") !=
+               std::string::npos);
+    assert(output.find("cmake --build build -DFETCHCONTENT_FULLY_DISCONNECTED=ON") ==
+           std::string::npos);
+    assert(output.find("cmake_minimum_required -DFETCHCONTENT_FULLY_DISCONNECTED=ON") ==
+           std::string::npos);
     assert(output.find("meson setup host-build --wrap-mode=nodownload") == std::string::npos);
 
     // Grouped pages: no single archive is unpacked for them, and their
@@ -259,12 +270,16 @@ int main()
         group.artifacts = {
             {"https://dl.example.org/attica-6.1.tar.xz", "attica-6.1.tar.xz", "", "", false},
             {"https://dl.example.org/kconfig-6.1.tar.xz", "kconfig-6.1.tar.xz", "", "", false}};
-        group.steps = {
-            {CommandRole::Build,
-             {"mkdir kf6 &&\ncd kf6 &&\ngrep -v '^#' ../list | wget -i- -c -B https://dl.example.org/"},
-             false, "download:0"},
-            {CommandRole::Build, {"while read -r line; do tar -xf x; done <<'ALFS_GROUP_MEMBER'\nm attica-6.1.tar.xz\nALFS_GROUP_MEMBER"},
-             false, "package:attica-6.1.tar.xz"}};
+        group.steps = {{CommandRole::Build,
+                        {"mkdir kf6 &&\ncd kf6 &&\ngrep -v '^#' ../list | wget -i- -c -B "
+                         "https://dl.example.org/"},
+                        false,
+                        "download:0"},
+                       {CommandRole::Build,
+                        {"while read -r line; do tar -xf x; done <<'ALFS_GROUP_MEMBER'\nm "
+                         "attica-6.1.tar.xz\nALFS_GROUP_MEMBER"},
+                        false,
+                        "package:attica-6.1.tar.xz"}};
         group_plan.nodes.emplace(group.node_id, group);
         group_plan.execution_order = {group.node_id};
         const std::string group_output = capture_dry_run(options, group_plan);
@@ -292,10 +307,12 @@ int main()
             {CommandRole::Build, {"export XORG_PREFIX=\"/usr\""}, false, {}},
             {CommandRole::Build,
              {"cat > /etc/profile.d/xorg.sh << \"EOF\"\nXORG_PREFIX=\"/usr\"\nEOF"},
-             false, {}},
+             false,
+             {}},
             {CommandRole::Build,
              {"cat > /etc/sudoers.d/xorg << \"EOF\"\nDefaults env_keep += XORG_PREFIX\nEOF"},
-             false, {}}};
+             false,
+             {}}};
 
         PackageNode libevdev;
         libevdev.node_id = "blfs:libevdev";
@@ -303,8 +320,7 @@ int main()
         libevdev.book = BookSource::BLFS;
         libevdev.buildable = true;
         libevdev.steps = {
-            {CommandRole::Build,
-             {"meson setup builddir --prefix=$XORG_CONFIG"}, false, {}}};
+            {CommandRole::Build, {"meson setup builddir --prefix=$XORG_CONFIG"}, false, {}}};
 
         DistroConfig config;
         config.profile = "blfs-lfs";
@@ -315,34 +331,28 @@ int main()
 
         assert(resolved_plan.nodes.count("blfs:xorg-env") == 1);
         const auto &order = resolved_plan.execution_order;
-        const auto xorg_it =
-            std::find(order.begin(), order.end(), "blfs:xorg-env");
-        const auto libevdev_it =
-            std::find(order.begin(), order.end(), "blfs:libevdev");
+        const auto xorg_it = std::find(order.begin(), order.end(), "blfs:xorg-env");
+        const auto libevdev_it = std::find(order.begin(), order.end(), "blfs:libevdev");
         assert(xorg_it != order.end());
         assert(libevdev_it != order.end());
         assert(xorg_it < libevdev_it);
 
         const auto &libevdev_node = resolved_plan.nodes.at("blfs:libevdev");
         const auto &resolved_dependencies = libevdev_node.resolved_dependencies;
-        assert(std::find(resolved_dependencies.begin(),
-                         resolved_dependencies.end(),
+        assert(std::find(resolved_dependencies.begin(), resolved_dependencies.end(),
                          "blfs:xorg-env") != resolved_dependencies.end());
 
         const auto &resolved_xorg_env = resolved_plan.nodes.at("blfs:xorg-env");
         bool found_sudoers_write = false;
         for (const auto &step : resolved_xorg_env.steps)
         {
-            for (std::size_t command_index = 0;
-                 command_index < step.commands.size();
+            for (std::size_t command_index = 0; command_index < step.commands.size();
                  ++command_index)
             {
-                if (step.commands[command_index].find("/etc/sudoers.d/") !=
-                    std::string::npos)
+                if (step.commands[command_index].find("/etc/sudoers.d/") != std::string::npos)
                 {
                     assert(command_index > 0);
-                    assert(step.commands[command_index - 1] ==
-                           "mkdir -p /etc/sudoers.d");
+                    assert(step.commands[command_index - 1] == "mkdir -p /etc/sudoers.d");
                     found_sudoers_write = true;
                 }
             }
@@ -367,7 +377,8 @@ int main()
             std::ofstream shim(shim_path);
             shim << "#!/bin/sh\n"
                  << "printf '%s\\n' \"===ARGS===\" >> \"" << args_log.string() << "\"\n"
-                 << "for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> \"" << args_log.string() << "\"; done\n"
+                 << "for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> \"" << args_log.string()
+                 << "\"; done\n"
                  << "if [ \"${ALFS_TEST_SHIM_EXEC:-0}\" = \"1\" ]; then\n"
                  << "  while [ $# -gt 0 ]; do\n"
                  << "    if [ \"$1\" = \"--\" ]; then\n"
@@ -380,20 +391,16 @@ int main()
                  << "exit 0\n";
         }
         std::filesystem::permissions(
-            shim_path,
-            std::filesystem::perms::owner_read |
-                std::filesystem::perms::owner_write |
-                std::filesystem::perms::owner_exec |
-                std::filesystem::perms::group_read |
-                std::filesystem::perms::group_exec |
-                std::filesystem::perms::others_read |
-                std::filesystem::perms::others_exec);
+            shim_path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write |
+                           std::filesystem::perms::owner_exec | std::filesystem::perms::group_read |
+                           std::filesystem::perms::group_exec |
+                           std::filesystem::perms::others_read |
+                           std::filesystem::perms::others_exec);
 
         const char *original_path = std::getenv("PATH");
         const std::string original_path_value = original_path ? original_path : "";
         setenv("PATH",
-               (shim_dir.string() +
-                (original_path_value.empty() ? "" : ":" + original_path_value))
+               (shim_dir.string() + (original_path_value.empty() ? "" : ":" + original_path_value))
                    .c_str(),
                1);
         // The bundled Bubblewrap would win over PATH; point the sandbox at the shim.
@@ -411,10 +418,8 @@ int main()
             node.node_id = "blfs:xorg-env";
             node.context = ExecContext::HostCrossUser;
             node.steps = {
-                {CommandRole::Build, {"export XORG_PREFIX=\"/usr\""}, false,
-                 "env:1"},
-                {CommandRole::Build, {"test \"$XORG_PREFIX\" = \"/usr\""}, false,
-                 "env:2"}};
+                {CommandRole::Build, {"export XORG_PREFIX=\"/usr\""}, false, "env:1"},
+                {CommandRole::Build, {"test \"$XORG_PREFIX\" = \"/usr\""}, false, "env:2"}};
             exec_plan.nodes.emplace(node.node_id, node);
             exec_plan.execution_order = {node.node_id};
 
@@ -434,8 +439,7 @@ int main()
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") ==
-                       std::string::npos);
+                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
             }
         }
 
@@ -452,13 +456,13 @@ int main()
             node.context = ExecContext::HostCrossUser;
             node.steps = {
                 {CommandRole::Build,
-                 {"mkdir -p " + cd_dir + " && cd " + cd_dir +
-                  " && export XORG_PREFIX=\"/usr\""},
-                 false, ""},
+                 {"mkdir -p " + cd_dir + " && cd " + cd_dir + " && export XORG_PREFIX=\"/usr\""},
+                 false,
+                 ""},
                 {CommandRole::Build,
-                 {"test \"$XORG_PREFIX\" = \"/usr\" && test \"$(pwd)\" = \"" +
-                  cd_dir + "\""},
-                 false, ""}};
+                 {"test \"$XORG_PREFIX\" = \"/usr\" && test \"$(pwd)\" = \"" + cd_dir + "\""},
+                 false,
+                 ""}};
             exec_plan.nodes.emplace(node.node_id, node);
             exec_plan.execution_order = {node.node_id};
 
@@ -472,8 +476,7 @@ int main()
             exec_options.log_dir = logs / "logs-single-session";
             std::filesystem::create_directories(exec_options.log_dir / "packages");
             std::filesystem::create_directories(exec_options.log_dir / "manifests");
-            exec_options.output_file =
-                exec_temp.path / "rootfs-single-session.tar.zst";
+            exec_options.output_file = exec_temp.path / "rootfs-single-session.tar.zst";
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(exec_plan);
@@ -481,8 +484,7 @@ int main()
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") ==
-                       std::string::npos);
+                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
             }
         }
 
@@ -497,9 +499,8 @@ int main()
             PackageNode node;
             node.node_id = "blfs:profiled-consumer";
             node.context = ExecContext::ChrootRoot;
-            node.steps = {
-                {CommandRole::Build, {"echo step-one"}, false, "build:1"},
-                {CommandRole::Build, {"echo step-two"}, false, "build:2"}};
+            node.steps = {{CommandRole::Build, {"echo step-one"}, false, "build:1"},
+                          {CommandRole::Build, {"echo step-two"}, false, "build:2"}};
             chroot_plan.nodes.emplace(node.node_id, node);
             chroot_plan.execution_order = {node.node_id};
 
@@ -523,9 +524,8 @@ int main()
             std::ostringstream buffer;
             buffer << in.rdbuf();
             const std::string captured = buffer.str();
-            assert(captured.find(
-                       "for _alfs_prof in /etc/profile.d/*.sh; do [ -r \"$_alfs_prof\" ] && . \"$_alfs_prof\"; done") !=
-                   std::string::npos);
+            assert(captured.find("for _alfs_prof in /etc/profile.d/*.sh; do [ -r \"$_alfs_prof\" ] "
+                                 "&& . \"$_alfs_prof\"; done") != std::string::npos);
             assert(captured.find("_alfs_env_state=") != std::string::npos);
             assert(captured.find("while IFS= read -r _alfs_line") != std::string::npos);
             assert(captured.find("echo step-one") != std::string::npos);
@@ -543,9 +543,8 @@ int main()
             PackageNode node;
             node.node_id = "blfs:profiled-consumer-single";
             node.context = ExecContext::ChrootRoot;
-            node.steps = {
-                {CommandRole::Build, {"echo step-one"}, false, ""},
-                {CommandRole::Build, {"echo step-two"}, false, ""}};
+            node.steps = {{CommandRole::Build, {"echo step-one"}, false, ""},
+                          {CommandRole::Build, {"echo step-two"}, false, ""}};
             chroot_plan.nodes.emplace(node.node_id, node);
             chroot_plan.execution_order = {node.node_id};
 
@@ -559,8 +558,7 @@ int main()
             exec_options.log_dir = logs / "logs2-single-session";
             std::filesystem::create_directories(exec_options.log_dir / "packages");
             std::filesystem::create_directories(exec_options.log_dir / "manifests");
-            exec_options.output_file =
-                exec_temp.path / "rootfs2-single-session.tar.zst";
+            exec_options.output_file = exec_temp.path / "rootfs2-single-session.tar.zst";
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(chroot_plan);
@@ -570,12 +568,10 @@ int main()
             std::ostringstream buffer;
             buffer << in.rdbuf();
             const std::string captured = buffer.str();
-            assert(captured.find(
-                       "for _alfs_prof in /etc/profile.d/*.sh; do [ -r \"$_alfs_prof\" ] && . \"$_alfs_prof\"; done") !=
-                   std::string::npos);
+            assert(captured.find("for _alfs_prof in /etc/profile.d/*.sh; do [ -r \"$_alfs_prof\" ] "
+                                 "&& . \"$_alfs_prof\"; done") != std::string::npos);
             assert(captured.find("_alfs_env_state=") == std::string::npos);
-            assert(captured.find("while IFS= read -r _alfs_line") ==
-                   std::string::npos);
+            assert(captured.find("while IFS= read -r _alfs_line") == std::string::npos);
             assert(captured.find("echo step-one") != std::string::npos);
             assert(captured.find("echo step-two") != std::string::npos);
         }
@@ -591,10 +587,8 @@ int main()
             node.node_id = "blfs:allow-failure-env";
             node.context = ExecContext::HostCrossUser;
             node.steps = {
-                {CommandRole::Build,
-                 {"export XORG_PREFIX=\"/usr\"\nfalse"}, true, "env:1"},
-                {CommandRole::Build,
-                 {"test \"$XORG_PREFIX\" = \"/usr\""}, false, "env:2"}};
+                {CommandRole::Build, {"export XORG_PREFIX=\"/usr\"\nfalse"}, true, "env:1"},
+                {CommandRole::Build, {"test \"$XORG_PREFIX\" = \"/usr\""}, false, "env:2"}};
             exec_plan.nodes.emplace(node.node_id, node);
             exec_plan.execution_order = {node.node_id};
 
@@ -616,8 +610,7 @@ int main()
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") ==
-                       std::string::npos);
+                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
             }
         }
 
@@ -631,11 +624,8 @@ int main()
             PackageNode node;
             node.node_id = "blfs:allow-failure-env-single";
             node.context = ExecContext::HostCrossUser;
-            node.steps = {
-                {CommandRole::Build,
-                 {"export XORG_PREFIX=\"/usr\"\nfalse"}, true, ""},
-                {CommandRole::Build,
-                 {"test \"$XORG_PREFIX\" = \"/usr\""}, false, ""}};
+            node.steps = {{CommandRole::Build, {"export XORG_PREFIX=\"/usr\"\nfalse"}, true, ""},
+                          {CommandRole::Build, {"test \"$XORG_PREFIX\" = \"/usr\""}, false, ""}};
             exec_plan.nodes.emplace(node.node_id, node);
             exec_plan.execution_order = {node.node_id};
 
@@ -649,8 +639,7 @@ int main()
             exec_options.log_dir = logs / "logs3-single-session";
             std::filesystem::create_directories(exec_options.log_dir / "packages");
             std::filesystem::create_directories(exec_options.log_dir / "manifests");
-            exec_options.output_file =
-                exec_temp.path / "rootfs3-single-session.tar.zst";
+            exec_options.output_file = exec_temp.path / "rootfs3-single-session.tar.zst";
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(exec_plan);
@@ -658,8 +647,7 @@ int main()
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") ==
-                       std::string::npos);
+                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
             }
         }
 
@@ -673,9 +661,8 @@ int main()
             PackageNode node;
             node.node_id = "blfs:must-fail";
             node.context = ExecContext::HostCrossUser;
-            node.steps = {
-                {CommandRole::Build, {"export LEAKED=\"yes\""}, false, "fail:1"},
-                {CommandRole::Build, {"false"}, false, "fail:2"}};
+            node.steps = {{CommandRole::Build, {"export LEAKED=\"yes\""}, false, "fail:1"},
+                          {CommandRole::Build, {"false"}, false, "fail:2"}};
             exec_plan.nodes.emplace(node.node_id, node);
             exec_plan.execution_order = {node.node_id};
 
@@ -697,8 +684,7 @@ int main()
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") ==
-                       std::string::npos);
+                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
             }
         }
 
@@ -712,9 +698,8 @@ int main()
             PackageNode node;
             node.node_id = "blfs:must-fail-single";
             node.context = ExecContext::HostCrossUser;
-            node.steps = {
-                {CommandRole::Build, {"export LEAKED=\"yes\""}, false, ""},
-                {CommandRole::Build, {"false"}, false, ""}};
+            node.steps = {{CommandRole::Build, {"export LEAKED=\"yes\""}, false, ""},
+                          {CommandRole::Build, {"false"}, false, ""}};
             exec_plan.nodes.emplace(node.node_id, node);
             exec_plan.execution_order = {node.node_id};
 
@@ -728,8 +713,7 @@ int main()
             exec_options.log_dir = logs / "logs4-single-session";
             std::filesystem::create_directories(exec_options.log_dir / "packages");
             std::filesystem::create_directories(exec_options.log_dir / "manifests");
-            exec_options.output_file =
-                exec_temp.path / "rootfs4-single-session.tar.zst";
+            exec_options.output_file = exec_temp.path / "rootfs4-single-session.tar.zst";
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(exec_plan);
@@ -737,8 +721,7 @@ int main()
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") ==
-                       std::string::npos);
+                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
             }
         }
 
