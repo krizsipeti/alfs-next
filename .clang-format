@@ -1,0 +1,45 @@
+# alfs-next code style (C++20 and the C17 preload shims).
+# Run: clang-format -i <files>   (clang-format 17 or newer)
+---
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: c++20
+ColumnLimit: 100
+IndentWidth: 4
+ContinuationIndentWidth: 4
+UseTab: Never
+BreakBeforeBraces: Allman
+NamespaceIndentation: None
+FixNamespaceComments: true
+CompactNamespaces: false
+PointerAlignment: Right
+ReferenceAlignment: Pointer
+AccessModifierOffset: -4
+IndentCaseLabels: false
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortLambdasOnASingleLine: Inline
+AllowShortBlocksOnASingleLine: Never
+AlwaysBreakTemplateDeclarations: Yes
+BreakConstructorInitializers: BeforeComma
+PackConstructorInitializers: Never
+LambdaBodyIndentation: Signature
+SpaceBeforeParens: ControlStatements
+Cpp11BracedListStyle: true
+ReflowComments: true
+SortIncludes: CaseSensitive
+IncludeBlocks: Regroup
+# 0: own header (main include), 1: project, 2: third-party, 3: C++ standard, 4: POSIX/C system.
+IncludeIsMainRegex: '$'
+IncludeCategories:
+  - Regex: '^"alfs/'
+    Priority: 1
+  - Regex: '^<(ftxui|nlohmann|toml\+\+|CLI|openssl|curl)/|^<(pugixml\.hpp|archive\.h|archive_entry\.h|zlib\.h|zstd\.h|bzlib\.h|lzma\.h)>'
+    Priority: 2
+  - Regex: '^<[a-z_]+>$'
+    Priority: 3
+  - Regex: '^<.*\.h>$'
+    Priority: 4
+  - Regex: '.*'
+    Priority: 5

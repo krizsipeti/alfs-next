@@ -1,0 +1,6 @@
+# Commits that only reformat code; skip them in blame views.
+# Enable locally with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# (GitHub's blame view reads this file automatically.)
+
+# Stop indenting namespace contents
+836fbc0a128be338556b08a8f8aa0ec369496080

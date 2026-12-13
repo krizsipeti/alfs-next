@@ -13,7 +13,7 @@ C code in this project is limited to small `LD_PRELOAD` libraries that run insid
 - **Freestanding mindset:** Link only against libc and `libdl`. No C++ runtime, no third-party libraries, no global constructors/destructors (`__attribute__((constructor))`) doing real work.
 
 ## 2. Naming and Formatting
-- Same layout as the C++ code: Allman braces, 4-space indentation, no tabs, lines up to 100 columns.
+- Same layout as the C++ code (`.clang-format`): Allman braces, 4-space indentation, no tabs, lines up to 100 columns.
 - Functions, variables, and parameters: `snake_case`. Macros and enum constants: `UPPER_SNAKE_CASE`. Function-pointer typedefs: `snake_case_function` (e.g., `chown_function`).
 - One shim per file; the file and the resulting library share the name (`chown_shim.c` → `libalfs_chown_shim.so`).
 - Include order: `_GNU_SOURCE`, then system headers in alphabetical order (`<dlfcn.h>`, `<errno.h>`, ...).
