@@ -4,3 +4,6 @@
 
 # Stop indenting namespace contents
 836fbc0a128be338556b08a8f8aa0ec369496080
+
+# Apply clang-format to all C and C++ sources
+084f5f4d9e16ff9f437596f1e8f6a3482e4f4889
