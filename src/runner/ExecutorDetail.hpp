@@ -1,0 +1,318 @@
+#pragma once
+
+/// @file
+/// @brief Internal declarations shared by the Executor*.cpp files; not installed.
+
+#include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/BuildStep.hpp"
+#include "alfs/core/ExecContext.hpp"
+#include "alfs/core/PackageNode.hpp"
+#include "alfs/core/SourceArtifact.hpp"
+#include "alfs/runner/BuildStatus.hpp"
+#include "alfs/runner/Executor.hpp"
+#include "alfs/runner/InstalledDatabase.hpp"
+#include "alfs/runner/NamespaceJail.hpp"
+#include "alfs/runner/Optimization.hpp"
+#include "alfs/runner/OverlayTracking.hpp"
+#include "alfs/runner/PackageManifest.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace alfs::runner
+{
+
+/// @brief Helpers shared between the Executor implementation files.
+namespace detail
+{
+
+/// @brief Shell line that sources the chroot's `/etc/profile.d` scripts.
+inline constexpr std::string_view kChrootProfileSource =
+    "for _alfs_prof in /etc/profile.d/*.sh; do "
+    "[ -r \"$_alfs_prof\" ] && . \"$_alfs_prof\"; done";
+
+/// @brief Records a successfully completed node in the target-resident database.
+///
+/// @param rootfs Target root filesystem containing the database.
+/// @param database Mutable installed package state.
+/// @param plan Build metadata associated with the installation.
+/// @param node Completed package node.
+/// @param node_hash Effective content hash used for this build.
+/// @param explicit_install_packages User-requested package IDs.
+/// @param preserve_timestamp Whether an existing record's install time should remain.
+/// @throws std::runtime_error If timestamp creation or database persistence fails.
+void record_installed_package(const std::filesystem::path &rootfs, InstalledDatabase &database,
+                              const core::BuildPlan &plan, const core::PackageNode &node,
+                              const std::string &node_hash,
+                              const std::vector<std::string> &explicit_install_packages,
+                              bool preserve_timestamp);
+
+bool is_archive_filename(const std::string &filename);
+
+std::string archive_stem(const std::string &filename);
+
+/// @brief Quotes a string as one shell argument using single quotes.
+///
+/// @param value Argument text to quote.
+/// @return A shell-safe single-quoted representation of the argument.
+/// @throws None.
+std::string shell_quote(std::string_view value);
+
+/// @brief Runs a package command from its extracted source tree and returns to sources.
+///
+/// @param command Package or setup command to execute.
+/// @param source_dir Host path to the extracted source tree.
+/// @param sources_dir Host path to the sources directory.
+/// @param context Execution context controlling the in-sandbox paths.
+/// @return A script that enters the source tree, runs the command, and returns to sources.
+/// @throws None.
+std::string command_in_source_tree(std::string_view command,
+                                   const std::filesystem::path &source_dir,
+                                   const std::filesystem::path &sources_dir,
+                                   core::ExecContext context);
+
+bool is_kernel_node(const core::PackageNode &node);
+
+bool is_make_command(std::string_view command);
+
+/// @brief Tells whether a context runs inside the target chroot.
+/// @param context Execution context.
+/// @return True for ChrootRoot and ChrootUnprivileged.
+/// @throws None.
+bool is_chroot_context(core::ExecContext context);
+
+/// @brief Returns the command as it runs: downloads staged offline, builds offline-wrapped.
+///
+/// @param step Build step owning the command.
+/// @param node Package node owning the step.
+/// @param command Original command text.
+/// @return Command text to execute or display.
+/// @throws std::runtime_error If a grouped download cannot be staged offline.
+std::string effective_command(const core::BuildStep &step, const core::PackageNode &node,
+                              const std::string &command);
+
+/// @brief Appends a command to a script on its own line.
+/// @param script Script to extend.
+/// @param command Command text.
+/// @throws None.
+void append_script(std::string &script, std::string_view command);
+
+/// @brief Runs a script in a `set -e` subshell whose failure is ignored.
+/// @param script Step script.
+/// @return Wrapped script.
+/// @throws None.
+std::string allow_failure_script(const std::string &script);
+
+/// @brief Wraps a failure-tolerant step for a shared shell session.
+///
+/// @details The step still runs in a `set -e` subshell so its first failing
+/// command ends it without failing the package, but its exported variables
+/// are written out on exit and sourced back into the parent session, so
+/// later steps keep settings such as XORG_PREFIX.
+///
+/// @param script Step script.
+/// @return Wrapped script.
+/// @throws None.
+std::string allow_failure_session_script(const std::string &script);
+
+/// @brief Makes a step restore the environment of earlier units and save its own.
+///
+/// @param script Step script, possibly starting with @ref kChrootProfileSource.
+/// @param env_state_source Lines that source the saved environment file.
+/// @return Subshell script that loads and saves the environment.
+/// @throws None.
+std::string persist_step_environment(const std::string &script,
+                                     const std::string &env_state_source);
+
+/// @brief Converts a string to lowercase using unsigned-character-safe classification.
+///
+/// @param value String to normalize.
+/// @return Lowercase copy of the input.
+std::string lowercase(std::string value);
+
+/// @brief Selects the archive most likely to contain the package source tree.
+///
+/// @param node Package node whose primary source is being selected.
+/// @param artifacts Non-patch archive candidates in package order.
+/// @return Pointer to the best matching archive, or the first archive when no name matches.
+/// @throws None.
+const core::SourceArtifact *
+select_primary_archive(const core::PackageNode &node,
+                       const std::vector<core::SourceArtifact> &artifacts);
+
+/// @brief Verifies, restores, or downloads only the artifacts needed by one package.
+///
+/// Existing files are checksum-verified, verified `source_cache_dir` entries are
+/// copied in before the persistent download cache is consulted, and remaining
+/// artifacts are fetched concurrently. Each download tries mirror prefixes from
+/// `BuildOptions::mirrors` first and falls back to the recorded upstream URL.
+///
+/// @param node Package whose source artifacts must be prepared before sandbox execution.
+/// @param options Normalized source, cache, and mirror settings for this build.
+/// @return None.
+/// @throws std::runtime_error If filenames are unsafe, checksums fail, or source
+/// preparation fails.
+void prepare_node_artifacts(const core::PackageNode &node, const BuildOptions &options);
+
+/// @brief Creates missing Chapter 9-10 files and applies configured systemd network values.
+///
+/// @param rootfs Target root filesystem being prepared.
+/// @param plan Plan containing system identity and network settings.
+/// @return None.
+/// @throws std::runtime_error If configuration values are unsafe or files cannot be written.
+void write_system_configuration(const std::filesystem::path &rootfs, const core::BuildPlan &plan);
+
+/// @brief Packages rootfs and rewrites archive owners from the rootless ownership map.
+///
+/// @param plan Build metadata embedded in the resulting archive.
+/// @param rootfs Target root filesystem to package.
+/// @param output_file Destination compressed tar archive.
+/// @param ownership_log TSV map emitted by root-context sandbox commands.
+/// @return None.
+/// @throws std::runtime_error If tar creation, ownership rewriting, or compression fails.
+void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &rootfs,
+                   const std::filesystem::path &output_file,
+                   const std::filesystem::path &ownership_log);
+
+} // namespace detail
+
+/// @brief Per-node state of one `execute_plan` run.
+struct Executor::NodeRun
+{
+    /// @brief Creates the state for one plan node.
+    /// @param id Plan node identifier.
+    /// @param plan_node Plan node.
+    NodeRun(const std::string &id, const core::PackageNode &plan_node)
+        : node_id(id)
+        , node(plan_node)
+    {
+    }
+
+    /// @brief Node with optimization flags applied, as hashed and executed.
+    /// @return Optimized copy when flags apply, otherwise the plan node.
+    [[nodiscard]] const core::PackageNode &effective() const
+    {
+        return optimized ? *optimized : node;
+    }
+
+    const std::string &node_id;
+    const core::PackageNode &node;
+    std::optional<core::PackageNode> optimized;
+    bool kernel_node = false;
+    bool run_tests = false;
+    /// @brief Environment preamble of the node, or the plan's cross-toolchain one.
+    std::string env_preamble;
+    /// @brief Preamble that is part of the node hash (HostCrossUser only).
+    std::string inherited_env;
+    std::string node_hash;
+
+    bool has_saved_state = false;
+    nlohmann::json previous_state;
+    bool dependency_rebuilt = false;
+    bool tests_newly_enabled = false;
+    bool force_reinstall = false;
+    bool unchanged_completed = false;
+
+    bool has_package_units = false;
+    bool has_resume_units = false;
+    /// @brief Checkpoint entry written while the node builds.
+    nlohmann::json state;
+    /// @brief First step that has to run; earlier resume units are complete.
+    std::size_t first_invalid_step = 0;
+    const core::SourceArtifact *primary_archive = nullptr;
+
+    // Set while the node is installed for real.
+    std::chrono::steady_clock::time_point start;
+    std::uintmax_t rootfs_bytes_before = 0;
+    std::filesystem::path package_log_path;
+    std::filesystem::path workdir;
+    std::map<std::string, std::string> env;
+    std::optional<std::filesystem::path> extracted_source_dir;
+    bool kernel_configuration_applied = false;
+    std::optional<RootfsSnapshot> before_snapshot;
+    std::optional<OverlayStaging> overlay_staging;
+};
+
+/// @brief One run of `execute_plan`: the shared state and its phases.
+///
+/// @details The phases run in order: host requirements, target preparation
+/// (Chapter 4 bootstrap), the package loop (per node: chroot setup, system
+/// configuration, resume decision, then dry-run listing or installation),
+/// and finishing (strip, export).
+class Executor::PlanRun
+{
+public:
+    /// @brief Loads the checkpoint and installed database for a validated plan.
+    ///
+    /// @param executor Executor whose options and sandbox are used.
+    /// @param plan Validated build plan.
+    /// @throws std::runtime_error If the kernel config, checkpoint, or
+    ///         optimization blacklist is invalid.
+    PlanRun(Executor &executor, const core::BuildPlan &plan);
+
+    /// @brief Runs every phase.
+    /// @return True when all build steps and the final export succeed.
+    /// @throws std::runtime_error If a required filesystem operation fails.
+    bool execute();
+
+private:
+    /// @brief Result of building one plan node.
+    enum class NodeOutcome
+    {
+        Continue,
+        Break,
+        Failed
+    };
+
+    bool check_host_requirements();
+    bool prepare_target();
+    NodeOutcome build_node(const std::string &node_id);
+    bool prepare_chroot_stage();
+    void prepare_system_configuration();
+    void evaluate_node(NodeRun &run) const;
+    void start_node_state(NodeRun &run) const;
+    void print_dry_run_node(const NodeRun &run) const;
+    void stage_kernel_firmware(const NodeRun &run, bool dry_run) const;
+    bool install_node(NodeRun &run);
+    void begin_file_tracking(NodeRun &run);
+    void prepare_source_tree(NodeRun &run) const;
+    std::string compose_step_script(NodeRun &run, const core::BuildStep &step) const;
+    bool run_package_session(NodeRun &run);
+    bool run_resume_units(NodeRun &run, bool persist_environment);
+    std::optional<PackageManifest> finish_file_tracking(NodeRun &run);
+    void store_manifest(const NodeRun &run, const PackageManifest &manifest,
+                        const std::filesystem::path &previous_manifest_path) const;
+    std::int64_t record_package_metrics(NodeRun &run) const;
+    void persist_node_state(const NodeRun &run);
+    void persist_unit(NodeRun &run, const core::BuildStep &step, const std::string &status);
+    void save_progress();
+    bool finish();
+
+    Executor &executor_;
+    BuildOptions &opts_;
+    NamespaceJail &jail_;
+    const core::BuildPlan &plan_;
+    std::optional<std::filesystem::path> configured_kernel_;
+    std::filesystem::path checkpoint_path_;
+    BuildCheckpoint progress_;
+    InstalledDatabase installed_database_;
+    SnapshotScope snapshot_scope_{};
+    /// @brief Separately mounted system trees below the rootfs that get overlays too.
+    std::vector<std::string> overlay_submounts_;
+    std::optional<OptimizationPolicy> optimization_policy_;
+    std::string effective_test_level_;
+    bool dry_run_chroot_setup_logged_ = false;
+    std::set<std::string> rebuilt_nodes_;
+};
+
+} // namespace alfs::runner

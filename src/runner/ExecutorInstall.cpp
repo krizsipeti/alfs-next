@@ -1,0 +1,844 @@
+#include "alfs/core/BuildStep.hpp"
+#include "alfs/core/ExecContext.hpp"
+#include "alfs/core/PackageNode.hpp"
+#include "alfs/core/SourceArtifact.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
+#include "alfs/runner/Executor.hpp"
+#include "alfs/runner/NamespaceJail.hpp"
+#include "alfs/runner/OverlayTracking.hpp"
+#include "alfs/runner/PackageExporter.hpp"
+#include "alfs/runner/PackageManifest.hpp"
+#include "alfs/runner/TargetSystem.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "ExecutorDetail.hpp"
+
+namespace alfs::runner
+{
+
+namespace
+{
+/// @brief Removes regular .la files from standard library directories except ImageMagick.
+///
+/// @param rootfs Target root filesystem whose libraries are pruned.
+/// @return Number of removed Libtool archive files.
+/// @throws std::runtime_error If a directory cannot be traversed or a file removed.
+std::size_t remove_obsolete_libtool_archives(const std::filesystem::path &rootfs)
+{
+    std::size_t removed_count = 0;
+    for (const std::filesystem::path &library_directory :
+         {rootfs / "usr" / "lib", rootfs / "usr" / "local" / "lib"})
+    {
+        std::error_code status_error;
+        const std::filesystem::file_status directory_status =
+            std::filesystem::symlink_status(library_directory, status_error);
+        if (status_error == std::errc::no_such_file_or_directory)
+            continue;
+        if (status_error)
+            throw std::runtime_error("Unable to inspect library directory " +
+                                     library_directory.string() + ": " + status_error.message());
+        if (!std::filesystem::is_directory(directory_status))
+            continue;
+
+        std::filesystem::recursive_directory_iterator current(
+            library_directory, std::filesystem::directory_options::none, status_error);
+        if (status_error)
+            throw std::runtime_error("Unable to traverse library directory " +
+                                     library_directory.string() + ": " + status_error.message());
+        const std::filesystem::recursive_directory_iterator end;
+        while (current != end)
+        {
+            const std::filesystem::path entry_path = current->path();
+            const std::filesystem::file_status entry_status = current->symlink_status(status_error);
+            if (status_error)
+                throw std::runtime_error("Unable to inspect library file " + entry_path.string() +
+                                         ": " + status_error.message());
+
+            if (std::filesystem::is_regular_file(entry_status) && entry_path.extension() == ".la" &&
+                entry_path.string().find("ImageMagick") == std::string::npos)
+            {
+                std::filesystem::remove(entry_path, status_error);
+                if (status_error)
+                    throw std::runtime_error("Unable to remove obsolete Libtool archive " +
+                                             entry_path.string() + ": " + status_error.message());
+                ++removed_count;
+            }
+
+            current.increment(status_error);
+            if (status_error)
+                throw std::runtime_error("Unable to continue traversing library directory " +
+                                         library_directory.string() + ": " +
+                                         status_error.message());
+        }
+    }
+    return removed_count;
+}
+
+/// @brief Creates a safe filename component from a package identifier.
+///
+/// @param node_id Package identifier to sanitize.
+/// @return A filename containing only alphanumeric characters, hyphens, and underscores.
+std::string sanitize_package_id(std::string_view node_id)
+{
+    std::string result;
+    result.reserve(node_id.size());
+    for (const unsigned char character : node_id)
+    {
+        result.push_back(std::isalnum(character) != 0 || character == '-' || character == '_'
+                             ? static_cast<char>(character)
+                             : '-');
+    }
+    return result.empty() ? "package" : result;
+}
+
+/// @brief Prints the final lines of a package log after a failed command.
+///
+/// @param path Path to the package log file.
+void print_package_log_tail(const std::filesystem::path &path)
+{
+    std::ifstream input(path);
+    std::deque<std::string> tail;
+    std::string line;
+    while (std::getline(input, line))
+    {
+        if (tail.size() == 40)
+            tail.pop_front();
+        tail.push_back(line);
+    }
+    std::cerr << "[LOG] " << path.string() << '\n';
+    if (!input && !input.eof())
+    {
+        std::cerr << "[LOG] Unable to read package log.\n";
+        return;
+    }
+    for (const auto &entry : tail)
+        std::cerr << "  " << entry << '\n';
+}
+
+/// @brief Removes temporary step-environment state files on scope exit.
+class ScopedEnvStateFile
+{
+public:
+    /// @brief Stores and clears any stale temporary step-environment state files.
+    ///
+    /// @param path Host-side path of the temporary environment state file.
+    /// @throws None.
+    explicit ScopedEnvStateFile(std::filesystem::path path)
+        : path_(std::move(path))
+    {
+        std::error_code error;
+        std::filesystem::remove(path_, error);
+    }
+
+    /// @brief Removes temporary environment state files if they exist.
+    ///
+    /// @throws None.
+    ~ScopedEnvStateFile()
+    {
+        std::error_code error;
+        std::filesystem::remove(path_, error);
+    }
+
+    ScopedEnvStateFile(const ScopedEnvStateFile &) = delete;
+    ScopedEnvStateFile &operator=(const ScopedEnvStateFile &) = delete;
+    ScopedEnvStateFile(ScopedEnvStateFile &&) = delete;
+    ScopedEnvStateFile &operator=(ScopedEnvStateFile &&) = delete;
+
+private:
+    std::filesystem::path path_;
+};
+
+/// @brief Removes the files of a package's previous install that no other package owns.
+///
+/// @param rootfs Target root filesystem.
+/// @param log_dir Build log directory holding legacy manifests.
+/// @param node_id Package being reinstalled.
+/// @param previous_manifest_path Manifest of the previous install.
+/// @throws std::runtime_error If a manifest cannot be read or a file cannot be removed.
+void remove_previous_install(const std::filesystem::path &rootfs,
+                             const std::filesystem::path &log_dir, const std::string &node_id,
+                             const std::filesystem::path &previous_manifest_path)
+{
+    const PackageManifest old_manifest = load_package_manifest(previous_manifest_path);
+    std::set<std::string> protected_paths;
+    for (const auto &[other_id, other] : load_package_manifests(rootfs, log_dir))
+    {
+        if (other_id == node_id)
+        {
+            continue;
+        }
+        for (const TrackedFile &tracked : other.second.files)
+        {
+            protected_paths.insert(tracked.path);
+        }
+    }
+    const std::size_t removed = uninstall_package_manifest(old_manifest, rootfs, protected_paths);
+    if (removed > 0)
+    {
+        std::cout << "[CLEAN] Removed " << removed << " previous files for " << node_id << '\n';
+    }
+}
+
+/// @brief Lists the directories directly below @p directory.
+/// @param directory Directory to scan.
+/// @return Paths of its subdirectories.
+/// @throws std::filesystem::filesystem_error If the directory cannot be read.
+std::vector<std::filesystem::path> subdirectories(const std::filesystem::path &directory)
+{
+    std::vector<std::filesystem::path> result;
+    for (const auto &entry : std::filesystem::directory_iterator(directory))
+    {
+        if (entry.is_directory())
+        {
+            result.push_back(entry.path());
+        }
+    }
+    return result;
+}
+
+/// @brief Replaces any leftover source trees with a fresh extraction of an archive.
+///
+/// @param sources_dir Host sources directory.
+/// @param archive Primary source archive of the package.
+/// @return The single top-level directory the archive created.
+/// @throws std::runtime_error If cleanup or extraction fails, or the archive
+///         does not create exactly one top-level directory.
+std::filesystem::path extract_fresh_source_tree(const std::filesystem::path &sources_dir,
+                                                const core::SourceArtifact &archive)
+{
+    for (const std::filesystem::path &stale_directory : subdirectories(sources_dir))
+    {
+        std::error_code remove_error;
+        std::filesystem::remove_all(stale_directory, remove_error);
+        if (remove_error)
+        {
+            throw std::runtime_error("Unable to remove stale source tree " +
+                                     stale_directory.string() + ": " + remove_error.message());
+        }
+    }
+
+    std::set<std::string> existing_entries;
+    for (const auto &entry : std::filesystem::directory_iterator(sources_dir))
+    {
+        existing_entries.insert(entry.path().filename().string());
+    }
+    try
+    {
+        extract_archive(sources_dir / archive.filename, sources_dir);
+    }
+    catch (const std::exception &error)
+    {
+        throw std::runtime_error("Unable to extract " + archive.filename + ": " + error.what());
+    }
+
+    std::vector<std::filesystem::path> new_directories;
+    for (const auto &entry : std::filesystem::directory_iterator(sources_dir))
+    {
+        if (!existing_entries.contains(entry.path().filename().string()) && entry.is_directory())
+        {
+            new_directories.push_back(entry.path());
+        }
+    }
+    if (new_directories.empty())
+    {
+        throw std::runtime_error("Unable to determine the extracted source directory for " +
+                                 archive.filename + ".");
+    }
+    if (new_directories.size() > 1)
+    {
+        throw std::runtime_error("Archive " + archive.filename +
+                                 " created multiple top-level directories; cannot select a "
+                                 "source tree.");
+    }
+    return new_directories.front();
+}
+
+/// @brief Warns about files of a new manifest that another package installed before.
+///
+/// @param node_id Package just installed.
+/// @param manifest Manifest of that package.
+/// @param rootfs Target root filesystem.
+/// @param log_dir Build log directory holding legacy manifests.
+/// @throws std::runtime_error If a stored manifest cannot be read.
+void warn_file_conflicts(const std::string &node_id, const PackageManifest &manifest,
+                         const std::filesystem::path &rootfs, const std::filesystem::path &log_dir)
+{
+    std::unordered_map<std::string, std::string> existing_owners;
+    for (const auto &[other_id, other] : load_package_manifests(rootfs, log_dir))
+    {
+        if (other_id == node_id)
+        {
+            continue;
+        }
+        for (const TrackedFile &other_file : other.second.files)
+        {
+            if (other_file.type == "file" || other_file.type == "symlink")
+            {
+                existing_owners[other_file.path] = other_id;
+            }
+        }
+    }
+    for (const TrackedFile &tracked : manifest.files)
+    {
+        if (tracked.type != "file" && tracked.type != "symlink")
+        {
+            continue;
+        }
+        if (tracked.type == "symlink" && (tracked.path == "/bin" || tracked.path == "/lib" ||
+                                          tracked.path == "/lib64" || tracked.path == "/sbin"))
+        {
+            continue;
+        }
+        if (const auto owner = existing_owners.find(tracked.path); owner != existing_owners.end())
+        {
+            std::cerr << "[WARN] File conflict: " << tracked.path << " installed by " << node_id
+                      << " overwrites file from " << owner->second << '\n';
+        }
+    }
+}
+
+/// @brief Resets the sandbox's overlay mounts when a package build ends.
+struct OverlayMountReset
+{
+    NamespaceJail &jail;
+    ~OverlayMountReset() { jail.set_overlay_mounts({}); }
+};
+} // namespace
+
+/// @brief Builds and installs one node, tracking its files and recording the result.
+/// @param run Evaluated node state.
+/// @return False when a package command fails.
+/// @throws std::runtime_error If a filesystem, tracking, or export operation fails.
+bool Executor::PlanRun::install_node(NodeRun &run)
+{
+    const core::PackageNode &node = run.node;
+    run.rootfs_bytes_before =
+        rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope_);
+    run.start = std::chrono::steady_clock::now();
+    run.package_log_path =
+        opts_.log_dir / "packages" / (sanitize_package_id(node.node_id) + ".log");
+    {
+        std::ofstream package_log(run.package_log_path, std::ios::trunc);
+        if (!package_log)
+        {
+            throw std::runtime_error("Unable to create package log " +
+                                     run.package_log_path.string() + ".");
+        }
+    }
+    run.workdir = node.context == core::ExecContext::HostCrossUser
+                      ? opts_.sources_dir
+                      : std::filesystem::path("/sources");
+    const std::filesystem::path previous_manifest_path =
+        find_package_manifest(opts_.rootfs_dir, opts_.log_dir, node.node_id);
+    if ((!run.has_resume_units || run.first_invalid_step == 0) && !previous_manifest_path.empty())
+    {
+        remove_previous_install(opts_.rootfs_dir, opts_.log_dir, node.node_id,
+                                previous_manifest_path);
+    }
+    if (run.kernel_node)
+    {
+        stage_kernel_firmware(run, false);
+    }
+
+    // Whatever happens below, later sandbox runs use the plain rootfs.
+    const OverlayMountReset overlay_mount_reset{jail_};
+    begin_file_tracking(run);
+    prepare_source_tree(run);
+
+    const bool persist_environment = run.has_resume_units && node.steps.size() > 1;
+    std::optional<ScopedEnvStateFile> env_state_cleanup_guard;
+    if (persist_environment)
+    {
+        env_state_cleanup_guard.emplace(opts_.sources_dir /
+                                        (".alfs-env-" + sanitize_package_id(node.node_id) + ".sh"));
+    }
+    const bool succeeded = run.has_resume_units ? run_resume_units(run, persist_environment)
+                                                : run_package_session(run);
+    if (!succeeded)
+    {
+        return false;
+    }
+
+    if (run.extracted_source_dir)
+    {
+        std::error_code cleanup_error;
+        std::filesystem::remove_all(*run.extracted_source_dir, cleanup_error);
+        if (cleanup_error)
+        {
+            throw std::runtime_error("Package succeeded, but source cleanup failed for " +
+                                     run.extracted_source_dir->string() + ": " +
+                                     cleanup_error.message());
+        }
+    }
+    const std::optional<PackageManifest> manifest = finish_file_tracking(run);
+    if (manifest)
+    {
+        store_manifest(run, *manifest, previous_manifest_path);
+        // The manifest is saved; the journal is no longer needed.
+        if (run.overlay_staging)
+        {
+            run.overlay_staging->discard();
+        }
+    }
+    const auto elapsed_seconds = record_package_metrics(run);
+    std::cout << "[OK]    " << node.node_id << " finished in " << elapsed_seconds << "s\n";
+    run.state["status"] = "completed";
+    persist_node_state(run);
+    detail::record_installed_package(opts_.rootfs_dir, installed_database_, plan_, run.effective(),
+                                     run.node_hash, opts_.explicit_install_packages, false);
+    return true;
+}
+
+/// @brief Starts capturing the files a chroot package installs.
+///
+/// @details Uses overlay layers when they work, otherwise a rootfs snapshot.
+/// An interrupted overlay install is merged first; a resumed package keeps
+/// the tracking method its earlier steps used.
+///
+/// @param run Node state; receives the overlay staging or the snapshot.
+/// @throws std::runtime_error If overlays were requested but do not work.
+void Executor::PlanRun::begin_file_tracking(NodeRun &run)
+{
+    const core::PackageNode &node = run.node;
+    if (!opts_.track_files || !detail::is_chroot_context(node.context))
+    {
+        return;
+    }
+    OverlayStaging staging(overlay_staging_directory(opts_.rootfs_dir, node.node_id),
+                           opts_.rootfs_dir, overlay_submounts_);
+    if (staging.merge_pending())
+    {
+        std::cout << "[MERGE] Finishing the interrupted install of " << node.node_id << '\n';
+        (void)staging.merge();
+    }
+    // Resuming means completed units are being skipped, not merely that the
+    // first unit comes after some unit-less steps.
+    const bool resuming_inside_package =
+        run.has_resume_units &&
+        std::any_of(node.steps.begin(),
+                    node.steps.begin() + static_cast<std::ptrdiff_t>(
+                                             std::min(run.first_invalid_step, node.steps.size())),
+                    [](const core::BuildStep &step) { return !step.resume_unit.empty(); });
+    bool use_overlay = opts_.tracking_method != TrackingMethod::Snapshot &&
+                       executor_.overlay_tracking_available(overlay_submounts_);
+    if (use_overlay && resuming_inside_package && !staging.has_layers())
+    {
+        // Earlier steps wrote straight into the rootfs; stay consistent.
+        std::cout << "[TRACK] " << node.node_id << " resumes a snapshot-tracked install\n";
+        use_overlay = false;
+    }
+    if (use_overlay)
+    {
+        if (resuming_inside_package)
+        {
+            staging.ensure_layers();
+        }
+        else
+        {
+            staging.reset_layers();
+        }
+        jail_.set_overlay_mounts(staging.mounts());
+        run.overlay_staging.emplace(std::move(staging));
+        return;
+    }
+    // Captured writes of an overlay attempt cannot be continued without
+    // overlays: start the package over.
+    if (staging.has_layers() && resuming_inside_package)
+    {
+        std::cout << "[TRACK] " << node.node_id
+                  << " restarts: its earlier steps were captured in an overlay\n";
+        run.first_invalid_step = 0;
+    }
+    staging.discard();
+    run.before_snapshot =
+        take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope_);
+}
+
+/// @brief Extracts (or reuses) the source tree, sets the environment, and stages the kernel config.
+/// @param run Node state; receives the source tree and environment.
+/// @throws std::runtime_error If extraction or kernel config staging fails.
+void Executor::PlanRun::prepare_source_tree(NodeRun &run) const
+{
+    const core::PackageNode &node = run.node;
+    if (run.primary_archive)
+    {
+        const std::filesystem::path previous_tree =
+            opts_.sources_dir / detail::archive_stem(run.primary_archive->filename);
+        if (run.has_resume_units && run.first_invalid_step > 0 &&
+            std::filesystem::is_directory(previous_tree))
+        {
+            run.extracted_source_dir = previous_tree;
+        }
+        else
+        {
+            run.extracted_source_dir =
+                extract_fresh_source_tree(opts_.sources_dir, *run.primary_archive);
+        }
+    }
+
+    run.env = run.effective().env_overrides;
+    run.env["MAKEFLAGS"] = "-j" + std::to_string(opts_.jobs);
+    if (detail::is_chroot_context(node.context))
+    {
+        run.env["LFS"] = "/";
+    }
+
+    if (!run.kernel_node || !configured_kernel_)
+    {
+        return;
+    }
+    if (!run.extracted_source_dir)
+    {
+        throw std::runtime_error("Kernel configuration requires an extracted kernel source tree.");
+    }
+    std::error_code copy_error;
+    std::filesystem::copy_file(*configured_kernel_,
+                               *run.extracted_source_dir / ".alfs-kernel-config",
+                               std::filesystem::copy_options::overwrite_existing, copy_error);
+    if (copy_error)
+    {
+        throw std::runtime_error("Unable to stage the configured kernel .config: " +
+                                 copy_error.message());
+    }
+}
+
+/// @brief Joins a step's commands into one script.
+///
+/// @details Kernel nodes get their configuration command (`make defconfig`,
+/// or the staged `.config` plus `make olddefconfig`) once: after
+/// `make mrproper`, or before the first other `make`. Chroot scripts source
+/// `/etc/profile.d` first.
+///
+/// @param run Node state; tracks whether the kernel was configured.
+/// @param step Build step.
+/// @return Script to run, or an empty string when the step has no commands.
+/// @throws std::runtime_error If the kernel tree is missing or a download cannot be staged.
+std::string Executor::PlanRun::compose_step_script(NodeRun &run, const core::BuildStep &step) const
+{
+    const core::PackageNode &node = run.node;
+    const auto append_kernel_configuration = [&](std::string &script)
+    {
+        if (!run.kernel_node || run.kernel_configuration_applied)
+        {
+            return;
+        }
+        if (!run.extracted_source_dir)
+        {
+            throw std::runtime_error(
+                "Kernel configuration requires an extracted kernel source tree.");
+        }
+        run.kernel_configuration_applied = true;
+        detail::append_script(script, configured_kernel_
+                                          ? "cp .alfs-kernel-config .config && make olddefconfig"
+                                          : "make defconfig");
+    };
+
+    std::string script;
+    for (const std::string &original_command : step.commands)
+    {
+        const std::string command = detail::effective_command(step, node, original_command);
+        const bool make_command = run.kernel_node && detail::is_make_command(command);
+        const bool mrproper_command = make_command && command.find("mrproper") != std::string::npos;
+        if (make_command && !mrproper_command)
+        {
+            append_kernel_configuration(script);
+        }
+        detail::append_script(script, command);
+        if (mrproper_command)
+        {
+            append_kernel_configuration(script);
+        }
+    }
+    if (!script.empty() && detail::is_chroot_context(node.context))
+    {
+        script = std::string(detail::kChrootProfileSource) + "\n" + script;
+    }
+    return script;
+}
+
+/// @brief Runs a node without resume units as one shell session.
+///
+/// @details One session runs every step in order, so exports and the
+/// working directory carry over between steps.
+///
+/// @param run Prepared node state.
+/// @return False when the session fails.
+/// @throws std::runtime_error If the sandbox cannot be started.
+bool Executor::PlanRun::run_package_session(NodeRun &run)
+{
+    const core::PackageNode &node = run.node;
+    std::string package_script;
+    for (const core::BuildStep &step : node.steps)
+    {
+        if (step.role == core::CommandRole::Test && !run.run_tests)
+        {
+            continue;
+        }
+        std::string step_script = compose_step_script(run, step);
+        if (step_script.empty())
+        {
+            continue;
+        }
+        if (step.allow_failure)
+        {
+            step_script = detail::allow_failure_session_script(step_script);
+        }
+        detail::append_script(package_script, step_script);
+    }
+    if (package_script.empty())
+    {
+        return true;
+    }
+    if (run.extracted_source_dir)
+    {
+        package_script = detail::command_in_source_tree(package_script, *run.extracted_source_dir,
+                                                        opts_.sources_dir, node.context);
+    }
+    const int rc = jail_.run_in_context(node.context, package_script, run.env, run.workdir,
+                                        run.env_preamble, run.package_log_path, opts_.verbose);
+    if (rc == 0)
+    {
+        return true;
+    }
+    std::cerr << "[ERROR] Package " << node.node_id << " failed with exit code " << rc << "\n";
+    print_package_log_tail(run.package_log_path);
+    run.state["status"] = "failed";
+    record_package_metrics(run);
+    persist_node_state(run);
+    return false;
+}
+
+/// @brief Runs a node step by step, checkpointing each resume unit.
+///
+/// @param run Prepared node state.
+/// @param persist_environment Whether exports carry over between steps
+///        through the saved environment file.
+/// @return False when a step that may not fail fails.
+/// @throws std::runtime_error If the sandbox or checkpoint fails.
+bool Executor::PlanRun::run_resume_units(NodeRun &run, bool persist_environment)
+{
+    const core::PackageNode &node = run.node;
+    const std::filesystem::path env_state_host_path =
+        opts_.sources_dir / (".alfs-env-" + sanitize_package_id(node.node_id) + ".sh");
+    const std::string env_state_sandbox_path =
+        node.context == core::ExecContext::HostCrossUser
+            ? env_state_host_path.string()
+            : ("/sources/" + env_state_host_path.filename().string());
+    const std::string env_state_source =
+        "_alfs_env_state=" + detail::shell_quote(env_state_sandbox_path) + "\n" +
+        "if [ -r \"$_alfs_env_state\" ]; then . \"$_alfs_env_state\"; fi\n";
+
+    for (std::size_t step_index = 0; step_index < node.steps.size(); ++step_index)
+    {
+        const core::BuildStep &step = node.steps[step_index];
+        if (!step.resume_unit.empty() && step_index < run.first_invalid_step)
+        {
+            std::cout << "[SKIP]  " << node.node_id << "/" << step.resume_unit
+                      << " already completed\n";
+            continue;
+        }
+        if (step.role == core::CommandRole::Test && !run.run_tests)
+        {
+            // Record a skipped test unit as done; otherwise every --resume
+            // would restart the group from this unit. A later run with tests
+            // enabled re-runs it anyway.
+            if (!step.resume_unit.empty())
+            {
+                run.state["units"][step.resume_unit] = {
+                    {"status", "completed"},
+                    {"node_hash", run.effective().compute_step_hash(step, run.inherited_env)}};
+                persist_node_state(run);
+            }
+            continue;
+        }
+
+        std::string step_script = compose_step_script(run, step);
+        if (!step_script.empty())
+        {
+            if (persist_environment)
+            {
+                step_script = detail::persist_step_environment(step_script, env_state_source);
+            }
+            if (step.allow_failure)
+            {
+                step_script = detail::allow_failure_script(step_script);
+            }
+            if (run.extracted_source_dir)
+            {
+                step_script = detail::command_in_source_tree(step_script, *run.extracted_source_dir,
+                                                             opts_.sources_dir, node.context);
+            }
+            const int rc =
+                jail_.run_in_context(node.context, step_script, run.env, run.workdir,
+                                     run.env_preamble, run.package_log_path, opts_.verbose);
+            if (rc != 0 && !step.allow_failure)
+            {
+                std::cerr << "[ERROR] Package " << node.node_id
+                          << (step.resume_unit.empty() ? "" : " unit " + step.resume_unit)
+                          << " failed with exit code " << rc << "\n";
+                print_package_log_tail(run.package_log_path);
+                run.state["status"] = "failed";
+                record_package_metrics(run);
+                if (!step.resume_unit.empty())
+                {
+                    persist_unit(run, step, "failed");
+                }
+                else
+                {
+                    persist_node_state(run);
+                }
+                return false;
+            }
+        }
+        if (!step.resume_unit.empty())
+        {
+            persist_unit(run, step, "completed");
+            std::cout << "[OK]    " << node.node_id << "/" << step.resume_unit << " completed\n";
+        }
+    }
+    return true;
+}
+
+/// @brief Records a resume unit's status (and a group member's) and saves the checkpoint.
+/// @param run Node state.
+/// @param step Step with a resume unit.
+/// @param status `completed` or `failed`.
+/// @throws std::runtime_error If the checkpoint cannot be written.
+void Executor::PlanRun::persist_unit(NodeRun &run, const core::BuildStep &step,
+                                     const std::string &status)
+{
+    const nlohmann::json unit = {
+        {"status", status},
+        {"node_hash", run.effective().compute_step_hash(step, run.inherited_env)}};
+    run.state["units"][step.resume_unit] = unit;
+    if (step.resume_unit.starts_with("package:"))
+    {
+        run.state["subpackages"][step.resume_unit] = unit;
+    }
+    persist_node_state(run);
+}
+
+/// @brief Merges captured overlay writes, cleans up `.la` files, and computes the manifest.
+/// @param run Node state with the active tracking method.
+/// @return Manifest of the installed files, or none when tracking is off.
+/// @throws std::runtime_error If merging or scanning the rootfs fails.
+std::optional<PackageManifest> Executor::PlanRun::finish_file_tracking(NodeRun &run)
+{
+    const core::PackageNode &node = run.node;
+    std::vector<MergedEntry> merged_entries;
+    if (run.overlay_staging)
+    {
+        // Move the captured writes into the rootfs; exactly these paths
+        // belong to the package.
+        jail_.set_overlay_mounts({});
+        merged_entries = run.overlay_staging->merge();
+        if (run.overlay_staging->removed_count() > 0)
+        {
+            std::cout << "[MERGE] " << node.node_id << " removed "
+                      << run.overlay_staging->removed_count() << " existing entries\n";
+        }
+    }
+    if (opts_.del_la_files && detail::is_chroot_context(node.context))
+    {
+        (void)remove_obsolete_libtool_archives(opts_.rootfs_dir);
+    }
+    const std::filesystem::path ownership_log = opts_.target_mode == TargetMode::Live
+                                                    ? std::filesystem::path{}
+                                                    : opts_.log_dir / "ownership-map.tsv";
+    if (run.overlay_staging)
+    {
+        std::vector<std::pair<std::string, bool>> paths;
+        paths.reserve(merged_entries.size());
+        for (const MergedEntry &entry : merged_entries)
+        {
+            paths.emplace_back(entry.path, entry.preexisting);
+        }
+        return compute_manifest_for_paths(
+            node.node_id, run.node_hash, opts_.rootfs_dir, paths, ownership_log,
+            {"/proc", "/sys", "/dev", "/run", "/tmp", "/sources", "/var/lib/alfs"});
+    }
+    if (run.before_snapshot)
+    {
+        const RootfsSnapshot after_snapshot =
+            take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope_);
+        return compute_package_manifest(node.node_id, run.node_hash, opts_.rootfs_dir,
+                                        *run.before_snapshot, after_snapshot, ownership_log);
+    }
+    return std::nullopt;
+}
+
+/// @brief Saves a package manifest and exports the binary package when enabled.
+///
+/// @param run Node state.
+/// @param manifest Manifest of the installed files.
+/// @param previous_manifest_path Earlier (possibly legacy) manifest location, removed when moved.
+/// @throws std::runtime_error If the manifest or package cannot be written.
+void Executor::PlanRun::store_manifest(const NodeRun &run, const PackageManifest &manifest,
+                                       const std::filesystem::path &previous_manifest_path) const
+{
+    warn_file_conflicts(run.node.node_id, manifest, opts_.rootfs_dir, opts_.log_dir);
+    // Manifests live in the target (<rootfs>/var/lib/alfs/manifests).
+    const std::filesystem::path manifest_path =
+        package_manifest_path(opts_.rootfs_dir, run.node.node_id);
+    save_package_manifest(manifest, manifest_path);
+    if (previous_manifest_path != manifest_path && !previous_manifest_path.empty())
+    {
+        std::error_code legacy_error;
+        std::filesystem::remove(previous_manifest_path, legacy_error);
+    }
+    if (opts_.package_format == PackageFormat::None || manifest.files.empty())
+    {
+        return;
+    }
+    PackageExportOptions export_options;
+    export_options.format = opts_.package_format;
+    export_options.output_dir = opts_.package_dir;
+    export_options.target_arch = plan_.target_arch;
+    export_options.distro_name = plan_.distro_name;
+    const std::filesystem::path package_path =
+        export_binary_package(run.node, manifest, opts_.rootfs_dir, export_options);
+    std::cout << "[PKG]   Exported " << package_path.filename().string() << '\n';
+}
+
+/// @brief Records package duration and signed rootfs disk change in the node state.
+/// @param run Node state with the start time and initial disk usage.
+/// @return Elapsed package duration in whole seconds.
+/// @throws std::runtime_error If rootfs traversal fails.
+std::int64_t Executor::PlanRun::record_package_metrics(NodeRun &run) const
+{
+    const auto elapsed_seconds = std::chrono::duration_cast<std::chrono::seconds>(
+                                     std::chrono::steady_clock::now() - run.start)
+                                     .count();
+    const std::uintmax_t rootfs_bytes_after =
+        rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope_);
+    const double disk_delta_mb = (static_cast<long double>(rootfs_bytes_after) -
+                                  static_cast<long double>(run.rootfs_bytes_before)) /
+                                 (1024.0L * 1024.0L);
+    run.state["elapsed_seconds"] = static_cast<std::int64_t>(elapsed_seconds);
+    run.state["disk_delta_mb"] = disk_delta_mb;
+    return static_cast<std::int64_t>(elapsed_seconds);
+}
+
+} // namespace alfs::runner

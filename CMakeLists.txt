@@ -91,6 +91,12 @@ add_library(alfs_core STATIC
     src/runner/ImageBuilder.cpp
     src/runner/KernelFirmware.cpp
     src/runner/Executor.cpp
+    src/runner/ExecutorArtifacts.cpp
+    src/runner/ExecutorCommands.cpp
+    src/runner/ExecutorExport.cpp
+    src/runner/ExecutorInstall.cpp
+    src/runner/ExecutorRun.cpp
+    src/runner/ExecutorSystemConfig.cpp
 )
 
 target_include_directories(alfs_core PUBLIC include)
