@@ -59,6 +59,9 @@ public:
                             const core::DistroConfig &config) const;
 
 private:
+    /// @brief One `resolve` call (defined in DependencyResolver.cpp).
+    class Resolution;
+
     std::vector<CycleBreakRule> cycle_rules_;
     alfs::core::OptionalFlagRules optional_flag_rules_;
 };
