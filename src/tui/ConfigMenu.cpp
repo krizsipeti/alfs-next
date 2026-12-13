@@ -2137,9 +2137,9 @@ namespace alfs::tui
             std::uint64_t parsed_esp_size = 0;
             const auto esp_parse = std::from_chars(image_esp_size_text.data(),
                 image_esp_size_text.data() + image_esp_size_text.size(), parsed_esp_size);
-            if (esp_parse.ec != std::errc{} || esp_parse.ptr != image_esp_size_text.data() + image_esp_size_text.size() || parsed_esp_size < 32)
+            if (esp_parse.ec != std::errc{} || esp_parse.ptr != image_esp_size_text.data() + image_esp_size_text.size() || parsed_esp_size < 33)
             {
-                config_error = "ESP size must be a whole number of at least 32 MiB.";
+                config_error = "ESP size must be a whole number of at least 33 MiB (FAT32 minimum).";
                 return false;
             }
             if (image_format_index < 0 || image_format_index >= static_cast<int>(image_formats.size()) ||

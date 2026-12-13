@@ -48,10 +48,8 @@ before they change anything (`--skip-tool-check` skips them).
 | overlay (recommended) | Linux kernel | 5.11 | overlay mounts in user namespaces |
 | overlay (recommended) | `bwrap` | 0.10.0 | `--overlay` for precise file tracking (snapshots otherwise); the bundled one has it |
 | fetch | `git` | 2.23 | cloning and updating the books |
-| image | `sfdisk` (util-linux) | 2.26 | GPT partition table |
 | image | `mkfs.ext4`, `debugfs` (e2fsprogs) | 1.43 | root filesystem (`mkfs.ext4 -d`) and its ownership |
-| image | `mkfs.vfat` (dosfstools), `mmd`, `mcopy` (mtools) | 3.0, 4.0 | EFI system partition |
-| image (recommended) | `grub-mkstandalone`, `grub-mkimage`, `grub-bios-setup` or `grub-install` | 2.02 | boot loaders when the rootfs brings none |
+| image (recommended) | `grub-mkstandalone`, `grub-mkimage` (with the i386-pc `boot.img`) | 2.02 | EFI loader when the rootfs brings none; BIOS core image |
 | image (recommended) | `qemu-img` | any | qcow2 output |
 | live | `setpriv` (util-linux) | 2.24 | unprivileged steps on the running system |
 
@@ -715,6 +713,23 @@ root privileges:
 Use `--format`, `--boot`, `--size`, `--esp-size`, `--cmdline`, and
 `--no-initramfs` to override `[image]`; `--dry-run` prints the planned GPT
 layout without writing disk or rootfs data.
+
+alfs-next writes the partition table and the EFI system partition itself: the
+protective MBR and the primary and backup GPT (with their CRC32 checksums), and
+a FAT32 file system with long file names holding `EFI/BOOT/BOOTX64.EFI` (or
+`BOOTAA64.EFI`), `EFI/BOOT/grub.cfg`, the kernel, and the initramfs. `sfdisk`,
+`mkfs.vfat`, and mtools are therefore not needed; only the ext4 root file
+system still uses e2fsprogs (`mkfs.ext4 -d` and `debugfs`). FAT32 needs at
+least 65525 clusters, so the ESP must be at least 33 MiB (`--esp-size 33`).
+The volume serial number and all GUIDs are derived from the output path and
+the distribution name, so rebuilding the same image gives the same IDs.
+`blkid -p -O <ESP offset> image` or `fsck.fat` can check the result.
+For BIOS boot alfs-next also embeds GRUB itself: `grub-mkimage` builds
+`core.img`, which goes into the BIOS boot partition, and `boot.img` goes into
+the MBR boot code, as `grub-bios-setup` would do (without Reed-Solomon codes,
+like `grub-install --no-rs-codes`). `grub-bios-setup` and `grub-install` are
+not used, because they probe the host device of their directories, which fails
+for images on tmpfs.
 
 Build execution changes the target root filesystem and writes the output
 archive. Review the plan and commands before running it. The archive is

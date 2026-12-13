@@ -84,6 +84,7 @@ add_library(alfs_core STATIC
     src/runner/HostTools.cpp
     src/runner/HttpDownload.cpp
     src/runner/ArchiveIO.cpp
+    src/runner/DiskImage.cpp
     src/runner/PackageExporter.cpp
     src/runner/SourcePrefetcher.cpp
     src/runner/ImageBuilder.cpp

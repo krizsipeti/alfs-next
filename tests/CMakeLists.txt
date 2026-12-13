@@ -102,3 +102,7 @@ add_test(NAME HostToolsTest COMMAND test_host_tools)
 add_executable(test_archive_io test_archive_io.cpp)
 target_link_libraries(test_archive_io PRIVATE alfs_core)
 add_test(NAME ArchiveIOTest COMMAND test_archive_io)
+
+add_executable(test_disk_image test_disk_image.cpp)
+target_link_libraries(test_disk_image PRIVATE alfs_core)
+add_test(NAME DiskImageTest COMMAND test_disk_image)

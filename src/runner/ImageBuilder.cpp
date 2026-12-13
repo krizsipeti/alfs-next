@@ -1,5 +1,6 @@
 #include "alfs/runner/ImageBuilder.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
+#include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include <algorithm>
 #include <array>
@@ -720,8 +721,9 @@ namespace alfs::runner
             throw std::runtime_error("ImageBuilder supports x86_64 and aarch64 targets only.");
         if (opts.boot_mode == BootMode::Bios && !x86_64)
             throw std::runtime_error("Legacy BIOS boot is available only for x86_64 images.");
-        if (opts.esp_size_mb < 32)
-            throw std::runtime_error("ESP size must be at least 32 MiB.");
+        // FAT32 needs at least 65525 clusters; with one-sector clusters that is ~33 MiB.
+        if (has_esp && opts.esp_size_mb < 33)
+            throw std::runtime_error("ESP size must be at least 33 MiB (FAT32 minimum).");
         if (opts.kernel_cmdline.find_first_of("\r\n") != std::string::npos || opts.kernel_cmdline.find('\0') != std::string::npos)
             throw std::runtime_error("Kernel command line must not contain newline or NUL characters.");
         const auto excluded_sources = sources_path_relative_to_root(opts.rootfs_dir, opts.sources_dir);
@@ -815,12 +817,12 @@ namespace alfs::runner
                              !find_rootfs_executable(opts.rootfs_dir, "mkinitfs").empty()
                                  ? "generate in ChrootRoot context" : "generate rootlessly with newc + compression")
                           : initramfs_path.empty() ? "disabled" : initramfs_path.string()) << "\n"
-                      << "[IMAGE] Planned tools: sfdisk mkfs.ext4" << (has_esp ? " mkfs.vfat mtools grub-mkstandalone" : "") << (has_bios ? " grub-mkimage grub-bios-setup (or grub-install fallback)" : "") << "\n";
+                      << "[IMAGE] Planned tools: built-in GPT/FAT32 writer, mkfs.ext4 debugfs" << (has_esp ? " grub-mkstandalone (unless an EFI loader is staged)" : "") << (has_bios ? " grub-mkimage (boot.img/core.img embedded by alfs-next)" : "") << "\n";
             return;
         }
 
-        if (!executable_exists("sfdisk") || !executable_exists("mkfs.ext4"))
-            throw std::runtime_error("Image creation requires sfdisk and mkfs.ext4.");
+        if (!executable_exists("mkfs.ext4"))
+            throw std::runtime_error("Image creation requires mkfs.ext4 (e2fsprogs).");
         TemporaryDirectory temporary("alfs-image");
         const auto staged_rootfs = temporary.path() / "rootfs";
         copy_staged_rootfs(opts.rootfs_dir, staged_rootfs, excluded_sources);
@@ -855,16 +857,35 @@ namespace alfs::runner
         sparse.seekp(static_cast<std::streamoff>(disk_bytes - 1));
         sparse.put('\0');
         sparse.close();
-        std::string partition_script = "label: gpt\nunit: sectors\nlabel-id: " + disk_uuid + "\n\n";
+        std::vector<GptPartition> partitions;
         if (has_bios)
-            partition_script += "start=" + std::to_string(bios_start) + ", size=" + std::to_string(bios_size) + ", type=21686148-6449-6E6F-744E-656564454649, uuid=" + bios_uuid + "\n";
+            partitions.push_back({"21686148-6449-6E6F-744E-656564454649", bios_uuid, bios_start,
+                                  bios_start + bios_size - 1, "BIOS boot", 0});
         if (has_esp)
-            partition_script += "start=" + std::to_string(esp_start) + ", size=" + std::to_string(esp_size) + ", type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, uuid=" + esp_uuid + "\n";
+            partitions.push_back({"C12A7328-F81F-11D2-BA4B-00A0C93EC93B", esp_uuid, esp_start,
+                                  esp_start + esp_size - 1, "EFI System", 0});
         const std::string root_type = x86_64 ? "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709" : "B921B045-1DF0-41C3-AF44-04C6F280D3FA";
-        partition_script += "start=" + std::to_string(root_start) + ", size=" + std::to_string(root_size) + ", type=" + root_type + ", uuid=" + root_uuid + "\n";
-        if (run_process({"sfdisk", raw_image.string()}, partition_script) != 0)
-            throw std::runtime_error("sfdisk failed to write the GPT image layout.");
+        partitions.push_back({root_type, root_uuid, root_start, root_start + root_size - 1, "alfs-root", 0});
+        write_gpt(raw_image, disk_bytes / kSectorBytes, disk_uuid, partitions);
 
+        // The root file system must contain /boot/grub/grub.cfg, so it is staged
+        // before mkfs.ext4 runs.
+        std::ostringstream grub_menu;
+        grub_menu << "search --no-floppy --fs-uuid --set=root " << fs_uuid
+                  << " || set root=(hd0,gpt" << root_partition_number << ")\n"
+                     "set timeout=5\nmenuentry 'ALFS Linux' {\n"
+                  << "  linux /boot/" << kernel_path.filename().string() << " root=PARTUUID=" << root_uuid << " " << opts.kernel_cmdline << "\n";
+        if (!initramfs_path.empty())
+            grub_menu << "  initrd /boot/" << initramfs_path.filename().string() << "\n";
+        grub_menu << "}\n";
+        const auto staged_grub = staged_rootfs / "boot/grub/grub.cfg";
+        std::filesystem::create_directories(staged_grub.parent_path());
+        {
+            std::ofstream grub(staged_grub, std::ios::trunc);
+            grub << grub_menu.str();
+            if (!grub)
+                throw std::runtime_error("Unable to write " + staged_grub.string());
+        }
         const auto root_partition = temporary.path() / "root.ext4";
         std::ofstream root_sparse(root_partition, std::ios::binary | std::ios::trunc);
         root_sparse.seekp(static_cast<std::streamoff>(root_size * kSectorBytes - 1));
@@ -904,49 +925,55 @@ namespace alfs::runner
                 throw std::runtime_error("debugfs failed to apply a recorded UID/GID override.");
         }
         write_at_offset(root_partition, raw_image, root_start * kSectorBytes);
+        // BIOS boot: grub-mkimage builds core.img, and alfs-next embeds it and
+        // boot.img itself. grub-bios-setup/grub-install would probe the host
+        // device of their directories, which fails on tmpfs and is not needed.
+        if (has_bios)
+        {
+            std::filesystem::path grub_modules;
+            for (const auto &candidate : {
+                     staged_rootfs / "usr/lib/grub/i386-pc",
+                     std::filesystem::path("/usr/lib/grub/i386-pc"),
+                     std::filesystem::path("/usr/lib64/grub/i386-pc")})
+            {
+                if (std::filesystem::is_regular_file(candidate / "boot.img"))
+                {
+                    grub_modules = candidate;
+                    break;
+                }
+            }
+            if (grub_modules.empty())
+                throw std::runtime_error("Unable to locate the GRUB i386-pc modules and boot.img.");
+            if (!executable_exists("grub-mkimage"))
+                throw std::runtime_error("BIOS boot image creation requires grub-mkimage.");
+            const std::string prefix = "(hd0,gpt" + std::to_string(root_partition_number) + ")/boot/grub";
+            const auto core_image = temporary.path() / "core.img";
+            if (run_process({"grub-mkimage", "-d", grub_modules.string(), "-O", "i386-pc",
+                             "-p", prefix, "-o", core_image.string(), "biosdisk", "part_gpt",
+                             "ext2", "search", "search_fs_uuid", "normal", "linux", "configfile"}) != 0)
+                throw std::runtime_error("grub-mkimage failed to create the BIOS core image.");
+            install_grub_bios(raw_image, grub_modules / "boot.img", core_image, bios_start, bios_size);
+        }
 
         if (has_esp)
         {
-            if (!executable_exists("mkfs.vfat") || !executable_exists("mcopy") || !executable_exists("mmd"))
-                throw std::runtime_error("UEFI image creation requires mkfs.vfat and mtools (mcopy, mmd).");
-            const auto esp_image = temporary.path() / "esp.fat";
-            std::ofstream esp_sparse(esp_image, std::ios::binary | std::ios::trunc);
-            esp_sparse.seekp(static_cast<std::streamoff>(esp_size * kSectorBytes - 1));
-            esp_sparse.put('\0');
-            esp_sparse.close();
-            if (run_process({"mkfs.vfat", "-F", "32", "-n", "ALFS-EFI", esp_image.string()}) != 0)
-                throw std::runtime_error("mkfs.vfat failed to create the ESP.");
-            if (run_process({"mmd", "-i", esp_image.string(), "::/EFI"}) != 0 ||
-                run_process({"mmd", "-i", esp_image.string(), "::/EFI/BOOT"}) != 0)
-                throw std::runtime_error("Unable to create the EFI boot directory in the ESP.");
-            const std::string kernel_dest = "::/" + kernel_path.filename().string();
-            if (run_process({"mcopy", "-i", esp_image.string(), kernel_path.string(), kernel_dest}) != 0)
-                throw std::runtime_error("Unable to copy the kernel into the ESP.");
+            FatImageBuilder esp;
+            esp.add_directory("EFI/BOOT");
+            esp.add_file(kernel_path.filename().string(), kernel_path);
             if (!initramfs_path.empty())
-            {
-                const std::string initrd_dest = "::/" + initramfs_path.filename().string();
-                if (run_process({"mcopy", "-i", esp_image.string(), initramfs_path.string(), initrd_dest}) != 0)
-                    throw std::runtime_error("Unable to copy the initramfs into the ESP.");
-            }
+                esp.add_file(initramfs_path.filename().string(), initramfs_path);
             const auto grub_cfg = temporary.path() / "grub.cfg";
-            std::ofstream grub(grub_cfg);
-            grub << "search --no-floppy --fs-uuid --set=root " << fs_uuid
-                 << " || set root=(hd0,gpt" << root_partition_number << ")\n"
-                    "set timeout=5\nmenuentry 'ALFS Linux' {\n"
-                 << "  linux /boot/" << kernel_path.filename().string() << " root=PARTUUID=" << root_uuid << " " << opts.kernel_cmdline << "\n";
-            if (!initramfs_path.empty())
-                grub << "  initrd /boot/" << initramfs_path.filename().string() << "\n";
-            grub << "}\n";
-            grub.close();
-            if (run_process({"mcopy", "-i", esp_image.string(), grub_cfg.string(), "::/EFI/BOOT/grub.cfg"}) != 0)
-                throw std::runtime_error("Unable to copy the UEFI grub.cfg.");
+            {
+                std::ofstream grub(grub_cfg, std::ios::trunc);
+                grub << grub_menu.str();
+                if (!grub)
+                    throw std::runtime_error("Unable to write " + grub_cfg.string());
+            }
+            esp.add_file("EFI/BOOT/grub.cfg", grub_cfg);
             const std::string efi_name = opts.target_arch == "aarch64" ? "BOOTAA64.EFI" : "BOOTX64.EFI";
             const auto efi_path = staged_rootfs / "boot/efi/EFI/BOOT" / efi_name;
             if (std::filesystem::is_regular_file(efi_path))
-            {
-                if (run_process({"mcopy", "-i", esp_image.string(), efi_path.string(), "::/EFI/BOOT/" + efi_name}) != 0)
-                    throw std::runtime_error("Unable to copy the existing EFI loader into the ESP.");
-            }
+                esp.add_file("EFI/BOOT/" + efi_name, efi_path);
             else if (executable_exists("grub-mkstandalone"))
             {
                 const auto generated_efi = temporary.path() / efi_name;
@@ -954,76 +981,16 @@ namespace alfs::runner
                 if (run_process({"grub-mkstandalone", "-O", target, "-o", generated_efi.string(),
                                  "--locales=", "--fonts=", "--themes=", "boot/grub/grub.cfg=" + grub_cfg.string()}) != 0)
                     throw std::runtime_error("grub-mkstandalone failed to create an EFI loader.");
-                if (run_process({"mcopy", "-i", esp_image.string(), generated_efi.string(), "::/EFI/BOOT/" + efi_name}) != 0)
-                    throw std::runtime_error("Unable to copy the EFI loader into the ESP.");
+                esp.add_file("EFI/BOOT/" + efi_name, generated_efi);
             }
             else
                 throw std::runtime_error("UEFI boot requires an existing EFI loader or grub-mkstandalone.");
-            write_at_offset(esp_image, raw_image, esp_start * kSectorBytes);
+            // The volume serial number is derived from the image seed so rebuilds are stable.
+            const std::uint32_t volume_id = static_cast<std::uint32_t>(
+                std::stoul(stable_uuid(seed, "esp-fat").substr(0, 8), nullptr, 16));
+            esp.write(raw_image, esp_start * kSectorBytes, esp_size * kSectorBytes, "ALFS-EFI", volume_id);
         }
 
-        const auto staged_grub = staged_rootfs / "boot/grub/grub.cfg";
-        std::filesystem::create_directories(staged_grub.parent_path());
-        {
-            std::ofstream grub(staged_grub);
-            grub << "search --no-floppy --fs-uuid --set=root " << fs_uuid
-                 << " || set root=(hd0,gpt" << root_partition_number << ")\n"
-                    "set timeout=5\nmenuentry 'ALFS Linux' {\n"
-                 << "  linux /boot/" << kernel_path.filename().string() << " root=PARTUUID=" << root_uuid << " " << opts.kernel_cmdline << "\n";
-            if (!initramfs_path.empty())
-                grub << "  initrd /boot/" << initramfs_path.filename().string() << "\n";
-            grub << "}\n";
-        }
-        if (has_bios)
-        {
-            if (executable_exists("grub-bios-setup"))
-            {
-                std::filesystem::path grub_modules;
-                for (const auto &candidate : {
-                         staged_rootfs / "usr/lib/grub/i386-pc",
-                         std::filesystem::path("/usr/lib/grub/i386-pc"),
-                         std::filesystem::path("/usr/lib64/grub/i386-pc")})
-                {
-                    if (std::filesystem::is_directory(candidate))
-                    {
-                        grub_modules = candidate;
-                        break;
-                    }
-                }
-                if (grub_modules.empty() || !std::filesystem::is_regular_file(grub_modules / "boot.img"))
-                    throw std::runtime_error("Unable to locate the GRUB i386-pc modules and boot.img.");
-                if (!executable_exists("grub-mkimage"))
-                    throw std::runtime_error("BIOS boot image creation requires grub-mkimage.");
-                const auto grub_directory = temporary.path() / "grub-bios";
-                std::filesystem::create_directories(grub_directory);
-                std::filesystem::copy_file(grub_modules / "boot.img", grub_directory / "boot.img",
-                    std::filesystem::copy_options::overwrite_existing);
-                const auto device_map = grub_directory / "device.map";
-                {
-                    std::ofstream map(device_map);
-                    if (!map)
-                        throw std::runtime_error("Unable to write the temporary GRUB device map.");
-                    map << "(hd0) " << std::filesystem::absolute(raw_image).lexically_normal().string() << '\n';
-                }
-                const std::string prefix = "(hd0,gpt" + std::to_string(root_partition_number) + ")/boot/grub";
-                const auto core_image = grub_directory / "core.img";
-                if (run_process({"grub-mkimage", "-d", grub_modules.string(), "-O", "i386-pc",
-                                 "-p", prefix, "-o", core_image.string(), "biosdisk", "part_gpt",
-                                 "ext2", "search", "search_fs_uuid", "normal", "linux", "configfile"}) != 0)
-                    throw std::runtime_error("grub-mkimage failed to create the BIOS core image.");
-                if (run_process({"grub-bios-setup", "--directory=" + grub_directory.string(),
-                                 "--device-map=" + device_map.string(), raw_image.string()}) != 0)
-                    throw std::runtime_error("grub-bios-setup failed to install the BIOS bootloader.");
-            }
-            else
-            {
-                if (!executable_exists("grub-install"))
-                    throw std::runtime_error("BIOS boot image creation requires grub-bios-setup or grub-install.");
-                if (run_process({"grub-install", "--target=i386-pc", "--boot-directory=" + (staged_rootfs / "boot").string(),
-                                 "--modules=biosdisk part_gpt ext2 search search_fs_uuid normal linux configfile", raw_image.string()}) != 0)
-                    throw std::runtime_error("grub-install failed to install the BIOS bootloader.");
-            }
-        }
         if (format == ImageFormat::Qcow2)
         {
             if (!opts.output_file.parent_path().empty())

@@ -1,4 +1,5 @@
 #include "alfs/runner/ArchiveIO.hpp"
+#include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/ImageBuilder.hpp"
 #include <array>
 #include <algorithm>
@@ -228,14 +229,13 @@ int main()
         assert(cli_output.find("Format: qcow2") != std::string::npos);
         assert(!std::filesystem::exists(inferred_qcow_output));
 
-        const bool available = has_tool("sfdisk") && has_tool("mkfs.vfat") &&
-                               has_tool("mcopy") && has_tool("mmd") &&
-                               has_tool("mdir") && has_tool("mkfs.ext4") && has_tool("debugfs") &&
-                               has_tool("dd") && has_tool("grub-mkimage") &&
-                               (has_tool("grub-bios-setup") || has_tool("grub-install")) &&
-                               (std::filesystem::is_regular_file("/usr/lib/grub/i386-pc/boot.img") ||
-                                std::filesystem::is_regular_file("/usr/lib64/grub/i386-pc/boot.img"));
-        if (available)
+        // End to end: the GPT and the ESP are written in-process, so only
+        // e2fsprogs is needed for UEFI images; BIOS boot also needs GRUB.
+        const bool ext4_tools = has_tool("mkfs.ext4") && has_tool("debugfs") && has_tool("dd");
+        const bool bios_tools = has_tool("grub-mkimage") &&
+                                (std::filesystem::is_regular_file("/usr/lib/grub/i386-pc/boot.img") ||
+                                 std::filesystem::is_regular_file("/usr/lib64/grub/i386-pc/boot.img"));
+        if (ext4_tools)
         {
             const auto efi = rootfs / "boot/efi/EFI/BOOT";
             std::filesystem::create_directories(efi);
@@ -243,43 +243,88 @@ int main()
             const auto logs = temporary / "logs";
             std::filesystem::create_directories(logs);
             std::ofstream(logs / "ownership-map.tsv") << "/etc/machine-id\t123\t456\n";
-            ImageBuildOptions options;
-            options.rootfs_dir = rootfs;
-            options.sources_dir = custom_sources;
-            options.log_dir = logs;
-            options.output_file = temporary / "e2e.img";
-            options.disk_size = "512M";
-            options.boot_mode = BootMode::Hybrid;
-            options.generate_initramfs = false;
-            builder.build(plan, options);
-            std::string output;
-            assert(run_tool({"sfdisk", "-l", options.output_file.string()}, output) == 0);
-            assert(output.find("BIOS boot") != std::string::npos);
-            assert(output.find("EFI System") != std::string::npos);
-            assert(output.find("Linux filesystem") != std::string::npos || output.find("Linux root") != std::string::npos);
-            output.clear();
-            assert(run_tool({"sfdisk", "--dump", options.output_file.string()}, output) == 0);
-            std::transform(output.begin(), output.end(), output.begin(),
-                [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
-            assert(output.find("21686148-6449-6E6F-744E-656564454649") != std::string::npos);
-            assert(output.find("C12A7328-F81F-11D2-BA4B-00A0C93EC93B") != std::string::npos);
-            assert(output.find("4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709") != std::string::npos);
-            output.clear();
-            assert(run_tool({"mdir", "-i", options.output_file.string() + "@@" +
-                std::to_string(4096ULL * 512ULL), "::/EFI/BOOT"}, output) == 0);
-            assert(output.find("BOOTX64.EFI") != std::string::npos);
-            const auto root_partition = temporary / "root-partition.ext4";
-            output.clear();
-            assert(run_tool({"dd", "if=" + options.output_file.string(),
-                "of=" + root_partition.string(), "bs=512", "skip=528384", "count=518144",
-                "conv=sparse", "status=none"}, output) == 0);
-            output.clear();
-            assert(run_tool({"debugfs", "-R", "stat /etc/machine-id", root_partition.string()}, output) == 0);
-            assert(output.find("User: 123 Group: 456") != std::string::npos);
-            output.clear();
-            assert(run_tool({"debugfs", "-R", "stat /cache/prefetched/large-source.tar",
-                             root_partition.string()}, output) == 0);
-            assert(output.find("Inode:") == std::string::npos);
+            for (const BootMode mode : {BootMode::Uefi, BootMode::Hybrid})
+            {
+                if (mode == BootMode::Hybrid && !bios_tools)
+                    continue;
+                ImageBuildOptions options;
+                options.rootfs_dir = rootfs;
+                options.sources_dir = custom_sources;
+                options.log_dir = logs;
+                options.output_file = temporary / (mode == BootMode::Uefi ? "uefi.img" : "e2e.img");
+                options.disk_size = "512M";
+                options.boot_mode = mode;
+                options.generate_initramfs = false;
+                builder.build(plan, options);
+
+                const GptTable table = read_gpt(options.output_file);
+                const std::size_t esp_index = mode == BootMode::Hybrid ? 1 : 0;
+                assert(table.partitions.size() == esp_index + 2);
+                if (mode == BootMode::Hybrid)
+                {
+                    assert(table.partitions[0].type_guid == "21686148-6449-6E6F-744E-656564454649");
+                    // boot.img in the MBR points at core.img in the BIOS boot partition.
+                    std::ifstream disk(options.output_file, std::ios::binary);
+                    std::string mbr(512, '\0');
+                    disk.read(mbr.data(), 512);
+                    std::uint64_t kernel_sector = 0;
+                    for (int index = 7; index >= 0; --index)
+                        kernel_sector = (kernel_sector << 8) |
+                                        static_cast<unsigned char>(mbr[0x5C + static_cast<std::size_t>(index)]);
+                    assert(kernel_sector == table.partitions[0].first_lba);
+                    assert(static_cast<unsigned char>(mbr[0x66]) == 0x90 &&
+                           static_cast<unsigned char>(mbr[450]) == 0xEE);
+                }
+                const GptPartition &esp_partition = table.partitions[esp_index];
+                const GptPartition &root_partition_entry = table.partitions[esp_index + 1];
+                assert(esp_partition.type_guid == "C12A7328-F81F-11D2-BA4B-00A0C93EC93B");
+                assert(root_partition_entry.type_guid == "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709");
+                assert(root_partition_entry.last_lba < table.last_usable_lba);
+
+                const std::uint64_t esp_offset = esp_partition.first_lba * kDiskSectorBytes;
+                const auto boot_entries = list_fat_directory(options.output_file, esp_offset, "EFI/BOOT");
+                const auto has_entry = [&](const std::string &name)
+                {
+                    return std::any_of(boot_entries.begin(), boot_entries.end(),
+                                       [&](const FatDirectoryEntry &entry) { return entry.name == name; });
+                };
+                assert(has_entry("BOOTX64.EFI") && has_entry("grub.cfg"));
+                assert(read_fat_file(options.output_file, esp_offset, "EFI/BOOT/BOOTX64.EFI") ==
+                       "fixture EFI application");
+                assert(read_fat_file(options.output_file, esp_offset, "EFI/BOOT/grub.cfg")
+                           .find("root=PARTUUID=") != std::string::npos);
+
+                const auto root_partition = temporary / "root-partition.ext4";
+                std::string output;
+                assert(run_tool({"dd", "if=" + options.output_file.string(),
+                    "of=" + root_partition.string(), "bs=512",
+                    "skip=" + std::to_string(root_partition_entry.first_lba),
+                    "count=" + std::to_string(root_partition_entry.last_lba - root_partition_entry.first_lba + 1),
+                    "conv=sparse", "status=none"}, output) == 0);
+                output.clear();
+                assert(run_tool({"debugfs", "-R", "stat /etc/machine-id", root_partition.string()}, output) == 0);
+                {
+                    // debugfs pads these fields differently between e2fsprogs releases.
+                    std::istringstream words(output);
+                    std::string word, previous, owner;
+                    while (words >> word)
+                    {
+                        if (previous == "User:" || previous == "Group:")
+                            owner += previous + word;
+                        previous = word;
+                    }
+                    assert(owner.find("User:123Group:456") != std::string::npos);
+                }
+                output.clear();
+                // The BIOS/UEFI GRUB menu is part of the root file system.
+                assert(run_tool({"debugfs", "-R", "cat /boot/grub/grub.cfg", root_partition.string()}, output) == 0);
+                assert(output.find("menuentry 'ALFS Linux'") != std::string::npos);
+                output.clear();
+                assert(run_tool({"debugfs", "-R", "stat /cache/prefetched/large-source.tar",
+                                 root_partition.string()}, output) == 0);
+                assert(output.find("Inode:") == std::string::npos);
+                std::filesystem::remove(root_partition);
+            }
         }
     }
     catch (...)

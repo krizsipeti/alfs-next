@@ -69,26 +69,18 @@ namespace alfs::runner
             // Book checkouts.
             {"Git", {"git"}, {"--version"}, "2.23", "", ToolFeature::Fetch, true,
              "fetch: clone/update books (git switch)"},
-            // Disk images.
-            {"sfdisk (util-linux)", {"sfdisk"}, {"--version"}, "2.26", "", ToolFeature::Image,
-             true, "GPT partition table"},
+            // Disk images. The GPT and the FAT32 EFI system partition are
+            // written by alfs-next itself (DiskImage), without sfdisk or mtools, and
+            // GRUB's boot.img/core.img are embedded without grub-bios-setup.
             {"mkfs.ext4 (e2fsprogs)", {"mkfs.ext4"}, {"-V"}, "1.43", "", ToolFeature::Image,
              true, "root filesystem populated with -d"},
             {"debugfs (e2fsprogs)", {"debugfs"}, {"-V"}, "1.43", "", ToolFeature::Image, true,
              "rootless file ownership in the image"},
-            {"mkfs.vfat (dosfstools)", {"mkfs.vfat", "mkfs.fat"}, {"--help"}, "3.0", "",
-             ToolFeature::Image, true, "EFI system partition (uefi/hybrid boot)"},
-            {"mmd (mtools)", {"mmd"}, {"--version"}, "4.0", "", ToolFeature::Image, true,
-             "EFI partition directories"},
-            {"mcopy (mtools)", {"mcopy"}, {"--version"}, "4.0", "", ToolFeature::Image, true,
-             "EFI partition files"},
             {"grub-mkstandalone", {"grub-mkstandalone"}, {"--version"}, "2.02", "",
              ToolFeature::Image, false,
              "EFI loader when the rootfs has none (uefi/hybrid boot)"},
             {"grub-mkimage", {"grub-mkimage"}, {"--version"}, "2.02", "", ToolFeature::Image,
-             false, "BIOS core image (bios/hybrid boot)"},
-            {"grub-bios-setup", {"grub-bios-setup", "grub-install"}, {"--version"}, "2.02", "",
-             ToolFeature::Image, false, "BIOS boot sector (bios/hybrid boot)"},
+             false, "BIOS core image with i386-pc boot.img (bios/hybrid boot); alfs-next embeds both itself"},
             {"qemu-img", {"qemu-img"}, {"--version"}, "", "", ToolFeature::Image, false,
              "qcow2 output only"},
             // Live mode: the running system is the target.

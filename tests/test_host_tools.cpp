@@ -97,11 +97,14 @@ int main()
                 "requirements explain themselves");
         programs.insert(programs.end(), requirement.programs.begin(), requirement.programs.end());
     }
-    for (const char *program : {"bwrap", "bash", "git", "sfdisk", "mkfs.ext4", "debugfs", "mkfs.vfat", "mmd",
-                                "mcopy", "grub-mkstandalone", "grub-mkimage", "grub-bios-setup",
+    for (const char *program : {"bwrap", "bash", "git", "mkfs.ext4", "debugfs", "grub-mkstandalone", "grub-mkimage",
                                 "qemu-img", "setpriv"})
         require(std::find(programs.begin(), programs.end(), program) != programs.end(),
                 std::string("missing requirement for ") + program);
+    // The GPT, the ESP, and the GRUB BIOS embedding are written in-process.
+    for (const char *program : {"sfdisk", "mkfs.vfat", "mkfs.fat", "mmd", "mcopy", "grub-bios-setup", "grub-install"})
+        require(std::find(programs.begin(), programs.end(), program) == programs.end(),
+                std::string("no longer required: ") + program);
 
     const fs::path bin = fs::temp_directory_path() /
                          ("alfs-next-tools-" +
