@@ -93,6 +93,13 @@ public:
     bool execute_plan(const core::BuildPlan &plan);
 
 private:
+    /// @brief One `execute_plan` run (defined in Executor.cpp).
+    class PlanRun;
+    /// @brief Per-node state of a run (defined in Executor.cpp).
+    struct NodeRun;
+
+    void validate_plan(const core::BuildPlan &plan);
+    void validate_live_plan(const core::BuildPlan &plan);
     bool overlay_tracking_available(const std::vector<std::string> &submounts);
 
     BuildOptions opts_;
