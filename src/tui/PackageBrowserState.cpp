@@ -10,67 +10,67 @@ namespace alfs::tui
 {
 namespace
 {
-    constexpr std::array<core::BookSource, 6> kBookSources = {
-        core::BookSource::LFS,
-        core::BookSource::MLFS,
-        core::BookSource::BLFS,
-        core::BookSource::GLFS,
-        core::BookSource::SLFS,
-        core::BookSource::Custom};
-    constexpr std::array<std::string_view, 6> kBookNames = {
-        "LFS", "MLFS", "BLFS", "GLFS", "SLFS", "CUSTOM"};
+constexpr std::array<core::BookSource, 6> kBookSources = {
+    core::BookSource::LFS,
+    core::BookSource::MLFS,
+    core::BookSource::BLFS,
+    core::BookSource::GLFS,
+    core::BookSource::SLFS,
+    core::BookSource::Custom};
+constexpr std::array<std::string_view, 6> kBookNames = {
+    "LFS", "MLFS", "BLFS", "GLFS", "SLFS", "CUSTOM"};
 
-    /// @brief Identifies a virtual server-mail dependency reference.
-    ///
-    /// @param reference Fully qualified or unqualified book reference.
-    /// @return True when the reference names server-mail.
-    /// @throws None.
-    bool is_server_mail_reference(std::string_view reference)
-    {
-        return reference == "server-mail" ||
-               reference == "blfs:server-mail" ||
-               reference == "glfs:server-mail" ||
-               reference == "slfs:server-mail";
-    }
+/// @brief Identifies a virtual server-mail dependency reference.
+///
+/// @param reference Fully qualified or unqualified book reference.
+/// @return True when the reference names server-mail.
+/// @throws None.
+bool is_server_mail_reference(std::string_view reference)
+{
+    return reference == "server-mail" ||
+           reference == "blfs:server-mail" ||
+           reference == "glfs:server-mail" ||
+           reference == "slfs:server-mail";
+}
 
-    /// @brief Performs an unsigned-character-safe case-insensitive substring search.
-    /// @param text Text to inspect.
-    /// @param query Query to find.
-    /// @return True when query occurs in text.
-    /// @throws None.
-    bool contains_case_insensitive(std::string_view text, std::string_view query)
-    {
-        return std::search(
-                   text.begin(), text.end(), query.begin(), query.end(),
-                   [](unsigned char left, unsigned char right)
-                   {
-                       return std::tolower(left) == std::tolower(right);
-                   }) != text.end();
-    }
+/// @brief Performs an unsigned-character-safe case-insensitive substring search.
+/// @param text Text to inspect.
+/// @param query Query to find.
+/// @return True when query occurs in text.
+/// @throws None.
+bool contains_case_insensitive(std::string_view text, std::string_view query)
+{
+    return std::search(
+               text.begin(), text.end(), query.begin(), query.end(),
+               [](unsigned char left, unsigned char right)
+               {
+                   return std::tolower(left) == std::tolower(right);
+               }) != text.end();
+}
 
-    /// @brief Builds the selection ID of one grouped-package member.
-    /// @param group_id Node ID of the grouped package.
-    /// @param member_name Version-less member name.
-    /// @return `<group_id>/<member_name>`.
-    /// @throws None.
-    std::string member_id(const std::string &group_id, const std::string &member_name)
-    {
-        return group_id + core::kGroupMemberSeparator + member_name;
-    }
+/// @brief Builds the selection ID of one grouped-package member.
+/// @param group_id Node ID of the grouped package.
+/// @param member_name Version-less member name.
+/// @return `<group_id>/<member_name>`.
+/// @throws None.
+std::string member_id(const std::string &group_id, const std::string &member_name)
+{
+    return group_id + core::kGroupMemberSeparator + member_name;
+}
 
-    /// @brief Removes a `/<member>` suffix from a selection ID.
-    /// @param selection Selection ID such as `blfs:xorg7-lib/libX11`.
-    /// @return The package node ID part.
-    /// @throws None.
-    std::string selection_package_id(std::string_view selection)
-    {
-        const std::size_t book = selection.find(':');
-        const std::size_t member = selection.find(
-            core::kGroupMemberSeparator, book == std::string_view::npos ? 0 : book + 1);
-        return std::string(selection.substr(0, member));
-    }
+/// @brief Removes a `/<member>` suffix from a selection ID.
+/// @param selection Selection ID such as `blfs:xorg7-lib/libX11`.
+/// @return The package node ID part.
+/// @throws None.
+std::string selection_package_id(std::string_view selection)
+{
+    const std::size_t book = selection.find(':');
+    const std::size_t member = selection.find(
+        core::kGroupMemberSeparator, book == std::string_view::npos ? 0 : book + 1);
+    return std::string(selection.substr(0, member));
+}
 
-    const std::vector<core::GroupMember> kNoMembers;
+const std::vector<core::GroupMember> kNoMembers;
 }
 
 /// @brief Converts each supported profile spelling to its independent selections.

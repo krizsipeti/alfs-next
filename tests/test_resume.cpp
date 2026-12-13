@@ -16,440 +16,440 @@
 
 namespace
 {
-    /// @brief Reports a readable error when a test condition fails.
-    ///
-    /// @param condition Condition being checked.
-    /// @param message Error description for a failed condition.
-    /// @throws std::runtime_error If the condition is false.
-    void require(bool condition, const char *message)
+/// @brief Reports a readable error when a test condition fails.
+///
+/// @param condition Condition being checked.
+/// @param message Error description for a failed condition.
+/// @throws std::runtime_error If the condition is false.
+void require(bool condition, const char *message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
+
+/// @brief Removes temporary build directories when a test finishes.
+struct TemporaryDirectory
+{
+    std::filesystem::path path;
+
+    /// @brief Creates a unique temporary directory for the tests.
+    TemporaryDirectory()
     {
-        if (!condition)
-            throw std::runtime_error(message);
+        path = std::filesystem::temp_directory_path() /
+               ("alfs-next-resume-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(path);
     }
 
-    /// @brief Removes temporary build directories when a test finishes.
-    struct TemporaryDirectory
+    /// @brief Removes the temporary test directory without throwing.
+    ~TemporaryDirectory()
     {
-        std::filesystem::path path;
-
-        /// @brief Creates a unique temporary directory for the tests.
-        TemporaryDirectory()
-        {
-            path = std::filesystem::temp_directory_path() /
-                   ("alfs-next-resume-" +
-                    std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-            std::filesystem::create_directories(path);
-        }
-
-        /// @brief Removes the temporary test directory without throwing.
-        ~TemporaryDirectory()
-        {
-            std::error_code error;
-            std::filesystem::remove_all(path, error);
-        }
-    };
-
-    /// @brief Creates a valid minimal build plan from package test entries.
-    ///
-    /// @param entries Pairs of package identifiers and build commands.
-    /// @return A minimal build plan in the supplied order.
-    alfs::core::BuildPlan make_plan(
-        const std::vector<std::pair<std::string, std::string>> &entries)
-    {
-        alfs::core::BuildPlan plan;
-        plan.host_requirements_book = "lfs";
-        plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
-        for (const auto &[node_id, command] : entries)
-        {
-            alfs::core::PackageNode node;
-            node.node_id = node_id;
-            node.name = node_id;
-            node.context = alfs::core::ExecContext::HostCrossUser;
-            node.steps.push_back({alfs::core::CommandRole::Build, {command}, false});
-            plan.execution_order.push_back(node_id);
-            plan.nodes.emplace(node_id, std::move(node));
-        }
-        return plan;
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
     }
+};
 
-    /// @brief Configures build options to use an isolated test directory.
-    ///
-    /// @param directory Directory reserved for the test.
-    /// @return Options containing isolated rootfs, sources, log, and output paths.
-    alfs::runner::BuildOptions make_options(const std::filesystem::path &directory)
+/// @brief Creates a valid minimal build plan from package test entries.
+///
+/// @param entries Pairs of package identifiers and build commands.
+/// @return A minimal build plan in the supplied order.
+alfs::core::BuildPlan make_plan(
+    const std::vector<std::pair<std::string, std::string>> &entries)
+{
+    alfs::core::BuildPlan plan;
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    for (const auto &[node_id, command] : entries)
     {
-        alfs::runner::BuildOptions options;
-        options.rootfs_dir = directory / "rootfs";
-        options.sources_dir = options.rootfs_dir / "sources";
-        options.log_dir = directory / "logs";
-        options.output_file = directory / "rootfs.tar.zst";
-        std::filesystem::create_directories(options.rootfs_dir);
-        test_helpers::prepare_chroot_bash(options.rootfs_dir);
-        return options;
+        alfs::core::PackageNode node;
+        node.node_id = node_id;
+        node.name = node_id;
+        node.context = alfs::core::ExecContext::HostCrossUser;
+        node.steps.push_back({alfs::core::CommandRole::Build, {command}, false});
+        plan.execution_order.push_back(node_id);
+        plan.nodes.emplace(node_id, std::move(node));
     }
+    return plan;
+}
 
-    /// @brief Executes a plan and returns its captured standard output.
-    ///
-    /// @param options Execution and resume settings.
-    /// @param plan Build plan to execute.
-    /// @return Success status and captured build output.
-    /// @throws std::runtime_error If the executor encounters an invalid plan or checkpoint.
-    std::pair<bool, std::string> run_build(
-        const alfs::runner::BuildOptions &options,
-        const alfs::core::BuildPlan &plan)
+/// @brief Configures build options to use an isolated test directory.
+///
+/// @param directory Directory reserved for the test.
+/// @return Options containing isolated rootfs, sources, log, and output paths.
+alfs::runner::BuildOptions make_options(const std::filesystem::path &directory)
+{
+    alfs::runner::BuildOptions options;
+    options.rootfs_dir = directory / "rootfs";
+    options.sources_dir = options.rootfs_dir / "sources";
+    options.log_dir = directory / "logs";
+    options.output_file = directory / "rootfs.tar.zst";
+    std::filesystem::create_directories(options.rootfs_dir);
+    test_helpers::prepare_chroot_bash(options.rootfs_dir);
+    return options;
+}
+
+/// @brief Executes a plan and returns its captured standard output.
+///
+/// @param options Execution and resume settings.
+/// @param plan Build plan to execute.
+/// @return Success status and captured build output.
+/// @throws std::runtime_error If the executor encounters an invalid plan or checkpoint.
+std::pair<bool, std::string> run_build(
+    const alfs::runner::BuildOptions &options,
+    const alfs::core::BuildPlan &plan)
+{
+    std::ostringstream captured;
+    std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
+    bool succeeded = false;
+    try
     {
-        std::ostringstream captured;
-        std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
-        bool succeeded = false;
-        try
-        {
-            alfs::runner::Executor executor(options);
-            succeeded = executor.execute_plan(plan);
-        }
-        catch (...)
-        {
-            std::cout.rdbuf(original);
-            throw;
-        }
+        alfs::runner::Executor executor(options);
+        succeeded = executor.execute_plan(plan);
+    }
+    catch (...)
+    {
         std::cout.rdbuf(original);
-        return {succeeded, captured.str()};
+        throw;
+    }
+    std::cout.rdbuf(original);
+    return {succeeded, captured.str()};
+}
+
+/// @brief Confirms that output contains the requested package status.
+///
+/// @param output Standard output captured from the executor.
+/// @param status Expected status, such as SKIP or REBUILD.
+/// @param node_id Package identifier.
+/// @throws std::runtime_error If the expected status line is missing.
+void require_status(
+    const std::string &output,
+    const std::string &status,
+    const std::string &node_id)
+{
+    const std::string spacing = status == "SKIP" ? "  " : " ";
+    require(output.find("[" + status + "]" + spacing + node_id) != std::string::npos,
+            ("Expected " + status + " for " + node_id).c_str());
+}
+
+/// @brief Checks stable hashes and skipping unchanged nodes in a regenerated plan.
+void test_regenerated_plan_skips_unchanged_nodes()
+{
+    TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    auto plan = make_plan({
+        {"test:first", "printf first >> \"$LFS/build-log\""},
+        {"test:second", "printf second >> \"$LFS/build-log\""}});
+    const auto plan_directory = temporary.path / "build-plan";
+    alfs::core::save_build_plan(plan, plan_directory);
+    const std::string first_hash = plan.nodes.at("test:first").compute_node_hash();
+    alfs::core::save_build_plan(plan, plan_directory);
+    auto regenerated = alfs::core::load_build_plan(plan_directory);
+    require(std::filesystem::is_regular_file(plan_directory / "manifest.json"),
+            "Plan output should contain a manifest");
+    require(std::filesystem::is_regular_file(
+                plan_directory / "nodes" / "0001-test-first.json"),
+            "Plan output should contain numbered node files");
+    nlohmann::json manifest;
+    {
+        std::ifstream manifest_file(plan_directory / "manifest.json");
+        manifest_file >> manifest;
+    }
+    require(manifest["node_ids"] ==
+                nlohmann::json::array({"test:first", "test:second"}) &&
+                manifest["init_system"] == "systemd" &&
+                manifest["target_arch"] == "x86_64" &&
+                manifest["host_requirements_script"] ==
+                    regenerated.host_requirements_script,
+            "Plan manifest should retain ordered ids and global build metadata");
+    require(regenerated.nodes.at("test:first").compute_node_hash() == first_hash,
+            "Re-saving a plan should preserve package hashes");
+
+    const auto initial = run_build(options, regenerated);
+    require(initial.first, "Initial build should succeed");
+    nlohmann::json checkpoint;
+    {
+        std::ifstream checkpoint_file(options.log_dir / "build-state.json");
+        checkpoint_file >> checkpoint;
+    }
+    require(checkpoint["packages"]["test:first"]["status"] == "completed" &&
+                checkpoint["packages"]["test:first"]["node_hash"].is_string() &&
+                checkpoint["packages"]["test:first"]["run_tests"] == false,
+            "Checkpoint should retain per-node status, hash, and test setting");
+    options.resume = true;
+    const auto resumed = run_build(options, alfs::core::load_build_plan(plan_directory));
+    require(resumed.first, "Unchanged regenerated plan should resume");
+    require_status(resumed.second, "SKIP", "test:first");
+    require_status(resumed.second, "SKIP", "test:second");
+}
+
+/// @brief Checks rebuilding a changed package and inserting a new plan node.
+void test_changed_and_inserted_nodes_rebuild_correctly()
+{
+    TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    auto original = make_plan({
+        {"test:first", "printf first >> \"$LFS/build-log\""},
+        {"test:consumer", "printf consumer >> \"$LFS/build-log\""},
+        {"test:last", "printf last >> \"$LFS/build-log\""}});
+    original.nodes.at("test:consumer").resolved_dependencies = {"test:first"};
+    original.nodes.at("test:last").resolved_dependencies = {"test:consumer"};
+    require(run_build(options, original).first, "Initial dependency build should succeed");
+    options.resume = true;
+
+    auto changed = original;
+    changed.nodes.at("test:consumer").steps[0].commands[0] =
+        "printf changed-consumer >> \"$LFS/build-log\"";
+    const auto changed_result = run_build(options, changed);
+    require(changed_result.first, "Changed package should rebuild successfully");
+    require_status(changed_result.second, "SKIP", "test:first");
+    require_status(changed_result.second, "REBUILD", "test:consumer");
+    require_status(changed_result.second, "REBUILD", "test:last");
+
+    auto inserted = make_plan({
+        {"test:first", "printf first >> \"$LFS/build-log\""},
+        {"test:inserted", "printf inserted >> \"$LFS/build-log\""},
+        {"test:consumer", "printf changed-consumer >> \"$LFS/build-log\""},
+        {"test:last", "printf last >> \"$LFS/build-log\""}});
+    inserted.nodes.at("test:inserted").resolved_dependencies = {"test:first"};
+    inserted.nodes.at("test:consumer").resolved_dependencies = {"test:inserted"};
+    inserted.nodes.at("test:last").resolved_dependencies = {"test:consumer"};
+    const auto inserted_result = run_build(options, inserted);
+    require(inserted_result.first, "Plan with inserted package should build");
+    require_status(inserted_result.second, "SKIP", "test:first");
+    require_status(inserted_result.second, "BUILD", "test:inserted");
+    require_status(inserted_result.second, "REBUILD", "test:consumer");
+    require_status(inserted_result.second, "REBUILD", "test:last");
+}
+
+/// @brief Checks that dependency cascading is enabled by default and can be disabled.
+void test_cascade_can_be_disabled()
+{
+    TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    auto plan = make_plan({
+        {"test:first", "printf first >> \"$LFS/build-log\""},
+        {"test:second", "printf second >> \"$LFS/build-log\""},
+        {"test:third", "printf third >> \"$LFS/build-log\""}});
+    plan.nodes.at("test:second").resolved_dependencies = {"test:first"};
+    plan.nodes.at("test:third").resolved_dependencies = {"test:second"};
+    require(run_build(options, plan).first, "Initial cascade test build should succeed");
+    options.resume = true;
+
+    auto changed = plan;
+    changed.nodes.at("test:first").steps[0].commands[0] =
+        "printf changed-first >> \"$LFS/build-log\"";
+    options.cascade_rebuild = false;
+    const auto uncascaded = run_build(options, changed);
+    require(uncascaded.first, "Build without dependency cascade should succeed");
+    require_status(uncascaded.second, "REBUILD", "test:first");
+    require_status(uncascaded.second, "SKIP", "test:second");
+    require_status(uncascaded.second, "SKIP", "test:third");
+
+    const auto restored = run_build(options, plan);
+    require(restored.first, "Restoring the original node should succeed");
+    require_status(restored.second, "REBUILD", "test:first");
+
+    options.cascade_rebuild = true;
+    const auto cascaded = run_build(options, changed);
+    require(cascaded.first, "Build with dependency cascade should succeed");
+    require_status(cascaded.second, "REBUILD", "test:first");
+    require_status(cascaded.second, "REBUILD", "test:second");
+    require_status(cascaded.second, "REBUILD", "test:third");
+}
+
+/// @brief Ensures a skipped node never prepares an absent source during resume.
+///
+/// @throws std::runtime_error If the unchanged package is not skipped or later work fails.
+void test_resume_skips_missing_source_artifacts()
+{
+    TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    options.cache_dir = temporary.path / "source-cache";
+    const std::filesystem::path source_fixture =
+        temporary.path / "resume-source.txt";
+    {
+        std::ofstream source(source_fixture);
+        source << "resume source\n";
     }
 
-    /// @brief Confirms that output contains the requested package status.
-    ///
-    /// @param output Standard output captured from the executor.
-    /// @param status Expected status, such as SKIP or REBUILD.
-    /// @param node_id Package identifier.
-    /// @throws std::runtime_error If the expected status line is missing.
-    void require_status(
-        const std::string &output,
-        const std::string &status,
-        const std::string &node_id)
+    auto plan = make_plan({
+        {"test:source-owner",
+         "test -f \"$LFS/sources/resume-source.txt\""},
+        {"test:changed-package",
+         "touch \"$LFS/changed-package-ran\""}});
+    plan.nodes.at("test:source-owner").artifacts.push_back({
+        "file://" + source_fixture.string(),
+        "resume-source.txt", "", "", false});
+    require(run_build(options, plan).first,
+            "The initial source-owner build should succeed");
+
+    options.resume = true;
+    std::filesystem::remove(
+        options.sources_dir / "resume-source.txt");
+    std::filesystem::remove(
+        options.cache_dir / "resume-source.txt");
+    std::filesystem::remove(source_fixture);
+    plan.nodes.at("test:changed-package").steps[0].commands[0] =
+        "touch \"$LFS/changed-package-ran-again\"";
+
+    const auto resumed = run_build(options, plan);
+    require(resumed.first, "Resume should proceed without the skipped node's source");
+    require_status(resumed.second, "SKIP", "test:source-owner");
+    require_status(resumed.second, "REBUILD", "test:changed-package");
+    require(resumed.second.find("[FETCH]") == std::string::npos &&
+                resumed.second.find("[CACHE]") == std::string::npos,
+            "Resume should not fetch or copy artifacts for a skipped node");
+    require(!std::filesystem::exists(
+                options.sources_dir / "resume-source.txt") &&
+                !std::filesystem::exists(
+                    options.cache_dir / "resume-source.txt"),
+            "Skipped-node source and cache entries should remain absent");
+}
+
+/// @brief Checks that enabling package tests causes the package to run again.
+void test_enabling_tests_rebuilds_completed_node()
+{
+    TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    auto plan = make_plan({{"test:tests",
+                            "touch \"$LFS/test-suite-ran\""}});
+    auto &node = plan.nodes.at("test:tests");
+    node.steps.clear();
+    node.steps.push_back({
+        alfs::core::CommandRole::Test,
+        {"touch \"$LFS/test-suite-ran\""},
+        false});
+    require(run_build(options, plan).first,
+            "Build with tests disabled should succeed");
+    require(!std::filesystem::exists(options.rootfs_dir / "test-suite-ran"),
+            "Test commands should remain disabled by default");
+
+    options.resume = true;
+    options.run_tests = true;
+    const auto resumed = run_build(options, plan);
+    require(resumed.first, "Enabling package tests should resume successfully");
+    require_status(resumed.second, "REBUILD", "test:tests");
+    require(std::filesystem::exists(options.rootfs_dir / "test-suite-ran"),
+            "Enabling tests should execute the package test command");
+}
+
+/// @brief Checks retry behavior beginning at a failed grouped-recipe subpackage.
+void test_grouped_recipe_retries_failed_suffix()
+{
+    TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    std::ofstream fail_marker(options.rootfs_dir / "fail-once");
+    fail_marker << "fail exactly once\n";
+    fail_marker.close();
+
+    auto plan = make_plan({{"test:group",
+                            "printf unused >> \"$LFS/build-log\""}});
+    auto &group = plan.nodes.at("test:group");
+    group.steps.clear();
+    group.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"printf one >> \"$LFS/build-log\""},
+        false,
+        "package:one"});
+    group.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"if [ -e \"$LFS/fail-once\" ]; then rm \"$LFS/fail-once\"; exit 1; fi; printf two >> \"$LFS/build-log\""},
+        false,
+        "package:two"});
+    group.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"printf three >> \"$LFS/build-log\""},
+        false,
+        "package:three"});
+
+    require(!run_build(options, plan).first,
+            "Initial grouped recipe should stop at the deliberate failure");
+    nlohmann::json checkpoint;
     {
-        const std::string spacing = status == "SKIP" ? "  " : " ";
-        require(output.find("[" + status + "]" + spacing + node_id) != std::string::npos,
-                ("Expected " + status + " for " + node_id).c_str());
+        std::ifstream checkpoint_file(options.log_dir / "build-state.json");
+        checkpoint_file >> checkpoint;
     }
+    require(checkpoint["packages"]["test:group"]["subpackages"]
+                             ["package:one"]["status"] == "completed" &&
+                checkpoint["packages"]["test:group"]["subpackages"]
+                             ["package:two"]["status"] == "failed",
+            "Grouped recipe checkpoint should retain per-subpackage hashes and statuses");
+    options.resume = true;
+    const auto resumed = run_build(options, plan);
+    require(resumed.first, "Grouped recipe should resume successfully");
+    require(resumed.second.find("[SKIP]  test:group/package:one") != std::string::npos,
+            "Completed grouped subpackages should be skipped");
+    require(resumed.second.find("[SKIP]  test:group/package:two") == std::string::npos,
+            "Failed grouped subpackages must be retried");
+    require(resumed.second.find("[SKIP]  test:group/package:three") == std::string::npos,
+            "Subpackages after the failed one must be rebuilt");
+}
 
-    /// @brief Checks stable hashes and skipping unchanged nodes in a regenerated plan.
-    void test_regenerated_plan_skips_unchanged_nodes()
+/// @brief Stops before a selected node and resumes the remaining plan later.
+void test_breakpoint_resumes_from_checkpoint()
+{
+    TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    const auto plan = make_plan({
+        {"test:first", "printf first >> \"$LFS/build-log\""},
+        {"test:second", "printf second >> \"$LFS/build-log\""},
+        {"test:third", "printf third >> \"$LFS/build-log\""}});
+
+    options.break_at = "test:missing";
+    bool unknown_breakpoint_threw = false;
+    try
     {
-        TemporaryDirectory temporary;
-        auto options = make_options(temporary.path);
-        auto plan = make_plan({
-            {"test:first", "printf first >> \"$LFS/build-log\""},
-            {"test:second", "printf second >> \"$LFS/build-log\""}});
-        const auto plan_directory = temporary.path / "build-plan";
-        alfs::core::save_build_plan(plan, plan_directory);
-        const std::string first_hash = plan.nodes.at("test:first").compute_node_hash();
-        alfs::core::save_build_plan(plan, plan_directory);
-        auto regenerated = alfs::core::load_build_plan(plan_directory);
-        require(std::filesystem::is_regular_file(plan_directory / "manifest.json"),
-                "Plan output should contain a manifest");
-        require(std::filesystem::is_regular_file(
-                    plan_directory / "nodes" / "0001-test-first.json"),
-                "Plan output should contain numbered node files");
-        nlohmann::json manifest;
-        {
-            std::ifstream manifest_file(plan_directory / "manifest.json");
-            manifest_file >> manifest;
-        }
-        require(manifest["node_ids"] ==
-                    nlohmann::json::array({"test:first", "test:second"}) &&
-                    manifest["init_system"] == "systemd" &&
-                    manifest["target_arch"] == "x86_64" &&
-                    manifest["host_requirements_script"] ==
-                        regenerated.host_requirements_script,
-                "Plan manifest should retain ordered ids and global build metadata");
-        require(regenerated.nodes.at("test:first").compute_node_hash() == first_hash,
-                "Re-saving a plan should preserve package hashes");
-
-        const auto initial = run_build(options, regenerated);
-        require(initial.first, "Initial build should succeed");
-        nlohmann::json checkpoint;
-        {
-            std::ifstream checkpoint_file(options.log_dir / "build-state.json");
-            checkpoint_file >> checkpoint;
-        }
-        require(checkpoint["packages"]["test:first"]["status"] == "completed" &&
-                    checkpoint["packages"]["test:first"]["node_hash"].is_string() &&
-                    checkpoint["packages"]["test:first"]["run_tests"] == false,
-                "Checkpoint should retain per-node status, hash, and test setting");
-        options.resume = true;
-        const auto resumed = run_build(options, alfs::core::load_build_plan(plan_directory));
-        require(resumed.first, "Unchanged regenerated plan should resume");
-        require_status(resumed.second, "SKIP", "test:first");
-        require_status(resumed.second, "SKIP", "test:second");
+        alfs::runner::Executor executor(options);
+        (void)executor.execute_plan(plan);
     }
-
-    /// @brief Checks rebuilding a changed package and inserting a new plan node.
-    void test_changed_and_inserted_nodes_rebuild_correctly()
+    catch (const std::runtime_error &)
     {
-        TemporaryDirectory temporary;
-        auto options = make_options(temporary.path);
-        auto original = make_plan({
-            {"test:first", "printf first >> \"$LFS/build-log\""},
-            {"test:consumer", "printf consumer >> \"$LFS/build-log\""},
-            {"test:last", "printf last >> \"$LFS/build-log\""}});
-        original.nodes.at("test:consumer").resolved_dependencies = {"test:first"};
-        original.nodes.at("test:last").resolved_dependencies = {"test:consumer"};
-        require(run_build(options, original).first, "Initial dependency build should succeed");
-        options.resume = true;
-
-        auto changed = original;
-        changed.nodes.at("test:consumer").steps[0].commands[0] =
-            "printf changed-consumer >> \"$LFS/build-log\"";
-        const auto changed_result = run_build(options, changed);
-        require(changed_result.first, "Changed package should rebuild successfully");
-        require_status(changed_result.second, "SKIP", "test:first");
-        require_status(changed_result.second, "REBUILD", "test:consumer");
-        require_status(changed_result.second, "REBUILD", "test:last");
-
-        auto inserted = make_plan({
-            {"test:first", "printf first >> \"$LFS/build-log\""},
-            {"test:inserted", "printf inserted >> \"$LFS/build-log\""},
-            {"test:consumer", "printf changed-consumer >> \"$LFS/build-log\""},
-            {"test:last", "printf last >> \"$LFS/build-log\""}});
-        inserted.nodes.at("test:inserted").resolved_dependencies = {"test:first"};
-        inserted.nodes.at("test:consumer").resolved_dependencies = {"test:inserted"};
-        inserted.nodes.at("test:last").resolved_dependencies = {"test:consumer"};
-        const auto inserted_result = run_build(options, inserted);
-        require(inserted_result.first, "Plan with inserted package should build");
-        require_status(inserted_result.second, "SKIP", "test:first");
-        require_status(inserted_result.second, "BUILD", "test:inserted");
-        require_status(inserted_result.second, "REBUILD", "test:consumer");
-        require_status(inserted_result.second, "REBUILD", "test:last");
+        unknown_breakpoint_threw = true;
     }
+    require(unknown_breakpoint_threw,
+            "An unknown breakpoint node should throw std::runtime_error");
+    require(!std::filesystem::exists(options.log_dir),
+            "An unknown breakpoint should be rejected before build setup");
 
-    /// @brief Checks that dependency cascading is enabled by default and can be disabled.
-    void test_cascade_can_be_disabled()
-    {
-        TemporaryDirectory temporary;
-        auto options = make_options(temporary.path);
-        auto plan = make_plan({
-            {"test:first", "printf first >> \"$LFS/build-log\""},
-            {"test:second", "printf second >> \"$LFS/build-log\""},
-            {"test:third", "printf third >> \"$LFS/build-log\""}});
-        plan.nodes.at("test:second").resolved_dependencies = {"test:first"};
-        plan.nodes.at("test:third").resolved_dependencies = {"test:second"};
-        require(run_build(options, plan).first, "Initial cascade test build should succeed");
-        options.resume = true;
-
-        auto changed = plan;
-        changed.nodes.at("test:first").steps[0].commands[0] =
-            "printf changed-first >> \"$LFS/build-log\"";
-        options.cascade_rebuild = false;
-        const auto uncascaded = run_build(options, changed);
-        require(uncascaded.first, "Build without dependency cascade should succeed");
-        require_status(uncascaded.second, "REBUILD", "test:first");
-        require_status(uncascaded.second, "SKIP", "test:second");
-        require_status(uncascaded.second, "SKIP", "test:third");
-
-        const auto restored = run_build(options, plan);
-        require(restored.first, "Restoring the original node should succeed");
-        require_status(restored.second, "REBUILD", "test:first");
-
-        options.cascade_rebuild = true;
-        const auto cascaded = run_build(options, changed);
-        require(cascaded.first, "Build with dependency cascade should succeed");
-        require_status(cascaded.second, "REBUILD", "test:first");
-        require_status(cascaded.second, "REBUILD", "test:second");
-        require_status(cascaded.second, "REBUILD", "test:third");
-    }
-
-    /// @brief Ensures a skipped node never prepares an absent source during resume.
-    ///
-    /// @throws std::runtime_error If the unchanged package is not skipped or later work fails.
-    void test_resume_skips_missing_source_artifacts()
-    {
-        TemporaryDirectory temporary;
-        auto options = make_options(temporary.path);
-        options.cache_dir = temporary.path / "source-cache";
-        const std::filesystem::path source_fixture =
-            temporary.path / "resume-source.txt";
-        {
-            std::ofstream source(source_fixture);
-            source << "resume source\n";
-        }
-
-        auto plan = make_plan({
-            {"test:source-owner",
-             "test -f \"$LFS/sources/resume-source.txt\""},
-            {"test:changed-package",
-             "touch \"$LFS/changed-package-ran\""}});
-        plan.nodes.at("test:source-owner").artifacts.push_back({
-            "file://" + source_fixture.string(),
-            "resume-source.txt", "", "", false});
-        require(run_build(options, plan).first,
-                "The initial source-owner build should succeed");
-
-        options.resume = true;
-        std::filesystem::remove(
-            options.sources_dir / "resume-source.txt");
-        std::filesystem::remove(
-            options.cache_dir / "resume-source.txt");
-        std::filesystem::remove(source_fixture);
-        plan.nodes.at("test:changed-package").steps[0].commands[0] =
-            "touch \"$LFS/changed-package-ran-again\"";
-
-        const auto resumed = run_build(options, plan);
-        require(resumed.first, "Resume should proceed without the skipped node's source");
-        require_status(resumed.second, "SKIP", "test:source-owner");
-        require_status(resumed.second, "REBUILD", "test:changed-package");
-        require(resumed.second.find("[FETCH]") == std::string::npos &&
-                    resumed.second.find("[CACHE]") == std::string::npos,
-                "Resume should not fetch or copy artifacts for a skipped node");
-        require(!std::filesystem::exists(
-                    options.sources_dir / "resume-source.txt") &&
-                    !std::filesystem::exists(
-                        options.cache_dir / "resume-source.txt"),
-                "Skipped-node source and cache entries should remain absent");
-    }
-
-    /// @brief Checks that enabling package tests causes the package to run again.
-    void test_enabling_tests_rebuilds_completed_node()
-    {
-        TemporaryDirectory temporary;
-        auto options = make_options(temporary.path);
-        auto plan = make_plan({{"test:tests",
-                                "touch \"$LFS/test-suite-ran\""}});
-        auto &node = plan.nodes.at("test:tests");
-        node.steps.clear();
-        node.steps.push_back({
-            alfs::core::CommandRole::Test,
-            {"touch \"$LFS/test-suite-ran\""},
-            false});
-        require(run_build(options, plan).first,
-                "Build with tests disabled should succeed");
-        require(!std::filesystem::exists(options.rootfs_dir / "test-suite-ran"),
-                "Test commands should remain disabled by default");
-
-        options.resume = true;
-        options.run_tests = true;
-        const auto resumed = run_build(options, plan);
-        require(resumed.first, "Enabling package tests should resume successfully");
-        require_status(resumed.second, "REBUILD", "test:tests");
-        require(std::filesystem::exists(options.rootfs_dir / "test-suite-ran"),
-                "Enabling tests should execute the package test command");
-    }
-
-    /// @brief Checks retry behavior beginning at a failed grouped-recipe subpackage.
-    void test_grouped_recipe_retries_failed_suffix()
-    {
-        TemporaryDirectory temporary;
-        auto options = make_options(temporary.path);
-        std::ofstream fail_marker(options.rootfs_dir / "fail-once");
-        fail_marker << "fail exactly once\n";
-        fail_marker.close();
-
-        auto plan = make_plan({{"test:group",
-                                "printf unused >> \"$LFS/build-log\""}});
-        auto &group = plan.nodes.at("test:group");
-        group.steps.clear();
-        group.steps.push_back({
-            alfs::core::CommandRole::Build,
-            {"printf one >> \"$LFS/build-log\""},
-            false,
-            "package:one"});
-        group.steps.push_back({
-            alfs::core::CommandRole::Build,
-            {"if [ -e \"$LFS/fail-once\" ]; then rm \"$LFS/fail-once\"; exit 1; fi; printf two >> \"$LFS/build-log\""},
-            false,
-            "package:two"});
-        group.steps.push_back({
-            alfs::core::CommandRole::Build,
-            {"printf three >> \"$LFS/build-log\""},
-            false,
-            "package:three"});
-
-        require(!run_build(options, plan).first,
-                "Initial grouped recipe should stop at the deliberate failure");
-        nlohmann::json checkpoint;
-        {
-            std::ifstream checkpoint_file(options.log_dir / "build-state.json");
-            checkpoint_file >> checkpoint;
-        }
-        require(checkpoint["packages"]["test:group"]["subpackages"]
-                                 ["package:one"]["status"] == "completed" &&
-                    checkpoint["packages"]["test:group"]["subpackages"]
-                                 ["package:two"]["status"] == "failed",
-                "Grouped recipe checkpoint should retain per-subpackage hashes and statuses");
-        options.resume = true;
-        const auto resumed = run_build(options, plan);
-        require(resumed.first, "Grouped recipe should resume successfully");
-        require(resumed.second.find("[SKIP]  test:group/package:one") != std::string::npos,
-                "Completed grouped subpackages should be skipped");
-        require(resumed.second.find("[SKIP]  test:group/package:two") == std::string::npos,
-                "Failed grouped subpackages must be retried");
-        require(resumed.second.find("[SKIP]  test:group/package:three") == std::string::npos,
-                "Subpackages after the failed one must be rebuilt");
-    }
-
-    /// @brief Stops before a selected node and resumes the remaining plan later.
-    void test_breakpoint_resumes_from_checkpoint()
-    {
-        TemporaryDirectory temporary;
-        auto options = make_options(temporary.path);
-        const auto plan = make_plan({
-            {"test:first", "printf first >> \"$LFS/build-log\""},
-            {"test:second", "printf second >> \"$LFS/build-log\""},
-            {"test:third", "printf third >> \"$LFS/build-log\""}});
-
-        options.break_at = "test:missing";
-        bool unknown_breakpoint_threw = false;
-        try
-        {
-            alfs::runner::Executor executor(options);
-            (void)executor.execute_plan(plan);
-        }
-        catch (const std::runtime_error &)
-        {
-            unknown_breakpoint_threw = true;
-        }
-        require(unknown_breakpoint_threw,
-                "An unknown breakpoint node should throw std::runtime_error");
-        require(!std::filesystem::exists(options.log_dir),
-                "An unknown breakpoint should be rejected before build setup");
-
-        options.break_at = "test:second";
-        options.dry_run = true;
-        const auto dry_run = run_build(options, plan);
-        require(dry_run.first &&
-                    dry_run.second.find(
-                        "[DRY-RUN BREAK] Stopping before test:second\n") !=
-                        std::string::npos,
-                "Dry-run should stop and identify the selected breakpoint");
-
-        options.dry_run = false;
-        const auto interrupted = run_build(options, plan);
-        require(interrupted.first, "Stopping at a breakpoint should exit cleanly");
-        require(interrupted.second.find(
-                    "[BREAK] Stopping before test:second as requested\n") !=
+    options.break_at = "test:second";
+    options.dry_run = true;
+    const auto dry_run = run_build(options, plan);
+    require(dry_run.first &&
+                dry_run.second.find(
+                    "[DRY-RUN BREAK] Stopping before test:second\n") !=
                     std::string::npos,
-                "Breakpoint should print the requested stop message");
-        std::ifstream build_log(options.rootfs_dir / "build-log");
-        std::string first_run;
-        build_log >> first_run;
-        require(first_run == "first",
-                "Only the package before the breakpoint should execute");
-        require(!std::filesystem::exists(options.output_file),
-                "Breakpoint should skip creating the final rootfs archive");
+            "Dry-run should stop and identify the selected breakpoint");
 
-        options.resume = true;
-        options.break_at.clear();
-        const auto resumed = run_build(options, plan);
-        require(resumed.first, "Resuming from a breakpoint should complete successfully");
-        require_status(resumed.second, "SKIP", "test:first");
-        require_status(resumed.second, "BUILD", "test:second");
-        require_status(resumed.second, "BUILD", "test:third");
-        std::ifstream completed_log(options.rootfs_dir / "build-log");
-        std::string completed;
-        completed_log >> completed;
-        require(completed == "firstsecondthird",
-                "Resume should preserve the first node and execute the remaining nodes");
-        require(std::filesystem::is_regular_file(options.output_file),
-                "Completed resume should generate the final rootfs archive");
-    }
+    options.dry_run = false;
+    const auto interrupted = run_build(options, plan);
+    require(interrupted.first, "Stopping at a breakpoint should exit cleanly");
+    require(interrupted.second.find(
+                "[BREAK] Stopping before test:second as requested\n") !=
+                std::string::npos,
+            "Breakpoint should print the requested stop message");
+    std::ifstream build_log(options.rootfs_dir / "build-log");
+    std::string first_run;
+    build_log >> first_run;
+    require(first_run == "first",
+            "Only the package before the breakpoint should execute");
+    require(!std::filesystem::exists(options.output_file),
+            "Breakpoint should skip creating the final rootfs archive");
+
+    options.resume = true;
+    options.break_at.clear();
+    const auto resumed = run_build(options, plan);
+    require(resumed.first, "Resuming from a breakpoint should complete successfully");
+    require_status(resumed.second, "SKIP", "test:first");
+    require_status(resumed.second, "BUILD", "test:second");
+    require_status(resumed.second, "BUILD", "test:third");
+    std::ifstream completed_log(options.rootfs_dir / "build-log");
+    std::string completed;
+    completed_log >> completed;
+    require(completed == "firstsecondthird",
+            "Resume should preserve the first node and execute the remaining nodes");
+    require(std::filesystem::is_regular_file(options.output_file),
+            "Completed resume should generate the final rootfs archive");
+}
 }
 
 /// @brief Runs package-level resume and dependency-cascade tests.

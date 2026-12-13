@@ -14,52 +14,52 @@
 
 namespace
 {
-    /// @brief Owns and removes an isolated temporary directory used by this test.
-    struct TemporaryDirectory
+/// @brief Owns and removes an isolated temporary directory used by this test.
+struct TemporaryDirectory
+{
+    /// @brief Creates a unique test directory beneath the system temporary directory.
+    TemporaryDirectory()
     {
-        /// @brief Creates a unique test directory beneath the system temporary directory.
-        TemporaryDirectory()
-        {
-            static unsigned int counter = 0;
-            path = std::filesystem::temp_directory_path() /
-                   ("alfs-optional-flags-" + std::to_string(++counter));
-            std::filesystem::create_directories(path);
-        }
-
-        /// @brief Removes the temporary directory and all files created beneath it.
-        ~TemporaryDirectory()
-        {
-            std::error_code error;
-            std::filesystem::remove_all(path, error);
-        }
-
-        std::filesystem::path path;
-    };
-
-    /// @brief Runs the executor in dry-run mode and captures its standard output.
-    /// @param options Build options controlling the dry run.
-    /// @param plan Plan to display.
-    /// @return Captured standard output.
-    /// @throws std::runtime_error If execution throws.
-    std::string capture_dry_run(
-        alfs::runner::BuildOptions options,
-        const alfs::core::BuildPlan &plan)
-    {
-        std::ostringstream captured;
-        std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
-        try
-        {
-            alfs::runner::Executor executor(std::move(options));
-            (void)executor.execute_plan(plan);
-        }
-        catch (...)
-        {
-            std::cout.rdbuf(original);
-            throw;
-        }
-        std::cout.rdbuf(original);
-        return captured.str();
+        static unsigned int counter = 0;
+        path = std::filesystem::temp_directory_path() /
+               ("alfs-optional-flags-" + std::to_string(++counter));
+        std::filesystem::create_directories(path);
     }
+
+    /// @brief Removes the temporary directory and all files created beneath it.
+    ~TemporaryDirectory()
+    {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+
+    std::filesystem::path path;
+};
+
+/// @brief Runs the executor in dry-run mode and captures its standard output.
+/// @param options Build options controlling the dry run.
+/// @param plan Plan to display.
+/// @return Captured standard output.
+/// @throws std::runtime_error If execution throws.
+std::string capture_dry_run(
+    alfs::runner::BuildOptions options,
+    const alfs::core::BuildPlan &plan)
+{
+    std::ostringstream captured;
+    std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
+    try
+    {
+        alfs::runner::Executor executor(std::move(options));
+        (void)executor.execute_plan(plan);
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original);
+        throw;
+    }
+    std::cout.rdbuf(original);
+    return captured.str();
+}
 }
 
 /// @brief Exercises optional flag loading, resolution, and offline executor rewriting.

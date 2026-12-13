@@ -8,470 +8,470 @@
 
 namespace alfs::core
 {
-    namespace
+namespace
+{
+/// @brief Reads a string-array property when present.
+/// @param table TOML rule table.
+/// @param key Property name.
+/// @return Array values, ignoring non-string entries.
+/// @throws None.
+std::vector<std::string> read_flags(const toml::table &table, const char *key)
+{
+    std::vector<std::string> result;
+    if (auto array = table[key].as_array())
+        for (const auto &item : *array)
+            if (auto value = item.value<std::string>())
+                result.push_back(*value);
+    return result;
+}
+
+/// @brief Finds the next shell command boundary outside quotes and continuations.
+/// @param command Full shell command text.
+/// @param start First character to inspect.
+/// @return Position of the next separator, or the command length.
+/// @throws None.
+std::size_t find_command_boundary(const std::string &command, std::size_t start)
+{
+    bool single_quoted = false;
+    bool double_quoted = false;
+    bool escaped = false;
+    for (std::size_t index = start; index < command.size(); ++index)
     {
-        /// @brief Reads a string-array property when present.
-        /// @param table TOML rule table.
-        /// @param key Property name.
-        /// @return Array values, ignoring non-string entries.
-        /// @throws None.
-        std::vector<std::string> read_flags(const toml::table &table, const char *key)
+        const char character = command[index];
+        if (escaped)
         {
-            std::vector<std::string> result;
-            if (auto array = table[key].as_array())
-                for (const auto &item : *array)
-                    if (auto value = item.value<std::string>())
-                        result.push_back(*value);
-            return result;
+            escaped = false;
+            continue;
         }
-
-        /// @brief Finds the next shell command boundary outside quotes and continuations.
-        /// @param command Full shell command text.
-        /// @param start First character to inspect.
-        /// @return Position of the next separator, or the command length.
-        /// @throws None.
-        std::size_t find_command_boundary(const std::string &command, std::size_t start)
+        if (character == '\\' && !single_quoted)
         {
-            bool single_quoted = false;
-            bool double_quoted = false;
-            bool escaped = false;
-            for (std::size_t index = start; index < command.size(); ++index)
+            if (index + 1 < command.size() && command[index + 1] == '\n')
             {
-                const char character = command[index];
-                if (escaped)
-                {
-                    escaped = false;
-                    continue;
-                }
-                if (character == '\\' && !single_quoted)
-                {
-                    if (index + 1 < command.size() && command[index + 1] == '\n')
-                    {
-                        ++index;
-                        continue;
-                    }
-                    if (index + 2 < command.size() && command[index + 1] == '\r' &&
-                        command[index + 2] == '\n')
-                    {
-                        index += 2;
-                        continue;
-                    }
-                    escaped = true;
-                    continue;
-                }
-                if (character == '\'' && !double_quoted)
-                {
-                    single_quoted = !single_quoted;
-                    continue;
-                }
-                if (character == '"' && !single_quoted)
-                {
-                    double_quoted = !double_quoted;
-                    continue;
-                }
-                if (single_quoted || double_quoted)
-                {
-                    continue;
-                }
-                if (character == '\n' || character == ';' ||
-                    (character == '&' && index + 1 < command.size() &&
-                     command[index + 1] == '&'))
-                {
-                    return index;
-                }
+                ++index;
+                continue;
             }
-            return command.size();
+            if (index + 2 < command.size() && command[index + 1] == '\r' &&
+                command[index + 2] == '\n')
+            {
+                index += 2;
+                continue;
+            }
+            escaped = true;
+            continue;
         }
-
-        /// @brief Extracts Meson define assignments from rule flag strings.
-        /// @param flags Rule flags which may contain attached or separated -D options.
-        /// @return Ordered key/value assignments found in the flags.
-        /// @throws None.
-        std::vector<std::pair<std::string, std::string>> meson_definitions(
-            const std::vector<std::string> &flags)
+        if (character == '\'' && !double_quoted)
         {
-            std::vector<std::pair<std::string, std::string>> definitions;
-            for (const auto &flag_string : flags)
-            {
-                std::size_t cursor = 0;
-                while (cursor < flag_string.size())
-                {
-                    while (cursor < flag_string.size() &&
-                           std::isspace(static_cast<unsigned char>(flag_string[cursor])))
-                    {
-                        ++cursor;
-                    }
-                    const std::size_t token_start = cursor;
-                    while (cursor < flag_string.size() &&
-                           !std::isspace(static_cast<unsigned char>(flag_string[cursor])))
-                    {
-                        ++cursor;
-                    }
-                    if (token_start == cursor)
-                    {
-                        continue;
-                    }
-                    const std::string_view token(flag_string.data() + token_start,
-                                                 cursor - token_start);
-                    std::string_view assignment;
-                    if (token == "-D")
-                    {
-                        while (cursor < flag_string.size() &&
-                               std::isspace(static_cast<unsigned char>(flag_string[cursor])))
-                        {
-                            ++cursor;
-                        }
-                        const std::size_t value_start = cursor;
-                        while (cursor < flag_string.size() &&
-                               !std::isspace(static_cast<unsigned char>(flag_string[cursor])))
-                        {
-                            ++cursor;
-                        }
-                        assignment = std::string_view(flag_string.data() + value_start,
-                                                      cursor - value_start);
-                    }
-                    else if (token.starts_with("-D"))
-                    {
-                        assignment = token.substr(2);
-                    }
-                    const std::size_t equals = assignment.find('=');
-                    if (equals != std::string_view::npos && equals > 0)
-                    {
-                        definitions.emplace_back(std::string(assignment.substr(0, equals)),
-                                                 std::string(assignment.substr(equals + 1)));
-                    }
-                }
-            }
-            return definitions;
+            single_quoted = !single_quoted;
+            continue;
         }
-
-        /// @brief Replaces matching Meson define values in a configure command segment.
-        /// @param command Full shell command text to update.
-        /// @param begin First character of the segment.
-        /// @param end One past the segment's final character.
-        /// @param definitions Rule key/value assignments to apply.
-        /// @return True if at least one existing value was replaced.
-        /// @throws None.
-        bool replace_meson_configure_definitions(
-            std::string &command, std::size_t begin, std::size_t end,
-            const std::vector<std::pair<std::string, std::string>> &definitions)
+        if (character == '"' && !single_quoted)
         {
-            const std::string_view segment(command.data() + begin, end - begin);
-            const std::size_t marker = segment.find("meson configure");
-            if (marker == std::string_view::npos)
+            double_quoted = !double_quoted;
+            continue;
+        }
+        if (single_quoted || double_quoted)
+        {
+            continue;
+        }
+        if (character == '\n' || character == ';' ||
+            (character == '&' && index + 1 < command.size() &&
+             command[index + 1] == '&'))
+        {
+            return index;
+        }
+    }
+    return command.size();
+}
+
+/// @brief Extracts Meson define assignments from rule flag strings.
+/// @param flags Rule flags which may contain attached or separated -D options.
+/// @return Ordered key/value assignments found in the flags.
+/// @throws None.
+std::vector<std::pair<std::string, std::string>> meson_definitions(
+    const std::vector<std::string> &flags)
+{
+    std::vector<std::pair<std::string, std::string>> definitions;
+    for (const auto &flag_string : flags)
+    {
+        std::size_t cursor = 0;
+        while (cursor < flag_string.size())
+        {
+            while (cursor < flag_string.size() &&
+                   std::isspace(static_cast<unsigned char>(flag_string[cursor])))
             {
-                return false;
+                ++cursor;
             }
-            std::size_t cursor = begin + marker + std::string_view("meson configure").size();
-            bool changed = false;
-            while (cursor < end)
+            const std::size_t token_start = cursor;
+            while (cursor < flag_string.size() &&
+                   !std::isspace(static_cast<unsigned char>(flag_string[cursor])))
             {
-                if (command.compare(cursor, 2, "-D") != 0 ||
-                    (cursor > begin && !std::isspace(static_cast<unsigned char>(command[cursor - 1]))))
+                ++cursor;
+            }
+            if (token_start == cursor)
+            {
+                continue;
+            }
+            const std::string_view token(flag_string.data() + token_start,
+                                         cursor - token_start);
+            std::string_view assignment;
+            if (token == "-D")
+            {
+                while (cursor < flag_string.size() &&
+                       std::isspace(static_cast<unsigned char>(flag_string[cursor])))
                 {
                     ++cursor;
-                    continue;
                 }
-                std::size_t assignment_start = cursor + 2;
-                while (assignment_start < end &&
-                       std::isspace(static_cast<unsigned char>(command[assignment_start])))
+                const std::size_t value_start = cursor;
+                while (cursor < flag_string.size() &&
+                       !std::isspace(static_cast<unsigned char>(flag_string[cursor])))
                 {
-                    ++assignment_start;
+                    ++cursor;
                 }
-                const std::size_t equals = command.find('=', assignment_start);
-                if (equals == std::string::npos || equals >= end)
-                {
-                    cursor += 2;
-                    continue;
-                }
-                std::string key = command.substr(assignment_start, equals - assignment_start);
-                while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back())))
-                {
-                    key.pop_back();
-                }
-                std::size_t value_start = equals + 1;
-                std::size_t value_end = value_start;
-                char quote = '\0';
-                if (value_start < end && (command[value_start] == '\'' || command[value_start] == '"'))
-                {
-                    quote = command[value_start];
-                    ++value_start;
-                    value_end = value_start;
-                    while (value_end < end && command[value_end] != quote)
-                    {
-                        ++value_end;
-                    }
-                }
-                else
-                {
-                    value_end = value_start;
-                    while (value_end < end &&
-                           !std::isspace(static_cast<unsigned char>(command[value_end])))
-                    {
-                        ++value_end;
-                    }
-                }
-                const auto matching = std::find_if(definitions.begin(), definitions.end(),
-                    [&key](const auto &definition) { return definition.first == key; });
-                if (!key.empty() && matching != definitions.end())
-                {
-                    command.replace(value_start, value_end - value_start, matching->second);
-                    const std::ptrdiff_t delta = static_cast<std::ptrdiff_t>(matching->second.size()) -
-                                                 static_cast<std::ptrdiff_t>(value_end - value_start);
-                    end = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(end) + delta);
-                    cursor = value_start + matching->second.size() + (quote == '\0' ? 0U : 1U);
-                    changed = true;
-                }
-                else
-                {
-                    cursor = value_end + (quote == '\0' ? 0U : 1U);
-                }
+                assignment = std::string_view(flag_string.data() + value_start,
+                                              cursor - value_start);
             }
-            return changed;
+            else if (token.starts_with("-D"))
+            {
+                assignment = token.substr(2);
+            }
+            const std::size_t equals = assignment.find('=');
+            if (equals != std::string_view::npos && equals > 0)
+            {
+                definitions.emplace_back(std::string(assignment.substr(0, equals)),
+                                         std::string(assignment.substr(equals + 1)));
+            }
         }
+    }
+    return definitions;
+}
 
-        /// @brief Rewrites matching Meson definitions in every configure segment of a command.
-        /// @param command Shell command text to update.
-        /// @param definitions Rule key/value assignments to apply.
-        /// @return True if any configure segment changed.
-        /// @throws None.
-        bool rewrite_meson_configure(std::string &command,
-            const std::vector<std::pair<std::string, std::string>> &definitions)
+/// @brief Replaces matching Meson define values in a configure command segment.
+/// @param command Full shell command text to update.
+/// @param begin First character of the segment.
+/// @param end One past the segment's final character.
+/// @param definitions Rule key/value assignments to apply.
+/// @return True if at least one existing value was replaced.
+/// @throws None.
+bool replace_meson_configure_definitions(
+    std::string &command, std::size_t begin, std::size_t end,
+    const std::vector<std::pair<std::string, std::string>> &definitions)
+{
+    const std::string_view segment(command.data() + begin, end - begin);
+    const std::size_t marker = segment.find("meson configure");
+    if (marker == std::string_view::npos)
+    {
+        return false;
+    }
+    std::size_t cursor = begin + marker + std::string_view("meson configure").size();
+    bool changed = false;
+    while (cursor < end)
+    {
+        if (command.compare(cursor, 2, "-D") != 0 ||
+            (cursor > begin && !std::isspace(static_cast<unsigned char>(command[cursor - 1]))))
         {
-            if (definitions.empty())
-            {
-                return false;
-            }
-            std::vector<std::pair<std::size_t, std::size_t>> segments;
-            std::size_t begin = 0;
-            while (begin < command.size())
-            {
-                const std::size_t end = find_command_boundary(command, begin);
-                segments.emplace_back(begin, end);
-                if (end == command.size())
-                {
-                    break;
-                }
-                begin = end + 1;
-                if (command[end] == '&' && begin < command.size() && command[begin] == '&')
-                {
-                    ++begin;
-                }
-            }
-            bool changed = false;
-            for (auto segment = segments.rbegin(); segment != segments.rend(); ++segment)
-            {
-                changed = replace_meson_configure_definitions(
-                    command, segment->first, segment->second, definitions) || changed;
-            }
-            return changed;
+            ++cursor;
+            continue;
         }
-
-        /// @brief Adds configure flags to the first matching command in a shell string.
-        /// @param command Shell command text to update.
-        /// @param tool Configure-tool command marker.
-        /// @param flags Flags to append after the tool invocation.
-        /// @return True if the command was changed.
-        /// @throws None.
-        bool inject(std::string &command, const std::string &tool,
-                    const std::vector<std::string> &flags)
+        std::size_t assignment_start = cursor + 2;
+        while (assignment_start < end &&
+               std::isspace(static_cast<unsigned char>(command[assignment_start])))
         {
-            if (flags.empty())
+            ++assignment_start;
+        }
+        const std::size_t equals = command.find('=', assignment_start);
+        if (equals == std::string::npos || equals >= end)
+        {
+            cursor += 2;
+            continue;
+        }
+        std::string key = command.substr(assignment_start, equals - assignment_start);
+        while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back())))
+        {
+            key.pop_back();
+        }
+        std::size_t value_start = equals + 1;
+        std::size_t value_end = value_start;
+        char quote = '\0';
+        if (value_start < end && (command[value_start] == '\'' || command[value_start] == '"'))
+        {
+            quote = command[value_start];
+            ++value_start;
+            value_end = value_start;
+            while (value_end < end && command[value_end] != quote)
             {
-                return false;
+                ++value_end;
             }
-            const auto pos = tool == "cmake"
-                                 ? find_cmake_configure_invocation(command)
-                                 : command.find(tool);
-            if (pos == std::string::npos)
+        }
+        else
+        {
+            value_end = value_start;
+            while (value_end < end &&
+                   !std::isspace(static_cast<unsigned char>(command[value_end])))
             {
-                return false;
+                ++value_end;
             }
-            const std::size_t boundary = find_command_boundary(command, pos);
+        }
+        const auto matching = std::find_if(definitions.begin(), definitions.end(),
+            [&key](const auto &definition) { return definition.first == key; });
+        if (!key.empty() && matching != definitions.end())
+        {
+            command.replace(value_start, value_end - value_start, matching->second);
+            const std::ptrdiff_t delta = static_cast<std::ptrdiff_t>(matching->second.size()) -
+                                         static_cast<std::ptrdiff_t>(value_end - value_start);
+            end = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(end) + delta);
+            cursor = value_start + matching->second.size() + (quote == '\0' ? 0U : 1U);
+            changed = true;
+        }
+        else
+        {
+            cursor = value_end + (quote == '\0' ? 0U : 1U);
+        }
+    }
+    return changed;
+}
 
-            std::size_t insert_at = boundary;
-            while (insert_at > pos &&
-                   (command[insert_at - 1] == ' ' || command[insert_at - 1] == '\t' ||
-                    command[insert_at - 1] == '\r'))
-            {
-                --insert_at;
-            }
+/// @brief Rewrites matching Meson definitions in every configure segment of a command.
+/// @param command Shell command text to update.
+/// @param definitions Rule key/value assignments to apply.
+/// @return True if any configure segment changed.
+/// @throws None.
+bool rewrite_meson_configure(std::string &command,
+    const std::vector<std::pair<std::string, std::string>> &definitions)
+{
+    if (definitions.empty())
+    {
+        return false;
+    }
+    std::vector<std::pair<std::size_t, std::size_t>> segments;
+    std::size_t begin = 0;
+    while (begin < command.size())
+    {
+        const std::size_t end = find_command_boundary(command, begin);
+        segments.emplace_back(begin, end);
+        if (end == command.size())
+        {
+            break;
+        }
+        begin = end + 1;
+        if (command[end] == '&' && begin < command.size() && command[begin] == '&')
+        {
+            ++begin;
+        }
+    }
+    bool changed = false;
+    for (auto segment = segments.rbegin(); segment != segments.rend(); ++segment)
+    {
+        changed = replace_meson_configure_definitions(
+            command, segment->first, segment->second, definitions) || changed;
+    }
+    return changed;
+}
 
-            std::string flags_to_insert;
-            for (const auto &flag : flags)
-            {
-                if (command.substr(pos, insert_at - pos).find(flag) != std::string::npos)
-                {
-                    continue;
-                }
-                if (!flags_to_insert.empty())
-                {
-                    flags_to_insert += ' ';
-                }
-                flags_to_insert += flag;
-            }
-            if (flags_to_insert.empty())
-            {
-                return false;
-            }
-            if (tool == "meson setup")
-            {
-                std::size_t token_end = insert_at;
-                while (token_end > pos &&
-                       std::isspace(static_cast<unsigned char>(command[token_end - 1])))
-                {
-                    --token_end;
-                }
-                if (token_end >= pos + 2 && command.compare(token_end - 2, 2, "..") == 0 &&
-                    token_end - 2 > pos &&
-                    std::isspace(static_cast<unsigned char>(command[token_end - 3])))
-                {
-                    insert_at = token_end - 2;
-                }
-            }
+/// @brief Adds configure flags to the first matching command in a shell string.
+/// @param command Shell command text to update.
+/// @param tool Configure-tool command marker.
+/// @param flags Flags to append after the tool invocation.
+/// @return True if the command was changed.
+/// @throws None.
+bool inject(std::string &command, const std::string &tool,
+            const std::vector<std::string> &flags)
+{
+    if (flags.empty())
+    {
+        return false;
+    }
+    const auto pos = tool == "cmake"
+                         ? find_cmake_configure_invocation(command)
+                         : command.find(tool);
+    if (pos == std::string::npos)
+    {
+        return false;
+    }
+    const std::size_t boundary = find_command_boundary(command, pos);
 
-            if (boundary == command.size() && insert_at > pos &&
-                command[insert_at - 1] == '\\')
-            {
-                // Keep a trailing continuation marker adjacent to the newline it escapes.
-                command.insert(insert_at, "\n    " + flags_to_insert);
-            }
-            else
-            {
-                command.insert(insert_at, " " + flags_to_insert);
-            }
-            return true;
+    std::size_t insert_at = boundary;
+    while (insert_at > pos &&
+           (command[insert_at - 1] == ' ' || command[insert_at - 1] == '\t' ||
+            command[insert_at - 1] == '\r'))
+    {
+        --insert_at;
+    }
+
+    std::string flags_to_insert;
+    for (const auto &flag : flags)
+    {
+        if (command.substr(pos, insert_at - pos).find(flag) != std::string::npos)
+        {
+            continue;
+        }
+        if (!flags_to_insert.empty())
+        {
+            flags_to_insert += ' ';
+        }
+        flags_to_insert += flag;
+    }
+    if (flags_to_insert.empty())
+    {
+        return false;
+    }
+    if (tool == "meson setup")
+    {
+        std::size_t token_end = insert_at;
+        while (token_end > pos &&
+               std::isspace(static_cast<unsigned char>(command[token_end - 1])))
+        {
+            --token_end;
+        }
+        if (token_end >= pos + 2 && command.compare(token_end - 2, 2, "..") == 0 &&
+            token_end - 2 > pos &&
+            std::isspace(static_cast<unsigned char>(command[token_end - 3])))
+        {
+            insert_at = token_end - 2;
         }
     }
 
-    /// @brief Finds the next standalone CMake configure invocation.
-    /// @param command Shell command text to scan.
-    /// @param from First offset to inspect.
-    /// @return Offset of `cmake`, or npos when no configure invocation follows.
-    /// @throws None.
-    std::size_t find_cmake_configure_invocation(std::string_view command, std::size_t from)
+    if (boundary == command.size() && insert_at > pos &&
+        command[insert_at - 1] == '\\')
     {
-        constexpr std::string_view kWord = "cmake";
-        std::size_t position = from;
-        while ((position = command.find(kWord, position)) != std::string_view::npos)
+        // Keep a trailing continuation marker adjacent to the newline it escapes.
+        command.insert(insert_at, "\n    " + flags_to_insert);
+    }
+    else
+    {
+        command.insert(insert_at, " " + flags_to_insert);
+    }
+    return true;
+}
+}
+
+/// @brief Finds the next standalone CMake configure invocation.
+/// @param command Shell command text to scan.
+/// @param from First offset to inspect.
+/// @return Offset of `cmake`, or npos when no configure invocation follows.
+/// @throws None.
+std::size_t find_cmake_configure_invocation(std::string_view command, std::size_t from)
+{
+    constexpr std::string_view kWord = "cmake";
+    std::size_t position = from;
+    while ((position = command.find(kWord, position)) != std::string_view::npos)
+    {
+        const std::size_t after = position + kWord.size();
+        const bool word_start =
+            position == 0 ||
+            std::string_view(" \t\r\n;&|(`").find(command[position - 1]) !=
+                std::string_view::npos;
+        const bool word_end =
+            after < command.size() &&
+            std::isspace(static_cast<unsigned char>(command[after]));
+        if (!word_start || !word_end)
         {
-            const std::size_t after = position + kWord.size();
-            const bool word_start =
-                position == 0 ||
-                std::string_view(" \t\r\n;&|(`").find(command[position - 1]) !=
-                    std::string_view::npos;
-            const bool word_end =
-                after < command.size() &&
-                std::isspace(static_cast<unsigned char>(command[after]));
-            if (!word_start || !word_end)
-            {
-                position = after;
-                continue;
-            }
-            std::size_t argument = after;
-            while (argument < command.size() &&
-                   (std::isspace(static_cast<unsigned char>(command[argument])) ||
-                    (command[argument] == '\\' && argument + 1 < command.size() &&
-                     (command[argument + 1] == '\n' || command[argument + 1] == '\r'))))
-            {
-                ++argument;
-            }
-            const std::string_view rest = command.substr(argument);
-            const bool non_configure_mode =
-                rest.starts_with("--build") || rest.starts_with("--install") ||
-                rest.starts_with("--version") || rest.starts_with("--help") ||
-                rest.starts_with("-E ") || rest.starts_with("-E\t") ||
-                rest.starts_with("-P ") || rest.starts_with("-P\t");
-            if (!non_configure_mode)
-            {
-                return position;
-            }
             position = after;
+            continue;
         }
-        return std::string_view::npos;
-    }
-
-    /// @brief Parses optional flag entries from a TOML file.
-    /// @param toml_path TOML file to read.
-    /// @return Parsed rules, or an empty set if the file is absent.
-    /// @throws std::runtime_error If a rule has an invalid configure_target.
-    OptionalFlagRules OptionalFlagRules::load_from_file(const std::filesystem::path &toml_path)
-    {
-        OptionalFlagRules result;
-        if (!std::filesystem::exists(toml_path)) return result;
-        const auto document = toml::parse_file(toml_path.string());
-        if (auto entries = document["rule"].as_array())
-            for (const auto &entry : *entries)
-                if (auto table = entry.as_table())
-                {
-                    OptionalFlagRule rule;
-                    rule.package = (*table)["package"].value_or("");
-                    rule.match_pass1 = (*table)["match_pass1"].value_or(true);
-                    rule.when_missing = (*table)["when_missing"].value_or("");
-                    rule.configure_target = (*table)["configure_target"].value_or("primary");
-                    if (rule.configure_target != "primary" && rule.configure_target != "all")
-                        throw std::runtime_error("configure_target must be 'primary' or 'all'");
-                    rule.meson_flags = read_flags(*table, "meson_flags");
-                    rule.configure_flags = read_flags(*table, "configure_flags");
-                    rule.cmake_flags = read_flags(*table, "cmake_flags");
-                    result.rules_.push_back(std::move(rule));
-                }
-        return result;
-    }
-
-    /// @brief Applies active rules to matching planned nodes without duplicate flags.
-    /// @param plan Plan to update.
-    /// @return None.
-    /// @throws None.
-    void OptionalFlagRules::apply(BuildPlan &plan) const
-    {
-        for (const auto &rule : rules_)
+        std::size_t argument = after;
+        while (argument < command.size() &&
+               (std::isspace(static_cast<unsigned char>(command[argument])) ||
+                (command[argument] == '\\' && argument + 1 < command.size() &&
+                 (command[argument + 1] == '\n' || command[argument + 1] == '\r'))))
         {
-            if (std::find(plan.execution_order.begin(), plan.execution_order.end(), rule.when_missing) != plan.execution_order.end())
-                continue;
-            for (const auto &id : plan.execution_order)
+            ++argument;
+        }
+        const std::string_view rest = command.substr(argument);
+        const bool non_configure_mode =
+            rest.starts_with("--build") || rest.starts_with("--install") ||
+            rest.starts_with("--version") || rest.starts_with("--help") ||
+            rest.starts_with("-E ") || rest.starts_with("-E\t") ||
+            rest.starts_with("-P ") || rest.starts_with("-P\t");
+        if (!non_configure_mode)
+        {
+            return position;
+        }
+        position = after;
+    }
+    return std::string_view::npos;
+}
+
+/// @brief Parses optional flag entries from a TOML file.
+/// @param toml_path TOML file to read.
+/// @return Parsed rules, or an empty set if the file is absent.
+/// @throws std::runtime_error If a rule has an invalid configure_target.
+OptionalFlagRules OptionalFlagRules::load_from_file(const std::filesystem::path &toml_path)
+{
+    OptionalFlagRules result;
+    if (!std::filesystem::exists(toml_path)) return result;
+    const auto document = toml::parse_file(toml_path.string());
+    if (auto entries = document["rule"].as_array())
+        for (const auto &entry : *entries)
+            if (auto table = entry.as_table())
             {
-                if (id != rule.package && !(rule.match_pass1 && id == rule.package + "-pass1")) continue;
-                auto found = plan.nodes.find(id);
-                if (found == plan.nodes.end()) continue;
-                // "primary" means the first command that contains a configure
-                // invocation, even when that invocation already carries the
-                // flags; later commands (for example lib32 rebuilds) are left
-                // untouched so a re-applied rule cannot spill over into them.
-                bool primary_seen = false;
-                for (auto &step : found->second.steps)
+                OptionalFlagRule rule;
+                rule.package = (*table)["package"].value_or("");
+                rule.match_pass1 = (*table)["match_pass1"].value_or(true);
+                rule.when_missing = (*table)["when_missing"].value_or("");
+                rule.configure_target = (*table)["configure_target"].value_or("primary");
+                if (rule.configure_target != "primary" && rule.configure_target != "all")
+                    throw std::runtime_error("configure_target must be 'primary' or 'all'");
+                rule.meson_flags = read_flags(*table, "meson_flags");
+                rule.configure_flags = read_flags(*table, "configure_flags");
+                rule.cmake_flags = read_flags(*table, "cmake_flags");
+                result.rules_.push_back(std::move(rule));
+            }
+    return result;
+}
+
+/// @brief Applies active rules to matching planned nodes without duplicate flags.
+/// @param plan Plan to update.
+/// @return None.
+/// @throws None.
+void OptionalFlagRules::apply(BuildPlan &plan) const
+{
+    for (const auto &rule : rules_)
+    {
+        if (std::find(plan.execution_order.begin(), plan.execution_order.end(), rule.when_missing) != plan.execution_order.end())
+            continue;
+        for (const auto &id : plan.execution_order)
+        {
+            if (id != rule.package && !(rule.match_pass1 && id == rule.package + "-pass1")) continue;
+            auto found = plan.nodes.find(id);
+            if (found == plan.nodes.end()) continue;
+            // "primary" means the first command that contains a configure
+            // invocation, even when that invocation already carries the
+            // flags; later commands (for example lib32 rebuilds) are left
+            // untouched so a re-applied rule cannot spill over into them.
+            bool primary_seen = false;
+            for (auto &step : found->second.steps)
+            {
+                for (auto &command : step.commands)
                 {
-                    for (auto &command : step.commands)
-                    {
-                        if (primary_seen && rule.configure_target == "primary")
-                            break;
-                        bool has_invocation = true;
-                        if (command.find("./configure") != std::string::npos)
-                            (void)inject(command, "./configure", rule.configure_flags);
-                        else if (command.find("meson setup") != std::string::npos)
-                            (void)inject(command, "meson setup", rule.meson_flags);
-                        else if (find_cmake_configure_invocation(command) != std::string::npos)
-                            (void)inject(command, "cmake", rule.cmake_flags);
-                        else
-                            has_invocation = false;
-                        primary_seen = primary_seen || has_invocation;
-                    }
                     if (primary_seen && rule.configure_target == "primary")
                         break;
+                    bool has_invocation = true;
+                    if (command.find("./configure") != std::string::npos)
+                        (void)inject(command, "./configure", rule.configure_flags);
+                    else if (command.find("meson setup") != std::string::npos)
+                        (void)inject(command, "meson setup", rule.meson_flags);
+                    else if (find_cmake_configure_invocation(command) != std::string::npos)
+                        (void)inject(command, "cmake", rule.cmake_flags);
+                    else
+                        has_invocation = false;
+                    primary_seen = primary_seen || has_invocation;
                 }
-                const auto definitions = meson_definitions(rule.meson_flags);
-                for (auto &step : found->second.steps)
+                if (primary_seen && rule.configure_target == "primary")
+                    break;
+            }
+            const auto definitions = meson_definitions(rule.meson_flags);
+            for (auto &step : found->second.steps)
+            {
+                if (step.role != CommandRole::Build)
                 {
-                    if (step.role != CommandRole::Build)
-                    {
-                        continue;
-                    }
-                    for (auto &command : step.commands)
-                    {
-                        (void)rewrite_meson_configure(command, definitions);
-                    }
+                    continue;
+                }
+                for (auto &command : step.commands)
+                {
+                    (void)rewrite_meson_configure(command, definitions);
                 }
             }
         }
     }
+}
 }

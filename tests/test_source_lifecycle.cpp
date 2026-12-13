@@ -26,541 +26,541 @@
 
 namespace
 {
-    namespace fs = std::filesystem;
+namespace fs = std::filesystem;
 
-    void require(bool condition, const char *message)
+void require(bool condition, const char *message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
+
+/// @brief Serves an HTML challenge followed by a valid archive over loopback HTTP.
+class OneRetryHttpServer
+{
+public:
+    /// @brief Opens an ephemeral loopback port and starts the two-response server.
+    ///
+    /// @param archive_payload Valid archive bytes returned after the challenge response.
+    /// @throws std::runtime_error If the listener cannot be created or bound.
+    explicit OneRetryHttpServer(std::string archive_payload)
+        : archive_payload_(std::move(archive_payload))
     {
-        if (!condition)
-            throw std::runtime_error(message);
+        listener_ = socket(AF_INET, SOCK_STREAM, 0);
+        if (listener_ < 0)
+        {
+            throw std::runtime_error("Unable to create the test HTTP listener.");
+        }
+
+        try
+        {
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            address.sin_port = 0;
+            if (bind(
+                    listener_, reinterpret_cast<const sockaddr *>(&address),
+                    sizeof(address)) < 0)
+            {
+                throw std::runtime_error("Unable to bind the test HTTP listener.");
+            }
+            if (listen(listener_, 2) < 0)
+            {
+                throw std::runtime_error("Unable to listen on the test HTTP port.");
+            }
+
+            socklen_t address_length = sizeof(address);
+            if (getsockname(
+                    listener_, reinterpret_cast<sockaddr *>(&address),
+                    &address_length) < 0)
+            {
+                throw std::runtime_error("Unable to inspect the test HTTP port.");
+            }
+            port_ = ntohs(address.sin_port);
+            worker_ = std::thread([this]
+                                  { serve(); });
+        }
+        catch (...)
+        {
+            close(listener_);
+            listener_ = -1;
+            throw;
+        }
     }
 
-    /// @brief Serves an HTML challenge followed by a valid archive over loopback HTTP.
-    class OneRetryHttpServer
+    /// @brief Stops the listener and joins its worker thread.
+    ///
+    /// @throws None.
+    ~OneRetryHttpServer()
     {
-    public:
-        /// @brief Opens an ephemeral loopback port and starts the two-response server.
-        ///
-        /// @param archive_payload Valid archive bytes returned after the challenge response.
-        /// @throws std::runtime_error If the listener cannot be created or bound.
-        explicit OneRetryHttpServer(std::string archive_payload)
-            : archive_payload_(std::move(archive_payload))
+        if (worker_.joinable())
         {
-            listener_ = socket(AF_INET, SOCK_STREAM, 0);
-            if (listener_ < 0)
-            {
-                throw std::runtime_error("Unable to create the test HTTP listener.");
-            }
+            shutdown(listener_, SHUT_RDWR);
+            worker_.join();
+        }
+        if (listener_ >= 0)
+        {
+            close(listener_);
+        }
+    }
 
-            try
+    /// @brief Returns the loopback URL served by this test fixture.
+    ///
+    /// @return HTTP URL for the fixture's ephemeral port.
+    /// @throws None.
+    [[nodiscard]] std::string url() const
+    {
+        return "http://127.0.0.1:" + std::to_string(port_) +
+               "/challenge.tar.gz";
+    }
+
+    /// @brief Returns the User-Agent headers observed by the server.
+    ///
+    /// @return Headers in request order; valid to inspect after joining the worker.
+    /// @throws None.
+    [[nodiscard]] const std::vector<std::string> &user_agents() const
+    {
+        return user_agents_;
+    }
+
+    /// @brief Waits for both requests and rethrows any server-side failure.
+    ///
+    /// @throws std::runtime_error If an expected request or response fails.
+    void join_and_rethrow()
+    {
+        if (worker_.joinable())
+        {
+            worker_.join();
+        }
+        if (server_error_)
+        {
+            std::rethrow_exception(server_error_);
+        }
+    }
+
+private:
+    /// @brief Handles the challenge response and the subsequent archive response.
+    ///
+    /// @return None.
+    /// @throws std::runtime_error If request handling or response transmission fails.
+    void serve()
+    {
+        try
+        {
+            for (std::size_t request_index = 0; request_index < 2; ++request_index)
             {
-                sockaddr_in address{};
-                address.sin_family = AF_INET;
-                address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-                address.sin_port = 0;
-                if (bind(
-                        listener_, reinterpret_cast<const sockaddr *>(&address),
-                        sizeof(address)) < 0)
+                pollfd listener_poll{listener_, POLLIN, 0};
+                const int ready = poll(&listener_poll, 1, 10000);
+                if (ready <= 0 || (listener_poll.revents & POLLIN) == 0)
                 {
-                    throw std::runtime_error("Unable to bind the test HTTP listener.");
+                    throw std::runtime_error(
+                        "Timed out waiting for a test HTTP request.");
                 }
-                if (listen(listener_, 2) < 0)
+
+                const int client = accept(listener_, nullptr, nullptr);
+                if (client < 0)
                 {
-                    throw std::runtime_error("Unable to listen on the test HTTP port.");
+                    throw std::runtime_error("Unable to accept a test HTTP request.");
                 }
-
-                socklen_t address_length = sizeof(address);
-                if (getsockname(
-                        listener_, reinterpret_cast<sockaddr *>(&address),
-                        &address_length) < 0)
+                try
                 {
-                    throw std::runtime_error("Unable to inspect the test HTTP port.");
-                }
-                port_ = ntohs(address.sin_port);
-                worker_ = std::thread([this]
-                                      { serve(); });
-            }
-            catch (...)
-            {
-                close(listener_);
-                listener_ = -1;
-                throw;
-            }
-        }
-
-        /// @brief Stops the listener and joins its worker thread.
-        ///
-        /// @throws None.
-        ~OneRetryHttpServer()
-        {
-            if (worker_.joinable())
-            {
-                shutdown(listener_, SHUT_RDWR);
-                worker_.join();
-            }
-            if (listener_ >= 0)
-            {
-                close(listener_);
-            }
-        }
-
-        /// @brief Returns the loopback URL served by this test fixture.
-        ///
-        /// @return HTTP URL for the fixture's ephemeral port.
-        /// @throws None.
-        [[nodiscard]] std::string url() const
-        {
-            return "http://127.0.0.1:" + std::to_string(port_) +
-                   "/challenge.tar.gz";
-        }
-
-        /// @brief Returns the User-Agent headers observed by the server.
-        ///
-        /// @return Headers in request order; valid to inspect after joining the worker.
-        /// @throws None.
-        [[nodiscard]] const std::vector<std::string> &user_agents() const
-        {
-            return user_agents_;
-        }
-
-        /// @brief Waits for both requests and rethrows any server-side failure.
-        ///
-        /// @throws std::runtime_error If an expected request or response fails.
-        void join_and_rethrow()
-        {
-            if (worker_.joinable())
-            {
-                worker_.join();
-            }
-            if (server_error_)
-            {
-                std::rethrow_exception(server_error_);
-            }
-        }
-
-    private:
-        /// @brief Handles the challenge response and the subsequent archive response.
-        ///
-        /// @return None.
-        /// @throws std::runtime_error If request handling or response transmission fails.
-        void serve()
-        {
-            try
-            {
-                for (std::size_t request_index = 0; request_index < 2; ++request_index)
-                {
-                    pollfd listener_poll{listener_, POLLIN, 0};
-                    const int ready = poll(&listener_poll, 1, 10000);
-                    if (ready <= 0 || (listener_poll.revents & POLLIN) == 0)
+                    std::string request;
+                    std::array<char, 4096> buffer{};
+                    while (request.find("\r\n\r\n") == std::string::npos)
                     {
-                        throw std::runtime_error(
-                            "Timed out waiting for a test HTTP request.");
-                    }
-
-                    const int client = accept(listener_, nullptr, nullptr);
-                    if (client < 0)
-                    {
-                        throw std::runtime_error("Unable to accept a test HTTP request.");
-                    }
-                    try
-                    {
-                        std::string request;
-                        std::array<char, 4096> buffer{};
-                        while (request.find("\r\n\r\n") == std::string::npos)
-                        {
-                            if (request.size() >= 16384)
-                            {
-                                throw std::runtime_error(
-                                    "Test HTTP request headers are too large.");
-                            }
-                            const ssize_t received =
-                                recv(client, buffer.data(), buffer.size(), 0);
-                            if (received <= 0)
-                            {
-                                throw std::runtime_error(
-                                    "Unable to read a test HTTP request.");
-                            }
-                            request.append(
-                                buffer.data(), static_cast<std::size_t>(received));
-                        }
-
-                        constexpr std::string_view user_agent_header = "User-Agent: ";
-                        const std::size_t user_agent_start =
-                            request.find(user_agent_header);
-                        if (user_agent_start == std::string::npos)
+                        if (request.size() >= 16384)
                         {
                             throw std::runtime_error(
-                                "Test HTTP request omitted its User-Agent.");
+                                "Test HTTP request headers are too large.");
                         }
-                        const std::size_t value_start =
-                            user_agent_start + user_agent_header.size();
-                        const std::size_t value_end = request.find("\r\n", value_start);
-                        user_agents_.push_back(
-                            request.substr(value_start, value_end - value_start));
-
-                        const std::string_view body = request_index == 0
-                            ? "<!DOCTYPE html><html><body>Challenge</body></html>"
-                            : std::string_view(archive_payload_);
-                        const std::string headers =
-                            "HTTP/1.1 200 OK\r\n"
-                            "Content-Type: application/octet-stream\r\n"
-                            "Content-Length: " + std::to_string(body.size()) +
-                            "\r\nConnection: close\r\n\r\n";
-                        const auto send_all = [client](std::string_view data)
+                        const ssize_t received =
+                            recv(client, buffer.data(), buffer.size(), 0);
+                        if (received <= 0)
                         {
-                            std::size_t sent = 0;
-                            while (sent < data.size())
-                            {
-                                const ssize_t count = send(
-                                    client, data.data() + sent, data.size() - sent,
-                                    MSG_NOSIGNAL);
-                                if (count <= 0)
-                                {
-                                    throw std::runtime_error(
-                                        "Unable to send a test HTTP response.");
-                                }
-                                sent += static_cast<std::size_t>(count);
-                            }
-                        };
-                        send_all(headers);
-                        send_all(body);
+                            throw std::runtime_error(
+                                "Unable to read a test HTTP request.");
+                        }
+                        request.append(
+                            buffer.data(), static_cast<std::size_t>(received));
                     }
-                    catch (...)
+
+                    constexpr std::string_view user_agent_header = "User-Agent: ";
+                    const std::size_t user_agent_start =
+                        request.find(user_agent_header);
+                    if (user_agent_start == std::string::npos)
                     {
-                        close(client);
-                        throw;
+                        throw std::runtime_error(
+                            "Test HTTP request omitted its User-Agent.");
                     }
-                    close(client);
+                    const std::size_t value_start =
+                        user_agent_start + user_agent_header.size();
+                    const std::size_t value_end = request.find("\r\n", value_start);
+                    user_agents_.push_back(
+                        request.substr(value_start, value_end - value_start));
+
+                    const std::string_view body = request_index == 0
+                        ? "<!DOCTYPE html><html><body>Challenge</body></html>"
+                        : std::string_view(archive_payload_);
+                    const std::string headers =
+                        "HTTP/1.1 200 OK\r\n"
+                        "Content-Type: application/octet-stream\r\n"
+                        "Content-Length: " + std::to_string(body.size()) +
+                        "\r\nConnection: close\r\n\r\n";
+                    const auto send_all = [client](std::string_view data)
+                    {
+                        std::size_t sent = 0;
+                        while (sent < data.size())
+                        {
+                            const ssize_t count = send(
+                                client, data.data() + sent, data.size() - sent,
+                                MSG_NOSIGNAL);
+                            if (count <= 0)
+                            {
+                                throw std::runtime_error(
+                                    "Unable to send a test HTTP response.");
+                            }
+                            sent += static_cast<std::size_t>(count);
+                        }
+                    };
+                    send_all(headers);
+                    send_all(body);
                 }
+                catch (...)
+                {
+                    close(client);
+                    throw;
+                }
+                close(client);
             }
-            catch (...)
-            {
-                server_error_ = std::current_exception();
-            }
         }
-
-        int listener_ = -1;
-        std::uint16_t port_ = 0;
-        std::string archive_payload_;
-        std::thread worker_;
-        std::vector<std::string> user_agents_;
-        std::exception_ptr server_error_;
-    };
-
-    /// @brief Creates a test source archive with an optional executable configure script.
-    ///
-    /// @param sources Directory receiving the archive.
-    /// @param directory_name Top-level source directory stored in the archive.
-    /// @param archive_name Archive filename created under sources.
-    /// @param compression_flag Tar creation mode such as -czf or -cJf.
-    /// @param configure_script Optional configure script content stored in the source tree.
-    /// @return None.
-    /// @throws std::runtime_error If tar cannot be started or the archive cannot be created.
-    void create_source_archive(const fs::path &sources,
-                               const std::string &directory_name,
-                               const std::string &archive_name,
-                               const std::string &compression_flag,
-                               std::string_view configure_script = {})
-    {
-        const fs::path source_dir = sources / directory_name;
-        fs::create_directories(source_dir);
+        catch (...)
         {
-            std::ofstream source(source_dir / "README");
-            source << "source archive test\n";
+            server_error_ = std::current_exception();
         }
-        if (!configure_script.empty())
-        {
-            std::ofstream configure(source_dir / "configure");
-            configure << configure_script;
-            configure.close();
-            if (!configure)
-                throw std::runtime_error("Unable to create the test configure script.");
-            fs::permissions(
-                source_dir / "configure",
-                fs::perms::owner_all | fs::perms::group_read |
-                    fs::perms::group_exec | fs::perms::others_read |
-                    fs::perms::others_exec);
-        }
-
-        const fs::path archive_path = sources / archive_name;
-        const pid_t pid = fork();
-        if (pid < 0)
-            throw std::runtime_error("Unable to start tar for test archive.");
-        if (pid == 0)
-        {
-            const std::vector<std::string> arguments = {
-                "tar", compression_flag, archive_path.string(),
-                "-C", sources.string(), directory_name};
-            std::vector<char *> argv;
-            argv.reserve(arguments.size() + 1);
-            for (const std::string &argument : arguments)
-                argv.push_back(const_cast<char *>(argument.c_str()));
-            argv.push_back(nullptr);
-            execvp(argv.front(), argv.data());
-            _exit(127);
-        }
-        int status = 0;
-        if (waitpid(pid, &status, 0) != pid ||
-            !WIFEXITED(status) || WEXITSTATUS(status) != 0)
-            throw std::runtime_error("Unable to create test source archive.");
-        fs::remove_all(source_dir);
     }
 
-    void create_mock_make(const fs::path &rootfs)
+    int listener_ = -1;
+    std::uint16_t port_ = 0;
+    std::string archive_payload_;
+    std::thread worker_;
+    std::vector<std::string> user_agents_;
+    std::exception_ptr server_error_;
+};
+
+/// @brief Creates a test source archive with an optional executable configure script.
+///
+/// @param sources Directory receiving the archive.
+/// @param directory_name Top-level source directory stored in the archive.
+/// @param archive_name Archive filename created under sources.
+/// @param compression_flag Tar creation mode such as -czf or -cJf.
+/// @param configure_script Optional configure script content stored in the source tree.
+/// @return None.
+/// @throws std::runtime_error If tar cannot be started or the archive cannot be created.
+void create_source_archive(const fs::path &sources,
+                           const std::string &directory_name,
+                           const std::string &archive_name,
+                           const std::string &compression_flag,
+                           std::string_view configure_script = {})
+{
+    const fs::path source_dir = sources / directory_name;
+    fs::create_directories(source_dir);
     {
-        const fs::path make_path = rootfs / "usr" / "bin" / "make";
-        fs::create_directories(make_path.parent_path());
-        std::ofstream make(make_path);
-        make << "#!/bin/bash\n"
-             << "case \"$1\" in\n"
-             << "  mrproper)\n"
-             << "    if [[ -f /etc/hostname && -f /etc/locale.conf && "
-                "-f /etc/vconsole.conf && -f /etc/fstab ]]; then\n"
-             << "      printf 'mrproper:system-config-ready\\n' >> /kernel-events\n"
-             << "    else\n"
-             << "      printf 'mrproper:system-config-missing\\n' >> /kernel-events\n"
-             << "      exit 20\n"
-             << "    fi\n"
-             << "    ;;\n"
-             << "  olddefconfig)\n"
-             << "    [[ -f .config ]] || exit 21\n"
-             << "    IFS= read -r config_line < .config\n"
-             << "    printf 'olddefconfig:%s\\n' \"$config_line\" >> /kernel-events\n"
-             << "    ;;\n"
-             << "  defconfig)\n"
-             << "    printf 'CONFIG_DEFAULT=y\\n' > .config\n"
-             << "    printf 'defconfig\\n' >> /kernel-events\n"
-             << "    ;;\n"
-             << "  *) printf 'build:%s\\n' \"$*\" >> /kernel-events ;;\n"
-             << "esac\n";
-        make.close();
-        if (!make)
-            throw std::runtime_error("Unable to create the mock make executable.");
+        std::ofstream source(source_dir / "README");
+        source << "source archive test\n";
+    }
+    if (!configure_script.empty())
+    {
+        std::ofstream configure(source_dir / "configure");
+        configure << configure_script;
+        configure.close();
+        if (!configure)
+            throw std::runtime_error("Unable to create the test configure script.");
         fs::permissions(
-            make_path,
-            fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
-                fs::perms::others_read | fs::perms::others_exec);
+            source_dir / "configure",
+            fs::perms::owner_all | fs::perms::group_read |
+                fs::perms::group_exec | fs::perms::others_read |
+                fs::perms::others_exec);
     }
 
-    alfs::core::BuildPlan make_plan(const alfs::core::PackageNode &node)
+    const fs::path archive_path = sources / archive_name;
+    const pid_t pid = fork();
+    if (pid < 0)
+        throw std::runtime_error("Unable to start tar for test archive.");
+    if (pid == 0)
     {
-        alfs::core::BuildPlan plan;
-        plan.profile = "lfs";
-        plan.host_requirements_book = "lfs";
-        plan.host_requirements_script =
-            "#!/bin/bash\nver_check() { :; }\ntrue\n";
-        plan.execution_order.push_back(node.node_id);
-        plan.nodes.emplace(node.node_id, node);
-        return plan;
+        const std::vector<std::string> arguments = {
+            "tar", compression_flag, archive_path.string(),
+            "-C", sources.string(), directory_name};
+        std::vector<char *> argv;
+        argv.reserve(arguments.size() + 1);
+        for (const std::string &argument : arguments)
+            argv.push_back(const_cast<char *>(argument.c_str()));
+        argv.push_back(nullptr);
+        execvp(argv.front(), argv.data());
+        _exit(127);
     }
+    int status = 0;
+    if (waitpid(pid, &status, 0) != pid ||
+        !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        throw std::runtime_error("Unable to create test source archive.");
+    fs::remove_all(source_dir);
+}
 
-    /// @brief Executes a plan using isolated paths and an optional persistent source cache.
-    ///
-    /// @param temp_root Directory reserved for the build's rootfs and logs.
-    /// @param plan Build plan to execute.
-    /// @param resume Whether to resume from a prior checkpoint.
-    /// @param cache_dir Optional persistent cache for downloaded artifacts.
-    /// @return True when the build plan succeeds.
-    /// @throws std::runtime_error If the executor encounters an invalid plan or artifact.
-    bool run_plan(const fs::path &temp_root,
-                  const alfs::core::BuildPlan &plan,
-                  bool resume = false,
-                  const fs::path &cache_dir = {})
+void create_mock_make(const fs::path &rootfs)
+{
+    const fs::path make_path = rootfs / "usr" / "bin" / "make";
+    fs::create_directories(make_path.parent_path());
+    std::ofstream make(make_path);
+    make << "#!/bin/bash\n"
+         << "case \"$1\" in\n"
+         << "  mrproper)\n"
+         << "    if [[ -f /etc/hostname && -f /etc/locale.conf && "
+            "-f /etc/vconsole.conf && -f /etc/fstab ]]; then\n"
+         << "      printf 'mrproper:system-config-ready\\n' >> /kernel-events\n"
+         << "    else\n"
+         << "      printf 'mrproper:system-config-missing\\n' >> /kernel-events\n"
+         << "      exit 20\n"
+         << "    fi\n"
+         << "    ;;\n"
+         << "  olddefconfig)\n"
+         << "    [[ -f .config ]] || exit 21\n"
+         << "    IFS= read -r config_line < .config\n"
+         << "    printf 'olddefconfig:%s\\n' \"$config_line\" >> /kernel-events\n"
+         << "    ;;\n"
+         << "  defconfig)\n"
+         << "    printf 'CONFIG_DEFAULT=y\\n' > .config\n"
+         << "    printf 'defconfig\\n' >> /kernel-events\n"
+         << "    ;;\n"
+         << "  *) printf 'build:%s\\n' \"$*\" >> /kernel-events ;;\n"
+         << "esac\n";
+    make.close();
+    if (!make)
+        throw std::runtime_error("Unable to create the mock make executable.");
+    fs::permissions(
+        make_path,
+        fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+            fs::perms::others_read | fs::perms::others_exec);
+}
+
+alfs::core::BuildPlan make_plan(const alfs::core::PackageNode &node)
+{
+    alfs::core::BuildPlan plan;
+    plan.profile = "lfs";
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script =
+        "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    plan.execution_order.push_back(node.node_id);
+    plan.nodes.emplace(node.node_id, node);
+    return plan;
+}
+
+/// @brief Executes a plan using isolated paths and an optional persistent source cache.
+///
+/// @param temp_root Directory reserved for the build's rootfs and logs.
+/// @param plan Build plan to execute.
+/// @param resume Whether to resume from a prior checkpoint.
+/// @param cache_dir Optional persistent cache for downloaded artifacts.
+/// @return True when the build plan succeeds.
+/// @throws std::runtime_error If the executor encounters an invalid plan or artifact.
+bool run_plan(const fs::path &temp_root,
+              const alfs::core::BuildPlan &plan,
+              bool resume = false,
+              const fs::path &cache_dir = {})
+{
+    const fs::path rootfs = temp_root / "rootfs";
+    fs::create_directories(rootfs / "sources");
+    alfs::runner::BuildOptions options;
+    options.rootfs_dir = rootfs;
+    options.sources_dir = rootfs / "sources";
+    options.log_dir = temp_root / "logs";
+    options.output_file = temp_root / "rootfs.tar.zst";
+    options.resume = resume;
+    options.cache_dir = cache_dir;
+    alfs::runner::Executor executor(options);
+    return executor.execute_plan(plan);
+}
+
+bool run_plan(const fs::path &temp_root, const alfs::core::PackageNode &node)
+{
+    return run_plan(temp_root, make_plan(node));
+}
+
+/// @brief Executes a plan using caller-supplied sandbox and optimization options.
+///
+/// @param temp_root Directory reserved for the build's rootfs and logs.
+/// @param plan Build plan to execute.
+/// @param options Options whose test-specific values are retained.
+/// @return True when the build plan succeeds.
+/// @throws std::runtime_error If the executor encounters an invalid plan or filesystem error.
+bool run_plan_with_options(
+    const fs::path &temp_root,
+    const alfs::core::BuildPlan &plan,
+    alfs::runner::BuildOptions options)
+{
+    const fs::path rootfs = temp_root / "rootfs";
+    fs::create_directories(rootfs / "sources");
+    options.rootfs_dir = rootfs;
+    options.sources_dir = rootfs / "sources";
+    options.log_dir = temp_root / "logs";
+    options.output_file = temp_root / "rootfs.tar.zst";
+    alfs::runner::Executor executor(options);
+    return executor.execute_plan(plan);
+}
+
+alfs::core::PackageNode make_host_package(const std::string &id)
+{
+    alfs::core::PackageNode node;
+    node.node_id = id;
+    node.name = id;
+    node.context = alfs::core::ExecContext::HostCrossUser;
+    return node;
+}
+
+/// @brief Checks dry-run stripping output and successful chroot handling without strip.
+///
+/// @param test_root Temporary directory reserved for the stripping checks.
+/// @return None.
+/// @throws std::runtime_error If dry-run output or clean chroot completion is incorrect.
+void test_optional_debug_symbol_stripping(const fs::path &test_root)
+{
+    alfs::core::BuildPlan plan;
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script =
+        "#!/bin/bash\nver_check() { :; }\ntrue\n";
+
+    const fs::path dry_run_directory = test_root / "strip-dry-run";
+    alfs::runner::BuildOptions dry_run_options;
+    dry_run_options.rootfs_dir = dry_run_directory / "rootfs";
+    dry_run_options.sources_dir = dry_run_options.rootfs_dir / "sources";
+    dry_run_options.log_dir = dry_run_directory / "logs";
+    dry_run_options.output_file = dry_run_directory / "rootfs.tar.zst";
+    dry_run_options.strip_binaries = true;
+    dry_run_options.dry_run = true;
+
+    std::ostringstream dry_run_output;
+    std::streambuf *original_output = std::cout.rdbuf(dry_run_output.rdbuf());
+    bool dry_run_succeeded = false;
+    try
     {
-        const fs::path rootfs = temp_root / "rootfs";
-        fs::create_directories(rootfs / "sources");
-        alfs::runner::BuildOptions options;
-        options.rootfs_dir = rootfs;
-        options.sources_dir = rootfs / "sources";
-        options.log_dir = temp_root / "logs";
-        options.output_file = temp_root / "rootfs.tar.zst";
-        options.resume = resume;
-        options.cache_dir = cache_dir;
-        alfs::runner::Executor executor(options);
-        return executor.execute_plan(plan);
+        alfs::runner::Executor executor(dry_run_options);
+        dry_run_succeeded = executor.execute_plan(plan);
     }
-
-    bool run_plan(const fs::path &temp_root, const alfs::core::PackageNode &node)
+    catch (...)
     {
-        return run_plan(temp_root, make_plan(node));
-    }
-
-    /// @brief Executes a plan using caller-supplied sandbox and optimization options.
-    ///
-    /// @param temp_root Directory reserved for the build's rootfs and logs.
-    /// @param plan Build plan to execute.
-    /// @param options Options whose test-specific values are retained.
-    /// @return True when the build plan succeeds.
-    /// @throws std::runtime_error If the executor encounters an invalid plan or filesystem error.
-    bool run_plan_with_options(
-        const fs::path &temp_root,
-        const alfs::core::BuildPlan &plan,
-        alfs::runner::BuildOptions options)
-    {
-        const fs::path rootfs = temp_root / "rootfs";
-        fs::create_directories(rootfs / "sources");
-        options.rootfs_dir = rootfs;
-        options.sources_dir = rootfs / "sources";
-        options.log_dir = temp_root / "logs";
-        options.output_file = temp_root / "rootfs.tar.zst";
-        alfs::runner::Executor executor(options);
-        return executor.execute_plan(plan);
-    }
-
-    alfs::core::PackageNode make_host_package(const std::string &id)
-    {
-        alfs::core::PackageNode node;
-        node.node_id = id;
-        node.name = id;
-        node.context = alfs::core::ExecContext::HostCrossUser;
-        return node;
-    }
-
-    /// @brief Checks dry-run stripping output and successful chroot handling without strip.
-    ///
-    /// @param test_root Temporary directory reserved for the stripping checks.
-    /// @return None.
-    /// @throws std::runtime_error If dry-run output or clean chroot completion is incorrect.
-    void test_optional_debug_symbol_stripping(const fs::path &test_root)
-    {
-        alfs::core::BuildPlan plan;
-        plan.host_requirements_book = "lfs";
-        plan.host_requirements_script =
-            "#!/bin/bash\nver_check() { :; }\ntrue\n";
-
-        const fs::path dry_run_directory = test_root / "strip-dry-run";
-        alfs::runner::BuildOptions dry_run_options;
-        dry_run_options.rootfs_dir = dry_run_directory / "rootfs";
-        dry_run_options.sources_dir = dry_run_options.rootfs_dir / "sources";
-        dry_run_options.log_dir = dry_run_directory / "logs";
-        dry_run_options.output_file = dry_run_directory / "rootfs.tar.zst";
-        dry_run_options.strip_binaries = true;
-        dry_run_options.dry_run = true;
-
-        std::ostringstream dry_run_output;
-        std::streambuf *original_output = std::cout.rdbuf(dry_run_output.rdbuf());
-        bool dry_run_succeeded = false;
-        try
-        {
-            alfs::runner::Executor executor(dry_run_options);
-            dry_run_succeeded = executor.execute_plan(plan);
-        }
-        catch (...)
-        {
-            std::cout.rdbuf(original_output);
-            throw;
-        }
         std::cout.rdbuf(original_output);
-        require(dry_run_succeeded, "Strip dry-run should complete successfully");
-        require(
-            dry_run_output.str().find(
-                "[DRY-RUN STRIP] Stripping debug symbols in ChrootRoot\n") !=
-                std::string::npos,
-            "Strip dry-run should announce the planned ChrootRoot operation");
-        require(!fs::exists(dry_run_options.output_file),
-                "Strip dry-run must not export a rootfs archive");
-
-        const fs::path chroot_directory = test_root / "strip-unavailable";
-        alfs::runner::BuildOptions chroot_options;
-        chroot_options.rootfs_dir = chroot_directory / "rootfs";
-        chroot_options.sources_dir = chroot_options.rootfs_dir / "sources";
-        chroot_options.log_dir = chroot_directory / "logs";
-        chroot_options.output_file = chroot_directory / "rootfs.tar.zst";
-        chroot_options.strip_binaries = true;
-        test_helpers::prepare_chroot_bash(chroot_options.rootfs_dir);
-        require(!fs::exists(chroot_options.rootfs_dir / "usr" / "bin" / "strip"),
-                "The fixture should exercise the missing-strip warning path");
-
-        std::ostringstream chroot_output;
-        original_output = std::cout.rdbuf(chroot_output.rdbuf());
-        bool chroot_succeeded = false;
-        try
-        {
-            alfs::runner::Executor executor(chroot_options);
-            chroot_succeeded = executor.execute_plan(plan);
-        }
-        catch (...)
-        {
-            std::cout.rdbuf(original_output);
-            throw;
-        }
-        std::cout.rdbuf(original_output);
-        require(chroot_succeeded,
-                "A missing chroot strip command should not fail the build");
-        require(
-            chroot_output.str().find(
-                "[STRIP] Stripping debug symbols from libraries and binaries...\n") !=
-                std::string::npos,
-            "The non-dry-run build should invoke the final strip phase");
-        require(fs::is_regular_file(chroot_options.output_file),
-                "Build should export its rootfs after strip is unavailable");
+        throw;
     }
+    std::cout.rdbuf(original_output);
+    require(dry_run_succeeded, "Strip dry-run should complete successfully");
+    require(
+        dry_run_output.str().find(
+            "[DRY-RUN STRIP] Stripping debug symbols in ChrootRoot\n") !=
+            std::string::npos,
+        "Strip dry-run should announce the planned ChrootRoot operation");
+    require(!fs::exists(dry_run_options.output_file),
+            "Strip dry-run must not export a rootfs archive");
 
-    /// @brief Saves the Chapter 7 snapshot once and reuses it on resume.
-    ///
-    /// @param test_root Temporary directory reserved for the snapshot test.
-    /// @return None.
-    /// @throws std::runtime_error If setup, package execution, checkpointing, or export fails.
-    void test_temp_system_snapshot_after_chroot_setup(const fs::path &test_root)
+    const fs::path chroot_directory = test_root / "strip-unavailable";
+    alfs::runner::BuildOptions chroot_options;
+    chroot_options.rootfs_dir = chroot_directory / "rootfs";
+    chroot_options.sources_dir = chroot_options.rootfs_dir / "sources";
+    chroot_options.log_dir = chroot_directory / "logs";
+    chroot_options.output_file = chroot_directory / "rootfs.tar.zst";
+    chroot_options.strip_binaries = true;
+    test_helpers::prepare_chroot_bash(chroot_options.rootfs_dir);
+    require(!fs::exists(chroot_options.rootfs_dir / "usr" / "bin" / "strip"),
+            "The fixture should exercise the missing-strip warning path");
+
+    std::ostringstream chroot_output;
+    original_output = std::cout.rdbuf(chroot_output.rdbuf());
+    bool chroot_succeeded = false;
+    try
     {
-        const fs::path snapshot_directory = test_root / "temp-system-snapshot";
-        alfs::core::BuildPlan plan;
-        plan.host_requirements_book = "lfs";
-        plan.host_requirements_script =
-            "#!/bin/bash\nver_check() { :; }\ntrue\n";
-        plan.chroot_setup_commands = {
-            "printf 'chapter7-ready\\n' > /chapter7-ready"};
-
-        alfs::core::PackageNode package;
-        package.node_id = "test:after-chapter-7";
-        package.name = package.node_id;
-        package.context = alfs::core::ExecContext::ChrootRoot;
-        package.steps.push_back({
-            alfs::core::CommandRole::Build,
-            {"test -f /chapter7-ready && printf 'package-ran\\n' > /package-ran"},
-            false});
-        plan.execution_order.push_back(package.node_id);
-        plan.nodes.emplace(package.node_id, package);
-
-        alfs::runner::BuildOptions options;
-        options.rootfs_dir = snapshot_directory / "rootfs";
-        options.sources_dir = options.rootfs_dir / "sources";
-        options.log_dir = snapshot_directory / "logs";
-        options.output_file = snapshot_directory / "rootfs.tar.zst";
-        options.save_temp_system = true;
-        options.temp_system_output =
-            snapshot_directory / "alfs-temp-system.tar.zst";
-        test_helpers::prepare_chroot_bash(options.rootfs_dir);
-
-        alfs::runner::Executor executor(options);
-        require(executor.execute_plan(plan),
-                "Build should complete after saving the temporary system snapshot");
-        require(fs::is_regular_file(options.temp_system_output),
-                "Chapter 7 setup should produce the temporary system archive");
-        require(fs::is_regular_file(options.rootfs_dir / "chapter7-ready") &&
-                    fs::is_regular_file(options.rootfs_dir / "package-ran"),
-                "Chroot setup must complete before the package executes");
-
-        nlohmann::json checkpoint;
-        {
-            std::ifstream checkpoint_file(options.log_dir / "build-state.json");
-            checkpoint_file >> checkpoint;
-        }
-        require(checkpoint["chroot_setup_completed"] == true &&
-                    checkpoint["temp_system_saved"] == true,
-                "Checkpoint should mark Chapter 7 setup and snapshot export complete");
-
-        const auto old_timestamp =
-            fs::file_time_type::clock::now() - std::chrono::hours(2);
-        fs::last_write_time(options.temp_system_output, old_timestamp);
-        const auto snapshot_timestamp =
-            fs::last_write_time(options.temp_system_output);
-        options.resume = true;
-        alfs::runner::Executor resumed_executor(options);
-        require(resumed_executor.execute_plan(plan),
-                "Resuming should complete without regenerating the saved snapshot");
-        require(fs::last_write_time(options.temp_system_output) == snapshot_timestamp,
-                "Resume must not regenerate an already-saved temporary system archive");
+        alfs::runner::Executor executor(chroot_options);
+        chroot_succeeded = executor.execute_plan(plan);
     }
+    catch (...)
+    {
+        std::cout.rdbuf(original_output);
+        throw;
+    }
+    std::cout.rdbuf(original_output);
+    require(chroot_succeeded,
+            "A missing chroot strip command should not fail the build");
+    require(
+        chroot_output.str().find(
+            "[STRIP] Stripping debug symbols from libraries and binaries...\n") !=
+            std::string::npos,
+        "The non-dry-run build should invoke the final strip phase");
+    require(fs::is_regular_file(chroot_options.output_file),
+            "Build should export its rootfs after strip is unavailable");
+}
+
+/// @brief Saves the Chapter 7 snapshot once and reuses it on resume.
+///
+/// @param test_root Temporary directory reserved for the snapshot test.
+/// @return None.
+/// @throws std::runtime_error If setup, package execution, checkpointing, or export fails.
+void test_temp_system_snapshot_after_chroot_setup(const fs::path &test_root)
+{
+    const fs::path snapshot_directory = test_root / "temp-system-snapshot";
+    alfs::core::BuildPlan plan;
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script =
+        "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    plan.chroot_setup_commands = {
+        "printf 'chapter7-ready\\n' > /chapter7-ready"};
+
+    alfs::core::PackageNode package;
+    package.node_id = "test:after-chapter-7";
+    package.name = package.node_id;
+    package.context = alfs::core::ExecContext::ChrootRoot;
+    package.steps.push_back({
+        alfs::core::CommandRole::Build,
+        {"test -f /chapter7-ready && printf 'package-ran\\n' > /package-ran"},
+        false});
+    plan.execution_order.push_back(package.node_id);
+    plan.nodes.emplace(package.node_id, package);
+
+    alfs::runner::BuildOptions options;
+    options.rootfs_dir = snapshot_directory / "rootfs";
+    options.sources_dir = options.rootfs_dir / "sources";
+    options.log_dir = snapshot_directory / "logs";
+    options.output_file = snapshot_directory / "rootfs.tar.zst";
+    options.save_temp_system = true;
+    options.temp_system_output =
+        snapshot_directory / "alfs-temp-system.tar.zst";
+    test_helpers::prepare_chroot_bash(options.rootfs_dir);
+
+    alfs::runner::Executor executor(options);
+    require(executor.execute_plan(plan),
+            "Build should complete after saving the temporary system snapshot");
+    require(fs::is_regular_file(options.temp_system_output),
+            "Chapter 7 setup should produce the temporary system archive");
+    require(fs::is_regular_file(options.rootfs_dir / "chapter7-ready") &&
+                fs::is_regular_file(options.rootfs_dir / "package-ran"),
+            "Chroot setup must complete before the package executes");
+
+    nlohmann::json checkpoint;
+    {
+        std::ifstream checkpoint_file(options.log_dir / "build-state.json");
+        checkpoint_file >> checkpoint;
+    }
+    require(checkpoint["chroot_setup_completed"] == true &&
+                checkpoint["temp_system_saved"] == true,
+            "Checkpoint should mark Chapter 7 setup and snapshot export complete");
+
+    const auto old_timestamp =
+        fs::file_time_type::clock::now() - std::chrono::hours(2);
+    fs::last_write_time(options.temp_system_output, old_timestamp);
+    const auto snapshot_timestamp =
+        fs::last_write_time(options.temp_system_output);
+    options.resume = true;
+    alfs::runner::Executor resumed_executor(options);
+    require(resumed_executor.execute_plan(plan),
+            "Resuming should complete without regenerating the saved snapshot");
+    require(fs::last_write_time(options.temp_system_output) == snapshot_timestamp,
+            "Resume must not regenerate an already-saved temporary system archive");
+}
 }
 
 /// @brief Verifies source downloads, persistent caching, extraction, cleanup, and checkpoints.

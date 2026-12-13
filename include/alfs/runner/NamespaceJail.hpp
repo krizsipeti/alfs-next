@@ -8,123 +8,123 @@
 
 namespace alfs::runner
 {
-    /// @brief One overlay mount used to capture a package's writes.
-    ///
-    /// @details The sandbox mounts @p lower read-only underneath @p upper at
-    /// @p destination; everything the package writes lands in @p upper.
-    struct OverlayMount
-    {
-        std::filesystem::path lower;
-        std::filesystem::path upper;
-        std::filesystem::path work;
-        std::string destination;
-    };
+/// @brief One overlay mount used to capture a package's writes.
+///
+/// @details The sandbox mounts @p lower read-only underneath @p upper at
+/// @p destination; everything the package writes lands in @p upper.
+struct OverlayMount
+{
+    std::filesystem::path lower;
+    std::filesystem::path upper;
+    std::filesystem::path work;
+    std::string destination;
+};
 
-    /// @brief File name of the prebuilt rootless ownership recorder (LD_PRELOAD library).
-    inline constexpr const char *kOwnershipRecorderName = "libalfs_chown_shim.so";
+/// @brief File name of the prebuilt rootless ownership recorder (LD_PRELOAD library).
+inline constexpr const char *kOwnershipRecorderName = "libalfs_chown_shim.so";
 
-    /// @brief Finds the prebuilt ownership recorder library.
+/// @brief Finds the prebuilt ownership recorder library.
+///
+/// @details Looks at $ALFS_CHOWN_SHIM, next to the running executable, in
+/// `../libexec/alfs-next/` and `../lib/alfs-next/` relative to it, at the
+/// configured install location, and in the build tree.
+///
+/// @return Absolute library path, or an empty path when none exists.
+/// @throws None.
+[[nodiscard]] std::filesystem::path ownership_recorder_path();
+
+/// @brief Finds the Bubblewrap built with alfs-next (libexec/alfs-next/bwrap).
+///
+/// @details Looks in `libexec/alfs-next/` next to the running executable
+/// (build tree), in `../libexec/alfs-next/` and `../lib/alfs-next/`
+/// relative to it, at the configured install location, and in the build
+/// tree. Set-user-ID copies are ignored: the bundled Bubblewrap is only
+/// meant for unprivileged user namespaces.
+///
+/// @return Absolute path, or an empty path when none is installed.
+/// @throws None.
+[[nodiscard]] std::filesystem::path bundled_bubblewrap_path();
+
+/// @brief Returns the Bubblewrap program the sandbox runs.
+///
+/// @details $ALFS_BWRAP wins (tests, or to force a system copy), then the
+/// bundled Bubblewrap, then `bwrap` from @p search_path.
+///
+/// @param search_path Colon-separated PATH for the last fallback (empty:
+///        the process PATH).
+/// @return Program path, or "bwrap" when nothing was found (exec fails then).
+/// @throws None.
+[[nodiscard]] std::filesystem::path bubblewrap_program_path(
+    std::string_view search_path = {});
+
+/// @brief Runs build commands inside isolated Bubblewrap namespaces.
+class NamespaceJail
+{
+public:
+    /// @brief Creates a sandbox for the target root filesystem.
     ///
-    /// @details Looks at $ALFS_CHOWN_SHIM, next to the running executable, in
-    /// `../libexec/alfs-next/` and `../lib/alfs-next/` relative to it, at the
-    /// configured install location, and in the build tree.
+    /// @param rootfs_dir Target filesystem writable by the build.
+    /// @param ownership_log_path Host file receiving ownership updates from chroot commands.
+    /// @param sources_dir Host sources directory; bound to /sources in chroot
+    ///        contexts when it is not already `<rootfs>/sources`.
+    /// @param live_system True when @p rootfs_dir is the running system: the
+    ///        sandbox then runs with the caller's real root privileges (no
+    ///        user namespace), so ownership changes are real.
+    explicit NamespaceJail(
+        std::filesystem::path rootfs_dir,
+        std::filesystem::path ownership_log_path = {},
+        std::filesystem::path sources_dir = {},
+        bool live_system = false);
+
+    /// @brief Returns the Bubblewrap namespace options used for a context.
     ///
-    /// @return Absolute library path, or an empty path when none exists.
+    /// @param context Execution context.
+    /// @return Leading bwrap arguments (program name and isolation flags).
+    /// @throws std::runtime_error For a host-cross context on a live system.
+    [[nodiscard]] std::vector<std::string> namespace_arguments(
+        core::ExecContext context) const;
+
+    /// @brief Captures chroot writes in overlays instead of the rootfs.
+    ///
+    /// @param mounts Overlays ordered parents first (the root `/` first);
+    ///        an empty list restores the plain writable rootfs bind.
     /// @throws None.
-    [[nodiscard]] std::filesystem::path ownership_recorder_path();
+    void set_overlay_mounts(std::vector<OverlayMount> mounts);
 
-    /// @brief Finds the Bubblewrap built with alfs-next (libexec/alfs-next/bwrap).
+    /// @brief Returns the Bubblewrap arguments that mount the chroot root.
     ///
-    /// @details Looks in `libexec/alfs-next/` next to the running executable
-    /// (build tree), in `../libexec/alfs-next/` and `../lib/alfs-next/`
-    /// relative to it, at the configured install location, and in the build
-    /// tree. Set-user-ID copies are ignored: the bundled Bubblewrap is only
-    /// meant for unprivileged user namespaces.
-    ///
-    /// @return Absolute path, or an empty path when none is installed.
+    /// @param rootfs Normalized rootfs path.
+    /// @return `--bind rootfs /`, or the overlay arguments when set.
     /// @throws None.
-    [[nodiscard]] std::filesystem::path bundled_bubblewrap_path();
+    [[nodiscard]] std::vector<std::string> root_mount_arguments(
+        const std::filesystem::path &rootfs) const;
 
-    /// @brief Returns the Bubblewrap program the sandbox runs.
+    /// @brief Runs a command sequence in a Bubblewrap-isolated execution context.
     ///
-    /// @details $ALFS_BWRAP wins (tests, or to force a system copy), then the
-    /// bundled Bubblewrap, then `bwrap` from @p search_path.
-    ///
-    /// @param search_path Colon-separated PATH for the last fallback (empty:
-    ///        the process PATH).
-    /// @return Program path, or "bwrap" when nothing was found (exec fails then).
-    /// @throws None.
-    [[nodiscard]] std::filesystem::path bubblewrap_program_path(
-        std::string_view search_path = {});
+    /// @param context Host-cross-user or chroot execution context.
+    /// @param script Commands to execute with bash.
+    /// @param env Environment variables for the commands.
+    /// @param workdir Working directory inside the sandbox.
+    /// @param env_preamble Optional host-cross environment setup.
+    /// @param log_file Optional file receiving combined command output.
+    /// @param verbose Whether command output is also streamed to the terminal.
+    /// ChrootRoot also binds the configured host ownership map at `/tmp`.
+    /// @return Process exit status, or -1 if the process did not exit normally.
+    /// @throws std::runtime_error If process creation, output capture, or waiting fails.
+    int run_in_context(
+        core::ExecContext context,
+        const std::string &script,
+        const std::map<std::string, std::string> &env,
+        const std::filesystem::path &workdir,
+        const std::string &env_preamble = "",
+        const std::filesystem::path &log_file = {},
+        bool verbose = false) const;
 
-    /// @brief Runs build commands inside isolated Bubblewrap namespaces.
-    class NamespaceJail
-    {
-    public:
-        /// @brief Creates a sandbox for the target root filesystem.
-        ///
-        /// @param rootfs_dir Target filesystem writable by the build.
-        /// @param ownership_log_path Host file receiving ownership updates from chroot commands.
-        /// @param sources_dir Host sources directory; bound to /sources in chroot
-        ///        contexts when it is not already `<rootfs>/sources`.
-        /// @param live_system True when @p rootfs_dir is the running system: the
-        ///        sandbox then runs with the caller's real root privileges (no
-        ///        user namespace), so ownership changes are real.
-        explicit NamespaceJail(
-            std::filesystem::path rootfs_dir,
-            std::filesystem::path ownership_log_path = {},
-            std::filesystem::path sources_dir = {},
-            bool live_system = false);
-
-        /// @brief Returns the Bubblewrap namespace options used for a context.
-        ///
-        /// @param context Execution context.
-        /// @return Leading bwrap arguments (program name and isolation flags).
-        /// @throws std::runtime_error For a host-cross context on a live system.
-        [[nodiscard]] std::vector<std::string> namespace_arguments(
-            core::ExecContext context) const;
-
-        /// @brief Captures chroot writes in overlays instead of the rootfs.
-        ///
-        /// @param mounts Overlays ordered parents first (the root `/` first);
-        ///        an empty list restores the plain writable rootfs bind.
-        /// @throws None.
-        void set_overlay_mounts(std::vector<OverlayMount> mounts);
-
-        /// @brief Returns the Bubblewrap arguments that mount the chroot root.
-        ///
-        /// @param rootfs Normalized rootfs path.
-        /// @return `--bind rootfs /`, or the overlay arguments when set.
-        /// @throws None.
-        [[nodiscard]] std::vector<std::string> root_mount_arguments(
-            const std::filesystem::path &rootfs) const;
-
-        /// @brief Runs a command sequence in a Bubblewrap-isolated execution context.
-        ///
-        /// @param context Host-cross-user or chroot execution context.
-        /// @param script Commands to execute with bash.
-        /// @param env Environment variables for the commands.
-        /// @param workdir Working directory inside the sandbox.
-        /// @param env_preamble Optional host-cross environment setup.
-        /// @param log_file Optional file receiving combined command output.
-        /// @param verbose Whether command output is also streamed to the terminal.
-        /// ChrootRoot also binds the configured host ownership map at `/tmp`.
-        /// @return Process exit status, or -1 if the process did not exit normally.
-        /// @throws std::runtime_error If process creation, output capture, or waiting fails.
-        int run_in_context(
-            core::ExecContext context,
-            const std::string &script,
-            const std::map<std::string, std::string> &env,
-            const std::filesystem::path &workdir,
-            const std::string &env_preamble = "",
-            const std::filesystem::path &log_file = {},
-            bool verbose = false) const;
-
-    private:
-        std::filesystem::path rootfs_dir_;
-        std::filesystem::path ownership_log_path_;
-        std::filesystem::path sources_dir_;
-        bool live_system_ = false;
-        std::vector<OverlayMount> overlay_mounts_;
-    };
+private:
+    std::filesystem::path rootfs_dir_;
+    std::filesystem::path ownership_log_path_;
+    std::filesystem::path sources_dir_;
+    bool live_system_ = false;
+    std::vector<OverlayMount> overlay_mounts_;
+};
 } // namespace alfs::runner

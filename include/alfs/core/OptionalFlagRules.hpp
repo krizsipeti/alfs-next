@@ -9,59 +9,59 @@
 
 namespace alfs::core
 {
-    /// @brief Finds the next CMake *configure* invocation in a shell command.
-    ///
-    /// @details Matches `cmake` only as a standalone command word (start of the
-    /// text or after whitespace, `;`, `&`, `|`, `(` or a backquote) that is
-    /// followed by whitespace. Non-configure modes such as `cmake --build`,
-    /// `cmake --install`, `cmake -E`, `cmake -P`, `cmake --version` and
-    /// `cmake --help` are skipped, as are words such as `extra-cmake-modules`
-    /// and paths such as `/usr/lib/cmake`.
-    ///
-    /// @param command Shell command text to scan.
-    /// @param from First offset to inspect.
-    /// @return Offset of the matching `cmake` word, or `std::string_view::npos`.
+/// @brief Finds the next CMake *configure* invocation in a shell command.
+///
+/// @details Matches `cmake` only as a standalone command word (start of the
+/// text or after whitespace, `;`, `&`, `|`, `(` or a backquote) that is
+/// followed by whitespace. Non-configure modes such as `cmake --build`,
+/// `cmake --install`, `cmake -E`, `cmake -P`, `cmake --version` and
+/// `cmake --help` are skipped, as are words such as `extra-cmake-modules`
+/// and paths such as `/usr/lib/cmake`.
+///
+/// @param command Shell command text to scan.
+/// @param from First offset to inspect.
+/// @return Offset of the matching `cmake` word, or `std::string_view::npos`.
+/// @throws None.
+[[nodiscard]] std::size_t find_cmake_configure_invocation(
+    std::string_view command,
+    std::size_t from = 0);
+
+/// @brief Declares configure flags to use when an optional package is absent.
+struct OptionalFlagRule
+{
+    /// @brief Package node ID affected by this rule.
+    std::string package;
+    /// @brief Whether the corresponding pass-one node also matches.
+    bool match_pass1 = true;
+    /// @brief Optional dependency whose absence activates the rule.
+    std::string when_missing;
+    /// @brief Flags for Meson setup commands.
+    std::vector<std::string> meson_flags;
+    /// @brief Flags for Autoconf configure commands.
+    std::vector<std::string> configure_flags;
+    /// @brief Flags for CMake configure commands.
+    std::vector<std::string> cmake_flags;
+    /// @brief Selects the first configure command or every configure command.
+    std::string configure_target = "primary";
+};
+
+/// @brief Loads and applies declarative optional-dependency configure rules.
+class OptionalFlagRules
+{
+public:
+    /// @brief Loads optional flag entries from TOML, returning empty when absent.
+    /// @param toml_path TOML file to read.
+    /// @return Parsed optional flag rules.
+    /// @throws std::runtime_error If TOML is invalid or configure_target is unsupported.
+    static OptionalFlagRules load_from_file(const std::filesystem::path &toml_path);
+
+    /// @brief Adds matching configure flags to selected nodes in a build plan.
+    /// @param plan Plan whose command steps are updated in place.
+    /// @return None.
     /// @throws None.
-    [[nodiscard]] std::size_t find_cmake_configure_invocation(
-        std::string_view command,
-        std::size_t from = 0);
+    void apply(BuildPlan &plan) const;
 
-    /// @brief Declares configure flags to use when an optional package is absent.
-    struct OptionalFlagRule
-    {
-        /// @brief Package node ID affected by this rule.
-        std::string package;
-        /// @brief Whether the corresponding pass-one node also matches.
-        bool match_pass1 = true;
-        /// @brief Optional dependency whose absence activates the rule.
-        std::string when_missing;
-        /// @brief Flags for Meson setup commands.
-        std::vector<std::string> meson_flags;
-        /// @brief Flags for Autoconf configure commands.
-        std::vector<std::string> configure_flags;
-        /// @brief Flags for CMake configure commands.
-        std::vector<std::string> cmake_flags;
-        /// @brief Selects the first configure command or every configure command.
-        std::string configure_target = "primary";
-    };
-
-    /// @brief Loads and applies declarative optional-dependency configure rules.
-    class OptionalFlagRules
-    {
-    public:
-        /// @brief Loads optional flag entries from TOML, returning empty when absent.
-        /// @param toml_path TOML file to read.
-        /// @return Parsed optional flag rules.
-        /// @throws std::runtime_error If TOML is invalid or configure_target is unsupported.
-        static OptionalFlagRules load_from_file(const std::filesystem::path &toml_path);
-
-        /// @brief Adds matching configure flags to selected nodes in a build plan.
-        /// @param plan Plan whose command steps are updated in place.
-        /// @return None.
-        /// @throws None.
-        void apply(BuildPlan &plan) const;
-
-    private:
-        std::vector<OptionalFlagRule> rules_;
-    };
+private:
+    std::vector<OptionalFlagRule> rules_;
+};
 }

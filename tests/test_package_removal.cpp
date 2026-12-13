@@ -21,54 +21,54 @@ using namespace alfs::runner;
 
 namespace
 {
-    /// @brief Writes a small text file, creating parent directories.
-    /// @param path File to create.
-    /// @param text File contents.
-    /// @throws std::runtime_error If the file cannot be written.
-    void write_file(const fs::path &path, const std::string &text)
-    {
-        fs::create_directories(path.parent_path());
-        std::ofstream output(path, std::ios::trunc);
-        if (!output)
-            throw std::runtime_error("cannot write " + path.string());
-        output << text;
-    }
+/// @brief Writes a small text file, creating parent directories.
+/// @param path File to create.
+/// @param text File contents.
+/// @throws std::runtime_error If the file cannot be written.
+void write_file(const fs::path &path, const std::string &text)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream output(path, std::ios::trunc);
+    if (!output)
+        throw std::runtime_error("cannot write " + path.string());
+    output << text;
+}
 
-    /// @brief Builds an installed record with recorded dependencies.
-    /// @param node_id Package node ID.
-    /// @param explicit_install Whether the user requested the package.
-    /// @param dependencies Build-time dependencies.
-    /// @return Installed record.
-    /// @throws None.
-    InstalledPackageRecord record(const std::string &node_id, bool explicit_install,
-                                  std::vector<std::string> dependencies = {})
-    {
-        InstalledPackageRecord result;
-        result.node_id = node_id;
-        result.book = node_id.substr(0, node_id.find(':'));
-        result.explicit_install = explicit_install;
-        result.dependencies = std::move(dependencies);
-        result.dependencies_recorded = true;
-        return result;
-    }
+/// @brief Builds an installed record with recorded dependencies.
+/// @param node_id Package node ID.
+/// @param explicit_install Whether the user requested the package.
+/// @param dependencies Build-time dependencies.
+/// @return Installed record.
+/// @throws None.
+InstalledPackageRecord record(const std::string &node_id, bool explicit_install,
+                              std::vector<std::string> dependencies = {})
+{
+    InstalledPackageRecord result;
+    result.node_id = node_id;
+    result.book = node_id.substr(0, node_id.find(':'));
+    result.explicit_install = explicit_install;
+    result.dependencies = std::move(dependencies);
+    result.dependencies_recorded = true;
+    return result;
+}
 
-    /// @brief Expects a callable to throw std::runtime_error.
-    /// @param action Callable under test.
-    /// @return True when the expected exception was thrown.
-    /// @throws None.
-    template <typename Action>
-    bool throws(Action action)
+/// @brief Expects a callable to throw std::runtime_error.
+/// @param action Callable under test.
+/// @return True when the expected exception was thrown.
+/// @throws None.
+template <typename Action>
+bool throws(Action action)
+{
+    try
     {
-        try
-        {
-            action();
-        }
-        catch (const std::runtime_error &)
-        {
-            return true;
-        }
-        return false;
+        action();
     }
+    catch (const std::runtime_error &)
+    {
+        return true;
+    }
+    return false;
+}
 } // namespace
 
 /// @brief Exercises removal planning, reverse-dependency guards, and file cleanup.

@@ -13,39 +13,39 @@
 
 namespace
 {
-    /// @brief Fails the artifact regression test when an archive condition is unmet.
-    ///
-    /// @param condition Whether the checked condition holds.
-    /// @param message Explanation reported for a failed condition.
-    /// @return None.
-    /// @throws std::runtime_error If the condition is false.
-    void require(bool condition, const char *message)
-    {
-        if (!condition)
-            throw std::runtime_error(message);
-    }
+/// @brief Fails the artifact regression test when an archive condition is unmet.
+///
+/// @param condition Whether the checked condition holds.
+/// @param message Explanation reported for a failed condition.
+/// @return None.
+/// @throws std::runtime_error If the condition is false.
+void require(bool condition, const char *message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
 
-    /// @brief Lists a compressed tar archive like `tar -tv`, read in-process.
-    ///
-    /// @param archive Archive file to inspect.
-    /// @param numeric_owner Whether to show numeric UID/GID values instead of names.
-    /// @return One "owner name" line per member.
-    /// @throws std::runtime_error If the archive cannot be read.
-    std::string read_tar_listing(
-        const std::filesystem::path &archive,
-        bool numeric_owner)
+/// @brief Lists a compressed tar archive like `tar -tv`, read in-process.
+///
+/// @param archive Archive file to inspect.
+/// @param numeric_owner Whether to show numeric UID/GID values instead of names.
+/// @return One "owner name" line per member.
+/// @throws std::runtime_error If the archive cannot be read.
+std::string read_tar_listing(
+    const std::filesystem::path &archive,
+    bool numeric_owner)
+{
+    std::string listing;
+    for (const alfs::runner::ArchiveMemberInfo &member : alfs::runner::list_archive(archive))
     {
-        std::string listing;
-        for (const alfs::runner::ArchiveMemberInfo &member : alfs::runner::list_archive(archive))
-        {
-            const std::string owner =
-                numeric_owner || member.uname.empty() || member.gname.empty()
-                    ? std::to_string(member.uid) + "/" + std::to_string(member.gid)
-                    : member.uname + "/" + member.gname;
-            listing += owner + " " + member.name + "\n";
-        }
-        return listing;
+        const std::string owner =
+            numeric_owner || member.uname.empty() || member.gname.empty()
+                ? std::to_string(member.uid) + "/" + std::to_string(member.gid)
+                : member.uname + "/" + member.gname;
+        listing += owner + " " + member.name + "\n";
     }
+    return listing;
+}
 }
 
 /// @brief Verifies exported rootfs contents and their archived numeric ownership.

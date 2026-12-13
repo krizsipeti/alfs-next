@@ -34,121 +34,121 @@
 
 namespace
 {
-    /// @brief Formats a megabyte estimate using MB or GB display units.
-    ///
-    /// @param estimate_mb Disk-space estimate in megabytes.
-    /// @return One-decimal MB or two-decimal GB representation.
-    /// @throws None.
-    std::string format_disk_estimate(double estimate_mb)
+/// @brief Formats a megabyte estimate using MB or GB display units.
+///
+/// @param estimate_mb Disk-space estimate in megabytes.
+/// @return One-decimal MB or two-decimal GB representation.
+/// @throws None.
+std::string format_disk_estimate(double estimate_mb)
+{
+    std::ostringstream output;
+    if (estimate_mb >= 1024.0)
     {
-        std::ostringstream output;
-        if (estimate_mb >= 1024.0)
-        {
-            output << std::fixed << std::setprecision(2)
-                   << estimate_mb / 1024.0 << " GB";
-        }
-        else
-        {
-            output << std::fixed << std::setprecision(1)
-                   << estimate_mb << " MB";
-        }
-        return output.str();
+        output << std::fixed << std::setprecision(2)
+               << estimate_mb / 1024.0 << " GB";
     }
+    else
+    {
+        output << std::fixed << std::setprecision(1)
+               << estimate_mb << " MB";
+    }
+    return output.str();
+}
 
-    /// @brief Runs the selected LFS or MLFS book's host requirements check.
-    ///
-    /// @param book_name Display name of the selected book.
-    /// @param book_directory Path to the book checkout.
-    /// @throws std::runtime_error If the check or book processing fails.
-    void run_host_check(const std::string &book_name, const std::string &book_directory)
-    {
-        std::cout << "Checking host requirements using the " << book_name << " book...\n";
-        const auto result = alfs::parser::HostRequirements::run(book_directory);
-        std::cout << result.output;
-        if (!result.passed)
-            throw std::runtime_error(book_name + " host requirements check failed.");
-    }
+/// @brief Runs the selected LFS or MLFS book's host requirements check.
+///
+/// @param book_name Display name of the selected book.
+/// @param book_directory Path to the book checkout.
+/// @throws std::runtime_error If the check or book processing fails.
+void run_host_check(const std::string &book_name, const std::string &book_directory)
+{
+    std::cout << "Checking host requirements using the " << book_name << " book...\n";
+    const auto result = alfs::parser::HostRequirements::run(book_directory);
+    std::cout << result.output;
+    if (!result.passed)
+        throw std::runtime_error(book_name + " host requirements check failed.");
+}
 
-    /// @brief Prints a one-line summary of a source prefetch run.
-    ///
-    /// @param summary Counters collected while staging the plan's artifacts.
-    /// @param failed_artifacts Filenames that could not be provided or verified.
-    /// @return None.
-    /// @throws None.
-    void print_prefetch_summary(const alfs::runner::PrefetchSummary &summary,
-                                const std::vector<std::string> &failed_artifacts)
-    {
-        std::cout << "[PREFETCH] Total: " << summary.total_unique
-                  << ", Valid: " << summary.already_valid
-                  << ", Cache: " << summary.copied_from_cache
-                  << ", Downloaded: " << summary.downloaded
-                  << ", Failed: " << summary.failed << '\n';
-        for (const std::string &filename : failed_artifacts)
-            std::cerr << "[PREFETCH] Failed artifact: " << filename << '\n';
-        std::cout << std::flush;
-    }
+/// @brief Prints a one-line summary of a source prefetch run.
+///
+/// @param summary Counters collected while staging the plan's artifacts.
+/// @param failed_artifacts Filenames that could not be provided or verified.
+/// @return None.
+/// @throws None.
+void print_prefetch_summary(const alfs::runner::PrefetchSummary &summary,
+                            const std::vector<std::string> &failed_artifacts)
+{
+    std::cout << "[PREFETCH] Total: " << summary.total_unique
+              << ", Valid: " << summary.already_valid
+              << ", Cache: " << summary.copied_from_cache
+              << ", Downloaded: " << summary.downloaded
+              << ", Failed: " << summary.failed << '\n';
+    for (const std::string &filename : failed_artifacts)
+        std::cerr << "[PREFETCH] Failed artifact: " << filename << '\n';
+    std::cout << std::flush;
+}
 
-    /// @brief Loads all configured books and optional custom package definitions.
-    ///
-    /// @param config Distribution settings naming the book checkouts.
-    /// @return Parsed package nodes from every configured source.
-    /// @throws std::runtime_error If a repository or book XML file is invalid.
-    std::vector<alfs::core::PackageNode> load_configured_packages(
-        const alfs::core::DistroConfig &config)
+/// @brief Loads all configured books and optional custom package definitions.
+///
+/// @param config Distribution settings naming the book checkouts.
+/// @return Parsed package nodes from every configured source.
+/// @throws std::runtime_error If a repository or book XML file is invalid.
+std::vector<alfs::core::PackageNode> load_configured_packages(
+    const alfs::core::DistroConfig &config)
+{
+    alfs::parser::BookFetcher::validate_repositories(config);
+    std::vector<alfs::core::PackageNode> packages;
+    for (const auto &[directory, source] : {
+             std::pair{config.lfs_dir, alfs::core::BookSource::LFS},
+             std::pair{config.mlfs_dir, alfs::core::BookSource::MLFS},
+             std::pair{config.blfs_dir, alfs::core::BookSource::BLFS},
+             std::pair{config.glfs_dir, alfs::core::BookSource::GLFS},
+             std::pair{config.slfs_dir, alfs::core::BookSource::SLFS}})
     {
-        alfs::parser::BookFetcher::validate_repositories(config);
-        std::vector<alfs::core::PackageNode> packages;
-        for (const auto &[directory, source] : {
-                 std::pair{config.lfs_dir, alfs::core::BookSource::LFS},
-                 std::pair{config.mlfs_dir, alfs::core::BookSource::MLFS},
-                 std::pair{config.blfs_dir, alfs::core::BookSource::BLFS},
-                 std::pair{config.glfs_dir, alfs::core::BookSource::GLFS},
-                 std::pair{config.slfs_dir, alfs::core::BookSource::SLFS}})
-        {
-            auto loader = alfs::parser::make_book_loader(
-                source, config.init_system, config.paper_size);
-            auto loaded = loader->load_book_directory(directory);
-            packages.insert(
-                packages.end(), loaded.begin(), loaded.end());
-        }
-        if (!config.custom_file.empty())
-        {
-            auto custom_packages =
-                alfs::parser::BookLoader::load_custom_packages(config.custom_file);
-            packages.insert(
-                packages.end(), custom_packages.begin(), custom_packages.end());
-        }
-        return packages;
+        auto loader = alfs::parser::make_book_loader(
+            source, config.init_system, config.paper_size);
+        auto loaded = loader->load_book_directory(directory);
+        packages.insert(
+            packages.end(), loaded.begin(), loaded.end());
     }
+    if (!config.custom_file.empty())
+    {
+        auto custom_packages =
+            alfs::parser::BookLoader::load_custom_packages(config.custom_file);
+        packages.insert(
+            packages.end(), custom_packages.begin(), custom_packages.end());
+    }
+    return packages;
+}
 
-    /// @brief Refuses to start a build when required host programs are missing.
-    ///
-    /// @details Runs the "core" checks of `doctor` (programs, versions, kernel,
-    /// and for staged targets a rootless sandbox test). Warnings are printed but
-    /// do not stop the build.
-    ///
-    /// @param live True for live mode (no rootless sandbox checks; setpriv).
-    /// @throws std::runtime_error When a required check fails.
-    void require_host_tools(bool live)
+/// @brief Refuses to start a build when required host programs are missing.
+///
+/// @details Runs the "core" checks of `doctor` (programs, versions, kernel,
+/// and for staged targets a rootless sandbox test). Warnings are printed but
+/// do not stop the build.
+///
+/// @param live True for live mode (no rootless sandbox checks; setpriv).
+/// @throws std::runtime_error When a required check fails.
+void require_host_tools(bool live)
+{
+    alfs::runner::HostCheckOptions options;
+    options.features = {alfs::runner::ToolFeature::Core};
+    if (live)
+        options.features.insert(alfs::runner::ToolFeature::Live);
+    options.rootless = !live;
+    const auto results = alfs::runner::run_host_checks(options);
+    for (const auto &result : results)
     {
-        alfs::runner::HostCheckOptions options;
-        options.features = {alfs::runner::ToolFeature::Core};
-        if (live)
-            options.features.insert(alfs::runner::ToolFeature::Live);
-        options.rootless = !live;
-        const auto results = alfs::runner::run_host_checks(options);
-        for (const auto &result : results)
-        {
-            if (result.status == alfs::runner::CheckStatus::Ok)
-                continue;
-            std::cerr << (result.status == alfs::runner::CheckStatus::Failed ? "[ERROR] " : "[WARN] ")
-                      << result.label << ": " << result.detail << '\n';
-        }
-        if (!alfs::runner::host_checks_passed(results))
-            throw std::runtime_error(
-                "Required host programs are missing or too old; run 'alfs-builder doctor' for "
-                "details (or pass --skip-tool-check).");
+        if (result.status == alfs::runner::CheckStatus::Ok)
+            continue;
+        std::cerr << (result.status == alfs::runner::CheckStatus::Failed ? "[ERROR] " : "[WARN] ")
+                  << result.label << ": " << result.detail << '\n';
     }
+    if (!alfs::runner::host_checks_passed(results))
+        throw std::runtime_error(
+            "Required host programs are missing or too old; run 'alfs-builder doctor' for "
+            "details (or pass --skip-tool-check).");
+}
 } // namespace
 
 /// @brief Command-line entry point for planning and executing builds.

@@ -16,50 +16,50 @@
 
 namespace
 {
-    /// @brief Fails the test immediately when a sandbox condition is not met.
-    ///
-    /// @param condition Whether the checked condition holds.
-    /// @param message Explanation reported for a failed condition.
-    /// @return None.
-    /// @throws std::runtime_error If the condition is false.
-    void require(bool condition, const char *message)
+/// @brief Fails the test immediately when a sandbox condition is not met.
+///
+/// @param condition Whether the checked condition holds.
+/// @param message Explanation reported for a failed condition.
+/// @return None.
+/// @throws std::runtime_error If the condition is false.
+void require(bool condition, const char *message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
+
+/// @brief Compiles the dynamically linked ownership regression probe.
+///
+/// @param source C source file containing the ownership calls.
+/// @param output Destination for the compiled probe executable.
+/// @return True when the system C compiler exits successfully.
+/// @throws std::runtime_error If process creation or waiting fails.
+bool compile_ownership_probe(
+    const std::filesystem::path &source,
+    const std::filesystem::path &output)
+{
+    const pid_t child = fork();
+    if (child < 0)
+        throw std::runtime_error(
+            "Unable to start the ownership regression compiler.");
+    if (child == 0)
     {
-        if (!condition)
-            throw std::runtime_error(message);
+        execlp(
+            "cc", "cc", "-std=c11", "-Wall", "-Wextra",
+            "-Wpedantic", "-o", output.c_str(), source.c_str(),
+            static_cast<char *>(nullptr));
+        _exit(127);
     }
 
-    /// @brief Compiles the dynamically linked ownership regression probe.
-    ///
-    /// @param source C source file containing the ownership calls.
-    /// @param output Destination for the compiled probe executable.
-    /// @return True when the system C compiler exits successfully.
-    /// @throws std::runtime_error If process creation or waiting fails.
-    bool compile_ownership_probe(
-        const std::filesystem::path &source,
-        const std::filesystem::path &output)
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0)
     {
-        const pid_t child = fork();
-        if (child < 0)
+        if (errno != EINTR)
             throw std::runtime_error(
-                "Unable to start the ownership regression compiler.");
-        if (child == 0)
-        {
-            execlp(
-                "cc", "cc", "-std=c11", "-Wall", "-Wextra",
-                "-Wpedantic", "-o", output.c_str(), source.c_str(),
-                static_cast<char *>(nullptr));
-            _exit(127);
-        }
-
-        int status = 0;
-        while (waitpid(child, &status, 0) < 0)
-        {
-            if (errno != EINTR)
-                throw std::runtime_error(
-                    "Unable to wait for the ownership regression compiler.");
-        }
-        return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+                "Unable to wait for the ownership regression compiler.");
     }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
 } // namespace
 
 /// @brief Verifies sandbox isolation arguments and quiet/verbose output capture.

@@ -16,74 +16,74 @@ using namespace alfs::runner;
 
 namespace
 {
-    /// @brief Throws when @p condition is false (works with NDEBUG builds).
-    /// @param condition Checked condition.
-    /// @param message Failure description.
-    /// @throws std::runtime_error If @p condition is false.
-    void require(bool condition, const std::string &message)
-    {
-        if (!condition)
-            throw std::runtime_error(message);
-    }
+/// @brief Throws when @p condition is false (works with NDEBUG builds).
+/// @param condition Checked condition.
+/// @param message Failure description.
+/// @throws std::runtime_error If @p condition is false.
+void require(bool condition, const std::string &message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
 
-    /// @brief Tells whether @p action throws std::runtime_error.
-    /// @param action Callable to run.
-    /// @return True when it threw.
-    /// @throws None.
-    template <typename Action>
-    bool throws(Action &&action)
+/// @brief Tells whether @p action throws std::runtime_error.
+/// @param action Callable to run.
+/// @return True when it threw.
+/// @throws None.
+template <typename Action>
+bool throws(Action &&action)
+{
+    try
     {
-        try
-        {
-            action();
-        }
-        catch (const std::runtime_error &)
-        {
-            return true;
-        }
-        return false;
+        action();
     }
+    catch (const std::runtime_error &)
+    {
+        return true;
+    }
+    return false;
+}
 
-    /// @brief Creates a sparse file of @p size bytes.
-    /// @param path File to create.
-    /// @param size Size in bytes.
-    /// @throws std::runtime_error If it cannot be created.
-    void sparse_file(const fs::path &path, std::uint64_t size)
-    {
-        std::ofstream file(path, std::ios::binary | std::ios::trunc);
-        file.seekp(static_cast<std::streamoff>(size - 1));
-        file.put('\0');
-        if (!file)
-            throw std::runtime_error("cannot create " + path.string());
-    }
+/// @brief Creates a sparse file of @p size bytes.
+/// @param path File to create.
+/// @param size Size in bytes.
+/// @throws std::runtime_error If it cannot be created.
+void sparse_file(const fs::path &path, std::uint64_t size)
+{
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file.seekp(static_cast<std::streamoff>(size - 1));
+    file.put('\0');
+    if (!file)
+        throw std::runtime_error("cannot create " + path.string());
+}
 
-    /// @brief Writes a text file.
-    /// @param path File to write.
-    /// @param text Content.
-    /// @throws None.
-    void write_file(const fs::path &path, const std::string &text)
-    {
-        fs::create_directories(path.parent_path());
-        std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
-    }
+/// @brief Writes a text file.
+/// @param path File to write.
+/// @param text Content.
+/// @throws None.
+void write_file(const fs::path &path, const std::string &text)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
+}
 
-    /// @brief Runs a shell command and returns its output (empty on failure).
-    /// @param command Shell command.
-    /// @return Standard output.
-    /// @throws None.
-    std::string run(const std::string &command)
+/// @brief Runs a shell command and returns its output (empty on failure).
+/// @param command Shell command.
+/// @return Standard output.
+/// @throws None.
+std::string run(const std::string &command)
+{
+    std::string output;
+    if (FILE *pipe = ::popen(command.c_str(), "r"))
     {
-        std::string output;
-        if (FILE *pipe = ::popen(command.c_str(), "r"))
-        {
-            std::array<char, 512> buffer{};
-            while (std::fgets(buffer.data(), buffer.size(), pipe) != nullptr)
-                output += buffer.data();
-            if (::pclose(pipe) != 0)
-                output.clear();
-        }
-        return output;
+        std::array<char, 512> buffer{};
+        while (std::fgets(buffer.data(), buffer.size(), pipe) != nullptr)
+            output += buffer.data();
+        if (::pclose(pipe) != 0)
+            output.clear();
     }
+    return output;
+}
 } // namespace
 
 /// @brief Verifies the GPT writer and the FAT32 builder without host tools.

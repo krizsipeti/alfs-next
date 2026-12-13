@@ -21,69 +21,69 @@
 
 namespace
 {
-    /// @brief Returns whether a host executable is available through PATH.
-    /// @param name Executable basename to locate.
-    /// @return True when an executable file can be found.
-    /// @throws None.
-    bool has_tool(const std::string &name)
-    {
-        const char *path = std::getenv("PATH");
-        if (path == nullptr)
-            return false;
-        std::stringstream paths(path);
-        std::string directory;
-        while (std::getline(paths, directory, ':'))
-            if (::access((std::filesystem::path(directory) / name).c_str(), X_OK) == 0)
-                return true;
+/// @brief Returns whether a host executable is available through PATH.
+/// @param name Executable basename to locate.
+/// @return True when an executable file can be found.
+/// @throws None.
+bool has_tool(const std::string &name)
+{
+    const char *path = std::getenv("PATH");
+    if (path == nullptr)
         return false;
-    }
+    std::stringstream paths(path);
+    std::string directory;
+    while (std::getline(paths, directory, ':'))
+        if (::access((std::filesystem::path(directory) / name).c_str(), X_OK) == 0)
+            return true;
+    return false;
+}
 
-    /// @brief Executes a tool with explicit argv values and captures standard output.
-    /// @param args Executable followed by arguments.
-    /// @param output Receives captured standard output.
-    /// @return Child exit code, or a failure status.
-    /// @throws None.
-    int run_tool(const std::vector<std::string> &args, std::string &output)
+/// @brief Executes a tool with explicit argv values and captures standard output.
+/// @param args Executable followed by arguments.
+/// @param output Receives captured standard output.
+/// @return Child exit code, or a failure status.
+/// @throws None.
+int run_tool(const std::vector<std::string> &args, std::string &output)
+{
+    int descriptors[2];
+    if (::pipe(descriptors) != 0)
+        return 127;
+    const pid_t child = ::fork();
+    if (child == 0)
     {
-        int descriptors[2];
-        if (::pipe(descriptors) != 0)
-            return 127;
-        const pid_t child = ::fork();
-        if (child == 0)
-        {
-            ::close(descriptors[0]);
-            ::dup2(descriptors[1], STDOUT_FILENO);
-            ::close(descriptors[1]);
-            std::vector<char *> argv;
-            for (const auto &arg : args)
-                argv.push_back(const_cast<char *>(arg.c_str()));
-            argv.push_back(nullptr);
-            ::execvp(argv[0], argv.data());
-            _exit(127);
-        }
-        ::close(descriptors[1]);
-        std::array<char, 4096> buffer{};
-        ssize_t count = 0;
-        while ((count = ::read(descriptors[0], buffer.data(), buffer.size())) > 0)
-            output.append(buffer.data(), static_cast<std::size_t>(count));
         ::close(descriptors[0]);
-        int status = 0;
-        if (child < 0 || ::waitpid(child, &status, 0) < 0)
-            return 127;
-        return WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+        ::dup2(descriptors[1], STDOUT_FILENO);
+        ::close(descriptors[1]);
+        std::vector<char *> argv;
+        for (const auto &arg : args)
+            argv.push_back(const_cast<char *>(arg.c_str()));
+        argv.push_back(nullptr);
+        ::execvp(argv[0], argv.data());
+        _exit(127);
     }
+    ::close(descriptors[1]);
+    std::array<char, 4096> buffer{};
+    ssize_t count = 0;
+    while ((count = ::read(descriptors[0], buffer.data(), buffer.size())) > 0)
+        output.append(buffer.data(), static_cast<std::size_t>(count));
+    ::close(descriptors[0]);
+    int status = 0;
+    if (child < 0 || ::waitpid(child, &status, 0) < 0)
+        return 127;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+}
 
-    /// @brief Builds a unique temporary directory for image fixtures.
-    /// @return An isolated test directory.
-    /// @throws std::filesystem::filesystem_error If the directory cannot be created.
-    std::filesystem::path make_temp_dir()
-    {
-        const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
-        const auto path = std::filesystem::temp_directory_path() /
-                          ("alfs-image-test-" + std::to_string(now));
-        std::filesystem::create_directories(path);
-        return path;
-    }
+/// @brief Builds a unique temporary directory for image fixtures.
+/// @return An isolated test directory.
+/// @throws std::filesystem::filesystem_error If the directory cannot be created.
+std::filesystem::path make_temp_dir()
+{
+    const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("alfs-image-test-" + std::to_string(now));
+    std::filesystem::create_directories(path);
+    return path;
+}
 }
 
 /// @brief Verifies image option parsing, initramfs archives, dry runs, and optional host-tool images.

@@ -19,130 +19,130 @@
 
 namespace
 {
-    struct TemporaryDirectory
+struct TemporaryDirectory
+{
+    std::filesystem::path path;
+
+    TemporaryDirectory()
     {
-        std::filesystem::path path;
-
-        TemporaryDirectory()
-        {
-            const auto stamp =
-                std::chrono::steady_clock::now().time_since_epoch().count();
-            path = std::filesystem::temp_directory_path() /
-                   ("alfs-next-test-pkg-export-" + std::to_string(stamp));
-            std::filesystem::create_directories(path);
-        }
-
-        ~TemporaryDirectory()
-        {
-            std::error_code ec;
-            std::filesystem::remove_all(path, ec);
-        }
-    };
-
-    /// @brief Result of executing a child process.
-    struct CmdResult
-    {
-        int exit_code = -1;
-        std::string stdout_text;
-        std::string stderr_text;
-    };
-
-    /// @brief Runs an external command with `execvp` and captures stdout, stderr, and exit code.
-    ///
-    /// @param args Command and arguments.
-    /// @return Captured CmdResult.
-    /// @throws std::runtime_error If pipe, fork, or waitpid fails.
-    /// @brief Lists an archive like `tar --numeric-owner -tv` (mode, uid/gid, name).
-    ///
-    /// @param archive Archive to list (read in-process, any compression).
-    /// @return One line per member.
-    /// @throws std::runtime_error If the archive cannot be read.
-    std::string list_numeric(const std::filesystem::path &archive)
-    {
-        std::string listing;
-        for (const alfs::runner::ArchiveMemberInfo &member : alfs::runner::list_archive(archive))
-        {
-            std::string mode = "-rwxrwxrwx";
-            mode[0] = member.type == 'd' ? 'd' : member.type == 'l' ? 'l' : member.type == 'h' ? 'h' : '-';
-            for (int bit = 0; bit < 9; ++bit)
-            {
-                if ((member.mode & (0400U >> bit)) == 0)
-                    mode[static_cast<std::size_t>(1 + bit)] = '-';
-            }
-            if (member.mode & 04000U)
-                mode[3] = mode[3] == 'x' ? 's' : 'S';
-            if (member.mode & 02000U)
-                mode[6] = mode[6] == 'x' ? 's' : 'S';
-            if (member.mode & 01000U)
-                mode[9] = mode[9] == 'x' ? 't' : 'T';
-            listing += mode + " " + std::to_string(member.uid) + "/" +
-                       std::to_string(member.gid) + " " + member.name + "\n";
-        }
-        return listing;
+        const auto stamp =
+            std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path() /
+               ("alfs-next-test-pkg-export-" + std::to_string(stamp));
+        std::filesystem::create_directories(path);
     }
 
-    CmdResult run_cmd(const std::vector<std::string> &args)
+    ~TemporaryDirectory()
     {
-        int out_pipe[2];
-        int err_pipe[2];
-        if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0)
-            throw std::runtime_error("pipe() failed");
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
 
-        const pid_t pid = fork();
-        if (pid < 0)
-            throw std::runtime_error("fork() failed");
-        if (pid == 0)
+/// @brief Result of executing a child process.
+struct CmdResult
+{
+    int exit_code = -1;
+    std::string stdout_text;
+    std::string stderr_text;
+};
+
+/// @brief Runs an external command with `execvp` and captures stdout, stderr, and exit code.
+///
+/// @param args Command and arguments.
+/// @return Captured CmdResult.
+/// @throws std::runtime_error If pipe, fork, or waitpid fails.
+/// @brief Lists an archive like `tar --numeric-owner -tv` (mode, uid/gid, name).
+///
+/// @param archive Archive to list (read in-process, any compression).
+/// @return One line per member.
+/// @throws std::runtime_error If the archive cannot be read.
+std::string list_numeric(const std::filesystem::path &archive)
+{
+    std::string listing;
+    for (const alfs::runner::ArchiveMemberInfo &member : alfs::runner::list_archive(archive))
+    {
+        std::string mode = "-rwxrwxrwx";
+        mode[0] = member.type == 'd' ? 'd' : member.type == 'l' ? 'l' : member.type == 'h' ? 'h' : '-';
+        for (int bit = 0; bit < 9; ++bit)
         {
-            dup2(out_pipe[1], STDOUT_FILENO);
-            dup2(err_pipe[1], STDERR_FILENO);
-            close(out_pipe[0]);
-            close(out_pipe[1]);
-            close(err_pipe[0]);
-            close(err_pipe[1]);
-
-            std::vector<char *> argv;
-            argv.reserve(args.size() + 1);
-            std::vector<std::string> mutable_args = args;
-            for (std::string &arg : mutable_args)
-                argv.push_back(arg.data());
-            argv.push_back(nullptr);
-            execvp(argv[0], argv.data());
-            _exit(127);
+            if ((member.mode & (0400U >> bit)) == 0)
+                mode[static_cast<std::size_t>(1 + bit)] = '-';
         }
+        if (member.mode & 04000U)
+            mode[3] = mode[3] == 'x' ? 's' : 'S';
+        if (member.mode & 02000U)
+            mode[6] = mode[6] == 'x' ? 's' : 'S';
+        if (member.mode & 01000U)
+            mode[9] = mode[9] == 'x' ? 't' : 'T';
+        listing += mode + " " + std::to_string(member.uid) + "/" +
+                   std::to_string(member.gid) + " " + member.name + "\n";
+    }
+    return listing;
+}
 
+CmdResult run_cmd(const std::vector<std::string> &args)
+{
+    int out_pipe[2];
+    int err_pipe[2];
+    if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0)
+        throw std::runtime_error("pipe() failed");
+
+    const pid_t pid = fork();
+    if (pid < 0)
+        throw std::runtime_error("fork() failed");
+    if (pid == 0)
+    {
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(err_pipe[1], STDERR_FILENO);
+        close(out_pipe[0]);
         close(out_pipe[1]);
+        close(err_pipe[0]);
         close(err_pipe[1]);
 
-        auto read_all = [](int fd)
-        {
-            std::string out;
-            char buf[4096];
-            ssize_t n = 0;
-            while ((n = read(fd, buf, sizeof(buf))) > 0)
-                out.append(buf, static_cast<std::size_t>(n));
-            close(fd);
-            return out;
-        };
-
-        CmdResult res;
-        res.stdout_text = read_all(out_pipe[0]);
-        res.stderr_text = read_all(err_pipe[0]);
-        int status = 0;
-        if (waitpid(pid, &status, 0) < 0)
-            throw std::runtime_error("waitpid() failed");
-        res.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-        return res;
+        std::vector<char *> argv;
+        argv.reserve(args.size() + 1);
+        std::vector<std::string> mutable_args = args;
+        for (std::string &arg : mutable_args)
+            argv.push_back(arg.data());
+        argv.push_back(nullptr);
+        execvp(argv[0], argv.data());
+        _exit(127);
     }
 
-    void write_file(const std::filesystem::path &p, const std::string &content)
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+
+    auto read_all = [](int fd)
     {
-        std::filesystem::create_directories(p.parent_path());
-        std::ofstream out(p, std::ios::binary | std::ios::trunc);
-        assert(out.good());
-        out << content;
-        out.close();
-        assert(out.good());
-    }
+        std::string out;
+        char buf[4096];
+        ssize_t n = 0;
+        while ((n = read(fd, buf, sizeof(buf))) > 0)
+            out.append(buf, static_cast<std::size_t>(n));
+        close(fd);
+        return out;
+    };
+
+    CmdResult res;
+    res.stdout_text = read_all(out_pipe[0]);
+    res.stderr_text = read_all(err_pipe[0]);
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0)
+        throw std::runtime_error("waitpid() failed");
+    res.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return res;
+}
+
+void write_file(const std::filesystem::path &p, const std::string &content)
+{
+    std::filesystem::create_directories(p.parent_path());
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    assert(out.good());
+    out << content;
+    out.close();
+    assert(out.good());
+}
 } // namespace
 
 int main()

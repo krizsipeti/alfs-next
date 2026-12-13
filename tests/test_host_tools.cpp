@@ -13,52 +13,52 @@ using namespace alfs::runner;
 
 namespace
 {
-    /// @brief Throws when @p condition is false (works with NDEBUG builds).
-    /// @param condition Checked condition.
-    /// @param message Failure description.
-    /// @throws std::runtime_error If @p condition is false.
-    void require(bool condition, const std::string &message)
-    {
-        if (!condition)
-            throw std::runtime_error(message);
-    }
+/// @brief Throws when @p condition is false (works with NDEBUG builds).
+/// @param condition Checked condition.
+/// @param message Failure description.
+/// @throws std::runtime_error If @p condition is false.
+void require(bool condition, const std::string &message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
 
-    /// @brief Creates an executable shell script that prints @p output.
-    /// @param directory Directory for the fake program.
-    /// @param name Program name.
-    /// @param output Text printed on every invocation.
-    /// @throws std::runtime_error If the script cannot be written.
-    void fake_program(const fs::path &directory, const std::string &name,
-                      const std::string &output)
-    {
-        const fs::path path = directory / name;
-        std::ofstream script(path);
-        if (!script)
-            throw std::runtime_error("cannot write " + path.string());
-        // printf is a shell builtin: the checks run with only this directory on PATH.
-        script << "#!/bin/sh\nprintf '%s\\n' '" << output << "'\n";
-        script.close();
-        fs::permissions(path, fs::perms::owner_all | fs::perms::group_read |
-                                  fs::perms::group_exec | fs::perms::others_read |
-                                  fs::perms::others_exec);
-    }
+/// @brief Creates an executable shell script that prints @p output.
+/// @param directory Directory for the fake program.
+/// @param name Program name.
+/// @param output Text printed on every invocation.
+/// @throws std::runtime_error If the script cannot be written.
+void fake_program(const fs::path &directory, const std::string &name,
+                  const std::string &output)
+{
+    const fs::path path = directory / name;
+    std::ofstream script(path);
+    if (!script)
+        throw std::runtime_error("cannot write " + path.string());
+    // printf is a shell builtin: the checks run with only this directory on PATH.
+    script << "#!/bin/sh\nprintf '%s\\n' '" << output << "'\n";
+    script.close();
+    fs::permissions(path, fs::perms::owner_all | fs::perms::group_read |
+                              fs::perms::group_exec | fs::perms::others_read |
+                              fs::perms::others_exec);
+}
 
-    /// @brief Finds a result by label and feature.
-    /// @param results Check results.
-    /// @param label Result label.
-    /// @param feature Feature.
-    /// @return Matching result.
-    /// @throws std::runtime_error If missing.
-    const HostCheckResult &result_for(const std::vector<HostCheckResult> &results,
-                                      const std::string &label, ToolFeature feature)
-    {
-        const auto found = std::find_if(results.begin(), results.end(),
-                                        [&](const HostCheckResult &result)
-                                        { return result.label == label && result.feature == feature; });
-        if (found == results.end())
-            throw std::runtime_error("no result for " + label);
-        return *found;
-    }
+/// @brief Finds a result by label and feature.
+/// @param results Check results.
+/// @param label Result label.
+/// @param feature Feature.
+/// @return Matching result.
+/// @throws std::runtime_error If missing.
+const HostCheckResult &result_for(const std::vector<HostCheckResult> &results,
+                                  const std::string &label, ToolFeature feature)
+{
+    const auto found = std::find_if(results.begin(), results.end(),
+                                    [&](const HostCheckResult &result)
+                                    { return result.label == label && result.feature == feature; });
+    if (found == results.end())
+        throw std::runtime_error("no result for " + label);
+    return *found;
+}
 } // namespace
 
 /// @brief Verifies version parsing and the host tool checks with fake programs.

@@ -71,90 +71,90 @@ void collect_text_recursive(
 
 namespace
 {
-    /// @brief Expands nested installation xi:include nodes in one XML tree.
-    /// @param parent Parent node receiving included content.
-    /// @param source_path Path of the XML file containing the include.
-    /// @param entities Entity resolver for included files.
-    /// @param active_includes Include stack used to detect cycles.
-    /// @throws std::runtime_error If an include cannot be read or parsed.
-    void expand_installation_xincludes_recursive(
-        pugi::xml_node parent,
-        const std::filesystem::path &source_path,
-        const EntityResolver &entities,
-        std::set<std::filesystem::path> &active_includes)
+/// @brief Expands nested installation xi:include nodes in one XML tree.
+/// @param parent Parent node receiving included content.
+/// @param source_path Path of the XML file containing the include.
+/// @param entities Entity resolver for included files.
+/// @param active_includes Include stack used to detect cycles.
+/// @throws std::runtime_error If an include cannot be read or parsed.
+void expand_installation_xincludes_recursive(
+    pugi::xml_node parent,
+    const std::filesystem::path &source_path,
+    const EntityResolver &entities,
+    std::set<std::filesystem::path> &active_includes)
+{
+    for (pugi::xml_node child = parent.first_child(); child;)
     {
-        for (pugi::xml_node child = parent.first_child(); child;)
+        pugi::xml_node next = child.next_sibling();
+        std::string_view name = child.name();
+        if (child.type() == pugi::node_element &&
+            (name == "xi:include" || name == "include"))
         {
-            pugi::xml_node next = child.next_sibling();
-            std::string_view name = child.name();
-            if (child.type() == pugi::node_element &&
-                (name == "xi:include" || name == "include"))
+            const std::string href =
+                child.attribute("href").as_string();
+            if (href.empty() || child.attribute("xpointer") ||
+                child.attribute("parse").as_string() ==
+                    std::string_view("text") ||
+                href.find("://") != std::string::npos)
             {
-                const std::string href =
-                    child.attribute("href").as_string();
-                if (href.empty() || child.attribute("xpointer") ||
-                    child.attribute("parse").as_string() ==
-                        std::string_view("text") ||
-                    href.find("://") != std::string::npos)
-                {
-                    child = next;
-                    continue;
-                }
-                const std::filesystem::path included_path =
-                    std::filesystem::weakly_canonical(
-                        source_path.parent_path() / href);
-                if (!std::filesystem::exists(included_path))
-                    throw std::runtime_error(
-                        "Missing XInclude file '" +
-                        included_path.string() + "' referenced from '" +
-                        source_path.string() + "'.");
-                if (!active_includes.insert(included_path).second)
-                    throw std::runtime_error(
-                        "Cyclic XInclude detected for '" +
-                        included_path.string() + "'.");
-                std::ifstream included_file(included_path);
-                if (!included_file)
-                    throw std::runtime_error(
-                        "Failed to read XInclude file '" +
-                        included_path.string() + "'.");
-                std::stringstream included_content;
-                included_content << included_file.rdbuf();
-                if (included_file.bad())
-                    throw std::runtime_error(
-                        "Failed to read XInclude file '" +
-                        included_path.string() + "'.");
-                EntityResolver included_entities = entities;
-                const std::string raw =
-                    included_content.str();
-                included_entities.load_inline_doctype(
-                    raw, included_path.parent_path());
-                pugi::xml_document included_doc;
-                pugi::xml_parse_result result =
-                    included_doc.load_string(
-                        included_entities.expand(raw).c_str());
-                if (!result)
-                    throw std::runtime_error(
-                        "Failed to parse XInclude file '" +
-                        included_path.string() + "': " +
-                        result.description());
-                expand_installation_xincludes_recursive(
-                    included_doc.document_element(),
-                    included_path,
-                    included_entities,
-                    active_includes);
-                parent.insert_copy_before(
-                    included_doc.document_element(), child);
-                parent.remove_child(child);
-                active_includes.erase(included_path);
+                child = next;
+                continue;
             }
-            else
-            {
-                expand_installation_xincludes_recursive(
-                    child, source_path, entities, active_includes);
-            }
-            child = next;
+            const std::filesystem::path included_path =
+                std::filesystem::weakly_canonical(
+                    source_path.parent_path() / href);
+            if (!std::filesystem::exists(included_path))
+                throw std::runtime_error(
+                    "Missing XInclude file '" +
+                    included_path.string() + "' referenced from '" +
+                    source_path.string() + "'.");
+            if (!active_includes.insert(included_path).second)
+                throw std::runtime_error(
+                    "Cyclic XInclude detected for '" +
+                    included_path.string() + "'.");
+            std::ifstream included_file(included_path);
+            if (!included_file)
+                throw std::runtime_error(
+                    "Failed to read XInclude file '" +
+                    included_path.string() + "'.");
+            std::stringstream included_content;
+            included_content << included_file.rdbuf();
+            if (included_file.bad())
+                throw std::runtime_error(
+                    "Failed to read XInclude file '" +
+                    included_path.string() + "'.");
+            EntityResolver included_entities = entities;
+            const std::string raw =
+                included_content.str();
+            included_entities.load_inline_doctype(
+                raw, included_path.parent_path());
+            pugi::xml_document included_doc;
+            pugi::xml_parse_result result =
+                included_doc.load_string(
+                    included_entities.expand(raw).c_str());
+            if (!result)
+                throw std::runtime_error(
+                    "Failed to parse XInclude file '" +
+                    included_path.string() + "': " +
+                    result.description());
+            expand_installation_xincludes_recursive(
+                included_doc.document_element(),
+                included_path,
+                included_entities,
+                active_includes);
+            parent.insert_copy_before(
+                included_doc.document_element(), child);
+            parent.remove_child(child);
+            active_includes.erase(included_path);
         }
+        else
+        {
+            expand_installation_xincludes_recursive(
+                child, source_path, entities, active_includes);
+        }
+        child = next;
     }
+}
 }
 
 std::string expand_installation_xincludes(

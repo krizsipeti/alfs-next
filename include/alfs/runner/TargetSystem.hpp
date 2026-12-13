@@ -5,96 +5,96 @@
 
 namespace alfs::runner
 {
-    /// @brief Kind of root filesystem alfs-next is working on.
-    ///
-    /// @details The two modes share the dependency resolver and the package
-    /// pipeline but differ in how the sandbox, ownership, and file tracking
-    /// work:
-    /// - Staged: a target tree on the build host (for example /mnt/lfs) that is
-    ///   built rootless; ownership is recorded in a map and applied on export.
-    /// - Live: the running system itself (`/`), changed in place by the real
-    ///   root user; no export, no rootless ownership shim, and file tracking
-    ///   skips user data and volatile trees.
-    enum class TargetMode
-    {
-        Staged,
-        Live
-    };
+/// @brief Kind of root filesystem alfs-next is working on.
+///
+/// @details The two modes share the dependency resolver and the package
+/// pipeline but differ in how the sandbox, ownership, and file tracking
+/// work:
+/// - Staged: a target tree on the build host (for example /mnt/lfs) that is
+///   built rootless; ownership is recorded in a map and applied on export.
+/// - Live: the running system itself (`/`), changed in place by the real
+///   root user; no export, no rootless ownership shim, and file tracking
+///   skips user data and volatile trees.
+enum class TargetMode
+{
+    Staged,
+    Live
+};
 
-    /// @brief Returns the textual mode name ("staged" or "live").
-    /// @param mode Target mode.
-    /// @return Stable lower-case name.
+/// @brief Returns the textual mode name ("staged" or "live").
+/// @param mode Target mode.
+/// @return Stable lower-case name.
+/// @throws None.
+[[nodiscard]] std::string_view target_mode_name(TargetMode mode);
+
+/// @brief Tells whether a rootfs path names the host's own root directory.
+///
+/// @param rootfs Candidate root filesystem path (relative paths are resolved).
+/// @return True when the canonical path is `/` (also through symlinks).
+/// @throws std::filesystem::filesystem_error If canonicalization fails.
+[[nodiscard]] bool is_host_root_directory(const std::filesystem::path &rootfs);
+
+/// @brief Validates the combination of the rootfs and the requested mode.
+///
+/// @param rootfs Root filesystem the command will change.
+/// @param live_requested True when the user asked for live mode (`--live`).
+/// @return The validated target mode.
+/// @throws std::runtime_error When a staged command targets `/`, or a live
+///         command targets anything other than `/`.
+[[nodiscard]] TargetMode resolve_target_mode(
+    const std::filesystem::path &rootfs, bool live_requested);
+
+/// @brief Ensures the process can change the running system.
+///
+/// @param effective_uid Effective user ID to check (normally geteuid()).
+/// @throws std::runtime_error Unless @p effective_uid is 0.
+void require_live_privileges(unsigned effective_uid);
+
+/// @brief Returns the per-target state directory (`<rootfs>/var/lib/alfs`).
+///
+/// @param rootfs Target root filesystem.
+/// @return Directory holding installed.json, manifests, and the lock file.
+/// @throws None.
+[[nodiscard]] std::filesystem::path alfs_state_directory(
+    const std::filesystem::path &rootfs);
+
+/// @brief Ensures a target is an existing system before adding packages.
+///
+/// @details Rejects missing or empty targets, which would otherwise start
+/// a fresh bootstrap in the wrong place. A system without an installed
+/// database but with /etc/passwd (for example a hand-built LFS) is
+/// accepted; the caller may warn about it.
+///
+/// @param rootfs Target root filesystem.
+/// @return True when the target carries an alfs-next installed database.
+/// @throws std::runtime_error When the target is not an installed system.
+bool require_existing_system(const std::filesystem::path &rootfs);
+
+/// @brief Exclusive advisory lock on a target's state directory.
+///
+/// @details Serializes build/add/remove runs on the same target so the
+/// installed database and manifests are never written concurrently. The
+/// lock is released when the object is destroyed (or the process exits).
+class TargetLock
+{
+public:
+    /// @brief Acquires the lock without blocking.
+    ///
+    /// @param rootfs Target root filesystem; the state directory is created.
+    /// @throws std::runtime_error When another process holds the lock or
+    ///         the lock file cannot be created.
+    explicit TargetLock(const std::filesystem::path &rootfs);
+    ~TargetLock();
+    TargetLock(const TargetLock &) = delete;
+    TargetLock &operator=(const TargetLock &) = delete;
+
+    /// @brief Returns the lock file path.
+    /// @return Absolute lock file path.
     /// @throws None.
-    [[nodiscard]] std::string_view target_mode_name(TargetMode mode);
+    [[nodiscard]] const std::filesystem::path &path() const { return path_; }
 
-    /// @brief Tells whether a rootfs path names the host's own root directory.
-    ///
-    /// @param rootfs Candidate root filesystem path (relative paths are resolved).
-    /// @return True when the canonical path is `/` (also through symlinks).
-    /// @throws std::filesystem::filesystem_error If canonicalization fails.
-    [[nodiscard]] bool is_host_root_directory(const std::filesystem::path &rootfs);
-
-    /// @brief Validates the combination of the rootfs and the requested mode.
-    ///
-    /// @param rootfs Root filesystem the command will change.
-    /// @param live_requested True when the user asked for live mode (`--live`).
-    /// @return The validated target mode.
-    /// @throws std::runtime_error When a staged command targets `/`, or a live
-    ///         command targets anything other than `/`.
-    [[nodiscard]] TargetMode resolve_target_mode(
-        const std::filesystem::path &rootfs, bool live_requested);
-
-    /// @brief Ensures the process can change the running system.
-    ///
-    /// @param effective_uid Effective user ID to check (normally geteuid()).
-    /// @throws std::runtime_error Unless @p effective_uid is 0.
-    void require_live_privileges(unsigned effective_uid);
-
-    /// @brief Returns the per-target state directory (`<rootfs>/var/lib/alfs`).
-    ///
-    /// @param rootfs Target root filesystem.
-    /// @return Directory holding installed.json, manifests, and the lock file.
-    /// @throws None.
-    [[nodiscard]] std::filesystem::path alfs_state_directory(
-        const std::filesystem::path &rootfs);
-
-    /// @brief Ensures a target is an existing system before adding packages.
-    ///
-    /// @details Rejects missing or empty targets, which would otherwise start
-    /// a fresh bootstrap in the wrong place. A system without an installed
-    /// database but with /etc/passwd (for example a hand-built LFS) is
-    /// accepted; the caller may warn about it.
-    ///
-    /// @param rootfs Target root filesystem.
-    /// @return True when the target carries an alfs-next installed database.
-    /// @throws std::runtime_error When the target is not an installed system.
-    bool require_existing_system(const std::filesystem::path &rootfs);
-
-    /// @brief Exclusive advisory lock on a target's state directory.
-    ///
-    /// @details Serializes build/add/remove runs on the same target so the
-    /// installed database and manifests are never written concurrently. The
-    /// lock is released when the object is destroyed (or the process exits).
-    class TargetLock
-    {
-    public:
-        /// @brief Acquires the lock without blocking.
-        ///
-        /// @param rootfs Target root filesystem; the state directory is created.
-        /// @throws std::runtime_error When another process holds the lock or
-        ///         the lock file cannot be created.
-        explicit TargetLock(const std::filesystem::path &rootfs);
-        ~TargetLock();
-        TargetLock(const TargetLock &) = delete;
-        TargetLock &operator=(const TargetLock &) = delete;
-
-        /// @brief Returns the lock file path.
-        /// @return Absolute lock file path.
-        /// @throws None.
-        [[nodiscard]] const std::filesystem::path &path() const { return path_; }
-
-    private:
-        std::filesystem::path path_;
-        int descriptor_ = -1;
-    };
+private:
+    std::filesystem::path path_;
+    int descriptor_ = -1;
+};
 } // namespace alfs::runner

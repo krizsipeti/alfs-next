@@ -16,70 +16,70 @@ using namespace alfs::runner;
 
 namespace
 {
-    /// @brief Throws when @p condition is false (works with NDEBUG builds).
-    /// @param condition Checked condition.
-    /// @param message Failure description.
-    /// @throws std::runtime_error If @p condition is false.
-    void require(bool condition, const std::string &message)
-    {
-        if (!condition)
-            throw std::runtime_error(message);
-    }
+/// @brief Throws when @p condition is false (works with NDEBUG builds).
+/// @param condition Checked condition.
+/// @param message Failure description.
+/// @throws std::runtime_error If @p condition is false.
+void require(bool condition, const std::string &message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
 
-    /// @brief Writes a text file, creating parent directories.
-    /// @param path File to write.
-    /// @param text Content.
-    /// @throws std::runtime_error If the file cannot be written.
-    void write_file(const fs::path &path, const std::string &text)
-    {
-        fs::create_directories(path.parent_path());
-        std::ofstream output(path, std::ios::binary | std::ios::trunc);
-        if (!output)
-            throw std::runtime_error("cannot write " + path.string());
-        output << text;
-    }
+/// @brief Writes a text file, creating parent directories.
+/// @param path File to write.
+/// @param text Content.
+/// @throws std::runtime_error If the file cannot be written.
+void write_file(const fs::path &path, const std::string &text)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    if (!output)
+        throw std::runtime_error("cannot write " + path.string());
+    output << text;
+}
 
-    /// @brief Reads a file.
-    /// @param path File to read.
-    /// @return Content.
-    /// @throws None.
-    std::string read_file(const fs::path &path)
-    {
-        std::ifstream input(path, std::ios::binary);
-        return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-    }
+/// @brief Reads a file.
+/// @param path File to read.
+/// @return Content.
+/// @throws None.
+std::string read_file(const fs::path &path)
+{
+    std::ifstream input(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+}
 
-    /// @brief Finds a listed member.
-    /// @param members Archive listing.
-    /// @param name Member name.
-    /// @return Member or nullptr.
-    /// @throws None.
-    const ArchiveMemberInfo *member(const std::vector<ArchiveMemberInfo> &members,
-                                    const std::string &name)
-    {
-        const auto found = std::find_if(members.begin(), members.end(),
-                                        [&](const ArchiveMemberInfo &info)
-                                        { return info.name == name || info.name == name + "/"; });
-        return found == members.end() ? nullptr : &*found;
-    }
+/// @brief Finds a listed member.
+/// @param members Archive listing.
+/// @param name Member name.
+/// @return Member or nullptr.
+/// @throws None.
+const ArchiveMemberInfo *member(const std::vector<ArchiveMemberInfo> &members,
+                                const std::string &name)
+{
+    const auto found = std::find_if(members.begin(), members.end(),
+                                    [&](const ArchiveMemberInfo &info)
+                                    { return info.name == name || info.name == name + "/"; });
+    return found == members.end() ? nullptr : &*found;
+}
 
-    /// @brief Tells whether @p action throws std::runtime_error.
-    /// @param action Callable to run.
-    /// @return True when it threw.
-    /// @throws None.
-    template <typename Action>
-    bool throws(Action &&action)
+/// @brief Tells whether @p action throws std::runtime_error.
+/// @param action Callable to run.
+/// @return True when it threw.
+/// @throws None.
+template <typename Action>
+bool throws(Action &&action)
+{
+    try
     {
-        try
-        {
-            action();
-        }
-        catch (const std::runtime_error &)
-        {
-            return true;
-        }
-        return false;
+        action();
     }
+    catch (const std::runtime_error &)
+    {
+        return true;
+    }
+    return false;
+}
 } // namespace
 
 /// @brief Verifies in-process tar writing, listing, extraction, and zstd streams.

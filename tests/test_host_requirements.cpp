@@ -9,27 +9,27 @@
 
 namespace
 {
-    std::filesystem::path make_book(const std::string &script)
-    {
-        const auto root = std::filesystem::temp_directory_path() /
-                          ("alfs-host-requirements-" +
-                           std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        std::filesystem::create_directories(root / "chapter02");
-        std::ofstream xml(root / "chapter02" / "hostreqs.xml");
-        xml << "<!DOCTYPE sect1 [<!ENTITY min-kernel \"5.10\">]>"
-               "<sect1><screen role=\"nodump\"><userinput><literal>"
-            << script
-            << "</literal></userinput></screen></sect1>";
-        assert(xml.good());
-        return root;
-    }
+std::filesystem::path make_book(const std::string &script)
+{
+    const auto root = std::filesystem::temp_directory_path() /
+                      ("alfs-host-requirements-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(root / "chapter02");
+    std::ofstream xml(root / "chapter02" / "hostreqs.xml");
+    xml << "<!DOCTYPE sect1 [<!ENTITY min-kernel \"5.10\">]>"
+           "<sect1><screen role=\"nodump\"><userinput><literal>"
+        << script
+        << "</literal></userinput></screen></sect1>";
+    assert(xml.good());
+    return root;
+}
 
-    void remove_book(const std::filesystem::path &root)
-    {
-        std::error_code error;
-        std::filesystem::remove_all(root, error);
-        assert(!error);
-    }
+void remove_book(const std::filesystem::path &root)
+{
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    assert(!error);
+}
 }
 
 int main()

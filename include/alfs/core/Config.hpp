@@ -7,203 +7,203 @@
 
 namespace alfs::core
 {
-    /// @brief Build-plan system settings type updated by explicit TOML overrides.
-    struct SystemConfig;
+/// @brief Build-plan system settings type updated by explicit TOML overrides.
+struct SystemConfig;
 
-    /// @brief Compiler and linker flags resolved from a build optimization preset.
-    struct OptimizationFlags
-    {
-        /// @brief C compiler flags.
-        std::string cflags;
-        /// @brief C++ compiler flags.
-        std::string cxxflags;
-        /// @brief Linker flags.
-        std::string ldflags;
-        /// @brief Rust compiler flags.
-        std::string rustflags;
-    };
+/// @brief Compiler and linker flags resolved from a build optimization preset.
+struct OptimizationFlags
+{
+    /// @brief C compiler flags.
+    std::string cflags;
+    /// @brief C++ compiler flags.
+    std::string cxxflags;
+    /// @brief Linker flags.
+    std::string ldflags;
+    /// @brief Rust compiler flags.
+    std::string rustflags;
+};
 
-    /// @brief Checks whether a profile name is supported by the planner.
+/// @brief Checks whether a profile name is supported by the planner.
+///
+/// @param profile Profile identifier to validate.
+/// @return True when the profile is supported.
+inline constexpr bool is_supported_profile(std::string_view profile)
+{
+    return profile == "lfs" || profile == "mlfs" || profile == "glfs" ||
+           profile == "blfs-lfs" || profile == "blfs-mlfs" ||
+           profile == "slfs-lfs" || profile == "slfs-mlfs";
+}
+
+/// @brief Checks whether a profile uses the MLFS base book.
+///
+/// @param profile Profile identifier to inspect.
+/// @return True when the profile selects the MLFS base.
+inline constexpr bool profile_uses_mlfs_base(std::string_view profile)
+{
+    return profile == "mlfs" || profile == "glfs" ||
+           profile == "blfs-mlfs" || profile == "slfs-mlfs";
+}
+
+/// @brief Stores distribution, book, build, and system settings loaded from TOML.
+struct DistroConfig
+{
+    std::string name = "custom-lfs";
+    std::string profile = "lfs";
+    std::string target_arch = "x86_64";
+    std::string init_system = "systemd";
+    int jobs = 8;
+    /// @brief Optional persistent directory for verified downloaded source artifacts.
+    std::string cache_dir;
+    /// @brief Optional host directory of prefetched sources checked before any download.
     ///
-    /// @param profile Profile identifier to validate.
-    /// @return True when the profile is supported.
-    inline constexpr bool is_supported_profile(std::string_view profile)
-    {
-        return profile == "lfs" || profile == "mlfs" || profile == "glfs" ||
-               profile == "blfs-lfs" || profile == "blfs-mlfs" ||
-               profile == "slfs-lfs" || profile == "slfs-mlfs";
-    }
+    /// The directory is a local mirror of the sources directory (comparable to the
+    /// `SRC_ARCHIVE` variable of `jhalfs`): every entry is checksum-verified before
+    /// it is copied into the sources directory.
+    std::string source_cache_dir;
 
-    /// @brief Checks whether a profile uses the MLFS base book.
+    /// @brief Original URL prefixes mapped to replacement mirror prefixes.
     ///
-    /// @param profile Profile identifier to inspect.
-    /// @return True when the profile selects the MLFS base.
-    inline constexpr bool profile_uses_mlfs_base(std::string_view profile)
-    {
-        return profile == "mlfs" || profile == "glfs" ||
-               profile == "blfs-mlfs" || profile == "slfs-mlfs";
-    }
+    /// Keys are canonical URL prefixes recorded in the build plan, values are the
+    /// replacement prefixes used first. A failed mirror falls back to the original
+    /// upstream URL automatically, and the longest matching key wins.
+    std::map<std::string, std::string> mirrors;
 
-    /// @brief Stores distribution, book, build, and system settings loaded from TOML.
-    struct DistroConfig
-    {
-        std::string name = "custom-lfs";
-        std::string profile = "lfs";
-        std::string target_arch = "x86_64";
-        std::string init_system = "systemd";
-        int jobs = 8;
-        /// @brief Optional persistent directory for verified downloaded source artifacts.
-        std::string cache_dir;
-        /// @brief Optional host directory of prefetched sources checked before any download.
-        ///
-        /// The directory is a local mirror of the sources directory (comparable to the
-        /// `SRC_ARCHIVE` variable of `jhalfs`): every entry is checksum-verified before
-        /// it is copied into the sources directory.
-        std::string source_cache_dir;
+    // Local directories
+    std::string lfs_dir = "./books/lfs";
+    std::string mlfs_dir = "./books/mlfs";
+    std::string blfs_dir = "./books/blfs";
+    std::string glfs_dir = "./books/glfs";
+    std::string slfs_dir = "./books/slfs";
 
-        /// @brief Original URL prefixes mapped to replacement mirror prefixes.
-        ///
-        /// Keys are canonical URL prefixes recorded in the build plan, values are the
-        /// replacement prefixes used first. A failed mirror falls back to the original
-        /// upstream URL automatically, and the longest matching key wins.
-        std::map<std::string, std::string> mirrors;
+    // Remote Git repositories & optional branches/tags
+    std::string lfs_repo = "https://git.linuxfromscratch.org/lfs.git";
+    std::string mlfs_repo = "https://git.linuxfromscratch.org/lfs.git";
+    std::string blfs_repo = "https://git.linuxfromscratch.org/blfs.git";
+    std::string glfs_repo = "https://github.com/glfs-book/glfs";
+    std::string slfs_repo = "https://github.com/glfs-book/slfs";
 
-        // Local directories
-        std::string lfs_dir = "./books/lfs";
-        std::string mlfs_dir = "./books/mlfs";
-        std::string blfs_dir = "./books/blfs";
-        std::string glfs_dir = "./books/glfs";
-        std::string slfs_dir = "./books/slfs";
+    std::string lfs_branch = "";
+    std::string blfs_branch = "";
+    std::string glfs_branch = "";
+    std::string slfs_branch = "";
+    /// @brief Optional TOML file defining custom packages (custom:<id>).
+    std::string custom_file = "";
 
-        // Remote Git repositories & optional branches/tags
-        std::string lfs_repo = "https://git.linuxfromscratch.org/lfs.git";
-        std::string mlfs_repo = "https://git.linuxfromscratch.org/lfs.git";
-        std::string blfs_repo = "https://git.linuxfromscratch.org/blfs.git";
-        std::string glfs_repo = "https://github.com/glfs-book/glfs";
-        std::string slfs_repo = "https://github.com/glfs-book/slfs";
+    bool include_recommended = true;
+    bool include_optional = false;
+    /// @brief BLFS mail transfer agent selected for the virtual server-mail dependency.
+    std::string mta = "postfix";
+    /// @brief Package test selection: none, critical toolchain packages, or all packages.
+    std::string test_level = "none";
+    /// @brief Legacy mirror of test_level for callers that still use a boolean setting.
+    bool run_tests = false;
+    /// @brief Removes obsolete Libtool archive files after successful chroot package builds.
+    bool del_la_files = false;
+    /// @brief Strips debug symbols from binaries and libraries after the build completes.
+    bool strip_binaries = false;
+    /// @brief Saves a rootfs archive immediately after Chapter 7 setup completes.
+    bool save_temp_system = false;
+    /// @brief Destination path for the temporary Chapter 7 rootfs snapshot.
+    std::string temp_system_output = "./alfs-temp-system.tar.zst";
+    /// @brief Records per-package installed file manifests in logs/manifests/.
+    bool track_files = true;
+    /// @brief File tracking method: "auto", "overlay", or "snapshot".
+    std::string track_method = "auto";
+    /// @brief Binary package output format ("none", "tar.zst", "deb", or "pacman").
+    std::string package_format = "none";
+    /// @brief Output directory for generated binary packages.
+    std::string package_dir = "./packages";
+    /// @brief Optimization preset applied to eligible chroot package builds.
+    std::string optimize_preset = "none";
+    /// @brief Custom C compiler flags used by the custom optimization preset.
+    std::string cflags;
+    /// @brief Custom C++ compiler flags used by the custom optimization preset.
+    std::string cxxflags;
+    /// @brief Custom linker flags used by the custom optimization preset.
+    std::string ldflags;
+    /// @brief Custom Rust compiler flags used by the custom optimization preset.
+    std::string rustflags;
+    /// @brief Output path for the generated disk image.
+    std::string image_output = "./alfs-disk.img";
+    /// @brief Disk image format, either raw or qcow2.
+    std::string image_format = "raw";
+    /// @brief Boot mode, either hybrid, uefi, or bios.
+    std::string image_boot_mode = "hybrid";
+    /// @brief Disk image size, such as auto, 4G, or 8192M.
+    std::string image_size = "auto";
+    /// @brief EFI System Partition size in MiB.
+    std::uint64_t image_esp_size_mb = 256;
+    /// @brief Whether to generate an initramfs when one is missing.
+    bool image_generate_initramfs = true;
+    /// @brief Kernel command line used for the generated image.
+    std::string image_kernel_cmdline = "rw quiet";
 
-        std::string lfs_branch = "";
-        std::string blfs_branch = "";
-        std::string glfs_branch = "";
-        std::string slfs_branch = "";
-        /// @brief Optional TOML file defining custom packages (custom:<id>).
-        std::string custom_file = "";
+    std::string hostname = "lfs";
+    std::string timezone = "UTC";
+    std::string locale = "C.UTF-8";
+    std::string keymap = "us";
+    std::string paper_size = "A4";
+    std::string kernel_config;
+    /// @brief Whether hostname was explicitly present in the loaded TOML.
+    bool hostname_configured = false;
+    /// @brief Whether timezone was explicitly present in the loaded TOML.
+    bool timezone_configured = false;
+    /// @brief Whether locale was explicitly present in the loaded TOML.
+    bool locale_configured = false;
+    /// @brief Whether keymap was explicitly present in the loaded TOML.
+    bool keymap_configured = false;
+    bool kernel_config_configured = false;
+    /// @brief Whether root_device was explicitly present in the loaded TOML.
+    bool root_device_configured = false;
+    /// @brief Whether root_fstype was explicitly present in the loaded TOML.
+    bool root_fstype_configured = false;
+    std::string root_device = "/dev/sda2";
+    std::string root_fstype = "ext4";
+    /// @brief Optional systemd network interface name override.
+    std::string network_device;
+    /// @brief Optional static IPv4 address and prefix override.
+    std::string ip_address;
+    /// @brief Optional static network gateway override.
+    std::string gateway;
+    /// @brief Optional DNS server override.
+    std::string dns_server;
+    /// @brief Optional DNS domain-name override.
+    std::string domain_name;
+    /// @brief Whether network_device was explicitly present in the loaded TOML.
+    bool network_device_configured = false;
+    /// @brief Whether ip_address was explicitly present in the loaded TOML.
+    bool ip_address_configured = false;
+    /// @brief Whether gateway was explicitly present in the loaded TOML.
+    bool gateway_configured = false;
+    /// @brief Whether dns_server was explicitly present in the loaded TOML.
+    bool dns_server_configured = false;
+    /// @brief Whether domain_name was explicitly present in the loaded TOML.
+    bool domain_name_configured = false;
 
-        bool include_recommended = true;
-        bool include_optional = false;
-        /// @brief BLFS mail transfer agent selected for the virtual server-mail dependency.
-        std::string mta = "postfix";
-        /// @brief Package test selection: none, critical toolchain packages, or all packages.
-        std::string test_level = "none";
-        /// @brief Legacy mirror of test_level for callers that still use a boolean setting.
-        bool run_tests = false;
-        /// @brief Removes obsolete Libtool archive files after successful chroot package builds.
-        bool del_la_files = false;
-        /// @brief Strips debug symbols from binaries and libraries after the build completes.
-        bool strip_binaries = false;
-        /// @brief Saves a rootfs archive immediately after Chapter 7 setup completes.
-        bool save_temp_system = false;
-        /// @brief Destination path for the temporary Chapter 7 rootfs snapshot.
-        std::string temp_system_output = "./alfs-temp-system.tar.zst";
-        /// @brief Records per-package installed file manifests in logs/manifests/.
-        bool track_files = true;
-        /// @brief File tracking method: "auto", "overlay", or "snapshot".
-        std::string track_method = "auto";
-        /// @brief Binary package output format ("none", "tar.zst", "deb", or "pacman").
-        std::string package_format = "none";
-        /// @brief Output directory for generated binary packages.
-        std::string package_dir = "./packages";
-        /// @brief Optimization preset applied to eligible chroot package builds.
-        std::string optimize_preset = "none";
-        /// @brief Custom C compiler flags used by the custom optimization preset.
-        std::string cflags;
-        /// @brief Custom C++ compiler flags used by the custom optimization preset.
-        std::string cxxflags;
-        /// @brief Custom linker flags used by the custom optimization preset.
-        std::string ldflags;
-        /// @brief Custom Rust compiler flags used by the custom optimization preset.
-        std::string rustflags;
-        /// @brief Output path for the generated disk image.
-        std::string image_output = "./alfs-disk.img";
-        /// @brief Disk image format, either raw or qcow2.
-        std::string image_format = "raw";
-        /// @brief Boot mode, either hybrid, uefi, or bios.
-        std::string image_boot_mode = "hybrid";
-        /// @brief Disk image size, such as auto, 4G, or 8192M.
-        std::string image_size = "auto";
-        /// @brief EFI System Partition size in MiB.
-        std::uint64_t image_esp_size_mb = 256;
-        /// @brief Whether to generate an initramfs when one is missing.
-        bool image_generate_initramfs = true;
-        /// @brief Kernel command line used for the generated image.
-        std::string image_kernel_cmdline = "rw quiet";
+    std::vector<std::string> selected_packages;
 
-        std::string hostname = "lfs";
-        std::string timezone = "UTC";
-        std::string locale = "C.UTF-8";
-        std::string keymap = "us";
-        std::string paper_size = "A4";
-        std::string kernel_config;
-        /// @brief Whether hostname was explicitly present in the loaded TOML.
-        bool hostname_configured = false;
-        /// @brief Whether timezone was explicitly present in the loaded TOML.
-        bool timezone_configured = false;
-        /// @brief Whether locale was explicitly present in the loaded TOML.
-        bool locale_configured = false;
-        /// @brief Whether keymap was explicitly present in the loaded TOML.
-        bool keymap_configured = false;
-        bool kernel_config_configured = false;
-        /// @brief Whether root_device was explicitly present in the loaded TOML.
-        bool root_device_configured = false;
-        /// @brief Whether root_fstype was explicitly present in the loaded TOML.
-        bool root_fstype_configured = false;
-        std::string root_device = "/dev/sda2";
-        std::string root_fstype = "ext4";
-        /// @brief Optional systemd network interface name override.
-        std::string network_device;
-        /// @brief Optional static IPv4 address and prefix override.
-        std::string ip_address;
-        /// @brief Optional static network gateway override.
-        std::string gateway;
-        /// @brief Optional DNS server override.
-        std::string dns_server;
-        /// @brief Optional DNS domain-name override.
-        std::string domain_name;
-        /// @brief Whether network_device was explicitly present in the loaded TOML.
-        bool network_device_configured = false;
-        /// @brief Whether ip_address was explicitly present in the loaded TOML.
-        bool ip_address_configured = false;
-        /// @brief Whether gateway was explicitly present in the loaded TOML.
-        bool gateway_configured = false;
-        /// @brief Whether dns_server was explicitly present in the loaded TOML.
-        bool dns_server_configured = false;
-        /// @brief Whether domain_name was explicitly present in the loaded TOML.
-        bool domain_name_configured = false;
+    /// @brief Loads distribution settings from a TOML file.
+    ///
+    /// @param path Path to the TOML configuration file.
+    /// @return Parsed settings and explicit-field metadata.
+    /// @throws std::runtime_error If the configuration cannot be parsed.
+    static DistroConfig load_from_file(const std::string &path);
 
-        std::vector<std::string> selected_packages;
+    /// @brief Saves the current settings as TOML and synchronizes the legacy test flag.
+    ///
+    /// @param path Destination path for the configuration file.
+    /// @throws std::runtime_error If test_level is invalid or the file cannot be opened.
+    void save_to_file(const std::string &path);
 
-        /// @brief Loads distribution settings from a TOML file.
-        ///
-        /// @param path Path to the TOML configuration file.
-        /// @return Parsed settings and explicit-field metadata.
-        /// @throws std::runtime_error If the configuration cannot be parsed.
-        static DistroConfig load_from_file(const std::string &path);
+    /// @brief Applies explicitly configured system values to a build plan.
+    ///
+    /// @param system System settings stored in the loaded build plan.
+    void apply_system_overrides(SystemConfig &system) const;
 
-        /// @brief Saves the current settings as TOML and synchronizes the legacy test flag.
-        ///
-        /// @param path Destination path for the configuration file.
-        /// @throws std::runtime_error If test_level is invalid or the file cannot be opened.
-        void save_to_file(const std::string &path);
-
-        /// @brief Applies explicitly configured system values to a build plan.
-        ///
-        /// @param system System settings stored in the loaded build plan.
-        void apply_system_overrides(SystemConfig &system) const;
-
-        /// @brief Resolves the selected optimization preset into four environment flags.
-        ///
-        /// @return Empty, safe, native, or user-supplied compiler and linker flags.
-        /// @throws std::runtime_error If optimize_preset is not a supported value.
-        [[nodiscard]] OptimizationFlags effective_optimization_flags() const;
-    };
+    /// @brief Resolves the selected optimization preset into four environment flags.
+    ///
+    /// @return Empty, safe, native, or user-supplied compiler and linker flags.
+    /// @throws std::runtime_error If optimize_preset is not a supported value.
+    [[nodiscard]] OptimizationFlags effective_optimization_flags() const;
+};
 } // namespace alfs::core

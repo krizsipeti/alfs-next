@@ -21,120 +21,120 @@
 
 namespace
 {
-    struct TemporaryDirectory
+struct TemporaryDirectory
+{
+    std::filesystem::path path;
+
+    TemporaryDirectory()
     {
-        std::filesystem::path path;
+        const auto stamp =
+            std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path() /
+               ("alfs-next-test-manifest-" + std::to_string(stamp));
+        std::filesystem::create_directories(path);
+    }
 
-        TemporaryDirectory()
-        {
-            const auto stamp =
-                std::chrono::steady_clock::now().time_since_epoch().count();
-            path = std::filesystem::temp_directory_path() /
-                   ("alfs-next-test-manifest-" + std::to_string(stamp));
-            std::filesystem::create_directories(path);
-        }
-
-        ~TemporaryDirectory()
-        {
-            std::error_code ec;
-            std::filesystem::remove_all(path, ec);
-        }
-    };
-
-    /// @brief Result of running a child CLI process.
-    struct CliResult
+    ~TemporaryDirectory()
     {
-        int exit_code = -1;
-        std::string stdout_text;
-        std::string stderr_text;
-    };
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
 
-    /// @brief Executes ALFS_BUILDER_PATH with arguments and captures stdout, stderr, and exit code.
-    ///
-    /// @param args Command-line arguments (excluding argv[0]).
-    /// @return Captured exit code, stdout, and stderr.
-    /// @throws std::runtime_error If pipe, fork, or waitpid fails.
-    CliResult run_cli(const std::vector<std::string> &args)
+/// @brief Result of running a child CLI process.
+struct CliResult
+{
+    int exit_code = -1;
+    std::string stdout_text;
+    std::string stderr_text;
+};
+
+/// @brief Executes ALFS_BUILDER_PATH with arguments and captures stdout, stderr, and exit code.
+///
+/// @param args Command-line arguments (excluding argv[0]).
+/// @return Captured exit code, stdout, and stderr.
+/// @throws std::runtime_error If pipe, fork, or waitpid fails.
+CliResult run_cli(const std::vector<std::string> &args)
+{
+    int out_pipe[2];
+    int err_pipe[2];
+    if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0)
+        throw std::runtime_error("pipe() failed in run_cli");
+
+    const pid_t pid = fork();
+    if (pid < 0)
+        throw std::runtime_error("fork() failed in run_cli");
+
+    if (pid == 0)
     {
-        int out_pipe[2];
-        int err_pipe[2];
-        if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0)
-            throw std::runtime_error("pipe() failed in run_cli");
-
-        const pid_t pid = fork();
-        if (pid < 0)
-            throw std::runtime_error("fork() failed in run_cli");
-
-        if (pid == 0)
-        {
-            dup2(out_pipe[1], STDOUT_FILENO);
-            dup2(err_pipe[1], STDERR_FILENO);
-            close(out_pipe[0]);
-            close(out_pipe[1]);
-            close(err_pipe[0]);
-            close(err_pipe[1]);
-
-            std::vector<char *> argv;
-            argv.reserve(args.size() + 2);
-            std::string bin = ALFS_BUILDER_PATH;
-            argv.push_back(bin.data());
-            std::vector<std::string> mutable_args = args;
-            for (std::string &arg : mutable_args)
-                argv.push_back(arg.data());
-            argv.push_back(nullptr);
-
-            execv(bin.c_str(), argv.data());
-            _exit(127);
-        }
-
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(err_pipe[1], STDERR_FILENO);
+        close(out_pipe[0]);
         close(out_pipe[1]);
+        close(err_pipe[0]);
         close(err_pipe[1]);
 
-        auto read_all = [](int fd)
-        {
-            std::string output;
-            char buffer[4096];
-            ssize_t n = 0;
-            while ((n = read(fd, buffer, sizeof(buffer))) > 0)
-                output.append(buffer, static_cast<std::size_t>(n));
-            close(fd);
-            return output;
-        };
+        std::vector<char *> argv;
+        argv.reserve(args.size() + 2);
+        std::string bin = ALFS_BUILDER_PATH;
+        argv.push_back(bin.data());
+        std::vector<std::string> mutable_args = args;
+        for (std::string &arg : mutable_args)
+            argv.push_back(arg.data());
+        argv.push_back(nullptr);
 
-        CliResult result;
-        result.stdout_text = read_all(out_pipe[0]);
-        result.stderr_text = read_all(err_pipe[0]);
-
-        int status = 0;
-        if (waitpid(pid, &status, 0) < 0)
-            throw std::runtime_error("waitpid() failed in run_cli");
-        result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-        return result;
+        execv(bin.c_str(), argv.data());
+        _exit(127);
     }
 
-    const alfs::runner::TrackedFile *find_entry(
-        const alfs::runner::PackageManifest &manifest,
-        const std::string &path)
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+
+    auto read_all = [](int fd)
     {
-        for (const auto &entry : manifest.files)
-        {
-            if (entry.path == path)
-                return &entry;
-        }
-        return nullptr;
-    }
+        std::string output;
+        char buffer[4096];
+        ssize_t n = 0;
+        while ((n = read(fd, buffer, sizeof(buffer))) > 0)
+            output.append(buffer, static_cast<std::size_t>(n));
+        close(fd);
+        return output;
+    };
 
-    void write_text_file(
-        const std::filesystem::path &path,
-        const std::string &content)
+    CliResult result;
+    result.stdout_text = read_all(out_pipe[0]);
+    result.stderr_text = read_all(err_pipe[0]);
+
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0)
+        throw std::runtime_error("waitpid() failed in run_cli");
+    result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return result;
+}
+
+const alfs::runner::TrackedFile *find_entry(
+    const alfs::runner::PackageManifest &manifest,
+    const std::string &path)
+{
+    for (const auto &entry : manifest.files)
     {
-        std::filesystem::create_directories(path.parent_path());
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        assert(out.good());
-        out << content;
-        out.close();
-        assert(out.good());
+        if (entry.path == path)
+            return &entry;
     }
+    return nullptr;
+}
+
+void write_text_file(
+    const std::filesystem::path &path,
+    const std::string &content)
+{
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    assert(out.good());
+    out << content;
+    out.close();
+    assert(out.good());
+}
 } // namespace
 
 int main()

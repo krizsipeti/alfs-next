@@ -19,67 +19,67 @@ using namespace alfs::runner;
 
 namespace
 {
-    /// @brief Throws when @p condition is false (works with NDEBUG builds).
-    /// @param condition Checked condition.
-    /// @param message Failure description.
-    /// @throws std::runtime_error If @p condition is false.
-    void require(bool condition, const std::string &message)
-    {
-        if (!condition)
-            throw std::runtime_error(message);
-    }
+/// @brief Throws when @p condition is false (works with NDEBUG builds).
+/// @param condition Checked condition.
+/// @param message Failure description.
+/// @throws std::runtime_error If @p condition is false.
+void require(bool condition, const std::string &message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
 
-    /// @brief Writes a text file, creating parent directories.
-    /// @param path File to write.
-    /// @param text Content.
-    /// @throws std::runtime_error If the file cannot be written.
-    void write_file(const fs::path &path, const std::string &text)
-    {
-        fs::create_directories(path.parent_path());
-        std::ofstream output(path, std::ios::trunc);
-        if (!output)
-            throw std::runtime_error("cannot write " + path.string());
-        output << text;
-    }
+/// @brief Writes a text file, creating parent directories.
+/// @param path File to write.
+/// @param text Content.
+/// @throws std::runtime_error If the file cannot be written.
+void write_file(const fs::path &path, const std::string &text)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream output(path, std::ios::trunc);
+    if (!output)
+        throw std::runtime_error("cannot write " + path.string());
+    output << text;
+}
 
-    /// @brief Reads a text file.
-    /// @param path File to read.
-    /// @return Content.
-    /// @throws None.
-    std::string read_file(const fs::path &path)
-    {
-        std::ifstream input(path);
-        return std::string((std::istreambuf_iterator<char>(input)),
-                           std::istreambuf_iterator<char>());
-    }
+/// @brief Reads a text file.
+/// @param path File to read.
+/// @return Content.
+/// @throws None.
+std::string read_file(const fs::path &path)
+{
+    std::ifstream input(path);
+    return std::string((std::istreambuf_iterator<char>(input)),
+                       std::istreambuf_iterator<char>());
+}
 
-    /// @brief Creates an overlay whiteout the way the kernel or newer kernels do.
-    /// @param path Upper-layer path.
-    /// @return True when a whiteout could be created here.
-    /// @throws None.
-    bool make_whiteout(const fs::path &path)
-    {
-        fs::create_directories(path.parent_path());
-        if (::mknod(path.c_str(), S_IFCHR | 0000, makedev(0, 0)) == 0)
-            return true;
-        write_file(path, "");
-        if (::setxattr(path.c_str(), "user.overlay.whiteout", "y", 1, 0) == 0)
-            return true;
-        fs::remove(path);
-        return false;
-    }
+/// @brief Creates an overlay whiteout the way the kernel or newer kernels do.
+/// @param path Upper-layer path.
+/// @return True when a whiteout could be created here.
+/// @throws None.
+bool make_whiteout(const fs::path &path)
+{
+    fs::create_directories(path.parent_path());
+    if (::mknod(path.c_str(), S_IFCHR | 0000, makedev(0, 0)) == 0)
+        return true;
+    write_file(path, "");
+    if (::setxattr(path.c_str(), "user.overlay.whiteout", "y", 1, 0) == 0)
+        return true;
+    fs::remove(path);
+    return false;
+}
 
-    /// @brief Finds a merged entry.
-    /// @param entries Merge result.
-    /// @param path In-root path.
-    /// @return Entry or nullptr.
-    /// @throws None.
-    const MergedEntry *find(const std::vector<MergedEntry> &entries, const std::string &path)
-    {
-        const auto it = std::find_if(entries.begin(), entries.end(),
-                                     [&](const MergedEntry &entry) { return entry.path == path; });
-        return it == entries.end() ? nullptr : &*it;
-    }
+/// @brief Finds a merged entry.
+/// @param entries Merge result.
+/// @param path In-root path.
+/// @return Entry or nullptr.
+/// @throws None.
+const MergedEntry *find(const std::vector<MergedEntry> &entries, const std::string &path)
+{
+    const auto it = std::find_if(entries.begin(), entries.end(),
+                                 [&](const MergedEntry &entry) { return entry.path == path; });
+    return it == entries.end() ? nullptr : &*it;
+}
 } // namespace
 
 /// @brief Verifies overlay layer layout, merging, journaling, and manifests.

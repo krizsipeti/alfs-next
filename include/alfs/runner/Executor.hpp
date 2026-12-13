@@ -12,90 +12,90 @@
 
 namespace alfs::runner
 {
-    /// @brief Stores build paths and incremental execution options.
-    struct BuildOptions
-    {
-        std::filesystem::path rootfs_dir = "/mnt/lfs";
-        /// @brief Staged target tree (rootless) or the running system itself.
-        TargetMode target_mode = TargetMode::Staged;
-        std::filesystem::path sources_dir = "/mnt/lfs/sources";
-        std::filesystem::path output_file = "./alfs-rootfs.tar.zst";
-        std::filesystem::path log_dir = "./logs";
-        /// @brief Optional persistent directory for downloaded source artifacts.
-        std::filesystem::path cache_dir;
-        /// @brief Optional host directory of prefetched sources checked before downloads.
-        std::filesystem::path source_cache_dir;
-        /// @brief Original URL prefixes mapped to replacement mirror prefixes.
-        std::map<std::string, std::string> mirrors;
-        int jobs = 4;
-        /// @brief Package test selection: none, critical toolchain packages, or all packages.
-        std::string test_level = "none";
-        /// @brief Legacy shorthand retained for callers that enable all package tests.
-        bool run_tests = false;
-        bool dry_run = false;
-        /// @brief Streams captured package command output to the terminal.
-        bool verbose = false;
-        bool resume = false;
-        bool cascade_rebuild = true;
-        /// @brief Removes obsolete .la files after successful chroot-context packages.
-        bool del_la_files = false;
-        /// @brief Strips debug symbols from binaries and libraries after all packages build.
-        bool strip_binaries = false;
-        /// @brief Saves a rootfs archive immediately after Chapter 7 setup completes.
-        bool save_temp_system = false;
-        /// @brief Destination path for the temporary Chapter 7 rootfs snapshot.
-        std::filesystem::path temp_system_output = "./alfs-temp-system.tar.zst";
-        /// @brief Records per-package installed file manifests.
-        bool track_files = true;
-        /// @brief How installed files are tracked (overlay capture or snapshots).
-        TrackingMethod tracking_method = TrackingMethod::Auto;
-        /// @brief Binary package format to export after chroot package builds.
-        PackageFormat package_format = PackageFormat::None;
-        /// @brief Output directory for generated binary packages.
-        std::filesystem::path package_dir = "./packages";
-        /// @brief C compiler optimization flags for eligible chroot packages.
-        std::string cflags;
-        /// @brief C++ compiler optimization flags for eligible chroot packages.
-        std::string cxxflags;
-        /// @brief Linker optimization flags for eligible chroot packages.
-        std::string ldflags;
-        /// @brief Rust compiler optimization flags for eligible chroot packages.
-        std::string rustflags;
-        /// @brief TOML file listing packages that must use upstream default flags.
-        std::filesystem::path opt_blacklist_path = "rules/opt_blacklist.toml";
-        /// @brief Optional package node to stop before, preserving resumable progress.
-        std::string break_at;
-        /// @brief Package nodes explicitly requested for installation by the caller.
-        std::vector<std::string> explicit_install_packages;
-        /// @brief Package nodes that must rebuild even when a checkpoint is unchanged.
-        std::vector<std::string> reinstall_packages;
-        /// @brief Reuses an existing system and skips host, Chapter 4, and Chapter 7 setup.
-        bool skip_setup = false;
-        /// @brief Skips regenerating the final rootfs archive after the package loop.
-        bool no_export = false;
-    };
+/// @brief Stores build paths and incremental execution options.
+struct BuildOptions
+{
+    std::filesystem::path rootfs_dir = "/mnt/lfs";
+    /// @brief Staged target tree (rootless) or the running system itself.
+    TargetMode target_mode = TargetMode::Staged;
+    std::filesystem::path sources_dir = "/mnt/lfs/sources";
+    std::filesystem::path output_file = "./alfs-rootfs.tar.zst";
+    std::filesystem::path log_dir = "./logs";
+    /// @brief Optional persistent directory for downloaded source artifacts.
+    std::filesystem::path cache_dir;
+    /// @brief Optional host directory of prefetched sources checked before downloads.
+    std::filesystem::path source_cache_dir;
+    /// @brief Original URL prefixes mapped to replacement mirror prefixes.
+    std::map<std::string, std::string> mirrors;
+    int jobs = 4;
+    /// @brief Package test selection: none, critical toolchain packages, or all packages.
+    std::string test_level = "none";
+    /// @brief Legacy shorthand retained for callers that enable all package tests.
+    bool run_tests = false;
+    bool dry_run = false;
+    /// @brief Streams captured package command output to the terminal.
+    bool verbose = false;
+    bool resume = false;
+    bool cascade_rebuild = true;
+    /// @brief Removes obsolete .la files after successful chroot-context packages.
+    bool del_la_files = false;
+    /// @brief Strips debug symbols from binaries and libraries after all packages build.
+    bool strip_binaries = false;
+    /// @brief Saves a rootfs archive immediately after Chapter 7 setup completes.
+    bool save_temp_system = false;
+    /// @brief Destination path for the temporary Chapter 7 rootfs snapshot.
+    std::filesystem::path temp_system_output = "./alfs-temp-system.tar.zst";
+    /// @brief Records per-package installed file manifests.
+    bool track_files = true;
+    /// @brief How installed files are tracked (overlay capture or snapshots).
+    TrackingMethod tracking_method = TrackingMethod::Auto;
+    /// @brief Binary package format to export after chroot package builds.
+    PackageFormat package_format = PackageFormat::None;
+    /// @brief Output directory for generated binary packages.
+    std::filesystem::path package_dir = "./packages";
+    /// @brief C compiler optimization flags for eligible chroot packages.
+    std::string cflags;
+    /// @brief C++ compiler optimization flags for eligible chroot packages.
+    std::string cxxflags;
+    /// @brief Linker optimization flags for eligible chroot packages.
+    std::string ldflags;
+    /// @brief Rust compiler optimization flags for eligible chroot packages.
+    std::string rustflags;
+    /// @brief TOML file listing packages that must use upstream default flags.
+    std::filesystem::path opt_blacklist_path = "rules/opt_blacklist.toml";
+    /// @brief Optional package node to stop before, preserving resumable progress.
+    std::string break_at;
+    /// @brief Package nodes explicitly requested for installation by the caller.
+    std::vector<std::string> explicit_install_packages;
+    /// @brief Package nodes that must rebuild even when a checkpoint is unchanged.
+    std::vector<std::string> reinstall_packages;
+    /// @brief Reuses an existing system and skips host, Chapter 4, and Chapter 7 setup.
+    bool skip_setup = false;
+    /// @brief Skips regenerating the final rootfs archive after the package loop.
+    bool no_export = false;
+};
 
-    /// @brief Executes a build plan in isolated package and system environments.
-    class Executor
-    {
-    public:
-        /// @brief Creates an executor with normalized build paths.
-        ///
-        /// @param opts Build paths and execution options.
-        explicit Executor(BuildOptions opts);
+/// @brief Executes a build plan in isolated package and system environments.
+class Executor
+{
+public:
+    /// @brief Creates an executor with normalized build paths.
+    ///
+    /// @param opts Build paths and execution options.
+    explicit Executor(BuildOptions opts);
 
-        /// @brief Validates and executes the plan, resumes checkpoints, and exports the artifact.
-        ///
-        /// @param plan Build plan to execute.
-        /// @return True when all build steps and the final export succeed.
-        /// @throws std::runtime_error If the plan, checkpoint, or filesystem operation is invalid.
-        bool execute_plan(const core::BuildPlan &plan);
+    /// @brief Validates and executes the plan, resumes checkpoints, and exports the artifact.
+    ///
+    /// @param plan Build plan to execute.
+    /// @return True when all build steps and the final export succeed.
+    /// @throws std::runtime_error If the plan, checkpoint, or filesystem operation is invalid.
+    bool execute_plan(const core::BuildPlan &plan);
 
-    private:
-        bool overlay_tracking_available(const std::vector<std::string> &submounts);
+private:
+    bool overlay_tracking_available(const std::vector<std::string> &submounts);
 
-        BuildOptions opts_;
-        NamespaceJail jail_;
-        std::optional<bool> overlay_supported_;
-    };
+    BuildOptions opts_;
+    NamespaceJail jail_;
+    std::optional<bool> overlay_supported_;
+};
 } // namespace alfs::runner
