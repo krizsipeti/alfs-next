@@ -1,0 +1,528 @@
+#pragma once
+// Internal to src/tui: shared by the ConfigMenu*.cpp files only.
+#include "alfs/core/Config.hpp"
+#include "alfs/core/PackageNode.hpp"
+#include "alfs/tui/ConfigMenu.hpp"
+#include "alfs/tui/PackageBrowserState.hpp"
+
+#include <ftxui/component/component.hpp>
+#include <ftxui/component/component_options.hpp>
+#include <ftxui/component/event.hpp>
+#include <ftxui/component/screen_interactive.hpp>
+#include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/box.hpp>
+#include <ftxui/screen/color.hpp>
+#include <ftxui/screen/terminal.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace alfs::tui
+{
+namespace detail
+{
+/// @brief Midnight Commander style panel blue.
+inline const ftxui::Color kMcBlue = ftxui::Color::RGB(24, 68, 156);
+/// @brief Highlight cyan of focused rows and the top bar.
+inline const ftxui::Color kMcCyan = ftxui::Color::RGB(0, 170, 170);
+/// @brief Background of the active book tab and the filter banner.
+inline const ftxui::Color kMcActiveTab = ftxui::Color::RGB(0, 115, 115);
+/// @brief Frame and separator colour.
+inline const ftxui::Color kMcBorder = ftxui::Color::RGB(135, 215, 255);
+/// @brief Background of buttons and editable fields.
+inline const ftxui::Color kMcInput = ftxui::Color::RGB(16, 48, 116);
+/// @brief Background of unfocused text inputs.
+inline const ftxui::Color kMcInputRecessed = ftxui::Color::RGB(14, 42, 102);
+/// @brief Light cyan used for secondary text.
+inline const ftxui::Color kMcLightCyan = ftxui::Color::RGB(175, 238, 255);
+/// @brief Panel background decorator.
+inline const ftxui::Decorator kMcPanelBackground = ftxui::bgcolor(kMcBlue);
+/// @brief Light frame decorator of the pages.
+inline const ftxui::Decorator kMcFrame = ftxui::borderStyled(ftxui::LIGHT, kMcBorder);
+
+/// @brief Describes how one dependency reference relates to the current selection.
+struct DependencyStatus
+{
+    /// @brief Four-character marker such as `[X] `, `[D] `, `[ ] `, or `[?] `.
+    std::string marker;
+    /// @brief Resolved node ID, or the raw reference when unresolved.
+    std::string label;
+    /// @brief Display colour that matches the package list styling.
+    ftxui::Color color = ftxui::Color::White;
+};
+
+/// @brief Formats an SBU estimate with one decimal place.
+/// @param estimate Estimated Standard Build Units.
+/// @return One-decimal SBU estimate.
+/// @throws None.
+std::string format_sbu_estimate(double estimate);
+
+/// @brief Formats a megabyte estimate using MB or GB display units.
+/// @param estimate_mb Disk-space estimate in megabytes.
+/// @return One-decimal MB or two-decimal GB representation.
+/// @throws None.
+std::string format_disk_estimate(double estimate_mb);
+
+/// @brief Resolves a dependency reference and classifies its selection state.
+/// @param browser Current package selection and dependency-closure state.
+/// @param reference Raw dependency reference from the book.
+/// @param source Package that declares the dependency.
+/// @return Marker, resolved label, and colour for the inspector.
+/// @throws None.
+DependencyStatus classify_dependency(const PackageBrowserState &browser,
+                                     const std::string &reference, const core::PackageNode &source);
+
+/// @brief Builds readable package metadata and dependency details for the info overlay.
+/// @param browser Current package selection and dependency-closure state.
+/// @param package Package whose symbol and source details are displayed.
+/// @return Scrollable lines describing the package and its dependencies.
+/// @throws None.
+std::vector<std::string> format_package_info_lines(const PackageBrowserState &browser,
+                                                   const core::PackageNode &package);
+
+/// @brief Builds the details of one member of a grouped package.
+/// @param browser Current package selection and dependency-closure state.
+/// @param group Grouped package.
+/// @param group_index Index of @p group in the loaded packages.
+/// @param member_index Index of the member within the group.
+/// @return Lines describing the member.
+/// @throws None.
+std::vector<std::string> format_member_info_lines(const PackageBrowserState &browser,
+                                                  const core::PackageNode &group,
+                                                  std::size_t group_index,
+                                                  std::size_t member_index);
+
+/// @brief Renders a menu entry in the Midnight Commander style.
+/// @param state Entry label, focus, and activity.
+/// @return Styled entry.
+/// @throws None.
+ftxui::Element mc_menu_entry(const ftxui::EntryState &state);
+
+/// @brief Renders one tab of the top navigation bar.
+/// @param state Tab label, focus, and activity.
+/// @return Styled tab.
+/// @throws None.
+ftxui::Element mc_book_tab(const ftxui::EntryState &state);
+
+/// @brief Renders the row above or below a scrolled list.
+/// @param active Whether more entries exist in that direction.
+/// @param arrows Arrow glyphs shown when active.
+/// @return Indicator row.
+/// @throws None.
+ftxui::Element render_scroll_indicator(bool active, std::string_view arrows);
+
+/// @brief Returns the display name of a book tab.
+/// @param book_index Zero-based book tab index.
+/// @return Book name such as `LFS`.
+/// @throws None.
+std::string book_display_name(int book_index);
+
+/// @brief Wraps a line at word boundaries.
+/// @param line Text to wrap.
+/// @param width Maximum row width in columns.
+/// @return Wrapped rows.
+/// @throws None.
+std::vector<std::string> wrap_text_rows(std::string_view line, int width);
+
+/// @brief Renders a line wrapped at word boundaries.
+/// @param line Text to wrap.
+/// @param width Maximum row width in columns.
+/// @return Vertical box of the wrapped rows.
+/// @throws None.
+ftxui::Element wrapped_text(std::string_view line, int width);
+
+/// @brief Renders the key-hint bar.
+/// @param hints Key and description pairs.
+/// @return Hint row.
+/// @throws None.
+ftxui::Element render_key_hints(const std::vector<std::pair<std::string, std::string>> &hints);
+
+/// @brief Returns the style of text inputs.
+/// @return Input options.
+/// @throws None.
+ftxui::InputOption mc_input_option();
+
+/// @brief Returns the style of selector rows.
+/// @return Button options.
+/// @throws None.
+ftxui::ButtonOption mc_selector_option();
+
+/// @brief Returns the style of checkboxes.
+/// @return Checkbox options.
+/// @throws None.
+ftxui::CheckboxOption mc_checkbox_option();
+
+/// @brief Returns the style of the Save and Cancel buttons.
+/// @return Button options.
+/// @throws None.
+ftxui::ButtonOption mc_action_button_option();
+
+/// @brief Finds the zero-based choice index or uses the first option as fallback.
+/// @param choices Ordered canonical choice values.
+/// @param selected Currently configured value.
+/// @return Matching choice index, or zero when no match exists.
+/// @throws None.
+int find_choice_index(const std::vector<std::string> &choices, std::string_view selected);
+
+/// @brief Returns a selector's fixed-width row text for the current choice.
+/// @param label Setting name shown before the value.
+/// @param value Human-readable selected option.
+/// @return Compact single-line selector content.
+/// @throws None.
+std::string format_selector_row(std::string_view label, std::string_view value);
+
+/// @brief Renders a labelled text input row of a settings page.
+/// @param label Setting name shown before the input.
+/// @param input Input component to render.
+/// @return Label and input, highlighted while the input has focus.
+/// @throws None.
+ftxui::Element render_input_row(std::string_view label, const ftxui::Component &input);
+} // namespace detail
+
+/// @brief One configurator session: edited values, components, and screen state.
+///
+/// @details The constructor builds the components in phases (choice dialog,
+/// profile controls, package pages, navigation, settings controls and
+/// pages, layout); `run` renders through `render` and dispatches keys
+/// through `handle_event` until the user saves or cancels.
+class ConfigMenu::Session
+{
+public:
+    /// @brief Builds every component for the given configuration.
+    /// @param config Configuration edited by the user.
+    /// @param available_packages Parsed packages available for selection.
+    /// @throws None.
+    Session(core::DistroConfig &config, const std::vector<core::PackageNode> &available_packages);
+
+    Session(const Session &) = delete;
+    Session &operator=(const Session &) = delete;
+
+    /// @brief Runs the interactive loop.
+    /// @return True when the user saved the configuration.
+    /// @throws None.
+    bool run();
+
+private:
+    // Construction phases (ConfigMenu.cpp, ConfigMenuSettings.cpp, ConfigMenuBrowser.cpp).
+    void build_selection_modal();
+    void make_choice_selector(std::string title, std::string label, std::vector<std::string> values,
+                              std::vector<std::string> display_values,
+                              std::vector<std::string> descriptions, int &selected,
+                              std::string &row_text, std::function<void(int)> on_selected,
+                              ftxui::Component &selector, std::function<bool()> enabled = {});
+    void apply_selection_modal_choice();
+    void close_selection_modal();
+    void build_profile_controls();
+    void build_search_box();
+    ftxui::Components build_package_pages();
+    ftxui::Component make_package_page(std::size_t book_index);
+    void activate_package_entry(std::size_t book_index);
+    bool toggle_package_entry(std::size_t book_index);
+    void build_navigation();
+    void activate_top_tab();
+    void build_settings_menu();
+    void focus_settings_main_menu();
+    void build_system_controls();
+    void build_build_controls();
+    void build_optimization_controls();
+    void apply_optimization_preset();
+    void build_settings_back_menus();
+    void build_image_controls();
+    void build_settings_pages();
+    ftxui::Component make_settings_main_page();
+    ftxui::Component make_distribution_page();
+    ftxui::Component make_dependencies_page();
+    ftxui::Component make_build_settings_page();
+    ftxui::Component make_build_layout_page();
+    ftxui::Component make_optimization_page();
+    ftxui::Component make_system_page();
+    ftxui::Component make_kernel_page();
+    ftxui::Component make_image_page();
+    void build_layout();
+
+    // Package browser rendering (ConfigMenuBrowser.cpp).
+    ftxui::Element render_package_page(std::size_t book_index,
+                                       const ftxui::Component &package_menu);
+    ftxui::Element render_package_list(std::size_t book_index,
+                                       const ftxui::Component &package_menu);
+    ftxui::Element render_inspector(std::size_t book_index);
+    ftxui::Elements inspector_lines(std::size_t book_index, int text_width) const;
+    void append_folder_lines(ftxui::Elements &lines, const PackageMenuEntry &entry) const;
+    void append_package_lines(ftxui::Elements &lines, const PackageMenuEntry &entry,
+                              int text_width) const;
+    ftxui::Element package_selection_line(const core::PackageNode &package,
+                                          std::size_t package_index, int text_width) const;
+    void append_dependency_group(ftxui::Elements &lines, const core::PackageNode &package,
+                                 std::string_view title,
+                                 const std::vector<std::string> &dependencies, bool show_when_empty,
+                                 int text_width) const;
+    ftxui::Element render_package_browser();
+
+    // Screen rendering and key handling (ConfigMenuScreen.cpp).
+    ftxui::Element render();
+    ftxui::Element render_too_small(const ftxui::Dimensions &screen_size) const;
+    ftxui::Element render_base_ui(const ftxui::Dimensions &screen_size);
+    ftxui::Element render_quit_dialog(ftxui::Element base_ui) const;
+    ftxui::Element render_search_dialog(ftxui::Element base_ui);
+    ftxui::Element render_selection_dialog(ftxui::Element base_ui);
+    ftxui::Element render_details_view(ftxui::Element base_ui);
+    std::string status_summary(int width) const;
+    [[nodiscard]] bool info_pane_visible() const;
+    [[nodiscard]] bool text_input_focused() const;
+    bool handle_event(const ftxui::Event &event);
+    bool handle_quit_confirm(const ftxui::Event &event);
+    bool handle_selection_modal(const ftxui::Event &event);
+    bool handle_search_modal(const ftxui::Event &event);
+    bool handle_details_view(const ftxui::Event &event);
+    bool handle_settings_back();
+    void handle_browser_escape();
+    bool handle_browser_backspace(const ftxui::Event &event);
+    int requested_tab(const ftxui::Event &event) const;
+    void switch_to_tab(int tab);
+    bool open_details();
+    bool handle_browser_key(const ftxui::Event &event);
+    bool handle_browser_toggles(const ftxui::Event &event);
+    bool handle_folder_arrows(const ftxui::Event &event);
+
+    // Saving (ConfigMenuSave.cpp).
+    bool save_configuration();
+    bool validate_build_settings(std::uint64_t &esp_size_mb);
+    bool validate_selection_settings(int &jobs);
+    void apply_settings(std::uint64_t esp_size_mb, int jobs);
+    void save_and_exit();
+    void cancel_and_exit();
+
+    core::DistroConfig &config_;
+    const std::vector<core::PackageNode> &available_packages_;
+    ftxui::ScreenInteractive screen_ = ftxui::ScreenInteractive::Fullscreen();
+    bool saved_ = false;
+
+    // Screen state.
+    /// @brief The inspector follows the terminal width (shown from 100 columns)
+    ///        until the user toggles it with `i`/F9; from then on the choice sticks.
+    bool show_info_pane_ = true;
+    bool info_pane_auto_ = true;
+    /// @brief Wrapped row count of the full-screen package details view.
+    std::size_t symbol_info_row_count_ = 0;
+    /// @brief Inspector pane scrolling state (rows), reset when the focus moves.
+    int inspector_scroll_ = 0;
+    int inspector_max_scroll_ = 0;
+    std::string inspector_scroll_key_;
+    ftxui::Box inspector_view_box_{};
+    bool show_symbol_info_ = false;
+    bool show_search_modal_ = false;
+    bool show_quit_confirm_ = false;
+    std::vector<std::string> symbol_info_lines_;
+    std::size_t symbol_info_scroll_ = 0;
+    std::string config_error_;
+
+    // Edited text values, copied into the configuration on save.
+    std::string distro_name_ = config_.name;
+    std::string target_arch_ = config_.target_arch;
+    std::string jobs_text_ = std::to_string(config_.jobs);
+    std::string cache_dir_ = config_.cache_dir;
+    std::string source_cache_dir_ = config_.source_cache_dir;
+    std::string image_output_ = config_.image_output;
+    std::string image_size_ = config_.image_size;
+    std::string image_kernel_cmdline_ = config_.image_kernel_cmdline;
+    bool image_generate_initramfs_ = config_.image_generate_initramfs;
+    const core::OptimizationFlags initial_optimization_ = config_.effective_optimization_flags();
+    std::string optimization_cflags_ = initial_optimization_.cflags;
+    std::string optimization_cxxflags_ = initial_optimization_.cxxflags;
+    std::string optimization_ldflags_ = initial_optimization_.ldflags;
+    std::string optimization_rustflags_ = initial_optimization_.rustflags;
+    std::string hostname_ = config_.hostname;
+    std::string timezone_ = config_.timezone;
+    std::string locale_ = config_.locale;
+    std::string keymap_ = config_.keymap;
+    std::string paper_size_ = config_.paper_size;
+    std::string kernel_config_ = config_.kernel_config;
+    std::string root_device_ = config_.root_device;
+    std::string root_fstype_ = config_.root_fstype;
+    std::string network_device_ = config_.network_device;
+    std::string ip_address_ = config_.ip_address;
+    std::string gateway_ = config_.gateway;
+    std::string dns_server_ = config_.dns_server;
+    std::string domain_name_ = config_.domain_name;
+    std::string custom_file_ = config_.custom_file;
+    std::string image_esp_size_text_ = std::to_string(config_.image_esp_size_mb);
+
+    // Choice dialog shared by every selector row.
+    bool show_selection_modal_ = false;
+    std::string selection_modal_title_;
+    std::vector<std::string> selection_modal_entries_;
+    int selected_selection_modal_entry_ = 0;
+    ftxui::Component selection_modal_trigger_;
+    std::function<void(int)> selection_modal_apply_;
+    ftxui::Component selection_modal_events_;
+
+    // Choice values, labels, and descriptions.
+    const ProfileComponents initial_profile_ = decompose_profile(config_.profile);
+    const std::vector<std::string> base_system_values_ = {"lfs", "mlfs"};
+    const std::vector<std::string> base_system_labels_ = {"LFS (64-bit)", "MLFS (multilib)"};
+    const std::vector<std::string> base_system_descriptions_ = {
+        "Single-library 64-bit base system", "Multilib base system for 32-bit compatibility"};
+    const std::vector<std::string> book_focus_values_ = {"base", "blfs", "glfs", "slfs"};
+    const std::vector<std::string> book_focus_labels_ = {"Base Only", "BLFS (Beyond LFS)",
+                                                         "GLFS (Gaming LFS - requires MLFS)",
+                                                         "SLFS (Supplemental LFS)"};
+    const std::vector<std::string> book_focus_descriptions_ = {
+        "Build only the selected LFS or MLFS base", "Add the Beyond Linux From Scratch book",
+        "Gaming-focused book; requires the MLFS base",
+        "Add the Supplemental Linux From Scratch book"};
+    const std::vector<std::string> init_systems_ = {"systemd", "sysv"};
+    const std::vector<std::string> init_system_descriptions_ = {"System and service manager",
+                                                                "Classic SysV init scripts"};
+    const std::vector<std::string> mta_values_ = {"postfix", "sendmail", "exim", ""};
+    const std::vector<std::string> optimization_preset_labels_ = {
+        "none", "safe (-O2)", "native (-O3 -march=native)", "custom"};
+    const std::vector<std::string> optimization_preset_values_ = {"none", "safe", "native",
+                                                                  "custom"};
+    const std::vector<std::string> optimization_preset_descriptions_ = {
+        "Keep upstream default compiler flags", "Conservative -O2 optimization",
+        "Optimize for the current host processor",
+        "Edit CFLAGS, CXXFLAGS, LDFLAGS, and RUSTFLAGS below"};
+    const std::vector<std::string> test_level_values_ = {"none", "critical", "all"};
+    const std::vector<std::string> test_level_labels_ = {"none", "critical (toolchain)", "all"};
+    const std::vector<std::string> test_level_descriptions_ = {
+        "Skip package test suites", "Test core LFS/MLFS toolchain packages",
+        "Run every package test suite"};
+    const std::vector<std::string> package_formats_ = {"none", "tar.zst", "deb", "pacman"};
+    const std::vector<std::string> package_format_descriptions_ = {
+        "Do not create binary packages", "Compressed tar package archives", "Debian packages",
+        "Pacman packages"};
+    const std::vector<std::string> track_methods_ = {"auto", "overlay", "snapshot"};
+    const std::vector<std::string> track_method_descriptions_ = {
+        "Overlay capture when supported, snapshots otherwise",
+        "Capture each package's writes in an overlay (bubblewrap 0.10+)",
+        "Compare rootfs snapshots before and after each package"};
+    const std::vector<std::string> mta_labels_ = {"postfix", "sendmail", "exim", "none"};
+    const std::vector<std::string> mta_descriptions_ = {
+        "Postfix mail transfer agent", "Sendmail mail transfer agent", "Exim mail transfer agent",
+        "Do not select a mail transfer agent"};
+    const std::vector<std::string> image_formats_ = {"raw", "qcow2"};
+    const std::vector<std::string> image_format_descriptions_ = {"Raw disk image",
+                                                                 "QEMU copy-on-write image"};
+    const std::vector<std::string> image_boot_modes_ = {"hybrid", "uefi", "bios"};
+    const std::vector<std::string> image_boot_descriptions_ = {
+        "UEFI and legacy BIOS boot", "UEFI boot only", "Legacy BIOS boot only"};
+
+    // Current choice of every selector row.
+    int selected_base_system_ =
+        detail::find_choice_index(base_system_values_, initial_profile_.base_system);
+    int selected_book_focus_ =
+        detail::find_choice_index(book_focus_values_, initial_profile_.book_focus);
+    int selected_init_system_ = config_.init_system == "sysv" ? 1 : 0;
+    int selected_mta_ = detail::find_choice_index(mta_values_, config_.mta);
+    int selected_optimization_preset_ =
+        detail::find_choice_index(optimization_preset_values_, config_.optimize_preset);
+    int selected_test_level_ = detail::find_choice_index(test_level_values_, config_.test_level);
+    int selected_package_format_ =
+        detail::find_choice_index(package_formats_, config_.package_format);
+    int selected_track_method_ = detail::find_choice_index(track_methods_, config_.track_method);
+    int image_format_index_ = detail::find_choice_index(image_formats_, config_.image_format);
+    int image_boot_mode_index_ =
+        detail::find_choice_index(image_boot_modes_, config_.image_boot_mode);
+
+    // Selector rows and their texts.
+    std::string base_system_selector_text_;
+    std::string book_focus_selector_text_;
+    std::string init_system_selector_text_;
+    std::string mta_selector_text_;
+    std::string optimization_selector_text_;
+    std::string test_level_selector_text_;
+    std::string package_format_selector_text_;
+    std::string track_method_selector_text_;
+    std::string image_format_selector_text_;
+    std::string image_boot_selector_text_;
+    ftxui::Component base_system_selector_;
+    ftxui::Component book_focus_selector_;
+    ftxui::Component init_system_selector_;
+    ftxui::Component mta_selector_;
+    ftxui::Component optimization_preset_selector_;
+    ftxui::Component test_level_selector_;
+    ftxui::Component package_format_selector_;
+    ftxui::Component track_method_selector_;
+    ftxui::Component image_format_selector_;
+    ftxui::Component image_boot_selector_;
+    bool updating_optimization_preset_ = false;
+
+    // Text inputs and checkboxes.
+    ftxui::Component name_input_;
+    ftxui::Component architecture_input_;
+    ftxui::Component custom_file_input_;
+    ftxui::Component jobs_input_;
+    ftxui::Component cache_dir_input_;
+    ftxui::Component source_cache_dir_input_;
+    ftxui::Component hostname_input_;
+    ftxui::Component timezone_input_;
+    ftxui::Component locale_input_;
+    ftxui::Component keymap_input_;
+    ftxui::Component paper_size_input_;
+    ftxui::Component network_device_input_;
+    ftxui::Component ip_address_input_;
+    ftxui::Component gateway_input_;
+    ftxui::Component dns_server_input_;
+    ftxui::Component domain_name_input_;
+    ftxui::Component kernel_config_input_;
+    ftxui::Component root_device_input_;
+    ftxui::Component root_fstype_input_;
+    ftxui::Component toggle_rec_;
+    ftxui::Component toggle_opt_;
+    ftxui::Component toggle_del_la_files_;
+    ftxui::Component toggle_strip_binaries_;
+    ftxui::Component toggle_save_temp_system_;
+    ftxui::Component toggle_track_files_;
+    ftxui::Component track_method_visible_;
+    ftxui::Component package_dir_input_;
+    ftxui::Component temp_system_output_input_;
+    ftxui::Component optimization_cflags_input_;
+    ftxui::Component optimization_cxxflags_input_;
+    ftxui::Component optimization_ldflags_input_;
+    ftxui::Component optimization_rustflags_input_;
+    ftxui::Component image_output_input_;
+    ftxui::Component image_size_input_;
+    ftxui::Component image_esp_size_input_;
+    ftxui::Component image_cmdline_input_;
+    ftxui::Component image_initramfs_checkbox_;
+    /// @brief Every text input; while one has focus, letter shortcuts are typed instead.
+    ftxui::Components text_inputs_;
+
+    // Package browser.
+    PackageBrowserState browser_{available_packages_, config_.selected_packages,
+                                 config_.include_recommended, config_.include_optional,
+                                 config_.mta};
+    int active_book_ = 0;
+    ftxui::Component search_box_;
+    /// @brief Last rendered size of each book's list pane; used to size the
+    ///        scroll window exactly instead of guessing the surrounding chrome.
+    std::array<ftxui::Box, 6> list_pane_boxes_{};
+    ftxui::Component package_tabs_;
+
+    // Navigation and pages.
+    int active_main_page_ = 0;
+    int active_settings_page_ = 0;
+    int last_settings_category_ = 0;
+    int focused_book_ = active_book_;
+    std::vector<std::string> top_navigation_labels_;
+    ftxui::Component book_navigation_;
+    ftxui::Component settings_main_menu_;
+    ftxui::Components settings_category_buttons_;
+    std::array<std::vector<std::string>, 8> settings_back_labels_;
+    std::array<int, 8> settings_back_indexes_ = {};
+    ftxui::Components settings_back_menus_;
+    ftxui::Component settings_pages_;
+    ftxui::Component main_pages_;
+    std::string save_button_label_ = "Save & Exit [F10]";
+    std::string quit_button_label_ = "Cancel [Esc]";
+    ftxui::Component btn_save_;
+    ftxui::Component btn_quit_;
+    ftxui::Component layout_;
+};
+} // namespace alfs::tui

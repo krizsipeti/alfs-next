@@ -16,12 +16,12 @@ Use this workflow when introducing a new setting to any section of `distro.toml`
    - Add the new key with its default value and an explanatory comment under the matching TOML section.
    - Never modify or commit the local git-ignored `distro.toml`.
 
-3. **Integrate into the FTXUI TUI (`src/tui/ConfigMenu.cpp`):**
+3. **Integrate into the FTXUI TUI (`ConfigMenu::Session`, `src/tui/ConfigMenu*.cpp`):**
    - Skip this step for `[mirrors]` (hand-edited only, never a TUI field) and `[selection]` (edited through the package browser).
-   - Create a local state variable (or bind directly to `config.<field>` for boolean toggles) and an FTXUI component (`Input`, `Checkbox`, or `Radiobox` styled with `mc_input_option()`, `mc_checkbox_option()`, or `mc_radiobox_option()`).
-   - Add the component to the appropriate submenu container (`distribution_page_content`, `dependencies_page_content`, `build_settings_page_content`, `build_layout_page_content`, `optimization_page_content`, `system_page_content`, `kernel_page_content`, or `image_page_content`) and render it using `render_input_row` where applicable.
-   - If the control is a text `Input`, register it in the `text_inputs` array so global shortcuts (`1`–`7`, `/`) do not intercept typing.
-   - Validate and persist the value inside `save_configuration`.
+   - Add a `Session` member for the edited value (or bind directly to `config_.<field>` for boolean toggles) and one for the component in `src/tui/ConfigMenuDetail.hpp`, and create the component (`Input`, `Checkbox`, or a selector row from `make_choice_selector`, styled with `mc_input_option()`, `mc_checkbox_option()`, or `mc_selector_option()`) in the matching `build_*_controls` phase of `src/tui/ConfigMenuSettings.cpp`.
+   - Add the component to the container and the renderer of the matching page (`make_distribution_page`, `make_dependencies_page`, `make_build_settings_page`, `make_build_layout_page`, `make_optimization_page`, `make_system_page`, `make_kernel_page`, or `make_image_page`) and render it using `render_input_row` where applicable.
+   - If the control is a text `Input`, register it in `text_inputs_` (`build_layout` in `src/tui/ConfigMenu.cpp`) so global shortcuts (`1`–`7`, `/`) do not intercept typing.
+   - Validate the value in `validate_build_settings` or `validate_selection_settings` and copy it in `apply_settings` (`src/tui/ConfigMenuSave.cpp`).
 
 4. **Wire into `BuildPlan` / `Executor` / CLI (`include/alfs/core/BuildPlan.hpp`, `include/alfs/core/SystemConfig.hpp`, `include/alfs/core/PackageNode.hpp`, `src/core/PackageNode.cpp`, the subcommand files in `src/cli/` (e.g. `BuildCommand.cpp`, `AddCommand.cpp`), `src/runner/Executor.cpp`):**
    - If the option affects plan generation or execution, propagate it from `DistroConfig` to `BuildPlan` or `BuildOptions` (and update `PackageNode::compute_node_hash()` if it changes build outputs).

@@ -17,5 +17,9 @@ public:
     /// @return True when the user confirms the configuration.
     static bool run(core::DistroConfig &config,
                     const std::vector<core::PackageNode> &available_packages);
+
+private:
+    /// @brief One configurator session (defined in src/tui/ConfigMenuDetail.hpp).
+    class Session;
 };
 } // namespace alfs::tui

@@ -129,6 +129,11 @@ endif()
 # --- 5. Terminal User Interface Library ---
 add_library(alfs_tui STATIC
     src/tui/ConfigMenu.cpp
+    src/tui/ConfigMenuBrowser.cpp
+    src/tui/ConfigMenuSave.cpp
+    src/tui/ConfigMenuScreen.cpp
+    src/tui/ConfigMenuSettings.cpp
+    src/tui/ConfigMenuWidgets.cpp
     src/tui/PackageBrowserState.cpp
 )
 target_include_directories(alfs_tui PUBLIC include)

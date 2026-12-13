@@ -1,0 +1,220 @@
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <system_error>
+
+#include "ConfigMenuDetail.hpp"
+
+namespace alfs::tui
+{
+
+/// @brief Validates and copies the edited UI values into the configuration.
+///
+/// @return True when the current settings are valid and saved in memory;
+///         otherwise the error banner shows the first problem.
+/// @throws None.
+bool ConfigMenu::Session::save_configuration()
+{
+    std::uint64_t esp_size_mb = 0;
+    int jobs = 0;
+    if (!validate_build_settings(esp_size_mb) || !validate_selection_settings(jobs))
+    {
+        return false;
+    }
+    apply_settings(esp_size_mb, jobs);
+    config_error_.clear();
+    saved_ = true;
+    return true;
+}
+
+/// @brief Checks the test level, snapshot path, and disk image settings.
+///
+/// @details Also derives `run_tests` from a valid test level, even when a
+/// later check fails.
+///
+/// @param esp_size_mb Receives the parsed ESP size.
+/// @return False with `config_error_` set when a value is invalid.
+/// @throws None.
+bool ConfigMenu::Session::validate_build_settings(std::uint64_t &esp_size_mb)
+{
+    if (config_.test_level != "none" && config_.test_level != "critical" &&
+        config_.test_level != "all")
+    {
+        config_error_ = "Package test level must be none, critical, or all.";
+        return false;
+    }
+    config_.run_tests = config_.test_level != "none";
+    if (config_.temp_system_output.empty())
+    {
+        config_error_ = "Temporary system snapshot path must not be empty.";
+        return false;
+    }
+    const char *esp_end = image_esp_size_text_.data() + image_esp_size_text_.size();
+    const auto esp_parse = std::from_chars(image_esp_size_text_.data(), esp_end, esp_size_mb);
+    if (esp_parse.ec != std::errc{} || esp_parse.ptr != esp_end || esp_size_mb < 33)
+    {
+        config_error_ = "ESP size must be a whole number of at least 33 MiB (FAT32 minimum).";
+        return false;
+    }
+    if (image_format_index_ < 0 || image_format_index_ >= static_cast<int>(image_formats_.size()) ||
+        image_boot_mode_index_ < 0 ||
+        image_boot_mode_index_ >= static_cast<int>(image_boot_modes_.size()))
+    {
+        config_error_ = "Disk image format or boot mode selection is invalid.";
+        return false;
+    }
+    if (image_kernel_cmdline_.find_first_of("\r\n") != std::string::npos ||
+        image_kernel_cmdline_.find('\0') != std::string::npos)
+    {
+        config_error_ = "Kernel command line must not contain newline or NUL characters.";
+        return false;
+    }
+    if (image_output_.empty() || image_size_.empty())
+    {
+        config_error_ = "Disk image output path and size must not be empty.";
+        return false;
+    }
+    if (paper_size_ != "A4" && paper_size_ != "letter")
+    {
+        config_error_ = "Paper size must be either A4 or letter.";
+        return false;
+    }
+    return true;
+}
+
+/// @brief Checks the packaging, tracking, MTA, optimization, and job settings.
+///
+/// @param jobs Receives the parsed job count.
+/// @return False with `config_error_` set when a value is invalid.
+/// @throws None.
+bool ConfigMenu::Session::validate_selection_settings(int &jobs)
+{
+    if (config_.package_format != "none" && config_.package_format != "tar.zst" &&
+        config_.package_format != "deb" && config_.package_format != "pacman")
+    {
+        config_error_ = "Package format must be none, tar.zst, deb, or pacman.";
+        return false;
+    }
+    if (std::find(track_methods_.begin(), track_methods_.end(), config_.track_method) ==
+        track_methods_.end())
+    {
+        config_error_ = "File tracking method must be auto, overlay, or snapshot.";
+        return false;
+    }
+    if (config_.package_format != "none" && !config_.track_files)
+    {
+        config_error_ =
+            "Binary package export requires 'Track installed files per package' to be enabled.";
+        return false;
+    }
+    if (selected_mta_ < 0 || selected_mta_ >= static_cast<int>(mta_values_.size()))
+    {
+        config_error_ = "MTA selection is invalid.";
+        return false;
+    }
+    if (selected_optimization_preset_ < 0 ||
+        selected_optimization_preset_ >= static_cast<int>(optimization_preset_values_.size()))
+    {
+        config_error_ = "Optimization preset selection is invalid.";
+        return false;
+    }
+    const std::array<std::string_view, 4> optimization_values = {
+        optimization_cflags_, optimization_cxxflags_, optimization_ldflags_,
+        optimization_rustflags_};
+    if (std::any_of(optimization_values.begin(), optimization_values.end(),
+                    [](std::string_view value)
+                    {
+                        return value.find_first_of("\r\n") != std::string_view::npos ||
+                               value.find('\0') != std::string_view::npos;
+                    }))
+    {
+        config_error_ = "Optimization flags must not contain newline or NUL characters.";
+        return false;
+    }
+    const char *jobs_end = jobs_text_.data() + jobs_text_.size();
+    const auto parsed_jobs = std::from_chars(jobs_text_.data(), jobs_end, jobs);
+    if (parsed_jobs.ec != std::errc{} || parsed_jobs.ptr != jobs_end || jobs < 1)
+    {
+        config_error_ = "Jobs must be a positive whole number.";
+        return false;
+    }
+    return true;
+}
+
+/// @brief Copies every validated value into the configuration.
+///
+/// @param esp_size_mb Parsed ESP size.
+/// @param jobs Parsed job count.
+/// @throws None.
+void ConfigMenu::Session::apply_settings(std::uint64_t esp_size_mb, int jobs)
+{
+    config_.name = distro_name_;
+    config_.target_arch = target_arch_;
+    config_.custom_file = custom_file_;
+    config_.jobs = jobs;
+    config_.cache_dir = cache_dir_;
+    config_.source_cache_dir = source_cache_dir_;
+    config_.image_output = image_output_;
+    config_.image_format = image_formats_[static_cast<std::size_t>(image_format_index_)];
+    config_.image_boot_mode = image_boot_modes_[static_cast<std::size_t>(image_boot_mode_index_)];
+    config_.image_size = image_size_;
+    config_.image_esp_size_mb = esp_size_mb;
+    config_.image_generate_initramfs = image_generate_initramfs_;
+    config_.image_kernel_cmdline = image_kernel_cmdline_;
+    config_.optimize_preset =
+        optimization_preset_values_[static_cast<std::size_t>(selected_optimization_preset_)];
+    config_.cflags = optimization_cflags_;
+    config_.cxxflags = optimization_cxxflags_;
+    config_.ldflags = optimization_ldflags_;
+    config_.rustflags = optimization_rustflags_;
+    config_.mta = mta_values_[static_cast<std::size_t>(selected_mta_)];
+    config_.hostname = hostname_;
+    config_.timezone = timezone_;
+    config_.locale = locale_;
+    config_.keymap = keymap_;
+    config_.paper_size = paper_size_;
+    config_.kernel_config = kernel_config_;
+    config_.root_device = root_device_;
+    config_.root_fstype = root_fstype_;
+    config_.network_device = network_device_;
+    config_.ip_address = ip_address_;
+    config_.gateway = gateway_;
+    config_.dns_server = dns_server_;
+    config_.domain_name = domain_name_;
+    config_.network_device_configured = true;
+    config_.ip_address_configured = true;
+    config_.gateway_configured = true;
+    config_.dns_server_configured = true;
+    config_.domain_name_configured = true;
+    config_.init_system = init_systems_[static_cast<std::size_t>(selected_init_system_)];
+    config_.profile =
+        compose_profile(base_system_values_[static_cast<std::size_t>(selected_base_system_)],
+                        book_focus_values_[static_cast<std::size_t>(selected_book_focus_)]);
+    config_.selected_packages.assign(browser_.selected_set.begin(), browser_.selected_set.end());
+    std::sort(config_.selected_packages.begin(), config_.selected_packages.end());
+}
+
+/// @brief Saves and leaves the loop, or keeps editing when a value is invalid.
+///
+/// @throws None.
+void ConfigMenu::Session::save_and_exit()
+{
+    if (save_configuration())
+    {
+        screen_.ExitLoopClosure()();
+    }
+}
+
+/// @brief Leaves the loop without saving.
+///
+/// @throws None.
+void ConfigMenu::Session::cancel_and_exit()
+{
+    saved_ = false;
+    screen_.ExitLoopClosure()();
+}
+} // namespace alfs::tui
