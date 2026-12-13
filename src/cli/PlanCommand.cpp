@@ -61,6 +61,7 @@ void copy_system_settings(const core::DistroConfig &config, core::SystemConfig &
     system.kernel_config = config.kernel_config;
     system.root_device = config.root_device;
     system.root_fstype = config.root_fstype;
+    system.network_mode = config.network_mode;
     system.network_device = config.network_device;
     system.ip_address = config.ip_address;
     system.gateway = config.gateway;

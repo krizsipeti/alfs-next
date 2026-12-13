@@ -131,11 +131,14 @@ endif()
 add_library(alfs_tui STATIC
     src/tui/ConfigMenu.cpp
     src/tui/ConfigMenuBrowser.cpp
+    src/tui/ConfigMenuEdit.cpp
+    src/tui/ConfigMenuPages.cpp
     src/tui/ConfigMenuSave.cpp
     src/tui/ConfigMenuScreen.cpp
     src/tui/ConfigMenuSettings.cpp
     src/tui/ConfigMenuWidgets.cpp
     src/tui/PackageBrowserState.cpp
+    src/tui/ValueSetting.cpp
 )
 target_include_directories(alfs_tui PUBLIC include)
 target_link_libraries(alfs_tui

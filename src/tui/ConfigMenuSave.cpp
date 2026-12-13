@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "ConfigMenuDetail.hpp"
 
@@ -49,9 +50,9 @@ bool ConfigMenu::Session::validate_build_settings(std::uint64_t &esp_size_mb)
         return false;
     }
     config_.run_tests = config_.test_level != "none";
-    if (config_.temp_system_output.empty())
+    if (temp_system_output_.empty() || package_dir_.empty())
     {
-        config_error_ = "Temporary system snapshot path must not be empty.";
+        config_error_ = "Snapshot archive and package output paths must not be empty.";
         return false;
     }
     const char *esp_end = image_esp_size_text_.data() + image_esp_size_text_.size();
@@ -191,6 +192,18 @@ bool ConfigMenu::Session::validate_system_settings(detail::ParsedNumbers &number
         config_error_ = "Locale set selection is invalid.";
         return false;
     }
+    if (selected_network_mode_ < 0 ||
+        std::cmp_greater_equal(selected_network_mode_, network_modes_.size()))
+    {
+        config_error_ = "Network configuration selection is invalid.";
+        return false;
+    }
+    if (network_modes_[static_cast<std::size_t>(selected_network_mode_)] == "static" &&
+        ip_address_.empty())
+    {
+        config_error_ = "Static network configuration needs an IP address (Settings -> Network).";
+        return false;
+    }
     return true;
 }
 
@@ -211,6 +224,8 @@ void ConfigMenu::Session::apply_settings(const detail::ParsedNumbers &numbers)
     config_.download_retries = numbers.download_retries;
     config_.download_timeout = numbers.download_timeout;
     config_.keep_build_trees = detail::split_comma_list(keep_build_trees_text_);
+    config_.package_dir = package_dir_;
+    config_.temp_system_output = temp_system_output_;
     config_.image_output = image_output_;
     config_.image_format = image_formats_[static_cast<std::size_t>(image_format_index_)];
     config_.image_boot_mode = image_boot_modes_[static_cast<std::size_t>(image_boot_mode_index_)];
@@ -225,6 +240,21 @@ void ConfigMenu::Session::apply_settings(const detail::ParsedNumbers &numbers)
     config_.ldflags = optimization_ldflags_;
     config_.rustflags = optimization_rustflags_;
     config_.mta = mta_values_[static_cast<std::size_t>(selected_mta_)];
+    apply_system_settings(numbers);
+    config_.init_system = init_systems_[static_cast<std::size_t>(selected_init_system_)];
+    config_.profile =
+        compose_profile(base_system_values_[static_cast<std::size_t>(selected_base_system_)],
+                        book_focus_values_[static_cast<std::size_t>(selected_book_focus_)]);
+    config_.selected_packages.assign(browser_.selected_set.begin(), browser_.selected_set.end());
+    std::ranges::sort(config_.selected_packages);
+}
+
+/// @brief Copies the validated `[system]` values and marks them as configured.
+///
+/// @param numbers Parsed console log level.
+/// @throws None.
+void ConfigMenu::Session::apply_system_settings(const detail::ParsedNumbers &numbers)
+{
     config_.hostname = hostname_;
     config_.timezone = timezone_;
     config_.locale = locale_;
@@ -238,6 +268,8 @@ void ConfigMenu::Session::apply_settings(const detail::ParsedNumbers &numbers)
     config_.kernel_config = kernel_config_;
     config_.root_device = root_device_;
     config_.root_fstype = root_fstype_;
+    config_.network_mode = network_modes_[static_cast<std::size_t>(selected_network_mode_)];
+    config_.network_mode_configured = true;
     config_.network_device = network_device_;
     config_.ip_address = ip_address_;
     config_.gateway = gateway_;
@@ -252,12 +284,6 @@ void ConfigMenu::Session::apply_settings(const detail::ParsedNumbers &numbers)
     config_.console_loglevel_configured = true;
     config_.fstab_file_configured = true;
     config_.domain_name_configured = true;
-    config_.init_system = init_systems_[static_cast<std::size_t>(selected_init_system_)];
-    config_.profile =
-        compose_profile(base_system_values_[static_cast<std::size_t>(selected_base_system_)],
-                        book_focus_values_[static_cast<std::size_t>(selected_book_focus_)]);
-    config_.selected_packages.assign(browser_.selected_set.begin(), browser_.selected_set.end());
-    std::sort(config_.selected_packages.begin(), config_.selected_packages.end());
 }
 
 /// @brief Saves and leaves the loop, or keeps editing when a value is invalid.

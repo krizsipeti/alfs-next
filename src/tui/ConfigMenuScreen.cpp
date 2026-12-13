@@ -47,6 +47,10 @@ Element ConfigMenu::Session::render()
     {
         return render_selection_dialog(std::move(base_ui));
     }
+    if (show_text_modal_)
+    {
+        return render_text_dialog(std::move(base_ui));
+    }
     if (!show_symbol_info_)
     {
         return base_ui;
@@ -306,14 +310,13 @@ bool ConfigMenu::Session::info_pane_visible() const
     return info_pane_auto_ ? Terminal::Size().dimx >= 100 : show_info_pane_;
 }
 
-/// @brief Tells whether a text input has focus, so letter shortcuts must be typed instead.
+/// @brief Tells whether a text field has focus, so letter shortcuts must be typed instead.
 ///
-/// @return True while any text input is focused.
+/// @return True while the text dialog or the search dialog is open.
 /// @throws None.
 bool ConfigMenu::Session::text_input_focused() const
 {
-    return std::any_of(text_inputs_.begin(), text_inputs_.end(),
-                       [](const Component &input) { return input->Focused(); });
+    return show_text_modal_ || show_search_modal_;
 }
 
 /// @brief Handles global configurator shortcuts before forwarding other events.
@@ -327,21 +330,10 @@ bool ConfigMenu::Session::text_input_focused() const
 /// @throws None.
 bool ConfigMenu::Session::handle_event(const Event &event)
 {
-    if (show_quit_confirm_)
+    if (show_quit_confirm_ || show_selection_modal_ || show_text_modal_ || show_search_modal_ ||
+        show_symbol_info_)
     {
-        return handle_quit_confirm(event);
-    }
-    if (show_selection_modal_)
-    {
-        return handle_selection_modal(event);
-    }
-    if (show_search_modal_)
-    {
-        return handle_search_modal(event);
-    }
-    if (show_symbol_info_)
-    {
-        return handle_details_view(event);
+        return handle_dialog_event(event);
     }
     if (event == Event::F10)
     {
@@ -390,6 +382,32 @@ bool ConfigMenu::Session::handle_event(const Event &event)
     return handle_folder_arrows(event);
 }
 
+/// @brief Sends a key to the open dialog or overlay, topmost first.
+///
+/// @param event Key event.
+/// @return True when consumed.
+/// @throws None.
+bool ConfigMenu::Session::handle_dialog_event(const Event &event)
+{
+    if (show_quit_confirm_)
+    {
+        return handle_quit_confirm(event);
+    }
+    if (show_selection_modal_)
+    {
+        return handle_selection_modal(event);
+    }
+    if (show_text_modal_)
+    {
+        return handle_text_modal(event);
+    }
+    if (show_search_modal_)
+    {
+        return handle_search_modal(event);
+    }
+    return handle_details_view(event);
+}
+
 /// @brief Handles keys while the quit confirmation is open.
 ///
 /// @param event Key event.
@@ -416,10 +434,12 @@ bool ConfigMenu::Session::handle_quit_confirm(const Event &event)
     return true;
 }
 
-/// @brief Handles Esc, q, and Space while a choice dialog is open.
+/// @brief Handles every key while a choice dialog is open.
+///
+/// @details Esc and q cancel, Space applies, other keys go to the dialog's menu.
 ///
 /// @param event Key event.
-/// @return True when consumed; other keys go to the dialog's menu.
+/// @return True: the dialog consumes every key.
 /// @throws None.
 bool ConfigMenu::Session::handle_selection_modal(const Event &event)
 {
@@ -433,7 +453,14 @@ bool ConfigMenu::Session::handle_selection_modal(const Event &event)
         apply_selection_modal_choice();
         return true;
     }
-    return false;
+    // The dialog keeps every key: an arrow past the last entry must not move
+    // the focus to the page or to the Save button behind it.
+    if (!selection_modal_events_->Focused())
+    {
+        selection_modal_events_->TakeFocus();
+    }
+    selection_modal_events_->OnEvent(event);
+    return true;
 }
 
 /// @brief Handles Esc, Enter, Down, and Tab while the search dialog is open.

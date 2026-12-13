@@ -4,6 +4,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
+#include "alfs/tui/ValueSetting.hpp"
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/component_options.hpp>
@@ -18,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -189,6 +191,13 @@ std::string join_comma_list(const std::vector<std::string> &values);
 /// @throws None.
 std::vector<std::string> split_comma_list(std::string_view text);
 
+/// @brief Renders a value row: the label and the value, or "(empty text)" when unset.
+/// @param setting Row setting.
+/// @param focused Whether the row has focus.
+/// @return Row element.
+/// @throws None.
+[[nodiscard]] ftxui::Element render_value_row(const ValueSetting &setting, bool focused);
+
 /// @brief Numeric settings parsed while saving.
 struct ParsedNumbers
 {
@@ -199,12 +208,6 @@ struct ParsedNumbers
     int console_loglevel = 0;
 };
 
-/// @brief Renders a labelled text input row of a settings page.
-/// @param label Setting name shown before the input.
-/// @param input Input component to render.
-/// @return Label and input, highlighted while the input has focus.
-/// @throws None.
-ftxui::Element render_input_row(std::string_view label, const ftxui::Component &input);
 } // namespace detail
 
 /// @brief One configurator session: edited values, components, and screen state.
@@ -251,21 +254,45 @@ private:
     void build_settings_menu();
     void focus_settings_main_menu();
     void build_system_controls();
+    void build_network_controls();
+    void build_kernel_controls();
     void build_build_controls();
+    void build_source_controls();
+    void build_output_controls();
+    void build_console_controls();
     void build_optimization_controls();
     void apply_optimization_preset();
     void build_settings_back_menus();
     void build_image_controls();
     void build_settings_pages();
     ftxui::Component make_settings_main_page();
-    ftxui::Component make_distribution_page();
+    ftxui::Component make_profile_page();
     ftxui::Component make_dependencies_page();
-    ftxui::Component make_build_settings_page();
-    ftxui::Component make_build_layout_page();
-    ftxui::Component make_optimization_page();
-    ftxui::Component make_system_page();
+    ftxui::Component make_identity_page();
+    ftxui::Component make_console_page();
+    ftxui::Component make_network_page();
     ftxui::Component make_kernel_page();
+    ftxui::Component make_build_page();
+    ftxui::Component make_sources_page();
+    ftxui::Component make_outputs_page();
     ftxui::Component make_image_page();
+    ftxui::Component make_settings_page(int page, std::string title, ftxui::Components rows,
+                                        std::function<ftxui::Elements()> render_rows);
+
+    // Value rows and their dialogs (ConfigMenuEdit.cpp).
+    ftxui::Component make_value_setting(ValueSetting setting);
+    void open_value_setting(const std::shared_ptr<ValueSetting> &setting,
+                            const ftxui::Component &trigger);
+    void apply_value_choice(const std::shared_ptr<ValueSetting> &setting,
+                            const ftxui::Component &trigger,
+                            const std::vector<ValueChoice> &choices, int index);
+    void open_text_modal(const std::shared_ptr<ValueSetting> &setting,
+                         const ftxui::Component &trigger);
+    void apply_text_modal();
+    void close_text_modal();
+    void build_text_modal();
+    bool handle_text_modal(const ftxui::Event &event);
+    ftxui::Element render_text_dialog(ftxui::Element base_ui);
     void build_layout();
 
     // Package browser rendering (ConfigMenuBrowser.cpp).
@@ -298,6 +325,7 @@ private:
     [[nodiscard]] bool info_pane_visible() const;
     [[nodiscard]] bool text_input_focused() const;
     bool handle_event(const ftxui::Event &event);
+    bool handle_dialog_event(const ftxui::Event &event);
     bool handle_quit_confirm(const ftxui::Event &event);
     bool handle_selection_modal(const ftxui::Event &event);
     bool handle_search_modal(const ftxui::Event &event);
@@ -318,6 +346,7 @@ private:
     bool validate_selection_settings(int &jobs);
     bool validate_system_settings(detail::ParsedNumbers &numbers);
     void apply_settings(const detail::ParsedNumbers &numbers);
+    void apply_system_settings(const detail::ParsedNumbers &numbers);
     void save_and_exit();
     void cancel_and_exit();
 
@@ -368,7 +397,11 @@ private:
     std::string locale_ = config_.locale;
     std::string keymap_ = config_.keymap;
     std::string console_font_ = config_.console_font;
-    std::string console_loglevel_text_ = std::to_string(config_.console_loglevel);
+    // 0 (the kernel default) is shown as an unset value.
+    std::string console_loglevel_text_ =
+        config_.console_loglevel == 0 ? "" : std::to_string(config_.console_loglevel);
+    std::string package_dir_ = config_.package_dir;
+    std::string temp_system_output_ = config_.temp_system_output;
     std::string fstab_file_ = config_.fstab_file;
     std::string secondary_dns_server_ = config_.secondary_dns_server;
     std::string paper_size_ = config_.paper_size;
@@ -442,6 +475,11 @@ private:
     const std::vector<std::string> locale_set_descriptions_ = {
         "make localedata/install-locales (slow, complete)",
         "The book's test locales plus the configured locale"};
+    const std::vector<std::string> network_modes_ = {"none", "dhcp", "static"};
+    const std::vector<std::string> network_mode_labels_ = {"none", "DHCP", "static"};
+    const std::vector<std::string> network_mode_descriptions_ = {
+        "Write no network configuration", "Address, gateway, and DNS from a DHCP server",
+        "Fixed address, gateway, and DNS servers"};
     const std::vector<std::string> image_formats_ = {"raw", "qcow2"};
     const std::vector<std::string> image_format_descriptions_ = {"Raw disk image",
                                                                  "QEMU copy-on-write image"};
@@ -463,6 +501,7 @@ private:
         detail::find_choice_index(package_formats_, config_.package_format);
     int selected_track_method_ = detail::find_choice_index(track_methods_, config_.track_method);
     int selected_locale_set_ = detail::find_choice_index(locale_set_values_, config_.locale_set);
+    int selected_network_mode_ = detail::find_choice_index(network_modes_, config_.network_mode);
     int image_format_index_ = detail::find_choice_index(image_formats_, config_.image_format);
     int image_boot_mode_index_ =
         detail::find_choice_index(image_boot_modes_, config_.image_boot_mode);
@@ -477,6 +516,7 @@ private:
     std::string package_format_selector_text_;
     std::string track_method_selector_text_;
     std::string locale_set_selector_text_;
+    std::string network_mode_selector_text_;
     std::string image_format_selector_text_;
     std::string image_boot_selector_text_;
     ftxui::Component base_system_selector_;
@@ -488,57 +528,63 @@ private:
     ftxui::Component package_format_selector_;
     ftxui::Component track_method_selector_;
     ftxui::Component locale_set_selector_;
+    ftxui::Component network_mode_selector_;
     ftxui::Component image_format_selector_;
     ftxui::Component image_boot_selector_;
-    bool updating_optimization_preset_ = false;
 
-    // Text inputs and checkboxes.
-    ftxui::Component name_input_;
-    ftxui::Component architecture_input_;
-    ftxui::Component custom_file_input_;
-    ftxui::Component jobs_input_;
-    ftxui::Component cache_dir_input_;
-    ftxui::Component source_cache_dir_input_;
-    ftxui::Component download_retries_input_;
-    ftxui::Component download_timeout_input_;
-    ftxui::Component keep_build_trees_input_;
-    ftxui::Component hostname_input_;
-    ftxui::Component timezone_input_;
-    ftxui::Component locale_input_;
-    ftxui::Component keymap_input_;
-    ftxui::Component console_font_input_;
-    ftxui::Component console_loglevel_input_;
-    ftxui::Component fstab_file_input_;
-    ftxui::Component secondary_dns_server_input_;
-    ftxui::Component paper_size_input_;
-    ftxui::Component network_device_input_;
-    ftxui::Component ip_address_input_;
-    ftxui::Component gateway_input_;
-    ftxui::Component dns_server_input_;
-    ftxui::Component domain_name_input_;
-    ftxui::Component kernel_config_input_;
-    ftxui::Component root_device_input_;
-    ftxui::Component root_fstype_input_;
+    // Value rows (each opens a choice or text dialog) and checkboxes.
+    ftxui::Component name_row_;
+    ftxui::Component architecture_row_;
+    ftxui::Component custom_file_row_;
+    ftxui::Component jobs_row_;
+    ftxui::Component cache_dir_row_;
+    ftxui::Component source_cache_dir_row_;
+    ftxui::Component download_retries_row_;
+    ftxui::Component download_timeout_row_;
+    ftxui::Component keep_build_trees_row_;
+    ftxui::Component hostname_row_;
+    ftxui::Component timezone_row_;
+    ftxui::Component locale_row_;
+    ftxui::Component keymap_row_;
+    ftxui::Component console_font_row_;
+    ftxui::Component console_loglevel_row_;
+    ftxui::Component fstab_file_row_;
+    ftxui::Component paper_size_row_;
+    ftxui::Component network_device_row_;
+    ftxui::Component ip_address_row_;
+    ftxui::Component gateway_row_;
+    ftxui::Component dns_server_row_;
+    ftxui::Component secondary_dns_server_row_;
+    ftxui::Component domain_name_row_;
+    ftxui::Component kernel_config_row_;
+    ftxui::Component root_device_row_;
+    ftxui::Component root_fstype_row_;
     ftxui::Component toggle_rec_;
     ftxui::Component toggle_opt_;
     ftxui::Component toggle_del_la_files_;
     ftxui::Component toggle_strip_binaries_;
     ftxui::Component toggle_save_temp_system_;
     ftxui::Component toggle_track_files_;
-    ftxui::Component track_method_visible_;
-    ftxui::Component package_dir_input_;
-    ftxui::Component temp_system_output_input_;
-    ftxui::Component optimization_cflags_input_;
-    ftxui::Component optimization_cxxflags_input_;
-    ftxui::Component optimization_ldflags_input_;
-    ftxui::Component optimization_rustflags_input_;
-    ftxui::Component image_output_input_;
-    ftxui::Component image_size_input_;
-    ftxui::Component image_esp_size_input_;
-    ftxui::Component image_cmdline_input_;
+    ftxui::Component package_dir_row_;
+    ftxui::Component temp_system_output_row_;
+    ftxui::Component optimization_cflags_row_;
+    ftxui::Component optimization_cxxflags_row_;
+    ftxui::Component optimization_ldflags_row_;
+    ftxui::Component optimization_rustflags_row_;
+    ftxui::Component image_output_row_;
+    ftxui::Component image_size_row_;
+    ftxui::Component image_esp_size_row_;
+    ftxui::Component image_cmdline_row_;
     ftxui::Component image_initramfs_checkbox_;
-    /// @brief Every text input; while one has focus, letter shortcuts are typed instead.
-    ftxui::Components text_inputs_;
+
+    // Text dialog of value rows (ConfigMenuEdit.cpp).
+    bool show_text_modal_ = false;
+    std::string text_modal_buffer_;
+    int text_modal_cursor_ = 0;
+    std::string text_modal_error_;
+    std::shared_ptr<ValueSetting> text_modal_setting_;
+    ftxui::Component text_modal_trigger_;
+    ftxui::Component text_modal_input_;
 
     // Package browser.
     PackageBrowserState browser_{available_packages_, config_.selected_packages,
@@ -560,8 +606,8 @@ private:
     ftxui::Component book_navigation_;
     ftxui::Component settings_main_menu_;
     ftxui::Components settings_category_buttons_;
-    std::array<std::vector<std::string>, 8> settings_back_labels_;
-    std::array<int, 8> settings_back_indexes_ = {};
+    std::array<std::vector<std::string>, 10> settings_back_labels_;
+    std::array<int, 10> settings_back_indexes_ = {};
     ftxui::Components settings_back_menus_;
     ftxui::Component settings_pages_;
     ftxui::Component main_pages_;

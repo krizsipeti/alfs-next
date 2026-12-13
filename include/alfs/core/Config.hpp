@@ -181,7 +181,13 @@ struct DistroConfig
     bool root_fstype_configured = false;
     std::string root_device = "/dev/sda2";
     std::string root_fstype = "ext4";
-    /// @brief Optional systemd network interface name override.
+    /// @brief Network configuration the target gets: "none", "dhcp", or "static".
+    ///
+    /// When the key is missing, "static" is assumed if `ip_address` is set.
+    std::string network_mode = "none";
+    /// @brief Whether network_mode was present or inferred from `ip_address`.
+    bool network_mode_configured = false;
+    /// @brief Optional network interface name override.
     std::string network_device;
     /// @brief Optional static IPv4 address and prefix override.
     std::string ip_address;

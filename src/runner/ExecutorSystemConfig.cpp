@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <sstream>
 #include <stdexcept>
@@ -23,6 +24,10 @@ namespace alfs::runner
 
 namespace
 {
+/// @brief Tells whether a path exists, counting dangling symbolic links.
+/// @param path Path to inspect without following a final link.
+/// @return True when any directory entry exists at the path.
+/// @throws std::runtime_error If the entry cannot be inspected.
 bool has_path_entry(const std::filesystem::path &path)
 {
     std::error_code ec;
@@ -35,6 +40,10 @@ bool has_path_entry(const std::filesystem::path &path)
     return status.type() != std::filesystem::file_type::not_found;
 }
 
+/// @brief Creates a file with the given contents unless an entry already exists there.
+/// @param path File to create; missing parent directories are created.
+/// @param contents File contents.
+/// @throws std::runtime_error If the file cannot be inspected or written.
 void write_file_if_missing(const std::filesystem::path &path, const std::string &contents)
 {
     if (has_path_entry(path))
@@ -107,91 +116,124 @@ bool replace_file_placeholders(const std::filesystem::path &path,
     return true;
 }
 
+/// @brief Lists the book's example network values and their configured replacements.
+///
+/// @details The DNS line comes before the gateway: the book's example uses one
+/// address for both.
+///
+/// @param system System settings with the network values.
+/// @return Placeholder and replacement pairs, in replacement order.
+/// @throws None.
+std::vector<std::pair<std::string, std::string>>
+network_placeholder_replacements(const core::SystemConfig &system)
+{
+    std::vector<std::pair<std::string, std::string>> replacements;
+    if (!system.network_device.empty())
+        replacements.emplace_back("<network-device-name>", system.network_device);
+    if (!system.ip_address.empty())
+    {
+        replacements.emplace_back("192.168.0.2/24", system.ip_address);
+        replacements.emplace_back("192.168.0.2", system.ip_address);
+    }
+    if (!system.dns_server.empty())
+    {
+        std::string dns_lines = "DNS=" + system.dns_server;
+        if (!system.secondary_dns_server.empty())
+            dns_lines += "\nDNS=" + system.secondary_dns_server;
+        replacements.emplace_back("DNS=192.168.0.1", dns_lines);
+    }
+    if (!system.gateway.empty())
+        replacements.emplace_back("192.168.0.1", system.gateway);
+    return replacements;
+}
+
+/// @brief Replaces placeholders in every `.network` file of the target's systemd-networkd.
+/// @param rootfs Target root filesystem.
+/// @param replacements Placeholder and replacement pairs.
+/// @throws std::runtime_error If the directory cannot be listed or a file cannot be updated.
+void replace_network_file_placeholders(
+    const std::filesystem::path &rootfs,
+    const std::vector<std::pair<std::string, std::string>> &replacements)
+{
+    const std::filesystem::path network_directory = rootfs / "etc" / "systemd" / "network";
+    std::error_code directory_error;
+    const std::filesystem::file_status directory_status =
+        std::filesystem::symlink_status(network_directory, directory_error);
+    if (directory_error == std::errc::no_such_file_or_directory)
+        return;
+    if (directory_error)
+        throw std::runtime_error("Unable to inspect systemd network directory " +
+                                 network_directory.string() + ": " + directory_error.message());
+    if (!std::filesystem::is_directory(directory_status))
+        return;
+    std::filesystem::directory_iterator current(
+        network_directory, std::filesystem::directory_options::none, directory_error);
+    if (directory_error)
+        throw std::runtime_error("Unable to list systemd network directory " +
+                                 network_directory.string() + ": " + directory_error.message());
+    const std::filesystem::directory_iterator end;
+    while (current != end)
+    {
+        if (current->path().extension() == ".network")
+            (void)replace_file_placeholders(current->path(), replacements);
+        current.increment(directory_error);
+        if (directory_error)
+            throw std::runtime_error("Unable to continue listing systemd network directory " +
+                                     network_directory.string() + ": " + directory_error.message());
+    }
+}
+
+/// @brief Replaces the book's DNS and domain placeholders in the target's /etc/resolv.conf.
+/// @param rootfs Target root filesystem.
+/// @param system System settings with the DNS values.
+/// @throws std::runtime_error If the file cannot be updated.
+void replace_resolver_placeholders(const std::filesystem::path &rootfs,
+                                   const core::SystemConfig &system)
+{
+    std::vector<std::pair<std::string, std::string>> replacements;
+    if (!system.dns_server.empty())
+    {
+        replacements.emplace_back("192.168.0.1", system.dns_server);
+        replacements.emplace_back("<IP address of your primary nameserver>", system.dns_server);
+    }
+    if (!system.secondary_dns_server.empty())
+        replacements.emplace_back("<IP address of your secondary nameserver>",
+                                  system.secondary_dns_server);
+    if (!system.domain_name.empty())
+        replacements.emplace_back("<Your Domain Name>", system.domain_name);
+    if (!replacements.empty())
+        (void)replace_file_placeholders(rootfs / "etc" / "resolv.conf", replacements);
+}
+
 /// @brief Applies configured systemd network values to standard book placeholders.
+///
+/// @details Nothing changes in DHCP mode, where the DHCP server provides the
+/// values. A static mode writes its own `.network` file with real addresses,
+/// so only the "none" mode rewrites `.network` files.
 ///
 /// @param rootfs Target root filesystem containing generated network files.
 /// @param plan Plan metadata and optional network values.
-/// @return None.
 /// @throws std::runtime_error If a target network file cannot be inspected or updated.
 void apply_systemd_network_overrides(const std::filesystem::path &rootfs,
                                      const core::BuildPlan &plan)
 {
-    if (plan.init_system != "systemd")
-        return;
-
     const core::SystemConfig &system = plan.system;
-    std::vector<std::pair<std::string, std::string>> network_replacements;
-    if (!system.network_device.empty())
-        network_replacements.emplace_back("<network-device-name>", system.network_device);
-    if (!system.ip_address.empty())
+    if (plan.init_system != "systemd" || system.network_mode == "dhcp")
+        return;
+    if (system.network_mode == "none")
     {
-        network_replacements.emplace_back("192.168.0.2/24", system.ip_address);
-        network_replacements.emplace_back("192.168.0.2", system.ip_address);
+        const auto replacements = network_placeholder_replacements(system);
+        if (!replacements.empty())
+            replace_network_file_placeholders(rootfs, replacements);
     }
-    if (!system.dns_server.empty())
-    {
-        // Before the gateway: the book's example uses one address for both.
-        std::string dns_lines = "DNS=" + system.dns_server;
-        if (!system.secondary_dns_server.empty())
-            dns_lines += "\nDNS=" + system.secondary_dns_server;
-        network_replacements.emplace_back("DNS=192.168.0.1", dns_lines);
-    }
-    if (!system.gateway.empty())
-        network_replacements.emplace_back("192.168.0.1", system.gateway);
-
-    if (!network_replacements.empty())
-    {
-        const std::filesystem::path network_directory = rootfs / "etc" / "systemd" / "network";
-        std::error_code directory_error;
-        const std::filesystem::file_status directory_status =
-            std::filesystem::symlink_status(network_directory, directory_error);
-        if (directory_error != std::errc::no_such_file_or_directory && directory_error)
-        {
-            throw std::runtime_error("Unable to inspect systemd network directory " +
-                                     network_directory.string() + ": " + directory_error.message());
-        }
-        if (!directory_error && std::filesystem::is_directory(directory_status))
-        {
-            std::filesystem::directory_iterator current(
-                network_directory, std::filesystem::directory_options::none, directory_error);
-            if (directory_error)
-                throw std::runtime_error("Unable to list systemd network directory " +
-                                         network_directory.string() + ": " +
-                                         directory_error.message());
-            const std::filesystem::directory_iterator end;
-            while (current != end)
-            {
-                if (current->path().extension() == ".network")
-                {
-                    (void)replace_file_placeholders(current->path(), network_replacements);
-                }
-                current.increment(directory_error);
-                if (directory_error)
-                    throw std::runtime_error(
-                        "Unable to continue listing systemd network directory " +
-                        network_directory.string() + ": " + directory_error.message());
-            }
-        }
-    }
-
-    std::vector<std::pair<std::string, std::string>> resolver_replacements;
-    if (!system.dns_server.empty())
-    {
-        resolver_replacements.emplace_back("192.168.0.1", system.dns_server);
-        resolver_replacements.emplace_back("<IP address of your primary nameserver>",
-                                           system.dns_server);
-    }
-    if (!system.secondary_dns_server.empty())
-        resolver_replacements.emplace_back("<IP address of your secondary nameserver>",
-                                           system.secondary_dns_server);
-    if (!system.domain_name.empty())
-        resolver_replacements.emplace_back("<Your Domain Name>", system.domain_name);
-    if (!resolver_replacements.empty())
-    {
-        (void)replace_file_placeholders(rootfs / "etc" / "resolv.conf", resolver_replacements);
-    }
+    replace_resolver_placeholders(rootfs, system);
 }
 
+/// @brief Tells whether /etc/hosts holds only the generated localhost entries.
+/// @param path Hosts file.
+/// @param hostname Host name allowed after `127.0.0.1 localhost`.
+/// @return True when only the IPv4 and IPv6 localhost lines (and comments) are present.
+/// @throws None.
 bool is_default_hosts_file(const std::filesystem::path &path, const std::string &hostname)
 {
     std::ifstream input(path);
@@ -226,6 +268,10 @@ bool is_default_hosts_file(const std::filesystem::path &path, const std::string 
     return !input.bad() && has_ipv4_localhost && has_ipv6_localhost;
 }
 
+/// @brief Quotes a value for os-release and lsb-release, escaping backslashes and quotes.
+/// @param value Raw value.
+/// @return Double-quoted value.
+/// @throws std::runtime_error If the value contains a line break.
 std::string os_release_quoted(std::string_view value)
 {
     std::string escaped;
@@ -241,6 +287,10 @@ std::string os_release_quoted(std::string_view value)
     return "\"" + escaped + "\"";
 }
 
+/// @brief Turns a distribution name into an os-release ID (lowercase letters, digits, dashes).
+/// @param name Distribution name.
+/// @return ID, or `custom-lfs` when nothing usable remains.
+/// @throws None.
 std::string release_id(std::string_view name)
 {
     std::string result;
@@ -259,7 +309,8 @@ std::string release_id(std::string_view name)
 /// @brief Writes the DNS servers for the target's resolver when one is configured.
 ///
 /// @details SysV systems get a static /etc/resolv.conf, systemd systems a
-/// systemd-resolved drop-in. Existing files are left alone.
+/// systemd-resolved drop-in. Existing files are left alone. In DHCP mode the
+/// DHCP server provides the DNS servers, so nothing is written.
 ///
 /// @param etc Target /etc directory.
 /// @param plan Plan with the init system and DNS settings.
@@ -267,7 +318,7 @@ std::string release_id(std::string_view name)
 void write_resolver_configuration(const std::filesystem::path &etc, const core::BuildPlan &plan)
 {
     const core::SystemConfig &system = plan.system;
-    if (system.dns_server.empty())
+    if (system.dns_server.empty() || system.network_mode == "dhcp")
         return;
     if (plan.init_system == "systemd")
     {
@@ -287,6 +338,120 @@ void write_resolver_configuration(const std::filesystem::path &etc, const core::
     if (!system.secondary_dns_server.empty())
         contents += "nameserver " + system.secondary_dns_server + "\n";
     write_file_if_missing(etc / "resolv.conf", contents);
+}
+
+/// @brief Checks the network values that end up in file names and config files.
+/// @param system System settings.
+/// @throws std::runtime_error If the device or an address has unexpected characters.
+void validate_network_values(const core::SystemConfig &system)
+{
+    const auto has_other_than = [](const std::string &value, std::string_view allowed)
+    {
+        return std::ranges::any_of(value,
+                                   [allowed](char ch)
+                                   {
+                                       return std::isalnum(static_cast<unsigned char>(ch)) == 0 &&
+                                              allowed.find(ch) == std::string_view::npos;
+                                   });
+    };
+    if (has_other_than(system.network_device, "_.:-"))
+        throw std::runtime_error(
+            "Configured network device must contain only letters, digits, and _ . : -");
+    for (const std::string *address :
+         {&system.ip_address, &system.gateway, &system.dns_server, &system.secondary_dns_server})
+    {
+        if (has_other_than(*address, ".:/"))
+            throw std::runtime_error("Configured network address '" + *address +
+                                     "' must contain only digits, letters, and . : /");
+    }
+}
+
+/// @brief Writes a systemd-networkd file for a DHCP or static network.
+/// @param etc Target /etc directory.
+/// @param system System settings with the network mode and values.
+/// @throws std::runtime_error If the file cannot be written.
+void write_networkd_configuration(const std::filesystem::path &etc,
+                                  const core::SystemConfig &system)
+{
+    const std::filesystem::path directory = etc / "systemd" / "network";
+    // Without a device name, match every wired interface.
+    const std::string match =
+        "[Match]\nName=" + (system.network_device.empty() ? "en* eth*" : system.network_device) +
+        "\n\n";
+    if (system.network_mode == "dhcp")
+    {
+        write_file_if_missing(directory / "10-eth-dhcp.network",
+                              match + "[Network]\nDHCP=ipv4\n\n[DHCPv4]\nUseDomains=true\n");
+        return;
+    }
+    std::string address = system.ip_address;
+    if (address.find('/') == std::string::npos)
+        address += "/24";
+    std::string contents = match + "[Network]\nAddress=" + address + "\n";
+    if (!system.gateway.empty())
+        contents += "Gateway=" + system.gateway + "\n";
+    for (const std::string *server : {&system.dns_server, &system.secondary_dns_server})
+    {
+        if (!server->empty())
+            contents += "DNS=" + *server + "\n";
+    }
+    if (!system.domain_name.empty())
+        contents += "Domains=" + system.domain_name + "\n";
+    write_file_if_missing(directory / "10-eth-static.network", contents);
+}
+
+/// @brief Writes a SysV bootscript interface file for a DHCP or static network.
+///
+/// @details DHCP uses the BLFS `dhcpcd` service; a warning names the
+/// missing package when the plan does not build it.
+///
+/// @param etc Target /etc directory.
+/// @param plan Plan with the network mode and values.
+/// @throws std::runtime_error If the file cannot be written.
+void write_sysv_network_configuration(const std::filesystem::path &etc, const core::BuildPlan &plan)
+{
+    const core::SystemConfig &system = plan.system;
+    const std::string device = system.network_device.empty() ? "eth0" : system.network_device;
+    std::string contents = "ONBOOT=yes\nIFACE=" + device + "\n";
+    if (system.network_mode == "dhcp")
+    {
+        contents += "SERVICE=\"dhcpcd\"\nDHCP_START=\"-b -q\"\nDHCP_STOP=\"-k\"\n";
+        const bool has_dhcpcd = std::ranges::any_of(plan.nodes, [](const auto &entry)
+                                                    { return entry.first.ends_with(":dhcpcd"); });
+        if (!has_dhcpcd)
+            std::cerr << "[WARN] SysV DHCP networking needs the BLFS dhcpcd package and its "
+                         "bootscript; select blfs:dhcpcd\n";
+    }
+    else
+    {
+        const std::size_t slash = system.ip_address.find('/');
+        contents += "SERVICE=ipv4-static\nIP=" + system.ip_address.substr(0, slash) + "\n";
+        if (!system.gateway.empty())
+            contents += "GATEWAY=" + system.gateway + "\n";
+        contents +=
+            "PREFIX=" +
+            (slash == std::string::npos ? std::string("24") : system.ip_address.substr(slash + 1)) +
+            "\n";
+    }
+    write_file_if_missing(etc / "sysconfig" / ("ifconfig." + device), contents);
+}
+
+/// @brief Writes the network configuration for the configured network mode.
+/// @param etc Target /etc directory.
+/// @param plan Plan with the init system and network settings.
+/// @throws std::runtime_error If the settings are unusable or a file cannot be written.
+void write_network_configuration(const std::filesystem::path &etc, const core::BuildPlan &plan)
+{
+    const core::SystemConfig &system = plan.system;
+    validate_network_values(system);
+    if (system.network_mode != "dhcp" && system.network_mode != "static")
+        return;
+    if (system.network_mode == "static" && system.ip_address.empty())
+        throw std::runtime_error("Static networking needs a configured IP address.");
+    if (plan.init_system == "systemd")
+        write_networkd_configuration(etc, system);
+    else
+        write_sysv_network_configuration(etc, plan);
 }
 
 /// @brief Writes the console keymap, font, and kernel console log level.
@@ -360,6 +525,10 @@ void install_fstab_file(const std::filesystem::path &etc, const std::string &fst
                                  error.message());
 }
 
+/// @brief Escapes spaces, tabs, and backslashes in an fstab field as octal sequences.
+/// @param value Raw field.
+/// @return Escaped field.
+/// @throws None.
 std::string fstab_field(std::string_view value)
 {
     std::string escaped;
@@ -376,48 +545,64 @@ std::string fstab_field(std::string_view value)
     }
     return escaped;
 }
-} // namespace
-
-namespace detail
+/// @brief System identity values with the defaults applied.
+struct EffectiveSystem
 {
-/// @brief Creates missing Chapter 9-10 files and applies configured systemd network values.
-///
-/// @param rootfs Target root filesystem being prepared.
-/// @param plan Plan containing system identity and network settings.
-/// @return None.
-/// @throws std::runtime_error If configuration values are unsafe or files cannot be written.
-void write_system_configuration(const std::filesystem::path &rootfs, const core::BuildPlan &plan)
-{
-    const std::filesystem::path canonical_rootfs = std::filesystem::weakly_canonical(rootfs);
-    if (canonical_rootfs == canonical_rootfs.root_path())
-        throw std::runtime_error(
-            "Refusing to write target system configuration into the host root directory.");
+    /// @brief Host name, `lfs` by default.
+    std::string hostname;
+    /// @brief Relative zoneinfo name, `UTC` by default.
+    std::string timezone;
+    /// @brief LANG value, `C.UTF-8` by default.
+    std::string locale;
+    /// @brief Console keymap, `us` by default.
+    std::string keymap;
+    /// @brief Device of /, `/dev/sda2` by default.
+    std::string root_device;
+    /// @brief Filesystem type of /, `ext4` by default.
+    std::string root_fstype;
+};
 
-    const core::SystemConfig &system = plan.system;
-    const std::string hostname = system.hostname.empty() ? "lfs" : system.hostname;
-    const std::string timezone = system.timezone.empty() ? "UTC" : system.timezone;
-    const std::string locale = system.locale.empty() ? "C.UTF-8" : system.locale;
-    const std::string keymap = system.keymap.empty() ? "us" : system.keymap;
-    const std::string root_device = system.root_device.empty() ? "/dev/sda2" : system.root_device;
-    const std::string root_fstype = system.root_fstype.empty() ? "ext4" : system.root_fstype;
-    const std::filesystem::path timezone_relative(timezone);
+/// @brief Applies the defaults to the configured identity values.
+/// @param system Configured system settings.
+/// @return Values to write.
+/// @throws None.
+EffectiveSystem effective_system(const core::SystemConfig &system)
+{
+    const auto value_or = [](const std::string &value, const char *fallback)
+    {
+        return value.empty() ? std::string(fallback) : value;
+    };
+    return {.hostname = value_or(system.hostname, "lfs"),
+            .timezone = value_or(system.timezone, "UTC"),
+            .locale = value_or(system.locale, "C.UTF-8"),
+            .keymap = value_or(system.keymap, "us"),
+            .root_device = value_or(system.root_device, "/dev/sda2"),
+            .root_fstype = value_or(system.root_fstype, "ext4")};
+}
+
+/// @brief Rejects values that would break the generated files or escape the rootfs.
+/// @param effective Identity values with defaults.
+/// @param system Configured system settings with the network values.
+/// @throws std::runtime_error If the timezone is not a relative path, the hostname has
+///         unexpected characters, or a value spans several lines.
+void validate_system_values(const EffectiveSystem &effective, const core::SystemConfig &system)
+{
+    const std::filesystem::path timezone_relative(effective.timezone);
     if (timezone_relative.is_absolute() ||
-        std::any_of(timezone_relative.begin(), timezone_relative.end(),
-                    [](const std::filesystem::path &part) { return part == ".."; }))
+        std::ranges::any_of(timezone_relative,
+                            [](const std::filesystem::path &part) { return part == ".."; }))
         throw std::runtime_error("Configured timezone must be a relative zoneinfo path.");
-    const std::filesystem::path zoneinfo =
-        rootfs / "usr" / "share" / "zoneinfo" / timezone_relative;
-    if (std::any_of(hostname.begin(), hostname.end(),
-                    [](unsigned char ch) { return !std::isalnum(ch) && ch != '-' && ch != '.'; }))
+    if (std::ranges::any_of(effective.hostname, [](unsigned char ch)
+                            { return std::isalnum(ch) == 0 && ch != '-' && ch != '.'; }))
         throw std::runtime_error(
             "Configured hostname must contain only letters, digits, dots, and hyphens.");
     for (const auto &[value, name] :
-         {std::pair<std::string_view, std::string_view>{hostname, "hostname"},
-          {timezone, "timezone"},
-          {locale, "locale"},
-          {keymap, "keymap"},
-          {root_device, "root device"},
-          {root_fstype, "root filesystem type"},
+         {std::pair<std::string_view, std::string_view>{effective.hostname, "hostname"},
+          {effective.timezone, "timezone"},
+          {effective.locale, "locale"},
+          {effective.keymap, "keymap"},
+          {effective.root_device, "root device"},
+          {effective.root_fstype, "root filesystem type"},
           {system.network_device, "network device"},
           {system.ip_address, "IP address"},
           {system.gateway, "gateway"},
@@ -428,9 +613,64 @@ void write_system_configuration(const std::filesystem::path &rootfs, const core:
         if (value.find_first_of("\r\n") != std::string_view::npos)
             throw std::runtime_error("Configured " + std::string(name) + " must be single-line.");
     }
+}
 
-    const std::filesystem::path etc = rootfs / "etc";
-    write_file_if_missing(etc / "hostname", hostname + "\n");
+/// @brief Writes /etc/hosts, or rewrites it while it is still a generated default.
+/// @param etc Target /etc directory.
+/// @param hostname Host name to list for 127.0.1.1.
+/// @throws std::runtime_error If the file cannot be inspected or written.
+void write_hosts_file(const std::filesystem::path &etc, const std::string &hostname)
+{
+    const std::filesystem::path hosts = etc / "hosts";
+    const std::string contents = "127.0.0.1 localhost\n"
+                                 "127.0.1.1 " +
+                                 hostname +
+                                 "\n"
+                                 "::1 localhost\n";
+    if (!has_path_entry(hosts))
+    {
+        write_file_if_missing(hosts, contents);
+        return;
+    }
+    std::error_code status_error;
+    const auto status = std::filesystem::symlink_status(hosts, status_error);
+    if (status_error)
+        throw std::runtime_error("Unable to inspect hosts file " + hosts.string() + ": " +
+                                 status_error.message());
+    if (status.type() != std::filesystem::file_type::regular ||
+        !is_default_hosts_file(hosts, hostname))
+        return;
+    std::ofstream output(hosts, std::ios::binary | std::ios::trunc);
+    if (!output)
+        throw std::runtime_error("Unable to update default " + hosts.string() + ".");
+    output << contents;
+    output.close();
+    if (!output)
+        throw std::runtime_error("Failed while writing " + hosts.string() + ".");
+}
+
+/// @brief Writes /etc/os-release and /etc/lsb-release when missing.
+/// @param etc Target /etc directory.
+/// @param plan Plan with the distribution name and profile.
+/// @throws std::runtime_error If a file cannot be written.
+void write_release_files(const std::filesystem::path &etc, const core::BuildPlan &plan)
+{
+    const std::string description = os_release_quoted(plan.distro_name + " (" + plan.profile + ")");
+    write_file_if_missing(etc / "os-release", "NAME=" + os_release_quoted(plan.distro_name) + "\n" +
+                                                  "ID=" + release_id(plan.distro_name) + "\n" +
+                                                  "PRETTY_NAME=" + description + "\n");
+    write_file_if_missing(etc / "lsb-release",
+                          "DISTRIB_ID=" + os_release_quoted(plan.distro_name) + "\n" +
+                              "DISTRIB_RELEASE=\"rolling\"\n" +
+                              "DISTRIB_CODENAME=" + os_release_quoted(plan.profile) + "\n" +
+                              "DISTRIB_DESCRIPTION=" + description + "\n");
+}
+
+/// @brief Writes /etc/profile, /etc/shells, and /etc/inputrc when missing.
+/// @param etc Target /etc directory.
+/// @throws std::runtime_error If a file cannot be written.
+void write_shell_files(const std::filesystem::path &etc)
+{
     write_file_if_missing(etc / "profile", "if [ -d /etc/profile.d ]; then\n"
                                            "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
                                            "    if [ -r \"$_alfs_profile\" ]; then\n"
@@ -439,49 +679,6 @@ void write_system_configuration(const std::filesystem::path &rootfs, const core:
                                            "  done\n"
                                            "  unset _alfs_profile\n"
                                            "fi\n");
-
-    const std::filesystem::path hosts = etc / "hosts";
-    const std::string hosts_contents = "127.0.0.1 localhost\n"
-                                       "127.0.1.1 " +
-                                       hostname +
-                                       "\n"
-                                       "::1 localhost\n";
-    if (!has_path_entry(hosts))
-        write_file_if_missing(hosts, hosts_contents);
-    else
-    {
-        std::error_code status_error;
-        const auto status = std::filesystem::symlink_status(hosts, status_error);
-        if (status_error)
-            throw std::runtime_error("Unable to inspect hosts file " + hosts.string() + ": " +
-                                     status_error.message());
-        if (status.type() == std::filesystem::file_type::regular &&
-            is_default_hosts_file(hosts, hostname))
-        {
-            std::ofstream output(hosts, std::ios::binary | std::ios::trunc);
-            if (!output)
-                throw std::runtime_error("Unable to update default " + hosts.string() + ".");
-            output << hosts_contents;
-            output.close();
-            if (!output)
-                throw std::runtime_error("Failed while writing " + hosts.string() + ".");
-        }
-    }
-
-    write_file_if_missing(etc / "locale.conf", "LANG=" + locale + "\n");
-    write_console_configuration(etc, plan, keymap, locale);
-    write_resolver_configuration(etc, plan);
-    write_file_if_missing(etc / "os-release",
-                          "NAME=" + os_release_quoted(plan.distro_name) + "\n" +
-                              "ID=" + release_id(plan.distro_name) + "\n" + "PRETTY_NAME=" +
-                              os_release_quoted(plan.distro_name + " (" + plan.profile + ")") +
-                              "\n");
-    write_file_if_missing(
-        etc / "lsb-release",
-        "DISTRIB_ID=" + os_release_quoted(plan.distro_name) + "\n" +
-            "DISTRIB_RELEASE=\"rolling\"\n" +
-            "DISTRIB_CODENAME=" + os_release_quoted(plan.profile) + "\n" + "DISTRIB_DESCRIPTION=" +
-            os_release_quoted(plan.distro_name + " (" + plan.profile + ")") + "\n");
     write_file_if_missing(etc / "shells", "/bin/sh\n"
                                           "/bin/bash\n");
     write_file_if_missing(etc / "inputrc", "set bell-style none\n"
@@ -490,26 +687,76 @@ void write_system_configuration(const std::filesystem::path &rootfs, const core:
                                            "set convert-meta off\n"
                                            "set output-meta on\n"
                                            "set completion-ignore-case on\n");
+}
+
+/// @brief Installs the configured fstab file, or generates /etc/fstab when missing.
+/// @param etc Target /etc directory.
+/// @param system Configured system settings with the optional fstab file.
+/// @param effective Root device and type with defaults.
+/// @throws std::runtime_error If a file cannot be copied or written.
+void write_fstab(const std::filesystem::path &etc, const core::SystemConfig &system,
+                 const EffectiveSystem &effective)
+{
     if (!system.fstab_file.empty())
         install_fstab_file(etc, system.fstab_file);
     write_file_if_missing(
         etc / "fstab",
         "# file system  mount-point  type     options                 dump fsck\n" +
-            fstab_field(root_device) + "  /         " + fstab_field(root_fstype) +
-            "  defaults                1    1\n" +
+            fstab_field(effective.root_device) + "  /         " +
+            fstab_field(effective.root_fstype) + "  defaults                1    1\n" +
             "proc            /proc        proc     nosuid,noexec,nodev     0    0\n"
             "sysfs           /sys         sysfs    nosuid,noexec,nodev     0    0\n"
             "devpts          /dev/pts     devpts   gid=5,mode=620          0    0\n"
             "tmpfs           /run         tmpfs    defaults                0    0\n"
             "devtmpfs        /dev         devtmpfs mode=0755,nosuid        0    0\n");
+}
 
+/// @brief Links /etc/localtime to the zone file when both the link is missing and the zone exists.
+/// @param rootfs Target root filesystem.
+/// @param timezone Relative zoneinfo name, already validated.
+/// @throws std::filesystem::filesystem_error If the link cannot be created.
+void link_localtime(const std::filesystem::path &rootfs, const std::string &timezone)
+{
+    const std::filesystem::path etc = rootfs / "etc";
     const std::filesystem::path localtime = etc / "localtime";
-    if (!has_path_entry(localtime) && std::filesystem::exists(zoneinfo))
-    {
-        std::filesystem::create_directories(etc);
-        std::filesystem::create_symlink(
-            std::filesystem::path("/usr/share/zoneinfo") / timezone_relative, localtime);
-    }
+    if (has_path_entry(localtime) ||
+        !std::filesystem::exists(rootfs / "usr" / "share" / "zoneinfo" / timezone))
+        return;
+    std::filesystem::create_directories(etc);
+    std::filesystem::create_symlink(std::filesystem::path("/usr/share/zoneinfo") / timezone,
+                                    localtime);
+}
+} // namespace
+
+namespace detail
+{
+/// @brief Creates missing Chapter 9-10 files and applies configured systemd network values.
+///
+/// @param rootfs Target root filesystem being prepared.
+/// @param plan Plan containing system identity and network settings.
+/// @throws std::runtime_error If configuration values are unsafe or files cannot be written.
+void write_system_configuration(const std::filesystem::path &rootfs, const core::BuildPlan &plan)
+{
+    const std::filesystem::path canonical_rootfs = std::filesystem::weakly_canonical(rootfs);
+    if (canonical_rootfs == canonical_rootfs.root_path())
+        throw std::runtime_error(
+            "Refusing to write target system configuration into the host root directory.");
+
+    const core::SystemConfig &system = plan.system;
+    const EffectiveSystem effective = effective_system(system);
+    validate_system_values(effective, system);
+
+    const std::filesystem::path etc = rootfs / "etc";
+    write_file_if_missing(etc / "hostname", effective.hostname + "\n");
+    write_hosts_file(etc, effective.hostname);
+    write_file_if_missing(etc / "locale.conf", "LANG=" + effective.locale + "\n");
+    write_console_configuration(etc, plan, effective.keymap, effective.locale);
+    write_resolver_configuration(etc, plan);
+    write_network_configuration(etc, plan);
+    write_release_files(etc, plan);
+    write_shell_files(etc);
+    write_fstab(etc, system, effective);
+    link_localtime(rootfs, effective.timezone);
     apply_systemd_network_overrides(rootfs, plan);
 }
 } // namespace detail

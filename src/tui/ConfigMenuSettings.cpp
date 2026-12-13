@@ -1,10 +1,11 @@
 #include <ftxui/component/component.hpp>
 #include <ftxui/dom/elements.hpp>
 
+#include <algorithm>
 #include <cstddef>
-#include <filesystem>
 #include <string>
-#include <system_error>
+#include <thread>
+#include <vector>
 
 #include "ConfigMenuDetail.hpp"
 
@@ -13,34 +14,201 @@ namespace alfs::tui
 using namespace ftxui;
 using namespace detail;
 
-/// @brief Creates the System & Locale and Kernel & Storage text inputs.
+namespace
+{
+/// @brief Presets of a DNS server row.
+/// @return Common public DNS servers.
+/// @throws None.
+std::vector<ValueChoice> dns_choices()
+{
+    return {{"1.1.1.1", "Cloudflare"}, {"9.9.9.9", "Quad9"}, {"8.8.8.8", "Google"}};
+}
+} // namespace
+
+/// @brief Creates the identity and locale rows.
 ///
 /// @throws None.
 void ConfigMenu::Session::build_system_controls()
 {
-    hostname_input_ = Input(&hostname_, "hostname", mc_input_option());
-    timezone_input_ = Input(&timezone_, "Region/City", mc_input_option());
-    locale_input_ = Input(&locale_, "C.UTF-8", mc_input_option());
-    keymap_input_ = Input(&keymap_, "us", mc_input_option());
-    console_font_input_ = Input(&console_font_, "Lat2-Terminus16", mc_input_option());
-    console_loglevel_input_ = Input(&console_loglevel_text_, "0 = default", mc_input_option());
+    name_row_ = make_value_setting({.label = "Distribution name",
+                                    .title = "DISTRIBUTION NAME",
+                                    .value = &distro_name_,
+                                    .hint = "Shown in /etc/os-release and /etc/lsb-release."});
+    hostname_row_ = make_value_setting({.label = "Hostname",
+                                        .title = "HOSTNAME",
+                                        .value = &hostname_,
+                                        .hint = "Written to /etc/hostname and /etc/hosts.",
+                                        .validate = characters_validator(".-", "The hostname")});
+    timezone_row_ = make_value_setting(
+        {.label = "Timezone",
+         .title = "SELECT TIMEZONE",
+         .value = &timezone_,
+         .choices = with_host_value({{"UTC", "Coordinated Universal Time"},
+                                     {"Europe/Budapest", "Hungary"},
+                                     {"Europe/London", "United Kingdom"},
+                                     {"Europe/Berlin", "Germany"},
+                                     {"America/New_York", "US Eastern"},
+                                     {"America/Los_Angeles", "US Pacific"},
+                                     {"Asia/Tokyo", "Japan"}},
+                                    host_timezone()),
+         .hint = "A zoneinfo name such as Europe/Budapest (see /usr/share/zoneinfo).",
+         .validate = characters_validator("/_-+", "The timezone")});
+    locale_row_ =
+        make_value_setting({.label = "Locale",
+                            .title = "SELECT LOCALE",
+                            .value = &locale_,
+                            .choices = with_host_value({{"C.UTF-8", "Language-neutral UTF-8"},
+                                                        {"en_US.UTF-8", "English (United States)"},
+                                                        {"en_GB.UTF-8", "English (United Kingdom)"},
+                                                        {"de_DE.UTF-8", "German"},
+                                                        {"fr_FR.UTF-8", "French"},
+                                                        {"hu_HU.UTF-8", "Hungarian"}},
+                                                       host_locale()),
+                            .hint = "LANG value such as hu_HU.UTF-8, written to /etc/locale.conf.",
+                            .validate = characters_validator("_.@-", "The locale")});
     make_choice_selector("SELECT LOCALE SET", "Glibc locales", locale_set_values_,
                          locale_set_labels_, locale_set_descriptions_, selected_locale_set_,
                          locale_set_selector_text_, {}, locale_set_selector_);
-    paper_size_input_ = Input(&paper_size_, "A4 or letter", mc_input_option());
-    network_device_input_ = Input(&network_device_, "enp0s3 or eth0", mc_input_option());
-    ip_address_input_ = Input(&ip_address_, "192.168.1.10/24", mc_input_option());
-    gateway_input_ = Input(&gateway_, "192.168.1.1", mc_input_option());
-    dns_server_input_ = Input(&dns_server_, "1.1.1.1", mc_input_option());
-    secondary_dns_server_input_ = Input(&secondary_dns_server_, "9.9.9.9", mc_input_option());
-    domain_name_input_ = Input(&domain_name_, "localdomain", mc_input_option());
-    kernel_config_input_ = Input(&kernel_config_, "/path/to/.config", mc_input_option());
-    root_device_input_ = Input(&root_device_, "/dev/sda2", mc_input_option());
-    root_fstype_input_ = Input(&root_fstype_, "ext4", mc_input_option());
-    fstab_file_input_ = Input(&fstab_file_, "/path/to/fstab (optional)", mc_input_option());
+    paper_size_row_ = make_value_setting({.label = "Paper size",
+                                          .title = "SELECT PAPER SIZE",
+                                          .value = &paper_size_,
+                                          .choices = {{"A4", "ISO A4"}, {"letter", "US Letter"}},
+                                          .allow_custom = false});
 }
 
-/// @brief Creates the dependency toggles and the build, tracking, and packaging controls.
+/// @brief Creates the console keymap, font, and log level rows.
+///
+/// @throws None.
+void ConfigMenu::Session::build_console_controls()
+{
+    keymap_row_ = make_value_setting({.label = "Console keymap",
+                                      .title = "SELECT CONSOLE KEYMAP",
+                                      .value = &keymap_,
+                                      .choices = {{"us", "US English"},
+                                                  {"uk", "United Kingdom"},
+                                                  {"de-latin1", "German"},
+                                                  {"fr", "French"},
+                                                  {"hu", "Hungarian"}},
+                                      .hint = "A kbd keymap name (see /usr/share/keymaps).",
+                                      .validate = characters_validator("_.-", "The keymap")});
+    console_font_row_ =
+        make_value_setting({.label = "Console font",
+                            .title = "SELECT CONSOLE FONT",
+                            .value = &console_font_,
+                            .empty_text = "kernel default",
+                            .empty_description = "Keep the kernel's built-in font",
+                            .choices = {{"Lat2-Terminus16", "Latin-2, Terminus 8x16"},
+                                        {"LatGrkCyr-8x16", "Latin, Greek, and Cyrillic"},
+                                        {"eurlatgr", "European Latin and Greek"},
+                                        {"lat2-16", "Latin-2 8x16"}},
+                            .hint = "A kbd console font name (see /usr/share/consolefonts).",
+                            .validate = characters_validator("._-+/", "The console font")});
+    console_loglevel_row_ =
+        make_value_setting({.label = "Console log level",
+                            .title = "SELECT CONSOLE LOG LEVEL",
+                            .value = &console_loglevel_text_,
+                            .empty_text = "kernel default",
+                            .empty_description = "Keep the kernel's console log level",
+                            .choices = {{"1", "Emergencies only"},
+                                        {"3", "Errors and worse"},
+                                        {"4", "Warnings and worse"},
+                                        {"5", "Notices and worse"},
+                                        {"7", "Everything but debug messages"},
+                                        {"8", "Everything"}},
+                            .allow_custom = false});
+}
+
+/// @brief Creates the network mode selector and its address rows.
+///
+/// @throws None.
+void ConfigMenu::Session::build_network_controls()
+{
+    make_choice_selector("SELECT NETWORK CONFIGURATION", "Network", network_modes_,
+                         network_mode_labels_, network_mode_descriptions_, selected_network_mode_,
+                         network_mode_selector_text_, {}, network_mode_selector_);
+    network_device_row_ = make_value_setting(
+        {.label = "Network device",
+         .title = "NETWORK DEVICE",
+         .value = &network_device_,
+         .empty_text = "automatic",
+         .empty_description = "systemd: every wired interface; SysV: eth0",
+         .choices = {{"eth0", "Classic interface name"},
+                     {"enp0s3", "VirtualBox / QEMU e1000"},
+                     {"enp1s0", "First PCIe network card"}},
+         .hint = "Interface name such as enp3s0 (see ip link on the target hardware).",
+         .validate = characters_validator("_.:-", "The device name")});
+    ip_address_row_ = make_value_setting(
+        {.label = "IP address",
+         .title = "STATIC IP ADDRESS",
+         .value = &ip_address_,
+         .hint = "Address with prefix length, such as 192.168.1.10/24 (/24 when omitted).",
+         .validate = characters_validator(".:/", "The IP address")});
+    gateway_row_ = make_value_setting({.label = "Gateway",
+                                       .title = "DEFAULT GATEWAY",
+                                       .value = &gateway_,
+                                       .empty_text = "none",
+                                       .hint = "Router address, such as 192.168.1.1.",
+                                       .validate = characters_validator(".:", "The gateway")});
+    dns_server_row_ =
+        make_value_setting({.label = "DNS server",
+                            .title = "PRIMARY DNS SERVER",
+                            .value = &dns_server_,
+                            .empty_text = "none",
+                            .empty_description = "No DNS server",
+                            .choices = dns_choices(),
+                            .validate = characters_validator(".:", "The DNS server")});
+    secondary_dns_server_row_ =
+        make_value_setting({.label = "Secondary DNS",
+                            .title = "SECONDARY DNS SERVER",
+                            .value = &secondary_dns_server_,
+                            .empty_text = "none",
+                            .empty_description = "No second DNS server",
+                            .choices = dns_choices(),
+                            .validate = characters_validator(".:", "The DNS server")});
+    domain_name_row_ = make_value_setting({.label = "Domain name",
+                                           .title = "DNS DOMAIN",
+                                           .value = &domain_name_,
+                                           .empty_text = "none",
+                                           .hint = "Search domain, such as localdomain.",
+                                           .validate = characters_validator(".-", "The domain")});
+}
+
+/// @brief Creates the kernel configuration and root filesystem rows.
+///
+/// @throws None.
+void ConfigMenu::Session::build_kernel_controls()
+{
+    kernel_config_row_ = make_value_setting(
+        {.label = "Kernel .config",
+         .title = "KERNEL CONFIGURATION FILE",
+         .value = &kernel_config_,
+         .empty_text = "none: make defconfig",
+         .hint = "Host path of a kernel .config; it is copied and updated with olddefconfig."});
+    root_device_row_ = make_value_setting(
+        {.label = "Root device",
+         .title = "SELECT ROOT DEVICE",
+         .value = &root_device_,
+         .choices = {{"/dev/sda2", "Second partition of the first SATA/SCSI disk"},
+                     {"/dev/nvme0n1p2", "Second partition of the first NVMe disk"},
+                     {"/dev/vda2", "Second partition of the first virtio disk"}},
+         .hint = "Device, or UUID=... / PARTUUID=..., mounted as / in /etc/fstab."});
+    root_fstype_row_ = make_value_setting({.label = "Root filesystem type",
+                                           .title = "SELECT ROOT FILESYSTEM TYPE",
+                                           .value = &root_fstype_,
+                                           .choices = {{"ext4", "Fourth extended filesystem"},
+                                                       {"xfs", "XFS"},
+                                                       {"btrfs", "Btrfs"},
+                                                       {"f2fs", "Flash-friendly filesystem"}},
+                                           .validate = characters_validator("_-", "The type")});
+    fstab_file_row_ = make_value_setting(
+        {.label = "Custom fstab file",
+         .title = "CUSTOM FSTAB FILE",
+         .value = &fstab_file_,
+         .empty_text = "none: generated",
+         .hint = "Host file installed as /etc/fstab instead of the generated one."});
+}
+
+/// @brief Creates the dependency toggles, the job and test rows, and the kept build trees.
 ///
 /// @throws None.
 void ConfigMenu::Session::build_build_controls()
@@ -61,6 +229,15 @@ void ConfigMenu::Session::build_build_controls()
     };
     toggle_opt_ =
         Checkbox("Include Optional Dependencies", &config_.include_optional, optional_option);
+    const unsigned host_threads = std::max(1U, std::thread::hardware_concurrency());
+    jobs_row_ = make_value_setting(
+        {.label = "Parallel jobs",
+         .title = "PARALLEL JOBS",
+         .value = &jobs_text_,
+         .choices = {{std::to_string(host_threads), "Every host thread"},
+                     {std::to_string(std::max(1U, host_threads / 2)), "Half of the host threads"},
+                     {"1", "One job (easiest to debug)"}},
+         .validate = number_validator(1, 1024, "Parallel jobs")});
     /// @brief Stores the canonical test-level value selected by the user.
     make_choice_selector(
         "SELECT PACKAGE TEST LEVEL", "Package test level", test_level_values_, test_level_labels_,
@@ -68,6 +245,21 @@ void ConfigMenu::Session::build_build_controls()
         [this](int selected)
         { config_.test_level = test_level_values_[static_cast<std::size_t>(selected)]; },
         test_level_selector_);
+    keep_build_trees_row_ = make_value_setting(
+        {.label = "Keep build trees",
+         .title = "KEEP BUILD TREES",
+         .value = &keep_build_trees_text_,
+         .empty_text = "none",
+         .empty_description = "Delete every source tree after its build",
+         .choices = {{"linux", "Keep the compiled kernel for out-of-tree modules"}},
+         .hint = "Package names or node IDs, separated by commas; kept under /usr/src."});
+}
+
+/// @brief Creates the file tracking, cleanup, packaging, and snapshot controls.
+///
+/// @throws None.
+void ConfigMenu::Session::build_output_controls()
+{
     toggle_del_la_files_ = Checkbox("Delete .la libtool files after chroot builds",
                                     &config_.del_la_files, mc_checkbox_option());
     toggle_strip_binaries_ = Checkbox("Strip debug symbols from binaries and libraries",
@@ -90,16 +282,55 @@ void ConfigMenu::Session::build_build_controls()
         [this](int selected)
         { config_.track_method = track_methods_[static_cast<std::size_t>(selected)]; },
         track_method_selector_);
-    track_method_visible_ = Maybe(track_method_selector_, [this] { return config_.track_files; });
-    package_dir_input_ = Input(&config_.package_dir, "./packages", mc_input_option());
-    temp_system_output_input_ =
-        Input(&config_.temp_system_output, "./alfs-temp-system.tar.zst", mc_input_option());
-    keep_build_trees_input_ = Input(&keep_build_trees_text_, "linux", mc_input_option());
-    download_retries_input_ = Input(&download_retries_text_, "4", mc_input_option());
-    download_timeout_input_ = Input(&download_timeout_text_, "30", mc_input_option());
+    package_dir_row_ = make_value_setting({.label = "Package output dir",
+                                           .title = "PACKAGE OUTPUT DIRECTORY",
+                                           .value = &package_dir_,
+                                           .hint = "Host directory for the binary packages."});
+    temp_system_output_row_ =
+        make_value_setting({.label = "Snapshot archive",
+                            .title = "TEMPORARY SYSTEM SNAPSHOT",
+                            .value = &temp_system_output_,
+                            .hint = "Host path of the Chapter 7 rootfs archive (.tar.zst)."});
 }
 
-/// @brief Creates the optimization preset selector and the custom flag inputs.
+/// @brief Creates the source cache and download rows.
+///
+/// @throws None.
+void ConfigMenu::Session::build_source_controls()
+{
+    cache_dir_row_ = make_value_setting(
+        {.label = "Source cache dir",
+         .title = "SOURCE CACHE DIRECTORY",
+         .value = &cache_dir_,
+         .empty_text = "none",
+         .hint = "Host directory keeping verified downloads for later clean builds."});
+    source_cache_dir_row_ = make_value_setting(
+        {.label = "Prefetched sources",
+         .title = "PREFETCHED SOURCE DIRECTORY",
+         .value = &source_cache_dir_,
+         .empty_text = "none",
+         .hint = "Host directory of prefetched sources, checked before any download."});
+    download_retries_row_ =
+        make_value_setting({.label = "Download retries",
+                            .title = "DOWNLOAD RETRIES",
+                            .value = &download_retries_text_,
+                            .choices = {{"0", "Fail on the first error"},
+                                        {"2", "Two extra attempts"},
+                                        {"4", "Four extra attempts (default)"},
+                                        {"8", "Eight extra attempts (slow mirrors)"}},
+                            .validate = number_validator(0, 20, "Download retries")});
+    download_timeout_row_ =
+        make_value_setting({.label = "Connect timeout (s)",
+                            .title = "DOWNLOAD CONNECT TIMEOUT",
+                            .value = &download_timeout_text_,
+                            .choices = {{"15", "Fast networks"},
+                                        {"30", "Default"},
+                                        {"60", "Slow servers"},
+                                        {"120", "Very slow servers"}},
+                            .validate = number_validator(1, 600, "The timeout")});
+}
+
+/// @brief Creates the optimization preset selector and the custom flag rows.
 ///
 /// @throws None.
 void ConfigMenu::Session::build_optimization_controls()
@@ -110,28 +341,24 @@ void ConfigMenu::Session::build_optimization_controls()
         optimization_preset_labels_, optimization_preset_descriptions_,
         selected_optimization_preset_, optimization_selector_text_,
         [this](int) { apply_optimization_preset(); }, optimization_preset_selector_);
-    InputOption optimization_input_option = mc_input_option();
-    /// @brief Switches the preset selection to custom when a flag is edited.
-    optimization_input_option.on_change = [this]
+    const auto flag_row =
+        [this](const std::string &label, std::string *value, const std::string &example)
     {
-        if (!updating_optimization_preset_)
-        {
-            selected_optimization_preset_ = 3;
-            optimization_selector_text_ =
-                format_selector_row("Optimization preset", optimization_preset_labels_[3]);
-        }
+        return make_value_setting({.label = label,
+                                   .title = label,
+                                   .value = value,
+                                   .empty_text = "none",
+                                   .hint = "For example: " + example});
     };
-    optimization_cflags_input_ =
-        Input(&optimization_cflags_, "-O3 -pipe -march=native", optimization_input_option);
-    optimization_cxxflags_input_ =
-        Input(&optimization_cxxflags_, "-O3 -pipe -march=native", optimization_input_option);
-    optimization_ldflags_input_ =
-        Input(&optimization_ldflags_, "-Wl,-O1,--as-needed", optimization_input_option);
-    optimization_rustflags_input_ = Input(
-        &optimization_rustflags_, "-C target-cpu=native -C opt-level=3", optimization_input_option);
+    optimization_cflags_row_ = flag_row("CFLAGS", &optimization_cflags_, "-O3 -pipe -march=native");
+    optimization_cxxflags_row_ =
+        flag_row("CXXFLAGS", &optimization_cxxflags_, "-O3 -pipe -march=native");
+    optimization_ldflags_row_ = flag_row("LDFLAGS", &optimization_ldflags_, "-Wl,-O1,--as-needed");
+    optimization_rustflags_row_ =
+        flag_row("RUSTFLAGS", &optimization_rustflags_, "-C target-cpu=native -C opt-level=3");
 }
 
-/// @brief Populates optimization inputs when a built-in preset is selected.
+/// @brief Populates the optimization flags when a built-in preset is selected.
 ///
 /// @throws std::runtime_error If the preset is not supported.
 void ConfigMenu::Session::apply_optimization_preset()
@@ -143,7 +370,6 @@ void ConfigMenu::Session::apply_optimization_preset()
     {
         return;
     }
-    updating_optimization_preset_ = true;
     core::DistroConfig preset_config = config_;
     preset_config.optimize_preset =
         optimization_preset_values_[static_cast<std::size_t>(selected_optimization_preset_)];
@@ -152,18 +378,41 @@ void ConfigMenu::Session::apply_optimization_preset()
     optimization_cxxflags_ = flags.cxxflags;
     optimization_ldflags_ = flags.ldflags;
     optimization_rustflags_ = flags.rustflags;
-    updating_optimization_preset_ = false;
 }
 
-/// @brief Creates the Disk Image inputs, selectors, and initramfs checkbox.
+/// @brief Creates the Disk Image rows, selectors, and initramfs checkbox.
 ///
 /// @throws None.
 void ConfigMenu::Session::build_image_controls()
 {
-    image_output_input_ = Input(&image_output_, "./alfs-disk.img", mc_input_option());
-    image_size_input_ = Input(&image_size_, "auto, 4G, 8192M", mc_input_option());
-    image_esp_size_input_ = Input(&image_esp_size_text_, "256", mc_input_option());
-    image_cmdline_input_ = Input(&image_kernel_cmdline_, "rw quiet", mc_input_option());
+    image_output_row_ = make_value_setting({.label = "Output path",
+                                            .title = "DISK IMAGE OUTPUT",
+                                            .value = &image_output_,
+                                            .hint = "Host path of the disk image."});
+    image_size_row_ = make_value_setting({.label = "Disk size",
+                                          .title = "SELECT DISK SIZE",
+                                          .value = &image_size_,
+                                          .choices = {{"auto", "Fit the system with headroom"},
+                                                      {"8G", "8 GiB"},
+                                                      {"16G", "16 GiB"},
+                                                      {"32G", "32 GiB"}},
+                                          .hint = "auto, or a size such as 20G or 8192M.",
+                                          .validate = characters_validator("", "The size")});
+    image_esp_size_row_ = make_value_setting(
+        {.label = "ESP size (MiB)",
+         .title = "EFI SYSTEM PARTITION SIZE",
+         .value = &image_esp_size_text_,
+         .choices = {{"256", "Default"}, {"512", "Room for several kernels"}, {"1024", "Large"}},
+         .validate = number_validator(33, 65536, "The ESP size")});
+    image_cmdline_row_ = make_value_setting({.label = "Kernel cmdline",
+                                             .title = "KERNEL COMMAND LINE",
+                                             .value = &image_kernel_cmdline_,
+                                             .empty_text = "none",
+                                             .empty_description = "Only the root= argument",
+                                             .choices = {{"rw quiet", "Default"},
+                                                         {"rw", "Show boot messages"},
+                                                         {"rw quiet loglevel=3", "Errors only"}},
+                                             .hint = "Kernel arguments added after root=."});
     make_choice_selector("SELECT IMAGE FORMAT", "Image format", image_formats_, image_formats_,
                          image_format_descriptions_, image_format_index_,
                          image_format_selector_text_, {}, image_format_selector_);
@@ -172,343 +421,5 @@ void ConfigMenu::Session::build_image_controls()
                          image_boot_selector_text_, {}, image_boot_selector_);
     image_initramfs_checkbox_ =
         Checkbox("Generate initramfs if missing", &image_generate_initramfs_, mc_checkbox_option());
-}
-
-/// @brief Creates the categorized Settings Main Menu with its breadcrumb.
-///
-/// @return Scrollable settings category list.
-/// @throws None.
-Component ConfigMenu::Session::make_settings_main_page()
-{
-    auto settings_main_page_content = Container::Vertical({settings_main_menu_});
-    return Renderer(
-        settings_main_page_content,
-        [this]
-        {
-            Elements categories = {text("  *** Book & Target ***") | color(Color::Yellow) | bold,
-                                   settings_category_buttons_[0]->Render(),
-                                   settings_category_buttons_[1]->Render(),
-                                   text("  *** Build & Layout ***") | color(Color::Yellow) | bold,
-                                   settings_category_buttons_[2]->Render(),
-                                   settings_category_buttons_[3]->Render(),
-                                   settings_category_buttons_[4]->Render(),
-                                   text("  *** System & Image ***") | color(Color::Yellow) | bold,
-                                   settings_category_buttons_[5]->Render(),
-                                   settings_category_buttons_[6]->Render(),
-                                   settings_category_buttons_[7]->Render()};
-            Element body =
-                vbox(std::move(categories)) | vscroll_indicator | frame | flex | kMcPanelBackground;
-            return vbox({text("(Top) -> Settings") | color(Color::Yellow) | bold,
-                         separator() | color(kMcBorder) | bgcolor(kMcBlue),
-                         text("Settings Main Menu") | color(Color::Cyan) | bold, body,
-                         text("Enter: open category  |  Esc: return to package browser") | dim}) |
-                   flex | kMcPanelBackground | kMcFrame;
-        });
-}
-
-/// @brief Creates the profile, target, identity, and custom recipe settings page.
-///
-/// @return Scrollable Book & Distribution settings page.
-/// @throws None.
-Component ConfigMenu::Session::make_distribution_page()
-{
-    auto distribution_page_content = Container::Vertical(
-        {settings_back_menus_[0], base_system_selector_, book_focus_selector_,
-         init_system_selector_, name_input_, architecture_input_, custom_file_input_});
-    return Renderer(
-        distribution_page_content,
-        [this]
-        {
-            Elements rows = {settings_back_menus_[0]->Render(),
-                             text("  *** Profile & Base ***") | color(Color::Yellow) | bold,
-                             base_system_selector_->Render()};
-            if (selected_book_focus_ == 2)
-            {
-                rows.push_back(text("  GLFS requires MLFS; the base system is locked to MLFS.") |
-                               color(Color::Yellow) | dim);
-            }
-            rows.push_back(book_focus_selector_->Render());
-            rows.push_back(init_system_selector_->Render());
-            rows.push_back(text("  *** Identity & Custom Recipes ***") | color(Color::Yellow) |
-                           bold);
-            rows.push_back(render_input_row("Distribution name:", name_input_));
-            rows.push_back(render_input_row("Target architecture:", architecture_input_));
-            rows.push_back(render_input_row("Custom packages TOML:", custom_file_input_));
-            Element body =
-                vbox(std::move(rows)) | vscroll_indicator | frame | flex | kMcPanelBackground;
-            return vbox({text("(Top) -> Settings -> Book & Distribution") | color(Color::Yellow) |
-                             bold,
-                         separator() | color(kMcBorder) | bgcolor(kMcBlue), body}) |
-                   flex | kMcPanelBackground | kMcFrame;
-        });
-}
-
-/// @brief Creates the dependency traversal and virtual-provider settings page.
-///
-/// @return Scrollable Dependencies settings page.
-/// @throws None.
-Component ConfigMenu::Session::make_dependencies_page()
-{
-    auto dependencies_page_content =
-        Container::Vertical({settings_back_menus_[1], toggle_rec_, toggle_opt_, mta_selector_});
-    return Renderer(
-        dependencies_page_content,
-        [this]
-        {
-            Element body =
-                vbox({settings_back_menus_[1]->Render(),
-                      text("  *** Dependency Traversal ***") | color(Color::Yellow) | bold,
-                      toggle_rec_->Render(), toggle_opt_->Render(),
-                      text("  *** Virtual Providers ***") | color(Color::Yellow) | bold,
-                      mta_selector_->Render()}) |
-                vscroll_indicator | frame | flex | kMcPanelBackground;
-            return vbox({text("(Top) -> Settings -> Dependencies") | color(Color::Yellow) | bold,
-                         separator() | color(kMcBorder) | bgcolor(kMcBlue), body}) |
-                   flex | kMcPanelBackground | kMcFrame;
-        });
-}
-
-/// @brief Creates the package build, test, tracking, and packaging settings page.
-///
-/// @return Scrollable Build Settings page.
-/// @throws None.
-Component ConfigMenu::Session::make_build_settings_page()
-{
-    auto build_settings_page_content = Container::Vertical(
-        {settings_back_menus_[2], jobs_input_, test_level_selector_, keep_build_trees_input_,
-         toggle_track_files_, track_method_visible_, toggle_del_la_files_, toggle_strip_binaries_,
-         package_format_selector_});
-    return Renderer(
-        build_settings_page_content,
-        [this]
-        {
-            Elements rows = {settings_back_menus_[2]->Render(),
-                             text("  *** Compilation & Testing ***") | color(Color::Yellow) | bold,
-                             render_input_row("Parallel jobs:", jobs_input_),
-                             test_level_selector_->Render(),
-                             render_input_row("Keep build trees:", keep_build_trees_input_),
-                             text("  *** Post-Build & Packaging ***") | color(Color::Yellow) | bold,
-                             toggle_track_files_->Render()};
-            if (config_.track_files)
-            {
-                rows.push_back(track_method_selector_->Render());
-            }
-            rows.push_back(toggle_del_la_files_->Render());
-            rows.push_back(toggle_strip_binaries_->Render());
-            rows.push_back(package_format_selector_->Render());
-            Element body =
-                vbox(std::move(rows)) | vscroll_indicator | frame | flex | kMcPanelBackground;
-            return vbox({text("(Top) -> Settings -> Build Settings") | color(Color::Yellow) | bold,
-                         separator() | color(kMcBorder) | bgcolor(kMcBlue), body}) |
-                   flex | kMcPanelBackground | kMcFrame;
-        });
-}
-
-/// @brief Creates the source cache, package output, and Chapter 7 snapshot settings page.
-///
-/// @return Scrollable Build Layout & Sources page.
-/// @throws None.
-Component ConfigMenu::Session::make_build_layout_page()
-{
-    auto package_dir_visible =
-        Maybe(package_dir_input_, [this] { return selected_package_format_ != 0; });
-    auto temp_system_output_visible =
-        Maybe(temp_system_output_input_, [this] { return config_.save_temp_system; });
-    auto build_layout_page_content = Container::Vertical(
-        {settings_back_menus_[3], cache_dir_input_, source_cache_dir_input_,
-         download_retries_input_, download_timeout_input_, toggle_save_temp_system_,
-         temp_system_output_visible, package_dir_visible});
-    return Renderer(
-        build_layout_page_content,
-        [this]
-        {
-            Elements rows = {settings_back_menus_[3]->Render(),
-                             text("  *** Source Caches ***") | color(Color::Yellow) | bold,
-                             render_input_row("Source cache directory:", cache_dir_input_),
-                             render_input_row("Prefetched source dir:", source_cache_dir_input_),
-                             render_input_row("Download retries:", download_retries_input_),
-                             render_input_row("Download timeout (s):", download_timeout_input_),
-                             text("  *** Outputs & Snapshots ***") | color(Color::Yellow) | bold,
-                             toggle_save_temp_system_->Render()};
-            if (config_.save_temp_system)
-            {
-                rows.push_back(
-                    render_input_row("Temp system snapshot path:", temp_system_output_input_));
-            }
-            if (selected_package_format_ != 0)
-            {
-                rows.push_back(render_input_row("Package output directory:", package_dir_input_));
-            }
-            Element body =
-                vbox(std::move(rows)) | vscroll_indicator | frame | flex | kMcPanelBackground;
-            return vbox({text("(Top) -> Settings -> Build Layout & Sources") |
-                             color(Color::Yellow) | bold,
-                         separator() | color(kMcBorder) | bgcolor(kMcBlue), body}) |
-                   flex | kMcPanelBackground | kMcFrame;
-        });
-}
-
-/// @brief Creates the optimization preset page with its optional custom compiler flags.
-///
-/// @return Scrollable Optimization settings page.
-/// @throws None.
-Component ConfigMenu::Session::make_optimization_page()
-{
-    const auto custom_preset = [this]
-    {
-        return selected_optimization_preset_ == 3;
-    };
-    auto optimization_page_content =
-        Container::Vertical({settings_back_menus_[4], optimization_preset_selector_,
-                             Maybe(optimization_cflags_input_, custom_preset),
-                             Maybe(optimization_cxxflags_input_, custom_preset),
-                             Maybe(optimization_ldflags_input_, custom_preset),
-                             Maybe(optimization_rustflags_input_, custom_preset)});
-    return Renderer(
-        optimization_page_content,
-        [this]
-        {
-            Elements rows = {settings_back_menus_[4]->Render(),
-                             text("  *** Compiler & Linker Optimization ***") |
-                                 color(Color::Yellow) | bold,
-                             optimization_preset_selector_->Render()};
-            if (selected_optimization_preset_ == 3)
-            {
-                rows.push_back(render_input_row("CFLAGS:", optimization_cflags_input_));
-                rows.push_back(render_input_row("CXXFLAGS:", optimization_cxxflags_input_));
-                rows.push_back(render_input_row("LDFLAGS:", optimization_ldflags_input_));
-                rows.push_back(render_input_row("RUSTFLAGS:", optimization_rustflags_input_));
-            }
-            rows.push_back(
-                text("  Flags apply only to eligible chroot packages not in opt_blacklist.toml.") |
-                dim);
-            Element body =
-                vbox(std::move(rows)) | vscroll_indicator | frame | flex | kMcPanelBackground;
-            return vbox({text("(Top) -> Settings -> Optimization") | color(Color::Yellow) | bold,
-                         separator() | color(kMcBorder) | bgcolor(kMcBlue), body}) |
-                   flex | kMcPanelBackground | kMcFrame;
-        });
-}
-
-/// @brief Creates the locale and optional network override settings page.
-///
-/// @return Scrollable System & Locale settings page.
-/// @throws None.
-Component ConfigMenu::Session::make_system_page()
-{
-    auto system_page_content = Container::Vertical(
-        {settings_back_menus_[5], hostname_input_, timezone_input_, locale_input_,
-         locale_set_selector_, keymap_input_, console_font_input_, console_loglevel_input_,
-         paper_size_input_, network_device_input_, ip_address_input_, gateway_input_,
-         dns_server_input_, secondary_dns_server_input_, domain_name_input_});
-    return Renderer(
-        system_page_content,
-        [this]
-        {
-            Element body =
-                vbox({settings_back_menus_[5]->Render(),
-                      text("  *** Host & Locale ***") | color(Color::Yellow) | bold,
-                      render_input_row("Hostname:", hostname_input_),
-                      render_input_row("Timezone:", timezone_input_),
-                      render_input_row("Locale:", locale_input_), locale_set_selector_->Render(),
-                      render_input_row("Console keymap:", keymap_input_),
-                      render_input_row("Console font:", console_font_input_),
-                      render_input_row("Console log level:", console_loglevel_input_),
-                      render_input_row("Paper size:", paper_size_input_),
-                      text("  *** Network Overrides (systemd) ***") | color(Color::Yellow) | bold,
-                      render_input_row("Network device:", network_device_input_),
-                      render_input_row("IP address:", ip_address_input_),
-                      render_input_row("Gateway:", gateway_input_),
-                      render_input_row("DNS server:", dns_server_input_),
-                      render_input_row("Secondary DNS:", secondary_dns_server_input_),
-                      render_input_row("Domain name:", domain_name_input_)}) |
-                vscroll_indicator | frame | flex | kMcPanelBackground;
-            return vbox({text("(Top) -> Settings -> System & Locale (Ch. 8-9)") |
-                             color(Color::Yellow) | bold,
-                         separator() | color(kMcBorder) | bgcolor(kMcBlue), body}) |
-                   flex | kMcPanelBackground | kMcFrame;
-        });
-}
-
-/// @brief Creates the kernel configuration and root filesystem settings page.
-///
-/// @return Scrollable Kernel & Storage settings page.
-/// @throws None.
-Component ConfigMenu::Session::make_kernel_page()
-{
-    auto kernel_page_content =
-        Container::Vertical({settings_back_menus_[6], kernel_config_input_, root_device_input_,
-                             root_fstype_input_, fstab_file_input_});
-    return Renderer(
-        kernel_page_content,
-        [this]
-        {
-            std::string kernel_status;
-            bool kernel_config_valid = false;
-            if (kernel_config_.empty())
-            {
-                kernel_status = "No kernel .config specified; make defconfig will be used.";
-            }
-            else
-            {
-                std::error_code ec;
-                kernel_config_valid = std::filesystem::is_regular_file(kernel_config_, ec) && !ec;
-                kernel_status =
-                    kernel_config_valid
-                        ? "Kernel config file exists."
-                        : "Warning: kernel config file does not exist or is not a regular file.";
-            }
-            Element body =
-                vbox({settings_back_menus_[6]->Render(),
-                      text("  *** Kernel Configuration ***") | color(Color::Yellow) | bold,
-                      render_input_row("Kernel .config path:", kernel_config_input_),
-                      text("  " + kernel_status) |
-                          (kernel_config_.empty() || kernel_config_valid ? color(Color::Green)
-                                                                         : color(Color::Red)),
-                      text("  *** Root Filesystem ***") | color(Color::Yellow) | bold,
-                      render_input_row("Root device:", root_device_input_),
-                      render_input_row("Root filesystem type:", root_fstype_input_),
-                      render_input_row("Custom fstab file:", fstab_file_input_),
-                      text(fstab_file_.empty()
-                               ? "  /etc/fstab is generated from the root device and type."
-                               : "  This file replaces the generated /etc/fstab.") |
-                          dim}) |
-                vscroll_indicator | frame | flex | kMcPanelBackground;
-            return vbox({text("(Top) -> Settings -> Kernel & Storage (Ch. 10)") |
-                             color(Color::Yellow) | bold,
-                         separator() | color(kMcBorder) | bgcolor(kMcBlue), body}) |
-                   flex | kMcPanelBackground | kMcFrame;
-        });
-}
-
-/// @brief Creates the output, boot, partition, and initramfs image settings page.
-///
-/// @return Scrollable Disk Image settings page.
-/// @throws None.
-Component ConfigMenu::Session::make_image_page()
-{
-    auto image_page_content =
-        Container::Vertical({settings_back_menus_[7], image_output_input_, image_format_selector_,
-                             image_size_input_, image_boot_selector_, image_esp_size_input_,
-                             image_initramfs_checkbox_, image_cmdline_input_});
-    return Renderer(
-        image_page_content,
-        [this]
-        {
-            Element body = vbox({settings_back_menus_[7]->Render(),
-                                 text("  *** Output & Format ***") | color(Color::Yellow) | bold,
-                                 render_input_row("Output path:", image_output_input_),
-                                 image_format_selector_->Render(),
-                                 render_input_row("Disk size:", image_size_input_),
-                                 text("  *** Boot & Partitions ***") | color(Color::Yellow) | bold,
-                                 image_boot_selector_->Render(),
-                                 render_input_row("ESP size (MiB):", image_esp_size_input_),
-                                 image_initramfs_checkbox_->Render(),
-                                 render_input_row("Kernel cmdline:", image_cmdline_input_)}) |
-                           vscroll_indicator | frame | flex | kMcPanelBackground;
-            return vbox({text("(Top) -> Settings -> Disk Image") | color(Color::Yellow) | bold,
-                         separator() | color(kMcBorder) | bgcolor(kMcBlue), body}) |
-                   flex | kMcPanelBackground | kMcFrame;
-        });
 }
 } // namespace alfs::tui

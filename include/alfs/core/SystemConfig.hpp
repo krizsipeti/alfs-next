@@ -18,7 +18,9 @@ struct SystemConfig
     std::string kernel_config;
     std::string root_device = "/dev/sda2";
     std::string root_fstype = "ext4";
-    /// @brief Optional systemd network interface name.
+    /// @brief Network configuration to write: "none", "dhcp", or "static".
+    std::string network_mode = "none";
+    /// @brief Optional network interface name.
     std::string network_device;
     /// @brief Optional static IP address and prefix.
     std::string ip_address;
@@ -39,9 +41,9 @@ struct SystemConfig
 
     NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(SystemConfig, hostname, timezone, locale, keymap,
                                                 paper_size, kernel_config, root_device, root_fstype,
-                                                network_device, ip_address, gateway, dns_server,
-                                                secondary_dns_server, domain_name, console_font,
-                                                console_loglevel, fstab_file)
+                                                network_mode, network_device, ip_address, gateway,
+                                                dns_server, secondary_dns_server, domain_name,
+                                                console_font, console_loglevel, fstab_file)
 };
 
 } // namespace alfs::core

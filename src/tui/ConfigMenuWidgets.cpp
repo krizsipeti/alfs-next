@@ -9,11 +9,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <iomanip>
 #include <iterator>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "ConfigMenuDetail.hpp"
@@ -422,6 +424,9 @@ ftxui::Element render_key_hints(const std::vector<std::pair<std::string, std::st
     return hbox(std::move(parts)) | kMcPanelBackground | xflex;
 }
 
+/// @brief Returns the Midnight Commander styled options of a text field.
+/// @return Input options with the shared colors.
+/// @throws None.
 ftxui::InputOption mc_input_option()
 {
     ftxui::InputOption option;
@@ -478,6 +483,9 @@ ftxui::CheckboxOption mc_checkbox_option()
     return option;
 }
 
+/// @brief Returns the Midnight Commander styled options of the Save and Cancel buttons.
+/// @return Button options with the shared colors.
+/// @throws None.
 ftxui::ButtonOption mc_action_button_option()
 {
     ftxui::ButtonOption option;
@@ -564,34 +572,40 @@ std::vector<std::string> split_comma_list(std::string_view text)
     return values;
 }
 
-/// @brief Renders a labelled text input row of a settings page.
-///
-/// @param label Setting name shown before the input.
-/// @param input Input component to render.
-/// @return Label and input, highlighted while the input has focus.
+/// @brief Renders a value row: the label and the value, or "(empty text)" when unset.
+/// @param setting Row setting.
+/// @param focused Whether the row has focus.
+/// @return Row element.
 /// @throws None.
-ftxui::Element render_input_row(std::string_view label, const ftxui::Component &input)
+ftxui::Element render_value_row(const ValueSetting &setting, bool focused)
 {
     using namespace ftxui;
-    const bool focused = input->Focused();
-    // Pad labels to one column so the inputs line up; narrow terminals
-    // get a narrower label column.
-    const std::size_t label_width =
-        static_cast<std::size_t>(std::clamp(Terminal::Size().dimx / 4, 14, 26));
-    std::string padded(label);
-    if (padded.size() < label_width)
-        padded.resize(label_width, ' ');
-    Element label_element = text("  " + padded + " ") |
-                            color(focused ? Color::Black : Color::White) |
-                            bgcolor(focused ? kMcCyan : kMcBlue);
-    Element input_element = input->Render() | color(focused ? Color::Yellow : Color::CyanLight) |
-                            bgcolor(focused ? kMcBlue : kMcInputRecessed);
+    // Values start in the same column as the "[ value ]" of selector rows.
+    std::string label = "  " + setting.label + ":";
+    label.resize(std::max<std::size_t>(label.size() + 1, 28), ' ');
+    const std::string &value = *setting.value;
+    Element value_element;
+    if (!value.empty())
+    {
+        value_element = text(value) | color(focused ? Color::Black : Color::CyanLight) | bold;
+    }
+    else if (!setting.empty_text.empty())
+    {
+        value_element = text("(" + setting.empty_text + ")") |
+                        color(focused ? Color::GrayDark : Color::GrayLight) | italic;
+    }
+    else
+    {
+        value_element = text("(not set)") | color(focused ? Color::Red : Color::RedLight) | bold;
+    }
+    Element row = hbox({text(label), value_element, filler()}) |
+                  color(focused ? Color::Black : Color::White) |
+                  bgcolor(focused ? kMcCyan : kMcBlue) | xflex;
     if (focused)
     {
-        label_element |= bold;
-        input_element |= bold;
+        row |= bold;
     }
-    return hbox({label_element, input_element | flex}) | xflex;
+    return row;
 }
 
 } // namespace alfs::tui::detail

@@ -160,6 +160,9 @@ glfs_branch = ""
     }
     assert(invalid_preset_rejected);
     assert(config.mta == "exim");
+    // An IP address without network_mode selects the static mode.
+    assert(config.network_mode == "static");
+    assert(config.network_mode_configured);
     assert(config.network_device == "enp0s3");
     assert(config.ip_address == "192.168.1.10/24");
     assert(config.gateway == "192.168.1.1");
@@ -197,6 +200,7 @@ glfs_branch = ""
     assert(build_system.kernel_config == "/home/tester/.config");
     assert(build_system.root_device == "/dev/nvme0n1p2");
     assert(build_system.root_fstype == "btrfs");
+    assert(build_system.network_mode == "static");
     assert(build_system.network_device == "enp0s3");
     assert(build_system.ip_address == "192.168.1.10/24");
     assert(build_system.gateway == "192.168.1.1");
@@ -246,6 +250,7 @@ glfs_branch = ""
     assert(saved_config.kernel_config == "/home/tester/.config");
     assert(saved_config.root_device == "/dev/nvme0n1p2");
     assert(saved_config.root_fstype == "btrfs");
+    assert(saved_config.network_mode == "static");
     assert(saved_config.network_device == "enp0s3");
     assert(saved_config.ip_address == "192.168.1.10/24");
     assert(saved_config.gateway == "192.168.1.1");
@@ -311,6 +316,8 @@ packages = ["glfs:mesa"]
     assert(inferred_config.cxxflags.empty());
     assert(inferred_config.ldflags.empty());
     assert(inferred_config.rustflags.empty());
+    assert(inferred_config.network_mode == "none");
+    assert(!inferred_config.network_mode_configured);
     assert(inferred_config.network_device.empty());
     assert(inferred_config.ip_address.empty());
     assert(inferred_config.gateway.empty());
@@ -492,7 +499,9 @@ packages = ["glfs:mesa"]
                                        std::string("[build]\nkeep_build_trees = \"linux\"\n"),
                                        std::string("[system]\nlocale_set = \"some\"\n"),
                                        std::string("[system]\nconsole_loglevel = 9\n"),
-                                       std::string("[system]\nconsole_font = \"bad font\"\n")})
+                                       std::string("[system]\nconsole_font = \"bad font\"\n"),
+                                       std::string("[system]\nnetwork_mode = \"wifi\"\n"),
+                                       std::string("[system]\nnetwork_mode = \"static\"\n")})
     {
         {
             std::ofstream invalid_config(options_path);
@@ -509,6 +518,15 @@ packages = ["glfs:mesa"]
         }
         assert(rejected);
     }
+
+    {
+        std::ofstream dhcp_config(options_path);
+        dhcp_config << "[system]\nnetwork_mode = \"dhcp\"\nip_address = \"10.0.0.5/24\"\n";
+    }
+    const auto dhcp = DistroConfig::load_from_file(options_path);
+    // An explicit mode wins over the address-based inference.
+    assert(dhcp.network_mode == "dhcp");
+    assert(dhcp.network_mode_configured);
 
     std::filesystem::remove(options_path);
     std::filesystem::remove(config_path);

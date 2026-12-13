@@ -22,6 +22,7 @@ applyTo: "tests/**"
   - `test_disk_image.cpp` – CRC-32, mixed-endian GUIDs, GPT write/read with primary and backup tables, FAT32 long names, nested and multi-cluster directories, size limits, GRUB BIOS embedding with synthetic `boot.img`/`core.img`, and optional `blkid`/`partx` cross-checks
   - `test_artifact.cpp` – `.tar.zst` archive export, `ALFS-BUILD.json`, and `./sources` exclusion
   - `test_tui_state.cpp` – package hierarchy, navigation restoration, search/selected-only filtering, selection protection, tab counts, and dependency closure
+  - `test_value_setting.cpp` – `ValueSetting` choice lists (empty value, aligned rows, `Custom value...`, initial highlight), value checks and validators, and host presets
   - `test_archive_io.cpp` – `ArchiveIO` extraction, `TarWriter` entries (owners, modes, hard links, symlinks), and zstd compression/decompression
   - `test_host_tools.cpp` – `HostTools` version parsing, requirement table, and host checks with fake programs
   - `test_installed_db.cpp` – `InstalledDatabase` round trip and version inference, `Executor` recording of completed packages, and the `installed`/`add` CLI subcommands

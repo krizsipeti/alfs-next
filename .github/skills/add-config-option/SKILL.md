@@ -18,16 +18,17 @@ Use this workflow when introducing a new setting to any section of `distro.toml`
 
 3. **Integrate into the FTXUI TUI (`ConfigMenu::Session`, `src/tui/ConfigMenu*.cpp`):**
    - Skip this step for `[mirrors]` (hand-edited only, never a TUI field) and `[selection]` (edited through the package browser).
-   - Add a `Session` member for the edited value (or bind directly to `config_.<field>` for boolean toggles) and one for the component in `src/tui/ConfigMenuDetail.hpp`, and create the component (`Input`, `Checkbox`, or a selector row from `make_choice_selector`, styled with `mc_input_option()`, `mc_checkbox_option()`, or `mc_selector_option()`) in the matching `build_*_controls` phase of `src/tui/ConfigMenuSettings.cpp`.
-   - Add the component to the container and the renderer of the matching page (`make_distribution_page`, `make_dependencies_page`, `make_build_settings_page`, `make_build_layout_page`, `make_optimization_page`, `make_system_page`, `make_kernel_page`, or `make_image_page`) and render it using `render_input_row` where applicable.
-   - If the control is a text `Input`, register it in `text_inputs_` (`build_layout` in `src/tui/ConfigMenu.cpp`) so global shortcuts (`1`–`7`, `/`) do not intercept typing.
-   - Validate the value in `validate_build_settings` or `validate_selection_settings` and copy it in `apply_settings` (`src/tui/ConfigMenuSave.cpp`).
+   - Add a `Session` member for the edited value (or bind directly to `config_.<field>` for boolean toggles) and one for the component in `src/tui/ConfigMenuDetail.hpp`, and create the component in the matching `build_*_controls` phase of `src/tui/ConfigMenuSettings.cpp`: a `Checkbox` (`mc_checkbox_option()`), a selector row from `make_choice_selector` for a fixed list, or a value row from `make_value_setting` for any other value. Never add an inline text `Input`.
+   - For a value row, fill an `alfs::tui::ValueSetting` (`include/alfs/tui/ValueSetting.hpp`): `label`, dialog `title`, `value`, presets in `choices` (with `allow_custom = false` for a closed list), a `hint`, and a `validate` such as `number_validator` or `characters_validator`. Give an optional setting an `empty_text` (`none`, `kernel default`, …) so its unset state is shown dimmed and distinct from user values.
+   - Add the component to the matching page in `src/tui/ConfigMenuPages.cpp` (`make_profile_page`, `make_dependencies_page`, `make_identity_page`, `make_console_page`, `make_network_page`, `make_kernel_page`, `make_build_page`, `make_sources_page`, `make_outputs_page`, or `make_image_page`): list it among the page's focusable rows passed to `make_settings_page` and render it in the same order (wrap rows that are hidden for some choices in `Maybe`).
+   - Validate the value in `validate_build_settings`, `validate_selection_settings`, or `validate_system_settings` and copy it in `apply_settings` or `apply_system_settings` (`src/tui/ConfigMenuSave.cpp`).
 
 4. **Wire into `BuildPlan` / `Executor` / CLI (`include/alfs/core/BuildPlan.hpp`, `include/alfs/core/SystemConfig.hpp`, `include/alfs/core/PackageNode.hpp`, `src/core/PackageNode.cpp`, the subcommand files in `src/cli/` (e.g. `BuildCommand.cpp`, `AddCommand.cpp`), `src/runner/Executor.cpp`):**
    - If the option affects plan generation or execution, propagate it from `DistroConfig` to `BuildPlan` or `BuildOptions` (and update `PackageNode::compute_node_hash()` if it changes build outputs).
 
 5. **Add Unit Tests (`tests/test_config.cpp`):**
    - Test parsing the new option, verifying its default value when omitted, and round-tripping via `save_to_file` / `load_from_file`.
+   - Cover new presets or validators of a value row in `tests/test_value_setting.cpp`.
    - Build and run CTest:
      ```bash
      cmake --build build --parallel && ctest --test-dir build --output-on-failure

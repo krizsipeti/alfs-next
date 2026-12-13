@@ -41,6 +41,7 @@ ConfigMenu::Session::Session(core::DistroConfig &config,
     , available_packages_(available_packages)
 {
     build_selection_modal();
+    build_text_modal();
     build_profile_controls();
     build_search_box();
     Components package_pages = build_package_pages();
@@ -48,7 +49,12 @@ ConfigMenu::Session::Session(core::DistroConfig &config,
     package_tabs_ = Container::Tab(std::move(package_pages), &active_book_);
     build_settings_menu();
     build_system_controls();
+    build_console_controls();
+    build_network_controls();
+    build_kernel_controls();
     build_build_controls();
+    build_source_controls();
+    build_output_controls();
     build_optimization_controls();
     build_settings_back_menus();
     build_image_controls();
@@ -225,13 +231,18 @@ void ConfigMenu::Session::build_profile_controls()
     make_choice_selector("SELECT INIT SYSTEM", "Init system", init_systems_, init_systems_,
                          init_system_descriptions_, selected_init_system_,
                          init_system_selector_text_, {}, init_system_selector_);
-    name_input_ = Input(&distro_name_, "Distribution name", mc_input_option());
-    architecture_input_ = Input(&target_arch_, "Target architecture", mc_input_option());
-    custom_file_input_ = Input(&custom_file_, "Optional custom_packages.toml", mc_input_option());
-    jobs_input_ = Input(&jobs_text_, "Jobs", mc_input_option());
-    cache_dir_input_ = Input(&cache_dir_, "Optional source cache directory", mc_input_option());
-    source_cache_dir_input_ =
-        Input(&source_cache_dir_, "Optional local source cache dir", mc_input_option());
+    architecture_row_ =
+        make_value_setting({.label = "Target architecture",
+                            .title = "SELECT TARGET ARCHITECTURE",
+                            .value = &target_arch_,
+                            .choices = {{"x86_64", "64-bit PC"}, {"i686", "32-bit PC (LFS only)"}},
+                            .hint = "Machine name used in the target triplet."});
+    custom_file_row_ = make_value_setting(
+        {.label = "Custom packages TOML",
+         .title = "CUSTOM PACKAGES FILE",
+         .value = &custom_file_,
+         .empty_text = "none",
+         .hint = "Host path of a custom_packages.toml with extra package recipes."});
     /// @brief Refreshes dependency closure after a different MTA is selected.
     make_choice_selector(
         "SELECT MTA PROVIDER", "MTA (server-mail provider)", mta_values_, mta_labels_,
@@ -313,13 +324,15 @@ void ConfigMenu::Session::activate_top_tab()
 /// @throws None.
 void ConfigMenu::Session::build_settings_menu()
 {
-    const std::vector<std::string> settings_category_labels = {"  Book & Distribution  --->",
+    const std::vector<std::string> settings_category_labels = {"  Profile & Books  --->",
                                                                "  Dependencies  --->",
-                                                               "  Build Settings  --->",
-                                                               "  Build Layout & Sources  --->",
-                                                               "  Optimization  --->",
-                                                               "  System & Locale (Ch. 8-9)  --->",
-                                                               "  Kernel & Storage (Ch. 10)  --->",
+                                                               "  System Identity & Locale  --->",
+                                                               "  Console  --->",
+                                                               "  Network  --->",
+                                                               "  Kernel & Storage  --->",
+                                                               "  Build & Optimization  --->",
+                                                               "  Sources & Downloads  --->",
+                                                               "  Outputs & Packaging  --->",
                                                                "  Disk Image  --->"};
     for (std::size_t category = 0; category < settings_category_labels.size(); ++category)
     {
@@ -390,19 +403,11 @@ void ConfigMenu::Session::build_settings_back_menus()
 void ConfigMenu::Session::build_settings_pages()
 {
     // Every page is created before the container, in tab order.
-    Component settings_main_page = make_settings_main_page();
-    Component distribution_page = make_distribution_page();
-    Component dependencies_page = make_dependencies_page();
-    Component build_settings_page = make_build_settings_page();
-    Component build_layout_page = make_build_layout_page();
-    Component optimization_page = make_optimization_page();
-    Component system_page = make_system_page();
-    Component kernel_page = make_kernel_page();
-    Component image_page = make_image_page();
-    settings_pages_ = Container::Tab({settings_main_page, distribution_page, dependencies_page,
-                                      build_settings_page, build_layout_page, optimization_page,
-                                      system_page, kernel_page, image_page},
-                                     &active_settings_page_);
+    Components pages = {make_settings_main_page(), make_profile_page(), make_dependencies_page(),
+                        make_identity_page(),      make_console_page(), make_network_page(),
+                        make_kernel_page(),        make_build_page(),   make_sources_page(),
+                        make_outputs_page(),       make_image_page()};
+    settings_pages_ = Container::Tab(std::move(pages), &active_settings_page_);
 }
 
 /// @brief Assembles the package browser, the pages, the dialogs, and the action buttons.
@@ -415,49 +420,13 @@ void ConfigMenu::Session::build_layout()
         Renderer(package_browser_content, [this] { return render_package_browser(); });
     main_pages_ = Container::Tab({package_browser, settings_pages_}, &active_main_page_);
 
-    text_inputs_ = {name_input_,
-                    architecture_input_,
-                    custom_file_input_,
-                    jobs_input_,
-                    cache_dir_input_,
-                    source_cache_dir_input_,
-                    download_retries_input_,
-                    download_timeout_input_,
-                    keep_build_trees_input_,
-                    package_dir_input_,
-                    optimization_cflags_input_,
-                    optimization_cxxflags_input_,
-                    optimization_ldflags_input_,
-                    optimization_rustflags_input_,
-                    temp_system_output_input_,
-                    hostname_input_,
-                    timezone_input_,
-                    locale_input_,
-                    keymap_input_,
-                    console_font_input_,
-                    console_loglevel_input_,
-                    fstab_file_input_,
-                    secondary_dns_server_input_,
-                    paper_size_input_,
-                    kernel_config_input_,
-                    root_device_input_,
-                    root_fstype_input_,
-                    network_device_input_,
-                    ip_address_input_,
-                    gateway_input_,
-                    dns_server_input_,
-                    domain_name_input_,
-                    image_output_input_,
-                    image_size_input_,
-                    image_esp_size_input_,
-                    image_cmdline_input_};
-
     btn_save_ = Button(&save_button_label_, [this] { save_and_exit(); }, mc_action_button_option());
     btn_quit_ =
         Button(&quit_button_label_, [this] { cancel_and_exit(); }, mc_action_button_option());
     layout_ =
         Container::Vertical({book_navigation_, main_pages_, Maybe(search_box_, &show_search_modal_),
                              Maybe(selection_modal_events_, &show_selection_modal_),
+                             Maybe(text_modal_input_, &show_text_modal_),
                              Container::Horizontal({btn_save_, btn_quit_})});
 }
 } // namespace alfs::tui

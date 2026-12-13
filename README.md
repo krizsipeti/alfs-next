@@ -180,11 +180,19 @@ as Xorg Input Drivers appear as nested menus. The top navigation provides
 switch to a book, and `7` / `F7` opens Settings. The title badge and the book
 tabs share a single top bar, so the package browser and `PACKAGE INSPECTOR`
 fill the available height between that bar and the bottom action/status bar.
-Settings opens a jhalfs-style main menu organized
-as Book & Target, Build & Layout, and System & Image groups; selecting a category
-opens its own scrollable submenu with `(Top) -> Settings -> ...` breadcrumbs.
-Each submenu groups related controls, and `Esc`, `Backspace`, or its back entry
-returns to the Settings Main Menu.
+Settings opens a jhalfs-style main menu in three groups: Target System
+(Profile & Books, Dependencies, System Identity & Locale, Console, Network,
+Kernel & Storage), Build Process (Build & Optimization, Sources & Downloads,
+Outputs & Packaging), and Disk Image. Selecting a category opens its own
+scrollable submenu with `(Top) -> Settings -> ...` breadcrumbs; `Esc`,
+`Backspace`, or its back entry returns to the Settings Main Menu.
+Settings are never edited in place: `Enter` on a value opens a small dialog.
+Values with presets (time zone, locale, keymap, console font and log level,
+root device and filesystem, architecture, jobs, download limits, disk sizes,
+DNS servers) list them together with `Custom value...`; other values open a
+one-line text dialog directly. `Enter` validates and applies the value, `Esc`
+cancels. An optional setting that is not set is shown dimmed in parentheses,
+such as `(none)` or `(kernel default)`, so it never looks like a user value.
 Pressing `/` in the package browser opens a compact `SEARCH PACKAGES` dialog
 docked at the top right (so it never hides the results) without giving up a permanent search row: typing filters the list live,
 `Enter` (or `ArrowDown`) applies the filter and returns to the list, and `Esc`
@@ -261,15 +269,24 @@ preserved. The same setting can be enabled for a build with `--del-la-files`.
 
 The `[system]` section in `distro.toml` configures `hostname`, `timezone`,
 `locale`, `keymap`, `paper_size` (`A4` or `letter`), `kernel_config`,
-`root_device`, `root_fstype`, and optional network overrides:
-`network_device`, `ip_address`, `gateway`, `dns_server`,
-`secondary_dns_server`, and `domain_name`.
-Network overrides replace the standard LFS/MLFS example placeholders in
-generated systemd network and resolver files; existing customized files are
-left unchanged when they contain no recognized placeholder. With a
-`dns_server`, a SysV target also gets an `/etc/resolv.conf` and a systemd
-target a `/etc/systemd/resolved.conf.d/50-alfs-dns.conf` drop-in, unless the
-file already exists.
+`root_device`, `root_fstype`, and the network: `network_mode` chooses
+`none` (the default: no network files), `dhcp`, or `static`. With `dhcp` the
+DHCP server provides the address, gateway, DNS servers, and domain: systemd
+targets get `/etc/systemd/network/10-eth-dhcp.network`, SysV targets
+`/etc/sysconfig/ifconfig.<device>` using the BLFS `dhcpcd` bootscript (select
+`blfs:dhcpcd`; the build warns when it is missing). With `static`, the
+`ip_address` (prefix `/24` when omitted), `gateway`, `dns_server`,
+`secondary_dns_server`, and `domain_name` go to
+`/etc/systemd/network/10-eth-static.network` or an `ipv4-static`
+`ifconfig.<device>` file. `network_device` names the interface; empty matches
+every wired interface on systemd and means `eth0` on SysV. A configuration
+without `network_mode` but with an `ip_address` uses `static`.
+Outside DHCP mode the network values also replace the standard LFS/MLFS
+example placeholders in existing systemd network and resolver files; files
+without a recognized placeholder are left unchanged. With a `dns_server`
+(and not in DHCP mode), a SysV target also gets an `/etc/resolv.conf` and a
+systemd target a `/etc/systemd/resolved.conf.d/50-alfs-dns.conf` drop-in,
+unless the file already exists.
 
 The console uses `keymap`, the optional `console_font` (for example
 `Lat2-Terminus16`), and `console_loglevel` (1-8; 0 keeps the kernel default).

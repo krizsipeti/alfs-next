@@ -1,0 +1,386 @@
+#include <ftxui/component/component.hpp>
+#include <ftxui/dom/elements.hpp>
+
+#include <cstddef>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+#include "ConfigMenuDetail.hpp"
+
+namespace alfs::tui
+{
+using namespace ftxui;
+using namespace detail;
+
+namespace
+{
+/// @brief Renders a yellow section heading of a settings page.
+/// @param title Heading text.
+/// @return Heading row.
+/// @throws None.
+Element heading(std::string_view title)
+{
+    return text("  *** " + std::string(title) + " ***") | color(Color::Yellow) | bold;
+}
+
+/// @brief Renders a dim explanation line of a settings page.
+/// @param line Text.
+/// @return Note row.
+/// @throws None.
+Element note(std::string_view line)
+{
+    return paragraph("  " + std::string(line)) | dim;
+}
+} // namespace
+
+/// @brief Creates a settings page: its Back entry, its rows, and its breadcrumb frame.
+///
+/// @param page One-based page number (index into the Back menus plus one).
+/// @param title Page title shown in the breadcrumb.
+/// @param rows Focusable rows in navigation order, after the Back entry.
+/// @param render_rows Renders the rows, headings, and notes.
+/// @return Scrollable page.
+/// @throws None.
+Component ConfigMenu::Session::make_settings_page(int page, std::string title, Components rows,
+                                                  std::function<Elements()> render_rows)
+{
+    const Component back = settings_back_menus_[static_cast<std::size_t>(page - 1)];
+    rows.insert(rows.begin(), back);
+    return Renderer(
+        Container::Vertical(std::move(rows)),
+        [back, title = std::move(title), render_rows = std::move(render_rows)]
+        {
+            Elements lines = {back->Render()};
+            for (Element &line : render_rows())
+            {
+                lines.push_back(std::move(line));
+            }
+            const Element body =
+                vbox(std::move(lines)) | vscroll_indicator | frame | flex | kMcPanelBackground;
+            return vbox({text("(Top) -> Settings -> " + title) | color(Color::Yellow) | bold,
+                         separator() | color(kMcBorder) | bgcolor(kMcBlue), body}) |
+                   flex | kMcPanelBackground | kMcFrame;
+        });
+}
+
+/// @brief Creates the categorized Settings Main Menu with its breadcrumb.
+///
+/// @return Scrollable settings category list.
+/// @throws None.
+Component ConfigMenu::Session::make_settings_main_page()
+{
+    auto settings_main_page_content = Container::Vertical({settings_main_menu_});
+    return Renderer(
+        settings_main_page_content,
+        [this]
+        {
+            const auto button = [this](std::size_t index)
+            {
+                return settings_category_buttons_[index]->Render();
+            };
+            Elements categories = {heading("Target System"),
+                                   button(0),
+                                   button(1),
+                                   button(2),
+                                   button(3),
+                                   button(4),
+                                   button(5),
+                                   heading("Build Process"),
+                                   button(6),
+                                   button(7),
+                                   button(8),
+                                   heading("Disk Image"),
+                                   button(9)};
+            const Element body =
+                vbox(std::move(categories)) | vscroll_indicator | frame | flex | kMcPanelBackground;
+            return vbox({text("(Top) -> Settings") | color(Color::Yellow) | bold,
+                         separator() | color(kMcBorder) | bgcolor(kMcBlue),
+                         text("Settings Main Menu") | color(Color::Cyan) | bold, body,
+                         text("Enter: open category  |  Esc: return to package browser") | dim}) |
+                   flex | kMcPanelBackground | kMcFrame;
+        });
+}
+
+/// @brief Creates the profile, book, init system, architecture, and custom recipe page.
+///
+/// @return Profile & Books page.
+/// @throws None.
+Component ConfigMenu::Session::make_profile_page()
+{
+    return make_settings_page(
+        1, "Profile & Books",
+        {base_system_selector_, book_focus_selector_, init_system_selector_, architecture_row_,
+         custom_file_row_},
+        [this]
+        {
+            Elements rows = {heading("Books & Base System"), base_system_selector_->Render()};
+            if (selected_book_focus_ == 2)
+            {
+                rows.push_back(note("GLFS requires MLFS; the base system is locked to MLFS.") |
+                               color(Color::Yellow));
+            }
+            rows.push_back(book_focus_selector_->Render());
+            rows.push_back(init_system_selector_->Render());
+            rows.push_back(heading("Target & Custom Recipes"));
+            rows.push_back(architecture_row_->Render());
+            rows.push_back(custom_file_row_->Render());
+            return rows;
+        });
+}
+
+/// @brief Creates the dependency traversal and virtual-provider page.
+///
+/// @return Dependencies page.
+/// @throws None.
+Component ConfigMenu::Session::make_dependencies_page()
+{
+    return make_settings_page(2, "Dependencies", {toggle_rec_, toggle_opt_, mta_selector_},
+                              [this]
+                              {
+                                  return Elements{heading("Dependency Traversal"),
+                                                  toggle_rec_->Render(), toggle_opt_->Render(),
+                                                  heading("Virtual Providers"),
+                                                  mta_selector_->Render()};
+                              });
+}
+
+/// @brief Creates the distribution name, hostname, time zone, and locale page.
+///
+/// @return System Identity & Locale page.
+/// @throws None.
+Component ConfigMenu::Session::make_identity_page()
+{
+    return make_settings_page(3, "System Identity & Locale",
+                              {name_row_, hostname_row_, timezone_row_, locale_row_,
+                               locale_set_selector_, paper_size_row_},
+                              [this]
+                              {
+                                  return Elements{
+                                      heading("Identity"),
+                                      name_row_->Render(),
+                                      hostname_row_->Render(),
+                                      heading("Time & Locale"),
+                                      timezone_row_->Render(),
+                                      locale_row_->Render(),
+                                      locale_set_selector_->Render(),
+                                      paper_size_row_->Render(),
+                                      note("Glibc locales and paper size change package commands: "
+                                           "generate the plan again after changing them.")};
+                              });
+}
+
+/// @brief Creates the console keymap, font, and log level page.
+///
+/// @return Console page.
+/// @throws None.
+Component ConfigMenu::Session::make_console_page()
+{
+    return make_settings_page(4, "Console", {keymap_row_, console_font_row_, console_loglevel_row_},
+                              [this]
+                              {
+                                  return Elements{heading("Virtual Console"), keymap_row_->Render(),
+                                                  console_font_row_->Render(),
+                                                  console_loglevel_row_->Render()};
+                              });
+}
+
+/// @brief Creates the network mode page with the rows the chosen mode uses.
+///
+/// @return Network page.
+/// @throws None.
+Component ConfigMenu::Session::make_network_page()
+{
+    const auto configured = [this]
+    {
+        return selected_network_mode_ != 0;
+    };
+    const auto is_static = [this]
+    {
+        return selected_network_mode_ == 2;
+    };
+    return make_settings_page(
+        5, "Network",
+        {network_mode_selector_, Maybe(network_device_row_, configured),
+         Maybe(ip_address_row_, is_static), Maybe(gateway_row_, is_static),
+         Maybe(dns_server_row_, is_static), Maybe(secondary_dns_server_row_, is_static),
+         Maybe(domain_name_row_, is_static)},
+        [this]
+        {
+            Elements rows = {heading("Network Configuration"), network_mode_selector_->Render()};
+            if (selected_network_mode_ == 0)
+            {
+                rows.push_back(note("No network configuration files are written."));
+                return rows;
+            }
+            rows.push_back(network_device_row_->Render());
+            if (selected_network_mode_ == 1)
+            {
+                rows.push_back(note("The address, gateway, DNS servers, and domain come from the "
+                                    "DHCP server."));
+                if (selected_init_system_ == 1)
+                {
+                    rows.push_back(note("SysV DHCP uses the BLFS dhcpcd package; select "
+                                        "blfs:dhcpcd.") |
+                                   color(Color::Yellow));
+                }
+                return rows;
+            }
+            rows.push_back(heading("Static Address"));
+            rows.push_back(ip_address_row_->Render());
+            rows.push_back(gateway_row_->Render());
+            rows.push_back(heading("Name Resolution"));
+            rows.push_back(dns_server_row_->Render());
+            rows.push_back(secondary_dns_server_row_->Render());
+            rows.push_back(domain_name_row_->Render());
+            return rows;
+        });
+}
+
+/// @brief Creates the kernel configuration and root filesystem page.
+///
+/// @return Kernel & Storage page.
+/// @throws None.
+Component ConfigMenu::Session::make_kernel_page()
+{
+    return make_settings_page(
+        6, "Kernel & Storage",
+        {kernel_config_row_, root_device_row_, root_fstype_row_, fstab_file_row_},
+        [this]
+        {
+            Elements rows = {heading("Kernel Configuration"), kernel_config_row_->Render()};
+            if (!kernel_config_.empty())
+            {
+                std::error_code error;
+                const bool exists = std::filesystem::is_regular_file(kernel_config_, error);
+                rows.push_back(text(exists ? "  The kernel .config file exists."
+                                           : "  Warning: the kernel .config file does not exist.") |
+                               color(exists ? Color::Green : Color::Red));
+            }
+            rows.push_back(heading("Root Filesystem"));
+            rows.push_back(root_device_row_->Render());
+            rows.push_back(root_fstype_row_->Render());
+            rows.push_back(fstab_file_row_->Render());
+            rows.push_back(note(fstab_file_.empty()
+                                    ? "/etc/fstab is generated from the root device and type."
+                                    : "This file replaces the generated /etc/fstab."));
+            return rows;
+        });
+}
+
+/// @brief Creates the jobs, tests, optimization, and kept build tree page.
+///
+/// @return Build & Optimization page.
+/// @throws None.
+Component ConfigMenu::Session::make_build_page()
+{
+    const auto custom_preset = [this]
+    {
+        return selected_optimization_preset_ == 3;
+    };
+    return make_settings_page(
+        7, "Build & Optimization",
+        {jobs_row_, test_level_selector_, optimization_preset_selector_,
+         Maybe(optimization_cflags_row_, custom_preset),
+         Maybe(optimization_cxxflags_row_, custom_preset),
+         Maybe(optimization_ldflags_row_, custom_preset),
+         Maybe(optimization_rustflags_row_, custom_preset), keep_build_trees_row_},
+        [this]
+        {
+            Elements rows = {heading("Compilation & Testing"), jobs_row_->Render(),
+                             test_level_selector_->Render(), heading("Optimization"),
+                             optimization_preset_selector_->Render()};
+            if (selected_optimization_preset_ == 3)
+            {
+                rows.push_back(optimization_cflags_row_->Render());
+                rows.push_back(optimization_cxxflags_row_->Render());
+                rows.push_back(optimization_ldflags_row_->Render());
+                rows.push_back(optimization_rustflags_row_->Render());
+            }
+            rows.push_back(note("Flags apply only to chroot packages not in opt_blacklist.toml."));
+            rows.push_back(heading("Build Trees"));
+            rows.push_back(keep_build_trees_row_->Render());
+            rows.push_back(note("Kept trees move to /usr/src after a successful build; the "
+                                "kernel's /lib/modules/<version>/build link points there."));
+            return rows;
+        });
+}
+
+/// @brief Creates the source cache and download page.
+///
+/// @return Sources & Downloads page.
+/// @throws None.
+Component ConfigMenu::Session::make_sources_page()
+{
+    return make_settings_page(
+        8, "Sources & Downloads",
+        {cache_dir_row_, source_cache_dir_row_, download_retries_row_, download_timeout_row_},
+        [this]
+        {
+            return Elements{heading("Source Caches"),        cache_dir_row_->Render(),
+                            source_cache_dir_row_->Render(), heading("Downloads"),
+                            download_retries_row_->Render(), download_timeout_row_->Render()};
+        });
+}
+
+/// @brief Creates the file tracking, cleanup, packaging, and snapshot page.
+///
+/// @return Outputs & Packaging page.
+/// @throws None.
+Component ConfigMenu::Session::make_outputs_page()
+{
+    return make_settings_page(
+        9, "Outputs & Packaging",
+        {toggle_track_files_, Maybe(track_method_selector_, [this] { return config_.track_files; }),
+         toggle_del_la_files_, toggle_strip_binaries_, package_format_selector_,
+         Maybe(package_dir_row_, [this] { return selected_package_format_ != 0; }),
+         toggle_save_temp_system_,
+         Maybe(temp_system_output_row_, [this] { return config_.save_temp_system; })},
+        [this]
+        {
+            Elements rows = {heading("Installed Files"), toggle_track_files_->Render()};
+            if (config_.track_files)
+            {
+                rows.push_back(track_method_selector_->Render());
+            }
+            rows.push_back(toggle_del_la_files_->Render());
+            rows.push_back(toggle_strip_binaries_->Render());
+            rows.push_back(heading("Binary Packages"));
+            rows.push_back(package_format_selector_->Render());
+            if (selected_package_format_ != 0)
+            {
+                rows.push_back(package_dir_row_->Render());
+            }
+            rows.push_back(heading("Snapshots"));
+            rows.push_back(toggle_save_temp_system_->Render());
+            if (config_.save_temp_system)
+            {
+                rows.push_back(temp_system_output_row_->Render());
+            }
+            return rows;
+        });
+}
+
+/// @brief Creates the output, boot, partition, and initramfs image page.
+///
+/// @return Disk Image page.
+/// @throws None.
+Component ConfigMenu::Session::make_image_page()
+{
+    return make_settings_page(
+        10, "Disk Image",
+        {image_output_row_, image_format_selector_, image_size_row_, image_boot_selector_,
+         image_esp_size_row_, image_initramfs_checkbox_, image_cmdline_row_},
+        [this]
+        {
+            return Elements{heading("Output & Format"),       image_output_row_->Render(),
+                            image_format_selector_->Render(), image_size_row_->Render(),
+                            heading("Boot & Partitions"),     image_boot_selector_->Render(),
+                            image_esp_size_row_->Render(),    image_initramfs_checkbox_->Render(),
+                            image_cmdline_row_->Render()};
+        });
+}
+} // namespace alfs::tui

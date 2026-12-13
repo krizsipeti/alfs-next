@@ -1601,6 +1601,66 @@ int main()
                 "SysV targets should not get systemd drop-ins");
     }
 
+    // Network modes: DHCP and static files for both init systems.
+    const auto run_network_mode =
+        [&](const std::string &label, const std::string &init_system, const std::string &mode)
+    {
+        const fs::path root = temp_root / ("network-" + label);
+        auto plan = make_plan(network_kernel);
+        plan.init_system = init_system;
+        plan.system.network_mode = mode;
+        plan.system.dns_server = "1.1.1.1";
+        if (mode == "static")
+        {
+            plan.system.network_device = "enp1s0";
+            plan.system.ip_address = "10.0.0.5";
+            plan.system.gateway = "10.0.0.1";
+            plan.system.secondary_dns_server = "9.9.9.9";
+            plan.system.domain_name = "lan";
+        }
+        require(run_plan(root, plan), "Network mode setup should succeed");
+        return root / "rootfs" / "etc";
+    };
+    const auto read_text = [](const fs::path &path)
+    {
+        std::ifstream input(path);
+        return std::string((std::istreambuf_iterator<char>(input)),
+                           std::istreambuf_iterator<char>());
+    };
+    {
+        const fs::path etc = run_network_mode("systemd-dhcp", "systemd", "dhcp");
+        require(read_text(etc / "systemd/network/10-eth-dhcp.network") ==
+                    "[Match]\nName=en* eth*\n\n[Network]\nDHCP=ipv4\n\n[DHCPv4]\nUseDomains=true\n",
+                "systemd DHCP should match every wired interface without a device name");
+        require(!fs::exists(etc / "systemd/resolved.conf.d/50-alfs-dns.conf"),
+                "DHCP mode should leave DNS to the DHCP server");
+    }
+    {
+        const fs::path etc = run_network_mode("systemd-static", "systemd", "static");
+        require(read_text(etc / "systemd/network/10-eth-static.network") ==
+                    "[Match]\nName=enp1s0\n\n[Network]\nAddress=10.0.0.5/24\nGateway=10.0.0.1\n"
+                    "DNS=1.1.1.1\nDNS=9.9.9.9\nDomains=lan\n",
+                "systemd static networking should list the address, gateway, and DNS servers");
+    }
+    {
+        const fs::path etc = run_network_mode("sysv-dhcp", "sysv", "dhcp");
+        require(read_text(etc / "sysconfig/ifconfig.eth0") ==
+                    "ONBOOT=yes\nIFACE=eth0\nSERVICE=\"dhcpcd\"\nDHCP_START=\"-b -q\"\n"
+                    "DHCP_STOP=\"-k\"\n",
+                "SysV DHCP should use the dhcpcd service on eth0 by default");
+        require(!fs::exists(etc / "resolv.conf"), "SysV DHCP should leave resolv.conf to dhcpcd");
+    }
+    {
+        const fs::path etc = run_network_mode("sysv-static", "sysv", "static");
+        require(read_text(etc / "sysconfig/ifconfig.enp1s0") ==
+                    "ONBOOT=yes\nIFACE=enp1s0\nSERVICE=ipv4-static\nIP=10.0.0.5\n"
+                    "GATEWAY=10.0.0.1\nPREFIX=24\n",
+                "SysV static networking should write an ipv4-static interface file");
+        require(read_text(etc / "resolv.conf") ==
+                    "domain lan\nnameserver 1.1.1.1\nnameserver 9.9.9.9\n",
+                "SysV static networking should write resolv.conf");
+    }
+
     {
         alfs::core::PackageNode kernel;
         kernel.node_id = "lfs:ch-bootable-kernel";
