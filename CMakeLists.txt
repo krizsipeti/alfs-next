@@ -47,6 +47,7 @@ set_target_properties(alfs_chown_shim PROPERTIES
     C_STANDARD 17
     C_STANDARD_REQUIRED ON
     C_EXTENSIONS OFF
+    C_VISIBILITY_PRESET hidden
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 target_compile_options(alfs_chown_shim PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(alfs_chown_shim PRIVATE ${CMAKE_DL_LIBS})

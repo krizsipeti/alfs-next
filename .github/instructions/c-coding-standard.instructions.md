@@ -22,9 +22,11 @@ C code in this project is limited to small `LD_PRELOAD` libraries that run insid
 ## 3. Interposer Contract (Never Violate)
 - **Exported symbols:** Only the interposed libc entry points (`chown`, `fchown`, `lchown`, `fchownat`, ...) have external linkage. Every helper is `static`. Build shims with `-fvisibility=hidden` and mark the interposed functions `__attribute__((visibility("default")))` when that flag is enabled.
 - **Preserve libc semantics:** Call the real function via `dlsym(RTLD_NEXT, "<name>")` first, then record. Return exactly what libc returned unless the documented rootless emulation applies (`EPERM`/`EINVAL` from unmapped IDs → success).
-- **Preserve `errno`:** Save `errno` immediately after the real call and restore it before returning; helper failures must never leak a changed `errno` to the caller.
+- **Preserve `errno`:** Save `errno` on entry and immediately after the real call. On success (including emulated success) restore the entry value; on failure return the libc error. Helper failures must never leak a changed `errno` to the caller.
 - **Never abort the host program:** No `abort()`, `exit()`, or `assert()`. Report recording failures with a single best-effort `write(STDERR_FILENO, ...)` and continue.
-- **Thread and fork safety:** The preloaded process may be multithreaded. Use no mutable global state except lazily cached `dlsym` results guarded by `pthread_once` or C11 `<stdatomic.h>`; serialize writes to shared files with `flock`.
+- **Thread and fork safety:** The preloaded process may be multithreaded. Use no mutable global state except lazily cached `dlsym` results in C11 `<stdatomic.h>` variables (acquire/release); serialize writes to shared files with `flock`.
+- **Target glibc compatibility:** Shims run inside programs linked against the *target* glibc, so they must not need newer symbol versions than necessary (today at most `GLIBC_2.34`, from `dlsym`; check with `objdump -T`). Do not use pthread, and avoid `strtol`/`strtoul`, which glibc 2.38+ redirects to `__isoc23_*` under `_GNU_SOURCE`; parse digits by hand.
+- **Argument contracts:** Follow glibc's declarations: path arguments are `nonnull`, so do not test them for `NULL` (GCC removes such checks and warns with `-Wnonnull-compare`).
 - **Resolve symbols safely:** Convert `void *` from `dlsym` to function pointers through a `union` (ISO C forbids the direct cast) and fail with `errno = ENOSYS` when the symbol is missing.
 
 ## 4. Memory, Strings, and I/O
@@ -40,4 +42,4 @@ C code in this project is limited to small `LD_PRELOAD` libraries that run insid
 - Start each file with a block comment describing what is interposed, why, and which environment variables it reads (e.g., `ALFS_OWNERSHIP_LOG`).
 
 ## 6. Testing
-- Exercise shims through the real sandbox in C++ tests (today `tests/test_bootstrap.cpp` and `tests/test_host_tools.cpp`) rather than calling them directly; cover success, emulated `EPERM`, `errno` preservation, and concurrent writers.
+- `tests/test_chown_shim.cpp` calls the built library through `dlopen` (exact `errno`, emulated `EPERM`, partial updates, `AT_EMPTY_PATH`, no recording without a log, hidden helpers) and through real `LD_PRELOAD` of coreutils `chown` (symlink following and `-h`). Extend it for every behavior change.

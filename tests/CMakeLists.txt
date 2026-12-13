@@ -106,3 +106,10 @@ add_test(NAME ArchiveIOTest COMMAND test_archive_io)
 add_executable(test_disk_image test_disk_image.cpp)
 target_link_libraries(test_disk_image PRIVATE alfs_core)
 add_test(NAME DiskImageTest COMMAND test_disk_image)
+
+add_executable(test_chown_shim test_chown_shim.cpp)
+target_link_libraries(test_chown_shim PRIVATE ${CMAKE_DL_LIBS})
+target_compile_definitions(test_chown_shim PRIVATE
+    ALFS_CHOWN_SHIM_PATH="$<TARGET_FILE:alfs_chown_shim>")
+add_dependencies(test_chown_shim alfs_chown_shim)
+add_test(NAME ChownShimTest COMMAND test_chown_shim)

@@ -28,6 +28,7 @@ applyTo: "tests/**"
   - `test_kernel_firmware.cpp` – kernel `.config` firmware parsing, candidate URLs, cache and staging, dry run, path-traversal and symlink-escape rejection
   - `test_optional_flags.cpp` – `OptionalFlagRules` (`rules/optional_flags.toml`) configure flags for absent optional packages, verified through `Executor` dry runs
   - `test_overlay_tracking.cpp` – `OverlayTracking` layers, whiteouts, journaled merge into the rootfs, and `compute_manifest_for_paths`
+  - `test_chown_shim.cpp` – the `LD_PRELOAD` ownership recorder via `dlopen` and real preloading: `errno` preservation, emulated `EPERM`, partial owner/group merges, `AT_EMPTY_PATH`, symlink handling, and hidden internal symbols
   - `test_package_removal.cpp` – `PackageRemoval` planning, reverse-dependency guards, file cleanup, and live-root protection
 - Execute all filesystem operations inside isolated temporary directories (`std::filesystem::temp_directory_path()`) and clean them up before test exit.
 - Keep prefetch tests fully offline: stage fixtures in a temporary `source_cache_dir`, run with `verify_only = true`, and never depend on outbound network access.
