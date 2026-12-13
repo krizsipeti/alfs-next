@@ -1,3 +1,4 @@
+#include "alfs/core/BuildPlan.hpp"
 #include "alfs/parser/BookLoader.hpp"
 #include <algorithm>
 #include <chrono>

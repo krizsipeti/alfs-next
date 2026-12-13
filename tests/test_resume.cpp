@@ -1,4 +1,7 @@
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/BuildStep.hpp"
+#include "alfs/core/ExecContext.hpp"
+#include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "test_chroot_environment.hpp"
 #include <cassert>

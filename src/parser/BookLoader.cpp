@@ -1,5 +1,8 @@
 #include "alfs/parser/BookLoader.hpp"
 #include <toml++/toml.hpp>
+#include "alfs/core/BookSource.hpp"
+#include "alfs/core/BuildStep.hpp"
+#include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/BookArtifactHelpers.hpp"
 #include "alfs/parser/BootstrapSetup.hpp"
 #include "alfs/parser/DocBookXml.hpp"

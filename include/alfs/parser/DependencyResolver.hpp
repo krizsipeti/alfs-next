@@ -1,4 +1,5 @@
 #pragma once
+#include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/OptionalFlagRules.hpp"

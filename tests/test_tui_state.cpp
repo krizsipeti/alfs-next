@@ -1,3 +1,6 @@
+#include "alfs/core/BookSource.hpp"
+#include "alfs/core/BuildStep.hpp"
+#include "alfs/core/PackageNode.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
 
 #include <cassert>

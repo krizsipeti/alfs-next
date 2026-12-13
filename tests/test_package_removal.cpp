@@ -1,3 +1,4 @@
+#include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/PackageManifest.hpp"

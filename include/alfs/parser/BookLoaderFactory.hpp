@@ -1,6 +1,6 @@
 #pragma once
 
-#include "alfs/core/PackageNode.hpp"
+#include "alfs/core/BookSource.hpp"
 #include "alfs/parser/BookLoader.hpp"
 
 #include <memory>

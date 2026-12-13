@@ -1,9 +1,57 @@
 #pragma once
+
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/core/SystemConfig.hpp"
+
+#include <nlohmann/json.hpp>
+
 #include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
 
 namespace alfs::core
 {
+
+/// @brief Stores execution order, global build configuration, and package nodes.
+struct BuildPlan
+{
+    std::string schema_version = "3.0.0";
+    std::string distro_name = "custom-lfs";
+    std::string profile = "lfs";
+    std::string target_arch = "x86_64";
+    std::string init_system = "systemd";
+    std::string host_requirements_book;
+    std::string host_requirements_script;
+    std::vector<std::string> bootstrap_layout_commands;
+    std::string host_cross_env_script;
+    std::vector<std::string> chroot_setup_commands;
+    SystemConfig system;
+    std::map<std::string, std::string> book_revisions;
+    std::vector<std::string> execution_order;
+    std::map<std::string, PackageNode> nodes;
+    std::vector<std::string> warnings;
+
+    /// @brief Sums the estimated SBU values for nodes in execution order.
+    ///
+    /// @return Total estimated Standard Build Units for this plan.
+    /// @throws std::out_of_range If execution order references a missing node.
+    [[nodiscard]] double total_estimated_sbu() const;
+
+    /// @brief Sums the estimated disk space for nodes in execution order.
+    ///
+    /// @return Total estimated installed disk space in megabytes.
+    /// @throws std::out_of_range If execution order references a missing node.
+    [[nodiscard]] double total_estimated_disk_mb() const;
+
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
+        BuildPlan, schema_version, distro_name, profile, target_arch,
+        init_system,
+        host_requirements_book, host_requirements_script,
+        bootstrap_layout_commands, host_cross_env_script,
+        chroot_setup_commands, system, book_revisions,
+        execution_order, nodes, warnings)
+};
 
 /// @brief Saves a directory-based build plan as a manifest and numbered node files.
 ///

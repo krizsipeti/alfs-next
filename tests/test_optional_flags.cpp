@@ -1,4 +1,9 @@
+#include "alfs/core/BookSource.hpp"
+#include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/BuildStep.hpp"
+#include "alfs/core/ExecContext.hpp"
 #include "alfs/core/OptionalFlagRules.hpp"
+#include "alfs/core/PackageNode.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/runner/Executor.hpp"
 #include <algorithm>

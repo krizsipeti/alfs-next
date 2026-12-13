@@ -1,5 +1,7 @@
 #pragma once
 
+#include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/parser/BookPolicy.hpp"
 

@@ -1,4 +1,7 @@
 #include "alfs/parser/DependencyResolver.hpp"
+#include "alfs/core/BookSource.hpp"
+#include "alfs/core/BuildStep.hpp"
+#include "alfs/core/SourceArtifact.hpp"
 #include <toml++/toml.hpp>
 #include <unordered_map>
 #include <unordered_set>

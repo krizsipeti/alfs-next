@@ -1,5 +1,6 @@
 #pragma once
-#include "alfs/core/PackageNode.hpp"
+#include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/SourceArtifact.hpp"
 #include <cstddef>
 #include <filesystem>
 #include <map>

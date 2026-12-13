@@ -1,4 +1,7 @@
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/ExecContext.hpp"
+#include "alfs/core/PackageNode.hpp"
+#include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/SourcePrefetcher.hpp"
 
 #include <arpa/inet.h>

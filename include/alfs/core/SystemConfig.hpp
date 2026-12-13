@@ -1,0 +1,38 @@
+#pragma once
+
+#include <nlohmann/json.hpp>
+
+#include <string>
+
+namespace alfs::core
+{
+
+/// @brief Stores target system configuration used by generated system files.
+struct SystemConfig
+{
+    std::string hostname = "lfs";
+    std::string timezone = "UTC";
+    std::string locale = "C.UTF-8";
+    std::string keymap = "us";
+    std::string paper_size = "A4";
+    std::string kernel_config;
+    std::string root_device = "/dev/sda2";
+    std::string root_fstype = "ext4";
+    /// @brief Optional systemd network interface name.
+    std::string network_device;
+    /// @brief Optional static IP address and prefix.
+    std::string ip_address;
+    /// @brief Optional static network gateway.
+    std::string gateway;
+    /// @brief Optional DNS server.
+    std::string dns_server;
+    /// @brief Optional DNS domain name.
+    std::string domain_name;
+
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
+        SystemConfig, hostname, timezone, locale, keymap, paper_size,
+        kernel_config, root_device, root_fstype, network_device,
+        ip_address, gateway, dns_server, domain_name)
+};
+
+} // namespace alfs::core

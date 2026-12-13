@@ -1,4 +1,7 @@
 #include "alfs/runner/BuildStatus.hpp"
+#include "alfs/core/BookSource.hpp"
+#include "alfs/core/BuildStep.hpp"
+#include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/Optimization.hpp"
 #include <algorithm>
 #include <array>

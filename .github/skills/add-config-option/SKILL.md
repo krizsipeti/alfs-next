@@ -23,7 +23,7 @@ Use this workflow when introducing a new setting to any section of `distro.toml`
    - If the control is a text `Input`, register it in the `text_inputs` array so global shortcuts (`1`–`7`, `/`) do not intercept typing.
    - Validate and persist the value inside `save_configuration`.
 
-4. **Wire into `BuildPlan` / `Executor` / CLI (`include/alfs/core/PackageNode.hpp`, `src/core/PackageNode.cpp`, `src/main.cpp`, `src/runner/Executor.cpp`):**
+4. **Wire into `BuildPlan` / `Executor` / CLI (`include/alfs/core/BuildPlan.hpp`, `include/alfs/core/SystemConfig.hpp`, `include/alfs/core/PackageNode.hpp`, `src/core/PackageNode.cpp`, `src/main.cpp`, `src/runner/Executor.cpp`):**
    - If the option affects plan generation or execution, propagate it from `DistroConfig` to `BuildPlan` or `BuildOptions` (and update `PackageNode::compute_node_hash()` if it changes build outputs).
 
 5. **Add Unit Tests (`tests/test_config.cpp`):**

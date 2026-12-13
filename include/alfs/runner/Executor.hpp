@@ -1,5 +1,5 @@
 #pragma once
-#include "alfs/core/PackageNode.hpp"
+#include "alfs/core/BuildPlan.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PackageExporter.hpp"

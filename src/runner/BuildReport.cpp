@@ -1,4 +1,5 @@
 #include "alfs/runner/BuildReport.hpp"
+#include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>

@@ -1,5 +1,8 @@
+#include "alfs/core/BookSource.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/ExecContext.hpp"
+#include "alfs/core/PackageNode.hpp"
 #include "alfs/parser/BookFetcher.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/HostRequirements.hpp"

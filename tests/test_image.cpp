@@ -1,3 +1,4 @@
+#include "alfs/core/BuildPlan.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/ImageBuilder.hpp"

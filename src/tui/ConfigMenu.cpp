@@ -1,4 +1,7 @@
 #include "alfs/tui/ConfigMenu.hpp"
+#include "alfs/core/BookSource.hpp"
+#include "alfs/core/ExecContext.hpp"
+#include "alfs/core/SourceArtifact.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/screen_interactive.hpp>

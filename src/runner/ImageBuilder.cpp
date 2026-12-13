@@ -1,4 +1,5 @@
 #include "alfs/runner/ImageBuilder.hpp"
+#include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/NamespaceJail.hpp"

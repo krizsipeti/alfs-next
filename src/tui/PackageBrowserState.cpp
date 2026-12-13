@@ -1,4 +1,5 @@
 #include "alfs/tui/PackageBrowserState.hpp"
+#include "alfs/core/BookSource.hpp"
 
 #include <algorithm>
 #include <cctype>

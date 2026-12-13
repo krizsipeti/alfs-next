@@ -1,4 +1,5 @@
 #include "alfs/runner/InstalledDatabase.hpp"
+#include "alfs/core/SourceArtifact.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>

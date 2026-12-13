@@ -1,5 +1,6 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/SystemConfig.hpp"
 #include <algorithm>
 #include <fstream>
 #include <stdexcept>

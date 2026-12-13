@@ -1,3 +1,7 @@
+#include "alfs/core/BookSource.hpp"
+#include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/BuildStep.hpp"
+#include "alfs/core/PackageNode.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include <algorithm>

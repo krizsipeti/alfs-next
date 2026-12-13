@@ -1,3 +1,4 @@
+#include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "test_chroot_environment.hpp"
 #include <algorithm>

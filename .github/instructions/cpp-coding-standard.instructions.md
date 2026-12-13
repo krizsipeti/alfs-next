@@ -15,7 +15,7 @@ Strictly adhere to the following formatting, naming, language, and documentation
   - Public data struct fields: `snake_case` without trailing underscore (e.g., `BuildOptions::run_tests`, `PackageNode::node_id`).
 - **Constants & `constexpr` Values:** `kPascalCase` prefix (e.g., `kMcBlue`, `kMcCyan`, `kDefaultTimeout`).
 - **File Names:**
-  - Files defining a class: `PascalCase.hpp` / `PascalCase.cpp` named after the main type or module (e.g., `Executor.hpp`, `ConfigMenu.cpp`; `Config.hpp` holds `DistroConfig`, and small enums such as `ExecContext` and `BookSource` live beside the type that uses them in `PackageNode.hpp`).
+  - Files defining a class: `PascalCase.hpp` / `PascalCase.cpp` named after the main type or module (e.g., `Executor.hpp`, `ConfigMenu.cpp`; `Config.hpp` holds `DistroConfig`; enums used across modules, such as `ExecContext` and `BookSource`, have their own header, while an enum that only describes one type's field, such as `CommandRole` in `BuildStep.hpp`, stays with that type).
   - Test and helper files: `snake_case.cpp` / `snake_case.hpp` (e.g., `test_sandbox.cpp`, `test_chroot_environment.hpp`).
 
 ## 2. Formatting & File Structure

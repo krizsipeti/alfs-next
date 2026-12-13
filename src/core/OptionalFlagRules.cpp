@@ -1,4 +1,5 @@
 #include "alfs/core/OptionalFlagRules.hpp"
+#include "alfs/core/BuildStep.hpp"
 #include <toml++/toml.hpp>
 #include <algorithm>
 #include <cctype>

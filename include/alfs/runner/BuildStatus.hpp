@@ -1,5 +1,6 @@
 #pragma once
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/Executor.hpp"
 #include <cstddef>
 #include <filesystem>

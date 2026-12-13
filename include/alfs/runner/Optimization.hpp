@@ -1,5 +1,6 @@
 #pragma once
 
+#include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/Executor.hpp"
 
 #include <map>
