@@ -632,22 +632,48 @@ void DistroConfig::apply_system_overrides(SystemConfig &system) const
         system.domain_name = domain_name;
 }
 
+std::optional<OptimizationFlags> builtin_optimization_flags(std::string_view preset)
+{
+    if (preset == "none")
+    {
+        return OptimizationFlags{};
+    }
+    if (preset == "safe")
+    {
+        return OptimizationFlags{.cflags = "-O2 -pipe",
+                                 .cxxflags = "-O2 -pipe",
+                                 .ldflags = "-Wl,-O1,--as-needed",
+                                 .rustflags = "-C opt-level=2"};
+    }
+    if (preset == "native")
+    {
+        return OptimizationFlags{.cflags = "-O3 -pipe -march=native",
+                                 .cxxflags = "-O3 -pipe -march=native",
+                                 .ldflags = "-Wl,-O1,--as-needed",
+                                 .rustflags = "-C target-cpu=native -C opt-level=3"};
+    }
+    return std::nullopt;
+}
+
+std::string optimization_preset_label(std::string_view preset)
+{
+    const std::optional<OptimizationFlags> flags = builtin_optimization_flags(preset);
+    if (!flags || flags->cflags.empty())
+    {
+        return std::string(preset);
+    }
+    return std::string(preset) + " (" + flags->cflags + ")";
+}
+
 /// @brief Resolves the selected optimization preset into concrete environment flags.
 ///
 /// @return Flags for none, safe, native, or custom optimization.
 /// @throws std::runtime_error If optimize_preset is not supported.
 OptimizationFlags DistroConfig::effective_optimization_flags() const
 {
-    if (optimize_preset == "none")
-        return {};
-    if (optimize_preset == "safe")
+    if (std::optional<OptimizationFlags> flags = builtin_optimization_flags(optimize_preset))
     {
-        return {"-O2 -pipe", "-O2 -pipe", "-Wl,-O1,--as-needed", "-C opt-level=2"};
-    }
-    if (optimize_preset == "native")
-    {
-        return {"-O3 -pipe -march=native", "-O3 -pipe -march=native", "-Wl,-O1,--as-needed",
-                "-C target-cpu=native -C opt-level=3"};
+        return *flags;
     }
     if (optimize_preset == "custom")
     {

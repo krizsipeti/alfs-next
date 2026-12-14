@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +23,20 @@ struct OptimizationFlags
     /// @brief Rust compiler flags.
     std::string rustflags;
 };
+
+/// @brief Returns the flags of a built-in optimization preset.
+/// @details The one place the `safe` and `native` flags are spelled out; the
+/// configuration and the menu's preset labels both read them from here.
+/// @param preset `none`, `safe`, or `native`.
+/// @return Its flags (empty for `none`), or nothing for `custom` and unknown names.
+/// @throws None.
+[[nodiscard]] std::optional<OptimizationFlags> builtin_optimization_flags(std::string_view preset);
+
+/// @brief Describes an optimization preset for a picker: `safe (-O2 -pipe)` and so on.
+/// @param preset Preset name.
+/// @return The name, with the C flags in parentheses for `safe` and `native`.
+/// @throws None.
+[[nodiscard]] std::string optimization_preset_label(std::string_view preset);
 
 /// @brief Checks whether a profile name is supported by the planner.
 ///

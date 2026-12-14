@@ -521,12 +521,14 @@ private:
     const std::vector<std::string> init_system_descriptions_ = {"System and service manager",
                                                                 "Classic SysV init scripts"};
     const std::vector<std::string> mta_values_ = {"postfix", "sendmail", "exim", ""};
+    // The labels show the flags core::builtin_optimization_flags really uses.
     const std::vector<std::string> optimization_preset_labels_ = {
-        "none", "safe (-O2)", "native (-O3 -march=native)", "custom"};
+        core::optimization_preset_label("none"), core::optimization_preset_label("safe"),
+        core::optimization_preset_label("native"), core::optimization_preset_label("custom")};
     const std::vector<std::string> optimization_preset_values_ = {"none", "safe", "native",
                                                                   "custom"};
     const std::vector<std::string> optimization_preset_descriptions_ = {
-        "Keep upstream default compiler flags", "Conservative -O2 optimization",
+        "Keep upstream default compiler flags", "Conservative optimization for any host",
         "Optimize for the current host processor",
         "Edit CFLAGS, CXXFLAGS, LDFLAGS, and RUSTFLAGS below"};
     const std::vector<std::string> test_level_values_ = {"none", "critical", "all"};

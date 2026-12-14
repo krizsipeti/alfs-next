@@ -464,6 +464,11 @@ glfs_branch = ""
     assert(native_flags.cxxflags == "-O3 -pipe -march=native");
     assert(native_flags.ldflags == "-Wl,-O1,--as-needed");
     assert(native_flags.rustflags == "-C target-cpu=native -C opt-level=3");
+    assert(optimization_preset_label("safe") == "safe (-O2 -pipe)");
+    assert(optimization_preset_label("native") == "native (-O3 -pipe -march=native)");
+    assert(optimization_preset_label("none") == "none");
+    assert(optimization_preset_label("custom") == "custom");
+    assert(!builtin_optimization_flags("custom"));
     preset_config.optimize_preset = "invalid";
     bool invalid_preset_rejected = false;
     try

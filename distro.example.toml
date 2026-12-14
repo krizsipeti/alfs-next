@@ -56,7 +56,7 @@ track_files = true # Record per-package installed file manifests in <rootfs>/var
 track_method = "auto" # "auto" (overlay when supported), "overlay", or "snapshot"
 package_format = "none" # Binary package format: "none", "tar.zst", "deb", or "pacman"
 package_dir = "./packages" # Output directory for generated binary packages
-optimize_preset = "none" # none, safe (-O2), native (-O3 -march=native), or custom
+optimize_preset = "none" # none, safe (-O2 -pipe), native (-O3 -pipe -march=native), or custom
 cflags = "" # Custom preset only, e.g. "-O3 -pipe -march=native"
 cxxflags = "" # Custom preset only, e.g. "-O3 -pipe -march=native"
 ldflags = "" # Custom preset only, e.g. "-Wl,-O1,--as-needed"
