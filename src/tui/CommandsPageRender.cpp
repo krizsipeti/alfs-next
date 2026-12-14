@@ -188,7 +188,8 @@ Element CommandsPage::render(int height)
     }
     else
     {
-        base = hbox({render_command_list(), separator() | color(kMcBorder), render_form() | flex});
+        base = hbox({render_command_list(), separator() | color(kMcBorder),
+                     (show_history_ ? render_history() : render_form()) | flex});
     }
     if (editing_)
     {
@@ -277,7 +278,8 @@ Element CommandsPage::render_form() const
     }
     Elements lines = {hbox({text(" " + form().spec().name) | bold | color(kMcLightCyan),
                             text("  " + form().spec().summary) | dim}),
-                      scroll_window(std::move(body), form_focused_ ? first_row + focused : 0),
+                      scroll_window(std::move(body), form_focused_ ? first_row + focused : 0,
+                                    form_box_, form_first_),
                       separator() | color(kMcBorder),
                       // A fixed height keeps the measured window height valid when the help wraps.
                       hbox({text(" "), paragraph(help) | flex}) | dim | size(HEIGHT, EQUAL, 2),
@@ -300,16 +302,19 @@ Element CommandsPage::render_form() const
 ///
 /// @param lines One element per line.
 /// @param focus_line Line that must be visible.
+/// @param box Receives the window's box at this render; its height sizes the next one.
+/// @param first_line First line shown; updated.
 /// @return Window element that fills the remaining height.
 /// @throws None.
-Element CommandsPage::scroll_window(Elements lines, std::size_t focus_line) const
+Element CommandsPage::scroll_window(Elements lines, std::size_t focus_line, Box &box,
+                                    std::size_t &first_line)
 {
-    const int measured = form_box_.y_max - form_box_.y_min + 1;
+    const int measured = box.y_max - box.y_min + 1;
     const std::size_t height =
         static_cast<std::size_t>(std::max(3, measured > 1 ? measured : Terminal::Size().dimy - 16));
     const std::size_t total = lines.size();
-    const std::size_t first = scroll_window_first(form_first_, total, height, focus_line);
-    form_first_ = first;
+    const std::size_t first = scroll_window_first(first_line, total, height, focus_line);
+    first_line = first;
     const std::size_t shown = scroll_window_rows(first, total, height);
     Elements window;
     if (first > 0)
@@ -325,7 +330,7 @@ Element CommandsPage::scroll_window(Elements lines, std::size_t focus_line) cons
         window.push_back(text(" ▼ " + std::to_string(total - first - shown) + " more") | dim);
     }
     window.push_back(filler());
-    return vbox(std::move(window)) | flex | reflect(form_box_);
+    return vbox(std::move(window)) | flex | reflect(box);
 }
 
 /// @brief Renders the freshness of the saved build plan above the plan form.
@@ -730,6 +735,14 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
     {
         return {{"s", "Save and run"}, {"r", "Run as saved"}, {"Esc", "Cancel"}};
     }
+    if (show_history_)
+    {
+        return {{"Up/Down", "Select"},
+                {"Enter", "Load into form"},
+                {"r", "Run again"},
+                {"l", "Log"},
+                {"Esc", "Back"}};
+    }
     if (show_output_ && show_summary_)
     {
         return result_key_hints();
@@ -754,10 +767,11 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
     {
         return {{"Up/Down", "Move"}, {"Enter/Space", "Change"}, {"Left/Right", "Choice"},
                 {"Del", "Default"},  {"d", "All defaults"},     {"r", "Run"},
-                {"o", "Output"},     {"Esc", "Commands"}};
+                {"o", "Output"},     {"h", "History"},          {"Esc", "Commands"}};
     }
-    return {{"Up/Down", "Command"},   {"Enter", "Form"},         {"r", "Run"},   {"o", "Output"},
-            {"a", "Build dashboard"}, {"1-6", "Books/Settings"}, {"Esc", "Back"}};
+    return {{"Up/Down", "Command"},    {"Enter", "Form"}, {"r", "Run"},
+            {"o", "Output"},           {"h", "History"},  {"a", "Build dashboard"},
+            {"1-6", "Books/Settings"}, {"Esc", "Back"}};
 }
 
 } // namespace alfs::tui

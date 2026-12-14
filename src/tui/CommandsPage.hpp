@@ -8,6 +8,7 @@
 #include "alfs/tui/BuildPreflight.hpp"
 #include "alfs/tui/CommandForm.hpp"
 #include "alfs/tui/ReportViews.hpp"
+#include "alfs/tui/RunHistory.hpp"
 
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -140,7 +141,16 @@ private:
     ftxui::Element render_edit_dialog(ftxui::Element base) const;
     ftxui::Element render_confirm_dialog(ftxui::Element base) const;
     [[nodiscard]] ftxui::Elements render_plan_state() const;
-    [[nodiscard]] ftxui::Element scroll_window(ftxui::Elements lines, std::size_t focus_line) const;
+    [[nodiscard]] static ftxui::Element scroll_window(ftxui::Elements lines, std::size_t focus_line,
+                                                      ftxui::Box &box, std::size_t &first);
+    // Run history (CommandsPageHistory.cpp).
+    void note_job_start(std::vector<std::string> arguments);
+    void record_run();
+    void open_history();
+    void load_history_entry(bool run);
+    bool handle_history_key(const ftxui::Event &event);
+    [[nodiscard]] ftxui::Element render_history() const;
+    [[nodiscard]] static ftxui::Element render_history_row(const RunRecord &record, bool selected);
     ftxui::Element render_summary(int rows);
     [[nodiscard]] std::vector<std::string> summary_rows() const;
     void refresh_plan_freshness();
@@ -279,6 +289,16 @@ private:
     std::optional<std::vector<PreflightCheck>> preflight_;
     std::unique_ptr<runner::JobRunner> doctor_job_;
     DoctorResult doctor_;
+
+    // Run history.
+    bool show_history_ = false;
+    std::vector<RunRecord> history_;
+    std::size_t history_cursor_ = 0;
+    mutable std::size_t history_first_ = 0;
+    mutable ftxui::Box history_box_;
+    /// @brief Start time (Unix ms) and arguments of the last job, for its history record.
+    std::int64_t job_started_ms_ = 0;
+    std::vector<std::string> job_arguments_;
 
     // Plan-node (--break-at) and installed-package pickers.
     bool picking_ = false;

@@ -183,6 +183,15 @@ bool CommandsPage::handle_event(const Event &event)
     {
         return handle_output_key(event);
     }
+    if (show_history_)
+    {
+        return handle_history_key(event);
+    }
+    if (event == Event::Character('h'))
+    {
+        open_history();
+        return true;
+    }
     return form_focused_ ? handle_form_key(event) : handle_list_key(event);
 }
 
@@ -626,6 +635,7 @@ void CommandsPage::poll()
 void CommandsPage::finish_job()
 {
     const bool succeeded = job_->status().succeeded();
+    record_run();
     if (succeeded && job_command_ == "fetch" && host_.books_fetched)
     {
         host_.books_fetched();
@@ -672,6 +682,7 @@ void CommandsPage::launch_job(const std::vector<std::string> &extra, bool previe
     const std::vector<std::string> arguments = form().arguments();
     argv.insert(argv.end(), arguments.begin(), arguments.end());
     argv.insert(argv.end(), extra.begin(), extra.end());
+    note_job_start({argv.begin() + 3, argv.end()});
     runner::JobOptions options;
     options.argv = std::move(argv);
     options.events_fd = kEventsFd;

@@ -202,6 +202,101 @@ void CommandForm::reset_all()
     values_ = defaults_;
 }
 
+std::optional<std::string> CommandForm::load_arguments(const std::vector<std::string> &arguments)
+{
+    const std::vector<std::string> previous = values_;
+    for (std::size_t index = 0; index < spec_->options.size(); ++index)
+    {
+        values_[index] = spec_->options[index].default_value;
+    }
+    std::size_t next_positional = 0;
+    for (std::size_t position = 0; position < arguments.size(); ++position)
+    {
+        const std::string &word = arguments[position];
+        std::optional<std::string> error = word.size() > 1 && word.front() == '-'
+                                               ? load_option(arguments, position)
+                                               : load_positional(word, next_positional);
+        if (error)
+        {
+            values_ = previous;
+            return error;
+        }
+    }
+    return std::nullopt;
+}
+
+/// @brief Applies one `--name`, `--name=value`, or `-x` argument (and its value) to the form.
+/// @param arguments Command line.
+/// @param position Index of the option; moved past a separate value.
+/// @return An English error message, or nothing when applied.
+/// @throws None.
+std::optional<std::string> CommandForm::load_option(const std::vector<std::string> &arguments,
+                                                    std::size_t &position)
+{
+    std::string word = arguments[position];
+    std::optional<std::string> inline_value;
+    if (const std::size_t equals = word.find('=');
+        word.starts_with("--") && equals != std::string::npos)
+    {
+        inline_value = word.substr(equals + 1);
+        word.resize(equals);
+    }
+    const auto option = std::ranges::find_if(
+        spec_->options,
+        [&word](const core::OptionSpec &candidate)
+        {
+            return !candidate.positional && (word == "--" + candidate.name ||
+                                             (candidate.short_flag != '\0' &&
+                                              word == std::string("-") + candidate.short_flag));
+        });
+    if (option == spec_->options.end())
+    {
+        return "unknown option " + word;
+    }
+    const auto index = static_cast<std::size_t>(option - spec_->options.begin());
+    if (option->type == core::OptionType::Flag)
+    {
+        values_[index] = "true";
+        return std::nullopt;
+    }
+    if (!inline_value && position + 1 >= arguments.size())
+    {
+        return word + " needs a value";
+    }
+    std::string value = inline_value ? *inline_value : arguments[++position];
+    if (option->type == core::OptionType::List && values_[index] != option->default_value)
+    {
+        value = values_[index] + "," + value; // a repeated List option adds entries
+    }
+    return set_value(index, value);
+}
+
+/// @brief Stores a word in the next positional option; a List positional takes every word.
+/// @param word Argument.
+/// @param next_positional Index among the positional options; advanced past a Text one.
+/// @return An English error message, or nothing when stored.
+/// @throws None.
+std::optional<std::string> CommandForm::load_positional(const std::string &word,
+                                                        std::size_t &next_positional)
+{
+    std::size_t seen = 0;
+    for (std::size_t index = 0; index < spec_->options.size(); ++index)
+    {
+        const core::OptionSpec &option = spec_->options[index];
+        if (!option.positional || seen++ < next_positional)
+        {
+            continue;
+        }
+        if (option.type != core::OptionType::List)
+        {
+            ++next_positional;
+            return set_value(index, word);
+        }
+        return set_value(index, values_[index].empty() ? word : values_[index] + "," + word);
+    }
+    return "unexpected argument " + word;
+}
+
 void CommandForm::toggle_advanced()
 {
     show_advanced_ = !show_advanced_;

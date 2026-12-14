@@ -4,6 +4,7 @@
 /build-plan/
 /books/
 /logs/
+/.alfs-menu/
 
 # CMake build directories and generated files
 /build/

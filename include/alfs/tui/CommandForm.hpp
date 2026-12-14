@@ -142,6 +142,19 @@ public:
     /// @throws None.
     void reset_all();
 
+    /// @brief Fills the form from a command line, such as a run from the history.
+    ///
+    /// @details The inverse of `arguments()`: every option starts at its
+    /// command-line default (what an option left off the line meant), then each
+    /// `--name value`, `--name=value`, `-x value`, and flag is applied, and
+    /// the remaining words fill the positional options in order (a List
+    /// positional takes all of them). On an error the form is left unchanged.
+    ///
+    /// @param arguments Arguments after the subcommand name.
+    /// @return An English error message, or nothing when loaded.
+    /// @throws None.
+    std::optional<std::string> load_arguments(const std::vector<std::string> &arguments);
+
     /// @brief Folds or unfolds the advanced options.
     /// @throws None.
     void toggle_advanced();
@@ -196,6 +209,11 @@ public:
     [[nodiscard]] std::string command_line(const std::string &program) const;
 
 private:
+    std::optional<std::string> load_option(const std::vector<std::string> &arguments,
+                                           std::size_t &position);
+    std::optional<std::string> load_positional(const std::string &word,
+                                               std::size_t &next_positional);
+
     const core::CommandSpec *spec_;
     std::vector<std::string> values_;
     std::vector<std::string> defaults_;

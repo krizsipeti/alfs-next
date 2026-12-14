@@ -299,6 +299,18 @@ In both views `Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End` select a package,
 `v` runs `report` for the followed build's plan, rootfs, and logs once the
 build is no longer running.
 
+#### Run history
+
+Every command the menu runs (except `build`, which has its own dashboard and
+`logs/events.jsonl`) is recorded in `.alfs-menu/` next to the menu's
+`distro.toml`: `history.jsonl` keeps the last 200 runs (command line, start and
+end time, status, duration, and the summary) and `runs/` their full output.
+`h` in the command list or a form shows the history, newest first, with the
+details and summary of the selected run. `Enter` loads the run into its
+command's form, `r` loads it and runs it again (through the usual questions and
+the `add`/`remove` preview), `l` opens its output in `$PAGER`, and `Esc`
+returns.
+
 #### Prefetch, image, and pack
 
 - `prefetch` shows `--plan`, `--sources`, `--cache-dir` (from

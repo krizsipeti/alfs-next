@@ -1,0 +1,139 @@
+#include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/Config.hpp"
+#include "alfs/tui/CommandForm.hpp"
+#include "alfs/tui/RunHistory.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <unistd.h>
+
+namespace
+{
+/// @brief Throws a readable error when a test condition fails.
+/// @param condition Condition being checked.
+/// @param message Error description.
+/// @throws std::runtime_error If the condition is false.
+void require(bool condition, const std::string &message)
+{
+    if (!condition)
+    {
+        throw std::runtime_error(message);
+    }
+}
+
+/// @brief Finds the index of an option of a form's spec.
+/// @param form Form.
+/// @param name Option name.
+/// @return Index.
+/// @throws std::runtime_error If there is no such option.
+std::size_t index_of(const alfs::tui::CommandForm &form, const std::string &name)
+{
+    const auto &options = form.spec().options;
+    const auto found = std::ranges::find(options, name, &alfs::core::OptionSpec::name);
+    require(found != options.end(), "--" + name + " exists");
+    return static_cast<std::size_t>(found - options.begin());
+}
+
+/// @brief Checks appending, the limit (with the dropped logs), loading, and the formats.
+/// @throws std::runtime_error If the history is wrong.
+void test_history_file()
+{
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / ("alfs-run-history-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(directory);
+    require(alfs::tui::load_run_history(directory).empty(), "no file, no runs");
+    std::vector<std::string> logs;
+    for (int index = 0; index < 4; ++index)
+    {
+        alfs::tui::RunRecord record;
+        record.command = index % 2 == 0 ? "plan" : "doctor";
+        record.arguments = {record.command, "--all"};
+        record.command_line = "alfs-builder " + record.command + " --all";
+        record.started_ms = 1000 + index;
+        record.finished_ms = 2000 + index;
+        record.exit_code = index == 3 ? 1 : 0;
+        record.status = index == 3 ? "failed (exit 1)" : "ok";
+        record.summary = {{"title", "run " + std::to_string(index)}};
+        record.log = alfs::tui::write_run_log(directory, record, {"line " + std::to_string(index)});
+        logs.push_back(record.log);
+        alfs::tui::append_run_record(directory, record, 3);
+    }
+    std::ofstream(directory / "history.jsonl", std::ios::app) << "{not json\n";
+    const std::vector<alfs::tui::RunRecord> history = alfs::tui::load_run_history(directory);
+    require(history.size() == 3 && history.front().started_ms == 1003 &&
+                history.back().started_ms == 1001,
+            "newest first, the oldest dropped, a broken line skipped");
+    require(history.front().exit_code == 1 &&
+                history.front().summary.value("title", "") == "run 3" &&
+                history.front().arguments == std::vector<std::string>{"doctor", "--all"},
+            "fields survive");
+    require(!std::filesystem::exists(directory / logs.front()) &&
+                std::filesystem::exists(directory / logs.back()),
+            "the dropped run's log is deleted");
+    require(alfs::tui::run_history_directory("conf/distro.toml") == "conf/.alfs-menu", "location");
+    require(alfs::tui::format_run_duration(400) == "0.4s" &&
+                alfs::tui::format_run_duration(12'000) == "12s" &&
+                alfs::tui::format_run_duration(185'000) == "3m 05s" &&
+                alfs::tui::format_run_duration(3'720'000) == "1h 02m",
+            "durations");
+    require(alfs::tui::format_run_time(0).size() == 19, "time format");
+    std::filesystem::remove_all(directory);
+}
+
+/// @brief Checks that `load_arguments` restores what `arguments` produced, and its errors.
+/// @throws std::runtime_error If a value is lost.
+void test_load_arguments()
+{
+    const alfs::core::DistroConfig config;
+    alfs::tui::CommandForm form(alfs::core::remove_command_spec(), config, "distro.toml");
+    require(!form.set_value(index_of(form, "packages"), "t:a t:b"), "packages");
+    require(!form.set_value(index_of(form, "rootfs"), "/srv/target dir"), "rootfs");
+    form.toggle_flag(index_of(form, "recursive"));
+    std::vector<std::string> arguments = form.arguments();
+    arguments.erase(arguments.begin());
+    alfs::tui::CommandForm loaded(alfs::core::remove_command_spec(), config, "distro.toml");
+    require(!loaded.load_arguments(arguments), "the arguments load");
+    require(loaded.arguments() == form.arguments(), "the same command line comes back");
+
+    alfs::tui::CommandForm build(alfs::core::build_command_spec(), config, "distro.toml");
+    require(!build.load_arguments(
+                {"-j", "4", "--keep-build-tree", "a", "--keep-build-tree=b", "--resume"}),
+            "short flags, repeated lists, and --name=value");
+    require(build.value(index_of(build, "jobs")) == "4" &&
+                build.value(index_of(build, "resume")) == "true" &&
+                build.value(index_of(build, "keep-build-tree")).find('b') != std::string::npos,
+            "values");
+    const std::string jobs = build.value(index_of(build, "jobs"));
+    require(build.load_arguments({"--no-such-option"}) == "unknown option --no-such-option" &&
+                build.value(index_of(build, "jobs")) == jobs,
+            "an unknown option leaves the form unchanged");
+    require(build.load_arguments({"--jobs"}) == "--jobs needs a value", "a missing value");
+    require(build.load_arguments({"stray"}) == "unexpected argument stray", "a stray word");
+}
+} // namespace
+
+/// @brief Runs the run history tests.
+/// @return Zero on success, one on failure.
+int main()
+{
+    try
+    {
+        test_history_file();
+        test_load_arguments();
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "FAILED: " << error.what() << '\n';
+        return 1;
+    }
+    std::cout << "Run history tests passed\n";
+    return 0;
+}
