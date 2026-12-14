@@ -364,10 +364,14 @@ Element CommandsPage::render_result_footer() const
         left = " Summary of the run";
     }
     const std::size_t count = view_row_count();
-    const std::string position = status_view_ || report_view_
-                                     ? std::to_string(count == 0 ? 0 : view_cursor_ + 1) + " of " +
-                                           std::to_string(count) + "   "
-                                     : std::string{};
+    std::string position = status_view_ || report_view_
+                               ? std::to_string(count == 0 ? 0 : view_cursor_ + 1) + " of " +
+                                     std::to_string(count) + "   "
+                               : std::string{};
+    if (!status_view_ && !report_view_ && !summary_position_.empty())
+    {
+        position = summary_position_ + "   ";
+    }
     return hbox({text(left) | color(kMcLightCyan), filler(),
                  text(position + "Tab shows the output ") | dim});
 }

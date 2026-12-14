@@ -139,7 +139,8 @@ private:
     ftxui::Element render_output_header() const;
     ftxui::Element render_edit_dialog(ftxui::Element base) const;
     ftxui::Element render_confirm_dialog(ftxui::Element base) const;
-    ftxui::Element render_plan_state() const;
+    [[nodiscard]] ftxui::Elements render_plan_state() const;
+    [[nodiscard]] ftxui::Element scroll_window(ftxui::Elements lines, std::size_t focus_line) const;
     ftxui::Element render_summary(int rows);
     [[nodiscard]] std::vector<std::string> summary_rows() const;
     void refresh_plan_freshness();
@@ -171,7 +172,7 @@ private:
     [[nodiscard]] std::optional<std::size_t> find_form(const std::string &name) const;
     [[nodiscard]] std::optional<std::size_t> option_index(const std::string &name) const;
     [[nodiscard]] bool build_selected() const;
-    ftxui::Element render_preflight() const;
+    [[nodiscard]] ftxui::Elements render_preflight() const;
     ftxui::Element render_picker(ftxui::Element base) const;
     // Status and report views (CommandsPageReport.cpp).
     bool load_result_view();
@@ -218,6 +219,10 @@ private:
     std::size_t selected_command_ = 0;
     bool form_focused_ = false;
     std::size_t form_row_ = 0;
+    /// @brief Box of the form's scrolling window at the last render, for its height.
+    mutable ftxui::Box form_box_;
+    /// @brief First line of the form's scrolling window.
+    mutable std::size_t form_first_ = 0;
     std::string message_;
 
     // Value dialog.
@@ -247,6 +252,8 @@ private:
     bool show_summary_ = false;
     /// @brief Summary rows scrolled from the top.
     std::size_t summary_scroll_ = 0;
+    /// @brief `rows a-b of n` of the summary at the last render, or empty when it fits.
+    std::string summary_position_;
 
     // Status and report views of the last successful `status` or `report` run.
     std::optional<runner::BuildStatusReport> status_view_;

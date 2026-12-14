@@ -1,3 +1,6 @@
+#include "alfs/tui/ScrollWindow.hpp"
+#include "alfs/tui/SummaryView.hpp"
+
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/color.hpp>
 #include <ftxui/screen/terminal.hpp>
@@ -24,8 +27,8 @@ namespace
 {
 /// @brief Width of the command list column.
 constexpr int kCommandListWidth = 18;
-/// @brief Width of the option-name column of the form.
-constexpr int kOptionNameWidth = 16;
+/// @brief Narrowest option-name column of the form.
+constexpr int kMinOptionNameWidth = 16;
 /// @brief Rows the output panel uses around the output lines.
 constexpr int kOutputChromeRows = 5;
 /// @brief Colour of changed values.
@@ -40,6 +43,20 @@ const Color kStderrColor = Color::RGB(255, 150, 150);
 std::string option_label(const core::OptionSpec &option)
 {
     return option.positional ? "<" + option.name + ">" : "--" + option.name;
+}
+
+/// @brief Returns the width of the option-name column: the longest label of the spec plus a gap.
+/// @param spec Command description.
+/// @return Column width, at least `kMinOptionNameWidth`.
+/// @throws None.
+int option_name_width(const core::CommandSpec &spec)
+{
+    std::size_t widest = 0;
+    for (const core::OptionSpec &option : spec.options)
+    {
+        widest = std::max(widest, option_label(option).size());
+    }
+    return std::max(kMinOptionNameWidth, static_cast<int>(widest) + 2);
 }
 
 /// @brief Colours a job status text.
@@ -238,27 +255,33 @@ Element CommandsPage::render_form() const
 {
     const std::vector<FormRow> form_rows = rows();
     const std::size_t focused = std::min(form_row_, form_rows.size() - 1);
-    Elements lines = {hbox({text(" " + form().spec().name) | bold | color(kMcLightCyan),
-                            text("  " + form().spec().summary) | dim}),
-                      form().spec().name == "plan" ? render_plan_state() : text("")};
+    // The plan state, the pre-flight, and the rows scroll together; the focused row (or the first
+    // one while the command list has the focus) stays in view, and the help line stays below.
+    Elements body = form().spec().name == "plan" ? render_plan_state() : Elements{};
     if (build_selected())
     {
-        lines.push_back(render_preflight());
+        const Elements preflight = render_preflight();
+        body.insert(body.end(), preflight.begin(), preflight.end());
     }
+    const std::size_t first_row = body.size();
     for (std::size_t index = 0; index < form_rows.size(); ++index)
     {
-        lines.push_back(render_form_row(form_rows[index], form_focused_ && index == focused));
+        body.push_back(render_form_row(form_rows[index], form_focused_ && index == focused));
     }
     std::string help;
     const FormRow &row = form_rows[focused];
     if (row.kind == FormRowKind::Option || row.kind == FormRowKind::ListChoice)
     {
-        help = form().spec().options.at(row.option).help;
+        const core::OptionSpec &option = form().spec().options.at(row.option);
+        help = option_label(option) + ": " + option.help;
     }
-    lines.push_back(text(""));
-    lines.push_back(text(" " + help) | dim);
-    lines.push_back(filler());
-    lines.push_back(separator() | color(kMcBorder));
+    Elements lines = {hbox({text(" " + form().spec().name) | bold | color(kMcLightCyan),
+                            text("  " + form().spec().summary) | dim}),
+                      scroll_window(std::move(body), form_focused_ ? first_row + focused : 0),
+                      separator() | color(kMcBorder),
+                      // A fixed height keeps the measured window height valid when the help wraps.
+                      hbox({text(" "), paragraph(help) | flex}) | dim | size(HEIGHT, EQUAL, 2),
+                      separator() | color(kMcBorder)};
     lines.push_back(text(" Command line") | color(kMcLightCyan));
     lines.push_back(paragraph(" $ " + form().command_line("alfs-builder")) | bold);
     if (!message_.empty())
@@ -268,14 +291,51 @@ Element CommandsPage::render_form() const
     return vbox(std::move(lines));
 }
 
+/// @brief Shows the lines of the form that fit, scrolled so that the focused line is visible.
+///
+/// @details The height is the one measured at the previous frame (`reflect`).
+/// The window moves only as far as needed, so the top lines (the pre-flight)
+/// stay in view while the cursor is near them. Hidden lines are counted in a
+/// `▲ n more` line at the top and a `▼ n more` line at the bottom.
+///
+/// @param lines One element per line.
+/// @param focus_line Line that must be visible.
+/// @return Window element that fills the remaining height.
+/// @throws None.
+Element CommandsPage::scroll_window(Elements lines, std::size_t focus_line) const
+{
+    const int measured = form_box_.y_max - form_box_.y_min + 1;
+    const std::size_t height =
+        static_cast<std::size_t>(std::max(3, measured > 1 ? measured : Terminal::Size().dimy - 16));
+    const std::size_t total = lines.size();
+    const std::size_t first = scroll_window_first(form_first_, total, height, focus_line);
+    form_first_ = first;
+    const std::size_t shown = scroll_window_rows(first, total, height);
+    Elements window;
+    if (first > 0)
+    {
+        window.push_back(text(" ▲ " + std::to_string(first) + " more") | dim);
+    }
+    for (std::size_t index = first; index < first + shown && index < total; ++index)
+    {
+        window.push_back(std::move(lines[index]));
+    }
+    if (first + shown < total)
+    {
+        window.push_back(text(" ▼ " + std::to_string(total - first - shown) + " more") | dim);
+    }
+    window.push_back(filler());
+    return vbox(std::move(window)) | flex | reflect(form_box_);
+}
+
 /// @brief Renders the freshness of the saved build plan above the plan form.
 /// @return State, reasons, and totals of the plan.
 /// @throws None.
-Element CommandsPage::render_plan_state() const
+Elements CommandsPage::render_plan_state() const
 {
     if (!plan_freshness_)
     {
-        return text("");
+        return {};
     }
     const core::PlanFreshness &plan = *plan_freshness_;
     Elements lines = {hbox(
@@ -295,7 +355,7 @@ Element CommandsPage::render_plan_state() const
         lines.push_back(text("   - " + reason) | color(Color::Yellow));
     }
     lines.push_back(text(""));
-    return vbox(std::move(lines));
+    return lines;
 }
 
 /// @brief Renders one row of the form.
@@ -325,7 +385,8 @@ Element CommandsPage::render_form_row(const FormRow &row, bool focused) const
         const std::string marker = form().changed(row.option) && first ? " * " : "   ";
         element = hbox(
             {text(marker) | color(kChangedColor),
-             text(first ? option_label(option) : "") | size(WIDTH, EQUAL, kOptionNameWidth),
+             text(first ? option_label(option) : "") |
+                 size(WIDTH, EQUAL, option_name_width(form().spec())),
              row.kind == FormRowKind::ListChoice
                  ? text(std::string(form().list_choice_selected(row.option, row.choice) ? "[x] "
                                                                                         : "[ ] ") +
@@ -442,31 +503,7 @@ Element CommandsPage::render_output(int height)
 std::vector<std::string> CommandsPage::summary_rows() const
 {
     const std::optional<nlohmann::json> event = job_ ? job_->last_event("summary") : std::nullopt;
-    if (!event)
-    {
-        return {};
-    }
-    std::vector<std::string> result = {event->value("title", std::string{"Summary"}), ""};
-    for (const nlohmann::json &item : event->value("items", nlohmann::json::array()))
-    {
-        if (item.is_object())
-        {
-            result.push_back("  " + item.value("label", std::string{}) + ": " +
-                             item.value("value", std::string{}));
-        }
-    }
-    const nlohmann::json warnings = event->value("warnings", nlohmann::json::array());
-    result.emplace_back("");
-    result.push_back("Warnings (" + std::to_string(warnings.size()) + ")");
-    std::size_t number = 0;
-    for (const nlohmann::json &warning : warnings)
-    {
-        if (warning.is_string())
-        {
-            result.push_back("  " + std::to_string(++number) + ". " + warning.get<std::string>());
-        }
-    }
-    return result;
+    return event ? summary_lines(*event) : std::vector<std::string>{};
 }
 
 /// @brief Renders the scrollable summary view.
@@ -475,18 +512,11 @@ std::vector<std::string> CommandsPage::summary_rows() const
 /// @throws None.
 Element CommandsPage::render_summary(int rows)
 {
-    std::vector<std::string> wrapped;
-    const int width = std::max(20, Terminal::Size().dimx - 2);
-    for (const std::string &row : summary_rows())
-    {
-        for (std::string &part : wrap_text_rows(row, width))
-        {
-            wrapped.push_back(std::move(part));
-        }
-    }
+    const std::vector<std::string> wrapped =
+        wrap_summary_lines(summary_rows(), std::max(20, Terminal::Size().dimx - 2));
     const auto shown = static_cast<std::size_t>(rows);
-    const std::size_t maximum = wrapped.size() > shown ? wrapped.size() - shown : 0;
-    summary_scroll_ = std::min(summary_scroll_, maximum);
+    summary_scroll_ = clamp_scroll(summary_scroll_, wrapped.size(), shown);
+    summary_position_ = scroll_position(summary_scroll_, shown, wrapped.size());
     Elements visible;
     for (std::size_t index = summary_scroll_; index < wrapped.size() && visible.size() < shown;
          ++index)
@@ -601,13 +631,13 @@ Element CommandsPage::render_confirm_dialog(Element base) const
 }
 
 /// @brief Renders the pre-flight checks above the `build` form.
-/// @return One row per check with its fix.
+/// @return One line per check and per fix, then a blank line; none before the first check.
 /// @throws None.
-Element CommandsPage::render_preflight() const
+Elements CommandsPage::render_preflight() const
 {
     if (!preflight_)
     {
-        return text("");
+        return {};
     }
     Elements lines = {text(" Pre-flight") | color(kMcLightCyan) | bold};
     for (const PreflightCheck &check : *preflight_)
@@ -638,7 +668,7 @@ Element CommandsPage::render_preflight() const
         }
     }
     lines.push_back(text(""));
-    return vbox(std::move(lines));
+    return lines;
 }
 
 /// @brief Overlays the picker of plan nodes (`--break-at`) or installed packages.

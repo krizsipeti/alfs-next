@@ -232,7 +232,11 @@ has one (`check --book` follows the profile's base book, `--config` is the
 menu's own file) and are marked `(from distro.toml)`; changed values are
 highlighted and marked `*`. `Enter`/`Space` toggles a flag or list entry,
 `Left`/`Right` cycles a choice, `Enter` on a text value opens a one-line
-dialog, `Del` restores one default and `d` all of them. An option that only
+dialog, `Del` restores one default and `d` all of them. A form taller than the
+window scrolls with the cursor (`▲ n more` and `▼ n more` count the hidden
+rows; the `build` pre-flight scrolls with the form and stays in view while the
+cursor is near the top). The option-name column is as wide as the longest
+name, and the line below the form names the selected option and explains it. An option that only
 works together with another one (`installed --plan` needs `--upgradable`,
 `add --base` needs `--register`) is dimmed and marked `(needs --NAME)` and left
 off the command line until that option is set; options that exclude each other
@@ -258,7 +262,8 @@ revision lists. A command that reads the menu's `distro.toml` (`fetch`,
 does not hold them, it asks: `s` saves them and runs, `r` runs with the file as
 it is, `Esc` cancels. When `plan` succeeds, the output panel switches to its
 summary (build steps, estimated SBU, disk space, profile, and a scrollable,
-numbered list of the warnings); `Tab` switches between the summary and the
+numbered list of the warnings; the footer shows which rows are visible, such
+as `rows 14-26 of 47`); `Tab` switches between the summary and the
 output. The command list marks the saved plan (the `--out` directory) as
 `fresh`, `stale`, `unknown` (an older plan without input hashes), `missing`, or
 `unreadable`, and the `plan` form lists why it is stale (`distro.toml changed`,
