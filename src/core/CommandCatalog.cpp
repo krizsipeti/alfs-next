@@ -1,6 +1,7 @@
 #include "alfs/core/CommandCatalog.hpp"
 
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -138,7 +139,116 @@ CommandSpec make_plan_spec()
                             true),
                 flag_option("fetch-books", "Clone missing XML books before resolving plan", true)}};
 }
+/// @brief Describes a Choice or Integer option whose menu default comes from `distro.toml`.
+/// @param name Long name.
+/// @param type `Choice` or `Integer`.
+/// @param choices Allowed values of a Choice.
+/// @param config_key Setting the menu takes the default from.
+/// @param help Help text.
+/// @return Common option without a command-line default; the command reads the setting itself.
+/// @throws None.
+OptionSpec configured_option(std::string name, OptionType type, std::vector<std::string> choices,
+                             std::string_view config_key, std::string help)
+{
+    OptionSpec option;
+    option.name = std::move(name);
+    option.type = type;
+    option.choices = std::move(choices);
+    option.config_key = std::string(config_key);
+    option.help = std::move(help);
+    option.value_name = type == OptionType::Integer ? "N" : "VALUE";
+    return option;
+}
+
+/// @brief Describes the common options of `build`: plan, target, jobs, tests, resume, breakpoint.
+/// @return Options shown first in the menu.
+/// @throws None.
+std::vector<OptionSpec> build_common_options()
+{
+    OptionSpec jobs = configured_option("jobs", OptionType::Integer, {}, kJobsKey,
+                                        "Parallel build jobs (overrides config)");
+    jobs.short_flag = 'j';
+    OptionSpec break_at;
+    break_at.name = "break-at";
+    break_at.type = OptionType::Text;
+    break_at.help = "Stop before this package node; resume later with --resume";
+    break_at.value_name = "NODE";
+    break_at.picker = std::string(kPlanNodePicker);
+    return {path_option("plan", 'p', std::string(kDefaultPlanDirectory),
+                        "Input build-plan directory", false),
+            path_option("rootfs", '\0', "/mnt/lfs", "Target LFS rootfs directory", false),
+            jobs,
+            configured_option("test-level", OptionType::Choice, {"none", "critical", "all"},
+                              kTestLevelKey, "Package tests to run: none, critical, or all"),
+            flag_option("resume", "Resume from completed build nodes in logs/build-state.json"),
+            break_at,
+            flag_option("verbose", "Stream full build command output to the terminal")};
+}
+
+/// @brief Builds the description of `build`.
+/// @return Options of `build`; everything after the common ones is advanced.
+/// @throws None.
+CommandSpec make_build_spec()
+{
+    std::vector<OptionSpec> options = build_common_options();
+    OptionSpec keep_tree;
+    keep_tree.name = "keep-build-tree";
+    keep_tree.type = OptionType::List;
+    keep_tree.help = "Keep this package's build tree under /usr/src (node ID or name; repeatable)";
+    keep_tree.value_name = "NODE";
+    keep_tree.advanced = true;
+    const OptionSpec track_method = configured_option(
+        "track-method", OptionType::Choice, {"auto", "overlay", "snapshot"}, "",
+        "File tracking method: auto (overlay when supported), overlay, or snapshot");
+    const OptionSpec package_format = configured_option(
+        "package-format", OptionType::Choice, {"none", "tar.zst", "deb", "pacman"}, "",
+        "Binary package format (none, tar.zst, deb, pacman)");
+    std::vector<OptionSpec> advanced = {
+        config_option("Optional build configuration for default options"),
+        path_option("cache-dir", '\0', "",
+                    "Optional directory for caching downloaded source archives", true),
+        path_option("opt-blacklist", '\0', "rules/opt_blacklist.toml",
+                    "TOML package list that disables optimization flags", true),
+        path_option("output", '\0', "./alfs-rootfs.tar.zst", "Output rootfs archive (.tar.zst)",
+                    true),
+        flag_option("tests", "Shorthand for --test-level all", true),
+        flag_option("del-la-files",
+                    "Delete obsolete .la files after successful chroot package builds", true),
+        flag_option("strip", "Strip debug symbols from binaries and libraries after the build",
+                    true),
+        flag_option("save-temp-system",
+                    "Save a temporary rootfs archive after Chapter 7 chroot setup", true),
+        path_option("temp-system-output", '\0', "",
+                    "Output path for the temporary Chapter 7 system archive "
+                    "(default: from distro.toml, else ./alfs-temp-system.tar.zst)",
+                    true),
+        keep_tree,
+        flag_option("no-track-files", "Disable per-package installed file tracking", true),
+        track_method,
+        flag_option("skip-tool-check", "Do not check host programs before building (see 'doctor')",
+                    true),
+        package_format,
+        path_option("package-dir", '\0', "", "Output directory for generated binary packages",
+                    true),
+        flag_option("dry-run", "Print commands without executing", true),
+        flag_option("no-cascade", "Do not rebuild dependent packages when a dependency changes",
+                    true)};
+    for (OptionSpec &option : advanced)
+    {
+        option.advanced = true;
+    }
+    options.insert(options.end(), advanced.begin(), advanced.end());
+    return {.name = "build",
+            .summary = "Execute a build-plan directory inside isolated namespaces",
+            .options = std::move(options)};
+}
 } // namespace
+
+const CommandSpec &build_command_spec()
+{
+    static const CommandSpec spec = make_build_spec();
+    return spec;
+}
 
 const CommandSpec &plan_command_spec()
 {
@@ -167,7 +277,7 @@ const CommandSpec &check_command_spec()
 std::vector<const CommandSpec *> command_catalog()
 {
     return {&fetch_command_spec(), &check_command_spec(), &doctor_command_spec(),
-            &plan_command_spec()};
+            &plan_command_spec(), &build_command_spec()};
 }
 
 const CommandSpec *find_command_spec(std::string_view name)
@@ -194,6 +304,14 @@ std::optional<std::string> config_option_default(const OptionSpec &option,
     {
         const bool multilib = config.profile == "glfs" || config.profile.ends_with("mlfs");
         return std::string(multilib ? "mlfs" : "lfs");
+    }
+    if (option.config_key == kJobsKey)
+    {
+        return std::to_string(config.jobs);
+    }
+    if (option.config_key == kTestLevelKey)
+    {
+        return config.test_level;
     }
     return std::nullopt;
 }

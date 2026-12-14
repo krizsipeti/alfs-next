@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include "BuildDashboard.hpp"
+
 namespace alfs::tui
 {
 using ftxui::Event;
@@ -97,13 +99,34 @@ CommandsPage::CommandsPage(const core::DistroConfig &config, std::string config_
                                              { return entry.spec().name == "doctor"; });
     selected_command_ =
         doctor == forms_.end() ? 0 : static_cast<std::size_t>(doctor - forms_.begin());
+    dashboard_ = std::make_unique<BuildDashboard>("logs",
+                                                  [this]
+                                                  {
+                                                      if (!redraw_pending_.exchange(true) &&
+                                                          host_.request_redraw)
+                                                      {
+                                                          host_.request_redraw();
+                                                      }
+                                                  });
+    dashboard_->attach();
+    const runner::BuildRunState state = dashboard_->view().state;
+    if (state == runner::BuildRunState::Running || state == runner::BuildRunState::Interrupted ||
+        state == runner::BuildRunState::Stopped || state == runner::BuildRunState::Failed)
+    {
+        prompt_ = RunPrompt::AttachBuild;
+    }
 }
 
 CommandsPage::~CommandsPage() = default;
 
 bool CommandsPage::editing() const
 {
-    return editing_;
+    return editing_ || picking_;
+}
+
+bool CommandsPage::offers_attach() const
+{
+    return prompt_ == RunPrompt::AttachBuild;
 }
 
 CommandForm &CommandsPage::form()
@@ -136,6 +159,10 @@ bool CommandsPage::handle_event(const Event &event)
     {
         return handle_edit_key(event);
     }
+    if (picking_)
+    {
+        return handle_picker_key(event);
+    }
     if (prompt_ != RunPrompt::None)
     {
         return handle_confirm_key(event);
@@ -143,6 +170,10 @@ bool CommandsPage::handle_event(const Event &event)
     if (is_global_key(event))
     {
         return false;
+    }
+    if (show_dashboard_)
+    {
+        return handle_dashboard_key(event);
     }
     if (show_output_)
     {
@@ -181,9 +212,20 @@ bool CommandsPage::handle_list_key(const Event &event)
         request_run();
         return true;
     }
+    if (event == Event::Character('o') && build_selected() &&
+        dashboard_->view().state != runner::BuildRunState::None)
+    {
+        open_dashboard();
+        return true;
+    }
     if (event == Event::Character('o') && job_)
     {
         show_output_ = true;
+        return true;
+    }
+    if (event == Event::Character('a'))
+    {
+        open_dashboard();
         return true;
     }
     return event != Event::Escape && event != Event::Backspace;
@@ -231,9 +273,20 @@ bool CommandsPage::handle_form_key(const Event &event)
     {
         request_run();
     }
+    else if (event == Event::Character('o') && build_selected() &&
+             dashboard_->view().state != runner::BuildRunState::None)
+    {
+        open_dashboard();
+    }
     else if (event == Event::Character('o') && job_)
     {
         show_output_ = true;
+    }
+    else if (event == Event::Character('c') && build_selected())
+    {
+        doctor_ = DoctorResult{};
+        doctor_job_.reset();
+        preflight_.reset();
     }
     return true;
 }
@@ -285,6 +338,11 @@ void CommandsPage::activate_row(const FormRow &row, int step)
 /// @throws None.
 void CommandsPage::open_editor(std::size_t option)
 {
+    if (form().spec().options.at(option).picker == core::kPlanNodePicker)
+    {
+        open_picker(option);
+        return;
+    }
     editing_ = true;
     edit_option_ = option;
     edit_buffer_ = form().value(option);
@@ -351,6 +409,14 @@ bool CommandsPage::handle_confirm_key(const Event &event)
     if (prompt == RunPrompt::Dangerous && yes)
     {
         start_job();
+    }
+    else if (prompt == RunPrompt::BuildWarnings && yes)
+    {
+        begin_build(true);
+    }
+    else if (prompt == RunPrompt::AttachBuild && event == Event::Character('a'))
+    {
+        open_dashboard();
     }
     else if (prompt == RunPrompt::UnsavedConfig && event == Event::Character('s'))
     {
@@ -527,6 +593,7 @@ void CommandsPage::request_run()
 
 void CommandsPage::poll()
 {
+    poll_build();
     if (job_handled_ || !job_ || !job_->status().finished())
     {
         return;
@@ -557,6 +624,11 @@ void CommandsPage::finish_job()
 /// @throws None. A start failure is shown in the output panel.
 void CommandsPage::start_job()
 {
+    if (build_selected())
+    {
+        begin_build(false);
+        return;
+    }
     std::vector<std::string> argv = {program_, "--events", "fd:" + std::to_string(kEventsFd)};
     const std::vector<std::string> arguments = form().arguments();
     argv.insert(argv.end(), arguments.begin(), arguments.end());
@@ -608,11 +680,19 @@ void CommandsPage::refresh_plan_freshness()
             directory = plan->value(static_cast<std::size_t>(out - options.begin()));
         }
     }
-    // `plan` reads the file, or the built-in defaults when there is none.
+    plan_freshness_ = check_plan_at(directory);
+    plan_freshness_dir_ = directory;
+}
+
+/// @brief Reads the configuration a command run now would read.
+/// @param error Receives a message when `distro.toml` exists but cannot be read.
+/// @return The file's settings, or the built-in defaults when there is no (readable) file.
+/// @throws None.
+core::DistroConfig CommandsPage::file_config(std::string &error) const
+{
     core::DistroConfig config;
-    std::string config_error;
-    std::error_code error;
-    if (std::filesystem::exists(config_path_, error))
+    std::error_code exists_error;
+    if (std::filesystem::exists(config_path_, exists_error))
     {
         try
         {
@@ -620,16 +700,27 @@ void CommandsPage::refresh_plan_freshness()
         }
         catch (const std::exception &failure)
         {
-            config_error = config_path_ + " cannot be read: " + failure.what();
+            error = config_path_ + " cannot be read: " + failure.what();
         }
     }
-    plan_freshness_ = core::check_plan_freshness(directory, config,
-                                                 parser::BookFetcher::current_revisions(config));
+    return config;
+}
+
+/// @brief Checks a saved plan against `distro.toml`, the rule files, and the book checkouts.
+/// @param directory Plan directory.
+/// @return Freshness; an unreadable `distro.toml` is the first reason.
+/// @throws None.
+core::PlanFreshness CommandsPage::check_plan_at(const std::string &directory) const
+{
+    std::string config_error;
+    const core::DistroConfig config = file_config(config_error);
+    core::PlanFreshness freshness = core::check_plan_freshness(
+        directory, config, parser::BookFetcher::current_revisions(config));
     if (!config_error.empty())
     {
-        plan_freshness_->reasons.insert(plan_freshness_->reasons.begin(), config_error);
+        freshness.reasons.insert(freshness.reasons.begin(), config_error);
     }
-    plan_freshness_dir_ = directory;
+    return freshness;
 }
 
 } // namespace alfs::tui

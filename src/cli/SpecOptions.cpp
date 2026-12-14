@@ -23,20 +23,20 @@ CLI::Option *add_spec_option(CLI::App &command, const core::OptionSpec &option,
     {
     case core::OptionType::Flag:
         return command.add_flag_callback(
-            names, [values, name] { values->set(name, {"true"}); }, option.help);
+            names, [values, name] { values->set_given(name, {"true"}); }, option.help);
     case core::OptionType::List:
         return command
             .add_option_function<std::vector<std::string>>(
                 names, [values, name](const std::vector<std::string> &given)
-                { values->set(name, given); }, option.help)
+                { values->set_given(name, given); }, option.help)
             ->delimiter(',');
     case core::OptionType::Integer:
         return command.add_option_function<int>(
-            names, [values, name](const int &given) { values->set(name, {std::to_string(given)}); },
-            option.help);
+            names, [values, name](const int &given)
+            { values->set_given(name, {std::to_string(given)}); }, option.help);
     default:
         return command.add_option_function<std::string>(
-            names, [values, name](const std::string &given) { values->set(name, {given}); },
+            names, [values, name](const std::string &given) { values->set_given(name, {given}); },
             option.help);
     }
 }

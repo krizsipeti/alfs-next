@@ -86,6 +86,9 @@ add_library(alfs_core STATIC
     src/runner/BuildProgress.cpp
     src/runner/EventStream.cpp
     src/runner/JobRunner.cpp
+    src/runner/BuildControl.cpp
+    src/runner/BuildMonitor.cpp
+    src/runner/DetachedProcess.cpp
     src/runner/PackageManifest.cpp
     src/runner/InstalledDatabase.cpp
     src/runner/PackageUpgrades.cpp
@@ -105,6 +108,7 @@ add_library(alfs_core STATIC
     src/runner/Executor.cpp
     src/runner/ExecutorArtifacts.cpp
     src/runner/ExecutorCommands.cpp
+    src/runner/ExecutorEvents.cpp
     src/runner/ExecutorExport.cpp
     src/runner/ExecutorInstall.cpp
     src/runner/ExecutorRun.cpp
@@ -149,8 +153,12 @@ add_library(alfs_tui STATIC
     src/tui/ConfigMenuScreen.cpp
     src/tui/ConfigMenuSettings.cpp
     src/tui/ConfigMenuWidgets.cpp
+    src/tui/BuildDashboard.cpp
+    src/tui/BuildDashboardRender.cpp
+    src/tui/BuildPreflight.cpp
     src/tui/CommandForm.cpp
     src/tui/CommandsPage.cpp
+    src/tui/CommandsPageBuild.cpp
     src/tui/CommandsPageRender.cpp
     src/tui/PackageBrowserState.cpp
     src/tui/PlaceholderSettings.cpp

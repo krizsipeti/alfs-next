@@ -1,0 +1,54 @@
+#pragma once
+
+#include <filesystem>
+#include <optional>
+
+#include <sys/types.h>
+
+namespace alfs::runner
+{
+
+/// @brief Installs the signal handlers of a `build` run.
+///
+/// @details The first `SIGINT` asks the run to stop: the package commands,
+/// which share the process group, die by the same signal, the package is
+/// recorded as failed in `logs/build-state.json`, and the run ends without
+/// starting another package, so `build --resume` continues from there. A
+/// second `SIGINT` terminates at once. `SIGUSR1` asks the run to stop after
+/// the current package (a breakpoint at the next package boundary).
+/// @throws std::system_error If a handler cannot be installed.
+void install_build_signal_handlers();
+
+/// @brief Asks the run to stop as soon as possible (what `SIGINT` does).
+/// @throws None. Async-signal-safe.
+void request_build_stop() noexcept;
+
+/// @brief Asks the run to stop after the current package (what `SIGUSR1` does).
+/// @throws None. Async-signal-safe.
+void request_stop_after_package() noexcept;
+
+/// @brief Tells whether a stop was requested.
+/// @return True after `SIGINT` or `request_build_stop`.
+/// @throws None.
+[[nodiscard]] bool build_stop_requested() noexcept;
+
+/// @brief Tells whether a stop after the current package was requested.
+/// @return True after `SIGUSR1` or `request_stop_after_package`.
+/// @throws None.
+[[nodiscard]] bool stop_after_package_requested() noexcept;
+
+/// @brief Clears both requests (for tests and a new run in the same process).
+/// @throws None.
+void reset_build_control() noexcept;
+
+/// @brief Finds the process that holds the target lock of a rootfs (see `TargetLock`).
+///
+/// @details Opens the existing lock file read-only and tries a shared lock, so
+/// nothing is created and a running build is not disturbed.
+/// @param rootfs Target root filesystem.
+/// @return Process ID recorded in the lock file (0 when unreadable), or nothing when no
+///         process holds the lock or there is no lock file.
+/// @throws None.
+[[nodiscard]] std::optional<pid_t> target_lock_holder(const std::filesystem::path &rootfs);
+
+} // namespace alfs::runner

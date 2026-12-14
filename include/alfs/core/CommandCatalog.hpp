@@ -20,6 +20,15 @@ inline constexpr std::string_view kDefaultPlanDirectory = "build-plan";
 /// @brief `OptionSpec::config_key` of an option whose default is the profile's base book.
 inline constexpr std::string_view kBaseBookKey = "distro.profile:base";
 
+/// @brief `OptionSpec::config_key` of `[build] jobs`.
+inline constexpr std::string_view kJobsKey = "build.jobs";
+
+/// @brief `OptionSpec::config_key` of `[build] test_level`.
+inline constexpr std::string_view kTestLevelKey = "build.test_level";
+
+/// @brief `OptionSpec::picker` of an option that names a node of the build plan.
+inline constexpr std::string_view kPlanNodePicker = "plan-node";
+
 /// @brief Describes `alfs-builder doctor`.
 /// @return Options of `doctor`.
 /// @throws None.
@@ -39,6 +48,12 @@ inline constexpr std::string_view kBaseBookKey = "distro.profile:base";
 /// @return Options of `plan`.
 /// @throws None.
 [[nodiscard]] const CommandSpec &plan_command_spec();
+
+/// @brief Describes `build`.
+/// @return Static description; common options: plan, rootfs, jobs, test-level, resume,
+///         break-at, verbose.
+/// @throws None.
+[[nodiscard]] const CommandSpec &build_command_spec();
 
 /// @brief Lists the subcommands described by a `CommandSpec`, in menu order.
 /// @return Pointers to the static descriptions; never null.

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -59,6 +60,9 @@ struct OptionSpec
     bool required = false;
     /// @brief Given without a flag, after all flagged options.
     bool positional = false;
+    /// @brief List the menu offers for the value, or empty for free text: `plan-node` picks a
+    ///        node of the build plan.
+    std::string picker;
 };
 
 /// @brief Description of one `alfs-builder` subcommand and its options.
@@ -92,6 +96,18 @@ public:
     /// @throws None.
     void set(const std::string &name, std::vector<std::string> values);
 
+    /// @brief Stores the value of an option given on the command line.
+    /// @param name Option name.
+    /// @param values Value texts; empty removes the value.
+    /// @throws None.
+    void set_given(const std::string &name, std::vector<std::string> values);
+
+    /// @brief Tells whether an option was given on the command line (see `set_given`).
+    /// @param name Option name.
+    /// @return True after `set_given` for @p name.
+    /// @throws None.
+    [[nodiscard]] bool given(const std::string &name) const;
+
     /// @brief Tells whether a Flag option is set.
     /// @param name Option name.
     /// @return True when the option holds `true`.
@@ -119,6 +135,7 @@ public:
 
 private:
     std::map<std::string, std::vector<std::string>> values_;
+    std::set<std::string> given_;
 };
 
 /// @brief Splits a comma- or space-separated list into trimmed, non-empty entries.

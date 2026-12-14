@@ -3,6 +3,7 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/PlanInputs.hpp"
 #include "alfs/runner/JobRunner.hpp"
+#include "alfs/tui/BuildPreflight.hpp"
 #include "alfs/tui/CommandForm.hpp"
 
 #include <ftxui/component/event.hpp>
@@ -11,6 +12,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -32,7 +34,11 @@ struct CommandsHost
     std::function<std::optional<std::string>()> save_config;
     /// @brief Reloads the book data the menu shows after `fetch` changed the checkouts.
     std::function<void()> books_fetched;
+    /// @brief Runs a function with the terminal given back (for `$PAGER`).
+    std::function<void(const std::function<void()> &)> with_terminal;
 };
+
+class BuildDashboard;
 
 /// @brief Which question the page asks before running.
 enum class RunPrompt : std::uint8_t
@@ -42,7 +48,11 @@ enum class RunPrompt : std::uint8_t
     /// @brief The command changes data (an option marked dangerous is set).
     Dangerous,
     /// @brief The command reads `distro.toml`, which differs from the menu's settings.
-    UnsavedConfig
+    UnsavedConfig,
+    /// @brief `build` has pre-flight warnings; starting needs a confirmation.
+    BuildWarnings,
+    /// @brief The menu found a running or interrupted build at startup.
+    AttachBuild
 };
 
 /// @brief The Commands tab: a form per `alfs-builder` subcommand and the output of the run.
@@ -96,6 +106,11 @@ public:
     /// @throws None.
     void poll();
 
+    /// @brief Tells whether a build was running or interrupted when the menu started.
+    /// @return True while the attach question is open.
+    /// @throws None.
+    [[nodiscard]] bool offers_attach() const;
+
     /// @brief Tells whether the value dialog is open, so digits and letters must be typed.
     /// @return True while editing a value.
     /// @throws None.
@@ -119,6 +134,28 @@ private:
     ftxui::Element render_summary(int rows);
     [[nodiscard]] std::vector<std::string> summary_rows() const;
     void refresh_plan_freshness();
+    [[nodiscard]] core::DistroConfig file_config(std::string &error) const;
+    [[nodiscard]] core::PlanFreshness check_plan_at(const std::string &directory) const;
+    // Build: pre-flight, dashboard, and the --break-at picker (CommandsPageBuild.cpp).
+    void begin_build(bool warnings_confirmed);
+    void start_build(const std::vector<std::string> &arguments);
+    void open_dashboard();
+    bool handle_dashboard_key(const ftxui::Event &event);
+    void resume_build();
+    void open_in_pager(const std::filesystem::path &path) const;
+    void refresh_preflight();
+    [[nodiscard]] PreflightInputs gather_preflight() const;
+    void start_doctor_check();
+    void collect_doctor_result();
+    void poll_build();
+    void open_picker(std::size_t option);
+    bool handle_picker_key(const ftxui::Event &event);
+    [[nodiscard]] std::vector<PlanNodeChoice> picker_matches() const;
+    [[nodiscard]] std::optional<std::size_t> find_form(const std::string &name) const;
+    [[nodiscard]] std::optional<std::size_t> option_index(const std::string &name) const;
+    [[nodiscard]] bool build_selected() const;
+    ftxui::Element render_preflight() const;
+    ftxui::Element render_picker(ftxui::Element base) const;
     bool handle_list_key(const ftxui::Event &event);
     bool handle_form_key(const ftxui::Event &event);
     bool handle_output_key(const ftxui::Event &event);
@@ -176,6 +213,20 @@ private:
     // Build plan freshness, checked when the page is drawn after a change.
     std::optional<core::PlanFreshness> plan_freshness_;
     std::string plan_freshness_dir_;
+
+    // Build dashboard and pre-flight.
+    std::unique_ptr<BuildDashboard> dashboard_;
+    bool show_dashboard_ = false;
+    std::optional<std::vector<PreflightCheck>> preflight_;
+    std::unique_ptr<runner::JobRunner> doctor_job_;
+    DoctorResult doctor_;
+
+    // --break-at picker.
+    bool picking_ = false;
+    std::size_t picker_option_ = 0;
+    std::vector<PlanNodeChoice> picker_nodes_;
+    std::string picker_query_;
+    std::size_t picker_cursor_ = 0;
 };
 
 } // namespace alfs::tui

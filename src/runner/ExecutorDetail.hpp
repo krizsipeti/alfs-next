@@ -235,6 +235,8 @@ struct Executor::NodeRun
     // Set while the node is installed for real.
     std::chrono::steady_clock::time_point start;
     std::uintmax_t rootfs_bytes_before = 0;
+    /// @brief Rootfs size measured after the node, for the `package_finished` event.
+    std::uintmax_t rootfs_bytes_after = 0;
     /// @brief Largest peak RSS (KiB) of the node's sandbox runs so far.
     std::int64_t peak_rss_kb = 0;
     std::filesystem::path package_log_path;
@@ -309,6 +311,12 @@ private:
     void persist_unit(NodeRun &run, const core::BuildStep &step, const std::string &status);
     void save_progress();
     bool finish();
+    void emit_build_started() const;
+    static void emit_package_started(const NodeRun &run);
+    void record_node_result(const NodeRun &run, std::string_view event);
+    void emit_node_result();
+    void stop_run(const std::string &next_node_id, std::string_view reason);
+    bool run_package_loop();
 
     Executor &executor_;
     BuildOptions &opts_;
@@ -324,9 +332,14 @@ private:
     std::optional<OptimizationPolicy> optimization_policy_;
     std::string effective_test_level_;
     bool dry_run_chroot_setup_logged_ = false;
+    /// @brief Set when the loop ended at a breakpoint (`--break-at` or a stop after a package).
+    bool stopped_early_ = false;
     std::set<std::string> rebuilt_nodes_;
-    /// @brief Progress display of this run; empty for dry runs.
+    /// @brief Progress tracking of this run (silent for dry runs); writes `progress` events.
     std::optional<BuildProgress> progress_display_;
+    /// @brief `package_finished`, `package_failed`, or `package_skipped` event of the node being
+    ///        processed, written after the progress tracking counted the node.
+    nlohmann::json node_result_;
 };
 
 } // namespace alfs::runner

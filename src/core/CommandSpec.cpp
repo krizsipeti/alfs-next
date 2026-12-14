@@ -122,6 +122,17 @@ void OptionValues::set(const std::string &name, std::vector<std::string> values)
     values_[name] = std::move(values);
 }
 
+void OptionValues::set_given(const std::string &name, std::vector<std::string> values)
+{
+    given_.insert(name);
+    set(name, std::move(values));
+}
+
+bool OptionValues::given(const std::string &name) const
+{
+    return given_.contains(name);
+}
+
 bool OptionValues::flag(const std::string &name) const
 {
     return text(name) == "true";

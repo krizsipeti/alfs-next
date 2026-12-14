@@ -90,6 +90,9 @@ struct ProgressSnapshot
 /// completed line, and a thread redraws it every second; the destructor clears
 /// the line and restores both streams. Package logs are not touched, and
 /// `--verbose` output never goes through `Live` mode.
+///
+/// In every mode, a node start, a step change, and a node end write a
+/// `progress` event to `EventStream::process()` when it is open.
 class BuildProgress
 {
 public:
@@ -134,10 +137,17 @@ public:
     /// @throws None.
     [[nodiscard]] ProgressSnapshot snapshot() const;
 
+    /// @brief Returns how many seconds one SBU takes in this run.
+    /// @return Binutils calibration, else the measured rate once enough SBU were built, else
+    ///         nothing.
+    /// @throws None.
+    [[nodiscard]] std::optional<double> seconds_per_sbu() const;
+
 private:
     class LineFilter;
 
     [[nodiscard]] ProgressSnapshot snapshot_locked() const;
+    void emit_progress() const;
     [[nodiscard]] std::optional<double> seconds_per_sbu_locked() const;
     void print_line_locked() const;
     void draw_locked();

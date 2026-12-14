@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "BuildDashboard.hpp"
 #include "CommandsPage.hpp"
 #include "ConfigMenuDetail.hpp"
 
@@ -138,13 +139,30 @@ Element CommandsPage::render(int height)
     {
         refresh_plan_freshness();
     }
-    Element base =
-        show_output_
-            ? render_output(height)
-            : hbox({render_command_list(), separator() | color(kMcBorder), render_form() | flex});
+    if (build_selected() && !show_dashboard_ && !preflight_)
+    {
+        refresh_preflight();
+    }
+    Element base;
+    if (show_dashboard_)
+    {
+        base = dashboard_->render(height);
+    }
+    else if (show_output_)
+    {
+        base = render_output(height);
+    }
+    else
+    {
+        base = hbox({render_command_list(), separator() | color(kMcBorder), render_form() | flex});
+    }
     if (editing_)
     {
         return render_edit_dialog(std::move(base));
+    }
+    if (picking_)
+    {
+        return render_picker(std::move(base));
     }
     if (prompt_ != RunPrompt::None)
     {
@@ -202,6 +220,10 @@ Element CommandsPage::render_form() const
     Elements lines = {hbox({text(" " + form().spec().name) | bold | color(kMcLightCyan),
                             text("  " + form().spec().summary) | dim}),
                       form().spec().name == "plan" ? render_plan_state() : text("")};
+    if (build_selected())
+    {
+        lines.push_back(render_preflight());
+    }
     for (std::size_t index = 0; index < form_rows.size(); ++index)
     {
         lines.push_back(render_form_row(form_rows[index], form_focused_ && index == focused));
@@ -488,18 +510,126 @@ Element CommandsPage::render_edit_dialog(Element base) const
 /// @throws None.
 Element CommandsPage::render_confirm_dialog(Element base) const
 {
-    const bool unsaved = prompt_ == RunPrompt::UnsavedConfig;
-    const Element title =
-        unsaved ? text(" SAVE THE SETTINGS FIRST? ") | bold | bgcolor(kMcCyan) | color(Color::Black)
-                : text(" RUN A COMMAND THAT CHANGES DATA? ") | bold | bgcolor(Color::Red) |
-                      color(Color::White);
-    const Element body = unsaved ? paragraph(" " + form().spec().name + " reads " + config_path_ +
-                                             ". It differs from the settings in this menu.")
-                                 : paragraph(" $ " + form().command_line("alfs-builder"));
-    const std::string keys = unsaved ? " s save and run   r run with the file as it is   Esc cancel"
-                                     : " y run   any other key cancels";
-    const Element dialog = vbox({title, body, text(keys) | dim}) | kMcFrame | bgcolor(kMcBlue) |
-                           size(WIDTH, LESS_THAN, 70);
+    std::string title = " RUN A COMMAND THAT CHANGES DATA? ";
+    std::string body = " $ " + form().command_line("alfs-builder");
+    std::string keys = " y run   any other key cancels";
+    Color title_color = Color::Red;
+    if (prompt_ == RunPrompt::UnsavedConfig)
+    {
+        title = " SAVE THE SETTINGS FIRST? ";
+        body = " " + form().spec().name + " reads " + config_path_ +
+               ". It differs from the settings in this menu.";
+        keys = " s save and run   r run with the file as it is   Esc cancel";
+        title_color = kMcCyan;
+    }
+    else if (prompt_ == RunPrompt::BuildWarnings)
+    {
+        title = " START THE BUILD DESPITE WARNINGS? ";
+        const std::size_t warnings = preflight_ ? warning_count(*preflight_) : 0;
+        body = " The pre-flight found " + std::to_string(warnings) +
+               (warnings == 1 ? " warning" : " warnings") +
+               " (or is still checking). They do not stop the build; read them first.";
+        keys = " y start anyway   any other key cancels";
+        title_color = Color::Yellow;
+    }
+    else if (prompt_ == RunPrompt::AttachBuild)
+    {
+        const runner::BuildView &build = dashboard_->view();
+        title = " A BUILD IS " + std::string(build.state == runner::BuildRunState::Running
+                                                 ? "RUNNING "
+                                                 : "NOT FINISHED ");
+        const auto built =
+            std::ranges::count_if(build.packages,
+                                  [](const runner::MonitoredPackage &package)
+                                  {
+                                      return package.status == runner::PackageRunStatus::Done ||
+                                             package.status == runner::PackageRunStatus::Skipped;
+                                  });
+        body = " " + runner::build_state_name(build.state) + ": " + std::to_string(built) + " of " +
+               std::to_string(build.total) + " packages built" +
+               (build.pid > 0 ? " (pid " + std::to_string(build.pid) + ")" : "") +
+               ". Its events are in logs/" + runner::kBuildEventsFile + ".";
+        keys = " a attach (show the dashboard)   any other key closes";
+        title_color = kMcCyan;
+    }
+    const Element dialog = vbox({text(title) | bold | bgcolor(title_color) | color(Color::Black),
+                                 paragraph(body), text(keys) | dim}) |
+                           kMcFrame | bgcolor(kMcBlue) | size(WIDTH, LESS_THAN, 70);
+    return dbox({std::move(base), dialog | clear_under | center});
+}
+
+/// @brief Renders the pre-flight checks above the `build` form.
+/// @return One row per check with its fix.
+/// @throws None.
+Element CommandsPage::render_preflight() const
+{
+    if (!preflight_)
+    {
+        return text("");
+    }
+    Elements lines = {text(" Pre-flight") | color(kMcLightCyan) | bold};
+    for (const PreflightCheck &check : *preflight_)
+    {
+        std::string icon = "✓";
+        Color tone = Color::GreenLight;
+        if (check.level == CheckLevel::Pending)
+        {
+            icon = "…";
+            tone = Color::GrayLight;
+        }
+        else if (check.level == CheckLevel::Warning)
+        {
+            icon = "!";
+            tone = Color::Yellow;
+        }
+        else if (check.level == CheckLevel::Blocking)
+        {
+            icon = "✗";
+            tone = Color::RedLight;
+        }
+        lines.push_back(
+            hbox({text("  " + icon + " ") | color(tone) | bold,
+                  text(check.label) | size(WIDTH, EQUAL, 12), text(check.detail) | color(tone)}));
+        if (!check.fix.empty())
+        {
+            lines.push_back(text("      " + check.fix) | dim);
+        }
+    }
+    lines.push_back(text(""));
+    return vbox(std::move(lines));
+}
+
+/// @brief Overlays the plan-node picker of `--break-at`.
+/// @param base Page underneath.
+/// @return Page with the picker.
+/// @throws None.
+Element CommandsPage::render_picker(Element base) const
+{
+    constexpr std::size_t kRows = 12;
+    const std::vector<PlanNodeChoice> matches = picker_matches();
+    const std::size_t cursor = matches.empty() ? 0 : std::min(picker_cursor_, matches.size() - 1);
+    const std::size_t first = cursor >= kRows ? cursor - kRows + 1 : 0;
+    Elements rows;
+    for (std::size_t index = first; index < matches.size() && rows.size() < kRows; ++index)
+    {
+        const Element row = hbox({text(" " + matches[index].id) | size(WIDTH, EQUAL, 40),
+                                  text(matches[index].name) | dim});
+        rows.push_back(index == cursor ? row | bgcolor(kMcCyan) | color(Color::Black) : row);
+    }
+    if (rows.empty())
+    {
+        rows.push_back(text(" No package matches.") | dim);
+    }
+    const Element dialog =
+        vbox({text(" STOP BEFORE WHICH PACKAGE? (--break-at) ") | bold | bgcolor(kMcCyan) |
+                  color(Color::Black),
+              hbox({text(" Filter: "), text(picker_query_ + " ") | bgcolor(kMcInput)}),
+              text(" " + std::to_string(matches.size()) + " of " +
+                   std::to_string(picker_nodes_.size()) + " packages") |
+                  dim,
+              vbox(std::move(rows)),
+              text(" Enter pick   Del no breakpoint   type to filter   Esc cancel") | dim}) |
+        kMcFrame | bgcolor(kMcBlue) | size(WIDTH, GREATER_THAN, 70);
     return dbox({std::move(base), dialog | clear_under | center});
 }
 
@@ -508,6 +638,18 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
     if (editing_)
     {
         return {{"Enter", "Store"}, {"Esc", "Cancel"}};
+    }
+    if (picking_)
+    {
+        return {{"Enter", "Pick"}, {"Del", "No breakpoint"}, {"Esc", "Cancel"}};
+    }
+    if (prompt_ == RunPrompt::AttachBuild)
+    {
+        return {{"a", "Attach"}, {"Esc", "Close"}};
+    }
+    if (show_dashboard_)
+    {
+        return dashboard_->key_hints();
     }
     if (prompt_ == RunPrompt::UnsavedConfig)
     {
@@ -531,14 +673,19 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
         }
         return hints;
     }
+    if (form_focused_ && build_selected())
+    {
+        return {{"Up/Down", "Move"},  {"Enter/Space", "Change"}, {"Del", "Default"}, {"r", "Start"},
+                {"c", "Check again"}, {"o", "Dashboard"},        {"Esc", "Commands"}};
+    }
     if (form_focused_)
     {
         return {{"Up/Down", "Move"}, {"Enter/Space", "Change"}, {"Left/Right", "Choice"},
                 {"Del", "Default"},  {"d", "All defaults"},     {"r", "Run"},
                 {"o", "Output"},     {"Esc", "Commands"}};
     }
-    return {{"Up/Down", "Command"}, {"Enter", "Form"},         {"r", "Run"},
-            {"o", "Output"},        {"1-6", "Books/Settings"}, {"Esc", "Back"}};
+    return {{"Up/Down", "Command"},   {"Enter", "Form"},         {"r", "Run"},   {"o", "Output"},
+            {"a", "Build dashboard"}, {"1-6", "Books/Settings"}, {"Esc", "Back"}};
 }
 
 } // namespace alfs::tui

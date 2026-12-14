@@ -349,6 +349,7 @@ bool Executor::PlanRun::install_node(NodeRun &run)
                                      run.package_log_path.string() + ".");
         }
     }
+    emit_package_started(run);
     run.workdir = node.context == core::ExecContext::HostCrossUser
                       ? opts_.sources_dir
                       : std::filesystem::path("/sources");
@@ -939,6 +940,7 @@ std::int64_t Executor::PlanRun::record_package_metrics(NodeRun &run) const
                                      .count();
     const std::uintmax_t rootfs_bytes_after =
         rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope_);
+    run.rootfs_bytes_after = rootfs_bytes_after;
     const double disk_delta_mb = (static_cast<long double>(rootfs_bytes_after) -
                                   static_cast<long double>(run.rootfs_bytes_before)) /
                                  (1024.0L * 1024.0L);

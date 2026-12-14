@@ -1,0 +1,540 @@
+#include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/BuildStep.hpp"
+#include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/CommandSpec.hpp"
+#include "alfs/core/ExecContext.hpp"
+#include "alfs/core/PackageNode.hpp"
+#include "alfs/runner/BuildControl.hpp"
+#include "alfs/runner/BuildMonitor.hpp"
+#include "alfs/runner/DetachedProcess.hpp"
+#include "alfs/runner/EventStream.hpp"
+#include "alfs/runner/Executor.hpp"
+#include "alfs/runner/TargetSystem.hpp"
+#include "alfs/tui/BuildPreflight.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace
+{
+using alfs::runner::BuildMonitor;
+using alfs::runner::BuildRunState;
+using alfs::runner::PackageRunStatus;
+using alfs::tui::CheckLevel;
+
+/// @brief Throws a readable error when a test condition fails.
+/// @param condition Condition being checked.
+/// @param message Error description.
+/// @throws std::runtime_error If the condition is false.
+void require(bool condition, const std::string &message)
+{
+    if (!condition)
+    {
+        throw std::runtime_error(message);
+    }
+}
+
+/// @brief Creates an empty scratch directory.
+/// @param name Directory name below the temporary directory.
+/// @return Directory path.
+/// @throws std::filesystem::filesystem_error If it cannot be created.
+std::filesystem::path scratch_directory(const std::string &name)
+{
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / (name + "-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    return directory;
+}
+
+/// @brief Appends text to a file without a trailing newline.
+/// @param path File path.
+/// @param text Text to append.
+/// @throws None.
+void append(const std::filesystem::path &path, const std::string &text)
+{
+    std::ofstream(path, std::ios::app) << text;
+}
+
+/// @brief Serializes one event as a line of the event file.
+/// @param event Event fields without `v`.
+/// @return JSON line with a newline.
+/// @throws None.
+std::string line(nlohmann::json event)
+{
+    event["v"] = 1;
+    return event.dump() + "\n";
+}
+
+/// @brief Creates a plan whose packages run one shell command each.
+/// @param ids Node IDs in build order.
+/// @return Build plan.
+/// @throws None.
+alfs::core::BuildPlan make_plan(const std::vector<std::string> &ids)
+{
+    alfs::core::BuildPlan plan;
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
+    for (const std::string &id : ids)
+    {
+        alfs::core::PackageNode node;
+        node.node_id = id;
+        node.name = id + "-1.0";
+        node.context = alfs::core::ExecContext::HostCrossUser;
+        node.estimated_sbu = 1.0;
+        node.estimated_disk_mb = 10.0;
+        node.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
+        plan.execution_order.push_back(id);
+        plan.nodes.emplace(id, std::move(node));
+    }
+    return plan;
+}
+
+/// @brief Reads every event of an event file.
+/// @param path Event file.
+/// @return Parsed events.
+/// @throws nlohmann::json::parse_error If a line is not JSON.
+std::vector<nlohmann::json> read_events(const std::filesystem::path &path)
+{
+    std::vector<nlohmann::json> events;
+    std::ifstream input(path);
+    for (std::string text; std::getline(input, text);)
+    {
+        events.push_back(nlohmann::json::parse(text));
+    }
+    return events;
+}
+
+/// @brief Finds the first event of a type.
+/// @param events Events.
+/// @param type Event type.
+/// @return The event, or null.
+/// @throws None.
+nlohmann::json first_event(const std::vector<nlohmann::json> &events, const std::string &type)
+{
+    const auto found = std::ranges::find_if(events, [&type](const nlohmann::json &event)
+                                            { return event.value("event", "") == type; });
+    return found == events.end() ? nlohmann::json(nullptr) : *found;
+}
+
+/// @brief Checks the replay of a synthetic event file, including a line written in two parts.
+/// @throws std::runtime_error If the view is wrong.
+void test_monitor_replays_event_file()
+{
+    const std::filesystem::path directory = scratch_directory("alfs-monitor-replay");
+    const std::filesystem::path events = directory / "events.jsonl";
+    BuildMonitor monitor(events);
+    require(!monitor.update() && monitor.view().state == BuildRunState::None,
+            "a missing file is no build");
+    append(events, line({{"event", "started"},
+                         {"command", "build"},
+                         {"pid", ::getpid()},
+                         {"argv", {"alfs-builder", "build"}},
+                         {"time_ms", 1000}}));
+    append(events, line({{"event", "build_started"},
+                         {"time_ms", 1000},
+                         {"estimated_disk_mb", 30.0},
+                         {"nodes",
+                          {{{"id", "t:a"}, {"name", "A"}, {"estimated_sbu", 1.0}},
+                           {{"id", "t:b"}, {"name", "B"}, {"estimated_sbu", 2.0}},
+                           {{"id", "t:c"}, {"name", "C"}, {"estimated_sbu", 3.0}}}}}));
+    const std::string started =
+        line({{"event", "package_started"}, {"node_id", "t:a"}, {"time_ms", 1100}});
+    append(events, started.substr(0, 20)); // the writer is in the middle of the line
+    require(monitor.update(), "complete lines are read");
+    require(monitor.view().state == BuildRunState::Running, "a started build runs");
+    require(monitor.view().packages.size() == 3 && monitor.view().total == 3, "three packages");
+    require(monitor.view().packages[0].status == PackageRunStatus::Pending,
+            "a partial line is not applied");
+    append(events, started.substr(20));
+    append(events, line({{"event", "package_finished"},
+                         {"node_id", "t:a"},
+                         {"seconds", 4},
+                         {"sbu", 1.5},
+                         {"peak_rss_kb", 2048},
+                         {"time_ms", 1200}}));
+    append(events, line({{"event", "package_failed"},
+                         {"node_id", "t:b"},
+                         {"log", "/l/b.log"},
+                         {"seconds", 1},
+                         {"time_ms", 1300}}));
+    append(
+        events,
+        line({{"event", "finished"}, {"exit_code", 1}, {"status", "failed"}, {"time_ms", 1300}}));
+    require(monitor.update(), "the rest is read");
+    const alfs::runner::BuildView &view = monitor.view();
+    require(view.state == BuildRunState::Failed, "a nonzero exit without stop is a failure");
+    require(view.packages[0].status == PackageRunStatus::Done &&
+                view.packages[0].sbu.value_or(0) == 1.5,
+            "finished package and its SBU");
+    require(view.packages[1].status == PackageRunStatus::Failed && view.failed_node == "t:b" &&
+                view.failed_log == "/l/b.log",
+            "failed package and its log");
+    require(view.peak_rss_kb == 2048 && view.peak_node == "t:a", "peak memory");
+    require(!monitor.update(), "nothing new");
+    std::filesystem::remove_all(directory);
+}
+
+/// @brief Checks that the monitor starts over when a new build replaced the event file.
+/// @throws std::runtime_error If the old view is kept.
+void test_monitor_restarts_on_shorter_file()
+{
+    const std::filesystem::path directory = scratch_directory("alfs-monitor-restart");
+    const std::filesystem::path events = directory / "events.jsonl";
+    append(events, line({{"event", "started"}, {"pid", ::getpid()}, {"time_ms", 1}}) +
+                       line({{"event", "build_started"},
+                             {"nodes", {{{"id", "t:a"}, {"name", "A"}}}},
+                             {"time_ms", 1}}));
+    BuildMonitor monitor(events);
+    require(monitor.update() && monitor.view().packages.size() == 1, "first build");
+    std::filesystem::resize_file(events, 0); // a new build replaced the file
+    append(
+        events,
+        line({{"event", "started"}, {"command", "build"}, {"pid", ::getpid()}, {"time_ms", 2000}}));
+    require(monitor.update() && monitor.view().packages.empty() &&
+                monitor.view().state == BuildRunState::Running,
+            "a shorter file starts over");
+    std::filesystem::remove_all(directory);
+}
+
+/// @brief Checks the end states: stopped, succeeded, and a process that died without `finished`.
+/// @throws std::runtime_error If a state is wrong.
+void test_monitor_end_states()
+{
+    BuildMonitor stopped("/nonexistent/events.jsonl");
+    stopped.apply({{"event", "started"}, {"pid", ::getpid()}});
+    stopped.apply({{"event", "build_stopped"}, {"reason", "interrupted"}, {"node_id", "t:b"}});
+    stopped.apply({{"event", "finished"}, {"exit_code", 1}});
+    require(stopped.view().state == BuildRunState::Stopped && stopped.view().stop_node == "t:b",
+            "an interrupted build is stopped, not failed");
+
+    BuildMonitor succeeded("/nonexistent/events.jsonl");
+    succeeded.apply({{"event", "started"}, {"pid", ::getpid()}});
+    succeeded.apply({{"event", "finished"}, {"exit_code", 0}});
+    require(succeeded.view().state == BuildRunState::Succeeded, "exit 0 succeeds");
+
+    const pid_t child = ::fork();
+    if (child == 0)
+    {
+        ::_exit(0);
+    }
+    ::waitpid(child, nullptr, 0);
+    const std::filesystem::path directory = scratch_directory("alfs-monitor-dead");
+    append(directory / "events.jsonl",
+           line({{"event", "started"}, {"pid", child}, {"time_ms", 1}}) +
+               line({{"event", "build_started"},
+                     {"nodes", {{{"id", "t:a"}, {"name", "A"}}}},
+                     {"time_ms", 1}}) +
+               line({{"event", "package_started"}, {"node_id", "t:a"}, {"time_ms", 2}}));
+    BuildMonitor gone(directory / "events.jsonl");
+    static_cast<void>(gone.update());
+    require(gone.view().state == BuildRunState::Interrupted,
+            "a running build whose process is gone is interrupted");
+    std::filesystem::remove_all(directory);
+}
+
+/// @brief Evaluates the pre-flight and names its first blocking check.
+/// @param inputs Pre-flight inputs.
+/// @return Label of the blocking check, or empty when nothing blocks.
+/// @throws None.
+std::string blocking_label(const alfs::tui::PreflightInputs &inputs)
+{
+    const std::optional<alfs::tui::PreflightCheck> blocking =
+        alfs::tui::first_blocking_check(alfs::tui::evaluate_preflight(inputs));
+    return blocking ? blocking->label : std::string{};
+}
+
+/// @brief Checks the pre-flight levels.
+/// @throws std::runtime_error If a level is wrong.
+void test_preflight_levels()
+{
+    alfs::tui::PreflightInputs inputs;
+    inputs.plan.state = alfs::core::PlanState::Fresh;
+    inputs.plan.node_count = 3;
+    inputs.free_bytes = 100ULL << 30U;
+    inputs.needed_mb = 1024.0;
+    inputs.sources_total = 4;
+    inputs.doctor.finished = true;
+    std::vector<alfs::tui::PreflightCheck> checks = alfs::tui::evaluate_preflight(inputs);
+    require(!alfs::tui::first_blocking_check(checks) && alfs::tui::warning_count(checks) == 0,
+            "all good");
+
+    inputs.plan.state = alfs::core::PlanState::Stale;
+    inputs.sources_missing = 2;
+    inputs.free_bytes = 512ULL << 20U;
+    checks = alfs::tui::evaluate_preflight(inputs);
+    require(!alfs::tui::first_blocking_check(checks) && alfs::tui::warning_count(checks) == 3,
+            "stale plan, low disk, and missing sources are warnings");
+
+    inputs.doctor.failed = 1;
+    inputs.doctor.failed_labels = {"bwrap"};
+    require(blocking_label(inputs) == "Host tools", "a failed doctor check blocks");
+    inputs.skip_tool_check = true;
+    require(!alfs::tui::first_blocking_check(alfs::tui::evaluate_preflight(inputs)),
+            "--skip-tool-check turns it into a warning");
+
+    inputs.running_pid = 42;
+    require(blocking_label(inputs) == "Other build", "a running build blocks");
+    inputs.running_pid.reset();
+    inputs.plan.state = alfs::core::PlanState::Missing;
+    require(blocking_label(inputs) == "Build plan", "a missing plan blocks first");
+
+    alfs::tui::PreflightInputs dry;
+    dry.plan.state = alfs::core::PlanState::Fresh;
+    dry.dry_run = true;
+    checks = alfs::tui::evaluate_preflight(dry);
+    require(
+        std::ranges::none_of(
+            checks, [](const alfs::tui::PreflightCheck &check)
+            { return check.level == CheckLevel::Pending || check.level == CheckLevel::Blocking; }),
+        "a dry run needs no doctor, disk, or sources");
+}
+
+/// @brief Checks the plan helpers of the pre-flight and the picker.
+/// @throws std::runtime_error If a result is wrong.
+void test_plan_helpers()
+{
+    const std::filesystem::path directory = scratch_directory("alfs-preflight-plan");
+    alfs::core::BuildPlan plan = make_plan({"t:a", "t:b", "t:c"});
+    plan.nodes.at("t:a").artifacts.push_back({.url = "u", .filename = "a.tar.xz"});
+    plan.nodes.at("t:b").artifacts.push_back({.url = "u", .filename = "b.tar.xz"});
+    plan.nodes.at("t:c").artifacts.push_back({.url = "u", .filename = "a.tar.xz"});
+    std::filesystem::create_directories(directory / "sources");
+    append(directory / "sources" / "a.tar.xz", "x");
+    const auto [total, missing] =
+        alfs::tui::count_missing_sources(plan, {directory / "sources", directory / "none"});
+    require(total == 2 && missing == 1, "distinct sources, one present");
+
+    require(alfs::tui::remaining_disk_mb(plan, nullptr) == 30.0, "nothing built yet");
+    const nlohmann::json checkpoint = {{"t:a", {{"status", "completed"}}},
+                                       {"t:b", {{"status", "failed"}}}};
+    require(alfs::tui::remaining_disk_mb(plan, checkpoint) == 20.0, "completed packages count 0");
+
+    const std::vector<alfs::tui::PlanNodeChoice> nodes = {{.id = "lfs:gcc", .name = "GCC-14"},
+                                                          {.id = "lfs:glibc", .name = "Glibc"},
+                                                          {.id = "blfs:wget", .name = "Wget"}};
+    require(alfs::tui::filter_plan_nodes(nodes, "").size() == 3, "an empty filter keeps all");
+    require(alfs::tui::filter_plan_nodes(nodes, "GL").size() == 1, "case-insensitive ID match");
+    require(alfs::tui::filter_plan_nodes(nodes, "gcc-14").front().id == "lfs:gcc", "name match");
+    require(alfs::tui::free_space_for(directory / "not" / "yet").has_value(),
+            "free space of a path that does not exist yet comes from its parent");
+    std::filesystem::remove_all(directory);
+}
+
+/// @brief Checks the command line of Resume and Retry.
+/// @throws std::runtime_error If the arguments are wrong.
+void test_resume_arguments()
+{
+    const std::vector<std::string> argv = {
+        "/bin/alfs-builder", "--events", "/l/events.jsonl", "--verbose", "build", "--jobs", "4",
+        "--break-at",        "t:c",      "--rootfs=/r"};
+    const std::vector<std::string> expected = {"--verbose", "build", "--resume",
+                                               "--jobs",    "4",     "--rootfs=/r"};
+    require(alfs::tui::resume_arguments(argv) == expected,
+            "--events and --break-at are dropped and --resume follows build");
+    const std::vector<std::string> already = {"alfs-builder", "build", "--resume"};
+    require(alfs::tui::resume_arguments(already) == std::vector<std::string>{"build", "--resume"},
+            "--resume is not doubled");
+    require(alfs::tui::resume_arguments({"alfs-builder", "doctor"}).empty(), "not a build");
+}
+
+/// @brief Checks that the lock holder of a rootfs is found and released.
+/// @throws std::runtime_error If the holder is wrong.
+void test_lock_holder()
+{
+    const std::filesystem::path rootfs = scratch_directory("alfs-lock-holder");
+    require(!alfs::runner::target_lock_holder(rootfs), "no lock yet");
+    {
+        const alfs::runner::TargetLock lock(rootfs);
+        const pid_t child = ::fork(); // flock is per open file: probe from another process
+        if (child == 0)
+        {
+            const std::optional<pid_t> holder = alfs::runner::target_lock_holder(rootfs);
+            ::_exit(holder && *holder == ::getppid() ? 0 : 1);
+        }
+        int status = 0;
+        ::waitpid(child, &status, 0);
+        require(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the holder's pid is reported");
+    }
+    require(!alfs::runner::target_lock_holder(rootfs), "released with the lock");
+    std::filesystem::remove_all(rootfs);
+}
+
+/// @brief Checks that a detached process outlives nothing it should not and writes its output.
+/// @throws std::runtime_error If the process does not run as expected.
+void test_detached_process()
+{
+    const std::filesystem::path directory = scratch_directory("alfs-detached");
+    const std::filesystem::path output = directory / "out.log";
+    const pid_t pid = alfs::runner::start_detached(
+        {"/bin/sh", "-c", "echo session $(ps -o sid= -p $$ | tr -d ' ') $$; sleep 0.3"}, output);
+    require(pid > 0 && alfs::runner::process_alive(pid), "the process runs");
+    require(::getpgid(pid) == pid, "it leads its own process group");
+    for (int attempt = 0; attempt < 50 && alfs::runner::process_alive(pid); ++attempt)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    require(!alfs::runner::process_alive(pid), "it ends and is reaped by init");
+    std::ifstream input(output);
+    const std::string text{std::istreambuf_iterator<char>(input), {}};
+    require(text == "session " + std::to_string(pid) + " " + std::to_string(pid) + "\n",
+            "it is a session leader and its output is in the file: " + text);
+    bool threw = false;
+    try
+    {
+        static_cast<void>(alfs::runner::start_detached({"/nonexistent/program"}, output));
+    }
+    catch (const std::exception &)
+    {
+        threw = true;
+    }
+    require(threw, "an exec failure is reported");
+    std::filesystem::remove_all(directory);
+}
+
+/// @brief Checks the build events of a dry run through `alfs-builder --events`.
+/// @throws std::runtime_error If an event or field is missing.
+void test_build_event_schema()
+{
+    const std::filesystem::path directory = scratch_directory("alfs-build-events");
+    alfs::core::save_build_plan(make_plan({"t:a", "t:b", "t:c"}), directory / "plan");
+    const std::string command = "cd '" + directory.string() +
+                                "' && '" ALFS_BUILDER_PATH
+                                "' --events events.jsonl build --plan plan --dry-run"
+                                " --rootfs rootfs --break-at t:c > out.txt 2>&1";
+    // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
+    require(std::system(command.c_str()) == 0, "the dry run succeeds");
+    const std::vector<nlohmann::json> events = read_events(directory / "events.jsonl");
+    const nlohmann::json started = first_event(events, "build_started");
+    require(started.is_object() && started.value("dry_run", false) &&
+                started["nodes"].size() == 3 && started["nodes"][0].value("id", "") == "t:a" &&
+                started.contains("estimated_disk_mb") && started.contains("log_dir"),
+            "build_started lists the nodes");
+    const nlohmann::json package = first_event(events, "package_started");
+    require(package.value("node_id", "") == "t:a" && package.contains("estimated_sbu"),
+            "package_started");
+    const nlohmann::json finished = first_event(events, "package_finished");
+    require(finished.value("node_id", "") == "t:a" && finished.contains("seconds"),
+            "package_finished");
+    const nlohmann::json progress = first_event(events, "progress");
+    require(progress.value("total", 0) == 3 && progress.contains("done"), "progress");
+    const nlohmann::json stopped = first_event(events, "build_stopped");
+    require(stopped.value("reason", "") == "break-at" && stopped.value("node_id", "") == "t:c",
+            "build_stopped at the breakpoint");
+
+    BuildMonitor monitor(directory / "events.jsonl");
+    static_cast<void>(monitor.update());
+    require(monitor.view().state == BuildRunState::Stopped && monitor.view().dry_run &&
+                monitor.view().packages[1].status == PackageRunStatus::Done &&
+                monitor.view().packages[2].status == PackageRunStatus::Pending,
+            "the monitor replays the dry run");
+    std::filesystem::remove_all(directory);
+}
+
+/// @brief Checks that a stop-after-package request ends the run before the next package.
+/// @throws std::runtime_error If the run does not stop there.
+void test_stop_after_package()
+{
+    const std::filesystem::path directory = scratch_directory("alfs-stop-after");
+    alfs::runner::EventStream::process().open((directory / "events.jsonl").string());
+    alfs::runner::BuildOptions options;
+    options.rootfs_dir = directory / "rootfs";
+    options.sources_dir = options.rootfs_dir / "sources";
+    options.log_dir = directory / "logs";
+    options.output_file = directory / "rootfs.tar.zst";
+    options.dry_run = true;
+    alfs::runner::reset_build_control();
+    alfs::runner::request_stop_after_package();
+    const std::ostringstream captured;
+    std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
+    bool succeeded = false;
+    try
+    {
+        alfs::runner::Executor executor(options);
+        succeeded = executor.execute_plan(make_plan({"t:a", "t:b", "t:c"}));
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original);
+        throw;
+    }
+    std::cout.rdbuf(original);
+    alfs::runner::reset_build_control();
+    require(succeeded, "stopping after a package is not a failure");
+    const std::vector<nlohmann::json> events = read_events(directory / "events.jsonl");
+    const nlohmann::json stopped = first_event(events, "build_stopped");
+    require(stopped.value("reason", "") == "stop-after-package" &&
+                stopped.value("node_id", "") == "t:b",
+            "the run stops before the second package");
+    require(std::ranges::count_if(events, [](const nlohmann::json &event)
+                                  { return event.value("event", "") == "package_finished"; }) == 1,
+            "only the first package ran");
+    std::filesystem::remove_all(directory);
+}
+
+/// @brief Checks the `build` entry of the command catalog and `OptionValues::given`.
+/// @throws std::runtime_error If the spec is wrong.
+void test_build_spec()
+{
+    const alfs::core::CommandSpec &spec = alfs::core::build_command_spec();
+    require(spec.name == "build", "build spec");
+    const auto break_at =
+        std::ranges::find(spec.options, "break-at", &alfs::core::OptionSpec::name);
+    require(break_at != spec.options.end() && break_at->picker == alfs::core::kPlanNodePicker,
+            "--break-at picks a plan node");
+    const auto catalog = alfs::core::command_catalog();
+    require(std::ranges::any_of(catalog, [](const alfs::core::CommandSpec *entry)
+                                { return entry->name == "build"; }),
+            "build is in the menu");
+
+    alfs::core::OptionValues values = alfs::core::OptionValues::defaults_of(spec);
+    values.set("jobs", {"3"});
+    require(!values.given("jobs"), "set() is not a command-line value");
+    values.set_given("jobs", {"5"});
+    require(values.given("jobs"), "set_given() is");
+}
+} // namespace
+
+/// @brief Runs the build monitor, pre-flight, and build control tests.
+/// @return Zero on success, one on failure.
+int main()
+{
+    try
+    {
+        test_monitor_replays_event_file();
+        test_monitor_restarts_on_shorter_file();
+        test_monitor_end_states();
+        test_preflight_levels();
+        test_plan_helpers();
+        test_resume_arguments();
+        test_lock_holder();
+        test_detached_process();
+        test_build_event_schema();
+        test_stop_after_package();
+        test_build_spec();
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "FAILED: " << error.what() << '\n';
+        return 1;
+    }
+    std::cout << "Build monitor tests passed\n";
+    return 0;
+}

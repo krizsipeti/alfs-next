@@ -5,7 +5,9 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/HostRequirements.hpp"
+#include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/BuildStatus.hpp"
+#include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
@@ -345,29 +347,109 @@ bool Executor::PlanRun::execute()
     }
     const ProgressMode mode =
         choose_progress_mode(opts_.dry_run, opts_.verbose, ::isatty(STDOUT_FILENO) != 0);
-    if (mode != ProgressMode::Off)
+    progress_display_.emplace(plan_, progress_.packages, mode);
+    emit_build_started();
+    std::optional<bool> stopped;
+    try
     {
-        progress_display_.emplace(plan_, progress_.packages, mode);
+        if (!run_package_loop())
+        {
+            stopped = false;
+        }
+        else if (stopped_early_)
+        {
+            stopped = true;
+        }
     }
-    for (const std::string &node_id : plan_.execution_order)
+    catch (...)
     {
+        progress_display_.reset();
+        throw;
+    }
+    progress_display_.reset();
+    return stopped ? *stopped : finish();
+}
+
+/// @brief Builds the plan's nodes in order until one fails or a stop is requested.
+///
+/// @details A stop request (`SIGINT`) is honoured before the next node; a stop after the
+/// current package (`SIGUSR1`) and the `--break-at` node end the loop as a breakpoint.
+/// @return False when a node failed or the run was interrupted; true otherwise (including
+///         breakpoints, see `stopped_early_`).
+/// @throws std::runtime_error If a filesystem operation fails.
+bool Executor::PlanRun::run_package_loop()
+{
+    const std::vector<std::string> &order = plan_.execution_order;
+    for (std::size_t index = 0; index < order.size(); ++index)
+    {
+        const std::string &node_id = order[index];
+        if (build_stop_requested())
+        {
+            stop_run(node_id, "interrupted");
+            return false;
+        }
         if (progress_display_)
         {
             progress_display_->start_node(node_id);
         }
+        node_result_ = nullptr;
         const NodeOutcome outcome = build_node(node_id);
         if (progress_display_)
         {
             progress_display_->finish_node();
         }
-        if (outcome != NodeOutcome::Continue)
+        emit_node_result();
+        if (outcome == NodeOutcome::Failed)
         {
-            progress_display_.reset();
-            return outcome == NodeOutcome::Break;
+            if (build_stop_requested())
+            {
+                stop_run(node_id, "interrupted");
+            }
+            return false;
+        }
+        if (outcome == NodeOutcome::Break)
+        {
+            stopped_early_ = true;
+            return true;
+        }
+        if (stop_after_package_requested() && index + 1 < order.size())
+        {
+            stop_run(order[index + 1], "stop-after-package");
+            stopped_early_ = true;
+            return true;
         }
     }
-    progress_display_.reset();
-    return finish();
+    return true;
+}
+
+/// @brief Saves the checkpoint, reports where the run stopped, and writes `build_stopped`.
+/// @param next_node_id Node that did not run (the failed node after an interrupt).
+/// @param reason `interrupted`, `stop-after-package`, or `break-at`.
+/// @throws std::runtime_error If the checkpoint cannot be written.
+void Executor::PlanRun::stop_run(const std::string &next_node_id, std::string_view reason)
+{
+    if (!opts_.dry_run)
+    {
+        save_progress();
+    }
+    if (reason == "interrupted")
+    {
+        std::cout << "[STOP]  Stopped by request at " << next_node_id
+                  << "; continue with --resume\n";
+    }
+    else if (reason == "stop-after-package")
+    {
+        std::cout << "[BREAK] Stopping before " << next_node_id
+                  << " as requested; continue with --resume\n";
+    }
+    EventStream &events = EventStream::process();
+    if (events.is_open())
+    {
+        events.emit({{"event", "build_stopped"},
+                     {"reason", std::string(reason)},
+                     {"node_id", next_node_id},
+                     {"log_dir", opts_.log_dir.string()}});
+    }
 }
 
 /// @brief Saves the whole checkpoint.
@@ -464,15 +546,10 @@ Executor::PlanRun::NodeOutcome Executor::PlanRun::build_node(const std::string &
 {
     if (!opts_.break_at.empty() && node_id == opts_.break_at)
     {
-        if (opts_.dry_run)
-        {
-            std::cout << "[DRY-RUN BREAK] Stopping before " << node_id << '\n';
-        }
-        else
-        {
-            save_progress();
-            std::cout << "[BREAK] Stopping before " << node_id << " as requested\n";
-        }
+        std::cout << (opts_.dry_run ? "[DRY-RUN BREAK] Stopping before "
+                                    : "[BREAK] Stopping before ")
+                  << node_id << (opts_.dry_run ? "\n" : " as requested\n");
+        stop_run(node_id, "break-at");
         return NodeOutcome::Break;
     }
 
@@ -495,6 +572,7 @@ Executor::PlanRun::NodeOutcome Executor::PlanRun::build_node(const std::string &
         {
             progress_display_->skip_node();
         }
+        record_node_result(run, "package_skipped");
         if (!opts_.dry_run)
         {
             detail::record_installed_package(opts_.rootfs_dir, installed_database_, plan_,
@@ -521,11 +599,15 @@ Executor::PlanRun::NodeOutcome Executor::PlanRun::build_node(const std::string &
     }
     if (opts_.dry_run)
     {
+        emit_package_started(run);
         print_dry_run_node(run);
+        record_node_result(run, "package_finished");
         return NodeOutcome::Continue;
     }
     detail::prepare_node_artifacts(node, opts_);
-    return install_node(run) ? NodeOutcome::Continue : NodeOutcome::Failed;
+    const bool installed = install_node(run);
+    record_node_result(run, installed ? "package_finished" : "package_failed");
+    return installed ? NodeOutcome::Continue : NodeOutcome::Failed;
 }
 
 /// @brief Runs the Chapter 7 chroot setup and the optional temporary-system snapshot once.

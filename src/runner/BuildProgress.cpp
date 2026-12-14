@@ -1,5 +1,7 @@
 #include "alfs/runner/BuildProgress.hpp"
 
+#include "alfs/runner/EventStream.hpp"
+
 #include <algorithm>
 #include <array>
 #include <iomanip>
@@ -234,23 +236,46 @@ BuildProgress::~BuildProgress()
 
 void BuildProgress::start_node(const std::string &node_id)
 {
-    const std::scoped_lock lock(mutex_);
-    node_id_ = node_id;
-    step_.clear();
-    node_skipped_ = false;
-    node_start_ = Clock::now();
-    if (mode_ == ProgressMode::Lines)
     {
-        print_line_locked();
+        const std::scoped_lock lock(mutex_);
+        node_id_ = node_id;
+        step_.clear();
+        node_skipped_ = false;
+        node_start_ = Clock::now();
+        if (mode_ == ProgressMode::Lines)
+        {
+            print_line_locked();
+        }
+        draw_locked();
     }
-    draw_locked();
+    emit_progress();
 }
 
 void BuildProgress::set_step(std::string step)
 {
+    {
+        const std::scoped_lock lock(mutex_);
+        step_ = std::move(step);
+        draw_locked();
+    }
+    emit_progress();
+}
+
+/// @brief Writes the current progress as a `progress` event when the event stream is open.
+/// @throws None.
+void BuildProgress::emit_progress() const
+{
+    EventStream &events = EventStream::process();
+    if (events.is_open())
+    {
+        events.progress(snapshot());
+    }
+}
+
+std::optional<double> BuildProgress::seconds_per_sbu() const
+{
     const std::scoped_lock lock(mutex_);
-    step_ = std::move(step);
-    draw_locked();
+    return seconds_per_sbu_locked();
 }
 
 void BuildProgress::skip_node()
@@ -261,30 +286,33 @@ void BuildProgress::skip_node()
 
 void BuildProgress::finish_node()
 {
-    const std::scoped_lock lock(mutex_);
-    const double elapsed = std::chrono::duration<double>(Clock::now() - node_start_).count();
-    const auto estimate = estimated_sbu_.find(node_id_);
-    const double sbu = estimate == estimated_sbu_.end() ? 0.0 : estimate->second;
-    if (!node_skipped_)
     {
-        if (is_sbu_reference(node_id_) && elapsed > 0.0)
+        const std::scoped_lock lock(mutex_);
+        const double elapsed = std::chrono::duration<double>(Clock::now() - node_start_).count();
+        const auto estimate = estimated_sbu_.find(node_id_);
+        const double sbu = estimate == estimated_sbu_.end() ? 0.0 : estimate->second;
+        if (!node_skipped_)
         {
-            calibrated_sbu_seconds_ = elapsed;
+            if (is_sbu_reference(node_id_) && elapsed > 0.0)
+            {
+                calibrated_sbu_seconds_ = elapsed;
+            }
+            if (sbu > 0.0)
+            {
+                measured_seconds_ += elapsed;
+                measured_sbu_ += sbu;
+            }
         }
-        if (sbu > 0.0)
+        if (pending_nodes_.erase(node_id_) > 0)
         {
-            measured_seconds_ += elapsed;
-            measured_sbu_ += sbu;
+            remaining_sbu_ = std::max(0.0, remaining_sbu_ - sbu);
         }
+        ++done_;
+        node_id_.clear();
+        step_.clear();
+        draw_locked();
     }
-    if (pending_nodes_.erase(node_id_) > 0)
-    {
-        remaining_sbu_ = std::max(0.0, remaining_sbu_ - sbu);
-    }
-    ++done_;
-    node_id_.clear();
-    step_.clear();
-    draw_locked();
+    emit_progress();
 }
 
 ProgressSnapshot BuildProgress::snapshot() const

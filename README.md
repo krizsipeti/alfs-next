@@ -221,8 +221,8 @@ by selecting `lfs` or `mlfs`:
 ### Run commands from the menu
 
 The `7:COMMANDS` tab runs `alfs-builder` subcommands without remembering their
-options. It offers `fetch`, `check`, `doctor`, and `plan`; the other commands
-follow. The left column lists the commands; `Enter` opens the selected
+options. It offers `fetch`, `check`, `doctor`, `plan`, and `build`; the other
+commands follow. The left column lists the commands; `Enter` opens the selected
 command's form, which is generated from the same description the command line
 uses (`core::CommandSpec`), so the form and `--help` always agree. Common
 options are shown, advanced ones (such as `--config`) are folded under
@@ -244,7 +244,7 @@ the command: `SIGINT` to its process group, then `SIGTERM` after five seconds.
 output again, `r` runs the command again, and `Esc` returns to the form while
 the command keeps running (`o` shows its output again). Commands with options
 marked dangerous ask for confirmation first. Leaving the menu terminates a
-command that is still running.
+command that is still running, except `build`, which runs detached (below).
 
 `fetch` shows one step per book and the clone progress of `git` as a live last
 line; after a successful fetch the menu reloads the base book tab and the
@@ -259,6 +259,63 @@ output. The command list marks the saved plan (the `--out` directory) as
 `unreadable`, and the `plan` form lists why it is stale (`distro.toml changed`,
 `rule files changed`, a book that moved to another commit, was fetched after
 the plan, or is gone) with the plan's totals.
+
+#### Build from the menu
+
+The `build` form shows the everyday options (`--plan`, `--rootfs`, `--jobs`,
+`--test-level`, `--resume`, `--break-at`, `--verbose`); the rest are under
+`Advanced options`. `Enter` on `--break-at` opens a list of the plan's
+packages: type to filter, `Enter` picks one, `Del` clears it.
+
+Above the form, a pre-flight check runs whenever the form is shown (`c` runs it
+again):
+
+| Check | Blocks the start when | Warns when |
+| --- | --- | --- |
+| Build plan | the plan directory is missing or unreadable | the plan is stale or has no input hashes |
+| Other build | another build holds the rootfs lock, or the menu's build is running | |
+| Host tools | `doctor` (run in the background) reports a missing tool | `doctor` warns, or it failed and `--skip-tool-check` is set |
+| Disk space | | the rootfs filesystem has less free space than the packages still to build need (estimate) |
+| Sources | | source files are in neither the rootfs `sources`, `--cache-dir`, nor the configured caches (run `prefetch`, or let the build download them) |
+
+A blocking problem disables `r` and says what to do first. Warnings (or a
+`doctor` that is still running) ask once more: `y` starts anyway. A dry run
+only checks the plan and the lock.
+
+`r` starts the build detached, as its own session and process group, with
+`--events logs/events.jsonl`, and its standard output and error in
+`logs/build-output.log`: closing the menu does not stop it. The dashboard
+replaces the form:
+
+- the header shows packages done out of the total with a gauge, the elapsed
+  time, the SBU-based ETA, and the current package and step;
+- the left column lists every package with its state (`✓` done, `▶` building,
+  `✗` failed, `·` waiting, `↷` skipped by `--resume`), its measured time and
+  SBU, or the estimate (`~`) for packages still to build;
+- the right column follows the end of the current package's log
+  (`logs/packages/<node>.log`); `Up`/`Down`/`PgUp`/`PgDn` show another
+  package's log, `End` follows the build again;
+- the footer shows the peak memory and its package, and the rootfs size against
+  the plan's estimate.
+
+`s` stops the build safely: `SIGINT` to its process group. The current package
+is interrupted and recorded as failed, the checkpoint is saved, and
+`--resume` builds it again. A second `s` sends `SIGTERM`. `p` stops after the
+current package (`SIGUSR1`). `l` opens the selected package's log (or
+`build-output.log`) in `$PAGER` (default `less`). When the build stops or
+fails, `r` resumes it (the same command line with `--resume`), and after a
+failure `t` retries only the failed package (`--resume --break-at` the package
+after it). `Esc` returns to the form while the build keeps running; `o` (on
+`build`) or `a` (in the command list) shows the dashboard again. When a
+followed build ends, the menu rings the terminal bell and, if `notify-send` is
+installed, sends a desktop notification.
+
+When the menu starts and `logs/events.jsonl` belongs to a build that is
+running, stopped, failed, or was interrupted (its process is gone without a
+`finished` event), the menu opens the Commands tab and asks whether to attach:
+`a` replays the event file and follows the build live. A build holds an
+exclusive lock on the rootfs (`<rootfs>/var/lib/alfs/lock`, holding its pid),
+so two builds never write the same rootfs; the pre-flight reports the holder.
 
 The menu also edits the base profile, distribution name, target architecture,
 init system, parallel job count, and whether to run package test suites. The
@@ -816,6 +873,17 @@ a later `--resume` build without `--break-at`:
 ./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --resume
 ```
 
+A running build can also be stopped from outside. `SIGINT` (Ctrl-C) stops it
+safely: the package being built is interrupted and recorded as failed, the
+checkpoint is saved, and the build exits with code 1; a later `--resume`
+builds that package again. A second `SIGINT` terminates at once. `SIGUSR1`
+lets the current package finish and stops before the next one, like
+`--break-at` (exit code 0):
+
+```sh
+kill -USR1 <pid of alfs-builder build>
+```
+
 Inspect the saved progress and preview the actions a resumed build would take
 without changing the root filesystem or checkpoint:
 
@@ -1035,14 +1103,22 @@ Every event has these fields:
 | `started` | `command`, `argv` (the full argument vector), `pid` | Before the command runs |
 | `message` | `level` (`info`, `warning`, `error`), `text` | For messages meant for the user; a fatal error is an `error` message |
 | `step` | `id` (stable within the command), `label`, `status` (`running`, `ok`, `warning`, `failed`, `skipped`), `detail` | When a unit of work changes state; `doctor` writes one per host check (`<feature>/<label>`), `fetch` one per book (`book/<NAME>`), `check` one for the script (`host-requirements/<BOOK>`), and `plan` one per phase (`fetch`, `books`, `resolve`, `host-setup`, `write`) |
-| `progress` | `done`, `total`, `node_id`, `step`, `elapsed_seconds`, optional `eta_seconds` | Units done out of the total: `fetch` counts books (`step` `fetch`, `node_id` the book); `build` will write the `BuildProgress` snapshot |
+| `progress` | `done`, `total`, `node_id`, `step`, `elapsed_seconds`, optional `eta_seconds` | Units done out of the total: `fetch` counts books (`step` `fetch`, `node_id` the book); `build` writes its progress (packages, current step, SBU-based ETA) when a package starts or ends and when its step changes |
 | `summary` | `title`, `items` (array of `label`/`value` objects), `warnings` (array of strings) | Once, near the end, with the result of the command; `plan` writes its totals and warnings |
 | `finished` | `exit_code`, `status` (`ok` or `failed`) | Last, with the exit code the process returns |
 
-Readers must ignore event types and fields they do not know. Build events are
-planned as additions that leave these unchanged: `package_started` and
-`package_finished`/`package_failed` (with `node_id`, the measured seconds,
-SBU, disk delta, and `peak_rss_kb` from `logs/build-state.json`). A command
+`build` also writes:
+
+| `event` | Fields | Written |
+| --- | --- | --- |
+| `build_started` | `rootfs`, `log_dir` (absolute), `resume`, `dry_run`, `estimated_disk_mb`, `nodes` (array of `id`, `name`, `estimated_sbu`, and `status` from the checkpoint: `completed`, `failed`, or empty) | Once, before the first package |
+| `package_started` | `node_id`, `name`, `estimated_sbu`, `log` (package log path) | When a package starts |
+| `package_finished` | `node_id`, `name`, `estimated_sbu`, `seconds`, `sbu` (measured), `log`, optional `peak_rss_kb`, `disk_delta_mb`, `rootfs_mb` | When a package is built and installed |
+| `package_failed` | the fields of `package_finished`, and `stopped` (true when a stop request interrupted it) | When a package fails |
+| `package_skipped` | `node_id`, `name` | When `--resume` skips a completed package |
+| `build_stopped` | `reason` (`break-at`, `stop-after-package`, or `interrupted`), `node_id` (the package that runs next on `--resume`), `log_dir` | When the build stops early |
+
+Readers must ignore event types and fields they do not know. A command
 killed by a signal writes no `finished` event; the reader takes the outcome
 from the process status. Standard output and error are not repeated as
 events.
