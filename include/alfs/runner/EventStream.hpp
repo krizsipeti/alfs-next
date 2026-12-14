@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace alfs::runner
@@ -93,6 +94,15 @@ public:
     /// @param snapshot Current progress.
     /// @throws None.
     void progress(const ProgressSnapshot &snapshot);
+
+    /// @brief Writes `summary`: the result of a command for the menu to show.
+    /// @param title One-line headline, such as `Generated build-plan`.
+    /// @param items Label and value pairs in display order.
+    /// @param warnings Warnings the user should read; may be empty.
+    /// @throws None.
+    void summary(std::string_view title,
+                 const std::vector<std::pair<std::string, std::string>> &items,
+                 const std::vector<std::string> &warnings);
 
     /// @brief Writes `finished`: the exit code the process is about to return.
     /// @param exit_code Process exit code.

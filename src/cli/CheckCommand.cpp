@@ -1,5 +1,6 @@
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/parser/HostRequirements.hpp"
+#include "alfs/runner/EventStream.hpp"
 
 #include <iostream>
 #include <memory>
@@ -25,8 +26,12 @@ int run_check(const core::OptionValues &options)
     const bool lfs = options.text("book") == "lfs";
     const std::string book_name = lfs ? "LFS" : "MLFS";
     std::cout << "Checking host requirements using the " << book_name << " book...\n";
+    runner::EventStream &events = runner::EventStream::process();
+    const std::string id = "host-requirements/" + book_name;
+    events.step(id, book_name + " version-check.sh", "running", "");
     const auto result = parser::HostRequirements::run(lfs ? config.lfs_dir : config.mlfs_dir);
     std::cout << result.output;
+    events.step(id, book_name + " version-check.sh", result.passed ? "ok" : "failed", "");
     if (!result.passed)
     {
         throw std::runtime_error(book_name + " host requirements check failed.");

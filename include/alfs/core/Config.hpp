@@ -260,6 +260,12 @@ struct DistroConfig
     /// @throws std::runtime_error If test_level is invalid or the file cannot be opened.
     void save_to_file(const std::string &path);
 
+    /// @brief Serializes the settings as the TOML text `save_to_file` writes.
+    ///
+    /// @return TOML document; `run_tests` follows `test_level` in the output.
+    /// @throws std::runtime_error If test_level is invalid.
+    [[nodiscard]] std::string to_toml() const;
+
     /// @brief Applies explicitly configured system values to a build plan.
     ///
     /// @param system System settings stored in the loaded build plan.

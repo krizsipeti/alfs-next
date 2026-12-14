@@ -31,6 +31,12 @@ struct BuildPlan
     std::vector<std::string> execution_order;
     std::map<std::string, PackageNode> nodes;
     std::vector<std::string> warnings;
+    /// @brief `plan_config_hash` of the configuration the plan was made from; empty in old plans.
+    std::string config_hash;
+    /// @brief `plan_rules_hash` of `rule_files`; empty in old plans.
+    std::string rules_hash;
+    /// @brief Rule files the plan was resolved with, as given to `plan`.
+    std::vector<std::string> rule_files;
 
     /// @brief Sums the estimated SBU values for nodes in execution order.
     ///
@@ -49,7 +55,7 @@ struct BuildPlan
                                                 host_requirements_script, bootstrap_layout_commands,
                                                 host_cross_env_script, chroot_setup_commands,
                                                 system, book_revisions, execution_order, nodes,
-                                                warnings)
+                                                warnings, config_hash, rules_hash, rule_files)
 };
 
 /// @brief Saves a directory-based build plan as a manifest and numbered node files.

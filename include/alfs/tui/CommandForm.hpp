@@ -122,6 +122,22 @@ public:
     /// @throws std::out_of_range For an invalid index.
     void reset(std::size_t option);
 
+    /// @brief Recomputes the form defaults after the configuration changed.
+    ///
+    /// @details An option still at its old default follows the new one; a value
+    /// the user changed is kept.
+    ///
+    /// @param config Configuration the defaults come from.
+    /// @param config_path Path of the configuration file.
+    /// @throws None.
+    void refresh_defaults(const core::DistroConfig &config, const std::string &config_path);
+
+    /// @brief Tells whether running the command reads the menu's own `distro.toml`.
+    /// @param config_path Path of the menu's configuration file.
+    /// @return True when an option with the `config_file` key holds @p config_path.
+    /// @throws None.
+    [[nodiscard]] bool reads_config_file(const std::string &config_path) const;
+
     /// @brief Restores every form default.
     /// @throws None.
     void reset_all();

@@ -1,6 +1,7 @@
 #include "CommandsPage.hpp"
 
 #include "alfs/core/CommandCatalog.hpp"
+#include "alfs/parser/BookFetcher.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -16,6 +17,39 @@ using ftxui::Event;
 
 namespace
 {
+/// @brief Writes settings as TOML with the package selection sorted.
+/// @param config Settings.
+/// @return TOML text; the menu keeps the selection sorted, a hand-written file may not.
+/// @throws None.
+std::string comparable_toml(core::DistroConfig config)
+{
+    std::ranges::sort(config.selected_packages);
+    return config.to_toml();
+}
+
+/// @brief Tells whether a `distro.toml` holds the given settings.
+/// @param config Settings of the menu.
+/// @param path Configuration file.
+/// @return False when the file is missing, unreadable, or different; the order of the
+///         selected packages does not count.
+/// @throws None.
+bool config_file_matches(const core::DistroConfig &config, const std::string &path)
+{
+    std::error_code error;
+    if (path.empty() || !std::filesystem::exists(path, error))
+    {
+        return false;
+    }
+    try
+    {
+        return comparable_toml(core::DistroConfig::load_from_file(path)) == comparable_toml(config);
+    }
+    catch (const std::exception &)
+    {
+        return false;
+    }
+}
+
 /// @brief Descriptor on which the child writes its event stream.
 constexpr int kEventsFd = 3;
 
@@ -49,10 +83,11 @@ bool is_global_key(const Event &event)
 } // namespace
 
 CommandsPage::CommandsPage(const core::DistroConfig &config, std::string config_path,
-                           std::string program, std::function<void()> request_redraw)
-    : config_path_(std::move(config_path))
+                           std::string program, CommandsHost host)
+    : config_(config)
+    , config_path_(std::move(config_path))
     , program_(program.empty() ? current_program() : std::move(program))
-    , request_redraw_(std::move(request_redraw))
+    , host_(std::move(host))
 {
     for (const core::CommandSpec *spec : core::command_catalog())
     {
@@ -101,7 +136,7 @@ bool CommandsPage::handle_event(const Event &event)
     {
         return handle_edit_key(event);
     }
-    if (confirming_)
+    if (prompt_ != RunPrompt::None)
     {
         return handle_confirm_key(event);
     }
@@ -301,18 +336,55 @@ bool CommandsPage::handle_edit_key(const Event &event)
     return true;
 }
 
-/// @brief Handles the confirmation of a dangerous command: y runs, anything else cancels.
+/// @brief Handles an open question before a run.
+///
+/// @details For a dangerous command, y runs and any other key cancels. For an
+/// unsaved configuration, s saves and runs, r runs with the file as it is, and
+/// any other key cancels.
 /// @param event Key event.
 /// @return Always true.
 /// @throws None.
 bool CommandsPage::handle_confirm_key(const Event &event)
 {
-    confirming_ = false;
-    if (event == Event::Character('y') || event == Event::Character('Y'))
+    const RunPrompt prompt = std::exchange(prompt_, RunPrompt::None);
+    const bool yes = event == Event::Character('y') || event == Event::Character('Y');
+    if (prompt == RunPrompt::Dangerous && yes)
     {
         start_job();
     }
+    else if (prompt == RunPrompt::UnsavedConfig && event == Event::Character('s'))
+    {
+        save_and_run();
+    }
+    else if (prompt == RunPrompt::UnsavedConfig && event == Event::Character('r'))
+    {
+        if (form().dangerous())
+        {
+            prompt_ = RunPrompt::Dangerous;
+            return true;
+        }
+        start_job();
+    }
     return true;
+}
+
+/// @brief Saves the menu's settings to `distro.toml`, then runs the command.
+/// @throws None. A save error is shown instead of running.
+void CommandsPage::save_and_run()
+{
+    if (const std::optional<std::string> error =
+            host_.save_config ? host_.save_config() : std::nullopt)
+    {
+        message_ = "Cannot save " + config_path_ + ": " + *error;
+        return;
+    }
+    plan_freshness_.reset();
+    if (form().dangerous())
+    {
+        prompt_ = RunPrompt::Dangerous;
+        return;
+    }
+    start_job();
 }
 
 /// @brief Handles keys of the output panel: scrolling, Stop, rerun, and back to the form.
@@ -325,6 +397,14 @@ bool CommandsPage::handle_output_key(const Event &event)
     if (event == Event::Escape || event == Event::Backspace || event == Event::Character('q'))
     {
         show_output_ = false;
+    }
+    else if (event == Event::Tab && job_ && job_->last_event("summary"))
+    {
+        show_summary_ = !show_summary_;
+    }
+    else if (show_summary_)
+    {
+        return handle_scroll_key(event);
     }
     else if (event == Event::Character('s') || event == Event::Character('S'))
     {
@@ -360,6 +440,40 @@ bool CommandsPage::handle_output_key(const Event &event)
     return true;
 }
 
+/// @brief Scrolls the summary view, which starts at the top.
+/// @param event Key event.
+/// @return Always true.
+/// @throws None.
+bool CommandsPage::handle_scroll_key(const Event &event)
+{
+    const std::size_t page = static_cast<std::size_t>(std::max(1, output_rows_ - 1));
+    if (event == Event::ArrowUp || event == Event::Character('k'))
+    {
+        summary_scroll_ -= summary_scroll_ > 0 ? 1 : 0;
+    }
+    else if (event == Event::ArrowDown || event == Event::Character('j'))
+    {
+        ++summary_scroll_; // clamped when rendered
+    }
+    else if (event == Event::PageUp)
+    {
+        summary_scroll_ -= std::min(summary_scroll_, page);
+    }
+    else if (event == Event::PageDown)
+    {
+        summary_scroll_ += page;
+    }
+    else if (event == Event::Home || event == Event::Character('g'))
+    {
+        summary_scroll_ = 0;
+    }
+    else if (event == Event::Character('s') && job_running())
+    {
+        job_->stop();
+    }
+    return true;
+}
+
 /// @brief Scrolls the output panel; 0 lines from the end follows new output.
 /// @param delta Lines towards older output (negative: towards newer output).
 /// @throws None.
@@ -385,12 +499,58 @@ void CommandsPage::request_run()
         message_ = *error;
         return;
     }
+    if (form().reads_config_file(config_path_))
+    {
+        if (const std::optional<std::string> error =
+                host_.apply_edits ? host_.apply_edits() : std::nullopt)
+        {
+            message_ = *error;
+            return;
+        }
+        for (CommandForm &entry : forms_)
+        {
+            entry.refresh_defaults(config_, config_path_);
+        }
+        if (!config_file_matches(config_, config_path_))
+        {
+            prompt_ = RunPrompt::UnsavedConfig;
+            return;
+        }
+    }
     if (form().dangerous())
     {
-        confirming_ = true;
+        prompt_ = RunPrompt::Dangerous;
         return;
     }
     start_job();
+}
+
+void CommandsPage::poll()
+{
+    if (job_handled_ || !job_ || !job_->status().finished())
+    {
+        return;
+    }
+    job_handled_ = true;
+    finish_job();
+}
+
+/// @brief Reacts to a finished command: reloads the books after a successful `fetch`, opens
+///        the summary of a successful run, and marks the plan freshness for a new check.
+/// @throws None.
+void CommandsPage::finish_job()
+{
+    const bool succeeded = job_->status().succeeded();
+    if (succeeded && job_command_ == "fetch" && host_.books_fetched)
+    {
+        host_.books_fetched();
+    }
+    plan_freshness_.reset();
+    if (succeeded && job_->last_event("summary"))
+    {
+        show_summary_ = true;
+        summary_scroll_ = 0;
+    }
 }
 
 /// @brief Starts `alfs-builder --events fd:3 <command> ...` and opens the output panel.
@@ -405,15 +565,18 @@ void CommandsPage::start_job()
     options.events_fd = kEventsFd;
     options.on_update = [this]
     {
-        if (!redraw_pending_.exchange(true) && request_redraw_)
+        if (!redraw_pending_.exchange(true) && host_.request_redraw)
         {
-            request_redraw_();
+            host_.request_redraw();
         }
     };
     job_.reset(); // waits for (and terminates) the previous finished job
     job_ = std::make_unique<runner::JobRunner>(std::move(options));
     job_command_line_ = form().command_line("alfs-builder");
+    job_command_ = form().spec().name;
+    job_handled_ = false;
     show_output_ = true;
+    show_summary_ = false;
     output_scroll_ = 0;
     message_.clear();
     try
@@ -424,6 +587,49 @@ void CommandsPage::start_job()
     {
         message_ = error.what();
     }
+}
+
+/// @brief Checks the saved build plan against the inputs `plan` would read now.
+/// @details The inputs are the menu's `distro.toml` (or the menu's settings when there is no
+/// file), the book checkouts, and the rule files recorded in the plan.
+/// @throws None.
+void CommandsPage::refresh_plan_freshness()
+{
+    const auto plan = std::ranges::find_if(forms_, [](const CommandForm &entry)
+                                           { return entry.spec().name == "plan"; });
+    std::string directory{core::kDefaultPlanDirectory};
+    if (plan != forms_.end())
+    {
+        const auto &options = plan->spec().options;
+        const auto out = std::ranges::find_if(options, [](const core::OptionSpec &option)
+                                              { return option.name == "out"; });
+        if (out != options.end())
+        {
+            directory = plan->value(static_cast<std::size_t>(out - options.begin()));
+        }
+    }
+    // `plan` reads the file, or the built-in defaults when there is none.
+    core::DistroConfig config;
+    std::string config_error;
+    std::error_code error;
+    if (std::filesystem::exists(config_path_, error))
+    {
+        try
+        {
+            config = core::DistroConfig::load_from_file(config_path_);
+        }
+        catch (const std::exception &failure)
+        {
+            config_error = config_path_ + " cannot be read: " + failure.what();
+        }
+    }
+    plan_freshness_ = core::check_plan_freshness(directory, config,
+                                                 parser::BookFetcher::current_revisions(config));
+    if (!config_error.empty())
+    {
+        plan_freshness_->reasons.insert(plan_freshness_->reasons.begin(), config_error);
+    }
+    plan_freshness_dir_ = directory;
 }
 
 } // namespace alfs::tui

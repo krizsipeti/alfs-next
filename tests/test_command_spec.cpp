@@ -175,6 +175,14 @@ void test_catalog()
     const OptionSpec &config_option = alfs::core::fetch_command_spec().options.at(0);
     assert(alfs::core::config_option_default(config_option, config, "x.toml") == "x.toml");
     assert(!alfs::core::config_option_default(doctor.options.at(1), config, "x.toml"));
+
+    const CommandSpec &plan = alfs::core::plan_command_spec();
+    assert(alfs::core::find_command_spec("plan") == &plan);
+    assert(plan.options.at(0).name == "out" &&
+           plan.options.at(0).default_value == alfs::core::kDefaultPlanDirectory);
+    const alfs::core::OptionValues plan_values = alfs::core::OptionValues::defaults_of(plan);
+    assert(plan_values.text("rules") == "rules/cycle_breakers.toml");
+    assert(!plan_values.flag("fetch-books"));
 }
 
 /// @brief Checks the menu form: rows, defaults from the configuration, changes, and arguments.
@@ -224,6 +232,17 @@ void test_form()
     assert(!form.validation_error());
     assert(!form.set_value(5, "lfs") && form.changed(5));
     assert(form.set_value(5, "").has_value()); // required
+
+    // New configuration defaults reach untouched options; changed values stay.
+    form.reset_all();
+    assert(form.reads_config_file("other.toml") && !form.reads_config_file("distro.toml"));
+    assert(!form.set_value(1, "6"));
+    config.profile = "lfs";
+    config.jobs = 2;
+    form.refresh_defaults(config, "moved.toml");
+    assert(form.value(5) == "lfs" && !form.changed(5));
+    assert(form.value(6) == "moved.toml" && form.reads_config_file("moved.toml"));
+    assert(form.value(1) == "6" && form.changed(1));
 }
 
 /// @brief Runs `alfs-builder --events <file> doctor` and checks the event file.
@@ -264,6 +283,53 @@ void test_cli_events()
     assert(WIFEXITED(bad_feature_status) && WEXITSTATUS(bad_feature_status) != 0);
     std::filesystem::remove_all(directory);
 }
+
+/// @brief Runs `alfs-builder fetch` against a local repository and checks its step events.
+/// @throws None.
+void test_fetch_events()
+{
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "alfs-test-command-spec-fetch";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path origin = directory / "origin";
+    const std::string git =
+        "git -c user.name=alfs -c user.email=alfs@example.invalid -C '" + origin.string() + "' ";
+    const std::string setup = "git init -q -b trunk '" + origin.string() + "' && " + git +
+                              "commit -q --allow-empty -m one && " + git + "branch multilib";
+    assert(std::system(setup.c_str()) == 0);
+    std::ofstream(directory / "distro.toml")
+        << "[books]\n"
+        << "lfs_dir = '" << (directory / "lfs").string() << "'\nmlfs_dir = ''\n"
+        << "blfs_dir = ''\nglfs_dir = ''\nslfs_dir = ''\nlfs_repo = '" << origin.string() << "'\n";
+    const std::filesystem::path events = directory / "events.jsonl";
+    const std::string command = std::string(ALFS_BUILDER_PATH) + " --events " + events.string() +
+                                " fetch --config " + (directory / "distro.toml").string() +
+                                " > /dev/null 2>&1";
+    const int status = std::system(command.c_str());
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    std::ifstream input(events);
+    std::vector<nlohmann::json> steps;
+    std::vector<nlohmann::json> progress;
+    for (std::string line; std::getline(input, line);)
+    {
+        const std::optional<nlohmann::json> event = alfs::runner::parse_event_line(line);
+        assert(event);
+        if ((*event)["event"] == "step")
+        {
+            steps.push_back(*event);
+        }
+        else if ((*event)["event"] == "progress")
+        {
+            progress.push_back(*event);
+        }
+    }
+    assert(steps.size() == 2 && steps[0]["id"] == "book/LFS" && steps[0]["status"] == "running");
+    assert(steps[1]["status"] == "ok");
+    assert(!progress.empty() && progress.back()["done"] == progress.back()["total"]);
+    assert(std::filesystem::exists(directory / "lfs" / ".git"));
+    std::filesystem::remove_all(directory);
+}
 } // namespace
 
 /// @brief Verifies `CommandSpec`, the command catalog, the menu form, and the `--events` option.
@@ -278,6 +344,7 @@ int main()
     test_catalog();
     test_form();
     test_cli_events();
+    test_fetch_events();
     std::cout << "All command spec tests passed!\n";
     return 0;
 }

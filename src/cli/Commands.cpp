@@ -2,6 +2,7 @@
 
 #include "alfs/runner/EventStream.hpp"
 
+#include <cstdio>
 #include <exception>
 #include <iostream>
 
@@ -41,6 +42,8 @@ int run_parsed_command(const std::vector<Command> &commands, const std::string &
     {
         if (!events_target.empty())
         {
+            // A reader such as the menu shows the output live; a pipe would buffer it.
+            static_cast<void>(std::setvbuf(stdout, nullptr, _IOLBF, 0));
             events.open(events_target);
         }
         for (const Command &command : commands)

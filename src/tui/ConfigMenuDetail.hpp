@@ -23,6 +23,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -388,7 +389,10 @@ private:
     void apply_system_settings(const detail::ParsedNumbers &numbers);
     void apply_placeholder_settings();
     [[nodiscard]] core::BookSource selected_base_book() const;
-    void reload_base_book();
+    void reload_base_book(bool force = false);
+    std::optional<std::string> apply_edits_for_command();
+    std::optional<std::string> save_config_for_command();
+    void books_fetched();
     [[nodiscard]] std::string book_header(int book_index) const;
     void save_and_exit();
     void cancel_and_exit();

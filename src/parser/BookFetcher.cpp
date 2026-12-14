@@ -1,6 +1,8 @@
 #include "alfs/parser/BookFetcher.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -8,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <stdexcept>
 #include <string_view>
 
@@ -182,7 +185,8 @@ void clone_repo(const BookRepoSpec &repo)
     if (target.has_parent_path())
         fs::create_directories(target.parent_path());
 
-    std::vector<std::string> args = {"git", "clone"};
+    // --progress keeps Git's progress lines when the output is a pipe (the menu shows them).
+    std::vector<std::string> args = {"git", "clone", "--progress"};
     if (repo.revision.empty())
         args.insert(args.end(), {"--depth", "1"});
     if (!repo.branch.empty())
@@ -345,6 +349,21 @@ std::string BookFetcher::current_revision(const BookRepoSpec &repo)
     if (result.status != 0)
         throw std::runtime_error("Unable to read the current revision for " + repo.name + ".");
     return trim_line_end(result.output);
+}
+
+std::map<std::string, std::string> BookFetcher::current_revisions(const core::DistroConfig &cfg)
+{
+    std::map<std::string, std::string> revisions;
+    for (const auto &repo : default_repos(cfg))
+    {
+        if (repo.target_dir.empty() || !fs::exists(fs::path(repo.target_dir) / ".git"))
+            continue;
+        std::string key = repo.name;
+        std::ranges::transform(key, key.begin(), [](unsigned char ch)
+                               { return static_cast<char>(std::tolower(ch)); });
+        revisions[key] = current_revision(repo);
+    }
+    return revisions;
 }
 
 std::string BookFetcher::resolve_revision(const BookRepoSpec &repo)

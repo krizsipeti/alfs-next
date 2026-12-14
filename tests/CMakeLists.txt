@@ -140,3 +140,7 @@ add_executable(test_job_runner test_job_runner.cpp)
 target_link_libraries(test_job_runner PRIVATE alfs_core)
 target_compile_definitions(test_job_runner PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_test(NAME JobRunnerTest COMMAND test_job_runner)
+
+add_executable(test_plan_inputs test_plan_inputs.cpp)
+target_link_libraries(test_plan_inputs PRIVATE alfs_core)
+add_test(NAME PlanInputsTest COMMAND test_plan_inputs)

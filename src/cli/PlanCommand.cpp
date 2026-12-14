@@ -1,32 +1,28 @@
+#include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/PlanInputs.hpp"
 #include "alfs/parser/BookFetcher.hpp"
+#include "alfs/runner/EventStream.hpp"
 
-#include <algorithm>
-#include <cctype>
+#include <exception>
 #include <filesystem>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "CommandSupport.hpp"
 #include "Commands.hpp"
+#include "SpecOptions.hpp"
 
 namespace alfs::cli
 {
 
 namespace
 {
-/// @brief Parsed options of `plan`.
-struct PlanOptions
-{
-    std::string config_path = kDefaultConfigPath;
-    std::string out_dir = "build-plan";
-    std::string rules_path = kDefaultRulesPath;
-    std::string optional_flags_path;
-    bool fetch_books = false;
-};
-
 /// @brief Formats a megabyte estimate using MB or GB display units.
 ///
 /// @param estimate_mb Disk-space estimate in megabytes.
@@ -73,73 +69,145 @@ void copy_system_settings(const core::DistroConfig &config, core::SystemConfig &
     system.fstab_file = config.fstab_file;
 }
 
-/// @brief Records the checked-out commit of every book repository in the plan.
-///
-/// @param config Distribution settings naming the book checkouts.
-/// @param plan Plan whose `book_revisions` are filled.
-/// @throws std::runtime_error If git cannot report a revision.
-void record_book_revisions(const core::DistroConfig &config, core::BuildPlan &plan)
+/// @brief Runs one phase of `plan` framed by `running` and `ok`/`failed` step events.
+/// @param id Step identifier.
+/// @param label Step label.
+/// @param phase Work of the phase; returns the detail of the `ok` event.
+/// @throws std::exception Whatever @p phase throws, after the `failed` event.
+void run_phase(std::string_view id, std::string_view label,
+               const std::function<std::string()> &phase)
 {
-    for (const auto &repo : parser::BookFetcher::default_repos(config))
+    runner::EventStream &events = runner::EventStream::process();
+    events.step(id, label, "running", "");
+    try
     {
-        if (!std::filesystem::exists(std::filesystem::path(repo.target_dir) / ".git"))
-        {
-            continue;
-        }
-        std::string key = repo.name;
-        std::transform(key.begin(), key.end(), key.begin(),
-                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-        plan.book_revisions[key] = parser::BookFetcher::current_revision(repo);
+        events.step(id, label, "ok", phase());
+    }
+    catch (const std::exception &error)
+    {
+        events.step(id, label, "failed", error.what());
+        throw;
     }
 }
 
-/// @brief Resolves the configured books into a build-plan directory.
+/// @brief Lists the rule files a plan is resolved with, in hashing order.
 /// @param options Parsed options.
-/// @return Exit code 0.
-/// @throws std::runtime_error If loading, resolving, or saving fails.
-int run_plan(const PlanOptions &options)
+/// @return Cycle breakers, placeholders, and optional-flag rules.
+/// @throws None.
+std::vector<std::filesystem::path> plan_rule_files(const core::OptionValues &options)
 {
-    const core::DistroConfig config = core::DistroConfig::load_from_file(options.config_path);
-    if (options.fetch_books)
-    {
-        parser::BookFetcher::sync_all(config, false);
-    }
-    const bool uses_mlfs_base = core::profile_uses_mlfs_base(config.profile);
-    const std::string host_book = uses_mlfs_base ? config.mlfs_dir : config.lfs_dir;
-    const auto packages =
-        load_configured_packages(config, load_placeholder_rules(options.rules_path));
-    core::BuildPlan plan =
-        resolve_plan(packages, config, options.rules_path, options.optional_flags_path);
-    copy_system_settings(config, plan.system);
-    attach_host_setup(plan, host_book, uses_mlfs_base, config.init_system);
-    record_book_revisions(config, plan);
-    core::save_build_plan(plan, options.out_dir);
+    const std::filesystem::path rules = options.text("rules");
+    const std::string optional_flags = options.text("optional-flags");
+    return {rules, rules.parent_path() / "placeholders.toml",
+            optional_flags.empty() ? rules.parent_path() / "optional_flags.toml"
+                                   : std::filesystem::path(optional_flags)};
+}
 
+/// @brief Records the inputs a plan is made from, so the menu can tell when it is stale.
+/// @param config Configuration the plan was made from.
+/// @param rule_files Rule files the plan was resolved with.
+/// @param plan Plan whose book revisions and input hashes are filled.
+/// @throws std::runtime_error If git cannot report a revision.
+void record_plan_inputs(const core::DistroConfig &config,
+                        const std::vector<std::filesystem::path> &rule_files, core::BuildPlan &plan)
+{
+    plan.book_revisions = parser::BookFetcher::current_revisions(config);
+    plan.config_hash = core::plan_config_hash(config);
+    plan.rules_hash = core::plan_rules_hash(rule_files);
+    plan.rule_files.clear();
+    for (const std::filesystem::path &file : rule_files)
+    {
+        plan.rule_files.push_back(file.string());
+    }
+}
+
+/// @brief Prints the plan totals and warnings and writes them as a `summary` event.
+/// @param plan Saved plan.
+/// @param out_dir Plan directory.
+/// @throws None.
+void report_plan(const core::BuildPlan &plan, const std::string &out_dir)
+{
     std::ostringstream estimated_sbu;
     estimated_sbu << std::fixed << std::setprecision(1) << plan.total_estimated_sbu();
-    std::cout << "Generated " << options.out_dir << " with " << plan.execution_order.size()
-              << " build steps (estimated " << estimated_sbu.str() << " SBU, "
-              << format_disk_estimate(plan.total_estimated_disk_mb()) << " disk).\n";
+    const std::string disk = format_disk_estimate(plan.total_estimated_disk_mb());
+    std::cout << "Generated " << out_dir << " with " << plan.execution_order.size()
+              << " build steps (estimated " << estimated_sbu.str() << " SBU, " << disk
+              << " disk).\n";
     for (const auto &warning : plan.warnings)
     {
         std::cerr << "[WARN] " << warning << "\n";
     }
+    runner::EventStream::process().summary(
+        "Generated " + out_dir,
+        {{"Build steps", std::to_string(plan.execution_order.size())},
+         {"Estimated SBU", estimated_sbu.str()},
+         {"Disk space", disk},
+         {"Warnings", std::to_string(plan.warnings.size())},
+         {"Profile", plan.profile}},
+        plan.warnings);
+}
+
+/// @brief Resolves the configured books into a build-plan directory.
+///
+/// @details Reports the phases (books, resolve, host setup, write) as `step`
+/// events and the totals as a `summary` event.
+///
+/// @param options Parsed options (see `core::plan_command_spec`).
+/// @return Exit code 0.
+/// @throws std::runtime_error If loading, resolving, or saving fails.
+int run_plan(const core::OptionValues &options)
+{
+    const core::DistroConfig config = core::DistroConfig::load_from_file(options.text("config"));
+    if (options.flag("fetch-books"))
+    {
+        run_phase("fetch", "Fetch books",
+                  [&config]
+                  {
+                      parser::BookFetcher::sync_all(config, false);
+                      return std::string{};
+                  });
+    }
+    const std::string rules_path = options.text("rules");
+    std::vector<core::PackageNode> packages;
+    run_phase("books", "Load books",
+              [&]
+              {
+                  packages = load_configured_packages(config, load_placeholder_rules(rules_path));
+                  return std::to_string(packages.size()) + " packages";
+              });
+    core::BuildPlan plan;
+    run_phase("resolve", "Resolve dependencies",
+              [&]
+              {
+                  plan = resolve_plan(packages, config, rules_path, options.text("optional-flags"));
+                  return std::to_string(plan.execution_order.size()) + " build steps";
+              });
+    run_phase("host-setup", "Host setup",
+              [&]
+              {
+                  const bool uses_mlfs_base = core::profile_uses_mlfs_base(config.profile);
+                  copy_system_settings(config, plan.system);
+                  attach_host_setup(plan, uses_mlfs_base ? config.mlfs_dir : config.lfs_dir,
+                                    uses_mlfs_base, config.init_system);
+                  return std::string{};
+              });
+    const std::string out_dir = options.text("out");
+    run_phase("write", "Write plan",
+              [&]
+              {
+                  record_plan_inputs(config, plan_rule_files(options), plan);
+                  core::save_build_plan(plan, out_dir);
+                  return "written to " + out_dir;
+              });
+    report_plan(plan, out_dir);
     return 0;
 }
 } // namespace
 
 Command register_plan_command(CLI::App &app)
 {
-    auto options = std::make_shared<PlanOptions>();
-    CLI::App *command = app.add_subcommand(
-        "plan", "Resolve multi-book XML into a content-addressed build-plan directory");
-    command->add_option("-c,--config", options->config_path, "Input distro.toml");
-    command->add_option("-o,--out", options->out_dir, "Output build-plan directory");
-    command->add_option("-r,--rules", options->rules_path, "Cycle breaker TOML rules");
-    command->add_option("--optional-flags", options->optional_flags_path,
-                        "Optional dependency flags TOML");
-    command->add_flag("--fetch-books", options->fetch_books,
-                      "Clone missing XML books before resolving plan");
+    auto options = std::make_shared<core::OptionValues>();
+    CLI::App *command = add_spec_subcommand(app, core::plan_command_spec(), options);
     return {command, [options] { return run_plan(*options); }};
 }
 

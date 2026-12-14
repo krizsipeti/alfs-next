@@ -1,0 +1,83 @@
+#pragma once
+
+#include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/Config.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace alfs::core
+{
+
+/// @brief Hashes the configuration a plan is made from.
+///
+/// @details SHA-256 of `DistroConfig::to_toml()` with the `[image]` settings
+/// reset to their defaults (they never change a plan), followed by the
+/// content of `[books].custom_file` when that file exists.
+///
+/// @param config Configuration `plan` reads.
+/// @return Lowercase hexadecimal SHA-256 digest.
+/// @throws std::runtime_error If the configuration cannot be serialized.
+[[nodiscard]] std::string plan_config_hash(const DistroConfig &config);
+
+/// @brief Hashes the rule files a plan is resolved with.
+/// @param rule_files Paths in a fixed order; a missing file counts as empty.
+/// @return Lowercase hexadecimal SHA-256 digest of every path and its content.
+/// @throws None.
+[[nodiscard]] std::string plan_rules_hash(const std::vector<std::filesystem::path> &rule_files);
+
+/// @brief Whether a build plan still matches its inputs.
+enum class PlanState : std::uint8_t
+{
+    /// @brief No plan directory.
+    Missing,
+    /// @brief The plan cannot be read.
+    Unreadable,
+    /// @brief An older plan without input hashes; freshness is unknown.
+    Untracked,
+    /// @brief The configuration, book revisions, and rules are the ones the plan was made from.
+    Fresh,
+    /// @brief At least one input changed; see `PlanFreshness::reasons`.
+    Stale
+};
+
+/// @brief Freshness and totals of a build plan.
+struct PlanFreshness
+{
+    /// @brief Freshness state.
+    PlanState state = PlanState::Missing;
+    /// @brief Why the plan is stale or unreadable, one entry per changed input.
+    std::vector<std::string> reasons;
+    /// @brief Nodes in execution order.
+    std::size_t node_count = 0;
+    /// @brief Estimated SBU of the whole plan.
+    double estimated_sbu = 0.0;
+    /// @brief Estimated disk space in megabytes.
+    double estimated_disk_mb = 0.0;
+    /// @brief Warnings recorded by `plan`.
+    std::vector<std::string> warnings;
+};
+
+/// @brief Compares a saved plan with the current inputs.
+///
+/// @param plan_dir Build-plan directory.
+/// @param config Configuration `plan` would read now.
+/// @param book_revisions Current commit of every book checkout, keyed like
+///        `BuildPlan::book_revisions` (`lfs`, `blfs`, ...).
+/// @return State, reasons, and totals.
+/// @throws None. A plan that cannot be read is reported as `Unreadable`.
+[[nodiscard]] PlanFreshness
+check_plan_freshness(const std::filesystem::path &plan_dir, const DistroConfig &config,
+                     const std::map<std::string, std::string> &book_revisions);
+
+/// @brief Describes a freshness state in one word.
+/// @param state State.
+/// @return `missing`, `unreadable`, `unknown`, `fresh`, or `stale`.
+/// @throws None.
+[[nodiscard]] std::string plan_state_name(PlanState state);
+
+} // namespace alfs::core

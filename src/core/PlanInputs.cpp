@@ -1,0 +1,172 @@
+#include "alfs/core/PlanInputs.hpp"
+
+#include <openssl/evp.h>
+
+#include <array>
+#include <exception>
+#include <fstream>
+#include <iomanip>
+#include <iterator>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace alfs::core
+{
+
+namespace
+{
+/// @brief Computes a SHA-256 digest.
+/// @param data Bytes to hash.
+/// @return Lowercase hexadecimal digest.
+/// @throws std::runtime_error If OpenSSL cannot calculate the digest.
+std::string sha256_hex(std::string_view data)
+{
+    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+    unsigned int digest_size = 0;
+    if (EVP_Digest(data.data(), data.size(), digest.data(), &digest_size, EVP_sha256(), nullptr) !=
+        1)
+    {
+        throw std::runtime_error("Cannot calculate a SHA-256 digest");
+    }
+    std::ostringstream hex;
+    for (unsigned int index = 0; index < digest_size; ++index)
+    {
+        hex << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(digest.at(index));
+    }
+    return hex.str();
+}
+
+/// @brief Reads a whole file.
+/// @param path File to read.
+/// @return Content, or empty when the file cannot be read.
+/// @throws None.
+std::string read_file(const std::filesystem::path &path)
+{
+    std::ifstream input(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+/// @brief Lists the book revision changes between a plan and the checkouts.
+/// @param recorded Revisions stored in the plan.
+/// @param current Revisions of the checkouts now.
+/// @param reasons Receives one line per changed book.
+/// @throws None.
+void compare_book_revisions(const std::map<std::string, std::string> &recorded,
+                            const std::map<std::string, std::string> &current,
+                            std::vector<std::string> &reasons)
+{
+    for (const auto &[book, revision] : current)
+    {
+        const auto found = recorded.find(book);
+        if (found == recorded.end())
+        {
+            reasons.push_back(book + " book was fetched after the plan was made");
+        }
+        else if (found->second != revision)
+        {
+            reasons.push_back(book + " book moved from " + found->second.substr(0, 12) + " to " +
+                              revision.substr(0, 12));
+        }
+    }
+    for (const auto &[book, revision] : recorded)
+    {
+        if (!current.contains(book))
+        {
+            reasons.push_back(book + " book checkout is gone");
+        }
+    }
+}
+} // namespace
+
+std::string plan_config_hash(const DistroConfig &config)
+{
+    DistroConfig relevant = config;
+    const DistroConfig defaults;
+    relevant.image_output = defaults.image_output;
+    relevant.image_format = defaults.image_format;
+    relevant.image_boot_mode = defaults.image_boot_mode;
+    relevant.image_size = defaults.image_size;
+    relevant.image_esp_size_mb = defaults.image_esp_size_mb;
+    relevant.image_generate_initramfs = defaults.image_generate_initramfs;
+    relevant.image_kernel_cmdline = defaults.image_kernel_cmdline;
+    std::string text = relevant.to_toml();
+    if (!config.custom_file.empty())
+    {
+        text += "\n# custom_file\n" + read_file(config.custom_file);
+    }
+    return sha256_hex(text);
+}
+
+std::string plan_rules_hash(const std::vector<std::filesystem::path> &rule_files)
+{
+    std::string text;
+    for (const std::filesystem::path &file : rule_files)
+    {
+        const std::string content = read_file(file);
+        text += file.string() + '\n' + std::to_string(content.size()) + '\n' + content;
+    }
+    return sha256_hex(text);
+}
+
+PlanFreshness check_plan_freshness(const std::filesystem::path &plan_dir,
+                                   const DistroConfig &config,
+                                   const std::map<std::string, std::string> &book_revisions)
+{
+    PlanFreshness freshness;
+    if (!std::filesystem::exists(plan_dir / "manifest.json"))
+    {
+        return freshness;
+    }
+    try
+    {
+        const BuildPlan plan = load_build_plan(plan_dir);
+        freshness.node_count = plan.execution_order.size();
+        freshness.estimated_sbu = plan.total_estimated_sbu();
+        freshness.estimated_disk_mb = plan.total_estimated_disk_mb();
+        freshness.warnings = plan.warnings;
+        if (plan.config_hash.empty())
+        {
+            freshness.state = PlanState::Untracked;
+            return freshness;
+        }
+        if (plan.config_hash != plan_config_hash(config))
+        {
+            freshness.reasons.emplace_back("distro.toml changed");
+        }
+        const std::vector<std::filesystem::path> rule_files(plan.rule_files.begin(),
+                                                            plan.rule_files.end());
+        if (plan.rules_hash != plan_rules_hash(rule_files))
+        {
+            freshness.reasons.emplace_back("rule files changed");
+        }
+        compare_book_revisions(plan.book_revisions, book_revisions, freshness.reasons);
+        freshness.state = freshness.reasons.empty() ? PlanState::Fresh : PlanState::Stale;
+    }
+    catch (const std::exception &error)
+    {
+        freshness.state = PlanState::Unreadable;
+        freshness.reasons.emplace_back(error.what());
+    }
+    return freshness;
+}
+
+std::string plan_state_name(PlanState state)
+{
+    switch (state)
+    {
+    case PlanState::Missing:
+        return "missing";
+    case PlanState::Unreadable:
+        return "unreadable";
+    case PlanState::Untracked:
+        return "unknown";
+    case PlanState::Fresh:
+        return "fresh";
+    default:
+        return "stale";
+    }
+}
+
+} // namespace alfs::core

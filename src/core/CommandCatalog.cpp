@@ -94,7 +94,57 @@ CommandSpec make_check_spec()
             .summary = "Run only the LFS or MLFS host requirements script",
             .options = {book, config_option("Configuration containing the book directory")}};
 }
+/// @brief Describes a Path option.
+/// @param name Long name.
+/// @param short_flag Short flag, or `'\0'`.
+/// @param default_value Command-line default.
+/// @param help Help text.
+/// @param advanced Whether the menu folds the option away.
+/// @return Path option.
+/// @throws None.
+OptionSpec path_option(std::string name, char short_flag, std::string default_value,
+                       std::string help, bool advanced)
+{
+    OptionSpec option;
+    option.name = std::move(name);
+    option.short_flag = short_flag;
+    option.type = OptionType::Path;
+    option.default_value = std::move(default_value);
+    option.help = std::move(help);
+    option.value_name = "PATH";
+    option.advanced = advanced;
+    return option;
+}
+
+/// @brief Builds the description of `plan`.
+/// @return Options of `plan`.
+/// @throws None.
+CommandSpec make_plan_spec()
+{
+    OptionSpec config = config_option("Input distro.toml");
+    return {.name = "plan",
+            .summary = "Resolve multi-book XML into a content-addressed build-plan directory",
+            .options = {
+                path_option("out", 'o', std::string(kDefaultPlanDirectory),
+                            "Output build-plan directory", false),
+                config,
+                path_option("rules", 'r', "rules/cycle_breakers.toml",
+                            "Cycle breaker TOML rules (placeholders.toml and "
+                            "optional_flags.toml are read next to it)",
+                            true),
+                path_option("optional-flags", '\0', "",
+                            "Optional dependency flags TOML (default: optional_flags.toml "
+                            "next to the cycle breaker rules)",
+                            true),
+                flag_option("fetch-books", "Clone missing XML books before resolving plan", true)}};
+}
 } // namespace
+
+const CommandSpec &plan_command_spec()
+{
+    static const CommandSpec spec = make_plan_spec();
+    return spec;
+}
 
 const CommandSpec &doctor_command_spec()
 {
@@ -116,7 +166,8 @@ const CommandSpec &check_command_spec()
 
 std::vector<const CommandSpec *> command_catalog()
 {
-    return {&fetch_command_spec(), &check_command_spec(), &doctor_command_spec()};
+    return {&fetch_command_spec(), &check_command_spec(), &doctor_command_spec(),
+            &plan_command_spec()};
 }
 
 const CommandSpec *find_command_spec(std::string_view name)

@@ -1,9 +1,12 @@
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/color.hpp>
+#include <ftxui/screen/terminal.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <iomanip>
 #include <map>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -78,6 +81,37 @@ std::string summarize_steps(const std::vector<nlohmann::json> &events)
            " warnings, " + std::to_string(counts["failed"]) + " failed";
 }
 
+/// @brief Formats a number with one decimal.
+/// @param value Number.
+/// @return `12.5`.
+/// @throws None.
+std::string one_decimal(double value)
+{
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(1) << value;
+    return out.str();
+}
+
+/// @brief Colours a plan freshness state.
+/// @param state State.
+/// @return Green for fresh, yellow for stale or unknown, red for unreadable, dim grey otherwise.
+/// @throws None.
+Color plan_state_color(core::PlanState state)
+{
+    switch (state)
+    {
+    case core::PlanState::Fresh:
+        return Color::GreenLight;
+    case core::PlanState::Stale:
+    case core::PlanState::Untracked:
+        return Color::Yellow;
+    case core::PlanState::Unreadable:
+        return Color::RedLight;
+    default:
+        return Color::GrayLight;
+    }
+}
+
 /// @brief Renders one captured output line.
 /// @param line Output line.
 /// @return Coloured row.
@@ -100,6 +134,10 @@ Element render_output_line(const runner::OutputLine &line)
 Element CommandsPage::render(int height)
 {
     redraw_pending_ = false;
+    if (!plan_freshness_ && !job_running())
+    {
+        refresh_plan_freshness();
+    }
     Element base =
         show_output_
             ? render_output(height)
@@ -108,7 +146,7 @@ Element CommandsPage::render(int height)
     {
         return render_edit_dialog(std::move(base));
     }
-    if (confirming_)
+    if (prompt_ != RunPrompt::None)
     {
         return render_confirm_dialog(std::move(base));
     }
@@ -124,7 +162,15 @@ Element CommandsPage::render_command_list() const
     for (std::size_t index = 0; index < forms_.size(); ++index)
     {
         const bool selected = index == selected_command_;
-        Element entry = text((selected ? " > " : "   ") + forms_[index].spec().name);
+        const std::string &name = forms_[index].spec().name;
+        Element entry = text((selected ? " > " : "   ") + name);
+        if (name == "plan" && plan_freshness_)
+        {
+            const core::PlanState state = plan_freshness_->state;
+            entry =
+                hbox({entry, filler(),
+                      text(core::plan_state_name(state) + " ") | color(plan_state_color(state))});
+        }
         if (selected && !form_focused_)
         {
             entry = entry | bgcolor(kMcCyan) | color(Color::Black) | bold;
@@ -155,7 +201,7 @@ Element CommandsPage::render_form() const
     const std::size_t focused = std::min(form_row_, form_rows.size() - 1);
     Elements lines = {hbox({text(" " + form().spec().name) | bold | color(kMcLightCyan),
                             text("  " + form().spec().summary) | dim}),
-                      text("")};
+                      form().spec().name == "plan" ? render_plan_state() : text("")};
     for (std::size_t index = 0; index < form_rows.size(); ++index)
     {
         lines.push_back(render_form_row(form_rows[index], form_focused_ && index == focused));
@@ -176,6 +222,36 @@ Element CommandsPage::render_form() const
     {
         lines.push_back(text(" " + message_) | color(Color::RedLight) | bold);
     }
+    return vbox(std::move(lines));
+}
+
+/// @brief Renders the freshness of the saved build plan above the plan form.
+/// @return State, reasons, and totals of the plan.
+/// @throws None.
+Element CommandsPage::render_plan_state() const
+{
+    if (!plan_freshness_)
+    {
+        return text("");
+    }
+    const core::PlanFreshness &plan = *plan_freshness_;
+    Elements lines = {hbox(
+        {text(" Saved plan in " + plan_freshness_dir_ + ": ") | dim,
+         text(core::plan_state_name(plan.state)) | bold | color(plan_state_color(plan.state))})};
+    if (plan.state == core::PlanState::Fresh || plan.state == core::PlanState::Stale ||
+        plan.state == core::PlanState::Untracked)
+    {
+        lines.push_back(text(" " + std::to_string(plan.node_count) + " build steps, " +
+                             one_decimal(plan.estimated_sbu) + " SBU, " +
+                             one_decimal(plan.estimated_disk_mb / 1024.0) + " GB disk, " +
+                             std::to_string(plan.warnings.size()) + " warnings") |
+                        dim);
+    }
+    for (const std::string &reason : plan.reasons)
+    {
+        lines.push_back(text("   - " + reason) | color(Color::Yellow));
+    }
+    lines.push_back(text(""));
     return vbox(std::move(lines));
 }
 
@@ -258,16 +334,33 @@ Element CommandsPage::render_option_value(std::size_t option) const
 /// @throws None.
 Element CommandsPage::render_output(int height)
 {
-    const std::vector<runner::OutputLine> lines =
-        job_ ? job_->lines() : std::vector<runner::OutputLine>{};
     const int rows = std::max(3, height - kOutputChromeRows);
     output_rows_ = rows; // paging uses the last rendered height
+    if (show_summary_ && job_ && job_->last_event("summary"))
+    {
+        return vbox({render_output_header(), separator() | color(kMcBorder), render_summary(rows),
+                     separator() | color(kMcBorder),
+                     hbox({text(" Summary of the run") | color(kMcLightCyan), filler(),
+                           text("Tab shows the output ") | dim})});
+    }
+    const std::vector<runner::OutputLine> lines =
+        job_ ? job_->lines() : std::vector<runner::OutputLine>{};
+    const std::string live = job_ ? job_->live_line() : std::string{};
     const std::size_t end = lines.size() - std::min(output_scroll_, lines.size());
     const std::size_t begin = end - std::min<std::size_t>(end, static_cast<std::size_t>(rows));
     Elements visible;
     for (std::size_t index = begin; index < end; ++index)
     {
         visible.push_back(render_output_line(lines[index]));
+    }
+    if (!live.empty() && output_scroll_ == 0)
+    {
+        // A progress line redrawn with carriage returns (git clone --progress).
+        if (visible.size() >= static_cast<std::size_t>(rows))
+        {
+            visible.erase(visible.begin());
+        }
+        visible.push_back(text(live) | dim);
     }
     std::string position = std::to_string(lines.size()) + " lines";
     if (output_scroll_ > 0)
@@ -285,6 +378,67 @@ Element CommandsPage::render_output(int height)
                  vbox(std::move(visible)) | size(HEIGHT, EQUAL, rows),
                  separator() | color(kMcBorder),
                  hbox({text(" " + step), filler(), text(position + " ") | dim})});
+}
+
+/// @brief Builds the rows of the summary view from the job's `summary` event.
+/// @return Title, `label: value` rows, and the numbered warnings, unwrapped.
+/// @throws None.
+std::vector<std::string> CommandsPage::summary_rows() const
+{
+    const std::optional<nlohmann::json> event = job_ ? job_->last_event("summary") : std::nullopt;
+    if (!event)
+    {
+        return {};
+    }
+    std::vector<std::string> result = {event->value("title", std::string{"Summary"}), ""};
+    for (const nlohmann::json &item : event->value("items", nlohmann::json::array()))
+    {
+        if (item.is_object())
+        {
+            result.push_back("  " + item.value("label", std::string{}) + ": " +
+                             item.value("value", std::string{}));
+        }
+    }
+    const nlohmann::json warnings = event->value("warnings", nlohmann::json::array());
+    result.emplace_back("");
+    result.push_back("Warnings (" + std::to_string(warnings.size()) + ")");
+    std::size_t number = 0;
+    for (const nlohmann::json &warning : warnings)
+    {
+        if (warning.is_string())
+        {
+            result.push_back("  " + std::to_string(++number) + ". " + warning.get<std::string>());
+        }
+    }
+    return result;
+}
+
+/// @brief Renders the scrollable summary view.
+/// @param rows Rows available.
+/// @return Summary rows from `summary_scroll_`; long warnings wrap.
+/// @throws None.
+Element CommandsPage::render_summary(int rows)
+{
+    std::vector<std::string> wrapped;
+    const int width = std::max(20, Terminal::Size().dimx - 2);
+    for (const std::string &row : summary_rows())
+    {
+        for (std::string &part : wrap_text_rows(row, width))
+        {
+            wrapped.push_back(std::move(part));
+        }
+    }
+    const auto shown = static_cast<std::size_t>(rows);
+    const std::size_t maximum = wrapped.size() > shown ? wrapped.size() - shown : 0;
+    summary_scroll_ = std::min(summary_scroll_, maximum);
+    Elements visible;
+    for (std::size_t index = summary_scroll_; index < wrapped.size() && visible.size() < shown;
+         ++index)
+    {
+        const Element row = text(" " + wrapped[index]);
+        visible.push_back(index == 0 ? row | bold | color(kMcLightCyan) : row);
+    }
+    return vbox(std::move(visible)) | size(HEIGHT, EQUAL, rows);
 }
 
 /// @brief Renders the title, status, and command line of the output panel.
@@ -334,11 +488,18 @@ Element CommandsPage::render_edit_dialog(Element base) const
 /// @throws None.
 Element CommandsPage::render_confirm_dialog(Element base) const
 {
-    const Element dialog = vbox({text(" RUN A COMMAND THAT CHANGES DATA? ") | bold |
-                                     bgcolor(Color::Red) | color(Color::White),
-                                 paragraph(" $ " + form().command_line("alfs-builder")),
-                                 text(" y run   any other key cancels") | dim}) |
-                           kMcFrame | bgcolor(kMcBlue) | size(WIDTH, LESS_THAN, 70);
+    const bool unsaved = prompt_ == RunPrompt::UnsavedConfig;
+    const Element title =
+        unsaved ? text(" SAVE THE SETTINGS FIRST? ") | bold | bgcolor(kMcCyan) | color(Color::Black)
+                : text(" RUN A COMMAND THAT CHANGES DATA? ") | bold | bgcolor(Color::Red) |
+                      color(Color::White);
+    const Element body = unsaved ? paragraph(" " + form().spec().name + " reads " + config_path_ +
+                                             ". It differs from the settings in this menu.")
+                                 : paragraph(" $ " + form().command_line("alfs-builder"));
+    const std::string keys = unsaved ? " s save and run   r run with the file as it is   Esc cancel"
+                                     : " y run   any other key cancels";
+    const Element dialog = vbox({title, body, text(keys) | dim}) | kMcFrame | bgcolor(kMcBlue) |
+                           size(WIDTH, LESS_THAN, 70);
     return dbox({std::move(base), dialog | clear_under | center});
 }
 
@@ -348,10 +509,27 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
     {
         return {{"Enter", "Store"}, {"Esc", "Cancel"}};
     }
+    if (prompt_ == RunPrompt::UnsavedConfig)
+    {
+        return {{"s", "Save and run"}, {"r", "Run as saved"}, {"Esc", "Cancel"}};
+    }
+    if (show_output_ && show_summary_)
+    {
+        return {{"Up/Down", "Scroll"},
+                {"PgUp/PgDn", "Page"},
+                {"Tab", "Output"},
+                {"Esc", "Back to form"}};
+    }
     if (show_output_)
     {
-        return {{"s", "Stop"},     {"Up/Down", "Scroll"}, {"PgUp/PgDn", "Page"},
-                {"End", "Follow"}, {"r", "Run again"},    {"Esc", "Back to form"}};
+        std::vector<std::pair<std::string, std::string>> hints = {
+            {"s", "Stop"},     {"Up/Down", "Scroll"}, {"PgUp/PgDn", "Page"},
+            {"End", "Follow"}, {"r", "Run again"},    {"Esc", "Back to form"}};
+        if (job_ && job_->last_event("summary"))
+        {
+            hints.insert(hints.begin() + 1, {"Tab", "Summary"});
+        }
+        return hints;
     }
     if (form_focused_)
     {

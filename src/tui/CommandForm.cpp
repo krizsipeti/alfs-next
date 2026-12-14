@@ -164,6 +164,36 @@ void CommandForm::reset(std::size_t option)
     values_.at(option) = defaults_.at(option);
 }
 
+void CommandForm::refresh_defaults(const core::DistroConfig &config, const std::string &config_path)
+{
+    for (std::size_t index = 0; index < spec_->options.size(); ++index)
+    {
+        const core::OptionSpec &option = spec_->options[index];
+        const std::optional<std::string> configured =
+            core::config_option_default(option, config, config_path);
+        const std::string fresh = configured.value_or(option.default_value);
+        if (!changed(index))
+        {
+            values_[index] = fresh;
+        }
+        defaults_[index] = fresh;
+        from_config_[index] = configured.has_value();
+    }
+}
+
+bool CommandForm::reads_config_file(const std::string &config_path) const
+{
+    for (std::size_t index = 0; index < spec_->options.size(); ++index)
+    {
+        if (spec_->options[index].config_key == core::kConfigFileKey &&
+            values_[index] == config_path)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void CommandForm::reset_all()
 {
     values_ = defaults_;

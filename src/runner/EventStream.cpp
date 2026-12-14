@@ -180,6 +180,21 @@ void EventStream::progress(const ProgressSnapshot &snapshot)
     emit(std::move(event));
 }
 
+void EventStream::summary(std::string_view title,
+                          const std::vector<std::pair<std::string, std::string>> &items,
+                          const std::vector<std::string> &warnings)
+{
+    nlohmann::json listed = nlohmann::json::array();
+    for (const auto &[label, value] : items)
+    {
+        listed.push_back({{"label", label}, {"value", value}});
+    }
+    emit({{"event", "summary"},
+          {"title", std::string(title)},
+          {"items", std::move(listed)},
+          {"warnings", warnings}});
+}
+
 void EventStream::finished(int exit_code)
 {
     emit({{"event", "finished"},

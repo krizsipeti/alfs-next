@@ -341,6 +341,7 @@ bool ConfigMenu::Session::text_input_focused() const
 /// @throws None.
 bool ConfigMenu::Session::handle_event(const Event &event)
 {
+    commands_page_->poll();
     if (show_quit_confirm_ || show_selection_modal_ || show_text_modal_ || show_revision_list_ ||
         show_search_modal_ || show_symbol_info_)
     {

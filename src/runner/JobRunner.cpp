@@ -342,6 +342,12 @@ std::optional<nlohmann::json> JobRunner::last_event(std::string_view type) const
     return std::nullopt;
 }
 
+std::string JobRunner::live_line() const
+{
+    const std::scoped_lock lock(mutex_);
+    return live_tail_;
+}
+
 pid_t JobRunner::pid() const
 {
     return pid_;
@@ -487,6 +493,12 @@ void JobRunner::feed(std::size_t channel, std::string_view data)
             partial += character;
         }
     }
+    if (channel != kEventsChannel)
+    {
+        std::string tail = sanitize_output_line(partial);
+        const std::scoped_lock lock(mutex_);
+        live_tail_ = std::move(tail);
+    }
 }
 
 /// @brief Stores the pending line of a channel, as an event or as output.
@@ -512,6 +524,8 @@ void JobRunner::finish_line(std::size_t channel, bool end_of_line)
     {
         add_line(channel == kStderrChannel ? OutputStream::Stderr : OutputStream::Stdout,
                  sanitize_output_line(partial));
+        const std::scoped_lock lock(mutex_);
+        live_tail_.clear();
     }
     partial.clear();
 }

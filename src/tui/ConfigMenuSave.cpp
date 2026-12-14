@@ -4,6 +4,8 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -31,6 +33,52 @@ bool ConfigMenu::Session::save_configuration()
     config_error_.clear();
     saved_ = true;
     return true;
+}
+
+/// @brief Copies the menu's edits into the configuration before a command reads it.
+///
+/// @details Runs the same checks as Save, but leaves the menu open and does not
+/// mark it saved.
+/// @return The first invalid setting, or nothing.
+/// @throws None.
+std::optional<std::string> ConfigMenu::Session::apply_edits_for_command()
+{
+    const bool saved = saved_;
+    const bool applied = save_configuration();
+    saved_ = saved;
+    if (!applied)
+    {
+        return "Fix the settings first: " + config_error_;
+    }
+    return std::nullopt;
+}
+
+/// @brief Writes the applied configuration to the menu's `distro.toml` for a command.
+/// @return An error message, or nothing when the file was written.
+/// @throws None.
+std::optional<std::string> ConfigMenu::Session::save_config_for_command()
+{
+    if (config_path_.empty())
+    {
+        return "the menu was started without a configuration path";
+    }
+    try
+    {
+        config_.save_to_file(config_path_);
+    }
+    catch (const std::exception &error)
+    {
+        return error.what();
+    }
+    return std::nullopt;
+}
+
+/// @brief Reloads the base book and the revision lists after `fetch` changed the checkouts.
+/// @throws None.
+void ConfigMenu::Session::books_fetched()
+{
+    revision_status_ready_.fill(false);
+    reload_base_book(true);
 }
 
 /// @brief Checks the test level, snapshot path, and disk image settings.

@@ -174,7 +174,10 @@ have it yet; `fetch --update` fetches again, so a pinned branch moves to its
 remote tip. A pin takes precedence over `<book>_branch`. `plan`, `menu`, and
 `add` refuse a checkout that is not at its pinned commit, and every plan
 records the commit of each book in `book_revisions` (also written to
-`ALFS-BUILD.json`):
+`ALFS-BUILD.json`). The plan manifest also records `config_hash` (SHA-256 of
+the settings `plan` used, without the `[image]` table, plus the `custom_file`
+content), `rule_files`, and `rules_hash` (their paths and contents), so the
+menu can tell when a saved plan no longer matches its inputs:
 
 ```toml
 [books]
@@ -218,7 +221,7 @@ by selecting `lfs` or `mlfs`:
 ### Run commands from the menu
 
 The `7:COMMANDS` tab runs `alfs-builder` subcommands without remembering their
-options. Phase 1 offers `fetch`, `check`, and `doctor`; the other commands
+options. It offers `fetch`, `check`, `doctor`, and `plan`; the other commands
 follow. The left column lists the commands; `Enter` opens the selected
 command's form, which is generated from the same description the command line
 uses (`core::CommandSpec`), so the form and `--help` always agree. Common
@@ -242,6 +245,20 @@ output again, `r` runs the command again, and `Esc` returns to the form while
 the command keeps running (`o` shows its output again). Commands with options
 marked dangerous ask for confirmation first. Leaving the menu terminates a
 command that is still running.
+
+`fetch` shows one step per book and the clone progress of `git` as a live last
+line; after a successful fetch the menu reloads the base book tab and the
+revision lists. A command that reads the menu's `distro.toml` (`fetch`,
+`check`, and `plan`) first checks the menu's unsaved settings; when the file
+does not hold them, it asks: `s` saves them and runs, `r` runs with the file as
+it is, `Esc` cancels. When `plan` succeeds, the output panel switches to its
+summary (build steps, estimated SBU, disk space, profile, and a scrollable,
+numbered list of the warnings); `Tab` switches between the summary and the
+output. The command list marks the saved plan (the `--out` directory) as
+`fresh`, `stale`, `unknown` (an older plan without input hashes), `missing`, or
+`unreadable`, and the `plan` form lists why it is stale (`distro.toml changed`,
+`rule files changed`, a book that moved to another commit, was fetched after
+the plan, or is gone) with the plan's totals.
 
 The menu also edits the base profile, distribution name, target architecture,
 init system, parallel job count, and whether to run package test suites. The
@@ -1017,8 +1034,9 @@ Every event has these fields:
 | --- | --- | --- |
 | `started` | `command`, `argv` (the full argument vector), `pid` | Before the command runs |
 | `message` | `level` (`info`, `warning`, `error`), `text` | For messages meant for the user; a fatal error is an `error` message |
-| `step` | `id` (stable within the command), `label`, `status` (`running`, `ok`, `warning`, `failed`, `skipped`), `detail` | When a unit of work changes state; `doctor` writes one per host check, with `id` `<feature>/<label>` |
-| `progress` | `done`, `total`, `node_id`, `step`, `elapsed_seconds`, optional `eta_seconds` | Reserved for `build` (the `BuildProgress` snapshot) |
+| `step` | `id` (stable within the command), `label`, `status` (`running`, `ok`, `warning`, `failed`, `skipped`), `detail` | When a unit of work changes state; `doctor` writes one per host check (`<feature>/<label>`), `fetch` one per book (`book/<NAME>`), `check` one for the script (`host-requirements/<BOOK>`), and `plan` one per phase (`fetch`, `books`, `resolve`, `host-setup`, `write`) |
+| `progress` | `done`, `total`, `node_id`, `step`, `elapsed_seconds`, optional `eta_seconds` | Units done out of the total: `fetch` counts books (`step` `fetch`, `node_id` the book); `build` will write the `BuildProgress` snapshot |
+| `summary` | `title`, `items` (array of `label`/`value` objects), `warnings` (array of strings) | Once, near the end, with the result of the command; `plan` writes its totals and warnings |
 | `finished` | `exit_code`, `status` (`ok` or `failed`) | Last, with the exit code the process returns |
 
 Readers must ignore event types and fields they do not know. Build events are

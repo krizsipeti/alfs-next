@@ -539,11 +539,12 @@ core::BookSource ConfigMenu::Session::selected_base_book() const
 /// @details Only the base-book nodes are replaced; BLFS, GLFS, SLFS and
 /// custom packages and their selection stay. A missing checkout leaves the
 /// base tab empty; a parse error is kept in #base_book_error_ for the header.
+/// @param force Re-parse even when the base book did not change (after `fetch`).
 /// @throws None.
-void ConfigMenu::Session::reload_base_book()
+void ConfigMenu::Session::reload_base_book(bool force)
 {
     const core::BookSource base = selected_base_book();
-    if (!load_base_book_ || base == browser_.book_source(0))
+    if (!load_base_book_ || (!force && base == browser_.book_source(0)))
         return;
     std::vector<core::PackageNode> loaded;
     base_book_error_.clear();

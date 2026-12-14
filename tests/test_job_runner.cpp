@@ -192,6 +192,7 @@ void test_event_stream()
     snapshot.node_id = "lfs:gcc";
     snapshot.eta_seconds = 90;
     stream.progress(snapshot);
+    stream.summary("Plan", {{"Build steps", "12"}}, {"first", "second"});
     stream.finished(2);
     stream.close();
     stream.finished(0); // dropped
@@ -203,12 +204,16 @@ void test_event_stream()
         assert(event.has_value());
         events.push_back(*event);
     }
-    assert(events.size() == 4);
+    assert(events.size() == 5);
     assert(events[0]["event"] == "started" && events[0]["argv"].size() == 2);
     assert(events[1]["text"] == "hello\nworld");
     assert(events[2]["eta_seconds"] == 90 && events[2]["node_id"] == "lfs:gcc");
-    assert(events[3]["status"] == "failed" && events[3]["exit_code"] == 2);
-    assert(events[3].contains("time_ms") && events[3]["v"] == alfs::runner::kEventSchemaVersion);
+    assert(events[3]["event"] == "summary" && events[3]["title"] == "Plan");
+    assert(events[3]["items"][0]["label"] == "Build steps" &&
+           events[3]["items"][0]["value"] == "12");
+    assert(events[3]["warnings"].size() == 2);
+    assert(events[4]["status"] == "failed" && events[4]["exit_code"] == 2);
+    assert(events[4].contains("time_ms") && events[4]["v"] == alfs::runner::kEventSchemaVersion);
     std::filesystem::remove(path);
 
     bool threw = false;
@@ -223,6 +228,26 @@ void test_event_stream()
     assert(threw && !stream.is_open());
     assert(!alfs::runner::parse_event_line("{\"event\":3}"));
     assert(!alfs::runner::parse_event_line("garbage"));
+}
+
+/// @brief Checks the live line: an unfinished output line is shown until it ends.
+/// @throws None.
+void test_live_line()
+{
+    JobOptions options;
+    options.argv = {"/bin/sh", "-c", "printf 'Receiving 10%%\\rReceiving 50%%'; sleep 1; echo"};
+    JobRunner job(std::move(options));
+    job.start();
+    bool seen = false;
+    for (int attempt = 0; attempt < 100 && !seen; ++attempt)
+    {
+        seen = job.live_line() == "Receiving 50%";
+        std::this_thread::sleep_for(10ms);
+    }
+    assert(seen);
+    assert(job.wait(10s));
+    assert(job.live_line().empty());
+    assert((texts(job, OutputStream::Stdout) == std::vector<std::string>{"Receiving 50%"}));
 }
 
 /// @brief Runs `alfs-builder --events fd:3 doctor` the way the menu does.
@@ -257,6 +282,7 @@ int main()
     test_stop();
     test_line_limit();
     test_event_stream();
+    test_live_line();
     test_builder_job();
     std::cout << "All job runner tests passed!\n";
     return 0;

@@ -165,6 +165,11 @@ public:
     /// @throws None.
     [[nodiscard]] std::optional<nlohmann::json> last_event(std::string_view type) const;
 
+    /// @brief Returns the unfinished line the child is printing, such as a progress redraw.
+    /// @return Printable text after the last newline (after the last `\r`); empty when none.
+    /// @throws None.
+    [[nodiscard]] std::string live_line() const;
+
     /// @brief Returns the child's process ID (also its process group ID).
     /// @return The PID, or -1 before `start`.
     /// @throws None.
@@ -206,6 +211,7 @@ private:
     std::deque<OutputLine> lines_;
     std::size_t dropped_lines_ = 0;
     std::vector<nlohmann::json> events_;
+    std::string live_tail_;
     std::optional<std::chrono::steady_clock::time_point> term_deadline_;
     bool term_sent_ = false;
     int raw_wait_status_ = 0;

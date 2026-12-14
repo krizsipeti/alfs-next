@@ -61,6 +61,7 @@ add_library(alfs_core STATIC
     src/core/PlaceholderRules.cpp
     src/core/CommandSpec.cpp
     src/core/CommandCatalog.cpp
+    src/core/PlanInputs.cpp
     src/parser/EntityResolver.cpp
     src/parser/BookFetcher.cpp
     src/parser/BookRefs.cpp

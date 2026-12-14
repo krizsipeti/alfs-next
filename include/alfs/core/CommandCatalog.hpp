@@ -14,6 +14,9 @@ namespace alfs::core
 /// @brief `OptionSpec::config_key` of an option whose default is the menu's own `distro.toml`.
 inline constexpr std::string_view kConfigFileKey = "config_file";
 
+/// @brief Directory `plan` writes and `build` reads by default.
+inline constexpr std::string_view kDefaultPlanDirectory = "build-plan";
+
 /// @brief `OptionSpec::config_key` of an option whose default is the profile's base book.
 inline constexpr std::string_view kBaseBookKey = "distro.profile:base";
 
@@ -31,6 +34,11 @@ inline constexpr std::string_view kBaseBookKey = "distro.profile:base";
 /// @return Options of `check`.
 /// @throws None.
 [[nodiscard]] const CommandSpec &check_command_spec();
+
+/// @brief Describes `alfs-builder plan`.
+/// @return Options of `plan`.
+/// @throws None.
+[[nodiscard]] const CommandSpec &plan_command_spec();
 
 /// @brief Lists the subcommands described by a `CommandSpec`, in menu order.
 /// @return Pointers to the static descriptions; never null.

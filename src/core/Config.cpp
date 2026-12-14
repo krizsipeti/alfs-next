@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <fstream>
 #include <initializer_list>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -531,23 +532,40 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
 /// @throws std::runtime_error If the test level is invalid or the file cannot be opened.
 void DistroConfig::save_to_file(const std::string &path)
 {
+    const std::string text = to_toml();
+    run_tests = test_level != "none";
+    std::ofstream out(path);
+    if (!out)
+    {
+        throw std::runtime_error("Cannot open config file for writing: " + path);
+    }
+    out << text;
+}
+
+/// @brief Serializes the settings as the TOML text `save_to_file` writes.
+///
+/// @return TOML document; `run_tests` follows `test_level` in the output.
+/// @throws std::runtime_error If the test level is invalid.
+std::string DistroConfig::to_toml() const
+{
     require_one_of(test_level, {"none", "critical", "all"},
                    "Invalid [build].test_level '" + test_level +
                        "': expected none, critical, or all");
-    run_tests = test_level != "none";
+    DistroConfig normalized = *this;
+    normalized.run_tests = test_level != "none";
 
     toml::table root{{"distro", toml::table{{"name", name},
                                             {"profile", profile},
                                             {"target_arch", target_arch},
                                             {"init_system", init_system},
                                             {"jobs", jobs}}},
-                     {"books", books_table(*this)},
+                     {"books", books_table(normalized)},
                      {"dependencies", toml::table{{"include_recommended", include_recommended},
                                                   {"include_optional", include_optional},
                                                   {"mta", mta}}},
-                     {"build", build_table(*this)},
-                     {"system", system_table(*this)},
-                     {"image", image_table(*this)},
+                     {"build", build_table(normalized)},
+                     {"system", system_table(normalized)},
+                     {"image", image_table(normalized)},
                      {"selection", toml::table{{"packages", to_toml_array(selected_packages)}}}};
 
     if (!mirrors.empty())
@@ -568,13 +586,9 @@ void DistroConfig::save_to_file(const std::string &path)
             replaceable_table.insert(placeholder, value);
         root.insert("replaceables", std::move(replaceable_table));
     }
-
-    std::ofstream out(path);
-    if (!out)
-    {
-        throw std::runtime_error("Cannot open config file for writing: " + path);
-    }
+    std::ostringstream out;
     out << root << "\n";
+    return out.str();
 }
 
 /// @brief Copies only explicitly configured system values onto a build plan.

@@ -2,6 +2,7 @@
 #include "alfs/core/Config.hpp"
 
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -67,6 +68,14 @@ public:
     /// @return The current commit hash.
     /// @throws std::runtime_error If Git cannot inspect the checkout.
     static std::string current_revision(const BookRepoSpec &repo);
+
+    /// @brief Reads the current commit of every configured book that has a checkout.
+    ///
+    /// @param cfg Distribution settings naming the book checkouts.
+    /// @return Commit per book, keyed by the lower-case book name (`lfs`, `blfs`, ...), as
+    ///         stored in `core::BuildPlan::book_revisions`.
+    /// @throws std::runtime_error If Git cannot inspect a checkout.
+    static std::map<std::string, std::string> current_revisions(const core::DistroConfig &cfg);
 
     /// @brief Resolves the repository's pinned revision to a commit in its checkout.
     ///
