@@ -306,7 +306,7 @@ std::string expand_replaceable_placeholder(std::string_view raw_inner,
     const bool quoted = strip_placeholder_quotes(inner);
     if (inner.size() >= 2 && inner.front() == '<' && inner.back() == '>')
         inner = trim_copy(inner.substr(1, inner.size() - 2));
-    std::string value = known_placeholder_value(inner, values).value_or(inner);
+    const std::string value = known_placeholder_value(inner, values).value_or(inner);
     return quoted ? "\"" + value + "\"" : value;
 }
 

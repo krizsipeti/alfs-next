@@ -480,7 +480,7 @@ void ConfigMenu::Session::refresh_placeholder_settings()
         }
         const std::string description =
             setting.description.empty() ? "Value the book asks for." : setting.description + ".";
-        Component row = make_value_setting(
+        const Component row = make_value_setting(
             {.label = key,
              .title = "BOOK PLACEHOLDER " + key,
              .value = &placeholder_values_[key],

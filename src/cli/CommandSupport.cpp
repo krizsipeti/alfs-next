@@ -55,7 +55,7 @@ load_configured_packages(const core::DistroConfig &config,
                                             std::pair{config.slfs_dir, core::BookSource::SLFS}})
     {
         auto loader = parser::make_book_loader(source, config.init_system, config.paper_size,
-                                               {config.locale_set, config.locale},
+                                               {.set = config.locale_set, .locale = config.locale},
                                                placeholder_rules.values_for(source, config));
         auto loaded = loader->load_book_directory(directory);
         packages.insert(packages.end(), loaded.begin(), loaded.end());

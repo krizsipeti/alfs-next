@@ -94,7 +94,7 @@ void test_replaceables()
     std::filesystem::remove(path);
 }
 
-/// @brief Checks placeholder aliases, per-book defaults, and the shipped rules file.
+/// @brief Checks placeholder aliases and per-book defaults.
 /// @throws std::runtime_error If a valid rules file cannot be loaded.
 void test_placeholder_rules()
 {
@@ -147,11 +147,22 @@ void test_placeholder_rules()
     // An empty configured value removes the default.
     assert(!values.contains("<hostname>"));
 
+    std::filesystem::remove(path);
+}
+
+/// @brief Checks keymap layouts, rejected rules files, and the shipped rules file.
+/// @throws std::runtime_error If the shipped rules file cannot be loaded.
+void test_placeholder_rule_files()
+{
+    using alfs::core::BookSource;
+    using alfs::core::DistroConfig;
+    using alfs::core::PlaceholderRules;
     assert(alfs::core::xkb_layout_from_keymap("hu") == "hu");
     assert(alfs::core::xkb_layout_from_keymap("uk") == "gb");
     assert(alfs::core::xkb_layout_from_keymap("dvorak").empty());
 
-    for (const std::string invalid :
+    const auto path = temporary_path("alfs-next-placeholders-");
+    for (const std::string &invalid :
          {std::string("[aliases]\nLOGIN = \"<username>\"\n"),
           std::string("[aliases]\n\"<a>\" = \"<b>\"\n\"<b>\" = \"<c>\"\n"),
           std::string("[defaults]\n\"<a>\" = \"{nobody}\"\n"),
@@ -700,6 +711,7 @@ packages = ["glfs:mesa"]
     std::filesystem::remove(invalid_test_level_path);
     test_replaceables();
     test_placeholder_rules();
+    test_placeholder_rule_files();
     std::cout << "All config tests passed!\n";
     return 0;
 }
