@@ -1,54 +1,86 @@
+#include "alfs/core/CommandCatalog.hpp"
+#include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/HostTools.hpp"
 
 #include <iostream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Commands.hpp"
+#include "SpecOptions.hpp"
 
 namespace alfs::cli
 {
 
 namespace
 {
-/// @brief Parsed options of `doctor`.
-struct DoctorOptions
+/// @brief Names a check status for the event stream.
+/// @param status Check outcome.
+/// @return `ok`, `warning`, or `failed`.
+/// @throws None.
+std::string_view check_status_name(runner::CheckStatus status)
 {
-    std::vector<std::string> features;
-    bool all = false;
-    bool live = false;
-    bool no_probe = false;
-};
+    switch (status)
+    {
+    case runner::CheckStatus::Ok:
+        return "ok";
+    case runner::CheckStatus::Warning:
+        return "warning";
+    default:
+        return "failed";
+    }
+}
 
-/// @brief Checks host programs, versions, and kernel features and prints the results.
-/// @param options Parsed options.
-/// @return 0 when every required check passed, otherwise 1.
+/// @brief Builds the host-check options from the parsed `doctor` options.
+/// @param options Parsed options (see `core::doctor_command_spec`).
+/// @return Check options.
 /// @throws std::runtime_error If a feature name is invalid.
-int run_doctor(const DoctorOptions &options)
+runner::HostCheckOptions make_check_options(const core::OptionValues &options)
 {
+    const bool live = options.flag("live");
     runner::HostCheckOptions check_options;
-    check_options.rootless = !options.live;
-    check_options.functional = !options.no_probe;
-    if (options.all)
+    check_options.rootless = !live;
+    check_options.functional = !options.flag("no-probe");
+    if (options.flag("all"))
     {
         check_options.features = {runner::ToolFeature::Core, runner::ToolFeature::Overlay,
                                   runner::ToolFeature::Fetch, runner::ToolFeature::Image,
                                   runner::ToolFeature::Live};
     }
-    else if (!options.features.empty())
+    else if (const std::vector<std::string> features = options.list("feature"); !features.empty())
     {
         check_options.features.clear();
-        for (const std::string &feature : options.features)
+        for (const std::string &feature : features)
         {
             check_options.features.insert(runner::parse_tool_feature(feature));
         }
     }
-    if (options.live)
+    if (live)
     {
         check_options.features.insert(runner::ToolFeature::Live);
     }
-    const auto results = runner::run_host_checks(check_options);
+    return check_options;
+}
+
+/// @brief Checks host programs, versions, and kernel features and prints the results.
+///
+/// @details Each result is also written as a `step` event to the `--events` stream.
+///
+/// @param options Parsed options.
+/// @return 0 when every required check passed, otherwise 1.
+/// @throws std::runtime_error If a feature name is invalid.
+int run_doctor(const core::OptionValues &options)
+{
+    const auto results = runner::run_host_checks(make_check_options(options));
+    runner::EventStream &events = runner::EventStream::process();
+    for (const runner::HostCheckResult &result : results)
+    {
+        const std::string id =
+            std::string(runner::tool_feature_name(result.feature)) + "/" + result.label;
+        events.step(id, result.label, check_status_name(result.status), result.detail);
+    }
     std::cout << runner::format_host_checks(results);
     return runner::host_checks_passed(results) ? 0 : 1;
 }
@@ -56,20 +88,8 @@ int run_doctor(const DoctorOptions &options)
 
 Command register_doctor_command(CLI::App &app)
 {
-    auto options = std::make_shared<DoctorOptions>();
-    CLI::App *command = app.add_subcommand(
-        "doctor", "Check the host programs, versions, and kernel features alfs-next needs");
-    command
-        ->add_option("--feature", options->features,
-                     "Feature to check: core, overlay, fetch, image, live "
-                     "(default: core, overlay, fetch)")
-        ->check(
-            CLI::IsMember(std::vector<std::string>{"core", "overlay", "fetch", "image", "live"}));
-    command->add_flag("--all", options->all, "Check every feature");
-    command->add_flag("--live", options->live,
-                      "Check for live mode (running system, root) instead of rootless builds");
-    command->add_flag("--no-probe", options->no_probe,
-                      "Only look for programs; do not start test sandboxes");
+    auto options = std::make_shared<core::OptionValues>();
+    CLI::App *command = add_spec_subcommand(app, core::doctor_command_spec(), options);
     return {command, [options] { return run_doctor(*options); }};
 }
 

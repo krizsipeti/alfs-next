@@ -6,10 +6,12 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "CommandsPage.hpp"
 #include "ConfigMenuDetail.hpp"
 
 namespace alfs::tui
@@ -23,14 +25,15 @@ using namespace detail;
 /// @param available_packages Parsed packages available for selection.
 /// @param placeholder_rules Aliases and defaults of book placeholders.
 /// @param load_base_book Re-parses the base book when the base system changes.
+/// @param config_path Path of the loaded `distro.toml`, for the Commands tab.
 /// @return True when the user confirms the configuration.
 /// @throws None.
 bool ConfigMenu::run(core::DistroConfig &config,
                      const std::vector<core::PackageNode> &available_packages,
                      const core::PlaceholderRules &placeholder_rules,
-                     const BaseBookLoader &load_base_book)
+                     const BaseBookLoader &load_base_book, const std::string &config_path)
 {
-    Session session(config, available_packages, placeholder_rules, load_base_book);
+    Session session(config, available_packages, placeholder_rules, load_base_book, config_path);
     return session.run();
 }
 
@@ -40,15 +43,17 @@ bool ConfigMenu::run(core::DistroConfig &config,
 /// @param available_packages Parsed packages available for selection.
 /// @param placeholder_rules Aliases and defaults of book placeholders.
 /// @param load_base_book Re-parses the base book when the base system changes.
+/// @param config_path Path of the loaded `distro.toml`, for the Commands tab.
 /// @throws None.
 ConfigMenu::Session::Session(core::DistroConfig &config,
                              const std::vector<core::PackageNode> &available_packages,
                              const core::PlaceholderRules &placeholder_rules,
-                             BaseBookLoader load_base_book)
+                             BaseBookLoader load_base_book, std::string config_path)
     : config_(config)
     , available_packages_(available_packages)
     , placeholder_rules_(placeholder_rules)
     , load_base_book_(std::move(load_base_book))
+    , config_path_(std::move(config_path))
 {
     if (browser_.book_source(0) != selected_base_book())
         browser_.reload_packages(selected_base_book());
@@ -292,9 +297,16 @@ void ConfigMenu::Session::build_navigation()
     book_tab_option.entries_option.transform = [this](const EntryState &state)
     {
         EntryState tab_state = state;
-        tab_state.active = state.index == kSettingsTab
-                               ? active_main_page_ == 1
-                               : state.index == active_book_ && active_main_page_ == 0;
+        if (state.index == kCommandsTab)
+        {
+            tab_state.active = active_main_page_ == kCommandsMainPage;
+        }
+        else
+        {
+            tab_state.active = state.index == kSettingsTab
+                                   ? active_main_page_ == 1
+                                   : state.index == active_book_ && active_main_page_ == 0;
+        }
         return mc_book_tab(tab_state);
     };
     book_tab_option.on_change = [this]
@@ -308,13 +320,14 @@ void ConfigMenu::Session::build_navigation()
         {
             focus_settings_main_menu();
         }
-        else if (focused_book_ != kSettingsTab && package_tabs_)
+        else if (focused_book_ < kSettingsTab && package_tabs_)
         {
             package_tabs_->TakeFocus();
         }
     };
     top_navigation_labels_ = browser_.book_tab_labels;
     top_navigation_labels_.push_back(std::to_string(kSettingsTab + 1) + ":SETTINGS");
+    top_navigation_labels_.push_back(std::to_string(kCommandsTab + 1) + ":COMMANDS");
     book_navigation_ = Menu(&top_navigation_labels_, &focused_book_, book_tab_option);
 }
 
@@ -323,7 +336,11 @@ void ConfigMenu::Session::build_navigation()
 /// @throws None.
 void ConfigMenu::Session::activate_top_tab()
 {
-    if (focused_book_ == kSettingsTab)
+    if (focused_book_ == kCommandsTab)
+    {
+        active_main_page_ = kCommandsMainPage;
+    }
+    else if (focused_book_ == kSettingsTab)
     {
         last_settings_category_ = 0;
         active_main_page_ = 1;
@@ -440,7 +457,8 @@ void ConfigMenu::Session::build_layout()
     auto package_browser_content = Container::Vertical({package_tabs_});
     auto package_browser =
         Renderer(package_browser_content, [this] { return render_package_browser(); });
-    main_pages_ = Container::Tab({package_browser, settings_pages_}, &active_main_page_);
+    main_pages_ = Container::Tab({package_browser, settings_pages_, build_commands_page()},
+                                 &active_main_page_);
 
     btn_save_ = Button(&save_button_label_, [this] { save_and_exit(); }, mc_action_button_option());
     btn_quit_ =
@@ -450,5 +468,21 @@ void ConfigMenu::Session::build_layout()
                              Maybe(selection_modal_events_, &show_selection_modal_),
                              Maybe(text_modal_input_, &show_text_modal_),
                              Container::Horizontal({btn_save_, btn_quit_})});
+}
+
+/// @brief Creates the Commands tab; it redraws the screen when a running command prints.
+///
+/// @return Renderer of the Commands page; its keys arrive through `handle_event`.
+/// @throws None.
+Component ConfigMenu::Session::build_commands_page()
+{
+    commands_page_ = std::make_shared<CommandsPage>(config_, config_path_, std::string{},
+                                                    [this] { screen_.PostEvent(Event::Custom); });
+    return Renderer(
+        [this]
+        {
+            // The frame, top bar, action row, separator, and key hints take six rows.
+            return commands_page_->render(Terminal::Size().dimy - 6);
+        });
 }
 } // namespace alfs::tui

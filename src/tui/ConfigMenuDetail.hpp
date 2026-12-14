@@ -30,6 +30,8 @@
 
 namespace alfs::tui
 {
+class CommandsPage;
+
 namespace detail
 {
 /// @brief Midnight Commander style panel blue.
@@ -54,6 +56,10 @@ inline const ftxui::Decorator kMcFrame = ftxui::borderStyled(ftxui::LIGHT, kMcBo
 inline constexpr int kPlaceholderSettingsPage = 11;
 /// @brief Top navigation index of the Settings tab, right after the book tabs.
 inline constexpr int kSettingsTab = static_cast<int>(kBookTabCount);
+/// @brief Top navigation index of the Commands tab, after Settings.
+inline constexpr int kCommandsTab = kSettingsTab + 1;
+/// @brief `active_main_page_` of the Commands tab (0 browser, 1 settings).
+inline constexpr int kCommandsMainPage = 2;
 
 /// @brief Describes how one dependency reference relates to the current selection.
 struct DependencyStatus
@@ -225,9 +231,11 @@ public:
     /// @param available_packages Parsed packages available for selection.
     /// @param placeholder_rules Aliases and defaults of book placeholders.
     /// @param load_base_book Re-parses the base book when the base system changes.
+    /// @param config_path Path of the loaded `distro.toml`, for the Commands tab.
     /// @throws None.
     Session(core::DistroConfig &config, const std::vector<core::PackageNode> &available_packages,
-            const core::PlaceholderRules &placeholder_rules, BaseBookLoader load_base_book);
+            const core::PlaceholderRules &placeholder_rules, BaseBookLoader load_base_book,
+            std::string config_path);
 
     Session(const Session &) = delete;
     Session &operator=(const Session &) = delete;
@@ -303,6 +311,7 @@ private:
     bool handle_text_modal(const ftxui::Event &event);
     ftxui::Element render_text_dialog(ftxui::Element base_ui);
     void build_layout();
+    ftxui::Component build_commands_page();
 
     // Package browser rendering (ConfigMenuBrowser.cpp).
     ftxui::Element render_package_page(std::size_t book_index,
@@ -335,6 +344,7 @@ private:
     [[nodiscard]] bool text_input_focused() const;
     bool handle_event(const ftxui::Event &event);
     bool handle_dialog_event(const ftxui::Event &event);
+    bool handle_commands_event(const ftxui::Event &event);
     bool handle_quit_confirm(const ftxui::Event &event);
     bool handle_selection_modal(const ftxui::Event &event);
     bool handle_search_modal(const ftxui::Event &event);
@@ -654,5 +664,10 @@ private:
     ftxui::Component btn_save_;
     ftxui::Component btn_quit_;
     ftxui::Component layout_;
+
+    // Commands tab (CommandsPage.cpp); declared last so a running command
+    // stops before the screen it redraws is destroyed.
+    std::string config_path_;
+    std::shared_ptr<CommandsPage> commands_page_;
 };
 } // namespace alfs::tui

@@ -4,6 +4,7 @@
 #include "alfs/core/PlaceholderRules.hpp"
 
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace alfs::tui
@@ -23,11 +24,14 @@ public:
     /// @param placeholder_rules Aliases and defaults of book placeholders.
     /// @param load_base_book Re-parses the base book when the user switches
     ///        between LFS and MLFS; empty leaves the first tab unchanged.
+    /// @param config_path Path of the loaded `distro.toml`; the Commands tab passes it to the
+    ///        commands it runs.
     /// @return True when the user confirms the configuration.
     static bool run(core::DistroConfig &config,
                     const std::vector<core::PackageNode> &available_packages,
                     const core::PlaceholderRules &placeholder_rules,
-                    const BaseBookLoader &load_base_book = {});
+                    const BaseBookLoader &load_base_book = {},
+                    const std::string &config_path = "distro.toml");
 
 private:
     /// @brief One configurator session (defined in src/tui/ConfigMenuDetail.hpp).

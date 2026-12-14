@@ -3,6 +3,8 @@
 #include <CLI/CLI.hpp>
 
 #include <functional>
+#include <memory>
+#include <string>
 #include <vector>
 
 namespace alfs::cli
@@ -27,6 +29,30 @@ struct Command
 /// @return Registered subcommands with their actions.
 /// @throws CLI::Error If an option definition is invalid.
 [[nodiscard]] std::vector<Command> register_commands(CLI::App &app);
+
+/// @brief Registers the global `--events <path|fd:N>` option on the root application.
+///
+/// @details The option is given before the subcommand; see `runner::EventStream`.
+///
+/// @param app Root CLI application.
+/// @return Receives the target after parsing; empty when the option is not given.
+/// @throws CLI::Error If the option definition is invalid.
+[[nodiscard]] std::shared_ptr<std::string> register_events_option(CLI::App &app);
+
+/// @brief Runs the subcommand the user selected, framed by `started` and `finished` events.
+///
+/// @details Opens the event stream when @p events_target is not empty. A fatal
+/// error is printed, written as an `error` message event, and ends with exit
+/// code 1.
+///
+/// @param commands Registered subcommands; the parsed one runs.
+/// @param events_target `--events` target, or empty.
+/// @param argv Program and arguments as given, for the `started` event.
+/// @return The subcommand's exit code; 1 on a fatal error; 0 when none was parsed.
+/// @throws None.
+[[nodiscard]] int run_parsed_command(const std::vector<Command> &commands,
+                                     const std::string &events_target,
+                                     const std::vector<std::string> &argv);
 
 /// @brief Registers `fetch`: clone or update the XML book repositories.
 /// @param app Root CLI application.

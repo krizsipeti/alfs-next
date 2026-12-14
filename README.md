@@ -196,6 +196,34 @@ by selecting `lfs` or `mlfs`:
 ./build/alfs-builder check --book mlfs --config distro.toml
 ```
 
+### Run commands from the menu
+
+The `7:COMMANDS` tab runs `alfs-builder` subcommands without remembering their
+options. Phase 1 offers `fetch`, `check`, and `doctor`; the other commands
+follow. The left column lists the commands; `Enter` opens the selected
+command's form, which is generated from the same description the command line
+uses (`core::CommandSpec`), so the form and `--help` always agree. Common
+options are shown, advanced ones (such as `--config`) are folded under
+`Advanced options`. Defaults come from the loaded `distro.toml` where an option
+has one (`check --book` follows the profile's base book, `--config` is the
+menu's own file) and are marked `(from distro.toml)`; changed values are
+highlighted and marked `*`. `Enter`/`Space` toggles a flag or list entry,
+`Left`/`Right` cycles a choice, `Enter` on a text value opens a one-line
+dialog, `Del` restores one default and `d` all of them. Below the form, the
+equivalent command line is shown, shell-quoted, as you would type it.
+
+`r` (or the `Run` row) starts the command as a child process,
+`alfs-builder --events fd:3 <command> ...`; the menu never runs a command
+in-process. The output panel shows the live standard output and error (error
+lines in red), the status (`running`, `ok`, `failed (exit N)`, or
+`stopped (SIGINT)`), and a summary of the command's `step` events. `s` stops
+the command: `SIGINT` to its process group, then `SIGTERM` after five seconds.
+`Up`/`Down`, `PgUp`/`PgDn`, and `Home` scroll the output, `End` follows new
+output again, `r` runs the command again, and `Esc` returns to the form while
+the command keeps running (`o` shows its output again). Commands with options
+marked dangerous ask for confirmation first. Leaving the menu terminates a
+command that is still running.
+
 The menu also edits the base profile, distribution name, target architecture,
 init system, parallel job count, and whether to run package test suites. The
 profile-selected LFS or MLFS base is included automatically; the book tabs
@@ -203,8 +231,9 @@ select additional content. Package menus follow the book's part and chapter
 titles, with package titles shown as selectable entries; grouped sections such
 as Xorg Input Drivers appear as nested menus. The top navigation provides
 one base-book tab, `1:LFS` or `1:MLFS` after the selected base system, then
-`2:BLFS` through `5:CUSTOM` and a dedicated `6:SETTINGS` tab; `1`–`5` /
-`F1`–`F5` switch to a book, and `6` / `F6` opens Settings. The base tab's
+`2:BLFS` through `5:CUSTOM`, a dedicated `6:SETTINGS` tab, and a `7:COMMANDS`
+tab (see "Run commands from the menu"); `1`–`5` / `F1`–`F5` switch to a book,
+`6` / `F6` opens Settings, and `7` / `F7` opens Commands. The base tab's
 header names the branch or pinned revision, such as `MLFS (m64+m32,
 multilib)`, and says when that book is not fetched. Changing the base system
 (or choosing the GLFS focus, which forces MLFS) re-parses only the base book;
@@ -948,12 +977,50 @@ archive. Review the plan and commands before running it. The archive is
 intended to be extracted as root onto the installation mount point; it excludes
 the build `sources` directory.
 
+## Machine-readable events (`--events`)
+
+`alfs-builder --events <path|fd:N> <command> ...` writes JSON Lines while the
+command runs: one JSON object per line, never interleaved. Give the option
+before the subcommand. A path is created or appended to; `fd:N` writes to an
+inherited descriptor (the menu passes a pipe as `fd:3`). If the reader goes
+away, events are dropped and the command continues. An unusable target is a
+fatal error (exit code 1).
+
+Every event has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Schema version, currently `1`; raised only for incompatible changes |
+| `event` | Event type (below) |
+| `time_ms` | Unix time in milliseconds |
+
+| `event` | Fields | Written |
+| --- | --- | --- |
+| `started` | `command`, `argv` (the full argument vector), `pid` | Before the command runs |
+| `message` | `level` (`info`, `warning`, `error`), `text` | For messages meant for the user; a fatal error is an `error` message |
+| `step` | `id` (stable within the command), `label`, `status` (`running`, `ok`, `warning`, `failed`, `skipped`), `detail` | When a unit of work changes state; `doctor` writes one per host check, with `id` `<feature>/<label>` |
+| `progress` | `done`, `total`, `node_id`, `step`, `elapsed_seconds`, optional `eta_seconds` | Reserved for `build` (the `BuildProgress` snapshot) |
+| `finished` | `exit_code`, `status` (`ok` or `failed`) | Last, with the exit code the process returns |
+
+Readers must ignore event types and fields they do not know. Build events are
+planned as additions that leave these unchanged: `package_started` and
+`package_finished`/`package_failed` (with `node_id`, the measured seconds,
+SBU, disk delta, and `peak_rss_kb` from `logs/build-state.json`). A command
+killed by a signal writes no `finished` event; the reader takes the outcome
+from the process status. Standard output and error are not repeated as
+events.
+
+```sh
+./build/alfs-builder --events doctor-events.jsonl doctor --all
+```
+
 ## Command summary
 
 | Command | Purpose |
 | --- | --- |
 | `fetch` | Clone the configured book repositories; `--update` fast-forwards existing checkouts |
-| `menu` | Interactively select packages, inspect SBU and disk-space estimates, and save configuration |
+| `menu` | Interactively select packages, inspect SBU and disk-space estimates, save configuration, and run commands (`7:COMMANDS`) |
+| `--events` | Global option, before the subcommand: write machine-readable JSON-lines events to a file or `fd:N` |
 | `doctor` | Check the host programs, versions, and kernel features alfs-next itself needs (`--feature`, `--all`, `--live`, `--no-probe`) |
 | `check` | Run only the selected LFS or MLFS host requirements script (`--book`) |
 | `plan` | Resolve selected packages and dependencies into a build plan and report total SBU and disk space |

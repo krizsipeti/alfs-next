@@ -59,6 +59,8 @@ add_library(alfs_core STATIC
     src/core/BuildPlan.cpp
     src/core/OptionalFlagRules.cpp
     src/core/PlaceholderRules.cpp
+    src/core/CommandSpec.cpp
+    src/core/CommandCatalog.cpp
     src/parser/EntityResolver.cpp
     src/parser/BookFetcher.cpp
     src/parser/HostRequirements.cpp
@@ -80,6 +82,8 @@ add_library(alfs_core STATIC
     src/runner/BuildStatus.cpp
     src/runner/BuildReport.cpp
     src/runner/BuildProgress.cpp
+    src/runner/EventStream.cpp
+    src/runner/JobRunner.cpp
     src/runner/PackageManifest.cpp
     src/runner/InstalledDatabase.cpp
     src/runner/PackageUpgrades.cpp
@@ -142,6 +146,9 @@ add_library(alfs_tui STATIC
     src/tui/ConfigMenuScreen.cpp
     src/tui/ConfigMenuSettings.cpp
     src/tui/ConfigMenuWidgets.cpp
+    src/tui/CommandForm.cpp
+    src/tui/CommandsPage.cpp
+    src/tui/CommandsPageRender.cpp
     src/tui/PackageBrowserState.cpp
     src/tui/PlaceholderSettings.cpp
     src/tui/ValueSetting.cpp
@@ -173,6 +180,7 @@ add_executable(alfs-builder
     src/cli/PrefetchCommand.cpp
     src/cli/RemoveCommand.cpp
     src/cli/ReportCommand.cpp
+    src/cli/SpecOptions.cpp
     src/cli/StatusCommand.cpp
 )
 target_link_libraries(alfs-builder PRIVATE alfs_core alfs_tui)
