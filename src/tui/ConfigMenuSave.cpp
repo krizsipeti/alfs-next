@@ -241,6 +241,7 @@ void ConfigMenu::Session::apply_settings(const detail::ParsedNumbers &numbers)
     config_.rustflags = optimization_rustflags_;
     config_.mta = mta_values_[static_cast<std::size_t>(selected_mta_)];
     apply_system_settings(numbers);
+    apply_placeholder_settings();
     config_.init_system = init_systems_[static_cast<std::size_t>(selected_init_system_)];
     config_.profile =
         compose_profile(base_system_values_[static_cast<std::size_t>(selected_base_system_)],
@@ -284,6 +285,21 @@ void ConfigMenu::Session::apply_system_settings(const detail::ParsedNumbers &num
     config_.console_loglevel_configured = true;
     config_.fstab_file_configured = true;
     config_.domain_name_configured = true;
+}
+
+/// @brief Stores the edited book placeholder values in `[replaceables]`.
+///
+/// @details Runs after apply_system_settings(), so a value equal to the
+/// default of the saved `[system]` values is not written.
+///
+/// @throws None.
+void ConfigMenu::Session::apply_placeholder_settings()
+{
+    for (const std::string &key : placeholder_edited_)
+    {
+        store_placeholder_value(config_, placeholder_rules_, key, placeholder_books_.at(key),
+                                placeholder_values_[key]);
+    }
 }
 
 /// @brief Saves and leaves the loop, or keeps editing when a value is invalid.

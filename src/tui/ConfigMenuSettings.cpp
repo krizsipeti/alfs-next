@@ -422,4 +422,75 @@ void ConfigMenu::Session::build_image_controls()
     image_initramfs_checkbox_ =
         Checkbox("Generate initramfs if missing", &image_generate_initramfs_, mc_checkbox_option());
 }
+
+/// @brief Creates the empty container of the Book Placeholders rows.
+///
+/// @details The rows depend on the package selection, so
+/// refresh_placeholder_settings() fills the container when the page opens.
+///
+/// @throws None.
+void ConfigMenu::Session::build_placeholder_controls()
+{
+    placeholder_rows_container_ = Container::Vertical({});
+}
+
+/// @brief Returns the configuration with the `[system]` values edited in this session.
+///
+/// @return Copy of the configuration whose hostname, domain, and keymap give the defaults.
+/// @throws None.
+core::DistroConfig ConfigMenu::Session::edited_system_config() const
+{
+    core::DistroConfig config = config_;
+    config.hostname = hostname_;
+    config.domain_name = domain_name_;
+    config.keymap = keymap_;
+    return config;
+}
+
+/// @brief Lists the placeholders of the selected and pulled-in packages and rebuilds their rows.
+///
+/// @details A row the user has not edited shows the configured value, else
+/// the default from the current `[system]` values; an edited row keeps its value.
+///
+/// @throws None.
+void ConfigMenu::Session::refresh_placeholder_settings()
+{
+    placeholder_settings_ = list_placeholder_settings(
+        available_packages_,
+        [this](const core::PackageNode &package)
+        {
+            return browser_.package_selection(package) != SelectionState::None ||
+                   browser_.is_implied(package.node_id);
+        },
+        placeholder_rules_, edited_system_config());
+    placeholder_rows_.clear();
+    placeholder_rows_container_->DetachAllChildren();
+    for (const PlaceholderSetting &setting : placeholder_settings_)
+    {
+        const std::string key = setting.key;
+        placeholder_books_.insert_or_assign(key, setting.book);
+        if (!placeholder_edited_.contains(key))
+        {
+            placeholder_values_[key] = setting.effective_value();
+        }
+        std::vector<ValueChoice> choices;
+        if (setting.default_value)
+        {
+            choices.push_back({*setting.default_value, "Default from [system]"});
+        }
+        const std::string description =
+            setting.description.empty() ? "Value the book asks for." : setting.description + ".";
+        Component row = make_value_setting(
+            {.label = key,
+             .title = "BOOK PLACEHOLDER " + key,
+             .value = &placeholder_values_[key],
+             .empty_text = "commands left out",
+             .empty_description = "Leave the book commands that need it out of the build",
+             .choices = std::move(choices),
+             .hint = description + " Stored in [replaceables] of distro.toml.",
+             .on_change = [this, key] { placeholder_edited_.insert(key); }});
+        placeholder_rows_.push_back(row);
+        placeholder_rows_container_->Add(row);
+    }
+}
 } // namespace alfs::tui

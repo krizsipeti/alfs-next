@@ -69,12 +69,26 @@ std::optional<std::string> locale_part(std::string_view name, std::string_view l
     return std::nullopt;
 }
 
+/// @brief Removes the double quotes around a placeholder written as `"<name>"`.
+///
+/// @param inner Trimmed `<replaceable>` text; loses its quotes when they surround `<name>`.
+/// @return True when the quotes were removed.
+/// @throws None.
+bool strip_placeholder_quotes(std::string &inner)
+{
+    if (inner.size() < 4 || inner.front() != '"' || inner.back() != '"' || inner[1] != '<' ||
+        inner[inner.size() - 2] != '>')
+        return false;
+    inner = inner.substr(1, inner.size() - 2);
+    return true;
+}
+
 /// @brief Returns the placeholder name of a `<replaceable>` text written as `<name>`.
 ///
-/// @details Book text such as `<username>` asks the reader for a value;
-/// unbracketed text (`eth0`, `Adwaita`, `$(nproc)`) is an editable default
-/// that works as written. `username` and `user running xorg` count as
-/// placeholders either way.
+/// @details Book text such as `<username>` (also `"<username>"`) asks the
+/// reader for a value; unbracketed text (`eth0`, `Adwaita`, `$(nproc)`) is an
+/// editable default that works as written. `username` and `user running
+/// xorg` count as placeholders either way.
 ///
 /// @param raw_inner Raw text inside `<replaceable>...</replaceable>`.
 /// @return Placeholder name without brackets, or an empty string for a default value.
@@ -82,6 +96,7 @@ std::optional<std::string> locale_part(std::string_view name, std::string_view l
 std::string replaceable_placeholder_name(std::string_view raw_inner)
 {
     std::string inner = trim_copy(raw_inner);
+    strip_placeholder_quotes(inner);
     if (inner.size() >= 2 && inner.front() == '<' && inner.back() == '>')
         return trim_copy(std::string_view(inner).substr(1, inner.size() - 2));
     std::string lower;
@@ -93,14 +108,14 @@ std::string replaceable_placeholder_name(std::string_view raw_inner)
     return "";
 }
 
-/// @brief Returns the value the loader substitutes for a known placeholder.
+/// @brief Returns the value the loader knows for a placeholder without asking the user.
 ///
 /// @param name Placeholder name (without brackets) or default text.
 /// @param values Configured paper size and locale.
 /// @return Substituted value, or no value when the placeholder needs the user.
 /// @throws None.
-std::optional<std::string> known_placeholder_value(std::string_view name,
-                                                   const PlaceholderValues &values)
+std::optional<std::string> builtin_placeholder_value(std::string_view name,
+                                                     const PlaceholderValues &values)
 {
     std::string lower;
     lower.reserve(name.size());
@@ -118,6 +133,21 @@ std::optional<std::string> known_placeholder_value(std::string_view name,
         lower.find("passphrase") != std::string::npos)
         return std::string("alfs-default");
     return std::nullopt;
+}
+
+/// @brief Returns the value the loader substitutes for a placeholder.
+///
+/// @param name Placeholder name (without brackets) or default text.
+/// @param values Configured paper size, locale, and user values.
+/// @return The non-empty user value of `<name>`, else the built-in value, else no value.
+/// @throws None.
+std::optional<std::string> known_placeholder_value(std::string_view name,
+                                                   const PlaceholderValues &values)
+{
+    const auto user = values.replaceables.find("<" + std::string(name) + ">");
+    if (user != values.replaceables.end() && !user->second.empty())
+        return user->second;
+    return builtin_placeholder_value(name, values);
 }
 
 /// @brief Returns a command's shell lines without the bodies of its here-documents.
@@ -263,20 +293,24 @@ bool line_needs_running_system(std::string_view line)
 
 /// @brief Expands a DocBook <replaceable> placeholder into a safe shell value.
 ///
+/// @details A placeholder written in double quotes keeps its quotes.
+///
 /// @param raw_inner Raw text inside `<replaceable>...</replaceable>`.
-/// @param values Configured paper size and locale.
+/// @param values Configured paper size, locale, and user values.
 /// @return Known value, the default text, or the bare placeholder name.
 /// @throws None.
 std::string expand_replaceable_placeholder(std::string_view raw_inner,
                                            const PlaceholderValues &values)
 {
     std::string inner = trim_copy(raw_inner);
+    const bool quoted = strip_placeholder_quotes(inner);
     if (inner.size() >= 2 && inner.front() == '<' && inner.back() == '>')
         inner = trim_copy(inner.substr(1, inner.size() - 2));
-    return known_placeholder_value(inner, values).value_or(inner);
+    std::string value = known_placeholder_value(inner, values).value_or(inner);
+    return quoted ? "\"" + value + "\"" : value;
 }
 
-/// @brief Lists the placeholders of a command that only the user can fill in.
+/// @brief Lists the placeholders of a command that ask the user for a value.
 ///
 /// @details In a configuration section even an unbracketed default (an
 /// interface such as `wlan0`, a theme name) is the reader's choice for
@@ -286,12 +320,11 @@ std::string expand_replaceable_placeholder(std::string_view raw_inner,
 /// @param init_system Active init system filter.
 /// @param values Configured paper size and locale.
 /// @param configuration True for a command of a configuration section.
-/// @return Placeholder names written as `<name>`, in document order.
+/// @return Placeholder names written as `<name>`, in document order, without repeats.
 /// @throws None.
-std::vector<std::string> unresolved_placeholders(const pugi::xml_node &userinput,
-                                                 const std::string &init_system,
-                                                 const PlaceholderValues &values,
-                                                 bool configuration)
+std::vector<std::string> user_placeholders(const pugi::xml_node &userinput,
+                                           const std::string &init_system,
+                                           const PlaceholderValues &values, bool configuration)
 {
     std::vector<std::string> names;
     for (const pugi::xpath_node match : userinput.select_nodes(".//replaceable"))
@@ -303,9 +336,36 @@ std::vector<std::string> unresolved_placeholders(const pugi::xml_node &userinput
         std::string name = replaceable_placeholder_name(inner);
         if (name.empty() && configuration)
             name = trim_copy(inner);
-        if (!name.empty() && !known_placeholder_value(name, values))
-            names.push_back("<" + name + ">");
+        if (name.empty() || builtin_placeholder_value(name, values))
+            continue;
+        std::string placeholder = "<" + name + ">";
+        if (std::ranges::find(names, placeholder) == names.end())
+            names.push_back(std::move(placeholder));
     }
+    return names;
+}
+
+/// @brief Lists the placeholders of a command that still have no value.
+///
+/// @param userinput `<userinput>` element of a command.
+/// @param init_system Active init system filter.
+/// @param values Configured paper size, locale, and user values.
+/// @param configuration True for a command of a configuration section.
+/// @return Placeholder names written as `<name>`, in document order, without repeats.
+/// @throws None.
+std::vector<std::string> unresolved_placeholders(const pugi::xml_node &userinput,
+                                                 const std::string &init_system,
+                                                 const PlaceholderValues &values,
+                                                 bool configuration)
+{
+    std::vector<std::string> names =
+        user_placeholders(userinput, init_system, values, configuration);
+    std::erase_if(names,
+                  [&values](const std::string &name)
+                  {
+                      const auto user = values.replaceables.find(name);
+                      return user != values.replaceables.end() && !user->second.empty();
+                  });
     return names;
 }
 
@@ -324,6 +384,27 @@ bool needs_running_system(std::string_view command)
     const std::vector<std::string> lines = command_lines(command);
     return std::ranges::any_of(lines, [](const std::string &line)
                                { return line_needs_running_system(line); });
+}
+
+/// @brief Tells whether a command asks for a password on the terminal.
+///
+/// @param command Rendered command block.
+/// @return True for a `kdb5_util create` or `kdb5_util stash` line without `-P`.
+/// @throws None.
+bool prompts_for_password(std::string_view command)
+{
+    const std::vector<std::string> lines = command_lines(command);
+    return std::ranges::any_of(lines,
+                               [](const std::string &line)
+                               {
+                                   const std::vector<std::string> words = shell_words(line);
+                                   if (words.empty() || program_name(words[0]) != "kdb5_util")
+                                       return false;
+                                   const bool creates = std::ranges::any_of(
+                                       words, [](const std::string &word)
+                                       { return word == "create" || word == "stash"; });
+                                   return creates && std::ranges::find(words, "-P") == words.end();
+                               });
 }
 
 /// @brief Tells whether a configuration command writes a user's home directory.

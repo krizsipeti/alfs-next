@@ -692,7 +692,9 @@ BuildPlan DependencyResolver::Resolution::run(const std::vector<PackageNode> &al
 /// @brief Warns about scheduled packages whose book commands need the user's values.
 ///
 /// @details The loader leaves out commands with placeholders such as
-/// `<username>`; they have to be run by hand on the finished system.
+/// `<username>` that have no value; the user sets them in `[replaceables]`
+/// of `distro.toml` (or in the configurator) and plans again, or runs the
+/// commands by hand on the finished system.
 ///
 /// @throws None.
 void DependencyResolver::Resolution::warn_manual_placeholders()
@@ -711,7 +713,8 @@ void DependencyResolver::Resolution::warn_manual_placeholders()
         }
         std::string warning = "Book commands of ";
         warning.append(id).append(" that need ").append(names);
-        warning += " were left out; run them by hand after the build.";
+        warning += " were left out; set them in [replaceables] of distro.toml and plan again, "
+                   "or run them by hand after the build.";
         plan_.warnings.push_back(std::move(warning));
     }
 }

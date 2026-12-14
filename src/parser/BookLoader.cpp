@@ -46,9 +46,11 @@ using CommandMarkup::expand_replaceable_placeholder;
 using CommandMarkup::installs_init_unit;
 using CommandMarkup::needs_running_system;
 using CommandMarkup::PlaceholderValues;
+using CommandMarkup::prompts_for_password;
 using CommandMarkup::screen_command_role;
 using CommandMarkup::skips_screen;
 using CommandMarkup::unresolved_placeholders;
+using CommandMarkup::user_placeholders;
 using CommandMarkup::writes_user_home;
 using DocBookXml::collect_text_recursive;
 using DocBookXml::expand_installation_xincludes;
@@ -2161,7 +2163,7 @@ bool is_in_init_script_section(const pugi::xml_node &userinput, const pugi::xml_
 ///
 /// @param node Current XML node.
 /// @param init_system Active init system filter.
-/// @param values Configured paper size and locale.
+/// @param values Configured paper size, locale, and user placeholder values.
 /// @param out Output string buffer.
 /// @throws None.
 void collect_userinput_text(const pugi::xml_node &node, const std::string &init_system,
@@ -2196,8 +2198,8 @@ void collect_userinput_text(const pugi::xml_node &node, const std::string &init_
 ///
 /// @param ui_node The `<userinput>` XML node.
 /// @param init_system Active init system filter.
-/// @param values Configured paper size and locale.
-/// @return Rendered shell command block.
+/// @param values Configured paper size, locale, and user placeholder values.
+/// @return Rendered shell command block; empty when prompts have no command before them.
 /// @throws None.
 std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::string &init_system,
                                       const PlaceholderValues &values)
@@ -2270,6 +2272,10 @@ std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::
     {
         command_part.pop_back();
     }
+    // Prompts without a command before them continue an interactive program
+    // started in an earlier screen (`kadmin.local`); alone they run nothing.
+    if (trim_copy(command_part).empty())
+        return "";
 
     std::string out = command_part + " << \"ALFS_PROMPT_EOF\"\n";
     for (const auto &[prompt_text, raw_resp] : prompt_responses)
@@ -2392,11 +2398,13 @@ void append_target_localedef(std::string &commands, const std::string &locale)
 } // namespace
 
 BookLoader::BookLoader(std::unique_ptr<const BookPolicy> policy, std::string init_system,
-                       std::string paper_size, LocaleSelection locales)
+                       std::string paper_size, LocaleSelection locales,
+                       std::map<std::string, std::string> replaceables)
     : policy_(std::move(policy))
     , init_system_(std::move(init_system))
     , paper_size_(std::move(paper_size))
     , locales_(std::move(locales))
+    , replaceables_(std::move(replaceables))
 {
     if (!policy_)
         throw std::invalid_argument("Book policy must not be null");
@@ -2840,9 +2848,8 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
                     !matches_revision(userinput, init_system_) ||
                     std::string_view(child.attribute("role").as_string()) == "nodump")
                     continue;
-                std::string command = trim_text(render_userinput_commands(
-                    userinput, init_system_,
-                    {.paper_size = paper_size_, .locale = locales_.locale}));
+                std::string command = trim_text(
+                    render_userinput_commands(userinput, init_system_, placeholder_values()));
                 if (!std::regex_match(command, unit_command))
                     continue;
                 // The configuration section may already hold the same
@@ -2872,8 +2879,9 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
 /// @brief Collects the build steps of one installation, prefix, or configuration section.
 ///
 /// @details Configuration commands that need a booted system, a user's home,
-/// or the shared boot-script tarball stay out, and so do commands with
-/// placeholders only the user can fill in (those are recorded in `node`).
+/// a password typed on the terminal, or the shared boot-script tarball stay
+/// out, and so do commands with placeholders that have no value (those are
+/// recorded in `node`).
 ///
 /// @param scope Section whose `<screen><userinput>` commands are read.
 /// @param command_prefix Text put before every command (such as a `cd`).
@@ -2896,14 +2904,16 @@ std::vector<BuildStep> BookLoader::collect_section_steps(const pugi::xml_node &s
             continue;
         BuildStep step = render_step(userinput, configuration, node);
         const std::string &command = step.commands.front();
-        // Configuration meant for a booted system or a user account, and
-        // boot-script installs (added by the init-script handling), stay out.
+        // Configuration meant for a booted system, a user account, or a
+        // person at the terminal, and boot-script installs (added by the
+        // init-script handling), stay out.
         if (configuration &&
             (needs_running_system(command) || writes_user_home(command) ||
+             prompts_for_password(command) ||
              (!init_scope && (installs_init_unit(command) ||
                               is_in_init_script_section(userinput, scope, init_system_)))))
             continue;
-        if (records_placeholders(userinput, configuration, node) || command.empty())
+        if (command.empty() || records_placeholders(userinput, configuration, node))
             continue;
         step.commands.front() = command_prefix + step.commands.front();
         steps.push_back(std::move(step));
@@ -2954,8 +2964,7 @@ BuildStep BookLoader::render_step(const pugi::xml_node &userinput, bool configur
     step.role = screen_command_role(userinput);
     step.allow_failure =
         step.role == CommandRole::Test || (configuration && !policy_->strict_configuration());
-    std::string command = render_userinput_commands(
-        userinput, init_system_, {.paper_size = paper_size_, .locale = locales_.locale});
+    std::string command = render_userinput_commands(userinput, init_system_, placeholder_values());
     replace_all(command, "<paper_size>", paper_size_.empty() ? "A4" : paper_size_);
     replace_all(command, "<PREFIX>", "/usr");
     if (const auto unexpanded = find_unexpanded_entity(command))
@@ -2997,31 +3006,52 @@ bool BookLoader::is_in_configuration_example(const pugi::xml_node &userinput,
     return false;
 }
 
-/// @brief Records the placeholders of a command that only the user can fill in.
+/// @brief Returns the values the loader substitutes for book placeholders.
 ///
-/// @details Such a command (for example `usermod -a -G lpadmin <username>`)
-/// is left out and reported in the plan, unless the policy says the runner
-/// writes that file itself (the LFS /etc/localtime link).
+/// @return Paper size, locale, and the user values of the loader.
+/// @throws None.
+PlaceholderValues BookLoader::placeholder_values() const
+{
+    return {.paper_size = paper_size_, .locale = locales_.locale, .replaceables = replaceables_};
+}
+
+/// @brief Records the placeholders of a command that ask the user for a value.
+///
+/// @details A command with a placeholder that has no value (for example
+/// `usermod -a -G lpadmin <username>` without a configured user name) is
+/// left out and reported in the plan, unless the policy says the runner
+/// writes that file itself (the LFS /etc/localtime link). Every placeholder
+/// the runner does not write is listed in `user_placeholders` for the
+/// configurator, filled or not.
 ///
 /// @param userinput `<userinput>` element of the command.
 /// @param configuration True for a configuration-section command.
-/// @param node Package being parsed; receives the placeholders to report.
-/// @return True when the command has such placeholders and must be left out.
+/// @param node Package being parsed; receives the placeholders.
+/// @return True when a placeholder has no value and the command must be left out.
 /// @throws None.
 bool BookLoader::records_placeholders(const pugi::xml_node &userinput, bool configuration,
                                       PackageNode &node) const
 {
-    const std::vector<std::string> placeholders = unresolved_placeholders(
-        userinput, init_system_, {.paper_size = paper_size_, .locale = locales_.locale},
-        configuration);
-    for (const std::string &placeholder : placeholders)
+    const PlaceholderValues values = placeholder_values();
+    const auto add = [](std::vector<std::string> &list, const std::string &placeholder)
     {
-        if (!policy_->runner_fills_placeholder(placeholder) &&
-            std::ranges::find(node.manual_placeholders, placeholder) ==
-                node.manual_placeholders.end())
-            node.manual_placeholders.push_back(placeholder);
+        if (std::ranges::find(list, placeholder) == list.end())
+            list.push_back(placeholder);
+    };
+    for (const std::string &placeholder :
+         user_placeholders(userinput, init_system_, values, configuration))
+    {
+        if (!policy_->runner_fills_placeholder(placeholder))
+            add(node.user_placeholders, placeholder);
     }
-    return !placeholders.empty();
+    const std::vector<std::string> unresolved =
+        unresolved_placeholders(userinput, init_system_, values, configuration);
+    for (const std::string &placeholder : unresolved)
+    {
+        if (!policy_->runner_fills_placeholder(placeholder))
+            add(node.manual_placeholders, placeholder);
+    }
+    return !unresolved.empty();
 }
 
 /// @brief Loads and parses package content from a book directory.
@@ -3065,6 +3095,7 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
             {
                 pkg->steps.clear();
                 pkg->manual_placeholders.clear();
+                pkg->user_placeholders.clear();
                 pkg->buildable = false;
             }
             known_node_ids.insert(pkg->node_id);
@@ -3137,6 +3168,17 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
                         step.resume_unit = "init:" + init_source_page;
                         results[*file_package_index].steps.push_back(std::move(step));
                     }
+                    PackageNode &package = results[*file_package_index];
+                    for (const auto &[from, into] :
+                         {std::pair{&section->manual_placeholders, &package.manual_placeholders},
+                          std::pair{&section->user_placeholders, &package.user_placeholders}})
+                    {
+                        for (const std::string &placeholder : *from)
+                        {
+                            if (std::ranges::find(*into, placeholder) == into->end())
+                                into->push_back(placeholder);
+                        }
+                    }
                     section->steps.clear();
                     section->buildable = false;
                     section->auto_schedule = false;
@@ -3147,6 +3189,7 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
                     {
                         section->steps.clear();
                         section->manual_placeholders.clear();
+                        section->user_placeholders.clear();
                         section->buildable = false;
                     }
                     known_node_ids.insert(section->node_id);

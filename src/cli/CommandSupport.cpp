@@ -36,7 +36,15 @@ core::DistroConfig load_config_if_present(const std::string &path)
     return {};
 }
 
-std::vector<core::PackageNode> load_configured_packages(const core::DistroConfig &config)
+core::PlaceholderRules load_placeholder_rules(const std::string &rules_path)
+{
+    return core::PlaceholderRules::load_from_file(std::filesystem::path(rules_path).parent_path() /
+                                                  "placeholders.toml");
+}
+
+std::vector<core::PackageNode>
+load_configured_packages(const core::DistroConfig &config,
+                         const core::PlaceholderRules &placeholder_rules)
 {
     parser::BookFetcher::validate_repositories(config);
     std::vector<core::PackageNode> packages;
@@ -47,7 +55,8 @@ std::vector<core::PackageNode> load_configured_packages(const core::DistroConfig
                                             std::pair{config.slfs_dir, core::BookSource::SLFS}})
     {
         auto loader = parser::make_book_loader(source, config.init_system, config.paper_size,
-                                               {config.locale_set, config.locale});
+                                               {config.locale_set, config.locale},
+                                               placeholder_rules.values_for(source, config));
         auto loaded = loader->load_book_directory(directory);
         packages.insert(packages.end(), loaded.begin(), loaded.end());
     }

@@ -7,6 +7,7 @@ add_test(NAME DependencyResolverTest COMMAND test_resolver)
 
 add_executable(test_config test_config.cpp)
 target_link_libraries(test_config PRIVATE alfs_core)
+target_compile_definitions(test_config PRIVATE ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME ConfigTest COMMAND test_config)
 
 add_executable(test_book_order test_book_order.cpp)

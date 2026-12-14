@@ -181,6 +181,31 @@ void load_mirrors(const toml::table &mirrors, DistroConfig &cfg)
     }
 }
 
+/// @brief Reads the `[replaceables]` table of book placeholder values.
+/// @param replaceables `[replaceables]` table.
+/// @param cfg Configuration to fill; earlier values are replaced.
+/// @throws std::runtime_error If a key is not written as `<name>`, a value is not a
+///         string, or a value contains a control character such as a newline.
+void load_replaceables(const toml::table &replaceables, DistroConfig &cfg)
+{
+    cfg.replaceables.clear();
+    for (const auto &[key_node, node] : replaceables)
+    {
+        const std::string key(key_node.str());
+        if (key.size() < 3 || key.front() != '<' || key.back() != '>')
+            throw std::runtime_error("Invalid [replaceables] key '" + key +
+                                     "': write the book placeholder as <name>");
+        const auto value = node.value<std::string>();
+        if (!value)
+            throw std::runtime_error("Invalid [replaceables] value for '" + key +
+                                     "': expected a string");
+        if (std::ranges::any_of(*value, [](unsigned char ch) { return std::iscntrl(ch) != 0; }))
+            throw std::runtime_error("Invalid [replaceables] value for '" + key +
+                                     "': control characters such as newlines are not allowed");
+        cfg.replaceables.insert_or_assign(key, *value);
+    }
+}
+
 /// @brief Reads the identity, locale, kernel, and root filesystem keys of `[system]`.
 /// @param system `[system]` table.
 /// @param cfg Configuration to fill, including the `_configured` flags.
@@ -431,6 +456,8 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         load_build(*build, cfg);
     if (const auto *mirrors = tbl["mirrors"].as_table())
         load_mirrors(*mirrors, cfg);
+    if (const auto *replaceables = tbl["replaceables"].as_table())
+        load_replaceables(*replaceables, cfg);
     if (const auto *system = tbl["system"].as_table())
     {
         load_system_identity(*system, cfg);
@@ -486,6 +513,13 @@ void DistroConfig::save_to_file(const std::string &path)
             mirror_table.insert(prefix, replacement);
         }
         root.insert("mirrors", std::move(mirror_table));
+    }
+    if (!replaceables.empty())
+    {
+        toml::table replaceable_table;
+        for (const auto &[placeholder, value] : replaceables)
+            replaceable_table.insert(placeholder, value);
+        root.insert("replaceables", std::move(replaceable_table));
     }
 
     std::ofstream out(path);

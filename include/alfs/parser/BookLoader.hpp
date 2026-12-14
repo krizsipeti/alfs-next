@@ -4,10 +4,12 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/parser/BookPolicy.hpp"
+#include "alfs/parser/CommandMarkup.hpp"
 
 #include <pugixml.hpp>
 
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -37,8 +39,11 @@ public:
     /// @param init_system Init system used to filter revision-specific content.
     /// @param paper_size Paper size used when rendering applicable commands.
     /// @param locales Glibc locales the glibc page installs.
+    /// @param replaceables User values of book placeholders keyed by every spelling
+    ///        written as `<name>` (see core::PlaceholderRules::values_for()).
     BookLoader(std::unique_ptr<const BookPolicy> policy, std::string init_system = "systemd",
-               std::string paper_size = "A4", LocaleSelection locales = {});
+               std::string paper_size = "A4", LocaleSelection locales = {},
+               std::map<std::string, std::string> replaceables = {});
 
     /// @brief Parses one resolved package XML document.
     ///
@@ -91,6 +96,7 @@ private:
     std::string init_system_;
     std::string paper_size_;
     LocaleSelection locales_;
+    std::map<std::string, std::string> replaceables_;
 
     std::optional<core::PackageNode>
     parse_package_xml_impl(const std::string &resolved_xml_content,
@@ -133,11 +139,17 @@ private:
     [[nodiscard]] bool is_in_configuration_example(const pugi::xml_node &userinput,
                                                    const pugi::xml_node &scope) const;
 
-    /// @brief Records the placeholders of a command that only the user can fill in.
+    /// @brief Returns the values the loader substitutes for book placeholders.
+    /// @return Paper size, locale, and the user values of the loader.
+    /// @throws None.
+    [[nodiscard]] CommandMarkup::PlaceholderValues placeholder_values() const;
+
+    /// @brief Records the placeholders of a command that ask the user for a value.
     /// @param userinput `<userinput>` element of the command.
     /// @param configuration True for a configuration-section command.
-    /// @param node Package being parsed; receives the placeholders to report.
-    /// @return True when the command has such placeholders and must be left out.
+    /// @param node Package being parsed; receives every such placeholder in
+    ///        `user_placeholders` and those without a value in `manual_placeholders`.
+    /// @return True when a placeholder has no value and the command must be left out.
     /// @throws None.
     [[nodiscard]] bool records_placeholders(const pugi::xml_node &userinput, bool configuration,
                                             core::PackageNode &node) const;

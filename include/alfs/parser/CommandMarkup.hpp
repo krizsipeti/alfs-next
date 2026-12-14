@@ -4,6 +4,7 @@
 
 #include <pugixml.hpp>
 
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,30 +20,53 @@ struct PlaceholderValues
     std::string paper_size;
     /// @brief Configured locale such as `hu_HU.UTF-8@euro`; empty when unknown.
     std::string locale;
+    /// @brief User values of placeholders keyed by every spelling written as
+    ///        `<name>` (from `[replaceables]` and `rules/placeholders.toml`);
+    ///        they win over the built-in values.
+    std::map<std::string, std::string> replaceables;
 };
 
 /// @brief Expands a DocBook `<replaceable>` text into a shell value.
 ///
+/// @details A placeholder written in double quotes (`"<layout list>"`) keeps
+/// its quotes around the value.
+///
 /// @param raw_inner Raw text inside `<replaceable>...</replaceable>`.
-/// @param values Configured paper size and locale.
+/// @param values Configured paper size, locale, and user values.
 /// @return Known value, the default text, or the bare placeholder name.
 /// @throws None.
 [[nodiscard]] std::string expand_replaceable_placeholder(std::string_view raw_inner,
                                                          const PlaceholderValues &values);
 
-/// @brief Lists the placeholders of a command that only the user can fill in.
+/// @brief Lists the placeholders of a command that ask the user for a value.
 ///
-/// @details Text written as `<name>` (and `username`) asks the reader for a
-/// value. In a configuration section even an unbracketed default (an
-/// interface such as `wlan0`, a theme name) is the reader's choice for
-/// their machine, so it counts as well. Known values (paper size, locale
-/// parts, `<PREFIX>`, job count, passwords) are filled in instead.
+/// @details Text written as `<name>` (also in double quotes, and `username`)
+/// asks the reader for a value. In a configuration section even an
+/// unbracketed default (an interface such as `wlan0`, a theme name) is the
+/// reader's choice for their machine, so it counts as well. Values the
+/// loader knows without the user (paper size, locale parts, `<PREFIX>`,
+/// job count, passwords) do not count; user values are not looked at.
 ///
 /// @param userinput `<userinput>` element of a command.
 /// @param init_system Active init system filter.
 /// @param values Configured paper size and locale.
 /// @param configuration True for a command of a configuration section.
-/// @return Placeholder names written as `<name>`, in document order.
+/// @return Placeholder names written as `<name>`, in document order, without repeats.
+/// @throws None.
+[[nodiscard]] std::vector<std::string> user_placeholders(const pugi::xml_node &userinput,
+                                                         const std::string &init_system,
+                                                         const PlaceholderValues &values,
+                                                         bool configuration);
+
+/// @brief Lists the placeholders of a command that still have no value.
+///
+/// @details The user_placeholders() that `values.replaceables` does not fill.
+///
+/// @param userinput `<userinput>` element of a command.
+/// @param init_system Active init system filter.
+/// @param values Configured paper size, locale, and user values.
+/// @param configuration True for a command of a configuration section.
+/// @return Placeholder names written as `<name>`, in document order, without repeats.
 /// @throws None.
 [[nodiscard]] std::vector<std::string> unresolved_placeholders(const pugi::xml_node &userinput,
                                                                const std::string &init_system,
@@ -59,6 +83,17 @@ struct PlaceholderValues
 /// @return True when a command line (outside here-document bodies) needs a booted system.
 /// @throws None.
 [[nodiscard]] bool needs_running_system(std::string_view command);
+
+/// @brief Tells whether a command asks for a password on the terminal.
+///
+/// @details `kdb5_util create` and `kdb5_util stash` read the Kerberos
+/// master key from the terminal unless `-P` gives it; in a build they would
+/// wait for input forever.
+///
+/// @param command Rendered command block.
+/// @return True when a command line (outside here-document bodies) prompts for a password.
+/// @throws None.
+[[nodiscard]] bool prompts_for_password(std::string_view command);
 
 /// @brief Tells whether a configuration command writes a user's home directory.
 ///

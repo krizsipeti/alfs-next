@@ -94,7 +94,9 @@ Component ConfigMenu::Session::make_settings_main_page()
                                    button(7),
                                    button(8),
                                    heading("Disk Image"),
-                                   button(9)};
+                                   button(9),
+                                   heading("Book Commands"),
+                                   button(10)};
             const Element body =
                 vbox(std::move(categories)) | vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({text("(Top) -> Settings") | color(Color::Yellow) | bold,
@@ -381,6 +383,51 @@ Component ConfigMenu::Session::make_image_page()
                             heading("Boot & Partitions"),     image_boot_selector_->Render(),
                             image_esp_size_row_->Render(),    image_initramfs_checkbox_->Render(),
                             image_cmdline_row_->Render()};
+        });
+}
+
+/// @brief Creates the page of the book placeholders the selected packages ask for.
+///
+/// @details The rows are rebuilt by refresh_placeholder_settings() whenever
+/// the page is opened from the Settings Main Menu.
+///
+/// @return Book Placeholders page.
+/// @throws None.
+Component ConfigMenu::Session::make_placeholders_page()
+{
+    return make_settings_page(
+        kPlaceholderSettingsPage, "Book Placeholders", {placeholder_rows_container_},
+        [this]
+        {
+            Elements rows = {heading("Values the Books Ask For")};
+            if (placeholder_settings_.empty())
+            {
+                rows.push_back(note("The selected packages ask for no placeholder values."));
+                return rows;
+            }
+            for (std::size_t index = 0; index < placeholder_settings_.size(); ++index)
+            {
+                const PlaceholderSetting &setting = placeholder_settings_[index];
+                rows.push_back(placeholder_rows_[index]->Render());
+                std::string used_by = "Used by " + join_comma_list(setting.packages);
+                std::vector<std::string> other_spellings;
+                for (const std::string &spelling : setting.spellings)
+                {
+                    if (spelling != setting.key)
+                    {
+                        other_spellings.push_back(spelling);
+                    }
+                }
+                if (!other_spellings.empty())
+                {
+                    used_by += " (written " + join_comma_list(other_spellings) + ")";
+                }
+                rows.push_back(note(used_by));
+            }
+            rows.push_back(note("Commands with a placeholder that has no value stay out of the "
+                                "build. Generate the plan again after changing values.") |
+                           color(Color::Yellow));
+            return rows;
         });
 }
 } // namespace alfs::tui

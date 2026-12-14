@@ -58,6 +58,7 @@ add_library(alfs_core STATIC
     src/core/PackageNode.cpp
     src/core/BuildPlan.cpp
     src/core/OptionalFlagRules.cpp
+    src/core/PlaceholderRules.cpp
     src/parser/EntityResolver.cpp
     src/parser/BookFetcher.cpp
     src/parser/HostRequirements.cpp
@@ -139,6 +140,7 @@ add_library(alfs_tui STATIC
     src/tui/ConfigMenuSettings.cpp
     src/tui/ConfigMenuWidgets.cpp
     src/tui/PackageBrowserState.cpp
+    src/tui/PlaceholderSettings.cpp
     src/tui/ValueSetting.cpp
 )
 target_include_directories(alfs_tui PUBLIC include)

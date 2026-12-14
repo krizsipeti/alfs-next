@@ -106,6 +106,68 @@ void test_placeholders()
     assert(unresolved_placeholders(interface, "systemd", values, true) ==
            std::vector<std::string>{"<wlan0>"});
 }
+
+/// @brief Checks that user values fill placeholders and leave only unknown ones.
+/// @throws None.
+void test_user_values()
+{
+    const PlaceholderValues values{
+        .paper_size = "A4",
+        .locale = "C.UTF-8",
+        .replaceables = {{"<username>", "pkr"},
+                         {"<wlan0>", "wlp2s0"},
+                         {"<your keyboard comma separated list>", "hu,us"},
+                         {"<N>", "8"},
+                         {"<empty>", ""}}};
+    assert(expand_replaceable_placeholder("<username>", values) == "pkr");
+    assert(expand_replaceable_placeholder("username", values) == "pkr");
+    // An unbracketed default the user configured is replaced as well.
+    assert(expand_replaceable_placeholder("wlan0", values) == "wlp2s0");
+    // Quotes around a placeholder stay around its value.
+    assert(expand_replaceable_placeholder("\"<your keyboard comma separated list>\"", values) ==
+           "\"hu,us\"");
+    // A user value wins over the built-in one.
+    assert(expand_replaceable_placeholder("<N>", values) == "8");
+    assert(expand_replaceable_placeholder("<empty>", values) == "empty");
+
+    pugi::xml_document document;
+    const pugi::xml_node twice = first_userinput(
+        document, "<screen><userinput>usermod -a -G kvm <replaceable>&lt;username&gt;</replaceable>"
+                  " &amp;&amp; chown <replaceable>&lt;username&gt;</replaceable> "
+                  "<replaceable>&lt;empty&gt;</replaceable> "
+                  "<replaceable>&lt;paper_size&gt;</replaceable></userinput></screen>");
+    // Built-in values are not the user's; each placeholder is listed once.
+    assert((user_placeholders(twice, "systemd", values, false) ==
+            std::vector<std::string>{"<username>", "<empty>"}));
+    // An empty user value is no value.
+    assert(unresolved_placeholders(twice, "systemd", values, false) ==
+           std::vector<std::string>{"<empty>"});
+
+    const pugi::xml_node interface =
+        first_userinput(document, "<screen><userinput>systemctl enable wpa_supplicant@"
+                                  "<replaceable>wlan0</replaceable></userinput></screen>");
+    assert(user_placeholders(interface, "systemd", values, true) ==
+           std::vector<std::string>{"<wlan0>"});
+    assert(unresolved_placeholders(interface, "systemd", values, true).empty());
+
+    const pugi::xml_node keyboard = first_userinput(
+        document, "<screen><userinput>echo 'setxkbmap <replaceable>\"&lt;your keyboard comma "
+                  "separated list&gt;\"</replaceable>'</userinput></screen>");
+    assert(user_placeholders(keyboard, "systemd", {}, false) ==
+           std::vector<std::string>{"<your keyboard comma separated list>"});
+    assert(unresolved_placeholders(keyboard, "systemd", values, false).empty());
+}
+
+/// @brief Checks the detector of commands that read a password from the terminal.
+/// @throws None.
+void test_password_prompts()
+{
+    assert(prompts_for_password("kdb5_util create -r EXAMPLE.HU -s"));
+    assert(prompts_for_password("/usr/sbin/kdb5_util stash"));
+    assert(!prompts_for_password("kdb5_util create -r EXAMPLE.HU -s -P secret"));
+    assert(!prompts_for_password("kdb5_util dump /tmp/dump"));
+    assert(!prompts_for_password("cat > /tmp/x << \"EOF\"\nkdb5_util create -s\nEOF"));
+}
 } // namespace
 
 int main()
@@ -114,6 +176,8 @@ int main()
     test_home_and_unit_commands();
     test_screen_markup();
     test_placeholders();
+    test_user_values();
+    test_password_prompts();
     std::cout << "All command markup tests passed!\n";
     return 0;
 }

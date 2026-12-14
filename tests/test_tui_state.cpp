@@ -1,13 +1,89 @@
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildStep.hpp"
+#include "alfs/core/Config.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
+#include "alfs/tui/PlaceholderSettings.hpp"
 
 #include <cassert>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
+
+namespace
+{
+/// @brief Checks the Book Placeholders page list and how edited values are stored.
+/// @throws std::runtime_error If the temporary rules file cannot be parsed.
+void test_placeholder_settings()
+{
+    using namespace alfs::core;
+    using namespace alfs::tui;
+    const auto rules_path =
+        std::filesystem::temp_directory_path() /
+        ("alfs-next-tui-placeholders-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
+    {
+        std::ofstream rules_file(rules_path);
+        rules_file << "[aliases]\n\"<LOGIN>\" = \"<username>\"\n"
+                      "[defaults]\n\"<example.org>\" = \"{domain}\"\n"
+                      "[descriptions]\n\"<username>\" = \"Login name\"\n";
+    }
+    const PlaceholderRules rules = PlaceholderRules::load_from_file(rules_path);
+    std::filesystem::remove(rules_path);
+
+    const auto package = [](std::string id, BookSource book, std::vector<std::string> names)
+    {
+        PackageNode node;
+        node.node_id = std::move(id);
+        node.book = book;
+        node.user_placeholders = std::move(names);
+        return node;
+    };
+    const std::vector<PackageNode> packages = {
+        package("blfs:cups", BookSource::BLFS, {"<username>"}),
+        package("blfs:postfix", BookSource::BLFS, {"<LOGIN>", "<example.org>"}),
+        package("blfs:qemu", BookSource::BLFS, {"<username>", "<vm>"}),
+        package("glfs:alsa-utils", BookSource::GLFS, {"<username>"})};
+    DistroConfig config;
+    config.domain_name = "example.hu";
+    config.replaceables = {{"<LOGIN>", "old"}};
+
+    const std::vector<PlaceholderSetting> settings = list_placeholder_settings(
+        packages, [](const PackageNode &node) { return node.node_id != "blfs:qemu"; }, rules,
+        config);
+    assert(settings.size() == 2);
+    assert(settings[0].key == "<example.org>");
+    assert(settings[0].default_value == "example.hu" && !settings[0].configured);
+    assert(settings[0].effective_value() == "example.hu");
+    assert(settings[1].key == "<username>");
+    assert((settings[1].spellings == std::vector<std::string>{"<username>", "<LOGIN>"}));
+    assert((settings[1].packages ==
+            std::vector<std::string>{"blfs:cups", "blfs:postfix", "glfs:alsa-utils"}));
+    assert(!settings[1].default_value && settings[1].configured == "old");
+    assert(settings[1].effective_value() == "old");
+    assert(settings[1].description == "Login name");
+
+    // A value is stored under the key and replaces the one written under an alias.
+    store_placeholder_value(config, rules, "<username>", BookSource::BLFS, "pkr");
+    assert((config.replaceables == std::map<std::string, std::string>{{"<username>", "pkr"}}));
+    // The default is not stored, an empty value overriding it is, another value is.
+    store_placeholder_value(config, rules, "<example.org>", BookSource::BLFS, "example.hu");
+    assert(!config.replaceables.contains("<example.org>"));
+    store_placeholder_value(config, rules, "<example.org>", BookSource::BLFS, "");
+    assert(config.replaceables.at("<example.org>").empty());
+    store_placeholder_value(config, rules, "<example.org>", BookSource::BLFS, "other.hu");
+    assert(config.replaceables.at("<example.org>") == "other.hu");
+    // Without a default an empty value removes the entry.
+    store_placeholder_value(config, rules, "<username>", BookSource::BLFS, "");
+    assert(!config.replaceables.contains("<username>"));
+}
+} // namespace
 
 /// @brief Verifies package browser tree, filtering, selection, and closure behavior.
 ///
@@ -348,6 +424,7 @@ int main()
         state.clear_search();
     }
 
+    test_placeholder_settings();
     std::cout << "All package browser state tests passed!\n";
     return 0;
 }

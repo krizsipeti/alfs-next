@@ -3,6 +3,7 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/core/PlaceholderRules.hpp"
 
 #include <CLI/CLI.hpp>
 
@@ -15,7 +16,8 @@ namespace alfs::cli
 /// @brief Default configuration file used by every subcommand's `-c,--config`.
 inline constexpr const char *kDefaultConfigPath = "distro.toml";
 
-/// @brief Default cycle-breaker rules used by `plan` and `add`.
+/// @brief Default cycle-breaker rules used by `plan` and `add`; `menu` reads
+///        `placeholders.toml` from the same directory.
 inline constexpr const char *kDefaultRulesPath = "rules/cycle_breakers.toml";
 
 /// @brief Validator for `--test-level` (none, critical, or all).
@@ -35,13 +37,25 @@ inline constexpr const char *kDefaultRulesPath = "rules/cycle_breakers.toml";
 /// @throws std::runtime_error If an existing file cannot be parsed.
 [[nodiscard]] core::DistroConfig load_config_if_present(const std::string &path);
 
+/// @brief Loads the book placeholder rules that sit next to the cycle-breaker rules.
+///
+/// @param rules_path Cycle-breaker rules file; `placeholders.toml` is read from its directory.
+/// @return Parsed rules, empty when the file is absent.
+/// @throws std::runtime_error If the placeholder rules are invalid.
+[[nodiscard]] core::PlaceholderRules load_placeholder_rules(const std::string &rules_path);
+
 /// @brief Loads all configured books and the optional custom package file.
 ///
+/// @details Book placeholders are filled with the `[replaceables]` values
+/// and the rules' defaults for each book.
+///
 /// @param config Distribution settings naming the book checkouts.
+/// @param placeholder_rules Aliases and defaults of book placeholders.
 /// @return Parsed package nodes from every configured source.
 /// @throws std::runtime_error If a repository or book XML file is invalid.
 [[nodiscard]] std::vector<core::PackageNode>
-load_configured_packages(const core::DistroConfig &config);
+load_configured_packages(const core::DistroConfig &config,
+                         const core::PlaceholderRules &placeholder_rules);
 
 /// @brief Resolves the configured selection into a build plan.
 ///

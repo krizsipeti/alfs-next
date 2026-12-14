@@ -5,9 +5,9 @@ applyTo: "tests/**"
 
 - Add a targeted unit test in `tests/` and register it in `tests/CMakeLists.txt` for every new feature or regression fix.
 - Follow the existing thematic test organization:
-  - `test_config.cpp` – `DistroConfig` TOML parsing, defaults, and round-trip serialization
-  - `test_book_order.cpp` – Book traversal order, XInclude/entity expansion, grouped recipes, and which section roles, screens, and configuration commands a package runs
-  - `test_command_markup.cpp` – `CommandMarkup` placeholder expansion and reporting, `nodump`/`doc`/`test` screen markup, and the running-system, home-directory, and boot-script command detectors
+  - `test_config.cpp` – `DistroConfig` TOML parsing, defaults, and round-trip serialization (including `[replaceables]`), and `PlaceholderRules` aliases, per-book defaults, and the shipped `rules/placeholders.toml`
+  - `test_book_order.cpp` – Book traversal order, XInclude/entity expansion, grouped recipes, which section roles, screens, and configuration commands a package runs, and the commands configured placeholder values fill (with their node hashes)
+  - `test_command_markup.cpp` – `CommandMarkup` placeholder expansion (built-in and user values) and reporting, `nodump`/`doc`/`test` screen markup, and the running-system, home-directory, password-prompt, and boot-script command detectors
   - `test_resolver.cpp` – Dependency resolution, missing/ambiguous references, `resolved_dependencies`, and `cycle_breakers.toml`
   - `test_host_requirements.cpp` – `version-check.sh` extraction and temporary-directory execution
   - `test_bootstrap.cpp` & `test_chroot_environment.hpp` – Chapter 4 and Chapter 7 setup extraction and chroot helpers
@@ -22,7 +22,7 @@ applyTo: "tests/**"
   - `test_image.cpp` – disk size/format/boot parsing, newc initramfs structure, dry-run GPT layouts, and rootless GPT/ESP/ext4/ownership integration verified with `read_gpt`/`read_fat_file` (UEFI needs only e2fsprogs; hybrid also needs `grub-mkimage` and `boot.img`, and checks the embedded MBR boot code)
   - `test_disk_image.cpp` – CRC-32, mixed-endian GUIDs, GPT write/read with primary and backup tables, FAT32 long names, nested and multi-cluster directories, size limits, GRUB BIOS embedding with synthetic `boot.img`/`core.img`, and optional `blkid`/`partx` cross-checks
   - `test_artifact.cpp` – `.tar.zst` archive export, `ALFS-BUILD.json`, and `./sources` exclusion
-  - `test_tui_state.cpp` – package hierarchy, navigation restoration, search/selected-only filtering, selection protection, tab counts, and dependency closure
+  - `test_tui_state.cpp` – package hierarchy, navigation restoration, search/selected-only filtering, selection protection, tab counts, dependency closure, and the Book Placeholders list and stored values (`PlaceholderSettings`)
   - `test_value_setting.cpp` – `ValueSetting` choice lists (empty value, aligned rows, `Custom value...`, initial highlight), value checks and validators, and host presets
   - `test_archive_io.cpp` – `ArchiveIO` extraction, `TarWriter` entries (owners, modes, hard links, symlinks), and zstd compression/decompression
   - `test_host_tools.cpp` – `HostTools` version parsing, requirement table, and host checks with fake programs

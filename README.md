@@ -180,10 +180,13 @@ as Xorg Input Drivers appear as nested menus. The top navigation provides
 switch to a book, and `7` / `F7` opens Settings. The title badge and the book
 tabs share a single top bar, so the package browser and `PACKAGE INSPECTOR`
 fill the available height between that bar and the bottom action/status bar.
-Settings opens a jhalfs-style main menu in three groups: Target System
+Settings opens a jhalfs-style main menu in four groups: Target System
 (Profile & Books, Dependencies, System Identity & Locale, Console, Network,
 Kernel & Storage), Build Process (Build & Optimization, Sources & Downloads,
-Outputs & Packaging), and Disk Image. Selecting a category opens its own
+Outputs & Packaging), Disk Image, and Book Commands (Book Placeholders: one
+row per value the selected and pulled-in packages ask for, such as
+`<username>`, prefilled with its configured value or `[system]` default and
+saved to `[replaceables]`). Selecting a category opens its own
 scrollable submenu with `(Top) -> Settings -> ...` breadcrumbs; `Esc`,
 `Backspace`, or its back entry returns to the Settings Main Menu.
 Settings are never edited in place: `Enter` on a value opens a small dialog.
@@ -367,8 +370,9 @@ The plan leaves out:
 - book introductions (BLFS and SLFS `introduction/`; GLFS keeps only its
   `/etc/profile` page) and placeholder pages;
 - configuration that needs a booted system (starting services, `xrandr`,
-  `kinit`, database clients, background daemons) or a user's home directory
-  (`~/.xinitrc`), and configuration examples the book offers to adapt (BLFS
+  `kinit`, database clients, background daemons), a user's home directory
+  (`~/.xinitrc`), or a password typed at the terminal (`kdb5_util create`
+  without `-P`), and configuration examples the book offers to adapt (BLFS
   firewall scripts, Kea and DHCP samples, SLFS PrismLauncher's JDK switch).
 
 Test commands (`remap="test"` on the screen too) only run with
@@ -376,14 +380,36 @@ Test commands (`remap="test"` on the screen too) only run with
 
 Values the book leaves to the reader are filled in when they are known: paper
 size, the language, territory, and charmap parts of `[system].locale`,
-`<PREFIX>` as `/usr`, `<N>` as the job count, and a placeholder password. A
-command that still needs a value of yours, such as
-`usermod -a -G lpadmin <username>` or the `wlan0` interface of a
-configuration section, is left out, and `plan` warns:
+`<PREFIX>` as `/usr`, `<N>` as the job count, and a placeholder password.
+Values only you know go into `[replaceables]` of `distro.toml`, keyed as the
+book writes the placeholder (or with `alfs-builder menu`, under Settings ->
+Book Placeholders, which lists the placeholders of the selected packages):
+
+```toml
+[replaceables]
+"<username>" = "pkr"   # usermod -a -G lpadmin <username>; root: <LOGIN> in /etc/aliases
+"<wlan0>" = "wlp2s0"   # systemctl enable wpa_supplicant@<wlan0>
+```
+
+`rules/placeholders.toml` maps the other spellings of a value onto one key
+(`<LOGIN>`, `<loginname>`, and `<user>` are `<username>`; `<yourdomain>` is
+`<example.org>`) and gives defaults built from `[system]`: `<hostname>`,
+`<example.org>` (`domain_name`), the Kerberos realm `<EXAMPLE.ORG>`, the FQDN
+`<belgarath.example.org>`, and SDDM's keyboard list (from `keymap`). A
+default whose setting is empty has no value, and there is no default for a
+user name or a network interface. An empty `[replaceables]` value keeps a
+default's commands out. In a configuration section an unbracketed default
+such as the `wlan0` interface counts as the placeholder `<wlan0>`.
+
+A command runs when every placeholder in it has a value. One that still needs
+a value of yours is left out, and `plan` warns:
 
 ```text
-[WARN] Book commands of blfs:cups that need <username> were left out; run them by hand after the build.
+[WARN] Book commands of blfs:cups that need <username> were left out; set them in [replaceables] of distro.toml and plan again, or run them by hand after the build.
 ```
+
+The values are part of the commands, so changing one changes the hash of the
+packages that use it, and `build --resume` rebuilds them.
 
 ## Execute a plan
 

@@ -1,5 +1,6 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/Config.hpp"
+#include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/core/SystemConfig.hpp"
 #include "alfs/parser/BookFetcher.hpp"
 
@@ -9,10 +10,176 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+#ifndef ALFS_SOURCE_DIR
+#define ALFS_SOURCE_DIR "."
+#endif
+
+namespace
+{
+/// @brief Returns a fresh path in the temporary directory.
+/// @param stem File name prefix.
+/// @return Path that does not exist yet.
+/// @throws None.
+std::filesystem::path temporary_path(const std::string &stem)
+{
+    return std::filesystem::temp_directory_path() /
+           (stem + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+            ".toml");
+}
+
+/// @brief Writes a text file.
+/// @param path Destination.
+/// @param text Contents.
+/// @throws None.
+void write_text(const std::filesystem::path &path, const std::string &text)
+{
+    std::ofstream file(path);
+    file << text;
+}
+
+/// @brief Tells whether loading a configuration text throws std::runtime_error.
+/// @param path Scratch file.
+/// @param text Configuration text.
+/// @return True when the text is rejected.
+/// @throws None.
+bool config_rejected(const std::filesystem::path &path, const std::string &text)
+{
+    write_text(path, text);
+    try
+    {
+        (void)alfs::core::DistroConfig::load_from_file(path.string());
+    }
+    catch (const std::runtime_error &)
+    {
+        return true;
+    }
+    return false;
+}
+
+/// @brief Checks `[replaceables]` parsing, its default, validation, and round trip.
+/// @throws std::runtime_error If a valid file cannot be loaded or saved.
+void test_replaceables()
+{
+    using alfs::core::DistroConfig;
+    assert(DistroConfig{}.replaceables.empty());
+    const auto path = temporary_path("alfs-next-replaceables-");
+    write_text(path, "[replaceables]\n\"<username>\" = \"pkr\"\n\"<wlan0>\" = \"wlp2s0\"\n"
+                     "\"<example.org>\" = \"\"\n");
+    DistroConfig config = DistroConfig::load_from_file(path.string());
+    assert((config.replaceables == std::map<std::string, std::string>{{"<example.org>", ""},
+                                                                      {"<username>", "pkr"},
+                                                                      {"<wlan0>", "wlp2s0"}}));
+    config.save_to_file(path.string());
+    const DistroConfig saved = DistroConfig::load_from_file(path.string());
+    assert(saved.replaceables == config.replaceables);
+    // Without values the table is not written at all.
+    config.replaceables.clear();
+    config.save_to_file(path.string());
+    {
+        std::ifstream file(path);
+        const std::string text((std::istreambuf_iterator<char>(file)),
+                               std::istreambuf_iterator<char>());
+        assert(text.find("replaceables") == std::string::npos);
+    }
+    assert(config_rejected(path, "[replaceables]\nusername = \"pkr\"\n"));
+    assert(config_rejected(path, "[replaceables]\n\"<username>\" = 5\n"));
+    assert(config_rejected(path, "[replaceables]\n\"<username>\" = \"a\\nb\"\n"));
+    std::filesystem::remove(path);
+}
+
+/// @brief Checks placeholder aliases, per-book defaults, and the shipped rules file.
+/// @throws std::runtime_error If a valid rules file cannot be loaded.
+void test_placeholder_rules()
+{
+    using alfs::core::BookSource;
+    using alfs::core::DistroConfig;
+    using alfs::core::PlaceholderRules;
+    const auto path = temporary_path("alfs-next-placeholders-");
+    write_text(path, R"([aliases]
+"<LOGIN>" = "<username>"
+"<loginname>" = "<username>"
+"<yourdomain>" = "<example.org>"
+[defaults]
+"<hostname>" = "{hostname}"
+"<example.org>" = "{domain}"
+"<EXAMPLE.ORG>" = "{DOMAIN}"
+"<belgarath.example.org>" = "{fqdn}"
+[defaults.glfs]
+"<hostname>" = "{hostname}-glfs"
+[defaults.blfs]
+"<layout>" = "{xkb_layout}"
+[descriptions]
+"<username>" = "Login name"
+)");
+    const PlaceholderRules rules = PlaceholderRules::load_from_file(path);
+    assert(rules.canonical("<LOGIN>") == "<username>");
+    assert(rules.canonical("<other>") == "<other>");
+    assert((rules.aliases_of("<username>") == std::vector<std::string>{"<LOGIN>", "<loginname>"}));
+    assert(rules.description("<username>") == "Login name");
+
+    DistroConfig config;
+    config.hostname = "gép";
+    config.keymap = "de-latin1";
+    // Without a domain there is no domain, realm, or FQDN default, and never a user name.
+    std::map<std::string, std::string> values = rules.values_for(BookSource::BLFS, config);
+    assert(
+        (values == std::map<std::string, std::string>{{"<hostname>", "gép"}, {"<layout>", "de"}}));
+    assert(rules.default_value("<hostname>", BookSource::GLFS, config) == "gép-glfs");
+    assert(!rules.default_value("<layout>", BookSource::GLFS, config));
+
+    config.domain_name = "example.hu";
+    config.replaceables = {{"<LOGIN>", "alias"}, {"<username>", "pkr"}, {"<hostname>", ""}};
+    values = rules.values_for(BookSource::BLFS, config);
+    // A value under the key wins over one under an alias; every alias gets it.
+    assert(values.at("<username>") == "pkr");
+    assert(values.at("<LOGIN>") == "pkr");
+    assert(values.at("<loginname>") == "pkr");
+    assert(values.at("<yourdomain>") == "example.hu");
+    assert(values.at("<EXAMPLE.ORG>") == "EXAMPLE.HU");
+    assert(values.at("<belgarath.example.org>") == "gép.example.hu");
+    // An empty configured value removes the default.
+    assert(!values.contains("<hostname>"));
+
+    assert(alfs::core::xkb_layout_from_keymap("hu") == "hu");
+    assert(alfs::core::xkb_layout_from_keymap("uk") == "gb");
+    assert(alfs::core::xkb_layout_from_keymap("dvorak").empty());
+
+    for (const std::string invalid :
+         {std::string("[aliases]\nLOGIN = \"<username>\"\n"),
+          std::string("[aliases]\n\"<a>\" = \"<b>\"\n\"<b>\" = \"<c>\"\n"),
+          std::string("[defaults]\n\"<a>\" = \"{nobody}\"\n"),
+          std::string("[defaults.nobook]\n\"<a>\" = \"x\"\n")})
+    {
+        write_text(path, invalid);
+        bool rejected = false;
+        try
+        {
+            (void)PlaceholderRules::load_from_file(path);
+        }
+        catch (const std::runtime_error &)
+        {
+            rejected = true;
+        }
+        assert(rejected);
+    }
+    std::filesystem::remove(path);
+    assert(PlaceholderRules::load_from_file(path).canonical("<LOGIN>") == "<LOGIN>");
+
+    const PlaceholderRules shipped = PlaceholderRules::load_from_file(
+        std::filesystem::path(ALFS_SOURCE_DIR) / "rules" / "placeholders.toml");
+    assert(shipped.canonical("<LOGIN>") == "<username>");
+    assert(shipped.canonical("<loginname>") == "<username>");
+    assert(!shipped.default_value("<username>", BookSource::BLFS, DistroConfig{}));
+    assert(!shipped.default_value("<wlan0>", BookSource::BLFS, DistroConfig{}));
+}
+} // namespace
 
 /// @brief Verifies configuration parsing, source-cache round trips, and repository defaults.
 ///
@@ -531,6 +698,8 @@ packages = ["glfs:mesa"]
     std::filesystem::remove(options_path);
     std::filesystem::remove(config_path);
     std::filesystem::remove(invalid_test_level_path);
+    test_replaceables();
+    test_placeholder_rules();
     std::cout << "All config tests passed!\n";
     return 0;
 }

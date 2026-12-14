@@ -322,7 +322,8 @@ int run_add(AddOptions &options)
     config.profile = choose_resolver_profile(config.selected_packages, target_profile);
 
     const bool target_uses_mlfs = core::profile_uses_mlfs_base(target_profile);
-    const auto packages = load_configured_packages(config);
+    const auto packages =
+        load_configured_packages(config, load_placeholder_rules(options.rules_path));
     core::BuildPlan plan =
         resolve_plan(packages, config, options.rules_path, options.optional_flags_path);
     plan.profile = target_profile;

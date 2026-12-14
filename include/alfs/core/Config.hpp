@@ -76,6 +76,14 @@ struct DistroConfig
     /// upstream URL automatically, and the longest matching key wins.
     std::map<std::string, std::string> mirrors;
 
+    /// @brief Values of book placeholders (`[replaceables]`), keyed as `<name>`.
+    ///
+    /// Keys are written like the book writes them (`<username>`, `<wlan0>`);
+    /// `rules/placeholders.toml` maps other spellings of the same value onto
+    /// one key. A value fills every command that uses the placeholder; an
+    /// empty value overrides a rules default and keeps those commands out.
+    std::map<std::string, std::string> replaceables;
+
     // Local directories
     std::string lfs_dir = "./books/lfs";
     std::string mlfs_dir = "./books/mlfs";

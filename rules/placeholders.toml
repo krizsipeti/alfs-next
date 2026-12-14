@@ -1,0 +1,55 @@
+# Book placeholders filled from distro.toml.
+#
+# The books ask the reader for values such as <username> or <wlan0>. A
+# command runs only when every such placeholder has a value; otherwise the
+# plan leaves it out and warns. Values come from [replaceables] in
+# distro.toml, keyed by the placeholder as the book writes it, then from the
+# defaults below. An unbracketed default of a configuration section (wlan0,
+# eth0) counts as the placeholder <wlan0>, <eth0>.
+#
+# Like jhalfs BLFS/xsl/process-replaceable.xsl, but a value is never made up:
+# there is no default for a user name, an interface, or a password the user
+# did not configure.
+
+# Other spellings of the same value, mapped to the key used in
+# [replaceables]. Keys may also be written as one of these aliases.
+[aliases]
+"<LOGIN>" = "<username>"
+"<loginname>" = "<username>"
+"<user>" = "<username>"
+"<user running xorg>" = "<username>"
+"<EXAMPLE.COM>" = "<EXAMPLE.ORG>"
+"<example.com>" = "<example.org>"
+"<yourdomain>" = "<example.org>"
+"<yourdomain.com>" = "<example.org>"
+"<your domain>" = "<example.org>"
+"<hostname.example.com>" = "<belgarath.example.org>"
+"<servername.yourdomain>" = "<belgarath.example.org>"
+"<belgarath>" = "<hostname>"
+
+# Defaults built from [system] of distro.toml: {hostname}, {domain}
+# (domain_name), {DOMAIN} (upper case), {fqdn} (hostname.domain), and
+# {xkb_layout} (the two-letter prefix of keymap, uk -> gb, sv -> se). A
+# default whose setting is empty has no value. [defaults.<book>] (lfs, mlfs,
+# blfs, glfs, slfs, custom) overrides [defaults] for one book.
+[defaults]
+"<hostname>" = "{hostname}"
+"<example.org>" = "{domain}"
+"<EXAMPLE.ORG>" = "{DOMAIN}"
+"<belgarath.example.org>" = "{fqdn}"
+
+[defaults.blfs]
+# SDDM: setxkbmap "<your keyboard comma separated list>".
+"<your keyboard comma separated list>" = "{xkb_layout}"
+
+# Shown by the configurator next to a placeholder.
+[descriptions]
+"<username>" = "Login name of your regular (non-root) user"
+"<eth0>" = "Wired network interface, such as enp0s3"
+"<wlan0>" = "Wireless network interface, such as wlp2s0"
+"<wifi0>" = "Name of the wpa_supplicant configuration (SysV)"
+"<hostname>" = "Host name (default: [system] hostname)"
+"<example.org>" = "DNS domain (default: [system] domain_name)"
+"<EXAMPLE.ORG>" = "Kerberos realm (default: domain_name in upper case)"
+"<belgarath.example.org>" = "Fully qualified host name (default: hostname.domain_name)"
+"<your keyboard comma separated list>" = "XKB keyboard layouts (default: from [system] keymap)"

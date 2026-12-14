@@ -21,12 +21,14 @@ using namespace detail;
 ///
 /// @param config Configuration edited by the user.
 /// @param available_packages Parsed packages available for selection.
+/// @param placeholder_rules Aliases and defaults of book placeholders.
 /// @return True when the user confirms the configuration.
 /// @throws None.
 bool ConfigMenu::run(core::DistroConfig &config,
-                     const std::vector<core::PackageNode> &available_packages)
+                     const std::vector<core::PackageNode> &available_packages,
+                     const core::PlaceholderRules &placeholder_rules)
 {
-    Session session(config, available_packages);
+    Session session(config, available_packages, placeholder_rules);
     return session.run();
 }
 
@@ -34,11 +36,14 @@ bool ConfigMenu::run(core::DistroConfig &config,
 ///
 /// @param config Configuration edited by the user.
 /// @param available_packages Parsed packages available for selection.
+/// @param placeholder_rules Aliases and defaults of book placeholders.
 /// @throws None.
 ConfigMenu::Session::Session(core::DistroConfig &config,
-                             const std::vector<core::PackageNode> &available_packages)
+                             const std::vector<core::PackageNode> &available_packages,
+                             const core::PlaceholderRules &placeholder_rules)
     : config_(config)
     , available_packages_(available_packages)
+    , placeholder_rules_(placeholder_rules)
 {
     build_selection_modal();
     build_text_modal();
@@ -58,6 +63,7 @@ ConfigMenu::Session::Session(core::DistroConfig &config,
     build_optimization_controls();
     build_settings_back_menus();
     build_image_controls();
+    build_placeholder_controls();
     build_settings_pages();
     build_layout();
 }
@@ -333,7 +339,8 @@ void ConfigMenu::Session::build_settings_menu()
                                                                "  Build & Optimization  --->",
                                                                "  Sources & Downloads  --->",
                                                                "  Outputs & Packaging  --->",
-                                                               "  Disk Image  --->"};
+                                                               "  Disk Image  --->",
+                                                               "  Book Placeholders  --->"};
     for (std::size_t category = 0; category < settings_category_labels.size(); ++category)
     {
         // A category button selects and focuses its one-based settings page.
@@ -341,6 +348,10 @@ void ConfigMenu::Session::build_settings_menu()
         ButtonOption option = mc_selector_option();
         option.on_click = [this, page]
         {
+            if (page == kPlaceholderSettingsPage)
+            {
+                refresh_placeholder_settings();
+            }
             last_settings_category_ = page - 1;
             active_settings_page_ = page;
             active_main_page_ = 1;
@@ -406,7 +417,7 @@ void ConfigMenu::Session::build_settings_pages()
     Components pages = {make_settings_main_page(), make_profile_page(), make_dependencies_page(),
                         make_identity_page(),      make_console_page(), make_network_page(),
                         make_kernel_page(),        make_build_page(),   make_sources_page(),
-                        make_outputs_page(),       make_image_page()};
+                        make_outputs_page(),       make_image_page(),   make_placeholders_page()};
     settings_pages_ = Container::Tab(std::move(pages), &active_settings_page_);
 }
 

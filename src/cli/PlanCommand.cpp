@@ -106,7 +106,8 @@ int run_plan(const PlanOptions &options)
     }
     const bool uses_mlfs_base = core::profile_uses_mlfs_base(config.profile);
     const std::string host_book = uses_mlfs_base ? config.mlfs_dir : config.lfs_dir;
-    const auto packages = load_configured_packages(config);
+    const auto packages =
+        load_configured_packages(config, load_placeholder_rules(options.rules_path));
     core::BuildPlan plan =
         resolve_plan(packages, config, options.rules_path, options.optional_flags_path);
     copy_system_settings(config, plan.system);

@@ -15,7 +15,81 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace
+{
+/// @brief Checks that configured placeholder values fill book commands.
+///
+/// @details A command runs when all of its placeholders have values and is
+/// otherwise left out and reported; the values change the node hash. Prompt
+/// screens without a command and Kerberos master-key prompts never run.
+///
+/// @throws None.
+void test_configured_placeholders()
+{
+    const std::string page = R"(<sect1 id="filled-page">
+  <title>Filled</title>
+  <sect2 role="package"><para>Package</para></sect2>
+  <sect2 role="installation"><screen><userinput>make install</userinput></screen></sect2>
+  <sect2 role="configuration">
+    <screen role="root"><userinput>usermod -a -G kvm <replaceable>&lt;username&gt;</replaceable></userinput></screen>
+    <screen role="root"><userinput>echo root: <replaceable>&lt;LOGIN&gt;</replaceable> &gt;&gt; /etc/aliases</userinput></screen>
+    <screen role="root"><userinput>systemctl enable wpa_supplicant@<replaceable>wlan0</replaceable></userinput></screen>
+    <screen role="root"><userinput>chown <replaceable>&lt;username&gt;</replaceable> <replaceable>&lt;/path/to/tree&gt;</replaceable></userinput></screen>
+    <screen role="root"><userinput>kdb5_util create -r <replaceable>&lt;EXAMPLE.ORG&gt;</replaceable> -s</userinput></screen>
+    <screen role="root"><userinput><prompt>kadmin.local:</prompt> ktadd host/<replaceable>&lt;EXAMPLE.ORG&gt;</replaceable></userinput></screen>
+  </sect2>
+</sect1>)";
+    const auto commands_of = [](const alfs::core::PackageNode &package)
+    {
+        std::vector<std::string> commands;
+        for (const auto &step : package.steps)
+            commands.insert(commands.end(), step.commands.begin(), step.commands.end());
+        return commands;
+    };
+    const auto load = [&page](std::map<std::string, std::string> replaceables)
+    {
+        auto node = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS, "systemd", "A4",
+                                                   {}, std::move(replaceables))
+                        ->parse_package_xml(page);
+        assert(node.has_value());
+        return *node;
+    };
+
+    const alfs::core::PackageNode unset = load({});
+    assert(commands_of(unset) == std::vector<std::string>{"make install"});
+    assert((unset.manual_placeholders ==
+            std::vector<std::string>{"<username>", "<LOGIN>", "<wlan0>", "</path/to/tree>"}));
+    assert(unset.user_placeholders == unset.manual_placeholders);
+
+    // The loader gets every spelling of a value (PlaceholderRules::values_for()).
+    const alfs::core::PackageNode filled = load({{"<username>", "pkr"},
+                                                 {"<LOGIN>", "pkr"},
+                                                 {"<wlan0>", "wlp2s0"},
+                                                 {"<EXAMPLE.ORG>", "EXAMPLE.HU"}});
+    assert((commands_of(filled) ==
+            std::vector<std::string>{"make install", "usermod -a -G kvm pkr",
+                                     "echo root: pkr >> /etc/aliases",
+                                     "systemctl enable wpa_supplicant@wlp2s0"}));
+    assert(filled.manual_placeholders == std::vector<std::string>{"</path/to/tree>"});
+    assert((filled.user_placeholders ==
+            std::vector<std::string>{"<username>", "<LOGIN>", "<wlan0>", "</path/to/tree>"}));
+
+    const alfs::core::PackageNode other = load({{"<username>", "anna"},
+                                                {"<LOGIN>", "anna"},
+                                                {"<wlan0>", "wlp2s0"},
+                                                {"<EXAMPLE.ORG>", "EXAMPLE.HU"}});
+    assert(filled.compute_node_hash() != unset.compute_node_hash());
+    assert(filled.compute_node_hash() != other.compute_node_hash());
+    // The parse-time placeholder list is not part of the plan's JSON.
+    assert(!nlohmann::json(filled).contains("user_placeholders"));
+}
+} // namespace
 
 /// @brief Verifies XML book traversal order and missing include diagnostics.
 ///
@@ -1930,6 +2004,7 @@ localedef -i en_US -f UTF-8 en_US.UTF-8</userinput></screen>
         }
     }
 
+    test_configured_placeholders();
     std::cout << "Book order test passed!\n";
     return 0;
 }

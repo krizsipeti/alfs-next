@@ -85,6 +85,19 @@ packages = [
     "glfs:mesa"
 ]
 
+# Values for placeholders the books ask the reader for, keyed as the book
+# writes them. A book command runs only when every placeholder in it has a
+# value; otherwise the plan leaves it out and warns. rules/placeholders.toml
+# maps other spellings onto these keys (<LOGIN> and <loginname> are
+# <username>) and gives defaults from [system]: <hostname>, <example.org>
+# (domain_name), <EXAMPLE.ORG>, <belgarath.example.org> (hostname.domain_name).
+# An empty value keeps a default's commands out. Nothing here is guessed:
+# leave a key out to skip its commands. `alfs-builder menu` lists the
+# placeholders of the selected packages under Settings -> Book Placeholders.
+[replaceables]
+# "<username>" = "pkr"    # usermod -a -G lpadmin <username>, /etc/aliases root: <LOGIN>
+# "<wlan0>" = "wlp2s0"    # systemctl enable wpa_supplicant@<wlan0>
+
 # Disk image generation defaults.
 [image]
 output = "./alfs-disk.img"

@@ -4,6 +4,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
+#include "alfs/tui/PlaceholderSettings.hpp"
 #include "alfs/tui/ValueSetting.hpp"
 
 #include <ftxui/component/component.hpp>
@@ -19,7 +20,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -47,6 +50,8 @@ inline const ftxui::Color kMcLightCyan = ftxui::Color::RGB(175, 238, 255);
 inline const ftxui::Decorator kMcPanelBackground = ftxui::bgcolor(kMcBlue);
 /// @brief Light frame decorator of the pages.
 inline const ftxui::Decorator kMcFrame = ftxui::borderStyled(ftxui::LIGHT, kMcBorder);
+/// @brief One-based settings page number of the Book Placeholders page.
+inline constexpr int kPlaceholderSettingsPage = 11;
 
 /// @brief Describes how one dependency reference relates to the current selection.
 struct DependencyStatus
@@ -222,8 +227,10 @@ public:
     /// @brief Builds every component for the given configuration.
     /// @param config Configuration edited by the user.
     /// @param available_packages Parsed packages available for selection.
+    /// @param placeholder_rules Aliases and defaults of book placeholders.
     /// @throws None.
-    Session(core::DistroConfig &config, const std::vector<core::PackageNode> &available_packages);
+    Session(core::DistroConfig &config, const std::vector<core::PackageNode> &available_packages,
+            const core::PlaceholderRules &placeholder_rules);
 
     Session(const Session &) = delete;
     Session &operator=(const Session &) = delete;
@@ -264,6 +271,9 @@ private:
     void apply_optimization_preset();
     void build_settings_back_menus();
     void build_image_controls();
+    void build_placeholder_controls();
+    void refresh_placeholder_settings();
+    [[nodiscard]] core::DistroConfig edited_system_config() const;
     void build_settings_pages();
     ftxui::Component make_settings_main_page();
     ftxui::Component make_profile_page();
@@ -276,6 +286,7 @@ private:
     ftxui::Component make_sources_page();
     ftxui::Component make_outputs_page();
     ftxui::Component make_image_page();
+    ftxui::Component make_placeholders_page();
     ftxui::Component make_settings_page(int page, std::string title, ftxui::Components rows,
                                         std::function<ftxui::Elements()> render_rows);
 
@@ -347,11 +358,13 @@ private:
     bool validate_system_settings(detail::ParsedNumbers &numbers);
     void apply_settings(const detail::ParsedNumbers &numbers);
     void apply_system_settings(const detail::ParsedNumbers &numbers);
+    void apply_placeholder_settings();
     void save_and_exit();
     void cancel_and_exit();
 
     core::DistroConfig &config_;
     const std::vector<core::PackageNode> &available_packages_;
+    const core::PlaceholderRules &placeholder_rules_;
     ftxui::ScreenInteractive screen_ = ftxui::ScreenInteractive::Fullscreen();
     bool saved_ = false;
 
@@ -577,6 +590,20 @@ private:
     ftxui::Component image_cmdline_row_;
     ftxui::Component image_initramfs_checkbox_;
 
+    // Book placeholders of the wanted packages (Book Placeholders page).
+    /// @brief Placeholders listed when the page was last opened, sorted by key.
+    std::vector<PlaceholderSetting> placeholder_settings_;
+    /// @brief Edited value of every key listed so far; the rows point into it.
+    std::map<std::string, std::string> placeholder_values_;
+    /// @brief Book whose default applies to each key listed so far.
+    std::map<std::string, core::BookSource> placeholder_books_;
+    /// @brief Keys whose value the user stored in a dialog.
+    std::set<std::string> placeholder_edited_;
+    /// @brief One value row per listed placeholder.
+    ftxui::Components placeholder_rows_;
+    /// @brief Container holding placeholder_rows_; rebuilt when the page opens.
+    ftxui::Component placeholder_rows_container_;
+
     // Text dialog of value rows (ConfigMenuEdit.cpp).
     bool show_text_modal_ = false;
     std::string text_modal_buffer_;
@@ -606,8 +633,8 @@ private:
     ftxui::Component book_navigation_;
     ftxui::Component settings_main_menu_;
     ftxui::Components settings_category_buttons_;
-    std::array<std::vector<std::string>, 10> settings_back_labels_;
-    std::array<int, 10> settings_back_indexes_ = {};
+    std::array<std::vector<std::string>, 11> settings_back_labels_;
+    std::array<int, 11> settings_back_indexes_ = {};
     ftxui::Components settings_back_menus_;
     ftxui::Component settings_pages_;
     ftxui::Component main_pages_;

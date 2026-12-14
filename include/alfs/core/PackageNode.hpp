@@ -50,6 +50,11 @@ struct PackageNode
     /// @brief Book placeholders (such as `<username>`) whose commands were
     ///        left out because only the user can supply the value.
     std::vector<std::string> manual_placeholders;
+    /// @brief Every book placeholder (as written, such as `<LOGIN>`) the
+    ///        node's commands ask the user for, filled or not; the
+    ///        configurator lists them. Parse-time only: not part of the
+    ///        plan's JSON or the node hash (the filled commands are).
+    std::vector<std::string> user_placeholders;
 
     /// @brief Estimated installed disk space in megabytes.
     double estimated_disk_mb = 0.0;

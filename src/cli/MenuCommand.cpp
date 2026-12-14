@@ -31,8 +31,9 @@ int run_menu(const MenuOptions &options)
     {
         parser::BookFetcher::sync_all(config, false);
     }
-    const auto packages = load_configured_packages(config);
-    if (tui::ConfigMenu::run(config, packages))
+    const core::PlaceholderRules placeholder_rules = load_placeholder_rules(kDefaultRulesPath);
+    const auto packages = load_configured_packages(config, placeholder_rules);
+    if (tui::ConfigMenu::run(config, packages, placeholder_rules))
     {
         config.save_to_file(options.config_path);
         std::cout << "Saved configuration to " << options.config_path << "\n";
