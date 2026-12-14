@@ -14,5 +14,19 @@ public:
     bool uses_material_artifact_pages() const override;
     [[nodiscard]] bool strict_configuration() const override;
     [[nodiscard]] bool runner_fills_placeholder(std::string_view placeholder) const override;
+
+    /// @brief Lists the `multilib` and `ml-<version>` branches and the multilib release tags.
+    /// @param kind Branch or tag.
+    /// @param name Branch or tag name.
+    /// @return True for names of the multilib book.
+    /// @throws None.
+    [[nodiscard]] bool lists_revision_ref(RevisionRefKind kind,
+                                          std::string_view name) const override;
+
+    /// @brief Accepts the multilib release tags `ml-13.1` and `ml-r12.3`.
+    /// @param name Tag name.
+    /// @return True for a multilib release tag.
+    /// @throws None.
+    [[nodiscard]] bool is_release_tag(std::string_view name) const override;
 };
 } // namespace alfs::parser

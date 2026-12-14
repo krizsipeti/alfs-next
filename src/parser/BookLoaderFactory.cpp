@@ -13,13 +13,11 @@
 namespace alfs::parser
 {
 
-namespace
-{
 /// @brief Creates the parsing policy of a book.
 /// @param book Book source.
 /// @return The book's policy.
 /// @throws std::invalid_argument If the book source is unknown.
-std::unique_ptr<const BookPolicy> make_policy(core::BookSource book)
+std::unique_ptr<const BookPolicy> make_book_policy(core::BookSource book)
 {
     switch (book)
     {
@@ -38,7 +36,6 @@ std::unique_ptr<const BookPolicy> make_policy(core::BookSource book)
     }
     throw std::invalid_argument("Unknown book source");
 }
-} // namespace
 
 /// @brief Creates a loader for one book.
 /// @param book Book source.
@@ -52,7 +49,7 @@ std::unique_ptr<BookLoader> make_book_loader(core::BookSource book, std::string 
                                              std::string paper_size, LocaleSelection locales,
                                              std::map<std::string, std::string> replaceables)
 {
-    return std::make_unique<BookLoader>(make_policy(book), std::move(init_system),
+    return std::make_unique<BookLoader>(make_book_policy(book), std::move(init_system),
                                         std::move(paper_size), std::move(locales),
                                         std::move(replaceables));
 }

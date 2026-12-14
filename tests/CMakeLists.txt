@@ -10,6 +10,10 @@ target_link_libraries(test_config PRIVATE alfs_core)
 target_compile_definitions(test_config PRIVATE ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME ConfigTest COMMAND test_config)
 
+add_executable(test_book_refs test_book_refs.cpp)
+target_link_libraries(test_book_refs PRIVATE alfs_core)
+add_test(NAME BookRefsTest COMMAND test_book_refs)
+
 add_executable(test_book_order test_book_order.cpp)
 target_link_libraries(test_book_order PRIVATE alfs_core)
 add_test(NAME BookOrderTest COMMAND test_book_order)

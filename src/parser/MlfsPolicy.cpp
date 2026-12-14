@@ -53,4 +53,26 @@ bool MlfsPolicy::runner_fills_placeholder(std::string_view placeholder) const
     return placeholder == "<xxx>";
 }
 
+/// @brief Lists the `multilib` and `ml-<version>` branches and the multilib release tags.
+/// @param kind Branch or tag.
+/// @param name Branch or tag name.
+/// @return True for names of the multilib book.
+/// @throws None.
+bool MlfsPolicy::lists_revision_ref(RevisionRefKind kind, std::string_view name) const
+{
+    if (kind == RevisionRefKind::Tag)
+    {
+        return is_release_tag(name);
+    }
+    return name == "multilib" || is_release_name(name, "ml-");
+}
+
+/// @brief Accepts the multilib release tags `ml-13.1` and `ml-r12.3`.
+/// @param name Tag name.
+/// @return True for a multilib release tag.
+/// @throws None.
+bool MlfsPolicy::is_release_tag(std::string_view name) const
+{
+    return is_release_name(name, "ml-") || is_release_name(name, "ml-r");
+}
 } // namespace alfs::parser

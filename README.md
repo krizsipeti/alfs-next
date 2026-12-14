@@ -181,6 +181,25 @@ records the commit of each book in `book_revisions` (also written to
 blfs_revision = "12.2"      # a tag
 lfs_revision = "4f1c2d9e"   # a commit
 ```
+
+In `menu`, Enter on a revision row opens a picker instead of a text field.
+It first offers the configured branch (no pin), the commit checked out now,
+the newest release tag of the book, MLFS's `multilib` branch, lists of
+branches, tags, and the latest 50 commits, a typed value, and "Fetch now".
+The lists show the newest entries first with their dates (commits also with
+their subject), 50 at a time with "Show 50 more...", and narrow down as you
+type a name, hash, or subject. Each book lists only its useful branches and
+tags (for LFS: `trunk`, release branches such as `12.4`, and tags such as
+`r12.4`); "Show all" lists the rest. Every value, typed ones included, must
+resolve to a commit of the local checkout (`→ a1b2c3d (2026-12-10) Subject`
+appears under the field); otherwise the picker says to run fetch. The row
+then shows what the pin resolves to, such as `r12.4 → 4f3e2a1 (2025-08-31)`,
+and `⚠ checkout differs, run fetch` until `fetch` checks it out. "Fetch now"
+(also F5 in a list) fetches the book's branches and tags in the background
+without moving the checkout. The menu reads a checkout only when a picker
+opens, so it starts quickly and works offline; a book without a checkout
+offers only the configured branch and a typed value.
+
 Alternatively, `menu` opens the interactive package selector; `--fetch-books`
 fetches missing books first:
 

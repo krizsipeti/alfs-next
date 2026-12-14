@@ -5,6 +5,7 @@
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
 #include "alfs/tui/PlaceholderSettings.hpp"
+#include "alfs/tui/RevisionPicker.hpp"
 #include "alfs/tui/ValueSetting.hpp"
 
 #include <ftxui/component/component.hpp>
@@ -25,6 +26,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -304,6 +306,24 @@ private:
     ftxui::Element render_text_dialog(ftxui::Element base_ui);
     void build_layout();
 
+    // Book revision picker (ConfigMenuRevision.cpp).
+    ftxui::Component make_revision_row(std::size_t book);
+    [[nodiscard]] std::string revision_row_status(std::size_t book);
+    void open_revision_picker(std::size_t book, const ftxui::Component &trigger);
+    void show_revision_types(bool keep_selection);
+    void apply_revision_type(int index);
+    bool store_revision(const std::string &value);
+    void open_revision_custom();
+    void open_revision_list(parser::RevisionRefKind kind);
+    void load_revision_refs();
+    void apply_revision_row();
+    void close_revision_list(bool back_to_types);
+    bool handle_revision_list(const ftxui::Event &event);
+    bool move_revision_selection(const ftxui::Event &event);
+    ftxui::Element render_revision_list(ftxui::Element base_ui);
+    void start_revision_fetch();
+    void finish_revision_fetch(std::size_t book, const std::string &error);
+
     // Package browser rendering (ConfigMenuBrowser.cpp).
     ftxui::Element render_package_page(std::size_t book_index,
                                        const ftxui::Component &package_menu);
@@ -373,6 +393,8 @@ private:
     std::string base_book_error_;
     ftxui::ScreenInteractive screen_ = ftxui::ScreenInteractive::Fullscreen();
     bool saved_ = false;
+    /// @brief Runs "Fetch now"; declared after screen_ so it is joined first.
+    std::jthread revision_fetch_thread_;
 
     // Screen state.
     /// @brief The inspector follows the terminal width (shown from 100 columns)
@@ -560,6 +582,28 @@ private:
     ftxui::Component architecture_row_;
     ftxui::Component custom_file_row_;
     std::array<ftxui::Component, 5> book_revision_rows_;
+
+    // Book revision picker state.
+    /// @brief Book (LFS, MLFS, BLFS, GLFS, SLFS order) whose picker is open.
+    std::size_t revision_book_ = 0;
+    ftxui::Component revision_trigger_;
+    RevisionCatalog revision_catalog_;
+    /// @brief Policy of the open book; picks the listed branches and tags.
+    std::unique_ptr<const parser::BookPolicy> revision_policy_;
+    std::vector<RevisionTypeEntry> revision_types_;
+    /// @brief Whether the shared choice dialog shows the revision type list.
+    bool revision_types_open_ = false;
+    RevisionList revision_list_;
+    bool show_revision_list_ = false;
+    int selected_revision_row_ = 0;
+    ftxui::Component revision_filter_input_;
+    /// @brief Fetch progress or the last error, shown in the revision dialogs.
+    std::string revision_message_;
+    bool revision_fetching_ = false;
+    /// @brief Cached row status and the pin it was computed for.
+    std::array<std::string, 5> revision_status_{};
+    std::array<std::string, 5> revision_status_pin_{};
+    std::array<bool, 5> revision_status_ready_{};
     ftxui::Component jobs_row_;
     ftxui::Component cache_dir_row_;
     ftxui::Component source_cache_dir_row_;
@@ -623,6 +667,10 @@ private:
     std::shared_ptr<ValueSetting> text_modal_setting_;
     ftxui::Component text_modal_trigger_;
     ftxui::Component text_modal_input_;
+    /// @brief Typed text the cached preview line belongs to.
+    std::string text_modal_preview_input_;
+    std::string text_modal_preview_;
+    bool text_modal_preview_ready_ = false;
 
     // Package browser.
     PackageBrowserState browser_{available_packages_, config_.selected_packages,

@@ -2,6 +2,7 @@
 
 #include "alfs/core/BookSource.hpp"
 #include "alfs/parser/BookLoader.hpp"
+#include "alfs/parser/BookPolicy.hpp"
 
 #include <map>
 #include <memory>
@@ -9,6 +10,13 @@
 
 namespace alfs::parser
 {
+
+/// @brief Creates the policy of one book, for parsing and for its revision picker.
+///
+/// @param book Book source.
+/// @return The book's policy.
+/// @throws std::invalid_argument If the book source is unknown.
+[[nodiscard]] std::unique_ptr<const BookPolicy> make_book_policy(core::BookSource book);
 
 /// @brief Creates a loader for one book.
 ///

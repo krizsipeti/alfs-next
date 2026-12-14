@@ -585,8 +585,22 @@ ftxui::Element render_value_row(const ValueSetting &setting, bool focused)
     {
         value_element = text("(not set)") | color(focused ? Color::Red : Color::RedLight) | bold;
     }
-    Element row = hbox({text(label), value_element, filler()}) |
-                  color(focused ? Color::Black : Color::White) |
+    Elements parts = {text(label), value_element};
+    if (setting.status)
+    {
+        if (const std::string status = setting.status(); !status.empty())
+        {
+            Color status_color =
+                status.find("⚠") != std::string::npos ? Color::Yellow : Color::GrayLight;
+            if (focused)
+            {
+                status_color = Color::Black;
+            }
+            parts.push_back(text("  " + status) | color(status_color));
+        }
+    }
+    parts.push_back(filler());
+    Element row = hbox(std::move(parts)) | color(focused ? Color::Black : Color::White) |
                   bgcolor(focused ? kMcCyan : kMcBlue) | xflex;
     if (focused)
     {

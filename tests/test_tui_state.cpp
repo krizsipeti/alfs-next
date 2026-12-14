@@ -3,8 +3,10 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/PlaceholderRules.hpp"
+#include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
 #include "alfs/tui/PlaceholderSettings.hpp"
+#include "alfs/tui/RevisionPicker.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -129,6 +131,67 @@ void test_base_book_tab()
     assert(mlfs_state.book_source(0) == BookSource::MLFS);
 }
 
+/// @brief Checks the revision picker's type list and its filtered, paged lists.
+/// @throws std::invalid_argument If a book source is unknown.
+void test_revision_picker()
+{
+    using namespace alfs::tui;
+    using alfs::parser::RevisionRef;
+    using alfs::parser::RevisionRefKind;
+    const auto mlfs = alfs::parser::make_book_policy(alfs::core::BookSource::MLFS);
+
+    // Without a checkout only the empty value and a typed value are offered.
+    const std::vector<RevisionTypeEntry> offline =
+        revision_type_entries(RevisionCatalog{}, *mlfs, "multilib branch", "multilib");
+    assert(offline.size() == 2 && offline[0].action == RevisionAction::ConfiguredBranch);
+    assert(offline[1].action == RevisionAction::Custom);
+
+    RevisionCatalog catalog;
+    catalog.checkout = true;
+    catalog.head = RevisionRef{
+        .name = "abc1234", .hash = std::string(40, 'a'), .date = "2026-12-01", .subject = "Head"};
+    catalog.branches = {{"xry111/multilib", std::string(40, 'b'), "2026-12-02", ""},
+                        {"multilib", std::string(40, 'c'), "2026-11-21", ""}};
+    catalog.tags = {{"ml-12.0rc1", std::string(40, 'd'), "2026-10-01", ""},
+                    {"ml-13.1", std::string(40, 'e'), "2026-09-01", ""}};
+    const std::vector<RevisionTypeEntry> types =
+        revision_type_entries(catalog, *mlfs, "multilib branch", "multilib");
+    assert(types[1].value == std::string(12, 'a'));
+    assert(types[2].value == "ml-13.1" && types[3].value == "multilib");
+    assert(types[4].row.value == "Branch... (1)" && types[5].row.value == "Tag... (1)");
+    assert(types.back().action == RevisionAction::Fetch);
+    assert(format_revision_types(types).size() == types.size());
+    assert(initial_revision_type(types, "") == 0 && initial_revision_type(types, "ml-13.1") == 2);
+    assert(types.at(static_cast<std::size_t>(initial_revision_type(types, "other"))).action ==
+           RevisionAction::Custom);
+
+    RevisionList tags;
+    tags.kind = RevisionRefKind::Tag;
+    tags.refs = catalog.tags;
+    rebuild_revision_list(tags, *mlfs);
+    assert(tags.shown.size() == 1 && tags.actions.back().kind == RevisionRowKind::ShowAll);
+    tags.show_all = true;
+    tags.filter = "RC1";
+    rebuild_revision_list(tags, *mlfs);
+    assert(tags.shown.size() == 1 && tags.shown[0].name == "ml-12.0rc1");
+    assert(tags.actions.size() == 1);
+
+    RevisionList commits;
+    commits.kind = RevisionRefKind::Commit;
+    for (int index = 0; index < 60; ++index)
+    {
+        commits.refs.push_back({"c" + std::to_string(index), std::string(40, 'f'), "2026-01-01",
+                                "Change " + std::to_string(index)});
+    }
+    rebuild_revision_list(commits, *mlfs);
+    assert(commits.shown.size() == alfs::parser::kRevisionPageSize);
+    assert(commits.actions.back().kind == RevisionRowKind::ShowMore);
+    assert(commits.rows[0].find("Change 0") != std::string::npos);
+    assert(revision_pin_value(RevisionRefKind::Commit, commits.shown[0]) == std::string(12, 'f'));
+    commits.limit += alfs::parser::kRevisionPageSize;
+    rebuild_revision_list(commits, *mlfs);
+    assert(commits.shown.size() == 60 && commits.actions.back().kind == RevisionRowKind::Ref);
+}
 } // namespace
 
 /// @brief Verifies package browser tree, filtering, selection, and closure behavior.
@@ -140,6 +203,7 @@ int main()
     using namespace alfs::core;
     using namespace alfs::tui;
     test_base_book_tab();
+    test_revision_picker();
 
     const std::vector<std::pair<std::string, ProfileComponents>> profile_cases = {
         {"lfs", {"lfs", "base"}},        {"mlfs", {"mlfs", "base"}}, {"blfs-lfs", {"lfs", "blfs"}},

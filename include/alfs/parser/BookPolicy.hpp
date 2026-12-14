@@ -2,6 +2,7 @@
 
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/parser/BookRefs.hpp"
 
 #include <filesystem>
 #include <string>
@@ -75,6 +76,37 @@ public:
     [[nodiscard]] virtual std::string_view canonical_section_role(std::string_view role) const
     {
         return role;
+    }
+
+    /// @brief Tells whether the revision picker lists a branch or tag before "Show all".
+    ///
+    /// @details The default keeps `trunk`, `stable`, release branches such as
+    /// `12.4`, and release tags (is_release_tag()); work and personal
+    /// branches, release candidates, and generated tags stay hidden.
+    ///
+    /// @param kind RevisionRefKind::Branch or RevisionRefKind::Tag.
+    /// @param name Branch name without `origin/`, or tag name.
+    /// @return True when the name is listed by default.
+    /// @throws None.
+    [[nodiscard]] virtual bool lists_revision_ref(RevisionRefKind kind, std::string_view name) const
+    {
+        if (kind == RevisionRefKind::Tag)
+        {
+            return is_release_tag(name);
+        }
+        return name == "trunk" || name == "stable" || is_release_name(name, "");
+    }
+
+    /// @brief Tells whether a tag marks a stable release of the book.
+    ///
+    /// @details The default accepts `r12.4` and `12.4`.
+    ///
+    /// @param name Tag name.
+    /// @return True for a release tag; the newest one is offered as "Latest release tag".
+    /// @throws None.
+    [[nodiscard]] virtual bool is_release_tag(std::string_view name) const
+    {
+        return is_release_name(name, "r") || is_release_name(name, "");
     }
 };
 

@@ -137,6 +137,7 @@ void ConfigMenu::Session::apply_selection_modal_choice()
 void ConfigMenu::Session::close_selection_modal()
 {
     show_selection_modal_ = false;
+    revision_types_open_ = false;
     selection_modal_apply_ = {};
     const Component trigger = selection_modal_trigger_;
     selection_modal_trigger_ = nullptr;
@@ -449,6 +450,7 @@ void ConfigMenu::Session::build_layout()
         Container::Vertical({book_navigation_, main_pages_, Maybe(search_box_, &show_search_modal_),
                              Maybe(selection_modal_events_, &show_selection_modal_),
                              Maybe(text_modal_input_, &show_text_modal_),
+                             Maybe(revision_filter_input_, &show_revision_list_),
                              Container::Horizontal({btn_save_, btn_quit_})});
 }
 } // namespace alfs::tui

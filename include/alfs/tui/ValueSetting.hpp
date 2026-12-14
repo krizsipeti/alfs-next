@@ -50,6 +50,10 @@ struct ValueSetting
     ValueValidator validate{};
     /// @brief Runs after a new value is stored.
     std::function<void()> on_change{};
+    /// @brief Optional text shown after the value in the row, such as a resolved commit.
+    std::function<std::string()> status{};
+    /// @brief Optional line shown under the text field for the typed value.
+    std::function<std::string(std::string_view)> preview{};
     // NOLINTEND(readability-redundant-member-init)
 };
 

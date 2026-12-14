@@ -121,6 +121,7 @@ void ConfigMenu::Session::open_text_modal(const std::shared_ptr<ValueSetting> &s
     text_modal_buffer_ = *setting->value;
     text_modal_cursor_ = static_cast<int>(text_modal_buffer_.size());
     text_modal_error_.clear();
+    text_modal_preview_ready_ = false;
     show_text_modal_ = true;
     text_modal_input_->TakeFocus();
 }
@@ -214,6 +215,20 @@ Element ConfigMenu::Session::render_text_dialog(Element base_ui)
     }
     rows.push_back(hbox({text(" > ") | color(Color::Yellow), text_modal_input_->Render() | flex}) |
                    bgcolor(kMcInputRecessed));
+    if (setting != nullptr && setting->preview)
+    {
+        // Cached per typed text: the preview may ask Git.
+        if (text_modal_preview_input_ != text_modal_buffer_ || !text_modal_preview_ready_)
+        {
+            text_modal_preview_input_ = text_modal_buffer_;
+            text_modal_preview_ = setting->preview(trim_blanks(text_modal_buffer_));
+            text_modal_preview_ready_ = true;
+        }
+        if (!text_modal_preview_.empty())
+        {
+            rows.push_back(text(" " + text_modal_preview_) | color(Color::GreenLight));
+        }
+    }
     if (!text_modal_error_.empty())
     {
         rows.push_back(text(" " + text_modal_error_) | color(Color::RedLight) | bold);
