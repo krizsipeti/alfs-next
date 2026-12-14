@@ -198,7 +198,7 @@ Element ConfigMenu::Session::render_selection_dialog(Element base_ui)
                         color(Color::Black) | bold,
                     filler()}),
               separator() | color(kMcBorder) | bgcolor(kMcBlue),
-              selection_modal_events_->Render() | vscroll_indicator | frame | flex,
+              selection_modal_events_->Render() | vscroll_indicator | yframe | flex,
               separator() | color(kMcBorder) | bgcolor(kMcBlue),
               text(" Enter Select  |  Esc / q Cancel ") | color(Color::Yellow)}) |
         borderStyled(LIGHT, kMcBorder) | bgcolor(kMcBlue) |

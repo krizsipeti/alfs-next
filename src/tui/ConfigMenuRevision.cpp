@@ -510,7 +510,7 @@ Element ConfigMenu::Session::render_revision_list(Element base_ui)
         hbox({text(" Filter: ") | color(Color::Yellow), revision_filter_input_->Render() | flex}) |
             bgcolor(kMcInputRecessed),
         separator() | color(kMcBorder) | bgcolor(kMcBlue),
-        vbox(std::move(entries)) | vscroll_indicator | frame | flex,
+        vbox(std::move(entries)) | vscroll_indicator | yframe | flex,
         separator() | color(kMcBorder) | bgcolor(kMcBlue)};
     if (!revision_message_.empty())
     {
