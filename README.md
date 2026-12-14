@@ -221,8 +221,8 @@ by selecting `lfs` or `mlfs`:
 ### Run commands from the menu
 
 The `7:COMMANDS` tab runs `alfs-builder` subcommands without remembering their
-options. It offers `fetch`, `check`, `doctor`, `plan`, and `build`; the other
-commands follow. The left column lists the commands; `Enter` opens the selected
+options. It offers `fetch`, `check`, `doctor`, `plan`, `build`, `status`, and
+`report`; the other commands follow. The left column lists the commands; `Enter` opens the selected
 command's form, which is generated from the same description the command line
 uses (`core::CommandSpec`), so the form and `--help` always agree. Common
 options are shown, advanced ones (such as `--config`) are folded under
@@ -259,6 +259,34 @@ output. The command list marks the saved plan (the `--out` directory) as
 `unreadable`, and the `plan` form lists why it is stale (`distro.toml changed`,
 `rule files changed`, a book that moved to another commit, was fetched after
 the plan, or is gone) with the plan's totals.
+
+#### Status and report views
+
+`status` and `report` show their result as a table instead of text (`Tab`
+switches to the plain output and back); their forms show `--plan`, `--rootfs`,
+`--logs` (and `--test-level` for `status`) first.
+
+- The status view shows the setup phases recorded in the checkpoint (`✓` done,
+  `·` pending), the counts of packages that are up to date, to build, and to
+  rebuild, the remaining estimated SBU and disk space, and the next package.
+  The table lists each package with its `--resume` action (`✓` up to date,
+  `·` build, `↻` rebuild) and the reasons, such as a changed dependency or the
+  completed units of a grouped recipe. It starts with the packages still to
+  build (all of them when nothing is left); `f` switches between those and
+  every package.
+- The report view shows packages completed out of the total, the total time,
+  the measured 1 SBU baseline, estimated against measured SBU and disk space,
+  and the largest peak memory. The table has, per package, the state icon, the
+  estimated and measured SBU, their ratio (yellow above 1.1, red above 1.5,
+  green below 0.9), the time, the estimated disk space, the measured rootfs
+  change, and the peak memory. `o` sorts by plan order, time, peak memory, SBU
+  ratio, or disk growth; `f` shows only measured packages.
+
+In both views `Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End` select a package,
+`Enter` or `l` opens its log (`<logs>/packages/<node>.log`) in `$PAGER`, and
+`r` runs the command again (the selected row is kept). On the build dashboard,
+`v` runs `report` for the followed build's plan, rootfs, and logs once the
+build is no longer running.
 
 #### Build from the menu
 
@@ -1105,6 +1133,8 @@ Every event has these fields:
 | `step` | `id` (stable within the command), `label`, `status` (`running`, `ok`, `warning`, `failed`, `skipped`), `detail` | When a unit of work changes state; `doctor` writes one per host check (`<feature>/<label>`), `fetch` one per book (`book/<NAME>`), `check` one for the script (`host-requirements/<BOOK>`), and `plan` one per phase (`fetch`, `books`, `resolve`, `host-setup`, `write`) |
 | `progress` | `done`, `total`, `node_id`, `step`, `elapsed_seconds`, optional `eta_seconds` | Units done out of the total: `fetch` counts books (`step` `fetch`, `node_id` the book); `build` writes its progress (packages, current step, SBU-based ETA) when a package starts or ends and when its step changes |
 | `summary` | `title`, `items` (array of `label`/`value` objects), `warnings` (array of strings) | Once, near the end, with the result of the command; `plan` writes its totals and warnings |
+| `build_status` | `report`: `distro_name`, `profile`, `target_arch`, `init_system`, `checkpoint_exists`, `host_requirements_passed`, `bootstrap_completed`, `chroot_setup_completed`, `system_config_completed`, `total`, `skip_count`, `build_count`, `rebuild_count`, `total_estimated_sbu`, `remaining_estimated_sbu`, `total_estimated_disk_mb`, `remaining_estimated_disk_mb`, `next_node` (empty when nothing is left), `nodes` (array of `id`, `name`, `action` (`skip`, `build`, `rebuild`), `reasons`, and for grouped recipes `completed_units`, `total_units`) | Once, by `status`, after the text report |
+| `build_report` | `report`: `distro_name`, `profile`, `target_arch`, `init_system`, `measured_sbu_seconds` (0 before the baseline is measured), `completed_count`, `total_count`, `total_elapsed_seconds`, `total_estimated_sbu`, `total_actual_sbu`, `total_estimated_disk_mb`, `total_actual_disk_mb`, `max_peak_rss_kb`, `max_peak_rss_node`, `nodes` and `slowest_nodes` (arrays of `id`, `name`, `status` (`completed`, `failed`, `building`, `pending`), `estimated_sbu`, `actual_sbu`, `elapsed_seconds`, `estimated_disk_mb`, `actual_disk_delta_mb`, `peak_rss_kb`); a measurement that is not available is `null` | Once, by `report`, after the text report |
 | `finished` | `exit_code`, `status` (`ok` or `failed`) | Last, with the exit code the process returns |
 
 `build` also writes:

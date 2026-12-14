@@ -31,7 +31,9 @@ enum class DashboardAction : std::uint8_t
     Resume,
     /// @brief Rebuild only the failed package: the followed build's command with `--resume` and
     ///        `--break-at` the package after it.
-    Retry
+    Retry,
+    /// @brief Run `report` for the followed build's plan, rootfs, and logs.
+    Report
 };
 
 /// @brief Live view of a detached `build`: progress, packages, log tail, and controls.

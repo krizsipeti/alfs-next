@@ -2,9 +2,12 @@
 // Internal to src/tui: the Commands tab of the configurator.
 #include "alfs/core/Config.hpp"
 #include "alfs/core/PlanInputs.hpp"
+#include "alfs/runner/BuildReport.hpp"
+#include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/JobRunner.hpp"
 #include "alfs/tui/BuildPreflight.hpp"
 #include "alfs/tui/CommandForm.hpp"
+#include "alfs/tui/ReportViews.hpp"
 
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -61,7 +64,9 @@ enum class RunPrompt : std::uint8_t
 /// `alfs-builder --events fd:3 <command> ...` as a child process through
 /// `runner::JobRunner`; the page never runs a command in-process. The output
 /// panel shows the live output, the status, and the `step` events, a command's
-/// `summary` event (totals and a scrollable warning list), and Stop sends
+/// `summary` event (totals and a scrollable warning list), the `build_status`
+/// and `build_report` events of `status` and `report` as tables (filter, sort,
+/// open a package log; CommandsPageReport.cpp), and Stop sends
 /// `SIGINT` (then `SIGTERM`). A command that reads the menu's `distro.toml`
 /// offers to save the menu's settings first. The page also shows whether the
 /// build plan is fresh (`core::check_plan_freshness`). Destroying the page
@@ -156,6 +161,22 @@ private:
     [[nodiscard]] bool build_selected() const;
     ftxui::Element render_preflight() const;
     ftxui::Element render_picker(ftxui::Element base) const;
+    // Status and report views (CommandsPageReport.cpp).
+    bool load_result_view();
+    [[nodiscard]] bool has_result_view() const;
+    [[nodiscard]] std::string result_view_name() const;
+    ftxui::Element render_result_view(int rows);
+    ftxui::Element render_status_view(int rows);
+    ftxui::Element render_report_view(int rows);
+    ftxui::Element render_view_rows(ftxui::Elements rows, int height);
+    [[nodiscard]] ftxui::Element render_result_footer() const;
+    [[nodiscard]] std::vector<std::pair<std::string, std::string>> result_key_hints() const;
+    bool handle_view_key(const ftxui::Event &event);
+    void move_view_cursor(const ftxui::Event &event);
+    [[nodiscard]] std::size_t view_row_count() const;
+    [[nodiscard]] std::optional<std::string> view_selected_node() const;
+    void open_selected_log();
+    void run_report_for_build();
     bool handle_list_key(const ftxui::Event &event);
     bool handle_form_key(const ftxui::Event &event);
     bool handle_output_key(const ftxui::Event &event);
@@ -205,10 +226,24 @@ private:
     int output_rows_ = 10;
     /// @brief Whether the finished job's outcome was handled by `poll`.
     bool job_handled_ = true;
-    /// @brief Whether the panel shows the `summary` event instead of the output.
+    /// @brief Whether the panel shows the summary, status, or report view instead of the output.
     bool show_summary_ = false;
     /// @brief Summary rows scrolled from the top.
     std::size_t summary_scroll_ = 0;
+
+    // Status and report views of the last successful `status` or `report` run.
+    std::optional<runner::BuildStatusReport> status_view_;
+    std::optional<runner::BuildReport> report_view_;
+    StatusFilter status_filter_ = StatusFilter::Pending;
+    ReportSort report_sort_ = ReportSort::PlanOrder;
+    bool report_measured_only_ = false;
+    /// @brief Selected row of the view and the first row shown.
+    std::size_t view_cursor_ = 0;
+    std::size_t view_first_ = 0;
+    /// @brief Rows of the view's table at the last render, for paging.
+    std::size_t view_rows_ = 10;
+    /// @brief `--logs` of the last run, for opening a package log.
+    std::string job_log_dir_;
 
     // Build plan freshness, checked when the page is drawn after a change.
     std::optional<core::PlanFreshness> plan_freshness_;

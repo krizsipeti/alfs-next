@@ -4,6 +4,7 @@
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/BuildReport.hpp"
+#include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/BuildTreeKeeper.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
@@ -15,7 +16,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
@@ -96,23 +96,6 @@ std::size_t remove_obsolete_libtool_archives(const std::filesystem::path &rootfs
         }
     }
     return removed_count;
-}
-
-/// @brief Creates a safe filename component from a package identifier.
-///
-/// @param node_id Package identifier to sanitize.
-/// @return A filename containing only alphanumeric characters, hyphens, and underscores.
-std::string sanitize_package_id(std::string_view node_id)
-{
-    std::string result;
-    result.reserve(node_id.size());
-    for (const unsigned char character : node_id)
-    {
-        result.push_back(std::isalnum(character) != 0 || character == '-' || character == '_'
-                             ? static_cast<char>(character)
-                             : '-');
-    }
-    return result.empty() ? "package" : result;
 }
 
 /// @brief Prints the final lines of a package log after a failed command.
@@ -339,8 +322,7 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     run.rootfs_bytes_before =
         rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope_);
     run.start = std::chrono::steady_clock::now();
-    run.package_log_path =
-        opts_.log_dir / "packages" / (sanitize_package_id(node.node_id) + ".log");
+    run.package_log_path = package_log_path(opts_.log_dir, node.node_id);
     {
         std::ofstream package_log(run.package_log_path, std::ios::trunc);
         if (!package_log)
@@ -375,7 +357,7 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     if (persist_environment)
     {
         env_state_cleanup_guard.emplace(opts_.sources_dir /
-                                        (".alfs-env-" + sanitize_package_id(node.node_id) + ".sh"));
+                                        (".alfs-env-" + package_file_id(node.node_id) + ".sh"));
     }
     const bool succeeded = run.has_resume_units ? run_resume_units(run, persist_environment)
                                                 : run_package_session(run);
@@ -707,7 +689,7 @@ bool Executor::PlanRun::run_resume_units(NodeRun &run, bool persist_environment)
 {
     const core::PackageNode &node = run.node;
     const std::filesystem::path env_state_host_path =
-        opts_.sources_dir / (".alfs-env-" + sanitize_package_id(node.node_id) + ".sh");
+        opts_.sources_dir / (".alfs-env-" + package_file_id(node.node_id) + ".sh");
     const std::string env_state_sandbox_path =
         node.context == core::ExecContext::HostCrossUser
             ? env_state_host_path.string()

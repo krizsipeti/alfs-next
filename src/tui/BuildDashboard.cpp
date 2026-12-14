@@ -355,6 +355,10 @@ DashboardAction BuildDashboard::handle_event(
     {
         return DashboardAction::Retry;
     }
+    else if (event == Event::Character('v') && !running())
+    {
+        return DashboardAction::Report;
+    }
     else if (event == Event::Character('l') && open_in_pager)
     {
         open_in_pager(log_to_show());
@@ -389,8 +393,11 @@ std::vector<std::pair<std::string, std::string>> BuildDashboard::key_hints() con
                 {"l", "Open log"}, {"Up/Down", "Package"},
                 {"End", "Follow"}, {"Esc", "Back (keeps running)"}};
     }
-    std::vector<std::pair<std::string, std::string>> hints = {
-        {"r", "Resume"}, {"l", "Open log"}, {"Up/Down", "Package"}, {"Esc", "Back"}};
+    std::vector<std::pair<std::string, std::string>> hints = {{"r", "Resume"},
+                                                              {"l", "Open log"},
+                                                              {"v", "Report"},
+                                                              {"Up/Down", "Package"},
+                                                              {"Esc", "Back"}};
     if (view().state == BuildRunState::Failed || view().state == BuildRunState::Interrupted)
     {
         hints.insert(hints.begin(), {"t", "Retry"});

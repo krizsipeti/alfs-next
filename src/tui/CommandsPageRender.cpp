@@ -356,14 +356,18 @@ Element CommandsPage::render_option_value(std::size_t option) const
 /// @throws None.
 Element CommandsPage::render_output(int height)
 {
-    const int rows = std::max(3, height - kOutputChromeRows);
+    // The command line wraps when it is wider than the panel.
+    const int width = std::max(20, Terminal::Size().dimx - 2);
+    const int command_rows =
+        static_cast<int>((job_command_line_.size() + 3 + static_cast<std::size_t>(width) - 1) /
+                         static_cast<std::size_t>(width));
+    const int rows = std::max(3, height - kOutputChromeRows - std::max(0, command_rows - 1));
     output_rows_ = rows; // paging uses the last rendered height
-    if (show_summary_ && job_ && job_->last_event("summary"))
+    if (show_summary_ && has_result_view())
     {
-        return vbox({render_output_header(), separator() | color(kMcBorder), render_summary(rows),
-                     separator() | color(kMcBorder),
-                     hbox({text(" Summary of the run") | color(kMcLightCyan), filler(),
-                           text("Tab shows the output ") | dim})});
+        return vbox({render_output_header(), separator() | color(kMcBorder),
+                     render_result_view(rows), separator() | color(kMcBorder),
+                     render_result_footer()});
     }
     const std::vector<runner::OutputLine> lines =
         job_ ? job_->lines() : std::vector<runner::OutputLine>{};
@@ -657,19 +661,16 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
     }
     if (show_output_ && show_summary_)
     {
-        return {{"Up/Down", "Scroll"},
-                {"PgUp/PgDn", "Page"},
-                {"Tab", "Output"},
-                {"Esc", "Back to form"}};
+        return result_key_hints();
     }
     if (show_output_)
     {
         std::vector<std::pair<std::string, std::string>> hints = {
             {"s", "Stop"},     {"Up/Down", "Scroll"}, {"PgUp/PgDn", "Page"},
             {"End", "Follow"}, {"r", "Run again"},    {"Esc", "Back to form"}};
-        if (job_ && job_->last_event("summary"))
+        if (has_result_view())
         {
-            hints.insert(hints.begin() + 1, {"Tab", "Summary"});
+            hints.insert(hints.begin() + 1, {"Tab", result_view_name()});
         }
         return hints;
     }

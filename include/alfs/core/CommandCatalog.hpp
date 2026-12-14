@@ -55,6 +55,16 @@ inline constexpr std::string_view kPlanNodePicker = "plan-node";
 /// @throws None.
 [[nodiscard]] const CommandSpec &build_command_spec();
 
+/// @brief Describes `alfs-builder status`.
+/// @return Static description; common options: plan, rootfs, logs, test-level.
+/// @throws None.
+[[nodiscard]] const CommandSpec &status_command_spec();
+
+/// @brief Describes `alfs-builder report`.
+/// @return Static description; common options: plan, rootfs, logs.
+/// @throws None.
+[[nodiscard]] const CommandSpec &report_command_spec();
+
 /// @brief Lists the subcommands described by a `CommandSpec`, in menu order.
 /// @return Pointers to the static descriptions; never null.
 /// @throws None.

@@ -291,6 +291,10 @@ bool CommandsPage::handle_dashboard_key(const Event &event)
     {
         show_dashboard_ = false;
     }
+    else if (action == DashboardAction::Report)
+    {
+        run_report_for_build();
+    }
     else if (action == DashboardAction::Resume || action == DashboardAction::Retry)
     {
         const runner::BuildView &build = dashboard_->view();

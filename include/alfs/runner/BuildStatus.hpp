@@ -119,6 +119,21 @@ struct BuildStatusReport
 [[nodiscard]] BuildStatusReport inspect_build_status(const core::BuildPlan &plan,
                                                      const BuildOptions &opts);
 
+/// @brief Creates the filename component `build` uses for a package identifier.
+/// @param node_id Package node identifier, such as `lfs:binutils-pass1`.
+/// @return The identifier with every character other than letters, digits, `-`, and `_`
+///         replaced by `-`; `package` when it is empty.
+/// @throws None.
+[[nodiscard]] std::string package_file_id(std::string_view node_id);
+
+/// @brief Returns the log file `build` writes for one package.
+/// @param log_dir Build log directory (`--logs`).
+/// @param node_id Package node identifier.
+/// @return `<log_dir>/packages/<package_file_id>.log`.
+/// @throws None.
+[[nodiscard]] std::filesystem::path package_log_path(const std::filesystem::path &log_dir,
+                                                     std::string_view node_id);
+
 /// @brief Formats a build-status report for terminal output.
 ///
 /// @param report Status report produced by inspect_build_status.

@@ -83,6 +83,7 @@ add_library(alfs_core STATIC
     src/runner/Optimization.cpp
     src/runner/BuildStatus.cpp
     src/runner/BuildReport.cpp
+    src/runner/ReportJson.cpp
     src/runner/BuildProgress.cpp
     src/runner/EventStream.cpp
     src/runner/JobRunner.cpp
@@ -161,6 +162,8 @@ add_library(alfs_tui STATIC
     src/tui/CommandsPageBuild.cpp
     src/tui/CommandsPageRender.cpp
     src/tui/PackageBrowserState.cpp
+    src/tui/ReportViews.cpp
+    src/tui/CommandsPageReport.cpp
     src/tui/PlaceholderSettings.cpp
     src/tui/RevisionPicker.cpp
     src/tui/ValueSetting.cpp

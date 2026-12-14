@@ -464,13 +464,13 @@ bool CommandsPage::handle_output_key(const Event &event)
     {
         show_output_ = false;
     }
-    else if (event == Event::Tab && job_ && job_->last_event("summary"))
+    else if (event == Event::Tab && has_result_view())
     {
         show_summary_ = !show_summary_;
     }
     else if (show_summary_)
     {
-        return handle_scroll_key(event);
+        return handle_view_key(event);
     }
     else if (event == Event::Character('s') || event == Event::Character('S'))
     {
@@ -603,7 +603,8 @@ void CommandsPage::poll()
 }
 
 /// @brief Reacts to a finished command: reloads the books after a successful `fetch`, opens
-///        the summary of a successful run, and marks the plan freshness for a new check.
+///        the summary, status, or report view of a successful run, and marks the plan freshness for
+///        a new check.
 /// @throws None.
 void CommandsPage::finish_job()
 {
@@ -613,7 +614,8 @@ void CommandsPage::finish_job()
         host_.books_fetched();
     }
     plan_freshness_.reset();
-    if (succeeded && job_->last_event("summary"))
+    const bool has_view = succeeded && load_result_view();
+    if (has_view || (succeeded && job_->last_event("summary")))
     {
         show_summary_ = true;
         summary_scroll_ = 0;
@@ -645,7 +647,16 @@ void CommandsPage::start_job()
     job_.reset(); // waits for (and terminates) the previous finished job
     job_ = std::make_unique<runner::JobRunner>(std::move(options));
     job_command_line_ = form().command_line("alfs-builder");
+    if (form().spec().name != job_command_)
+    {
+        view_cursor_ = 0; // a refresh of the same view keeps the selected row
+        view_first_ = 0;
+    }
+    status_view_.reset();
+    report_view_.reset();
     job_command_ = form().spec().name;
+    const std::optional<std::size_t> logs = option_index("logs");
+    job_log_dir_ = logs ? form().value(*logs) : std::string{};
     job_handled_ = false;
     show_output_ = true;
     show_summary_ = false;

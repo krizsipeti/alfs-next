@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <fstream>
 #include <iomanip>
 #include <optional>
@@ -430,6 +431,25 @@ BuildStatusReport inspect_build_status(const core::BuildPlan &plan, const BuildO
 /// @param verbose Whether to include every skipped node.
 /// @return Human-readable status, estimate summaries, and node table.
 /// @throws std::runtime_error If formatting fails.
+std::string package_file_id(std::string_view node_id)
+{
+    std::string result;
+    result.reserve(node_id.size());
+    for (const unsigned char character : node_id)
+    {
+        result.push_back(std::isalnum(character) != 0 || character == '-' || character == '_'
+                             ? static_cast<char>(character)
+                             : '-');
+    }
+    return result.empty() ? "package" : result;
+}
+
+std::filesystem::path package_log_path(const std::filesystem::path &log_dir,
+                                       std::string_view node_id)
+{
+    return log_dir / "packages" / (package_file_id(node_id) + ".log");
+}
+
 std::string format_build_status(const BuildStatusReport &report, bool verbose)
 {
     std::ostringstream output;

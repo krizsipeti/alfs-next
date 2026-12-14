@@ -242,11 +242,72 @@ CommandSpec make_build_spec()
             .summary = "Execute a build-plan directory inside isolated namespaces",
             .options = std::move(options)};
 }
+
+/// @brief Describes the `--plan`, `--rootfs`, and `--logs` options that locate a build.
+/// @return Common options in display order.
+/// @throws None.
+std::vector<OptionSpec> build_location_options()
+{
+    return {path_option("plan", 'p', std::string(kDefaultPlanDirectory),
+                        "Input build-plan directory", false),
+            path_option("rootfs", '\0', "/mnt/lfs", "Target LFS rootfs directory", false),
+            path_option("logs", '\0', "./logs", "Directory containing build-state.json", false)};
+}
+
+/// @brief Builds the description of `status`.
+/// @return Options of `status`; plan, rootfs, logs, and test level are common.
+/// @throws None.
+CommandSpec make_status_spec()
+{
+    std::vector<OptionSpec> options = build_location_options();
+    options.push_back(configured_option("test-level", OptionType::Choice,
+                                        {"none", "critical", "all"}, kTestLevelKey,
+                                        "Preview package tests: none, critical, or all"));
+    OptionSpec verbose = flag_option("verbose", "List all nodes, including skipped nodes", true);
+    verbose.short_flag = 'v';
+    options.insert(
+        options.end(),
+        {config_option("Optional configuration for default test level"),
+         path_option("opt-blacklist", '\0', "rules/opt_blacklist.toml",
+                     "TOML package list that disables optimization flags", true),
+         flag_option("tests", "Shorthand for --test-level all", true),
+         flag_option("no-cascade", "Preview without rebuilding dependent packages", true),
+         verbose});
+    return {.name = "status",
+            .summary = "Inspect build progress and preview --resume actions",
+            .options = std::move(options)};
+}
+
+/// @brief Builds the description of `report`.
+/// @return Options of `report`.
+/// @throws None.
+CommandSpec make_report_spec()
+{
+    std::vector<OptionSpec> options = build_location_options();
+    OptionSpec all = flag_option("all", "Show all nodes in execution order", true);
+    all.short_flag = 'a';
+    options.push_back(all);
+    return {.name = "report",
+            .summary = "Generate an actual vs. estimated SBU and disk-space report from build logs",
+            .options = std::move(options)};
+}
 } // namespace
 
 const CommandSpec &build_command_spec()
 {
     static const CommandSpec spec = make_build_spec();
+    return spec;
+}
+
+const CommandSpec &status_command_spec()
+{
+    static const CommandSpec spec = make_status_spec();
+    return spec;
+}
+
+const CommandSpec &report_command_spec()
+{
+    static const CommandSpec spec = make_report_spec();
     return spec;
 }
 
@@ -277,7 +338,8 @@ const CommandSpec &check_command_spec()
 std::vector<const CommandSpec *> command_catalog()
 {
     return {&fetch_command_spec(), &check_command_spec(), &doctor_command_spec(),
-            &plan_command_spec(), &build_command_spec()};
+            &plan_command_spec(),  &build_command_spec(), &status_command_spec(),
+            &report_command_spec()};
 }
 
 const CommandSpec *find_command_spec(std::string_view name)
