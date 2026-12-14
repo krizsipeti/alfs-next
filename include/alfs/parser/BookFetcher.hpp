@@ -52,10 +52,13 @@ public:
     ///
     /// @details A book with a pinned revision must be checked out at exactly
     /// that commit; otherwise a configured branch must be the current branch.
+    /// Of LFS and MLFS only the profile's base book is checked, and it must be
+    /// the right flavour: the MLFS checkout a multilib (lib32) book, the LFS
+    /// checkout not one.
     ///
     /// @param cfg Distribution configuration with profile and checkout paths.
     /// @throws std::runtime_error If a required checkout is missing, on another
-    ///         branch, or not at its pinned revision.
+    ///         branch, not at its pinned revision, or the wrong flavour of the book.
     static void validate_repositories(const core::DistroConfig &cfg);
 
     /// @brief Reads the current Git revision of a checked-out repository.

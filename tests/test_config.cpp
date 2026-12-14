@@ -144,6 +144,63 @@ void test_pinned_checkout()
     std::filesystem::remove_all(root);
 }
 
+/// @brief Checks that only the profile's base book is validated, and that it is the right flavour.
+///
+/// @details A local repository has a plain tag and a multilib tag (glibc's
+/// page installs `/usr/lib32`). The MLFS base accepts only the multilib one
+/// and the LFS base only the plain one; the unused base book is ignored.
+/// @throws std::runtime_error If git cannot set up the repository.
+void test_base_book_flavour()
+{
+    const std::filesystem::path root = temporary_path("alfs-flavour-").replace_extension();
+    const std::filesystem::path origin = root / "origin";
+    const std::string git =
+        "git -c user.name=alfs -c user.email=alfs@example.invalid -C '" + origin.string() + "' ";
+    std::filesystem::create_directories(origin / "chapter08");
+    run_or_fail("git init -q -b main '" + origin.string() + "'");
+    write_text(origin / "chapter08" / "glibc.xml", "<screen>--libdir=/usr/lib</screen>\n");
+    run_or_fail(git + "add -A && " + git + "commit -q -m plain && " + git + "tag plain");
+    write_text(origin / "chapter08" / "glibc.xml", "<screen>--libdir=/usr/lib32</screen>\n");
+    run_or_fail(git + "commit -q -am multilib && " + git + "tag ml && " + git + "branch multilib");
+
+    alfs::core::DistroConfig config;
+    config.lfs_dir = (root / "lfs").string();
+    config.lfs_repo = origin.string();
+    config.mlfs_dir = (root / "mlfs").string();
+    config.mlfs_repo = origin.string();
+    const auto rejected = [&config]
+    {
+        try
+        {
+            alfs::parser::BookFetcher::validate_repositories(config);
+        }
+        catch (const std::runtime_error &error)
+        {
+            return std::string(error.what()).find("multilib") != std::string::npos;
+        }
+        return false;
+    };
+
+    config.profile = "mlfs";
+    config.lfs_revision = "no-such-revision";
+    config.mlfs_revision = "plain";
+    alfs::parser::BookFetcher::sync_repo(alfs::parser::BookFetcher::default_repos(config)[1]);
+    assert(rejected());
+    config.mlfs_revision = "ml";
+    alfs::parser::BookFetcher::sync_repo(alfs::parser::BookFetcher::default_repos(config)[1]);
+    alfs::parser::BookFetcher::validate_repositories(config);
+
+    config.profile = "blfs-lfs";
+    config.lfs_revision = "ml";
+    alfs::parser::BookFetcher::sync_repo(alfs::parser::BookFetcher::default_repos(config)[0]);
+    assert(rejected());
+    config.lfs_revision = "plain";
+    alfs::parser::BookFetcher::sync_repo(alfs::parser::BookFetcher::default_repos(config)[0]);
+    config.mlfs_revision = "no-such-revision";
+    alfs::parser::BookFetcher::validate_repositories(config);
+    std::filesystem::remove_all(root);
+}
+
 /// @brief Checks `[replaceables]` parsing, its default, validation, and round trip.
 /// @throws std::runtime_error If a valid file cannot be loaded or saved.
 void test_replaceables()
@@ -795,6 +852,7 @@ packages = ["glfs:mesa"]
     test_placeholder_rule_files();
     test_book_revisions();
     test_pinned_checkout();
+    test_base_book_flavour();
     std::cout << "All config tests passed!\n";
     return 0;
 }

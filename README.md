@@ -146,9 +146,14 @@ directories are `books/lfs`, `books/mlfs`, `books/blfs`, `books/glfs`, and
 `books/slfs`. MLFS is cloned separately to `books/mlfs` with
 `--branch multilib`; the normal LFS checkout remains independent.
 The BLFS and SLFS profiles select which book is the focus while choosing
-whether its base is LFS or MLFS. Only the profile's base book is parsed:
-`plan`, `add`, `installed --upgradable`, and `menu` read `books/lfs` for the
-LFS profiles and `books/mlfs` for the MLFS ones. The x32 ABI is not
+whether its base is LFS or MLFS. Only the profile's base book is parsed and
+checked: `plan`, `add`, `installed --upgradable`, and `menu` read `books/lfs`
+for the LFS profiles and `books/mlfs` for the MLFS ones, so the other checkout
+may be missing or anywhere. The base checkout must also be the right flavour
+of the book: the multilib branch builds the 32-bit (`m32`, `/usr/lib32`)
+libraries unconditionally, so an MLFS checkout without them (for example
+`mlfs_revision = "13.1"` instead of `"ml-13.1"`) and an LFS checkout that has
+them are both refused with a message naming the fix. The x32 ABI is not
 supported; the MLFS book dropped it in 2026.
 
 Fetch the configured book repositories:

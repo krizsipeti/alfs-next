@@ -5,7 +5,7 @@ applyTo: "tests/**"
 
 - Add a targeted unit test in `tests/` and register it in `tests/CMakeLists.txt` for every new feature or regression fix.
 - Follow the existing thematic test organization:
-  - `test_config.cpp` – `DistroConfig` TOML parsing, defaults, and round-trip serialization (including `[replaceables]` and the `[books]` revision pins), `BookFetcher` cloning, re-pinning, and validating a pinned local repository, and `PlaceholderRules` aliases, per-book defaults, and the shipped `rules/placeholders.toml`
+  - `test_config.cpp` – `DistroConfig` TOML parsing, defaults, and round-trip serialization (including `[replaceables]` and the `[books]` revision pins), `BookFetcher` cloning, re-pinning, and validating a pinned local repository, validating only the profile's base book and refusing a wrong-flavour (multilib vs. plain) base checkout, and `PlaceholderRules` aliases, per-book defaults, and the shipped `rules/placeholders.toml`
   - `test_book_order.cpp` – Book traversal order, XInclude/entity expansion, grouped recipes, which section roles, screens, and configuration commands a package runs, and the commands configured placeholder values fill (with their node hashes)
   - `test_command_markup.cpp` – `CommandMarkup` placeholder expansion (built-in and user values) and reporting, `nodump`/`doc`/`test` screen markup, and the running-system, home-directory, password-prompt, and boot-script command detectors
   - `test_resolver.cpp` – Dependency resolution, missing/ambiguous references, `resolved_dependencies`, and `cycle_breakers.toml`

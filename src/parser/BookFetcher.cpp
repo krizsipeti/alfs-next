@@ -5,8 +5,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
+#include <string_view>
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -217,6 +220,42 @@ void require_checkout_matches(const BookRepoSpec &repo, const std::string &profi
                                  profile + " requires branch '" + repo.branch +
                                  "'. Run fetch --config <file> first.");
 }
+
+/// @brief Checks that a base-book checkout matches the profile's base system.
+///
+/// @details The multilib branch builds the 32-bit libraries unconditionally,
+/// so the MLFS base must be a multilib checkout and the LFS base must not
+/// be one. Glibc's page tells them apart: only the multilib book installs a
+/// `/usr/lib32` copy. Checkouts without that page (unknown layout) pass.
+/// @param repo LFS or MLFS repository with an existing checkout.
+/// @param profile Active profile, named in the error.
+/// @throws std::runtime_error If the checkout is the wrong flavour of the book.
+void require_base_book_flavour(const BookRepoSpec &repo, const std::string &profile)
+{
+    const fs::path root(repo.target_dir);
+    fs::path glibc_page = root / "chapter08" / "glibc.xml";
+    if (!fs::exists(glibc_page))
+        glibc_page = root / "chapter06" / "glibc.xml";
+    std::ifstream input(glibc_page);
+    if (!input)
+        return;
+    const std::string text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    const bool multilib = text.find("/usr/lib32") != std::string::npos;
+    const bool wants_multilib = repo.name == "MLFS";
+    if (multilib == wants_multilib)
+        return;
+    const std::string where =
+        repo.revision.empty() ? "branch '" + repo.branch + "'" : "revision '" + repo.revision + "'";
+    if (wants_multilib)
+        throw std::runtime_error("MLFS checkout " + repo.target_dir + " (" + where +
+                                 ") has no multilib (lib32) instructions, but profile " + profile +
+                                 " needs them. Pin mlfs_revision to a multilib revision such as "
+                                 "'ml-13.1', or leave it empty to follow the 'multilib' branch.");
+    throw std::runtime_error("LFS checkout " + repo.target_dir + " (" + where +
+                             ") is a multilib book, but profile " + profile +
+                             " builds the 64-bit LFS base. Use an MLFS profile, or pin "
+                             "lfs_revision to a non-multilib revision such as '13.1'.");
+}
 } // namespace
 
 std::vector<BookRepoSpec> BookFetcher::default_repos(const core::DistroConfig &cfg)
@@ -279,18 +318,24 @@ void BookFetcher::validate_repositories(const core::DistroConfig &cfg)
     if (!core::is_supported_profile(cfg.profile))
         throw std::runtime_error("Unsupported build profile '" + cfg.profile + "'.");
 
+    const std::string_view base_book = core::profile_uses_mlfs_base(cfg.profile) ? "MLFS" : "LFS";
     for (const auto &repo : default_repos(cfg))
     {
-        if (repo.name == "MLFS" && !core::profile_uses_mlfs_base(cfg.profile))
+        const bool is_base_book = repo.name == "LFS" || repo.name == "MLFS";
+        if (is_base_book && repo.name != base_book)
             continue;
-        if (repo.branch.empty() && repo.revision.empty())
-            continue;
-        if (!fs::exists(fs::path(repo.target_dir) / ".git"))
-            throw std::runtime_error(
-                repo.name + " must be fetched from " +
-                (repo.revision.empty() ? "branch '" + repo.branch : "revision '" + repo.revision) +
-                "' for profile " + cfg.profile + ".");
-        require_checkout_matches(repo, cfg.profile);
+        const bool fetched = fs::exists(fs::path(repo.target_dir) / ".git");
+        if (!repo.branch.empty() || !repo.revision.empty())
+        {
+            if (!fetched)
+                throw std::runtime_error(repo.name + " must be fetched from " +
+                                         (repo.revision.empty() ? "branch '" + repo.branch
+                                                                : "revision '" + repo.revision) +
+                                         "' for profile " + cfg.profile + ".");
+            require_checkout_matches(repo, cfg.profile);
+        }
+        if (is_base_book && fetched)
+            require_base_book_flavour(repo, cfg.profile);
     }
 }
 
