@@ -342,18 +342,30 @@ bool Executor::PlanRun::execute()
     {
         return false;
     }
+    const ProgressMode mode =
+        choose_progress_mode(opts_.dry_run, opts_.verbose, ::isatty(STDOUT_FILENO) != 0);
+    if (mode != ProgressMode::Off)
+    {
+        progress_display_.emplace(plan_, progress_.packages, mode);
+    }
     for (const std::string &node_id : plan_.execution_order)
     {
-        switch (build_node(node_id))
+        if (progress_display_)
         {
-        case NodeOutcome::Continue:
-            break;
-        case NodeOutcome::Break:
-            return true;
-        case NodeOutcome::Failed:
-            return false;
+            progress_display_->start_node(node_id);
+        }
+        const NodeOutcome outcome = build_node(node_id);
+        if (progress_display_)
+        {
+            progress_display_->finish_node();
+        }
+        if (outcome != NodeOutcome::Continue)
+        {
+            progress_display_.reset();
+            return outcome == NodeOutcome::Break;
         }
     }
+    progress_display_.reset();
     return finish();
 }
 
@@ -478,6 +490,10 @@ Executor::PlanRun::NodeOutcome Executor::PlanRun::build_node(const std::string &
     if (opts_.resume && run.unchanged_completed && !run.dependency_rebuilt && !run.force_reinstall)
     {
         std::cout << "[SKIP]  " << node.node_id << " already completed\n";
+        if (progress_display_)
+        {
+            progress_display_->skip_node();
+        }
         if (!opts_.dry_run)
         {
             detail::record_installed_package(opts_.rootfs_dir, installed_database_, plan_,

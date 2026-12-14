@@ -538,7 +538,19 @@ Build command output is captured in
 `logs/packages/<node-id>.log`; by default the terminal shows concise status
 lines and the final 40 log lines on failure. Pass `--verbose` to also stream
 full command output to the terminal. Dry runs do not create package log files
-or log directories:
+or log directories.
+
+While `build` (or `add`) runs on a terminal, a status line stays at the bottom
+of the screen and is redrawn every second: a bar of finished plan nodes,
+`done/total`, the current package and its step (`configure 2/5`, or the
+number of steps it runs in one session), the elapsed time, and the estimated
+time left. The estimate prices the remaining nodes' SBU with the measured
+Binutils pass 1 time (from this run or the resume checkpoint) and, until that
+exists, with the time per SBU the packages built so far took. Other output
+scrolls above the line, and package logs are unaffected. With `--verbose`, or
+when standard output is not a terminal (a pipe or a file), alfs-next prints one
+plain `[PROGRESS] 12/340 blfs:gtk4 | 1:02:03 | ETA ~1:20:00` line when each
+package starts instead:
 
 Rootless chroot ownership changes are recorded in `logs/ownership-map.tsv` and
 applied to the final tar headers, including numeric UID/GID and account names

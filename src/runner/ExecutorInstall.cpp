@@ -667,6 +667,12 @@ bool Executor::PlanRun::run_package_session(NodeRun &run)
         package_script = detail::command_in_source_tree(package_script, *run.extracted_source_dir,
                                                         opts_.sources_dir, node.context);
     }
+    if (progress_display_)
+    {
+        progress_display_->set_step(std::to_string(node.steps.size()) +
+                                    (node.steps.size() == 1 ? " step" : " steps") +
+                                    " in one session");
+    }
     const int rc = jail_.run_in_context(node.context, package_script, run.env, run.workdir,
                                         run.env_preamble, run.package_log_path, opts_.verbose);
     if (rc == 0)
@@ -725,6 +731,7 @@ bool Executor::PlanRun::run_resume_units(NodeRun &run, bool persist_environment)
             continue;
         }
 
+        report_step(step_index, node.steps.size(), step);
         std::string step_script = compose_step_script(run, step);
         if (!step_script.empty())
         {
@@ -770,6 +777,22 @@ bool Executor::PlanRun::run_resume_units(NodeRun &run, bool persist_environment)
         }
     }
     return true;
+}
+
+void Executor::PlanRun::report_step(std::size_t step_index, std::size_t step_count,
+                                    const core::BuildStep &step)
+{
+    if (!progress_display_)
+    {
+        return;
+    }
+    std::string text = nlohmann::json(step.role).get<std::string>() + " " +
+                       std::to_string(step_index + 1) + "/" + std::to_string(step_count);
+    if (!step.resume_unit.empty())
+    {
+        text += " " + step.resume_unit;
+    }
+    progress_display_->set_step(std::move(text));
 }
 
 /// @brief Records a resume unit's status (and a group member's) and saves the checkpoint.

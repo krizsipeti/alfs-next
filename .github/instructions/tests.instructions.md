@@ -15,6 +15,7 @@ applyTo: "tests/**"
   - `test_source_lifecycle.cpp` – Source downloads, checksums, archive extraction/cleanup, and kernel/system config generation
   - `test_resume.cpp` – Content-addressed `build-plan/` directory serialization, `logs/build-state.json` schema v7 resume, cascade rebuilds (`--no-cascade`), and grouped-recipe retries
   - `test_status.cpp` – Build progress inspection, resume action previews, setup phases, and grouped-recipe unit progress
+  - `test_progress.cpp` – `BuildProgress` clock and status-line formatting, progress-mode choice, `[PROGRESS]` lines, SBU-based ETA from the checkpoint calibration and from measured packages, and live-mode output passing through around the status line
   - `test_report.cpp` – Build timing, rootfs disk deltas, SBU calibration, legacy checkpoint metrics, and slowest-node reports
   - `test_manifest.cpp` – Rootfs snapshot diffing, `PackageManifest` JSON serialization, `uninstall_package_manifest`, clean rebuilds, conflict warnings, and `files`/`owner` CLI subcommands
   - `test_package_export.cpp` – Binary package export (`tar.zst`, `deb`, `pacman`), `Executor` auto-export, and `pack` CLI subcommand

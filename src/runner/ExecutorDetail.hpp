@@ -8,6 +8,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+#include "alfs/runner/BuildProgress.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
@@ -289,6 +290,12 @@ private:
     std::string compose_step_script(NodeRun &run, const core::BuildStep &step) const;
     bool run_package_session(NodeRun &run);
     bool run_resume_units(NodeRun &run, bool persist_environment);
+    /// @brief Shows the step a node runs now on the progress display.
+    /// @param step_index Index of the step in the node.
+    /// @param step_count Number of steps of the node.
+    /// @param step Step about to run.
+    /// @throws None.
+    void report_step(std::size_t step_index, std::size_t step_count, const core::BuildStep &step);
     std::optional<PackageManifest> finish_file_tracking(NodeRun &run);
     [[nodiscard]] bool keeps_build_tree(const NodeRun &run) const;
     void keep_source_tree(const NodeRun &run, std::optional<PackageManifest> &manifest) const;
@@ -315,6 +322,8 @@ private:
     std::string effective_test_level_;
     bool dry_run_chroot_setup_logged_ = false;
     std::set<std::string> rebuilt_nodes_;
+    /// @brief Progress display of this run; empty for dry runs.
+    std::optional<BuildProgress> progress_display_;
 };
 
 } // namespace alfs::runner

@@ -79,6 +79,7 @@ add_library(alfs_core STATIC
     src/runner/Optimization.cpp
     src/runner/BuildStatus.cpp
     src/runner/BuildReport.cpp
+    src/runner/BuildProgress.cpp
     src/runner/PackageManifest.cpp
     src/runner/InstalledDatabase.cpp
     src/runner/PackageUpgrades.cpp
