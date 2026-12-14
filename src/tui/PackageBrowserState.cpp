@@ -12,11 +12,13 @@ namespace alfs::tui
 {
 namespace
 {
-constexpr std::array<core::BookSource, 6> kBookSources = {
-    core::BookSource::LFS,  core::BookSource::MLFS, core::BookSource::BLFS,
-    core::BookSource::GLFS, core::BookSource::SLFS, core::BookSource::Custom};
-constexpr std::array<std::string_view, 6> kBookNames = {"LFS",  "MLFS", "BLFS",
-                                                        "GLFS", "SLFS", "CUSTOM"};
+/// @brief Books of the tabs after the base-book tab, in tab order.
+constexpr std::array<core::BookSource, kBookTabCount - 1> kCompanionBooks = {
+    core::BookSource::BLFS, core::BookSource::GLFS, core::BookSource::SLFS,
+    core::BookSource::Custom};
+/// @brief Tab names of #kCompanionBooks.
+constexpr std::array<std::string_view, kBookTabCount - 1> kCompanionBookNames = {"BLFS", "GLFS",
+                                                                                 "SLFS", "CUSTOM"};
 
 /// @brief Identifies a virtual server-mail dependency reference.
 ///
@@ -126,12 +128,22 @@ PackageBrowserState::PackageBrowserState(const std::vector<core::PackageNode> &a
     , include_recommended_(include_recommended)
     , include_optional_(include_optional)
     , mta_(std::move(mta))
+    , base_book_(std::ranges::any_of(available_packages, [](const core::PackageNode &package)
+                                     { return package.book == core::BookSource::MLFS; })
+                     ? core::BookSource::MLFS
+                     : core::BookSource::LFS)
 {
     for (const std::string &selected : selected_packages)
     {
         if (!selected.starts_with("lfs:") && !selected.starts_with("mlfs:"))
             selected_set.insert(selected);
     }
+    index_packages();
+    rebuild_lists();
+}
+
+void PackageBrowserState::index_packages()
+{
     for (std::size_t package_index = 0; package_index < available_packages_.size(); ++package_index)
     {
         const core::PackageNode &package = available_packages_[package_index];
@@ -169,9 +181,47 @@ PackageBrowserState::PackageBrowserState(const std::vector<core::PackageNode> &a
         group_nodes_.emplace(package_index, std::move(node));
         group_members_.emplace(package_index, std::move(members));
     }
-    for (std::size_t book_index = 0; book_index < kBookSources.size(); ++book_index)
+    for (std::size_t book_index = 0; book_index < kBookTabCount; ++book_index)
         build_book_tree(book_index);
+}
+
+void PackageBrowserState::reload_packages(core::BookSource base_book)
+{
+    base_book_ = base_book;
+    package_indexes_by_node_id_.clear();
+    package_indexes_by_xml_id_.clear();
+    group_nodes_.clear();
+    group_members_.clear();
+    required_by.clear();
+    implied_set.clear();
+    for (std::size_t book_index = 0; book_index < kBookTabCount; ++book_index)
+    {
+        navigation_stacks.at(book_index).clear();
+        saved_navigation_stacks_.at(book_index).clear();
+        selected_indexes.at(book_index) = 0;
+        saved_selected_indexes_.at(book_index) = 0;
+    }
+    search_navigation_saved_ = false;
+    index_packages();
     rebuild_lists();
+}
+
+core::BookSource PackageBrowserState::book_source(std::size_t book_index) const
+{
+    if (book_index == 0)
+        return base_book_;
+    if (book_index < kBookTabCount)
+        return kCompanionBooks.at(book_index - 1);
+    return core::BookSource::Custom;
+}
+
+std::string PackageBrowserState::book_name(std::size_t book_index) const
+{
+    if (book_index == 0)
+        return base_book_ == core::BookSource::MLFS ? "MLFS" : "LFS";
+    if (book_index < kBookTabCount)
+        return std::string(kCompanionBookNames.at(book_index - 1));
+    return "UNKNOWN";
 }
 
 void PackageBrowserState::build_book_tree(std::size_t book_index)
@@ -180,7 +230,7 @@ void PackageBrowserState::build_book_tree(std::size_t book_index)
     for (std::size_t package_index = 0; package_index < available_packages_.size(); ++package_index)
     {
         const core::PackageNode &package = available_packages_[package_index];
-        if (!package.buildable || package.book != kBookSources[book_index])
+        if (!package.buildable || package.book != book_source(book_index))
             continue;
         PackageMenuNode *folder = &package_trees[book_index];
         for (const std::string &title : package.menu_path)
@@ -762,7 +812,7 @@ bool PackageBrowserState::jump_to_package(std::size_t book_index, std::size_t pa
         return false;
 
     const core::PackageNode &package = available_packages_[package_index];
-    if (!package.buildable || package.book != kBookSources[book_index])
+    if (!package.buildable || package.book != book_source(book_index))
         return false;
 
     std::vector<const PackageMenuNode *> target_stack;
@@ -1021,7 +1071,7 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
              ++package_index)
         {
             const core::PackageNode &package = available_packages_[package_index];
-            if (!package.buildable || package.book != kBookSources[book_index])
+            if (!package.buildable || package.book != book_source(book_index))
                 continue;
             const std::vector<core::GroupMember> &members = members_of(package_index);
             const std::string path = package_path(package);
@@ -1074,19 +1124,19 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
 void PackageBrowserState::rebuild_lists()
 {
     recompute_implied();
-    std::array<std::size_t, 6> selected_counts = {};
+    std::array<std::size_t, kBookTabCount> selected_counts = {};
     for (const core::PackageNode &package : available_packages_)
     {
         if (package_selection(package) == SelectionState::None || is_base_package(package))
             continue;
-        const auto book = std::find(kBookSources.begin(), kBookSources.end(), package.book);
-        if (book != kBookSources.end())
-            ++selected_counts[static_cast<std::size_t>(std::distance(kBookSources.begin(), book))];
+        const auto *const book = std::ranges::find(kCompanionBooks, package.book);
+        if (book != kCompanionBooks.end())
+            ++selected_counts.at(
+                static_cast<std::size_t>(std::distance(kCompanionBooks.begin(), book)) + 1);
     }
-    for (std::size_t book_index = 0; book_index < kBookNames.size(); ++book_index)
+    for (std::size_t book_index = 0; book_index < kBookTabCount; ++book_index)
     {
-        book_tab_labels[book_index] =
-            std::to_string(book_index + 1) + ":" + std::string(kBookNames[book_index]);
+        book_tab_labels[book_index] = std::to_string(book_index + 1) + ":" + book_name(book_index);
         if (selected_counts[book_index] > 0)
         {
             book_tab_labels[book_index] += "(" + std::to_string(selected_counts[book_index]) + ")";

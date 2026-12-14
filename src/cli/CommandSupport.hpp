@@ -44,10 +44,23 @@ inline constexpr const char *kDefaultRulesPath = "rules/cycle_breakers.toml";
 /// @throws std::runtime_error If the placeholder rules are invalid.
 [[nodiscard]] core::PlaceholderRules load_placeholder_rules(const std::string &rules_path);
 
-/// @brief Loads all configured books and the optional custom package file.
+/// @brief Loads the base book (LFS or MLFS) that the configured profile builds on.
+///
+/// @details Only one base book is ever loaded: MLFS for the multilib profiles
+/// (`mlfs`, `blfs-mlfs`, `slfs-mlfs`, `glfs`), LFS otherwise.
+///
+/// @param config Distribution settings naming the profile and the book checkouts.
+/// @param placeholder_rules Aliases and defaults of book placeholders.
+/// @return Parsed nodes of the base book; empty when its checkout is absent.
+/// @throws std::runtime_error If a book XML file is invalid.
+[[nodiscard]] std::vector<core::PackageNode>
+load_base_book(const core::DistroConfig &config, const core::PlaceholderRules &placeholder_rules);
+
+/// @brief Loads the profile's base book, the other configured books and the custom package file.
 ///
 /// @details Book placeholders are filled with the `[replaceables]` values
-/// and the rules' defaults for each book.
+/// and the rules' defaults for each book. Of LFS and MLFS only the base book
+/// of the configured profile is loaded.
 ///
 /// @param config Distribution settings naming the book checkouts.
 /// @param placeholder_rules Aliases and defaults of book placeholders.

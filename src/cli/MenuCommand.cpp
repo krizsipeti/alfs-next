@@ -33,7 +33,12 @@ int run_menu(const MenuOptions &options)
     }
     const core::PlaceholderRules placeholder_rules = load_placeholder_rules(kDefaultRulesPath);
     const auto packages = load_configured_packages(config, placeholder_rules);
-    if (tui::ConfigMenu::run(config, packages, placeholder_rules))
+    const tui::ConfigMenu::BaseBookLoader load_base =
+        [&placeholder_rules](const core::DistroConfig &probe)
+    {
+        return load_base_book(probe, placeholder_rules);
+    };
+    if (tui::ConfigMenu::run(config, packages, placeholder_rules, load_base))
     {
         config.save_to_file(options.config_path);
         std::cout << "Saved configuration to " << options.config_path << "\n";

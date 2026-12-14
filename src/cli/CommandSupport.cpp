@@ -42,22 +42,45 @@ core::PlaceholderRules load_placeholder_rules(const std::string &rules_path)
                                                   "placeholders.toml");
 }
 
+namespace
+{
+/// @brief Parses one book checkout with the configured placeholders and locale.
+/// @param config Distribution settings.
+/// @param placeholder_rules Aliases and defaults of book placeholders.
+/// @param directory Book checkout to parse.
+/// @param source Book the checkout holds.
+/// @return Parsed nodes; empty when @p directory does not exist.
+/// @throws std::runtime_error If a book XML file is invalid.
+std::vector<core::PackageNode> load_book(const core::DistroConfig &config,
+                                         const core::PlaceholderRules &placeholder_rules,
+                                         const std::string &directory, core::BookSource source)
+{
+    auto loader = parser::make_book_loader(source, config.init_system, config.paper_size,
+                                           {.set = config.locale_set, .locale = config.locale},
+                                           placeholder_rules.values_for(source, config));
+    return loader->load_book_directory(directory);
+}
+} // namespace
+
+std::vector<core::PackageNode> load_base_book(const core::DistroConfig &config,
+                                              const core::PlaceholderRules &placeholder_rules)
+{
+    return core::profile_uses_mlfs_base(config.profile)
+               ? load_book(config, placeholder_rules, config.mlfs_dir, core::BookSource::MLFS)
+               : load_book(config, placeholder_rules, config.lfs_dir, core::BookSource::LFS);
+}
+
 std::vector<core::PackageNode>
 load_configured_packages(const core::DistroConfig &config,
                          const core::PlaceholderRules &placeholder_rules)
 {
     parser::BookFetcher::validate_repositories(config);
-    std::vector<core::PackageNode> packages;
-    for (const auto &[directory, source] : {std::pair{config.lfs_dir, core::BookSource::LFS},
-                                            std::pair{config.mlfs_dir, core::BookSource::MLFS},
-                                            std::pair{config.blfs_dir, core::BookSource::BLFS},
+    std::vector<core::PackageNode> packages = load_base_book(config, placeholder_rules);
+    for (const auto &[directory, source] : {std::pair{config.blfs_dir, core::BookSource::BLFS},
                                             std::pair{config.glfs_dir, core::BookSource::GLFS},
                                             std::pair{config.slfs_dir, core::BookSource::SLFS}})
     {
-        auto loader = parser::make_book_loader(source, config.init_system, config.paper_size,
-                                               {.set = config.locale_set, .locale = config.locale},
-                                               placeholder_rules.values_for(source, config));
-        auto loaded = loader->load_book_directory(directory);
+        auto loaded = load_book(config, placeholder_rules, directory, source);
         packages.insert(packages.end(), loaded.begin(), loaded.end());
     }
     if (!config.custom_file.empty())

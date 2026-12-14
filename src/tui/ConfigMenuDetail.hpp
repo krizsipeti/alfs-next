@@ -52,6 +52,8 @@ inline const ftxui::Decorator kMcPanelBackground = ftxui::bgcolor(kMcBlue);
 inline const ftxui::Decorator kMcFrame = ftxui::borderStyled(ftxui::LIGHT, kMcBorder);
 /// @brief One-based settings page number of the Book Placeholders page.
 inline constexpr int kPlaceholderSettingsPage = 11;
+/// @brief Top navigation index of the Settings tab, right after the book tabs.
+inline constexpr int kSettingsTab = static_cast<int>(kBookTabCount);
 
 /// @brief Describes how one dependency reference relates to the current selection.
 struct DependencyStatus
@@ -123,12 +125,6 @@ ftxui::Element mc_book_tab(const ftxui::EntryState &state);
 /// @return Indicator row.
 /// @throws None.
 ftxui::Element render_scroll_indicator(bool active, std::string_view arrows);
-
-/// @brief Returns the display name of a book tab.
-/// @param book_index Zero-based book tab index.
-/// @return Book name such as `LFS`.
-/// @throws None.
-std::string book_display_name(int book_index);
 
 /// @brief Wraps a line at word boundaries.
 /// @param line Text to wrap.
@@ -228,9 +224,10 @@ public:
     /// @param config Configuration edited by the user.
     /// @param available_packages Parsed packages available for selection.
     /// @param placeholder_rules Aliases and defaults of book placeholders.
+    /// @param load_base_book Re-parses the base book when the base system changes.
     /// @throws None.
     Session(core::DistroConfig &config, const std::vector<core::PackageNode> &available_packages,
-            const core::PlaceholderRules &placeholder_rules);
+            const core::PlaceholderRules &placeholder_rules, BaseBookLoader load_base_book);
 
     Session(const Session &) = delete;
     Session &operator=(const Session &) = delete;
@@ -360,12 +357,20 @@ private:
     void apply_settings(const detail::ParsedNumbers &numbers);
     void apply_system_settings(const detail::ParsedNumbers &numbers);
     void apply_placeholder_settings();
+    [[nodiscard]] core::BookSource selected_base_book() const;
+    void reload_base_book();
+    [[nodiscard]] std::string book_header(int book_index) const;
     void save_and_exit();
     void cancel_and_exit();
 
     core::DistroConfig &config_;
-    const std::vector<core::PackageNode> &available_packages_;
+    /// @brief Packages of every loaded book; the base-book part is replaced on an LFS/MLFS switch.
+    std::vector<core::PackageNode> available_packages_;
     const core::PlaceholderRules &placeholder_rules_;
+    /// @brief Parses the base book of a profile; may be empty (tests).
+    BaseBookLoader load_base_book_;
+    /// @brief Why the last base-book reload failed; empty after a successful load.
+    std::string base_book_error_;
     ftxui::ScreenInteractive screen_ = ftxui::ScreenInteractive::Fullscreen();
     bool saved_ = false;
 
@@ -627,7 +632,7 @@ private:
     ftxui::Component search_box_;
     /// @brief Last rendered size of each book's list pane; used to size the
     ///        scroll window exactly instead of guessing the surrounding chrome.
-    std::array<ftxui::Box, 6> list_pane_boxes_{};
+    std::array<ftxui::Box, kBookTabCount> list_pane_boxes_{};
     ftxui::Component package_tabs_;
 
     // Navigation and pages.

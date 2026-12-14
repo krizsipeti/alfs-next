@@ -83,6 +83,52 @@ void test_placeholder_settings()
     store_placeholder_value(config, rules, "<username>", BookSource::BLFS, "");
     assert(!config.replaceables.contains("<username>"));
 }
+/// @brief Checks the single base-book tab and its LFS <-> MLFS reload.
+///
+/// @details The first tab lists whichever base book the package list holds;
+/// replacing the list contents and calling reload_packages switches it while
+/// keeping explicit BLFS selections. An absent base book still names the tab.
+/// @throws None.
+void test_base_book_tab()
+{
+    using alfs::core::BookSource;
+    using alfs::core::PackageNode;
+    using alfs::tui::PackageBrowserState;
+    const auto make = [](const std::string &id, BookSource book)
+    {
+        PackageNode node;
+        node.node_id = id;
+        node.xml_id = id.substr(id.find(':') + 1);
+        node.name = node.xml_id;
+        node.book = book;
+        node.buildable = true;
+        node.menu_path = {"Folder"};
+        return node;
+    };
+    std::vector<PackageNode> packages = {make("lfs:gcc", BookSource::LFS),
+                                         make("blfs:wget", BookSource::BLFS)};
+    PackageBrowserState state(packages, {"blfs:wget", "lfs:gcc"}, false, false);
+    assert(state.book_name(0) == "LFS" && state.book_source(0) == BookSource::LFS);
+    assert(state.book_tab_labels[0] == "1:LFS" && state.book_tab_labels[1] == "2:BLFS(1)");
+    assert(state.book_name(1) == "BLFS" && state.book_name(4) == "CUSTOM");
+    assert(state.book_name(5) == "UNKNOWN");
+
+    packages[0] = make("mlfs:gcc", BookSource::MLFS);
+    state.reload_packages(BookSource::MLFS);
+    assert(state.book_name(0) == "MLFS" && state.book_tab_labels[0] == "1:MLFS");
+    assert(state.is_explicitly_selected("blfs:wget"));
+    assert(state.package_trees[0].children.size() == 1);
+    assert(state.package_trees[0].children[0].package_indexes.size() == 1);
+
+    packages.erase(packages.begin());
+    state.reload_packages(BookSource::MLFS);
+    assert(state.book_name(0) == "MLFS" && state.package_trees[0].children.empty());
+
+    const std::vector<PackageNode> mlfs_only = {make("mlfs:glibc", BookSource::MLFS)};
+    const PackageBrowserState mlfs_state(mlfs_only, {}, false, false);
+    assert(mlfs_state.book_source(0) == BookSource::MLFS);
+}
+
 } // namespace
 
 /// @brief Verifies package browser tree, filtering, selection, and closure behavior.
@@ -93,6 +139,7 @@ int main()
 {
     using namespace alfs::core;
     using namespace alfs::tui;
+    test_base_book_tab();
 
     const std::vector<std::pair<std::string, ProfileComponents>> profile_cases = {
         {"lfs", {"lfs", "base"}},        {"mlfs", {"mlfs", "base"}}, {"blfs-lfs", {"lfs", "blfs"}},
@@ -208,57 +255,57 @@ int main()
     assert(state.selected_estimated_sbu() == 13.0);
     assert(state.selected_estimated_disk_mb() == 1084.0);
 
-    assert(state.package_trees[2].children[0].title == "Desktop");
-    state.selected_indexes[2] = 0;
-    assert(state.open_selected_folder(2));
-    assert(state.breadcrumb(2) == "Desktop");
+    assert(state.package_trees[1].children[0].title == "Desktop");
+    state.selected_indexes[1] = 0;
+    assert(state.open_selected_folder(1));
+    assert(state.breadcrumb(1) == "Desktop");
     state.set_search_query("Required");
-    assert(!state.navigation_stacks[2].empty());
+    assert(!state.navigation_stacks[1].empty());
     state.clear_search();
-    assert(state.breadcrumb(2) == "Desktop");
-    state.navigate_up(2);
-    assert(state.navigation_stacks[2].empty());
+    assert(state.breadcrumb(1) == "Desktop");
+    state.navigate_up(1);
+    assert(state.navigation_stacks[1].empty());
 
     PackageBrowserState bulk_state(packages, {}, false, false);
-    bulk_state.selected_indexes[2] = 0;
-    assert(bulk_state.set_folder_selected(2, true) == 4);
+    bulk_state.selected_indexes[1] = 0;
+    assert(bulk_state.set_folder_selected(1, true) == 4);
     assert(bulk_state.selected_set.size() == 4);
     assert(!bulk_state.selected_set.contains("lfs:gcc"));
-    assert(bulk_state.set_folder_selected(2, false) == 4);
+    assert(bulk_state.set_folder_selected(1, false) == 4);
     assert(bulk_state.selected_set.empty());
-    assert(bulk_state.set_folder_selected(2, false) == 0);
+    assert(bulk_state.set_folder_selected(1, false) == 0);
 
     bulk_state.selected_indexes[0] = 0;
     assert(bulk_state.set_folder_selected(0, true) == 0);
     assert(!bulk_state.selected_set.contains("lfs:gcc"));
     bulk_state.set_search_query("Example App");
-    assert(bulk_state.set_folder_selected(2, true) == 0);
+    assert(bulk_state.set_folder_selected(1, true) == 0);
     bulk_state.clear_search();
     bulk_state.show_selected_only = true;
     bulk_state.rebuild_lists();
-    assert(bulk_state.set_folder_selected(2, true) == 0);
+    assert(bulk_state.set_folder_selected(1, true) == 0);
 
     PackageBrowserState jump_state(packages, {"blfs:app"}, false, false);
     jump_state.set_search_query("Required");
     jump_state.show_selected_only = true;
     jump_state.rebuild_lists();
-    assert(jump_state.jump_to_package(2, 2));
+    assert(jump_state.jump_to_package(1, 2));
     assert(jump_state.search_query.empty());
     assert(!jump_state.show_selected_only);
-    assert(jump_state.breadcrumb(2) == "Desktop / Applications / Support");
-    const int jumped_index = jump_state.selected_indexes[2];
+    assert(jump_state.breadcrumb(1) == "Desktop / Applications / Support");
+    const int jumped_index = jump_state.selected_indexes[1];
     assert(jumped_index >= 0);
-    assert(jump_state.menu_entries[2][static_cast<std::size_t>(jumped_index)].package_index == 2);
+    assert(jump_state.menu_entries[1][static_cast<std::size_t>(jumped_index)].package_index == 2);
     jump_state.clear_search();
-    assert(jump_state.breadcrumb(2) == "Desktop / Applications / Support");
+    assert(jump_state.breadcrumb(1) == "Desktop / Applications / Support");
 
     state.set_search_query("library");
-    assert(!state.display_labels[2].empty());
+    assert(!state.display_labels[1].empty());
     state.clear_search();
     state.show_selected_only = true;
     state.rebuild_lists();
     bool has_unselected = false;
-    for (const PackageMenuEntry &entry : state.menu_entries[2])
+    for (const PackageMenuEntry &entry : state.menu_entries[1])
     {
         if (!entry.is_submenu)
         {
@@ -319,7 +366,7 @@ int main()
     folder_b_pkg2.menu_path = {"Folder B"};
     const std::vector<PackageNode> nav_packages = {folder_a_pkg, folder_b_pkg1, folder_b_pkg2};
     PackageBrowserState nav_state(nav_packages, {}, false, false);
-    const size_t blfs_book = 2;
+    const size_t blfs_book = 1;
     assert(nav_state.menu_entries[blfs_book].size() == 2);
     assert(nav_state.menu_entries[blfs_book][0].submenu->title == "Folder A");
     assert(nav_state.menu_entries[blfs_book][1].submenu->title == "Folder B");
@@ -342,7 +389,7 @@ int main()
     assert(nav_state.breadcrumb(blfs_book) == saved_breadcrumb);
     assert(nav_state.selected_indexes[blfs_book] == 1);
 
-    // BookSource::Custom appears under book index 5 (6:CUSTOM) and can be toggled.
+    // BookSource::Custom appears under book index 4 (5:CUSTOM) and can be toggled.
     PackageNode custom_pkg;
     custom_pkg.node_id = "custom:my-tool";
     custom_pkg.xml_id = "my-tool";
@@ -352,10 +399,10 @@ int main()
     custom_pkg.menu_path = {"Custom"};
     const std::vector<PackageNode> custom_packages = {custom_pkg};
     PackageBrowserState custom_state(custom_packages, {}, false, false);
-    assert(custom_state.book_tab_labels.size() == 6);
-    assert(custom_state.book_tab_labels[5].starts_with("6:CUSTOM"));
-    custom_state.open_selected_folder(5);
-    assert(custom_state.menu_entries[5].size() == 2);
+    assert(custom_state.book_tab_labels.size() == 5);
+    assert(custom_state.book_tab_labels[4].starts_with("5:CUSTOM"));
+    custom_state.open_selected_folder(4);
+    assert(custom_state.menu_entries[4].size() == 2);
     custom_state.toggle_package(custom_pkg);
     assert(custom_state.is_explicitly_selected("custom:my-tool"));
 
@@ -385,42 +432,42 @@ int main()
         assert(state.members_of(0).size() == 3);
         assert(state.members_of(0)[1].name == "libB");
         assert(state.members_of(0)[1].label == "libB-2.1");
-        assert(state.display_labels[2].front() == "[+] X");
-        state.open_selected_folder(2);
-        assert(state.menu_entries[2][1].is_submenu && state.menu_entries[2][1].submenu->is_group());
-        assert(state.display_labels[2][1] == "[+] Xorg Libraries  (0/3)");
+        assert(state.display_labels[1].front() == "[+] X");
+        state.open_selected_folder(1);
+        assert(state.menu_entries[1][1].is_submenu && state.menu_entries[1][1].submenu->is_group());
+        assert(state.display_labels[1][1] == "[+] Xorg Libraries  (0/3)");
 
         assert(state.toggle_member(group, 1));
         assert(state.selected_set.contains("blfs:xorg7-lib/libB"));
         assert(state.package_selection(group) == SelectionState::Partial);
-        assert(state.display_labels[2][1] == "[~] Xorg Libraries  (1/3)");
+        assert(state.display_labels[1][1] == "[~] Xorg Libraries  (1/3)");
         assert(std::abs(state.selected_estimated_sbu() - 1.0) < 1e-9);
         state.toggle_member(group, 0);
         state.toggle_member(group, 2);
         assert(state.selected_set.size() == 1 && state.selected_set.contains("blfs:xorg7-lib"));
-        assert(state.display_labels[2][1] == "[*] Xorg Libraries  (3/3)");
+        assert(state.display_labels[1][1] == "[*] Xorg Libraries  (3/3)");
         state.toggle_member(group, 0);
         assert(!state.selected_set.contains("blfs:xorg7-lib"));
         assert(state.selected_set.contains("blfs:xorg7-lib/libB") &&
                state.selected_set.contains("blfs:xorg7-lib/libC"));
 
-        state.selected_indexes[2] = 1;
-        assert(state.open_selected_folder(2));
-        assert(state.display_labels[2].size() == 4);
-        assert(state.display_labels[2][1] == "[ ] libA-1.0");
-        assert(state.display_labels[2][2] == "[X] libB-2.1");
-        assert(state.menu_entries[2][2].subpackage_index == 1);
-        state.navigate_up(2);
-        state.navigate_up(2);
-        assert(state.display_labels[2].front() == "[~] X  (1/2)");
-        state.selected_indexes[2] = 0;
-        (void)state.set_folder_selected(2, true);
-        assert(state.display_labels[2].front() == "[*] X  (2/2)");
+        state.selected_indexes[1] = 1;
+        assert(state.open_selected_folder(1));
+        assert(state.display_labels[1].size() == 4);
+        assert(state.display_labels[1][1] == "[ ] libA-1.0");
+        assert(state.display_labels[1][2] == "[X] libB-2.1");
+        assert(state.menu_entries[1][2].subpackage_index == 1);
+        state.navigate_up(1);
+        state.navigate_up(1);
+        assert(state.display_labels[1].front() == "[~] X  (1/2)");
+        state.selected_indexes[1] = 0;
+        (void)state.set_folder_selected(1, true);
+        assert(state.display_labels[1].front() == "[*] X  (2/2)");
         assert(state.selected_set.size() == 2);
 
         state.set_search_query("libC");
-        assert(state.display_labels[2].size() == 1 &&
-               state.menu_entries[2][0].subpackage_index == 2);
+        assert(state.display_labels[1].size() == 1 &&
+               state.menu_entries[1][0].subpackage_index == 2);
         state.clear_search();
     }
 

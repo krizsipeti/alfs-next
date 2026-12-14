@@ -316,19 +316,6 @@ ftxui::Element render_scroll_indicator(bool active, std::string_view arrows)
     return text("  " + std::string(arrows)) | color(Color::Yellow) | bold;
 }
 
-/// @brief Returns the short book name shown in the package browser header.
-///
-/// @param book_index Zero-based book tab index.
-/// @return Upper-case book name (`LFS`, `MLFS`, `BLFS`, `GLFS`, `SLFS`, or `CUSTOM`).
-/// @throws None.
-std::string book_display_name(int book_index)
-{
-    const std::array<std::string, 6> book_names = {"LFS", "MLFS", "BLFS", "GLFS", "SLFS", "CUSTOM"};
-    if (book_index < 0 || book_index >= static_cast<int>(book_names.size()))
-        return "UNKNOWN";
-    return book_names[static_cast<std::size_t>(book_index)];
-}
-
 /// @brief Wraps text into rows of at most @p width columns.
 ///
 /// @details Breaks at spaces; words longer than a row (URLs,

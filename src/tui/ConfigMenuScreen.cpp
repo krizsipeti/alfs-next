@@ -108,13 +108,13 @@ Element ConfigMenu::Session::render_base_ui(const Dimensions &screen_size)
                                                                {"s", "Selected only"},
                                                                {"a/n", "All/None"},
                                                                {"g", "Go to folder"},
-                                                               {"1-6", "Books"},
+                                                               {"1-5", "Books"},
                                                                {"7", "Settings"},
                                                                {"F10", "Save"},
                                                                {"Esc", "Back/Quit"}}
             : std::vector<std::pair<std::string, std::string>>{
                   {"Up/Down", "Move"}, {"Enter", "Select/Edit"}, {"Space", "Toggle"},
-                  {"Esc", "Back"},     {"1-6", "Books"},         {"F10", "Save"}};
+                  {"Esc", "Back"},     {"1-5", "Books"},         {"F10", "Save"}};
     return vbox({header, error_banner, main_pages_->Render() | flex | kMcPanelBackground,
                  separator() | color(kMcBorder) | bgcolor(kMcBlue),
                  hbox({btn_save_->Render(), text("  "), btn_quit_->Render(), filler(),
@@ -162,15 +162,15 @@ Element ConfigMenu::Session::render_search_dialog(Element base_ui)
     const std::string match_label =
         std::to_string(match_count) + (match_count == 1 ? " match" : " matches");
     Element search_modal =
-        vbox({hbox({text(" SEARCH PACKAGES ") | bgcolor(kMcCyan) | color(Color::Black) | bold,
-                    filler()}),
-              separator() | color(kMcBorder) | bgcolor(kMcBlue),
-              hbox({text(" Filter: ") | color(Color::White), search_box_->Render() | flex}) |
-                  kMcPanelBackground,
-              text(" " + match_label + " in " + book_display_name(active_book_)) |
-                  color(Color::CyanLight),
-              separator() | color(kMcBorder) | bgcolor(kMcBlue),
-              text(" Enter Apply  |  Esc Clear & Close ") | color(Color::Yellow)}) |
+        vbox(
+            {hbox({text(" SEARCH PACKAGES ") | bgcolor(kMcCyan) | color(Color::Black) | bold,
+                   filler()}),
+             separator() | color(kMcBorder) | bgcolor(kMcBlue),
+             hbox({text(" Filter: ") | color(Color::White), search_box_->Render() | flex}) |
+                 kMcPanelBackground,
+             text(" " + match_label + " in " + book_header(active_book_)) | color(Color::CyanLight),
+             separator() | color(kMcBorder) | bgcolor(kMcBlue),
+             text(" Enter Apply  |  Esc Clear & Close ") | color(Color::Yellow)}) |
         borderStyled(LIGHT, kMcBorder) | bgcolor(kMcBlue) |
         size(WIDTH, EQUAL, std::max(30, std::min(40, terminal_size.dimx - 8))) |
         size(HEIGHT, LESS_THAN, 8);
@@ -612,15 +612,15 @@ bool ConfigMenu::Session::handle_browser_backspace(const Event &event)
     return false;
 }
 
-/// @brief Maps F1-F7, and 1-7 outside text inputs, to a top navigation tab.
+/// @brief Maps F1-F6, and 1-6 outside text inputs, to a top navigation tab.
 ///
 /// @param event Key event.
 /// @return Tab index (6 is Settings), or -1.
 /// @throws None.
 int ConfigMenu::Session::requested_tab(const Event &event) const
 {
-    const std::vector<Event> function_keys = {Event::F1, Event::F2, Event::F3, Event::F4,
-                                              Event::F5, Event::F6, Event::F7};
+    const std::vector<Event> function_keys = {Event::F1, Event::F2, Event::F3,
+                                              Event::F4, Event::F5, Event::F6};
     for (std::size_t tab = 0; tab < function_keys.size(); ++tab)
     {
         if (event == function_keys[tab])
@@ -632,7 +632,7 @@ int ConfigMenu::Session::requested_tab(const Event &event) const
     {
         return -1;
     }
-    for (int tab = 0; tab < 7; ++tab)
+    for (int tab = 0; tab <= kSettingsTab; ++tab)
     {
         if (event == Event::Character(static_cast<char>('1' + tab)))
         {
@@ -642,14 +642,14 @@ int ConfigMenu::Session::requested_tab(const Event &event) const
     return -1;
 }
 
-/// @brief Shows a book's package list, or the Settings Main Menu for tab 6.
+/// @brief Shows a book's package list, or the Settings Main Menu for the Settings tab.
 ///
 /// @param tab Top navigation tab index.
 /// @throws None.
 void ConfigMenu::Session::switch_to_tab(int tab)
 {
     focused_book_ = tab;
-    if (tab == 6)
+    if (tab == kSettingsTab)
     {
         last_settings_category_ = 0;
         active_main_page_ = 1;

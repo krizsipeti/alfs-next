@@ -146,7 +146,10 @@ directories are `books/lfs`, `books/mlfs`, `books/blfs`, `books/glfs`, and
 `books/slfs`. MLFS is cloned separately to `books/mlfs` with
 `--branch multilib`; the normal LFS checkout remains independent.
 The BLFS and SLFS profiles select which book is the focus while choosing
-whether its base is LFS or MLFS.
+whether its base is LFS or MLFS. Only the profile's base book is parsed:
+`plan`, `add`, `installed --upgradable`, and `menu` read `books/lfs` for the
+LFS profiles and `books/mlfs` for the MLFS ones. The x32 ABI is not
+supported; the MLFS book dropped it in 2026.
 
 Fetch the configured book repositories:
 
@@ -194,8 +197,13 @@ profile-selected LFS or MLFS base is included automatically; the book tabs
 select additional content. Package menus follow the book's part and chapter
 titles, with package titles shown as selectable entries; grouped sections such
 as Xorg Input Drivers appear as nested menus. The top navigation provides
-`1:LFS` through `6:CUSTOM` plus a dedicated `7:SETTINGS` tab; `1`–`6` / `F1`–`F6`
-switch to a book, and `7` / `F7` opens Settings. The title badge and the book
+one base-book tab, `1:LFS` or `1:MLFS` after the selected base system, then
+`2:BLFS` through `5:CUSTOM` and a dedicated `6:SETTINGS` tab; `1`–`5` /
+`F1`–`F5` switch to a book, and `6` / `F6` opens Settings. The base tab's
+header names the branch or pinned revision, such as `MLFS (m64+m32,
+multilib)`, and says when that book is not fetched. Changing the base system
+(or choosing the GLFS focus, which forces MLFS) re-parses only the base book;
+the add-on selection stays. The title badge and the book
 tabs share a single top bar, so the package browser and `PACKAGE INSPECTOR`
 fill the available height between that bar and the bottom action/status bar.
 Settings opens a jhalfs-style main menu in four groups: Target System

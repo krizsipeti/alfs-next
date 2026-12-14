@@ -1,5 +1,6 @@
 #pragma once
 
+#include "alfs/core/BookSource.hpp"
 #include "alfs/core/PackageNode.hpp"
 
 #include <array>
@@ -13,6 +14,9 @@
 
 namespace alfs::tui
 {
+
+/// @brief Number of package-book tabs: the base book (LFS or MLFS), BLFS, GLFS, SLFS, CUSTOM.
+inline constexpr std::size_t kBookTabCount = 5;
 
 /// @brief One folder in the hierarchical package menu.
 struct PackageMenuNode
@@ -91,6 +95,30 @@ public:
     PackageBrowserState(const std::vector<core::PackageNode> &available_packages,
                         const std::vector<std::string> &selected_packages, bool include_recommended,
                         bool include_optional, std::string mta = "postfix");
+
+    /// @brief Re-indexes the package list after the caller replaced its contents.
+    ///
+    /// @details Used when the base book changes (LFS <-> MLFS): the vector
+    /// passed to the constructor now holds the other base book. Explicit
+    /// non-base selections, search text and dependency options are kept;
+    /// navigation returns to the top of every book.
+    /// @param base_book Book shown on the first tab (LFS or MLFS), even when
+    ///        the list holds none of its nodes because the book is not fetched.
+    /// @throws None.
+    void reload_packages(core::BookSource base_book);
+
+    /// @brief Returns the book listed on a tab.
+    /// @param book_index Zero-based book tab index.
+    /// @return The base book for tab 0, otherwise BLFS, GLFS, SLFS or Custom.
+    /// @throws None.
+    [[nodiscard]] core::BookSource book_source(std::size_t book_index) const;
+
+    /// @brief Returns the upper-case name of the book on a tab.
+    /// @param book_index Zero-based book tab index.
+    /// @return `LFS` or `MLFS` for tab 0, otherwise `BLFS`, `GLFS`, `SLFS`,
+    ///         `CUSTOM`, or `UNKNOWN` for an index past the last tab.
+    /// @throws None.
+    [[nodiscard]] std::string book_name(std::size_t book_index) const;
 
     /// @brief Recomputes dependencies and rebuilds every visible book list.
     /// @throws None.
@@ -293,23 +321,24 @@ public:
     std::unordered_set<std::string> selected_set;
     std::unordered_set<std::string> implied_set;
     std::unordered_map<std::string, std::unordered_set<std::string>> required_by;
-    std::array<PackageMenuNode, 6> package_trees;
-    std::array<std::vector<const PackageMenuNode *>, 6> navigation_stacks;
-    std::array<std::vector<PackageMenuEntry>, 6> menu_entries;
-    std::array<std::vector<std::string>, 6> display_labels;
-    std::array<int, 6> selected_indexes = {};
-    std::vector<std::string> book_tab_labels = {"1:LFS",  "2:MLFS", "3:BLFS",
-                                                "4:GLFS", "5:SLFS", "6:CUSTOM"};
+    std::array<PackageMenuNode, kBookTabCount> package_trees;
+    std::array<std::vector<const PackageMenuNode *>, kBookTabCount> navigation_stacks;
+    std::array<std::vector<PackageMenuEntry>, kBookTabCount> menu_entries;
+    std::array<std::vector<std::string>, kBookTabCount> display_labels;
+    std::array<int, kBookTabCount> selected_indexes = {};
+    std::vector<std::string> book_tab_labels = {"1:LFS", "2:BLFS", "3:GLFS", "4:SLFS", "5:CUSTOM"};
 
 private:
     const std::vector<core::PackageNode> &available_packages_;
     bool include_recommended_;
     bool include_optional_;
     std::string mta_;
+    /// @brief Base book shown on the first tab: MLFS when the list holds MLFS nodes, else LFS.
+    core::BookSource base_book_ = core::BookSource::LFS;
     std::unordered_map<std::string, std::size_t> package_indexes_by_node_id_;
     std::unordered_map<std::string, std::vector<std::size_t>> package_indexes_by_xml_id_;
-    std::array<std::vector<const PackageMenuNode *>, 6> saved_navigation_stacks_;
-    std::array<int, 6> saved_selected_indexes_ = {};
+    std::array<std::vector<const PackageMenuNode *>, kBookTabCount> saved_navigation_stacks_;
+    std::array<int, kBookTabCount> saved_selected_indexes_ = {};
     bool search_navigation_saved_ = false;
     /// @brief Folder nodes of grouped packages, keyed by package index.
     std::unordered_map<std::size_t, PackageMenuNode> group_nodes_;
@@ -333,6 +362,10 @@ private:
     /// @return Number of removed IDs.
     /// @throws None.
     std::size_t clear_group_selection(const core::PackageNode &group);
+
+    /// @brief Builds the node-ID and XML-ID indexes, grouped packages and book trees.
+    /// @throws None.
+    void index_packages();
 
     /// @brief Stores the hierarchy and package indexes for the supplied book.
     /// @param book_index Index of the book tab.

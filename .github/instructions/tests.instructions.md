@@ -23,7 +23,7 @@ applyTo: "tests/**"
   - `test_image.cpp` – disk size/format/boot parsing, newc initramfs structure, dry-run GPT layouts, and rootless GPT/ESP/ext4/ownership integration verified with `read_gpt`/`read_fat_file` (UEFI needs only e2fsprogs; hybrid also needs `grub-mkimage` and `boot.img`, and checks the embedded MBR boot code)
   - `test_disk_image.cpp` – CRC-32, mixed-endian GUIDs, GPT write/read with primary and backup tables, FAT32 long names, nested and multi-cluster directories, size limits, GRUB BIOS embedding with synthetic `boot.img`/`core.img`, and optional `blkid`/`partx` cross-checks
   - `test_artifact.cpp` – `.tar.zst` archive export, `ALFS-BUILD.json`, and `./sources` exclusion
-  - `test_tui_state.cpp` – package hierarchy, navigation restoration, search/selected-only filtering, selection protection, tab counts, dependency closure, and the Book Placeholders list and stored values (`PlaceholderSettings`)
+  - `test_tui_state.cpp` – package hierarchy, the single base-book tab and its LFS/MLFS reload (`reload_packages`), navigation restoration, search/selected-only filtering, selection protection, tab counts, dependency closure, and the Book Placeholders list and stored values (`PlaceholderSettings`)
   - `test_value_setting.cpp` – `ValueSetting` choice lists (empty value, aligned rows, `Custom value...`, initial highlight), value checks and validators (including `book_revision_validator`), and host presets
   - `test_archive_io.cpp` – `ArchiveIO` extraction, `TarWriter` entries (owners, modes, hard links, symlinks), and zstd compression/decompression
   - `test_host_tools.cpp` – `HostTools` version parsing, requirement table, and host checks with fake programs

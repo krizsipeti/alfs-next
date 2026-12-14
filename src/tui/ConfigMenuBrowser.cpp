@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <exception>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -502,8 +504,8 @@ void ConfigMenu::Session::append_dependency_group(Elements &lines, const core::P
 Element ConfigMenu::Session::render_package_browser()
 {
     const std::size_t book_index = static_cast<std::size_t>(active_book_);
-    Elements header_rows = {text(" Book: " + book_display_name(active_book_)) |
-                            color(Color::Yellow) | bold};
+    Elements header_rows = {text(" Book: " + book_header(active_book_)) | color(Color::Yellow) |
+                            bold};
     const std::string breadcrumb = browser_.breadcrumb(book_index);
     if (!breadcrumb.empty())
     {
@@ -519,5 +521,81 @@ Element ConfigMenu::Session::render_package_browser()
     return vbox({hbox(std::move(header_rows)) | xflex | kMcPanelBackground,
                  package_tabs_->Render() | flex | kMcPanelBackground}) |
            flex | kMcPanelBackground | kMcFrame;
+}
+
+/// @brief Returns the base book that the selected base system builds on.
+///
+/// @return MLFS for the multilib base system, LFS otherwise.
+/// @throws None.
+core::BookSource ConfigMenu::Session::selected_base_book() const
+{
+    return base_system_values_[static_cast<std::size_t>(selected_base_system_)] == "mlfs"
+               ? core::BookSource::MLFS
+               : core::BookSource::LFS;
+}
+
+/// @brief Re-parses the base book after the base system changed between LFS and MLFS.
+///
+/// @details Only the base-book nodes are replaced; BLFS, GLFS, SLFS and
+/// custom packages and their selection stay. A missing checkout leaves the
+/// base tab empty; a parse error is kept in #base_book_error_ for the header.
+/// @throws None.
+void ConfigMenu::Session::reload_base_book()
+{
+    const core::BookSource base = selected_base_book();
+    if (!load_base_book_ || base == browser_.book_source(0))
+        return;
+    std::vector<core::PackageNode> loaded;
+    base_book_error_.clear();
+    try
+    {
+        core::DistroConfig probe = config_;
+        probe.profile =
+            compose_profile(base_system_values_[static_cast<std::size_t>(selected_base_system_)],
+                            book_focus_values_[static_cast<std::size_t>(selected_book_focus_)]);
+        probe.init_system = init_systems_[static_cast<std::size_t>(selected_init_system_)];
+        loaded = load_base_book_(probe);
+    }
+    catch (const std::exception &error)
+    {
+        base_book_error_ = error.what();
+    }
+    std::erase_if(available_packages_,
+                  [](const core::PackageNode &package)
+                  {
+                      return package.book == core::BookSource::LFS ||
+                             package.book == core::BookSource::MLFS;
+                  });
+    available_packages_.insert(available_packages_.begin(), std::make_move_iterator(loaded.begin()),
+                               std::make_move_iterator(loaded.end()));
+    browser_.reload_packages(base);
+}
+
+/// @brief Builds the package browser header text of a book tab.
+///
+/// @details The base-book tab also names the ABIs and the branch or pinned
+/// revision, and says when the book is not fetched or failed to parse.
+/// @param book_index Zero-based book tab index.
+/// @return Text such as `MLFS (m64+m32, multilib)` or `BLFS`.
+/// @throws None.
+std::string ConfigMenu::Session::book_header(int book_index) const
+{
+    const auto index = static_cast<std::size_t>(book_index);
+    std::string header = browser_.book_name(index);
+    if (index != 0)
+        return header;
+    const bool mlfs = browser_.book_source(0) == core::BookSource::MLFS;
+    const std::string &revision = mlfs ? config_.mlfs_revision : config_.lfs_revision;
+    std::string branch = "multilib";
+    if (!mlfs)
+        branch = config_.lfs_branch.empty() ? "trunk" : config_.lfs_branch;
+    header +=
+        std::string(mlfs ? " (m64+m32, " : " (") + (revision.empty() ? branch : revision) + ")";
+    if (!base_book_error_.empty())
+        return header + " - " + base_book_error_;
+    const PackageMenuNode &tree = browser_.package_trees[0];
+    if (tree.children.empty() && tree.package_indexes.empty())
+        header += " - not fetched; run 'alfs-builder fetch'";
+    return header;
 }
 } // namespace alfs::tui
