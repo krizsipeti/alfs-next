@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace alfs::core
@@ -80,10 +81,30 @@ bool load_distro(const toml::table &distro, DistroConfig &cfg)
     return distro.get("profile") != nullptr;
 }
 
+} // namespace
+
+bool is_valid_book_revision(std::string_view revision)
+{
+    if (revision.starts_with('-') || revision.starts_with('/') ||
+        revision.find("..") != std::string_view::npos)
+    {
+        return false;
+    }
+    return std::ranges::all_of(
+        revision,
+        [](char character)
+        {
+            return std::isalnum(static_cast<unsigned char>(character)) != 0 ||
+                   std::string_view("._/+-").find(character) != std::string_view::npos;
+        });
+}
+
+namespace
+{
 /// @brief Reads the `[books]` table.
 /// @param books `[books]` table.
 /// @param cfg Configuration to fill.
-/// @throws None.
+/// @throws std::runtime_error If a pinned revision is not a valid commit, tag, or branch name.
 void load_books(const toml::table &books, DistroConfig &cfg)
 {
     read_value(books, "lfs_dir", cfg.lfs_dir);
@@ -101,6 +122,19 @@ void load_books(const toml::table &books, DistroConfig &cfg)
     read_value(books, "glfs_branch", cfg.glfs_branch);
     read_value(books, "slfs_branch", cfg.slfs_branch);
     read_value(books, "custom_file", cfg.custom_file);
+    for (const auto &[key, revision] : {std::pair{"lfs_revision", &cfg.lfs_revision},
+                                        std::pair{"mlfs_revision", &cfg.mlfs_revision},
+                                        std::pair{"blfs_revision", &cfg.blfs_revision},
+                                        std::pair{"glfs_revision", &cfg.glfs_revision},
+                                        std::pair{"slfs_revision", &cfg.slfs_revision}})
+    {
+        read_value(books, key, *revision);
+        if (!is_valid_book_revision(*revision))
+        {
+            throw std::runtime_error(std::string("[books].") + key + " '" + *revision +
+                                     "' is not a commit, tag, or branch name.");
+        }
+    }
 }
 
 /// @brief Reads the `[build]` test level, deriving it from the legacy `run_tests` flag.
@@ -344,18 +378,31 @@ toml::array to_toml_array(const std::vector<std::string> &values)
 
 /// @brief Builds the `[books]` table.
 /// @param cfg Configuration to save.
-/// @return Table with every book directory, repository, branch, and the custom file.
+/// @return Table with every book directory, repository, branch, the pinned
+///         revisions that are set, and the custom file.
 /// @throws None.
 toml::table books_table(const DistroConfig &cfg)
 {
-    return toml::table{{"lfs_dir", cfg.lfs_dir},         {"mlfs_dir", cfg.mlfs_dir},
-                       {"blfs_dir", cfg.blfs_dir},       {"glfs_dir", cfg.glfs_dir},
-                       {"slfs_dir", cfg.slfs_dir},       {"lfs_repo", cfg.lfs_repo},
-                       {"mlfs_repo", cfg.mlfs_repo},     {"blfs_repo", cfg.blfs_repo},
-                       {"glfs_repo", cfg.glfs_repo},     {"slfs_repo", cfg.slfs_repo},
-                       {"lfs_branch", cfg.lfs_branch},   {"blfs_branch", cfg.blfs_branch},
-                       {"glfs_branch", cfg.glfs_branch}, {"slfs_branch", cfg.slfs_branch},
-                       {"custom_file", cfg.custom_file}};
+    toml::table books{{"lfs_dir", cfg.lfs_dir},         {"mlfs_dir", cfg.mlfs_dir},
+                      {"blfs_dir", cfg.blfs_dir},       {"glfs_dir", cfg.glfs_dir},
+                      {"slfs_dir", cfg.slfs_dir},       {"lfs_repo", cfg.lfs_repo},
+                      {"mlfs_repo", cfg.mlfs_repo},     {"blfs_repo", cfg.blfs_repo},
+                      {"glfs_repo", cfg.glfs_repo},     {"slfs_repo", cfg.slfs_repo},
+                      {"lfs_branch", cfg.lfs_branch},   {"blfs_branch", cfg.blfs_branch},
+                      {"glfs_branch", cfg.glfs_branch}, {"slfs_branch", cfg.slfs_branch},
+                      {"custom_file", cfg.custom_file}};
+    for (const auto &[key, revision] : {std::pair{"lfs_revision", &cfg.lfs_revision},
+                                        std::pair{"mlfs_revision", &cfg.mlfs_revision},
+                                        std::pair{"blfs_revision", &cfg.blfs_revision},
+                                        std::pair{"glfs_revision", &cfg.glfs_revision},
+                                        std::pair{"slfs_revision", &cfg.slfs_revision}})
+    {
+        if (!revision->empty())
+        {
+            books.insert(key, *revision);
+        }
+    }
+    return books;
 }
 
 /// @brief Builds the `[build]` table.

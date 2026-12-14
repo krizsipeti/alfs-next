@@ -43,6 +43,18 @@ inline constexpr bool profile_uses_mlfs_base(std::string_view profile)
            profile == "slfs-mlfs";
 }
 
+/// @brief Checks a `[books].*_revision` value before it is handed to Git.
+///
+/// @details Accepts an empty value (no pin) and commit hashes, tags, and
+/// branch names made of letters, digits, and `.`, `_`, `/`, `+`, `-`, except
+/// names that start with `-` or `/` (which Git would read as an option or a
+/// path) or contain `..`.
+///
+/// @param revision Configured revision.
+/// @return True when the value may be used as a revision.
+/// @throws None.
+[[nodiscard]] bool is_valid_book_revision(std::string_view revision);
+
 /// @brief Stores distribution, book, build, and system settings loaded from TOML.
 struct DistroConfig
 {
@@ -102,6 +114,19 @@ struct DistroConfig
     std::string blfs_branch = "";
     std::string glfs_branch = "";
     std::string slfs_branch = "";
+    /// @brief Commit, tag, or branch the LFS checkout is pinned to; empty follows `lfs_branch`.
+    ///
+    /// A pinned checkout is detached at the revision, `fetch` checks it out (fetching it
+    /// first when needed), and loading the books refuses a checkout at another commit.
+    std::string lfs_revision;
+    /// @brief Commit, tag, or branch the MLFS checkout is pinned to; empty follows `multilib`.
+    std::string mlfs_revision;
+    /// @brief Commit, tag, or branch the BLFS checkout is pinned to; empty follows `blfs_branch`.
+    std::string blfs_revision;
+    /// @brief Commit, tag, or branch the GLFS checkout is pinned to; empty follows `glfs_branch`.
+    std::string glfs_revision;
+    /// @brief Commit, tag, or branch the SLFS checkout is pinned to; empty follows `slfs_branch`.
+    std::string slfs_revision;
     /// @brief Optional TOML file defining custom packages (custom:<id>).
     std::string custom_file = "";
 

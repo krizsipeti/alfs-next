@@ -1,5 +1,7 @@
 #include "alfs/tui/ValueSetting.hpp"
 
+#include "alfs/core/Config.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -140,6 +142,20 @@ ValueValidator number_validator(long long low, long long high, std::string what)
                    std::to_string(high) + ".";
         }
         return {};
+    };
+}
+
+/// @brief Validator for a `[books].*_revision` pin.
+/// @return Validator accepting an empty value, commit hashes, tags, and branch names.
+/// @throws None.
+ValueValidator book_revision_validator()
+{
+    return [](std::string_view value)
+    {
+        return core::is_valid_book_revision(value)
+                   ? std::string()
+                   : std::string("A revision is a commit hash, tag, or branch name of letters, "
+                                 "digits, and ._/+- characters, not starting with - or /.");
     };
 }
 

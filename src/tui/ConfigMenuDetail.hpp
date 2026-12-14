@@ -261,6 +261,7 @@ private:
     void build_settings_menu();
     void focus_settings_main_menu();
     void build_system_controls();
+    void build_book_revision_controls();
     void build_network_controls();
     void build_kernel_controls();
     void build_build_controls();
@@ -427,6 +428,10 @@ private:
     std::string dns_server_ = config_.dns_server;
     std::string domain_name_ = config_.domain_name;
     std::string custom_file_ = config_.custom_file;
+    /// @brief Edited `[books]` revision pins in LFS, MLFS, BLFS, GLFS, SLFS order.
+    std::array<std::string, 5> book_revisions_ = {config_.lfs_revision, config_.mlfs_revision,
+                                                  config_.blfs_revision, config_.glfs_revision,
+                                                  config_.slfs_revision};
     std::string image_esp_size_text_ = std::to_string(config_.image_esp_size_mb);
 
     // Choice dialog shared by every selector row.
@@ -549,6 +554,7 @@ private:
     ftxui::Component name_row_;
     ftxui::Component architecture_row_;
     ftxui::Component custom_file_row_;
+    std::array<ftxui::Component, 5> book_revision_rows_;
     ftxui::Component jobs_row_;
     ftxui::Component cache_dir_row_;
     ftxui::Component source_cache_dir_row_;

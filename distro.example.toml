@@ -24,6 +24,13 @@ lfs_branch = ""
 blfs_branch = ""
 glfs_branch = ""
 slfs_branch = ""
+# Optionally pin a book to a commit, tag, or branch (checked out detached by
+# `fetch`; takes precedence over the branch). Empty follows the branch tip.
+# lfs_revision = "12.2"
+# mlfs_revision = ""
+# blfs_revision = "4f1c2d9e"
+# glfs_revision = ""
+# slfs_revision = ""
 custom_file = "" # Optional TOML file defining custom packages (custom:<id>)
 
 [dependencies]

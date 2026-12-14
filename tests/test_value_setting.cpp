@@ -72,6 +72,11 @@ void test_value_checks()
            "Domain may contain only letters, digits, and .- characters.");
     assert(characters_validator("", "Size")("8G").empty());
     assert(characters_validator("", "Size")("8 G") == "Size may contain only letters and digits.");
+    assert(book_revision_validator()("").empty());
+    assert(book_revision_validator()("r12.2-systemd").empty());
+    assert(book_revision_validator()("4f1c2d9e").empty());
+    assert(!book_revision_validator()("--upload-pack=x").empty());
+    assert(!book_revision_validator()("main..topic").empty());
 
     assert(trim_blanks("  \thu_HU.UTF-8 \t") == "hu_HU.UTF-8");
     assert(trim_blanks(" \t ").empty());

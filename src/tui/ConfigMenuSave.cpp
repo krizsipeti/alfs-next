@@ -218,6 +218,11 @@ void ConfigMenu::Session::apply_settings(const detail::ParsedNumbers &numbers)
     config_.name = distro_name_;
     config_.target_arch = target_arch_;
     config_.custom_file = custom_file_;
+    config_.lfs_revision = book_revisions_[0];
+    config_.mlfs_revision = book_revisions_[1];
+    config_.blfs_revision = book_revisions_[2];
+    config_.glfs_revision = book_revisions_[3];
+    config_.slfs_revision = book_revisions_[4];
     config_.jobs = jobs;
     config_.cache_dir = cache_dir_;
     config_.source_cache_dir = source_cache_dir_;

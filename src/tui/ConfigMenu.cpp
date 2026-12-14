@@ -54,6 +54,7 @@ ConfigMenu::Session::Session(core::DistroConfig &config,
     package_tabs_ = Container::Tab(std::move(package_pages), &active_book_);
     build_settings_menu();
     build_system_controls();
+    build_book_revision_controls();
     build_console_controls();
     build_network_controls();
     build_kernel_controls();

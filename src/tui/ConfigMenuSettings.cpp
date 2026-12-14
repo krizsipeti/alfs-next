@@ -2,6 +2,7 @@
 #include <ftxui/dom/elements.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <string>
 #include <thread>
@@ -24,6 +25,26 @@ std::vector<ValueChoice> dns_choices()
     return {{"1.1.1.1", "Cloudflare"}, {"9.9.9.9", "Quad9"}, {"8.8.8.8", "Google"}};
 }
 } // namespace
+
+/// @brief Creates the `[books]` revision rows of the Profile & Books page.
+///
+/// @throws None.
+void ConfigMenu::Session::build_book_revision_controls()
+{
+    constexpr std::array<const char *, 5> kBooks = {"LFS", "MLFS", "BLFS", "GLFS", "SLFS"};
+    for (std::size_t index = 0; index < kBooks.size(); ++index)
+    {
+        const std::string book = kBooks.at(index);
+        book_revision_rows_.at(index) =
+            make_value_setting({.label = book + " revision",
+                                .title = book + " BOOK REVISION",
+                                .value = &book_revisions_.at(index),
+                                .empty_text = index == 1 ? "multilib branch" : "configured branch",
+                                .hint = "Commit, tag, or branch the " + book +
+                                        " checkout is pinned to; 'fetch' checks it out.",
+                                .validate = book_revision_validator()});
+    }
+}
 
 /// @brief Creates the identity and locale rows.
 ///

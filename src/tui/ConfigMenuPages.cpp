@@ -116,7 +116,8 @@ Component ConfigMenu::Session::make_profile_page()
     return make_settings_page(
         1, "Profile & Books",
         {base_system_selector_, book_focus_selector_, init_system_selector_, architecture_row_,
-         custom_file_row_},
+         custom_file_row_, book_revision_rows_[0], book_revision_rows_[1], book_revision_rows_[2],
+         book_revision_rows_[3], book_revision_rows_[4]},
         [this]
         {
             Elements rows = {heading("Books & Base System"), base_system_selector_->Render()};
@@ -130,6 +131,11 @@ Component ConfigMenu::Session::make_profile_page()
             rows.push_back(heading("Target & Custom Recipes"));
             rows.push_back(architecture_row_->Render());
             rows.push_back(custom_file_row_->Render());
+            rows.push_back(heading("Book Revisions"));
+            for (const Component &row : book_revision_rows_)
+            {
+                rows.push_back(row->Render());
+            }
             return rows;
         });
 }

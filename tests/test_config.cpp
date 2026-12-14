@@ -7,6 +7,7 @@
 #include <array>
 #include <cassert>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -61,6 +62,86 @@ bool config_rejected(const std::filesystem::path &path, const std::string &text)
         return true;
     }
     return false;
+}
+
+/// @brief Runs a shell command and fails the test when it does not succeed.
+/// @param command Command line; the caller quotes its paths.
+/// @throws std::runtime_error If the command fails.
+void run_or_fail(const std::string &command)
+{
+    if (std::system(command.c_str()) != 0)
+        throw std::runtime_error("Command failed: " + command);
+}
+
+/// @brief Checks `[books].*_revision` parsing, validation, and round trip.
+/// @throws std::runtime_error If a valid file cannot be loaded or saved.
+void test_book_revisions()
+{
+    const auto path = temporary_path("alfs-revisions-");
+    write_text(path, "[books]\nblfs_revision = \"r12.2\"\nmlfs_revision = \"4f1c2d9e\"\n");
+    auto config = alfs::core::DistroConfig::load_from_file(path.string());
+    assert(config.blfs_revision == "r12.2" && config.mlfs_revision == "4f1c2d9e");
+    assert(config.lfs_revision.empty() && config.glfs_revision.empty());
+    config.slfs_revision = "main";
+    config.save_to_file(path.string());
+    const auto saved = alfs::core::DistroConfig::load_from_file(path.string());
+    assert(saved.blfs_revision == "r12.2" && saved.slfs_revision == "main" &&
+           saved.lfs_revision.empty());
+    const auto repos = alfs::parser::BookFetcher::default_repos(saved);
+    assert(repos[1].revision == "4f1c2d9e" && repos[1].branch == "multilib");
+    assert(repos[2].revision == "r12.2" && repos[0].revision.empty());
+    assert(config_rejected(path, "[books]\nlfs_revision = \"--upload-pack=touch\"\n"));
+    assert(config_rejected(path, "[books]\nlfs_revision = \"a b\"\n"));
+    assert(config_rejected(path, "[books]\nlfs_revision = \"main..x\"\n"));
+    std::filesystem::remove(path);
+}
+
+/// @brief Clones a local repository pinned to a tag, moves the pin, and validates checkouts.
+/// @throws std::runtime_error If git fails or a checkout is not where the pin says.
+void test_pinned_checkout()
+{
+    const std::filesystem::path root = temporary_path("alfs-pin-").replace_extension();
+    const std::filesystem::path origin = root / "origin";
+    const std::string git =
+        "git -c user.name=alfs -c user.email=alfs@example.invalid -C '" + origin.string() + "' ";
+    std::filesystem::create_directories(origin);
+    run_or_fail("git init -q -b main '" + origin.string() + "'");
+    run_or_fail(git + "commit -q --allow-empty -m first && " + git + "tag v1");
+    run_or_fail(git + "commit -q --allow-empty -m second");
+
+    alfs::core::DistroConfig config;
+    config.profile = "blfs-lfs";
+    config.blfs_dir = (root / "blfs").string();
+    config.blfs_repo = origin.string();
+    config.blfs_revision = "v1";
+    const auto blfs = [&]
+    {
+        return alfs::parser::BookFetcher::default_repos(config)[2];
+    };
+    alfs::parser::BookFetcher::sync_repo(blfs());
+    const std::string tagged = alfs::parser::BookFetcher::current_revision(blfs());
+    assert(tagged == alfs::parser::BookFetcher::resolve_revision(blfs()));
+    alfs::parser::BookFetcher::validate_repositories(config);
+
+    config.blfs_revision = "main";
+    bool moved_pin_rejected = false;
+    try
+    {
+        alfs::parser::BookFetcher::validate_repositories(config);
+    }
+    catch (const std::runtime_error &)
+    {
+        moved_pin_rejected = true;
+    }
+    assert(moved_pin_rejected);
+    alfs::parser::BookFetcher::sync_repo(blfs(), true);
+    assert(alfs::parser::BookFetcher::current_revision(blfs()) != tagged);
+    alfs::parser::BookFetcher::validate_repositories(config);
+
+    config.blfs_revision = tagged;
+    alfs::parser::BookFetcher::sync_repo(blfs());
+    assert(alfs::parser::BookFetcher::current_revision(blfs()) == tagged);
+    std::filesystem::remove_all(root);
 }
 
 /// @brief Checks `[replaceables]` parsing, its default, validation, and round trip.
@@ -712,6 +793,8 @@ packages = ["glfs:mesa"]
     test_replaceables();
     test_placeholder_rules();
     test_placeholder_rule_files();
+    test_book_revisions();
+    test_pinned_checkout();
     std::cout << "All config tests passed!\n";
     return 0;
 }

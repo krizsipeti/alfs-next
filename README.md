@@ -155,6 +155,24 @@ Fetch the configured book repositories:
 ```
 
 Use `--update` to fast-forward repositories that have already been fetched.
+
+To build from a fixed book state instead of the branch tip, pin a book to a
+commit, tag, or branch with `[books].<book>_revision` (`lfs_revision`,
+`mlfs_revision`, `blfs_revision`, `glfs_revision`, `slfs_revision`, also on
+the Profile & Books settings page of `menu`). `fetch` then clones that book
+with its full history and checks the revision out (detached), fetching tags,
+the rest of a shallow checkout, or the commit itself when the checkout does not
+have it yet; `fetch --update` fetches again, so a pinned branch moves to its
+remote tip. A pin takes precedence over `<book>_branch`. `plan`, `menu`, and
+`add` refuse a checkout that is not at its pinned commit, and every plan
+records the commit of each book in `book_revisions` (also written to
+`ALFS-BUILD.json`):
+
+```toml
+[books]
+blfs_revision = "12.2"      # a tag
+lfs_revision = "4f1c2d9e"   # a commit
+```
 Alternatively, `menu` opens the interactive package selector; `--fetch-books`
 fetches missing books first:
 

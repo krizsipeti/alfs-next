@@ -113,6 +113,11 @@ format_value_choices(const ValueSetting &setting, const std::vector<ValueChoice>
 /// @throws None.
 [[nodiscard]] ValueValidator characters_validator(std::string allowed, std::string what);
 
+/// @brief Validator for a `[books].*_revision` pin (`core::is_valid_book_revision`).
+/// @return Validator returning an error for names Git must not see.
+/// @throws None.
+[[nodiscard]] ValueValidator book_revision_validator();
+
 /// @brief Marks the host's value among presets, or adds it first when missing.
 /// @param choices Presets.
 /// @param host_value Host value; empty, `C`, and `POSIX` are ignored.
