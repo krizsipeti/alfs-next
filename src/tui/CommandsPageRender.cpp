@@ -55,6 +55,23 @@ Color status_color(const runner::JobStatus &status)
     return status.succeeded() ? Color::GreenLight : Color::RedLight;
 }
 
+/// @brief Describes the last `progress` event of a running job.
+/// @param job Job.
+/// @return ` 12/40 name`, or empty when the job finished or wrote no progress.
+/// @throws None.
+std::string progress_text(const runner::JobRunner &job)
+{
+    const std::optional<nlohmann::json> event =
+        job.status().finished() ? std::nullopt : job.last_event("progress");
+    if (!event || event->value("total", 0) == 0)
+    {
+        return {};
+    }
+    const std::string node = event->value("node_id", std::string{});
+    return " " + std::to_string(event->value("done", 0)) + "/" +
+           std::to_string(event->value("total", 0)) + (node.empty() ? "" : " " + node);
+}
+
 /// @brief Counts the final status of every step reported by `step` events.
 /// @param events Events of the job.
 /// @return `11 ok, 1 warning, 0 failed`, or empty when no step was reported.
@@ -358,9 +375,8 @@ Element CommandsPage::render_output(int height)
 {
     // The command line wraps when it is wider than the panel.
     const int width = std::max(20, Terminal::Size().dimx - 2);
-    const int command_rows =
-        static_cast<int>((job_command_line_.size() + 3 + static_cast<std::size_t>(width) - 1) /
-                         static_cast<std::size_t>(width));
+    const auto command_rows =
+        static_cast<int>(wrap_text_rows(" $ " + job_command_line_, width).size());
     const int rows = std::max(3, height - kOutputChromeRows - std::max(0, command_rows - 1));
     output_rows_ = rows; // paging uses the last rendered height
     if (show_summary_ && has_result_view())
@@ -393,7 +409,8 @@ Element CommandsPage::render_output(int height)
     {
         position += ", scrolled up " + std::to_string(output_scroll_) + " (End follows)";
     }
-    std::string step = job_ ? summarize_steps(job_->events()) : std::string{};
+    std::string step =
+        job_ ? summarize_steps(job_->events()) + progress_text(*job_) : std::string{};
     if (const std::optional<nlohmann::json> event =
             job_ && !job_->status().finished() ? job_->last_event("step") : std::nullopt)
     {
@@ -525,6 +542,14 @@ Element CommandsPage::render_confirm_dialog(Element base) const
                ". It differs from the settings in this menu.";
         keys = " s save and run   r run with the file as it is   Esc cancel";
         title_color = kMcCyan;
+    }
+    else if (prompt_ == RunPrompt::Overwrite)
+    {
+        title = " REPLACE THE EXISTING FILE? ";
+        body = " " + form().existing_output().value_or(std::string{}) + " exists. " +
+               form().spec().name + " overwrites it.";
+        keys = " y overwrite   any other key cancels";
+        title_color = Color::Yellow;
     }
     else if (prompt_ == RunPrompt::BuildWarnings)
     {

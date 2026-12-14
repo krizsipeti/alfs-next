@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -30,6 +31,9 @@ struct PrefetchOptions
     bool verify_only = false;
     /// @brief Suppresses per-artifact progress lines when true.
     bool quiet = false;
+    /// @brief Called after each artifact with the artifacts done, the total, the filename, and
+    ///        whether it succeeded; serialized, may be empty.
+    std::function<void(std::size_t, std::size_t, const std::string &, bool)> on_artifact;
 };
 
 /// @brief Counts the outcome of a prefetch run for reporting and exit status.

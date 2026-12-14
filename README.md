@@ -221,8 +221,9 @@ by selecting `lfs` or `mlfs`:
 ### Run commands from the menu
 
 The `7:COMMANDS` tab runs `alfs-builder` subcommands without remembering their
-options. It offers `fetch`, `check`, `doctor`, `plan`, `build`, `status`, and
-`report`; the other commands follow. The left column lists the commands; `Enter` opens the selected
+options. It offers `fetch`, `check`, `doctor`, `plan`, `prefetch`, `build`,
+`status`, `report`, `image`, and `pack`; the commands that change installed
+packages follow. The left column lists the commands; `Enter` opens the selected
 command's form, which is generated from the same description the command line
 uses (`core::CommandSpec`), so the form and `--help` always agree. Common
 options are shown, advanced ones (such as `--config`) are folded under
@@ -287,6 +288,27 @@ In both views `Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End` select a package,
 `r` runs the command again (the selected row is kept). On the build dashboard,
 `v` runs `report` for the followed build's plan, rootfs, and logs once the
 build is no longer running.
+
+#### Prefetch, image, and pack
+
+- `prefetch` shows `--plan`, `--sources`, `--cache-dir` (from
+  `[build] source_cache_dir`), `--jobs`, and `--verify-only`. While it runs,
+  the panel's footer counts the artifacts done (`12/40 <file>`); the summary
+  lists how many were already valid, came from the cache, were downloaded, or
+  failed, and names each failed artifact. A failed run shows its summary too.
+- `image` shows `--plan`, `--rootfs`, `--output`, `--format`, `--boot`, and
+  `--dry-run`; the size, ESP size, kernel command line, initramfs, logs, and
+  config are advanced. The output, boot mode, size, ESP size, and command line
+  default to the `[image]` settings; `--format` stays unset so that a `.qcow2`
+  output still selects qcow2. When the output file exists (and `--dry-run` is
+  off), the menu asks before replacing it (`y` overwrites). Each phase (staging,
+  initramfs, partition table, root filesystem, boot loaders, qcow2 conversion)
+  is a step in the panel, and the summary names the output and its size.
+- `pack` shows `--plan`, `--rootfs`, `--format` (required; from
+  `[build] package_format` unless it is `none`), and `--out` (from
+  `[build] package_dir`). The footer counts the packages; the summary gives the
+  number of packages, the directory, and their total size, and warns when no
+  package has a saved manifest.
 
 #### Build from the menu
 
@@ -1130,9 +1152,9 @@ Every event has these fields:
 | --- | --- | --- |
 | `started` | `command`, `argv` (the full argument vector), `pid` | Before the command runs |
 | `message` | `level` (`info`, `warning`, `error`), `text` | For messages meant for the user; a fatal error is an `error` message |
-| `step` | `id` (stable within the command), `label`, `status` (`running`, `ok`, `warning`, `failed`, `skipped`), `detail` | When a unit of work changes state; `doctor` writes one per host check (`<feature>/<label>`), `fetch` one per book (`book/<NAME>`), `check` one for the script (`host-requirements/<BOOK>`), and `plan` one per phase (`fetch`, `books`, `resolve`, `host-setup`, `write`) |
-| `progress` | `done`, `total`, `node_id`, `step`, `elapsed_seconds`, optional `eta_seconds` | Units done out of the total: `fetch` counts books (`step` `fetch`, `node_id` the book); `build` writes its progress (packages, current step, SBU-based ETA) when a package starts or ends and when its step changes |
-| `summary` | `title`, `items` (array of `label`/`value` objects), `warnings` (array of strings) | Once, near the end, with the result of the command; `plan` writes its totals and warnings |
+| `step` | `id` (stable within the command), `label`, `status` (`running`, `ok`, `warning`, `failed`, `skipped`), `detail` | When a unit of work changes state; `doctor` writes one per host check (`<feature>/<label>`), `fetch` one per book (`book/<NAME>`), `check` one for the script (`host-requirements/<BOOK>`), `plan` one per phase (`fetch`, `books`, `resolve`, `host-setup`, `write`), and `image` one per phase (`stage`, `initramfs`, `partitions`, `filesystem`, `bootloader`, `qcow2`; not in a dry run) |
+| `progress` | `done`, `total`, `node_id`, `step`, `elapsed_seconds`, optional `eta_seconds` | Units done out of the total: `fetch` counts books (`step` `fetch`, `node_id` the book); `prefetch` counts artifacts (`node_id` the file, `step` `prefetch`, or `failed` when it could not be provided); `pack` counts packages (`step` `pack`); `build` writes its progress (packages, current step, SBU-based ETA) when a package starts or ends and when its step changes |
+| `summary` | `title`, `items` (array of `label`/`value` objects), `warnings` (array of strings) | Once, near the end, with the result of the command; `plan` writes its totals and warnings, `prefetch` its counts (also when artifacts failed, as warnings), `image` the output, boot mode, size, and file size, and `pack` the package count, directory, and total size |
 | `build_status` | `report`: `distro_name`, `profile`, `target_arch`, `init_system`, `checkpoint_exists`, `host_requirements_passed`, `bootstrap_completed`, `chroot_setup_completed`, `system_config_completed`, `total`, `skip_count`, `build_count`, `rebuild_count`, `total_estimated_sbu`, `remaining_estimated_sbu`, `total_estimated_disk_mb`, `remaining_estimated_disk_mb`, `next_node` (empty when nothing is left), `nodes` (array of `id`, `name`, `action` (`skip`, `build`, `rebuild`), `reasons`, and for grouped recipes `completed_units`, `total_units`) | Once, by `status`, after the text report |
 | `build_report` | `report`: `distro_name`, `profile`, `target_arch`, `init_system`, `measured_sbu_seconds` (0 before the baseline is measured), `completed_count`, `total_count`, `total_elapsed_seconds`, `total_estimated_sbu`, `total_actual_sbu`, `total_estimated_disk_mb`, `total_actual_disk_mb`, `max_peak_rss_kb`, `max_peak_rss_node`, `nodes` and `slowest_nodes` (arrays of `id`, `name`, `status` (`completed`, `failed`, `building`, `pending`), `estimated_sbu`, `actual_sbu`, `elapsed_seconds`, `estimated_disk_mb`, `actual_disk_delta_mb`, `peak_rss_kb`); a measurement that is not available is `null` | Once, by `report`, after the text report |
 | `finished` | `exit_code`, `status` (`ok` or `failed`) | Last, with the exit code the process returns |

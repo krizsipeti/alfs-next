@@ -56,6 +56,9 @@ struct OptionSpec
     bool advanced = false;
     /// @brief Changes or deletes data; the menu asks for confirmation.
     bool dangerous = false;
+    /// @brief Names a file the command replaces; the menu asks before running when it exists
+    ///        (unless the command's `dry-run` flag is set).
+    bool overwrites = false;
     /// @brief Must be given on the command line.
     bool required = false;
     /// @brief Given without a flag, after all flagged options.

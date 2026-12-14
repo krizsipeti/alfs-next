@@ -26,6 +26,20 @@ inline constexpr std::string_view kJobsKey = "build.jobs";
 /// @brief `OptionSpec::config_key` of `[build] test_level`.
 inline constexpr std::string_view kTestLevelKey = "build.test_level";
 
+/// @brief `OptionSpec::config_key` of `[build] source_cache_dir`.
+inline constexpr std::string_view kSourceCacheKey = "build.source_cache_dir";
+
+/// @brief `OptionSpec::config_key` of `[build] package_format` (no default while it is `none`).
+inline constexpr std::string_view kPackageFormatKey = "build.package_format";
+
+/// @brief `OptionSpec::config_key` of `[build] package_dir`.
+inline constexpr std::string_view kPackageDirKey = "build.package_dir";
+
+/// @brief `OptionSpec::config_key` prefix of the `[image]` settings: `image.output`,
+///        `image.format`, `image.boot_mode`, `image.size`, `image.esp_size_mb`, and
+///        `image.kernel_cmdline`.
+inline constexpr std::string_view kImageKeyPrefix = "image.";
+
 /// @brief `OptionSpec::picker` of an option that names a node of the build plan.
 inline constexpr std::string_view kPlanNodePicker = "plan-node";
 
@@ -65,6 +79,21 @@ inline constexpr std::string_view kPlanNodePicker = "plan-node";
 /// @throws None.
 [[nodiscard]] const CommandSpec &report_command_spec();
 
+/// @brief Describes `alfs-builder prefetch`.
+/// @return Static description; common options: plan, sources, cache-dir, jobs.
+/// @throws None.
+[[nodiscard]] const CommandSpec &prefetch_command_spec();
+
+/// @brief Describes `alfs-builder image`.
+/// @return Static description; common options: plan, rootfs, output, format, boot, dry-run.
+/// @throws None.
+[[nodiscard]] const CommandSpec &image_command_spec();
+
+/// @brief Describes `alfs-builder pack`.
+/// @return Static description; common options: plan, rootfs, format, out.
+/// @throws None.
+[[nodiscard]] const CommandSpec &pack_command_spec();
+
 /// @brief Lists the subcommands described by a `CommandSpec`, in menu order.
 /// @return Pointers to the static descriptions; never null.
 /// @throws None.
@@ -78,8 +107,9 @@ inline constexpr std::string_view kPlanNodePicker = "plan-node";
 
 /// @brief Returns the default an option takes from the loaded configuration.
 ///
-/// @details Known keys: `config_file` (the path of the menu's `distro.toml`)
-/// and `distro.profile:base` (`lfs` or `mlfs`, the profile's base book).
+/// @details Known keys: `config_file` (the path of the menu's `distro.toml`),
+/// `distro.profile:base` (`lfs` or `mlfs`, the profile's base book), the
+/// `build.*` keys above, and the `image.*` keys (`kImageKeyPrefix`).
 ///
 /// @param option Option description.
 /// @param config Loaded configuration.

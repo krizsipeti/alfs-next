@@ -396,7 +396,8 @@ bool CommandsPage::handle_edit_key(const Event &event)
 
 /// @brief Handles an open question before a run.
 ///
-/// @details For a dangerous command, y runs and any other key cancels. For an
+/// @details For a dangerous command or a file it would replace, y runs (after the next question,
+/// if any) and any other key cancels. For an
 /// unsaved configuration, s saves and runs, r runs with the file as it is, and
 /// any other key cancels.
 /// @param event Key event.
@@ -424,6 +425,10 @@ bool CommandsPage::handle_confirm_key(const Event &event)
     }
     else if (prompt == RunPrompt::UnsavedConfig && event == Event::Character('r'))
     {
+        confirm_and_start();
+    }
+    else if (prompt == RunPrompt::Overwrite && yes)
+    {
         if (form().dangerous())
         {
             prompt_ = RunPrompt::Dangerous;
@@ -432,6 +437,23 @@ bool CommandsPage::handle_confirm_key(const Event &event)
         start_job();
     }
     return true;
+}
+
+/// @brief Starts the command after asking about a file it would replace or a dangerous option.
+/// @throws None.
+void CommandsPage::confirm_and_start()
+{
+    if (form().existing_output())
+    {
+        prompt_ = RunPrompt::Overwrite;
+        return;
+    }
+    if (form().dangerous())
+    {
+        prompt_ = RunPrompt::Dangerous;
+        return;
+    }
+    start_job();
 }
 
 /// @brief Saves the menu's settings to `distro.toml`, then runs the command.
@@ -445,12 +467,7 @@ void CommandsPage::save_and_run()
         return;
     }
     plan_freshness_.reset();
-    if (form().dangerous())
-    {
-        prompt_ = RunPrompt::Dangerous;
-        return;
-    }
-    start_job();
+    confirm_and_start();
 }
 
 /// @brief Handles keys of the output panel: scrolling, Stop, rerun, and back to the form.
@@ -583,12 +600,7 @@ void CommandsPage::request_run()
             return;
         }
     }
-    if (form().dangerous())
-    {
-        prompt_ = RunPrompt::Dangerous;
-        return;
-    }
-    start_job();
+    confirm_and_start();
 }
 
 void CommandsPage::poll()
@@ -603,7 +615,8 @@ void CommandsPage::poll()
 }
 
 /// @brief Reacts to a finished command: reloads the books after a successful `fetch`, opens
-///        the summary, status, or report view of a successful run, and marks the plan freshness for
+///        the summary of a run (also a failed one) or the status or report view of a
+///        successful run, and marks the plan freshness for
 ///        a new check.
 /// @throws None.
 void CommandsPage::finish_job()
@@ -615,7 +628,8 @@ void CommandsPage::finish_job()
     }
     plan_freshness_.reset();
     const bool has_view = succeeded && load_result_view();
-    if (has_view || (succeeded && job_->last_event("summary")))
+    // A summary also explains a failure, such as the artifacts prefetch could not provide.
+    if (has_view || job_->last_event("summary"))
     {
         show_summary_ = true;
         summary_scroll_ = 0;

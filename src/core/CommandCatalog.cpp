@@ -10,6 +10,62 @@ namespace alfs::core
 
 namespace
 {
+/// @brief Returns an `[image]` setting as option text.
+/// @param setting Setting name after `image.`.
+/// @param config Loaded configuration.
+/// @return The value, or nothing for an unknown setting.
+/// @throws None.
+std::optional<std::string> image_setting(const std::string &setting, const DistroConfig &config)
+{
+    if (setting == "output")
+    {
+        return config.image_output;
+    }
+    if (setting == "format")
+    {
+        return config.image_format;
+    }
+    if (setting == "boot_mode")
+    {
+        return config.image_boot_mode;
+    }
+    if (setting == "size")
+    {
+        return config.image_size;
+    }
+    if (setting == "esp_size_mb")
+    {
+        return std::to_string(config.image_esp_size_mb);
+    }
+    if (setting == "kernel_cmdline")
+    {
+        return config.image_kernel_cmdline;
+    }
+    return std::nullopt;
+}
+
+/// @brief Returns a `[build]` setting used by `prefetch` and `pack` as option text.
+/// @param key `kSourceCacheKey`, `kPackageFormatKey`, or `kPackageDirKey`.
+/// @param config Loaded configuration.
+/// @return The value; nothing for an unknown key, an empty cache, or the format `none`.
+/// @throws None.
+std::optional<std::string> build_setting(const std::string &key, const DistroConfig &config)
+{
+    if (key == kSourceCacheKey && !config.source_cache_dir.empty())
+    {
+        return config.source_cache_dir;
+    }
+    if (key == kPackageFormatKey && config.package_format != "none")
+    {
+        return config.package_format;
+    }
+    if (key == kPackageDirKey)
+    {
+        return config.package_dir;
+    }
+    return std::nullopt;
+}
+
 /// @brief Describes the `-c,--config` option shared by commands that read `distro.toml`.
 /// @param help Help text of the option.
 /// @return Advanced Path option defaulting to the menu's configuration file.
@@ -291,7 +347,141 @@ CommandSpec make_report_spec()
             .summary = "Generate an actual vs. estimated SBU and disk-space report from build logs",
             .options = std::move(options)};
 }
+
+/// @brief Builds the description of `prefetch`.
+/// @return Options of `prefetch`.
+/// @throws None.
+CommandSpec make_prefetch_spec()
+{
+    const OptionSpec sources = path_option(
+        "sources", 's', "",
+        "Directory that receives the source artifacts (default: /mnt/lfs/sources)", false);
+    OptionSpec cache = configured_option("cache-dir", OptionType::Path, {}, kSourceCacheKey,
+                                         "Optional local source cache checked before downloading");
+    cache.value_name = "PATH";
+    OptionSpec jobs = configured_option("jobs", OptionType::Integer, {}, "",
+                                        "Parallel prefetch workers (1-16, default 4)");
+    jobs.short_flag = 'j';
+    return {.name = "prefetch",
+            .summary = "Download and checksum-verify every plan source artifact in parallel",
+            .options = {
+                path_option("plan", 'p', std::string(kDefaultPlanDirectory),
+                            "Input build-plan directory", false),
+                sources, cache, jobs,
+                flag_option("verify-only", "Verify local sources and cache without downloading"),
+                config_option("Optional configuration for source and mirror defaults")}};
+}
+
+/// @brief Describes an `image` option whose menu default is an `[image]` setting.
+/// @param name Long name.
+/// @param type Option type.
+/// @param choices Allowed values of a Choice.
+/// @param setting Name of the setting in `[image]`.
+/// @param help Help text.
+/// @return Option without a command-line default.
+/// @throws None.
+OptionSpec image_option(std::string name, OptionType type, std::vector<std::string> choices,
+                        const std::string &setting, std::string help)
+{
+    return configured_option(std::move(name), type, std::move(choices),
+                             std::string(kImageKeyPrefix) + setting, std::move(help));
+}
+
+/// @brief Describes the advanced options of `image`.
+/// @return Options folded away in the menu.
+/// @throws None.
+std::vector<OptionSpec> image_advanced_options()
+{
+    std::vector<OptionSpec> advanced = {
+        image_option("size", OptionType::Text, {}, "size",
+                     "Disk size, for example auto, 4G, or 8192M"),
+        image_option("esp-size", OptionType::Integer, {}, "esp_size_mb",
+                     "EFI System Partition size in MiB"),
+        image_option("cmdline", OptionType::Text, {}, "kernel_cmdline",
+                     "Kernel command line for the generated image"),
+        flag_option("no-initramfs", "Do not generate an initramfs when none exists"),
+        path_option("logs", '\0', "./logs", "Build logs and ownership-map directory", true),
+        config_option("Optional distro configuration")};
+    for (OptionSpec &option : advanced)
+    {
+        option.advanced = true;
+    }
+    return advanced;
+}
+
+/// @brief Builds the description of `image`.
+/// @return Options of `image`.
+/// @throws None.
+CommandSpec make_image_spec()
+{
+    OptionSpec output =
+        image_option("output", OptionType::Path, {}, "output", "Output disk image file");
+    output.short_flag = 'o';
+    output.value_name = "PATH";
+    output.overwrites = true;
+    // No menu default: an unset format follows the output suffix (.qcow2), then distro.toml.
+    OptionSpec format = configured_option(
+        "format", OptionType::Choice, {"raw", "qcow2"}, "",
+        "Image format: raw or qcow2 (default: the output suffix, then distro.toml)");
+    format.short_flag = 'f';
+    std::vector<OptionSpec> options = {
+        path_option("plan", 'p', std::string(kDefaultPlanDirectory), "Input build-plan directory",
+                    false),
+        path_option("rootfs", '\0', "/mnt/lfs", "Built target root filesystem", false),
+        output,
+        format,
+        image_option("boot", OptionType::Choice, {"hybrid", "uefi", "bios"}, "boot_mode",
+                     "Boot mode: hybrid, uefi, or bios"),
+        flag_option("dry-run", "Print the planned image layout without writing files")};
+    const std::vector<OptionSpec> advanced = image_advanced_options();
+    options.insert(options.end(), advanced.begin(), advanced.end());
+    return {.name = "image",
+            .summary = "Create a rootless bootable disk image from a built rootfs",
+            .options = std::move(options)};
+}
+
+/// @brief Builds the description of `pack`.
+/// @return Options of `pack`.
+/// @throws None.
+CommandSpec make_pack_spec()
+{
+    OptionSpec format =
+        configured_option("format", OptionType::Choice, {"tar.zst", "deb", "pacman"},
+                          kPackageFormatKey, "Binary package format (tar.zst, deb, pacman)");
+    format.short_flag = 'f';
+    format.required = true;
+    OptionSpec out =
+        path_option("out", 'o', "./packages", "Output directory for binary packages", false);
+    out.config_key = std::string(kPackageDirKey);
+    return {
+        .name = "pack",
+        .summary = "Export binary packages from saved package manifests",
+        .options = {path_option("plan", 'p', std::string(kDefaultPlanDirectory),
+                                "Input build-plan directory", false),
+                    path_option("rootfs", '\0', "/mnt/lfs", "Target LFS rootfs directory", false),
+                    format, out,
+                    path_option("logs", '\0', "./logs",
+                                "Build logs directory with legacy manifests/", true)}};
+}
 } // namespace
+
+const CommandSpec &prefetch_command_spec()
+{
+    static const CommandSpec spec = make_prefetch_spec();
+    return spec;
+}
+
+const CommandSpec &image_command_spec()
+{
+    static const CommandSpec spec = make_image_spec();
+    return spec;
+}
+
+const CommandSpec &pack_command_spec()
+{
+    static const CommandSpec spec = make_pack_spec();
+    return spec;
+}
 
 const CommandSpec &build_command_spec()
 {
@@ -337,9 +527,10 @@ const CommandSpec &check_command_spec()
 
 std::vector<const CommandSpec *> command_catalog()
 {
-    return {&fetch_command_spec(), &check_command_spec(), &doctor_command_spec(),
-            &plan_command_spec(),  &build_command_spec(), &status_command_spec(),
-            &report_command_spec()};
+    return {&fetch_command_spec(),  &check_command_spec(),    &doctor_command_spec(),
+            &plan_command_spec(),   &prefetch_command_spec(), &build_command_spec(),
+            &status_command_spec(), &report_command_spec(),   &image_command_spec(),
+            &pack_command_spec()};
 }
 
 const CommandSpec *find_command_spec(std::string_view name)
@@ -375,7 +566,11 @@ std::optional<std::string> config_option_default(const OptionSpec &option,
     {
         return config.test_level;
     }
-    return std::nullopt;
+    if (option.config_key.starts_with(kImageKeyPrefix))
+    {
+        return image_setting(option.config_key.substr(kImageKeyPrefix.size()), config);
+    }
+    return build_setting(option.config_key, config);
 }
 
 } // namespace alfs::core

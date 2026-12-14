@@ -172,6 +172,12 @@ public:
     /// @throws None.
     [[nodiscard]] bool dangerous() const;
 
+    /// @brief Finds an existing file that running would replace.
+    /// @return The value of the first option marked `overwrites` that names an existing path, or
+    ///         nothing (also when the command's `dry-run` flag is set).
+    /// @throws None.
+    [[nodiscard]] std::optional<std::string> existing_output() const;
+
     /// @brief Builds the subcommand name and its arguments.
     /// @return `{"doctor", "--all"}` and so on.
     /// @throws None.

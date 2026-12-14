@@ -3,7 +3,10 @@
 #include "alfs/core/CommandCatalog.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <optional>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace alfs::tui
@@ -285,6 +288,28 @@ bool CommandForm::dangerous() const
         }
     }
     return false;
+}
+
+std::optional<std::string> CommandForm::existing_output() const
+{
+    for (std::size_t index = 0; index < spec_->options.size(); ++index)
+    {
+        const core::OptionSpec &option = spec_->options[index];
+        if (option.name == "dry-run" && values_[index] == "true")
+        {
+            return std::nullopt;
+        }
+    }
+    for (std::size_t index = 0; index < spec_->options.size(); ++index)
+    {
+        std::error_code error;
+        if (spec_->options[index].overwrites && !values_[index].empty() &&
+            std::filesystem::exists(values_[index], error))
+        {
+            return values_[index];
+        }
+    }
+    return std::nullopt;
 }
 
 std::vector<std::string> CommandForm::arguments() const

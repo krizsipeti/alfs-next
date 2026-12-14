@@ -50,6 +50,8 @@ enum class RunPrompt : std::uint8_t
     None,
     /// @brief The command changes data (an option marked dangerous is set).
     Dangerous,
+    /// @brief The command would replace an existing output file (`CommandForm::existing_output`).
+    Overwrite,
     /// @brief The command reads `distro.toml`, which differs from the menu's settings.
     UnsavedConfig,
     /// @brief `build` has pre-flight warnings; starting needs a confirmation.
@@ -188,6 +190,7 @@ private:
     void request_run();
     void start_job();
     void save_and_run();
+    void confirm_and_start();
     void finish_job();
     [[nodiscard]] bool job_running() const;
     [[nodiscard]] CommandForm &form();

@@ -468,6 +468,7 @@ PrefetchSummary SourcePrefetcher::prefetch_plan(const core::BuildPlan &plan) con
         return summary;
 
     std::atomic_size_t next_index{0};
+    std::size_t finished = 0; // guarded by summary_mutex
     std::mutex console_mutex;
     std::mutex summary_mutex;
     const std::size_t worker_count = std::min(options_.parallel_jobs, artifacts.size());
@@ -488,7 +489,13 @@ PrefetchSummary SourcePrefetcher::prefetch_plan(const core::BuildPlan &plan) con
                     const ArtifactOutcome outcome =
                         stage_artifact(options_, artifact, &console_mutex);
 
-                    std::lock_guard lock(summary_mutex);
+                    const std::scoped_lock lock(summary_mutex);
+                    ++finished;
+                    if (options_.on_artifact)
+                    {
+                        options_.on_artifact(finished, artifacts.size(), artifact.filename,
+                                             outcome != ArtifactOutcome::Failed);
+                    }
                     switch (outcome)
                     {
                     case ArtifactOutcome::AlreadyValid:

@@ -3,6 +3,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
+#include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -20,6 +22,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -532,6 +535,54 @@ std::filesystem::path find_rootfs_executable(const std::filesystem::path &rootfs
     }
     return {};
 }
+/// @brief Writes the phases of an image build as `step` events.
+///
+/// @details `next` marks the previous phase `ok` and the new one `running`;
+/// the destructor marks the last phase `ok`, or `failed` while an exception
+/// leaves `ImageBuilder::build`.
+class ImageSteps
+{
+public:
+    ImageSteps() = default;
+    ImageSteps(const ImageSteps &) = delete;
+    ImageSteps &operator=(const ImageSteps &) = delete;
+    ImageSteps(ImageSteps &&) = delete;
+    ImageSteps &operator=(ImageSteps &&) = delete;
+
+    /// @brief Ends the last phase.
+    /// @throws None.
+    ~ImageSteps() { finish(std::uncaught_exceptions() > exceptions_ ? "failed" : "ok"); }
+
+    /// @brief Starts the next phase.
+    /// @param id Stable step identifier.
+    /// @param label Human-readable phase name.
+    /// @throws None.
+    void next(std::string_view id, std::string_view label)
+    {
+        finish("ok");
+        id_ = id;
+        label_ = label;
+        EventStream::process().step(id_, label_, "running", "");
+    }
+
+private:
+    /// @brief Writes the end of the current phase, if one is running.
+    /// @param status `ok` or `failed`.
+    /// @throws None.
+    void finish(std::string_view status)
+    {
+        if (!id_.empty())
+        {
+            EventStream::process().step(id_, label_, status, "");
+            id_.clear();
+        }
+    }
+
+    std::string id_;
+    std::string label_;
+    int exceptions_ = std::uncaught_exceptions();
+};
+
 } // namespace
 
 /// @brief Converts a textual disk format to its typed representation.
@@ -848,12 +899,15 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         return;
     }
 
+    ImageSteps steps;
+    steps.next("stage", "Stage the root filesystem");
     if (!executable_exists("mkfs.ext4"))
         throw std::runtime_error("Image creation requires mkfs.ext4 (e2fsprogs).");
     TemporaryDirectory temporary("alfs-image");
     const auto staged_rootfs = temporary.path() / "rootfs";
     copy_staged_rootfs(opts.rootfs_dir, staged_rootfs, excluded_sources);
     rewrite_fstab(staged_rootfs, root_uuid, esp_uuid, has_esp);
+    steps.next("initramfs", "Initramfs");
     if (initramfs_path.empty() && opts.generate_initramfs)
     {
         const auto generated = staged_rootfs / "boot" / ("initramfs-" + kernel_version + ".img");
@@ -878,6 +932,7 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     else if (!initramfs_path.empty())
         initramfs_path = staged_rootfs / "boot" / initramfs_path.filename();
 
+    steps.next("partitions", "Partition table");
     const auto raw_image =
         format == ImageFormat::Raw ? opts.output_file : temporary.path() / "image.raw";
     if (!raw_image.parent_path().empty())
@@ -901,6 +956,7 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         {root_type, root_uuid, root_start, root_start + root_size - 1, "alfs-root", 0});
     write_gpt(raw_image, disk_bytes / kSectorBytes, disk_uuid, partitions);
 
+    steps.next("filesystem", "Root filesystem and ownership");
     // The root file system must contain /boot/grub/grub.cfg, so it is staged
     // before mkfs.ext4 runs.
     std::ostringstream grub_menu;
@@ -964,6 +1020,7 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
             throw std::runtime_error("debugfs failed to apply a recorded UID/GID override.");
     }
     write_at_offset(root_partition, raw_image, root_start * kSectorBytes);
+    steps.next("bootloader", "Boot loaders");
     // BIOS boot: grub-mkimage builds core.img, and alfs-next embeds it and
     // boot.img itself. grub-bios-setup/grub-install would probe the host
     // device of their directories, which fails on tmpfs and is not needed.
@@ -1035,6 +1092,7 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
 
     if (format == ImageFormat::Qcow2)
     {
+        steps.next("qcow2", "Convert to qcow2");
         if (!opts.output_file.parent_path().empty())
             std::filesystem::create_directories(opts.output_file.parent_path());
         if (!executable_exists("qemu-img"))
