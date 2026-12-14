@@ -301,6 +301,7 @@ std::vector<std::string> NamespaceJail::namespace_arguments(core::ExecContext co
 /// /dev/shm while preserving writable rootfs and external work directories.
 /// ChrootRoot mode optionally preloads the prebuilt ownership recorder for rootless
 /// user namespaces. The exported LFS path is normalized without a trailing separator.
+/// The sandbox reads standard input from /dev/null, so commands that prompt get EOF.
 ///
 /// @param context Host-cross-user or chroot execution context.
 /// @param script Commands to execute with bash.
@@ -489,6 +490,13 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     }
     if (pid == 0)
     {
+        // Book commands run unattended: a prompt or `read` must see EOF instead of
+        // waiting on the terminal of alfs-builder. Heredocs still supply their own stdin.
+        const int null_descriptor = ::open("/dev/null", O_RDONLY);
+        if (null_descriptor < 0 || dup2(null_descriptor, STDIN_FILENO) < 0)
+            _exit(126);
+        if (null_descriptor != STDIN_FILENO)
+            ::close(null_descriptor);
         if (log_descriptor >= 0)
         {
             if (verbose)

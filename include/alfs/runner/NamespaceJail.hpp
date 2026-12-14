@@ -98,6 +98,9 @@ public:
 
     /// @brief Runs a command sequence in a Bubblewrap-isolated execution context.
     ///
+    /// Standard input is /dev/null, so a command that prompts or calls `read` gets
+    /// EOF instead of blocking an unattended build; heredocs keep their own input.
+    ///
     /// @param context Host-cross-user or chroot execution context.
     /// @param script Commands to execute with bash.
     /// @param env Environment variables for the commands.
