@@ -219,6 +219,10 @@ std::vector<std::string> build_command_arguments(const CommandSpec &spec,
     for (std::size_t index = 0; index < spec.options.size(); ++index)
     {
         const OptionSpec &option = spec.options[index];
+        if (!option_needs_met(spec, index, texts))
+        {
+            continue;
+        }
         if (!option.positional)
         {
             append_option_arguments(option, texts[index], arguments);
@@ -235,6 +239,39 @@ std::vector<std::string> build_command_arguments(const CommandSpec &spec,
     }
     arguments.insert(arguments.end(), positionals.begin(), positionals.end());
     return arguments;
+}
+
+bool option_is_set(const OptionSpec &option, const std::string &text)
+{
+    if (option.type == OptionType::Flag)
+    {
+        return text == "true";
+    }
+    if (option.type == OptionType::List)
+    {
+        const std::vector<std::string> entries = split_option_list(text);
+        return !entries.empty() && entries != split_option_list(option.default_value);
+    }
+    return !text.empty() && text != option.default_value;
+}
+
+bool option_needs_met(const CommandSpec &spec, std::size_t option,
+                      const std::vector<std::string> &texts)
+{
+    for (const std::string &name : spec.options.at(option).needs)
+    {
+        const auto found = std::ranges::find(spec.options, name, &OptionSpec::name);
+        if (found == spec.options.end())
+        {
+            throw std::out_of_range("option_needs_met: unknown option --" + name);
+        }
+        const auto index = static_cast<std::size_t>(found - spec.options.begin());
+        if (!option_is_set(*found, texts.at(index)))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::string shell_quote(std::string_view word)

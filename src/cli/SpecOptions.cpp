@@ -1,5 +1,6 @@
 #include "SpecOptions.hpp"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,27 @@ CLI::Option *add_spec_option(CLI::App &command, const core::OptionSpec &option,
             option.help);
     }
 }
+
+/// @brief Applies `OptionSpec::needs` and `OptionSpec::excludes` to the registered options.
+/// @param spec Subcommand description.
+/// @param registered CLI11 option of every option name.
+/// @throws std::out_of_range If a spec names an unknown option.
+void link_options(const core::CommandSpec &spec,
+                  const std::map<std::string, CLI::Option *> &registered)
+{
+    for (const core::OptionSpec &option : spec.options)
+    {
+        CLI::Option *cli_option = registered.at(option.name);
+        for (const std::string &name : option.needs)
+        {
+            cli_option->needs(registered.at(name));
+        }
+        for (const std::string &name : option.excludes)
+        {
+            cli_option->excludes(registered.at(name));
+        }
+    }
+}
 } // namespace
 
 CLI::App *add_spec_subcommand(CLI::App &app, const core::CommandSpec &spec,
@@ -47,9 +69,11 @@ CLI::App *add_spec_subcommand(CLI::App &app, const core::CommandSpec &spec,
 {
     *values = core::OptionValues::defaults_of(spec);
     CLI::App *command = app.add_subcommand(spec.name, spec.summary);
+    std::map<std::string, CLI::Option *> registered_options;
     for (const core::OptionSpec &option : spec.options)
     {
         CLI::Option *registered = add_spec_option(*command, option, values);
+        registered_options[option.name] = registered;
         if (!option.value_name.empty() && option.type != core::OptionType::Flag)
         {
             registered->type_name(option.value_name);
@@ -67,6 +91,7 @@ CLI::App *add_spec_subcommand(CLI::App &app, const core::CommandSpec &spec,
             registered->required();
         }
     }
+    link_options(spec, registered_options);
     return command;
 }
 

@@ -1,4 +1,6 @@
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/CommandCatalog.hpp"
+#include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/PackageUpgrades.hpp"
 
@@ -11,10 +13,12 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "CommandSupport.hpp"
 #include "Commands.hpp"
+#include "SpecOptions.hpp"
 
 namespace alfs::cli
 {
@@ -33,6 +37,37 @@ struct InstalledOptions
     std::string rules_path = kDefaultRulesPath;
     std::string plan_dir;
 };
+
+/// @brief Reads the options of `installed` from the parsed spec values.
+/// @param values Parsed values of `installed_command_spec()`.
+/// @return Options.
+/// @throws None.
+InstalledOptions installed_options_of(const core::OptionValues &values)
+{
+    InstalledOptions options;
+    options.rootfs = values.text("rootfs");
+    options.json = values.flag("json");
+    options.explicit_only = values.flag("explicit-only");
+    options.upgradable = values.flag("upgradable");
+    options.selected_only = values.flag("selected");
+    options.config_path = values.text("config");
+    options.rules_path = values.text("rules");
+    options.plan_dir = values.text("plan");
+    return options;
+}
+
+/// @brief Writes the listed packages as a `summary` event, one item per package.
+/// @param title Headline.
+/// @param items Node ID and description of each package.
+/// @param rootfs Target root filesystem.
+/// @throws None.
+void emit_package_summary(const std::string &title,
+                          std::vector<std::pair<std::string, std::string>> items,
+                          const std::filesystem::path &rootfs)
+{
+    items.insert(items.begin(), {"Target", rootfs.string()});
+    runner::EventStream::process().summary(title, items, {});
+}
 
 /// @brief Prints the installed-package database as an aligned table.
 /// @param database Database to print; must not be empty.
@@ -96,6 +131,15 @@ int print_upgradable(const InstalledOptions &options, const runner::InstalledDat
     const std::vector<core::PackageNode> nodes = load_version_source(options, limit_to);
     const std::vector<runner::PackageUpgrade> upgrades =
         runner::find_package_upgrades(database, nodes, limit_to);
+    std::vector<std::pair<std::string, std::string>> items;
+    items.reserve(upgrades.size());
+    for (const runner::PackageUpgrade &upgrade : upgrades)
+    {
+        items.emplace_back(upgrade.node_id,
+                           upgrade.installed_version + " -> " + upgrade.book_version);
+    }
+    emit_package_summary(std::to_string(upgrades.size()) + " upgradable package(s)",
+                         std::move(items), options.rootfs);
     if (options.json)
     {
         nlohmann::json entries = nlohmann::json::array();
@@ -143,6 +187,15 @@ int run_installed(const InstalledOptions &options)
     {
         return print_upgradable(options, database);
     }
+    std::vector<std::pair<std::string, std::string>> items;
+    items.reserve(database.packages.size());
+    for (const auto &[node_id, package] : database.packages)
+    {
+        items.emplace_back(node_id, package.version +
+                                        (package.explicit_install ? ", explicit" : ", dependency"));
+    }
+    emit_package_summary(std::to_string(database.packages.size()) + " installed package(s)",
+                         std::move(items), options.rootfs);
     if (options.json)
     {
         std::cout << nlohmann::json(database).dump(2) << '\n';
@@ -161,30 +214,10 @@ int run_installed(const InstalledOptions &options)
 
 Command register_installed_command(CLI::App &app)
 {
-    auto options = std::make_shared<InstalledOptions>();
-    CLI::App *command =
-        app.add_subcommand("installed", "List packages recorded in the target system database");
-    command->add_option("--rootfs", options->rootfs, "Target root filesystem directory");
-    command->add_flag("--json", options->json, "Print the database as raw JSON");
-    command->add_flag("--explicit-only", options->explicit_only,
-                      "Show only explicitly requested add-on packages");
-    CLI::Option *upgradable =
-        command->add_flag("--upgradable", options->upgradable,
-                          "List packages whose version in the current books (or --plan) is newer");
-    command->add_option("-c,--config", options->config_path, "Configuration naming the books")
-        ->needs(upgradable);
-    command->add_option("-r,--rules", options->rules_path, "Cycle breaker TOML rules")
-        ->needs(upgradable);
-    CLI::Option *plan = command
-                            ->add_option("-p,--plan", options->plan_dir,
-                                         "Compare with this build plan's packages only")
-                            ->needs(upgradable);
-    command
-        ->add_flag("--selected", options->selected_only,
-                   "Compare only the configured selection and its dependencies")
-        ->needs(upgradable)
-        ->excludes(plan);
-    return {command, [options] { return run_installed(*options); }};
+    auto values = std::make_shared<core::OptionValues>();
+    CLI::App *command = add_spec_subcommand(app, core::installed_command_spec(), values);
+    return {.subcommand = command,
+            .run = [values] { return run_installed(installed_options_of(*values)); }};
 }
 
 } // namespace alfs::cli

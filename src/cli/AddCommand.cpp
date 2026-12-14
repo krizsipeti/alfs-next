@@ -1,4 +1,6 @@
 #include "alfs/core/BookSource.hpp"
+#include "alfs/core/CommandCatalog.hpp"
+#include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
@@ -21,6 +23,7 @@
 
 #include "CommandSupport.hpp"
 #include "Commands.hpp"
+#include "SpecOptions.hpp"
 
 namespace alfs::cli
 {
@@ -50,12 +53,59 @@ struct AddOptions
     std::string package_format;
     std::string package_dir;
 
-    CLI::Option *cache_dir_option = nullptr;
-    CLI::Option *output_option = nullptr;
-    CLI::Option *test_level_option = nullptr;
-    CLI::Option *track_method_option = nullptr;
-    CLI::Option *package_format_option = nullptr;
+    /// @brief Whether `--cache-dir` was given; otherwise the configured cache is used.
+    bool cache_dir_given = false;
+    /// @brief Whether `--output` was given; only then is the rootfs archive exported.
+    bool output_given = false;
 };
+
+/// @brief Reads the options of `add` from the parsed spec values.
+///
+/// @details `--test-level`, `--track-method`, and `--package-format` stay empty
+/// when not given, so `configure_build` falls back to `distro.toml`.
+///
+/// @param values Parsed values of `add_command_spec()`.
+/// @return Options.
+/// @throws None.
+AddOptions add_options_of(const core::OptionValues &values)
+{
+    AddOptions options;
+    runner::BuildOptions &build = options.build;
+    options.packages = values.list("packages");
+    options.config_path = values.text("config");
+    options.rules_path = values.text("rules");
+    options.optional_flags_path = values.text("optional-flags");
+    build.rootfs_dir = values.text("rootfs");
+    options.live = values.flag("live");
+    options.log_dir = values.text("logs");
+    build.cache_dir = values.text("cache-dir");
+    options.cache_dir_given = values.given("cache-dir");
+    build.opt_blacklist_path = values.text("opt-blacklist");
+    options.output_given = values.given("output");
+    if (options.output_given)
+    {
+        build.output_file = values.text("output");
+    }
+    options.jobs = values.integer("jobs", 0);
+    build.test_level = values.text("test-level");
+    build.del_la_files = values.flag("del-la-files");
+    build.strip_binaries = values.flag("strip");
+    build.keep_build_trees = values.list("keep-build-tree");
+    options.no_track_files = values.flag("no-track-files");
+    options.track_method = values.text("track-method");
+    options.skip_tool_check = values.flag("skip-tool-check");
+    options.package_format = values.text("package-format");
+    options.package_dir = values.text("package-dir");
+    build.dry_run = values.flag("dry-run");
+    build.verbose = values.flag("verbose");
+    options.no_export = values.flag("no-export");
+    options.reinstall = values.flag("reinstall");
+    options.register_only = values.flag("register");
+    options.register_base = values.flag("base");
+    options.no_deps = values.flag("no-deps");
+    options.assume_yes = values.flag("yes");
+    return options;
+}
 
 /// @brief Packages of the plan that `add` builds, in execution order.
 struct AddSelection
@@ -230,7 +280,7 @@ void configure_build(AddOptions &options, const core::DistroConfig &config,
     runner::BuildOptions &build = options.build;
     build.log_dir = options.log_dir;
     build.jobs = options.jobs > 0 ? options.jobs : config.jobs;
-    if (options.test_level_option->count() == 0)
+    if (build.test_level.empty())
     {
         build.test_level = config.test_level;
     }
@@ -239,12 +289,11 @@ void configure_build(AddOptions &options, const core::DistroConfig &config,
     build.strip_binaries = config.strip_binaries || build.strip_binaries;
     build.track_files = config.track_files && !options.no_track_files;
     build.tracking_method = runner::parse_tracking_method(
-        options.track_method_option->count() > 0 ? options.track_method : config.track_method);
-    build.package_format = runner::parse_package_format(options.package_format_option->count() > 0
-                                                            ? options.package_format
-                                                            : config.package_format);
+        options.track_method.empty() ? config.track_method : options.track_method);
+    build.package_format = runner::parse_package_format(
+        options.package_format.empty() ? config.package_format : options.package_format);
     build.package_dir = options.package_dir.empty() ? config.package_dir : options.package_dir;
-    if (options.cache_dir_option->count() == 0)
+    if (!options.cache_dir_given)
     {
         build.cache_dir = config.cache_dir;
     }
@@ -259,7 +308,7 @@ void configure_build(AddOptions &options, const core::DistroConfig &config,
     build.save_temp_system = false;
     // run_add() checked require_existing_system(), so the base system is there.
     build.skip_setup = true;
-    build.no_export = options.no_export || options.output_option->count() == 0;
+    build.no_export = options.no_export || !options.output_given;
     build.explicit_install_packages = options.packages;
     build.reinstall_packages = std::move(to_reinstall);
 }
@@ -387,6 +436,26 @@ bool confirm_registration(std::size_t count, const std::filesystem::path &rootfs
     return answer == "y" || answer == "Y" || answer == "yes";
 }
 
+/// @brief Writes the packages `add --register` records (or would record) as a `summary` event.
+/// @param entries Packages to record.
+/// @param rootfs Target root filesystem.
+/// @param recorded Whether they were written to the database.
+/// @throws None.
+void emit_register_summary(const std::vector<runner::RegistrationEntry> &entries,
+                           const std::filesystem::path &rootfs, bool recorded)
+{
+    std::vector<std::pair<std::string, std::string>> items = {{"Target", rootfs.string()}};
+    for (const runner::RegistrationEntry &entry : entries)
+    {
+        items.emplace_back(entry.node_id,
+                           entry.version.empty() ? "unknown version" : entry.version);
+    }
+    runner::EventStream::process().summary(
+        std::to_string(entries.size()) +
+            (recorded ? " package(s) recorded as installed" : " package(s) to record as installed"),
+        items, {});
+}
+
 /// @brief Records packages a hand-built target already has, without building them.
 ///
 /// @param options Parsed options.
@@ -413,6 +482,7 @@ int run_register(const AddOptions &options, const AddContext &context)
     }
     if (options.build.dry_run)
     {
+        emit_register_summary(entries, rootfs, false);
         return 0;
     }
     if (!options.assume_yes && !confirm_registration(entries.size(), rootfs))
@@ -421,6 +491,7 @@ int run_register(const AddOptions &options, const AddContext &context)
         return 1;
     }
     runner::register_packages(rootfs, context.plan, entries);
+    emit_register_summary(entries, rootfs, true);
     std::cout << "Recorded " << entries.size() << " package(s) in "
               << runner::installed_db_path(rootfs).string() << ".\n";
     return 0;
@@ -459,6 +530,32 @@ void prepare_add_target(AddOptions &options)
     }
 }
 
+/// @brief Writes the packages `add` built (or would build) as a `summary` event.
+/// @param plan Plan whose execution order holds the packages.
+/// @param build Build options: target and dry run.
+/// @param succeeded Whether every package was built.
+/// @throws std::out_of_range If the plan is inconsistent.
+void emit_add_summary(const core::BuildPlan &plan, const runner::BuildOptions &build,
+                      bool succeeded)
+{
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"Target", build.rootfs_dir.string()}};
+    for (const std::string &node_id : plan.execution_order)
+    {
+        items.emplace_back(node_id, runner::infer_node_version(plan.nodes.at(node_id)));
+    }
+    std::string title = std::to_string(plan.execution_order.size()) + " package(s) ";
+    if (build.dry_run)
+    {
+        title += "to install";
+    }
+    else
+    {
+        title += succeeded ? "installed" : "to install; the build failed";
+    }
+    runner::EventStream::process().summary(title, items, {});
+}
+
 /// @brief Installs add-on packages into an existing target system, or only records them.
 /// @param options Parsed options.
 /// @return 0 when every package was installed (or recorded), otherwise 1.
@@ -488,7 +585,9 @@ int run_add(AddOptions &options)
 
     configure_build(options, context.config, std::move(selection.to_reinstall));
     runner::Executor executor(build);
-    if (!executor.execute_plan(plan))
+    const bool succeeded = executor.execute_plan(plan);
+    emit_add_summary(plan, build, succeeded);
+    if (!succeeded)
     {
         return 1;
     }
@@ -502,78 +601,14 @@ int run_add(AddOptions &options)
 
 Command register_add_command(CLI::App &app)
 {
-    auto options = std::make_shared<AddOptions>();
-    runner::BuildOptions &build = options->build;
-    CLI::App *command = app.add_subcommand(
-        "add", "Install add-on packages into an existing target root filesystem");
-    command->add_option("packages", options->packages, "Explicit package node IDs to install");
-    command->add_option("-c,--config", options->config_path, "Distribution configuration");
-    command->add_option("-r,--rules", options->rules_path, "Cycle breaker TOML rules");
-    command->add_option("--optional-flags", options->optional_flags_path,
-                        "Optional dependency flags TOML");
-    CLI::Option *rootfs_option =
-        command->add_option("--rootfs", build.rootfs_dir, "Existing target root filesystem");
-    command
-        ->add_flag("--live", options->live, "Install into the running system itself (/), as root")
-        ->excludes(rootfs_option);
-    command->add_option("--logs", options->log_dir, "Build logs and resume checkpoint directory");
-    options->cache_dir_option = command->add_option("--cache-dir", build.cache_dir,
-                                                    "Optional persistent source archive cache");
-    command->add_option("--opt-blacklist", build.opt_blacklist_path,
-                        "TOML package list that disables optimization flags");
-    options->output_option = command->add_option(
-        "--output", build.output_file, "Optional final rootfs archive output (enables export)");
-    command->add_option("-j,--jobs", options->jobs, "Parallel package build jobs")
-        ->check(CLI::PositiveNumber);
-    options->test_level_option = command
-                                     ->add_option("--test-level", build.test_level,
-                                                  "Package tests to run: none, critical, or all")
-                                     ->check(test_level_validator());
-    command->add_flag("--del-la-files", build.del_la_files,
-                      "Remove obsolete .la files after chroot builds");
-    command->add_flag("--strip", build.strip_binaries, "Strip debug symbols after package builds");
-    command
-        ->add_option("--keep-build-tree", build.keep_build_trees,
-                     "Keep this package's build tree under /usr/src (node ID or name; "
-                     "repeatable)")
-        ->allow_extra_args(false);
-    command->add_flag("--no-track-files", options->no_track_files,
-                      "Disable installed-file tracking");
-    options->track_method_option =
-        command
-            ->add_option(
-                "--track-method", options->track_method,
-                "File tracking method: auto (overlay when supported), overlay, or snapshot")
-            ->check(track_method_validator());
-    command->add_flag("--skip-tool-check", options->skip_tool_check,
-                      "Do not check host programs before installing (see 'doctor')");
-    options->package_format_option =
-        command->add_option("--package-format", options->package_format,
-                            "Binary package format (none, tar.zst, deb, pacman)");
-    command->add_option("--package-dir", options->package_dir,
-                        "Output directory for generated binary packages");
-    command->add_flag("--dry-run", build.dry_run,
-                      "Print planned package commands without executing");
-    command->add_flag("--verbose", build.verbose, "Stream full package command output");
-    command->add_flag("--no-export", options->no_export,
-                      "Do not regenerate the final rootfs archive");
-    command->add_flag("--reinstall", options->reinstall,
-                      "Rebuild packages already present in the installed database");
-    CLI::Option *register_option = command->add_flag(
-        "--register", options->register_only,
-        "Only record the packages (and their dependencies) as installed, without building: "
-        "for a system built by hand");
-    command
-        ->add_flag("--base", options->register_base,
-                   "With --register, also record the LFS/MLFS base-system packages")
-        ->needs(register_option);
-    command
-        ->add_flag("--no-deps", options->no_deps,
-                   "With --register, record only the named packages, not their dependencies")
-        ->needs(register_option);
-    command->add_flag("-y,--yes", options->assume_yes, "With --register, record without asking")
-        ->needs(register_option);
-    return {command, [options] { return run_add(*options); }};
+    auto values = std::make_shared<core::OptionValues>();
+    CLI::App *command = add_spec_subcommand(app, core::add_command_spec(), values);
+    return {.subcommand = command,
+            .run = [values]
+            {
+                AddOptions options = add_options_of(*values);
+                return run_add(options);
+            }};
 }
 
 } // namespace alfs::cli

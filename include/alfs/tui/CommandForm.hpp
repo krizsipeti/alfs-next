@@ -172,6 +172,12 @@ public:
     /// @throws None.
     [[nodiscard]] bool dangerous() const;
 
+    /// @brief Tells whether the options an option `needs` are set, so the option applies.
+    /// @param option Option index.
+    /// @return True when it is written to the command line.
+    /// @throws std::out_of_range For an invalid index.
+    [[nodiscard]] bool applies(std::size_t option) const;
+
     /// @brief Finds an existing file that running would replace.
     /// @return The value of the first option marked `overwrites` that names an existing path, or
     ///         nothing (also when the command's `dry-run` flag is set).

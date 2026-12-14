@@ -1,7 +1,12 @@
+#include "alfs/core/CommandCatalog.hpp"
+#include "alfs/runner/BuildReport.hpp"
+#include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -12,6 +17,7 @@
 #include <utility>
 
 #include "Commands.hpp"
+#include "SpecOptions.hpp"
 
 namespace alfs::cli
 {
@@ -47,6 +53,43 @@ void print_manifest(const runner::PackageManifest &manifest)
     }
 }
 
+/// @brief Writes the counts of a manifest as a `summary` event.
+/// @param manifest Manifest of the package.
+/// @throws None.
+void emit_files_summary(const runner::PackageManifest &manifest)
+{
+    std::size_t files = 0;
+    std::size_t directories = 0;
+    std::size_t symlinks = 0;
+    std::uintmax_t bytes = 0;
+    for (const runner::TrackedFile &tracked : manifest.files)
+    {
+        if (tracked.type == "dir")
+        {
+            ++directories;
+        }
+        else if (tracked.type == "symlink")
+        {
+            ++symlinks;
+        }
+        else
+        {
+            ++files;
+            bytes += tracked.size;
+        }
+    }
+    constexpr std::uintmax_t kBytesPerKiB = 1024;
+    runner::EventStream::process().summary(
+        "Files of " + manifest.node_id,
+        {{"Files", std::to_string(files)},
+         {"Directories", std::to_string(directories)},
+         {"Symbolic links", std::to_string(symlinks)},
+         {"Total size", bytes < kBytesPerKiB ? std::to_string(bytes) + " bytes"
+                                             : runner::format_memory_kb(static_cast<std::int64_t>(
+                                                   bytes / kBytesPerKiB))}},
+        {});
+}
+
 /// @brief Lists the files recorded in one package's manifest.
 /// @param options Parsed options.
 /// @return Exit code 0.
@@ -66,6 +109,7 @@ int run_files(const FilesOptions &options)
     {
         throw std::runtime_error("No manifest found for package: " + options.node_id);
     }
+    emit_files_summary(*manifest);
     if (options.json)
     {
         const nlohmann::json json_doc = *manifest;
@@ -81,14 +125,16 @@ int run_files(const FilesOptions &options)
 
 Command register_files_command(CLI::App &app)
 {
-    auto options = std::make_shared<FilesOptions>();
-    CLI::App *command = app.add_subcommand("files", "List installed files recorded for a package");
-    command->add_option("node_id", options->node_id, "Package node identifier")->required();
-    command->add_option("--rootfs", options->rootfs,
-                        "Target root filesystem (manifests in var/lib/alfs/manifests)");
-    command->add_option("--logs", options->log_dir, "Build logs directory with legacy manifests/");
-    command->add_flag("--json", options->json, "Print manifest as JSON");
-    return {command, [options] { return run_files(*options); }};
+    auto values = std::make_shared<core::OptionValues>();
+    CLI::App *command = add_spec_subcommand(app, core::files_command_spec(), values);
+    return {.subcommand = command,
+            .run = [values]
+            {
+                return run_files({.node_id = values->text("node_id"),
+                                  .rootfs = values->text("rootfs"),
+                                  .log_dir = values->text("logs"),
+                                  .json = values->flag("json")});
+            }};
 }
 
 } // namespace alfs::cli

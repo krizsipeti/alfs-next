@@ -57,7 +57,9 @@ enum class RunPrompt : std::uint8_t
     /// @brief `build` has pre-flight warnings; starting needs a confirmation.
     BuildWarnings,
     /// @brief The menu found a running or interrupted build at startup.
-    AttachBuild
+    AttachBuild,
+    /// @brief A `--dry-run` preview of `add` or `remove` finished; y runs the command itself.
+    ApplyPreview
 };
 
 /// @brief The Commands tab: a form per `alfs-builder` subcommand and the output of the run.
@@ -156,6 +158,14 @@ private:
     void collect_doctor_result();
     void poll_build();
     void open_picker(std::size_t option);
+    // Installed-package picker and preview runs (CommandsPagePackages.cpp).
+    [[nodiscard]] std::vector<PlanNodeChoice> picker_choices(std::size_t option);
+    void pick_node(const std::string &node_id);
+    [[nodiscard]] bool needs_preview() const;
+    [[nodiscard]] std::vector<std::string> confirmed_arguments() const;
+    bool handle_apply_key(const ftxui::Event &event);
+    [[nodiscard]] ftxui::Element render_apply_bar() const;
+    [[nodiscard]] std::string picker_title() const;
     bool handle_picker_key(const ftxui::Event &event);
     [[nodiscard]] std::vector<PlanNodeChoice> picker_matches() const;
     [[nodiscard]] std::optional<std::size_t> find_form(const std::string &name) const;
@@ -189,6 +199,7 @@ private:
     void open_editor(std::size_t option);
     void request_run();
     void start_job();
+    void launch_job(const std::vector<std::string> &extra, bool preview);
     void save_and_run();
     void confirm_and_start();
     void finish_job();
@@ -227,6 +238,9 @@ private:
     std::size_t output_scroll_ = 0;
     /// @brief Output rows shown at the last render, for paging.
     int output_rows_ = 10;
+    /// @brief Whether the last run was the `--dry-run` preview the menu starts before `add` or
+    ///        `remove`.
+    bool job_preview_ = false;
     /// @brief Whether the finished job's outcome was handled by `poll`.
     bool job_handled_ = true;
     /// @brief Whether the panel shows the summary, status, or report view instead of the output.
@@ -259,7 +273,7 @@ private:
     std::unique_ptr<runner::JobRunner> doctor_job_;
     DoctorResult doctor_;
 
-    // --break-at picker.
+    // Plan-node (--break-at) and installed-package pickers.
     bool picking_ = false;
     std::size_t picker_option_ = 0;
     std::vector<PlanNodeChoice> picker_nodes_;

@@ -181,6 +181,10 @@ Element CommandsPage::render(int height)
     {
         return render_picker(std::move(base));
     }
+    if (prompt_ == RunPrompt::ApplyPreview)
+    {
+        return vbox({std::move(base) | flex, render_apply_bar()});
+    }
     if (prompt_ != RunPrompt::None)
     {
         return render_confirm_dialog(std::move(base));
@@ -327,6 +331,15 @@ Element CommandsPage::render_form_row(const FormRow &row, bool focused) const
                                                                                         : "[ ] ") +
                         option.choices.at(row.choice))
                  : render_option_value(row.option)});
+        if (!form().applies(row.option))
+        {
+            std::string needs;
+            for (const std::string &name : option.needs)
+            {
+                needs += (needs.empty() ? "" : ", ") + ("--" + name);
+            }
+            element = hbox({element | dim, text("  (needs " + needs + ")") | dim});
+        }
     }
     if (focused)
     {
@@ -628,7 +641,7 @@ Element CommandsPage::render_preflight() const
     return vbox(std::move(lines));
 }
 
-/// @brief Overlays the plan-node picker of `--break-at`.
+/// @brief Overlays the picker of plan nodes (`--break-at`) or installed packages.
 /// @param base Page underneath.
 /// @return Page with the picker.
 /// @throws None.
@@ -650,14 +663,13 @@ Element CommandsPage::render_picker(Element base) const
         rows.push_back(text(" No package matches.") | dim);
     }
     const Element dialog =
-        vbox({text(" STOP BEFORE WHICH PACKAGE? (--break-at) ") | bold | bgcolor(kMcCyan) |
-                  color(Color::Black),
+        vbox({text(picker_title()) | bold | bgcolor(kMcCyan) | color(Color::Black),
               hbox({text(" Filter: "), text(picker_query_ + " ") | bgcolor(kMcInput)}),
               text(" " + std::to_string(matches.size()) + " of " +
                    std::to_string(picker_nodes_.size()) + " packages") |
                   dim,
               vbox(std::move(rows)),
-              text(" Enter pick   Del no breakpoint   type to filter   Esc cancel") | dim}) |
+              text(" Enter pick   Del clear   type to filter   Esc cancel") | dim}) |
         kMcFrame | bgcolor(kMcBlue) | size(WIDTH, GREATER_THAN, 70);
     return dbox({std::move(base), dialog | clear_under | center});
 }
@@ -670,7 +682,11 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
     }
     if (picking_)
     {
-        return {{"Enter", "Pick"}, {"Del", "No breakpoint"}, {"Esc", "Cancel"}};
+        return {{"Enter", "Pick"}, {"Del", "Clear"}, {"Esc", "Cancel"}};
+    }
+    if (prompt_ == RunPrompt::ApplyPreview)
+    {
+        return {{"y", "Apply"}, {"Up/Down", "Browse"}, {"Tab", "Output"}, {"Esc", "Cancel"}};
     }
     if (prompt_ == RunPrompt::AttachBuild)
     {

@@ -61,6 +61,7 @@ add_library(alfs_core STATIC
     src/core/PlaceholderRules.cpp
     src/core/CommandSpec.cpp
     src/core/CommandCatalog.cpp
+    src/core/PackageCommandCatalog.cpp
     src/core/PlanInputs.cpp
     src/parser/EntityResolver.cpp
     src/parser/BookFetcher.cpp
@@ -160,6 +161,7 @@ add_library(alfs_tui STATIC
     src/tui/CommandForm.cpp
     src/tui/CommandsPage.cpp
     src/tui/CommandsPageBuild.cpp
+    src/tui/CommandsPagePackages.cpp
     src/tui/CommandsPageRender.cpp
     src/tui/PackageBrowserState.cpp
     src/tui/ReportViews.cpp

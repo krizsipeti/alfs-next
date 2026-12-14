@@ -163,6 +163,10 @@ bool CommandsPage::handle_event(const Event &event)
     {
         return handle_picker_key(event);
     }
+    if (prompt_ == RunPrompt::ApplyPreview)
+    {
+        return handle_apply_key(event);
+    }
     if (prompt_ != RunPrompt::None)
     {
         return handle_confirm_key(event);
@@ -338,7 +342,7 @@ void CommandsPage::activate_row(const FormRow &row, int step)
 /// @throws None.
 void CommandsPage::open_editor(std::size_t option)
 {
-    if (form().spec().options.at(option).picker == core::kPlanNodePicker)
+    if (!form().spec().options.at(option).picker.empty())
     {
         open_picker(option);
         return;
@@ -634,9 +638,14 @@ void CommandsPage::finish_job()
         show_summary_ = true;
         summary_scroll_ = 0;
     }
+    if (succeeded && std::exchange(job_preview_, false))
+    {
+        prompt_ = RunPrompt::ApplyPreview;
+    }
 }
 
-/// @brief Starts `alfs-builder --events fd:3 <command> ...` and opens the output panel.
+/// @brief Starts the selected command: `build` through its pre-flight, `add` and `remove` as a
+///        `--dry-run` preview first, anything else directly.
 /// @throws None. A start failure is shown in the output panel.
 void CommandsPage::start_job()
 {
@@ -645,9 +654,24 @@ void CommandsPage::start_job()
         begin_build(false);
         return;
     }
+    if (needs_preview())
+    {
+        launch_job({"--" + form().spec().preview_flag}, true);
+        return;
+    }
+    launch_job({}, false);
+}
+
+/// @brief Starts `alfs-builder --events fd:3 <command> ...` and opens the output panel.
+/// @param extra Arguments appended to the form's: the preview or confirmation flag.
+/// @param preview Whether this run is the preview whose result asks to apply it.
+/// @throws None. A start failure is shown in the output panel.
+void CommandsPage::launch_job(const std::vector<std::string> &extra, bool preview)
+{
     std::vector<std::string> argv = {program_, "--events", "fd:" + std::to_string(kEventsFd)};
     const std::vector<std::string> arguments = form().arguments();
     argv.insert(argv.end(), arguments.begin(), arguments.end());
+    argv.insert(argv.end(), extra.begin(), extra.end());
     runner::JobOptions options;
     options.argv = std::move(argv);
     options.events_fd = kEventsFd;
@@ -661,6 +685,11 @@ void CommandsPage::start_job()
     job_.reset(); // waits for (and terminates) the previous finished job
     job_ = std::make_unique<runner::JobRunner>(std::move(options));
     job_command_line_ = form().command_line("alfs-builder");
+    for (const std::string &argument : extra)
+    {
+        job_command_line_ += " " + argument;
+    }
+    job_preview_ = preview;
     if (form().spec().name != job_command_)
     {
         view_cursor_ = 0; // a refresh of the same view keeps the selected row

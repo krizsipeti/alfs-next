@@ -43,6 +43,10 @@ inline constexpr std::string_view kImageKeyPrefix = "image.";
 /// @brief `OptionSpec::picker` of an option that names a node of the build plan.
 inline constexpr std::string_view kPlanNodePicker = "plan-node";
 
+/// @brief `OptionSpec::picker` of an option that names a package of the target's installed
+///        database (read from the form's `--rootfs`).
+inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
+
 /// @brief Describes `alfs-builder doctor`.
 /// @return Options of `doctor`.
 /// @throws None.
@@ -93,6 +97,33 @@ inline constexpr std::string_view kPlanNodePicker = "plan-node";
 /// @return Static description; common options: plan, rootfs, format, out.
 /// @throws None.
 [[nodiscard]] const CommandSpec &pack_command_spec();
+
+/// @brief Describes `alfs-builder installed`.
+/// @return Static description; common options: rootfs, explicit-only, upgradable.
+/// @throws None.
+[[nodiscard]] const CommandSpec &installed_command_spec();
+
+/// @brief Describes `alfs-builder files`.
+/// @return Static description; common options: node_id (positional), rootfs.
+/// @throws None.
+[[nodiscard]] const CommandSpec &files_command_spec();
+
+/// @brief Describes `alfs-builder owner`.
+/// @return Static description; common options: path (positional), rootfs.
+/// @throws None.
+[[nodiscard]] const CommandSpec &owner_command_spec();
+
+/// @brief Describes `alfs-builder add`.
+/// @return Static description; common options: packages, rootfs, live, jobs, test-level,
+///         reinstall, dry-run, register, base, no-deps. Previewed with `--dry-run`.
+/// @throws None.
+[[nodiscard]] const CommandSpec &add_command_spec();
+
+/// @brief Describes `alfs-builder remove`.
+/// @return Static description; common options: packages, rootfs, live, recursive, autoremove,
+///         force, dry-run. Previewed with `--dry-run`.
+/// @throws None.
+[[nodiscard]] const CommandSpec &remove_command_spec();
 
 /// @brief Lists the subcommands described by a `CommandSpec`, in menu order.
 /// @return Pointers to the static descriptions; never null.

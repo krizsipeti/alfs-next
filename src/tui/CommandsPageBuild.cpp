@@ -365,27 +365,12 @@ void CommandsPage::open_in_pager(const std::filesystem::path &path) const
         });
 }
 
-/// @brief Opens the picker of plan nodes for an option such as `--break-at`.
+/// @brief Opens the picker of an option: plan nodes (`--break-at`) or installed packages.
 /// @param option Option index.
-/// @throws None. An unreadable plan opens the text dialog instead.
+/// @throws None. An unreadable plan or database opens the text dialog instead.
 void CommandsPage::open_picker(std::size_t option)
 {
-    const std::optional<std::size_t> plan_option = option_index("plan");
-    const std::string plan_dir =
-        plan_option ? form().value(*plan_option) : std::string(core::kDefaultPlanDirectory);
-    picker_nodes_.clear();
-    try
-    {
-        const core::BuildPlan plan = core::load_build_plan(plan_dir);
-        for (const std::string &id : plan.execution_order)
-        {
-            picker_nodes_.push_back({.id = id, .name = plan.nodes.at(id).name});
-        }
-    }
-    catch (const std::exception &error)
-    {
-        message_ = "Cannot list the plan's packages: " + std::string(error.what());
-    }
+    picker_nodes_ = picker_choices(option);
     if (picker_nodes_.empty())
     {
         editing_ = true;
@@ -424,7 +409,7 @@ bool CommandsPage::handle_picker_key(const Event &event)
     else if (event == Event::Return && count > 0)
     {
         const PlanNodeChoice chosen = picker_matches().at(std::min(picker_cursor_, count - 1));
-        static_cast<void>(form().set_value(picker_option_, chosen.id));
+        pick_node(chosen.id);
         picking_ = false;
     }
     else if (event == Event::Delete)

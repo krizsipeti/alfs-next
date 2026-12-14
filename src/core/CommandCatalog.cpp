@@ -5,11 +5,69 @@
 #include <utility>
 #include <vector>
 
+#include "CatalogOptions.hpp"
+
 namespace alfs::core
 {
 
+namespace catalog_detail
+{
+OptionSpec config_option(std::string help)
+{
+    OptionSpec option;
+    option.name = "config";
+    option.short_flag = 'c';
+    option.type = OptionType::Path;
+    option.default_value = "distro.toml";
+    option.help = std::move(help);
+    option.value_name = "PATH";
+    option.config_key = std::string(kConfigFileKey);
+    option.advanced = true;
+    return option;
+}
+
+OptionSpec flag_option(std::string name, std::string help, bool advanced)
+{
+    OptionSpec option;
+    option.name = std::move(name);
+    option.type = OptionType::Flag;
+    option.help = std::move(help);
+    option.advanced = advanced;
+    return option;
+}
+
+OptionSpec path_option(std::string name, char short_flag, std::string default_value,
+                       std::string help, bool advanced)
+{
+    OptionSpec option;
+    option.name = std::move(name);
+    option.short_flag = short_flag;
+    option.type = OptionType::Path;
+    option.default_value = std::move(default_value);
+    option.help = std::move(help);
+    option.value_name = "PATH";
+    option.advanced = advanced;
+    return option;
+}
+
+OptionSpec configured_option(std::string name, OptionType type, std::vector<std::string> choices,
+                             std::string_view config_key, std::string help)
+{
+    OptionSpec option;
+    option.name = std::move(name);
+    option.type = type;
+    option.choices = std::move(choices);
+    option.config_key = std::string(config_key);
+    option.help = std::move(help);
+    option.value_name = type == OptionType::Integer ? "N" : "VALUE";
+    return option;
+}
+} // namespace catalog_detail
+
 namespace
 {
+using namespace catalog_detail;
+
 /// @brief Returns an `[image]` setting as option text.
 /// @param setting Setting name after `image.`.
 /// @param config Loaded configuration.
@@ -66,40 +124,6 @@ std::optional<std::string> build_setting(const std::string &key, const DistroCon
     return std::nullopt;
 }
 
-/// @brief Describes the `-c,--config` option shared by commands that read `distro.toml`.
-/// @param help Help text of the option.
-/// @return Advanced Path option defaulting to the menu's configuration file.
-/// @throws None.
-OptionSpec config_option(std::string help)
-{
-    OptionSpec option;
-    option.name = "config";
-    option.short_flag = 'c';
-    option.type = OptionType::Path;
-    option.default_value = "distro.toml";
-    option.help = std::move(help);
-    option.value_name = "PATH";
-    option.config_key = std::string(kConfigFileKey);
-    option.advanced = true;
-    return option;
-}
-
-/// @brief Describes a Flag option.
-/// @param name Long name.
-/// @param help Help text.
-/// @param advanced Whether the menu folds the option away.
-/// @return Flag option.
-/// @throws None.
-OptionSpec flag_option(std::string name, std::string help, bool advanced = false)
-{
-    OptionSpec option;
-    option.name = std::move(name);
-    option.type = OptionType::Flag;
-    option.help = std::move(help);
-    option.advanced = advanced;
-    return option;
-}
-
 /// @brief Builds the description of `doctor`.
 /// @return Options of `doctor`.
 /// @throws None.
@@ -151,27 +175,6 @@ CommandSpec make_check_spec()
             .summary = "Run only the LFS or MLFS host requirements script",
             .options = {book, config_option("Configuration containing the book directory")}};
 }
-/// @brief Describes a Path option.
-/// @param name Long name.
-/// @param short_flag Short flag, or `'\0'`.
-/// @param default_value Command-line default.
-/// @param help Help text.
-/// @param advanced Whether the menu folds the option away.
-/// @return Path option.
-/// @throws None.
-OptionSpec path_option(std::string name, char short_flag, std::string default_value,
-                       std::string help, bool advanced)
-{
-    OptionSpec option;
-    option.name = std::move(name);
-    option.short_flag = short_flag;
-    option.type = OptionType::Path;
-    option.default_value = std::move(default_value);
-    option.help = std::move(help);
-    option.value_name = "PATH";
-    option.advanced = advanced;
-    return option;
-}
 
 /// @brief Builds the description of `plan`.
 /// @return Options of `plan`.
@@ -194,26 +197,6 @@ CommandSpec make_plan_spec()
                             "next to the cycle breaker rules)",
                             true),
                 flag_option("fetch-books", "Clone missing XML books before resolving plan", true)}};
-}
-/// @brief Describes a Choice or Integer option whose menu default comes from `distro.toml`.
-/// @param name Long name.
-/// @param type `Choice` or `Integer`.
-/// @param choices Allowed values of a Choice.
-/// @param config_key Setting the menu takes the default from.
-/// @param help Help text.
-/// @return Common option without a command-line default; the command reads the setting itself.
-/// @throws None.
-OptionSpec configured_option(std::string name, OptionType type, std::vector<std::string> choices,
-                             std::string_view config_key, std::string help)
-{
-    OptionSpec option;
-    option.name = std::move(name);
-    option.type = type;
-    option.choices = std::move(choices);
-    option.config_key = std::string(config_key);
-    option.help = std::move(help);
-    option.value_name = type == OptionType::Integer ? "N" : "VALUE";
-    return option;
 }
 
 /// @brief Describes the common options of `build`: plan, target, jobs, tests, resume, breakpoint.
@@ -527,10 +510,11 @@ const CommandSpec &check_command_spec()
 
 std::vector<const CommandSpec *> command_catalog()
 {
-    return {&fetch_command_spec(),  &check_command_spec(),    &doctor_command_spec(),
-            &plan_command_spec(),   &prefetch_command_spec(), &build_command_spec(),
-            &status_command_spec(), &report_command_spec(),   &image_command_spec(),
-            &pack_command_spec()};
+    return {&fetch_command_spec(),  &check_command_spec(),     &doctor_command_spec(),
+            &plan_command_spec(),   &prefetch_command_spec(),  &build_command_spec(),
+            &status_command_spec(), &report_command_spec(),    &image_command_spec(),
+            &pack_command_spec(),   &installed_command_spec(), &files_command_spec(),
+            &owner_command_spec(),  &add_command_spec(),       &remove_command_spec()};
 }
 
 const CommandSpec *find_command_spec(std::string_view name)

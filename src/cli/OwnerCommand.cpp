@@ -1,11 +1,16 @@
+#include "alfs/core/CommandCatalog.hpp"
+#include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
 #include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "Commands.hpp"
+#include "SpecOptions.hpp"
 
 namespace alfs::cli
 {
@@ -44,7 +49,7 @@ std::string normalize_manifest_path(std::string path)
 int run_owner(const OwnerOptions &options)
 {
     const std::string normalized = normalize_manifest_path(options.path);
-    bool any_owner = false;
+    std::vector<std::pair<std::string, std::string>> owners;
     for (const auto &[node_id, entry] :
          runner::load_package_manifests(options.rootfs, std::filesystem::path(options.log_dir)))
     {
@@ -53,11 +58,13 @@ int run_owner(const OwnerOptions &options)
             if (tracked.path == normalized)
             {
                 std::cout << node_id << ": " << tracked.path << " (" << tracked.type << ")\n";
-                any_owner = true;
+                owners.emplace_back(node_id, tracked.type);
             }
         }
     }
-    if (!any_owner)
+    runner::EventStream::process().summary(
+        owners.empty() ? "No package owns " + normalized : "Owners of " + normalized, owners, {});
+    if (owners.empty())
     {
         std::cout << "No package manifest owns: " << normalized << '\n';
         return 1;
@@ -68,14 +75,15 @@ int run_owner(const OwnerOptions &options)
 
 Command register_owner_command(CLI::App &app)
 {
-    auto options = std::make_shared<OwnerOptions>();
-    CLI::App *command =
-        app.add_subcommand("owner", "Find which package manifest owns a rootfs path");
-    command->add_option("path", options->path, "In-chroot file or directory path")->required();
-    command->add_option("--rootfs", options->rootfs,
-                        "Target root filesystem (manifests in var/lib/alfs/manifests)");
-    command->add_option("--logs", options->log_dir, "Build logs directory with legacy manifests/");
-    return {command, [options] { return run_owner(*options); }};
+    auto values = std::make_shared<core::OptionValues>();
+    CLI::App *command = add_spec_subcommand(app, core::owner_command_spec(), values);
+    return {.subcommand = command,
+            .run = [values]
+            {
+                return run_owner({.path = values->text("path"),
+                                  .rootfs = values->text("rootfs"),
+                                  .log_dir = values->text("logs")});
+            }};
 }
 
 } // namespace alfs::cli

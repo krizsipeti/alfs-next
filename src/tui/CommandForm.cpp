@@ -269,12 +269,31 @@ std::optional<std::string> CommandForm::validation_error() const
                 return error;
             }
         }
-        if (option.required && entries.empty())
+        if (option.required && entries.empty() && applies(index))
         {
             return "--" + option.name + " is required";
         }
+        if (!core::option_is_set(option, values_[index]) || !applies(index))
+        {
+            continue;
+        }
+        for (const std::string &name : option.excludes)
+        {
+            const auto other = std::ranges::find(spec_->options, name, &core::OptionSpec::name);
+            if (other != spec_->options.end() &&
+                core::option_is_set(
+                    *other, values_[static_cast<std::size_t>(other - spec_->options.begin())]))
+            {
+                return "--" + option.name + " cannot be used with --" + name;
+            }
+        }
     }
     return std::nullopt;
+}
+
+bool CommandForm::applies(std::size_t option) const
+{
+    return core::option_needs_met(*spec_, option, values_);
 }
 
 bool CommandForm::dangerous() const

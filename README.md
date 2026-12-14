@@ -222,8 +222,8 @@ by selecting `lfs` or `mlfs`:
 
 The `7:COMMANDS` tab runs `alfs-builder` subcommands without remembering their
 options. It offers `fetch`, `check`, `doctor`, `plan`, `prefetch`, `build`,
-`status`, `report`, `image`, and `pack`; the commands that change installed
-packages follow. The left column lists the commands; `Enter` opens the selected
+`status`, `report`, `image`, `pack`, `installed`, `files`, `owner`, `add`, and
+`remove`. The left column lists the commands; `Enter` opens the selected
 command's form, which is generated from the same description the command line
 uses (`core::CommandSpec`), so the form and `--help` always agree. Common
 options are shown, advanced ones (such as `--config`) are folded under
@@ -232,7 +232,11 @@ has one (`check --book` follows the profile's base book, `--config` is the
 menu's own file) and are marked `(from distro.toml)`; changed values are
 highlighted and marked `*`. `Enter`/`Space` toggles a flag or list entry,
 `Left`/`Right` cycles a choice, `Enter` on a text value opens a one-line
-dialog, `Del` restores one default and `d` all of them. Below the form, the
+dialog, `Del` restores one default and `d` all of them. An option that only
+works together with another one (`installed --plan` needs `--upgradable`,
+`add --base` needs `--register`) is dimmed and marked `(needs --NAME)` and left
+off the command line until that option is set; options that exclude each other
+(`--live` and a changed `--rootfs`) stop the run with a message. Below the form, the
 equivalent command line is shown, shell-quoted, as you would type it.
 
 `r` (or the `Run` row) starts the command as a child process,
@@ -309,6 +313,28 @@ build is no longer running.
   `[build] package_dir`). The footer counts the packages; the summary gives the
   number of packages, the directory, and their total size, and warns when no
   package has a saved manifest.
+
+#### Installed packages: installed, files, owner, add, and remove
+
+- `installed` lists the target's installed database as a summary (node ID,
+  version, explicit or dependency); with `--upgradable` it lists the packages
+  the books (or `--plan`, `--selected`) have newer versions of.
+- `files` and `owner` show their result as a summary (the counts and size of a
+  package's files; the packages that own a path). `Enter` on the package of
+  `files` (and of `remove`) opens a filterable list of the packages in the
+  `--rootfs` database (`/` with `--live`); for `remove`, each pick adds one
+  package.
+- `add` and `remove` change the target, so the menu runs them as a preview
+  first: `r` starts the command with `--dry-run`, and its summary shows what
+  would change (the packages to build or record; the packages, dependents, and
+  orphans to remove, with the warnings). A bar below it asks `APPLY?` with the
+  command line: `y` runs it for real, the scroll keys and `Tab` browse the
+  preview, any other key cancels. A preview that fails (a package still needed
+  without `--recursive`, a missing manifest) asks nothing. `add --register`
+  gets `--yes` on the confirmed run, because the menu has no terminal to answer
+  its question. `--live` and `remove --force` are dangerous options and are
+  confirmed before the preview. With `--dry-run` set in the form, the command
+  runs once, as a preview only.
 
 #### Build from the menu
 
@@ -1154,7 +1180,7 @@ Every event has these fields:
 | `message` | `level` (`info`, `warning`, `error`), `text` | For messages meant for the user; a fatal error is an `error` message |
 | `step` | `id` (stable within the command), `label`, `status` (`running`, `ok`, `warning`, `failed`, `skipped`), `detail` | When a unit of work changes state; `doctor` writes one per host check (`<feature>/<label>`), `fetch` one per book (`book/<NAME>`), `check` one for the script (`host-requirements/<BOOK>`), `plan` one per phase (`fetch`, `books`, `resolve`, `host-setup`, `write`), and `image` one per phase (`stage`, `initramfs`, `partitions`, `filesystem`, `bootloader`, `qcow2`; not in a dry run) |
 | `progress` | `done`, `total`, `node_id`, `step`, `elapsed_seconds`, optional `eta_seconds` | Units done out of the total: `fetch` counts books (`step` `fetch`, `node_id` the book); `prefetch` counts artifacts (`node_id` the file, `step` `prefetch`, or `failed` when it could not be provided); `pack` counts packages (`step` `pack`); `build` writes its progress (packages, current step, SBU-based ETA) when a package starts or ends and when its step changes |
-| `summary` | `title`, `items` (array of `label`/`value` objects), `warnings` (array of strings) | Once, near the end, with the result of the command; `plan` writes its totals and warnings, `prefetch` its counts (also when artifacts failed, as warnings), `image` the output, boot mode, size, and file size, and `pack` the package count, directory, and total size |
+| `summary` | `title`, `items` (array of `label`/`value` objects), `warnings` (array of strings) | Once, near the end, with the result of the command; `plan` writes its totals and warnings, `prefetch` its counts (also when artifacts failed, as warnings), `image` the output, boot mode, size, and file size, `pack` the package count, directory, and total size, `installed` one item per package (`Target` first), `files` the counts and size, `owner` one item per owning package, `remove` the packages, dependents, orphans, and count (title `Removal preview` with `--dry-run`, warnings for forced blockers), and `add` the packages to build or record with their versions |
 | `build_status` | `report`: `distro_name`, `profile`, `target_arch`, `init_system`, `checkpoint_exists`, `host_requirements_passed`, `bootstrap_completed`, `chroot_setup_completed`, `system_config_completed`, `total`, `skip_count`, `build_count`, `rebuild_count`, `total_estimated_sbu`, `remaining_estimated_sbu`, `total_estimated_disk_mb`, `remaining_estimated_disk_mb`, `next_node` (empty when nothing is left), `nodes` (array of `id`, `name`, `action` (`skip`, `build`, `rebuild`), `reasons`, and for grouped recipes `completed_units`, `total_units`) | Once, by `status`, after the text report |
 | `build_report` | `report`: `distro_name`, `profile`, `target_arch`, `init_system`, `measured_sbu_seconds` (0 before the baseline is measured), `completed_count`, `total_count`, `total_elapsed_seconds`, `total_estimated_sbu`, `total_actual_sbu`, `total_estimated_disk_mb`, `total_actual_disk_mb`, `max_peak_rss_kb`, `max_peak_rss_node`, `nodes` and `slowest_nodes` (arrays of `id`, `name`, `status` (`completed`, `failed`, `building`, `pending`), `estimated_sbu`, `actual_sbu`, `elapsed_seconds`, `estimated_disk_mb`, `actual_disk_delta_mb`, `peak_rss_kb`); a measurement that is not available is `null` | Once, by `report`, after the text report |
 | `finished` | `exit_code`, `status` (`ok` or `failed`) | Last, with the exit code the process returns |

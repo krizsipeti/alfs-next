@@ -64,8 +64,13 @@ struct OptionSpec
     /// @brief Given without a flag, after all flagged options.
     bool positional = false;
     /// @brief List the menu offers for the value, or empty for free text: `plan-node` picks a
-    ///        node of the build plan.
+    ///        node of the build plan, `installed-package` a package of the target's database.
     std::string picker;
+    /// @brief Options that must be set for this one to apply (CLI11 `needs`); the menu leaves the
+    ///        option out of the command line and dims it while they are not.
+    std::vector<std::string> needs;
+    /// @brief Options that cannot be set together with this one (CLI11 `excludes`).
+    std::vector<std::string> excludes;
 };
 
 /// @brief Description of one `alfs-builder` subcommand and its options.
@@ -77,6 +82,14 @@ struct CommandSpec
     std::string summary;
     /// @brief Options in display order.
     std::vector<OptionSpec> options;
+    /// @brief Flag that makes the command only show what it would do (`dry-run`), or empty. The
+    ///        menu runs such a preview first and asks before the real run.
+    // The initializers let designated initializers omit the field without GCC's
+    // -Wmissing-field-initializers.
+    std::string preview_flag = {}; // NOLINT(readability-redundant-member-init)
+    /// @brief Flag the menu adds to the real run after the preview was confirmed (`yes`), when
+    ///        the options it needs are set; or empty.
+    std::string confirm_flag = {}; // NOLINT(readability-redundant-member-init)
 };
 
 /// @brief Parsed option values of one subcommand, keyed by `OptionSpec::name`.
@@ -158,7 +171,8 @@ private:
 /// @brief Builds the arguments after the subcommand name for the given values.
 ///
 /// @details An option is written only when it differs from its command-line
-/// default, or when it is required; a Flag is written as `--name`, a List as
+/// default, or when it is required, and only while the options it `needs` are
+/// set (`option_is_set`); a Flag is written as `--name`, a List as
 /// `--name a,b` (an emptied List is left out), positionals last in spec order. The
 /// value texts are aligned with `spec.options`; a Flag is set by `true`, a
 /// List is comma- or space-separated.
@@ -169,6 +183,23 @@ private:
 /// @throws std::invalid_argument If @p texts does not have one entry per option.
 [[nodiscard]] std::vector<std::string>
 build_command_arguments(const CommandSpec &spec, const std::vector<std::string> &texts);
+
+/// @brief Tells whether an option has a value the command line would carry.
+/// @param option Option description.
+/// @param text Value text.
+/// @return True for a Flag set to `true`, or another value that is not empty and differs from the
+///         default.
+/// @throws None.
+[[nodiscard]] bool option_is_set(const OptionSpec &option, const std::string &text);
+
+/// @brief Tells whether every option an option `needs` is set.
+/// @param spec Subcommand description.
+/// @param option Index of the option in `spec.options`.
+/// @param texts One value text per option of @p spec.
+/// @return True when the option applies.
+/// @throws std::out_of_range If @p option or a needed name is not in @p spec.
+[[nodiscard]] bool option_needs_met(const CommandSpec &spec, std::size_t option,
+                                    const std::vector<std::string> &texts);
 
 /// @brief Quotes one word for a POSIX shell, leaving safe words unchanged.
 /// @param word Word to quote.
