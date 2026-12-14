@@ -26,14 +26,17 @@ using namespace detail;
 /// @param placeholder_rules Aliases and defaults of book placeholders.
 /// @param load_base_book Re-parses the base book when the base system changes.
 /// @param config_path Path of the loaded `distro.toml`, for the Commands tab.
+/// @param load_all_books Re-parses every configured book after `fetch`.
 /// @return True when the user confirms the configuration.
 /// @throws None.
 bool ConfigMenu::run(core::DistroConfig &config,
                      const std::vector<core::PackageNode> &available_packages,
                      const core::PlaceholderRules &placeholder_rules,
-                     const BaseBookLoader &load_base_book, const std::string &config_path)
+                     const BaseBookLoader &load_base_book, const std::string &config_path,
+                     const BaseBookLoader &load_all_books)
 {
     Session session(config, available_packages, placeholder_rules, load_base_book, config_path);
+    session.set_all_books_loader(load_all_books);
     return session.run();
 }
 

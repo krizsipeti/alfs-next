@@ -256,8 +256,9 @@ marked dangerous ask for confirmation first. Leaving the menu terminates a
 command that is still running, except `build`, which runs detached (below).
 
 `fetch` shows one step per book and the clone progress of `git` as a live last
-line; after a successful fetch the menu reloads the base book tab and the
-revision lists. A command that reads the menu's `distro.toml` (`fetch`,
+line; after a successful fetch the menu reloads every book tab (LFS or MLFS,
+BLFS, GLFS, SLFS, and the custom file) and the revision lists, keeping the
+selection. A command that reads the menu's `distro.toml` (`fetch`,
 `check`, and `plan`) first checks the menu's unsaved settings; when the file
 does not hold them, it asks: `s` saves them and runs, `r` runs with the file as
 it is, `Esc` cancels. When `plan` succeeds, the output panel switches to its

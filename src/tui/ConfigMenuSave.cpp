@@ -73,12 +73,38 @@ std::optional<std::string> ConfigMenu::Session::save_config_for_command()
     return std::nullopt;
 }
 
-/// @brief Reloads the base book and the revision lists after `fetch` changed the checkouts.
+/// @brief Reloads every book tab and the revision lists after `fetch` changed the checkouts.
+///
+/// @details With an all-books loader, the packages of every tab (base book,
+/// BLFS, GLFS, SLFS, custom) are replaced; the selection is kept, since it is
+/// stored by node ID. When that loader fails (or there is none), only the base
+/// book is reloaded and the error is shown in the base tab's header.
 /// @throws None.
 void ConfigMenu::Session::books_fetched()
 {
     revision_status_ready_.fill(false);
-    reload_base_book(true);
+    if (!load_all_books_)
+    {
+        reload_base_book(true);
+        return;
+    }
+    try
+    {
+        std::vector<core::PackageNode> loaded = load_all_books_(book_probe_config());
+        available_packages_ = std::move(loaded);
+        base_book_error_.clear();
+        browser_.reload_packages(selected_base_book());
+    }
+    catch (const std::exception &error)
+    {
+        reload_base_book(true);
+        base_book_error_ = "reloading the books failed: " + std::string(error.what());
+    }
+}
+
+void ConfigMenu::Session::set_all_books_loader(BaseBookLoader load_all_books)
+{
+    load_all_books_ = std::move(load_all_books);
 }
 
 /// @brief Checks the test level, snapshot path, and disk image settings.

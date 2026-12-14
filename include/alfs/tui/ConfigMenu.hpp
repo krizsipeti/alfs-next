@@ -26,12 +26,14 @@ public:
     ///        between LFS and MLFS; empty leaves the first tab unchanged.
     /// @param config_path Path of the loaded `distro.toml`; the Commands tab passes it to the
     ///        commands it runs.
+    /// @param load_all_books Re-parses every configured book (base, BLFS, GLFS, SLFS, and the
+    ///        custom file) after `fetch` ran from the Commands tab; empty reloads only the base
+    ///        book.
     /// @return True when the user confirms the configuration.
-    static bool run(core::DistroConfig &config,
-                    const std::vector<core::PackageNode> &available_packages,
-                    const core::PlaceholderRules &placeholder_rules,
-                    const BaseBookLoader &load_base_book = {},
-                    const std::string &config_path = "distro.toml");
+    static bool
+    run(core::DistroConfig &config, const std::vector<core::PackageNode> &available_packages,
+        const core::PlaceholderRules &placeholder_rules, const BaseBookLoader &load_base_book = {},
+        const std::string &config_path = "distro.toml", const BaseBookLoader &load_all_books = {});
 
 private:
     /// @brief One configurator session (defined in src/tui/ConfigMenuDetail.hpp).

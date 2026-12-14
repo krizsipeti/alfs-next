@@ -38,7 +38,13 @@ int run_menu(const MenuOptions &options)
     {
         return load_base_book(probe, placeholder_rules);
     };
-    if (tui::ConfigMenu::run(config, packages, placeholder_rules, load_base, options.config_path))
+    const tui::ConfigMenu::BaseBookLoader load_all =
+        [&placeholder_rules](const core::DistroConfig &probe)
+    {
+        return load_configured_packages(probe, placeholder_rules);
+    };
+    if (tui::ConfigMenu::run(config, packages, placeholder_rules, load_base, options.config_path,
+                             load_all))
     {
         config.save_to_file(options.config_path);
         std::cout << "Saved configuration to " << options.config_path << "\n";

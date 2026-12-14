@@ -550,12 +550,7 @@ void ConfigMenu::Session::reload_base_book(bool force)
     base_book_error_.clear();
     try
     {
-        core::DistroConfig probe = config_;
-        probe.profile =
-            compose_profile(base_system_values_[static_cast<std::size_t>(selected_base_system_)],
-                            book_focus_values_[static_cast<std::size_t>(selected_book_focus_)]);
-        probe.init_system = init_systems_[static_cast<std::size_t>(selected_init_system_)];
-        loaded = load_base_book_(probe);
+        loaded = load_base_book_(book_probe_config());
     }
     catch (const std::exception &error)
     {
@@ -570,6 +565,20 @@ void ConfigMenu::Session::reload_base_book(bool force)
     available_packages_.insert(available_packages_.begin(), std::make_move_iterator(loaded.begin()),
                                std::make_move_iterator(loaded.end()));
     browser_.reload_packages(base);
+}
+
+/// @brief Returns the configuration the books are parsed with: the menu's settings with the
+///        profile and init system selected on screen.
+/// @return Configuration for a book loader.
+/// @throws None.
+core::DistroConfig ConfigMenu::Session::book_probe_config() const
+{
+    core::DistroConfig probe = config_;
+    probe.profile =
+        compose_profile(base_system_values_[static_cast<std::size_t>(selected_base_system_)],
+                        book_focus_values_[static_cast<std::size_t>(selected_book_focus_)]);
+    probe.init_system = init_systems_[static_cast<std::size_t>(selected_init_system_)];
+    return probe;
 }
 
 /// @brief Builds the package browser header text of a book tab.

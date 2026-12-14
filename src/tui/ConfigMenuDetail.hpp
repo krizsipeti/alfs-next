@@ -240,6 +240,11 @@ public:
             const core::PlaceholderRules &placeholder_rules, BaseBookLoader load_base_book,
             std::string config_path);
 
+    /// @brief Sets the loader `books_fetched` uses to re-parse every book.
+    /// @param load_all_books Loader; empty reloads only the base book.
+    /// @throws None.
+    void set_all_books_loader(BaseBookLoader load_all_books);
+
     Session(const Session &) = delete;
     Session &operator=(const Session &) = delete;
 
@@ -393,6 +398,7 @@ private:
     std::optional<std::string> apply_edits_for_command();
     std::optional<std::string> save_config_for_command();
     void books_fetched();
+    [[nodiscard]] core::DistroConfig book_probe_config() const;
     [[nodiscard]] std::string book_header(int book_index) const;
     void save_and_exit();
     void cancel_and_exit();
@@ -403,6 +409,8 @@ private:
     const core::PlaceholderRules &placeholder_rules_;
     /// @brief Parses the base book of a profile; may be empty (tests).
     BaseBookLoader load_base_book_;
+    /// @brief Re-parses every configured book after `fetch`; empty reloads only the base book.
+    BaseBookLoader load_all_books_;
     /// @brief Why the last base-book reload failed; empty after a successful load.
     std::string base_book_error_;
     ftxui::ScreenInteractive screen_ = ftxui::ScreenInteractive::Fullscreen();
