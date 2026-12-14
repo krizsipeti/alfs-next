@@ -34,13 +34,23 @@ bool LfsPolicy::uses_material_artifact_pages() const
     return true;
 }
 
-/// @brief Base-system package pages run their configuration sections.
+/// @brief Base-system configuration commands must succeed.
 ///
 /// @return Always true.
 /// @throws None.
-bool LfsPolicy::runs_package_configuration() const
+bool LfsPolicy::strict_configuration() const
 {
     return true;
+}
+
+/// @brief The runner links /etc/localtime, the glibc page's `<xxx>` command.
+///
+/// @param placeholder Placeholder written as `<name>`.
+/// @return True for `<xxx>`.
+/// @throws None.
+bool LfsPolicy::runner_fills_placeholder(std::string_view placeholder) const
+{
+    return placeholder == "<xxx>";
 }
 
 } // namespace alfs::parser

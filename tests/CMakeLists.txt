@@ -13,6 +13,10 @@ add_executable(test_book_order test_book_order.cpp)
 target_link_libraries(test_book_order PRIVATE alfs_core)
 add_test(NAME BookOrderTest COMMAND test_book_order)
 
+add_executable(test_command_markup test_command_markup.cpp)
+target_link_libraries(test_command_markup PRIVATE alfs_core)
+add_test(NAME CommandMarkupTest COMMAND test_command_markup)
+
 add_executable(test_host_requirements test_host_requirements.cpp)
 target_link_libraries(test_host_requirements PRIVATE alfs_core)
 add_test(NAME HostRequirementsTest COMMAND test_host_requirements)

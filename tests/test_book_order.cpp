@@ -1214,12 +1214,16 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
   </sect2>
 </sect1>)");
     require(
-        multilib_installation.has_value() && multilib_installation->steps.size() == 3 &&
+        multilib_installation.has_value() && multilib_installation->steps.size() == 4 &&
             multilib_installation->steps[0].commands == std::vector<std::string>{"echo 64-bit"} &&
             multilib_installation->steps[1].commands == std::vector<std::string>{"echo 32-bit"} &&
-            multilib_installation->steps[2].commands == std::vector<std::string>{"echo empty-role"},
-        "MLFS multilib installation sections must preserve order while excluding "
-        "package, content, and configuration sections");
+            multilib_installation->steps[2].commands ==
+                std::vector<std::string>{"echo empty-role"} &&
+            multilib_installation->steps[3].commands ==
+                std::vector<std::string>{"echo configuration-section"} &&
+            multilib_installation->steps[3].allow_failure,
+        "Installation sections must preserve order, exclude package and content sections, "
+        "and end with the failure-tolerant configuration section");
 
     // LFS/MLFS package pages run their configuration sections in book order
     // (glibc creates /etc/ld.so.conf.d before the 32-bit section uses it),
@@ -1243,19 +1247,117 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
     {
         const auto configured =
             alfs::parser::make_book_loader(book)->parse_package_xml(base_configuration);
-        require(
-            configured.has_value() && configured->steps.size() == 3 &&
-                configured->steps[0].commands == std::vector<std::string>{"make install"} &&
-                configured->steps[1].commands ==
-                    std::vector<std::string>{"mkdir -pv /etc/ld.so.conf.d"} &&
-                configured->steps[2].commands ==
-                    std::vector<std::string>{"echo \"/usr/lib32\" > /etc/ld.so.conf.d/lib32.conf"},
-            "Base-book configuration sections must run in order without placeholder "
-            "or nodump commands");
+        require(configured.has_value() && configured->steps.size() == 3 &&
+                    configured->steps[0].commands == std::vector<std::string>{"make install"} &&
+                    configured->steps[1].commands ==
+                        std::vector<std::string>{"mkdir -pv /etc/ld.so.conf.d"} &&
+                    configured->steps[2].commands ==
+                        std::vector<std::string>{
+                            "echo \"/usr/lib32\" > /etc/ld.so.conf.d/lib32.conf"} &&
+                    !configured->steps[1].allow_failure && configured->manual_placeholders.empty(),
+                "Base-book configuration sections must run strictly in order without placeholder "
+                "or nodump commands, and the runner-filled <xxx> needs no warning");
     }
     const auto blfs_configuration = blfs_loader->parse_package_xml(base_configuration);
-    require(blfs_configuration.has_value() && blfs_configuration->steps.size() == 2,
-            "BLFS configuration sections must stay out of the build");
+    require(blfs_configuration.has_value() && blfs_configuration->steps.size() == 3 &&
+                blfs_configuration->steps[1].allow_failure &&
+                blfs_configuration->manual_placeholders == std::vector<std::string>{"<xxx>"},
+            "BLFS configuration sections run failure-tolerant and report placeholders");
+
+    // Companion-book markup jhalfs honours: screen-level test/doc/nodump
+    // remaps, the Qt prefix section, SLFS's role="config", and the filters
+    // for commands meant for a running system, a user's home, or the
+    // shared boot-script tarball.
+    const std::string companion_markup = R"(<sect1 id="companion-markup">
+  <title>Markup</title>
+  <sect2 role="package"><para>Package</para></sect2>
+  <sect2 role="qt6-prefix">
+    <screen><userinput>export QT6PREFIX=/opt/qt6</userinput></screen>
+  </sect2>
+  <sect2 role="installation">
+    <screen><userinput>make</userinput></screen>
+    <screen remap="test"><userinput>make check</userinput></screen>
+    <screen role="test"><userinput>ninja test</userinput></screen>
+    <screen remap="doc"><userinput>doxygen</userinput></screen>
+    <screen remap="nodump"><userinput>echo reader-only</userinput></screen>
+    <screen><userinput remap="nodump">echo reader-only-too</userinput></screen>
+    <screen role="root"><userinput>usermod -a -G lpadmin <replaceable>&lt;username&gt;</replaceable></userinput></screen>
+    <screen role="root"><userinput>make install</userinput></screen>
+  </sect2>
+  <sect2 role="config">
+    <screen role="root"><userinput>cat &gt; /etc/pam.d/demo &lt;&lt; "EOF"
+auth required pam_unix.so
+# keep ~/notes and $HOME out of the check
+EOF</userinput></screen>
+    <screen role="root"><userinput>systemctl enable demo</userinput></screen>
+    <screen role="root"><userinput>systemctl start demo</userinput></screen>
+    <screen role="root"><userinput>/etc/rc.d/init.d/demo start</userinput></screen>
+    <screen><userinput>echo demo &gt; ~/.xinitrc</userinput></screen>
+    <screen role="root"><userinput>/usr/sbin/demod &amp;</userinput></screen>
+    <screen role="root"><userinput>su - postgres -c '/usr/bin/createdb test'</userinput></screen>
+    <screen role="root"><userinput>make install-demo</userinput></screen>
+    <screen role="root"><userinput>echo <replaceable>eth0</replaceable> &gt; /etc/demo.iface</userinput></screen>
+  </sect2>
+</sect1>)";
+    const auto commands_of = [](const alfs::core::PackageNode &package)
+    {
+        std::vector<std::string> commands;
+        for (const auto &step : package.steps)
+            commands.insert(commands.end(), step.commands.begin(), step.commands.end());
+        return commands;
+    };
+    const auto slfs_loader = alfs::parser::make_book_loader(alfs::core::BookSource::SLFS);
+    const auto companion = slfs_loader->parse_package_xml(companion_markup);
+    require(companion.has_value(), "Companion markup page must parse");
+    require(commands_of(*companion) ==
+                std::vector<std::string>{
+                    "export QT6PREFIX=/opt/qt6", "make", "make check", "ninja test", "make install",
+                    "cat > /etc/pam.d/demo << \"EOF\"\nauth required pam_unix.so\n"
+                    "# keep ~/notes and $HOME out of the check\nEOF",
+                    "systemctl enable demo"},
+            "Companion pages must keep the prefix, tests, and offline configuration only");
+    require(companion->steps[2].role == alfs::core::CommandRole::Test &&
+                companion->steps[2].allow_failure &&
+                companion->steps[3].role == alfs::core::CommandRole::Test,
+            "Screen-level test markup must make failure-tolerant test steps");
+    require(companion->manual_placeholders == std::vector<std::string>{"<username>", "<eth0>"},
+            "Placeholder commands (and machine-specific configuration defaults) must be "
+            "reported instead of run");
+
+    // The BLFS shell startup files take the locale parts from the configured locale.
+    const std::string i18n_page = R"(<sect1 id="i18n-page">
+  <title>Profile</title>
+  <screen><userinput>export LANG=<replaceable>&lt;ll&gt;</replaceable>_<replaceable>&lt;CC&gt;</replaceable>.<replaceable>&lt;charmap&gt;</replaceable><replaceable>&lt;@modifiers&gt;</replaceable></userinput></screen>
+</sect1>)";
+    const auto hungarian = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS, "systemd",
+                                                          "A4", {"full", "hu_HU.UTF-8@euro"})
+                               ->parse_package_xml(i18n_page);
+    require(hungarian.has_value() &&
+                commands_of(*hungarian) == std::vector<std::string>{"export LANG=hu_HU.UTF-8@euro"},
+            "Locale placeholders must take their parts from the configured locale");
+    const auto c_locale =
+        alfs::parser::make_book_loader(alfs::core::BookSource::BLFS, "systemd", "A4", {"full", "C"})
+            ->parse_package_xml(i18n_page);
+    require(c_locale.has_value() && c_locale->steps.empty() &&
+                c_locale->manual_placeholders ==
+                    std::vector<std::string>{"<ll>", "<CC>", "<charmap>", "<@modifiers>"},
+            "Without an ll_CC.charmap locale the command must be reported instead");
+
+    // BLFS example configurations (alternative firewall scripts) stay out.
+    const auto firewall = blfs_loader->parse_package_xml(R"(<sect1 id="firewall-page">
+  <title>iptables</title>
+  <sect2 role="package"><para>Package</para></sect2>
+  <sect2 role="installation"><screen><userinput>make install</userinput></screen></sect2>
+  <sect2 role="configuration">
+    <screen><userinput>echo shared &gt; /etc/demo.conf</userinput></screen>
+    <sect3 id="fw-persFw-ipt"><screen><userinput>echo personal</userinput></screen></sect3>
+    <sect3 id="fw-masqRouter-ipt"><screen><userinput>echo router</userinput></screen></sect3>
+  </sect2>
+</sect1>)");
+    require(firewall.has_value() &&
+                commands_of(*firewall) ==
+                    std::vector<std::string>{"make install", "echo shared > /etc/demo.conf"},
+            "BLFS configuration examples marked by the policy must stay out of the build");
 
     const auto additional_downloads =
         glfs_loader->parse_package_xml(R"(<sect1 id="additional-downloads">
@@ -1346,7 +1448,8 @@ EOF</userinput></screen>
     <screen><userinput>kdb5_util create -s
 <prompt>Enter master key:</prompt> <replaceable>&lt;password&gt;</replaceable>
 <prompt>Re-enter master key:</prompt> <replaceable>&lt;password&gt;</replaceable></userinput></screen>
-    <screen><userinput>export XORG_PREFIX="<replaceable>&lt;PREFIX&gt;</replaceable>" &amp;&amp; usermod -a -G kvm <replaceable>&lt;username&gt;</replaceable> &amp;&amp; echo <replaceable>&lt;CUSTOM_REALM&gt;</replaceable></userinput></screen>
+    <screen><userinput>export XORG_PREFIX="<replaceable>&lt;PREFIX&gt;</replaceable>" &amp;&amp; echo <replaceable>DEFAULT_VALUE</replaceable></userinput></screen>
+    <screen><userinput>usermod -a -G kvm <replaceable>&lt;username&gt;</replaceable> &amp;&amp; echo <replaceable>&lt;CUSTOM_REALM&gt;</replaceable></userinput></screen>
     <screen><prompt>Common Name:</prompt></screen>
   </sect2>
 </sect1>)");
@@ -1360,8 +1463,11 @@ EOF</userinput></screen>
                 "alfs-default\nalfs-default\nALFS_PROMPT_EOF") != std::string::npos,
             "<password> prompt responses must expand to alfs-default");
     require(prompt_pkg->steps[1].commands.front() ==
-                "export XORG_PREFIX=\"/usr\" && usermod -a -G kvm tester && echo CUSTOM_REALM",
-            "<replaceable> placeholders must expand without leaving angle brackets");
+                "export XORG_PREFIX=\"/usr\" && echo DEFAULT_VALUE",
+            "Known placeholders must expand and unbracketed defaults stay as written");
+    require(prompt_pkg->manual_placeholders ==
+                std::vector<std::string>{"<username>", "<CUSTOM_REALM>"},
+            "Commands with placeholders only the user can fill in must be left out and reported");
 
     bool unexpanded_entity_rejected = false;
     try

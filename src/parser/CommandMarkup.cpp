@@ -1,0 +1,424 @@
+#include "alfs/parser/CommandMarkup.hpp"
+
+#include "alfs/parser/BookArtifactHelpers.hpp"
+#include "alfs/parser/DocBookXml.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace alfs::parser::CommandMarkup
+{
+namespace
+{
+using core::CommandRole;
+using DocBookXml::collect_text_recursive;
+using DocBookXml::matches_revision;
+
+/// @brief Trims leading and trailing ASCII whitespace.
+///
+/// @param text Input text.
+/// @return Trimmed copy.
+/// @throws None.
+std::string trim_copy(std::string_view text)
+{
+    return BookArtifactHelpers::trim_text(std::string(text));
+}
+
+/// @brief Maps a userinput `remap` value to a build-step role.
+///
+/// @param remap `remap` attribute such as `test`, `install`, or `configure`.
+/// @return Matching role; anything else builds.
+/// @throws None.
+CommandRole map_remap_to_role(std::string_view remap)
+{
+    if (remap == "test")
+        return CommandRole::Test;
+    if (remap == "install")
+        return CommandRole::Install;
+    if (remap == "configure")
+        return CommandRole::Configure;
+    return CommandRole::Build;
+}
+
+/// @brief Returns one part of the configured locale for the BLFS shell-startup placeholders.
+///
+/// @param name `ll`, `CC`, `charmap`, or `@modifiers`.
+/// @param locale Locale written as `ll_CC.charmap[@modifier]`.
+/// @return The part, or no value when the locale lacks the `ll_CC.charmap` form.
+/// @throws None.
+std::optional<std::string> locale_part(std::string_view name, std::string_view locale)
+{
+    const std::size_t underscore = locale.find('_');
+    const std::size_t dot = locale.find('.');
+    if (underscore == std::string_view::npos || dot == std::string_view::npos || dot < underscore)
+        return std::nullopt;
+    const std::size_t at = std::min(locale.find('@'), locale.size());
+    if (name == "ll")
+        return std::string(locale.substr(0, underscore));
+    if (name == "CC")
+        return std::string(locale.substr(underscore + 1, dot - underscore - 1));
+    if (name == "charmap")
+        return std::string(locale.substr(dot + 1, at - dot - 1));
+    if (name == "@modifiers" || name == "@modifier")
+        return std::string(locale.substr(at));
+    return std::nullopt;
+}
+
+/// @brief Returns the placeholder name of a `<replaceable>` text written as `<name>`.
+///
+/// @details Book text such as `<username>` asks the reader for a value;
+/// unbracketed text (`eth0`, `Adwaita`, `$(nproc)`) is an editable default
+/// that works as written. `username` and `user running xorg` count as
+/// placeholders either way.
+///
+/// @param raw_inner Raw text inside `<replaceable>...</replaceable>`.
+/// @return Placeholder name without brackets, or an empty string for a default value.
+/// @throws None.
+std::string replaceable_placeholder_name(std::string_view raw_inner)
+{
+    std::string inner = trim_copy(raw_inner);
+    if (inner.size() >= 2 && inner.front() == '<' && inner.back() == '>')
+        return trim_copy(std::string_view(inner).substr(1, inner.size() - 2));
+    std::string lower;
+    lower.reserve(inner.size());
+    for (const unsigned char ch : inner)
+        lower.push_back(static_cast<char>(std::tolower(ch)));
+    if (lower == "username" || lower == "user running xorg")
+        return inner;
+    return "";
+}
+
+/// @brief Returns the value the loader substitutes for a known placeholder.
+///
+/// @param name Placeholder name (without brackets) or default text.
+/// @param values Configured paper size and locale.
+/// @return Substituted value, or no value when the placeholder needs the user.
+/// @throws None.
+std::optional<std::string> known_placeholder_value(std::string_view name,
+                                                   const PlaceholderValues &values)
+{
+    std::string lower;
+    lower.reserve(name.size());
+    for (const unsigned char ch : name)
+        lower.push_back(static_cast<char>(std::tolower(ch)));
+    if (name == "paper_size")
+        return values.paper_size.empty() ? std::string("A4") : values.paper_size;
+    if (auto part = locale_part(name, values.locale))
+        return part;
+    if (name == "PREFIX")
+        return std::string("/usr");
+    if (name == "N" || name == "4")
+        return std::string("4");
+    if (lower.find("password") != std::string::npos || lower.find("secret") != std::string::npos ||
+        lower.find("passphrase") != std::string::npos)
+        return std::string("alfs-default");
+    return std::nullopt;
+}
+
+/// @brief Returns a command's shell lines without the bodies of its here-documents.
+///
+/// @param command Rendered command block.
+/// @return Trimmed, non-empty command lines.
+/// @throws None.
+std::vector<std::string> command_lines(std::string_view command)
+{
+    std::vector<std::string> lines;
+    std::string delimiter;
+    std::size_t start = 0;
+    while (start <= command.size())
+    {
+        const std::size_t end = std::min(command.find('\n', start), command.size());
+        const std::string line = trim_copy(command.substr(start, end - start));
+        start = end + 1;
+        if (!delimiter.empty())
+        {
+            if (line == delimiter)
+                delimiter.clear();
+            continue;
+        }
+        if (line.empty())
+            continue;
+        // `<< "EOF"`, `<< EOF`, `<<-'EOF'`: the word after the operator ends the body.
+        if (const std::size_t heredoc = line.find("<<"); heredoc != std::string::npos)
+        {
+            std::size_t word = heredoc + 2;
+            if (word < line.size() && line[word] == '-')
+                ++word;
+            while (word < line.size() &&
+                   (line[word] == ' ' || line[word] == '"' || line[word] == '\''))
+                ++word;
+            std::size_t word_end = word;
+            while (word_end < line.size() &&
+                   (std::isalnum(static_cast<unsigned char>(line[word_end])) != 0 ||
+                    line[word_end] == '_'))
+                ++word_end;
+            delimiter = line.substr(word, word_end - word);
+        }
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+/// @brief Splits a shell line into whitespace-separated words, dropping quotes around them.
+///
+/// @param line One command line.
+/// @return Words in order.
+/// @throws None.
+std::vector<std::string> shell_words(std::string_view line)
+{
+    std::vector<std::string> words;
+    std::size_t position = 0;
+    while (position < line.size())
+    {
+        while (position < line.size() &&
+               std::isspace(static_cast<unsigned char>(line[position])) != 0)
+            ++position;
+        std::size_t end = position;
+        while (end < line.size() && std::isspace(static_cast<unsigned char>(line[end])) == 0)
+            ++end;
+        if (end > position)
+        {
+            std::string word(line.substr(position, end - position));
+            std::erase_if(word, [](char ch) { return ch == '\'' || ch == '"'; });
+            words.push_back(std::move(word));
+        }
+        position = end;
+    }
+    return words;
+}
+
+/// @brief Returns the program name of a path such as `/usr/sbin/krb5kdc`.
+///
+/// @param word Command word.
+/// @return Text after the last slash.
+/// @throws None.
+std::string_view program_name(std::string_view word)
+{
+    const std::size_t slash = word.rfind('/');
+    return slash == std::string_view::npos ? word : word.substr(slash + 1);
+}
+
+/// @brief Tells whether one command line only works on the running system.
+///
+/// @param line Command line outside here-document bodies.
+/// @return True for service control, kProbes, database clients, and background daemons.
+/// @throws None.
+bool line_needs_running_system(std::string_view line)
+{
+    static constexpr std::array<std::string_view, 15> kProbes = {
+        "xrandr",  "cvt",           "dig",     "klist",      "kinit",
+        "ktutil",  "kadmin.local",  "krb5kdc", "ldapsearch", "glxinfo",
+        "alsactl", "mariadb-admin", "ifup",    "ifdown",     "wineboot"};
+    static constexpr std::array<std::string_view, 6> kDatabaseClients = {
+        "createdb", "dropdb", "psql", "pg_ctl", "postgres", "mariadb"};
+    static constexpr std::array<std::string_view, 10> kSystemctlRuntime = {
+        "start",  "stop",      "restart",       "reload",        "try-restart",
+        "status", "is-active", "daemon-reload", "daemon-reexec", "kill"};
+    static constexpr std::array<std::string_view, 5> kInitActions = {"start", "stop", "restart",
+                                                                     "reload", "status"};
+    if (line.ends_with("&") && !line.ends_with("&&"))
+        return true;
+    const std::vector<std::string> words = shell_words(line);
+    std::size_t first = 0;
+    while (first < words.size() && words[first].find('=') != std::string::npos &&
+           !words[first].starts_with("-"))
+        ++first;
+    if (first == words.size())
+        return false;
+    const std::string_view program = program_name(words[first]);
+    if (std::ranges::find(kProbes, program) != kProbes.end() ||
+        program == "dbus-update-activation-environment" ||
+        std::ranges::find(kDatabaseClients, program) != kDatabaseClients.end())
+        return true;
+    if (program == "systemctl")
+    {
+        for (std::size_t index = first + 1; index < words.size(); ++index)
+        {
+            if (!words[index].starts_with("-"))
+                return std::ranges::find(kSystemctlRuntime, words[index]) !=
+                       kSystemctlRuntime.end();
+        }
+        return false;
+    }
+    if (words[first].starts_with("/etc/rc.d/init.d/"))
+        return first + 1 < words.size() &&
+               std::ranges::find(kInitActions, words[first + 1]) != kInitActions.end();
+    // `su - postgres -c '/usr/bin/createdb test'` runs a database client.
+    for (std::size_t index = first + 1; index + 1 < words.size(); ++index)
+    {
+        if (words[index] == "-c" &&
+            std::ranges::find(kDatabaseClients, program_name(words[index + 1])) !=
+                kDatabaseClients.end())
+            return true;
+    }
+    return false;
+}
+
+} // namespace
+
+/// @brief Expands a DocBook <replaceable> placeholder into a safe shell value.
+///
+/// @param raw_inner Raw text inside `<replaceable>...</replaceable>`.
+/// @param values Configured paper size and locale.
+/// @return Known value, the default text, or the bare placeholder name.
+/// @throws None.
+std::string expand_replaceable_placeholder(std::string_view raw_inner,
+                                           const PlaceholderValues &values)
+{
+    std::string inner = trim_copy(raw_inner);
+    if (inner.size() >= 2 && inner.front() == '<' && inner.back() == '>')
+        inner = trim_copy(inner.substr(1, inner.size() - 2));
+    return known_placeholder_value(inner, values).value_or(inner);
+}
+
+/// @brief Lists the placeholders of a command that only the user can fill in.
+///
+/// @details In a configuration section even an unbracketed default (an
+/// interface such as `wlan0`, a theme name) is the reader's choice for
+/// their machine, so it counts as well.
+///
+/// @param userinput `<userinput>` element of a command.
+/// @param init_system Active init system filter.
+/// @param values Configured paper size and locale.
+/// @param configuration True for a command of a configuration section.
+/// @return Placeholder names written as `<name>`, in document order.
+/// @throws None.
+std::vector<std::string> unresolved_placeholders(const pugi::xml_node &userinput,
+                                                 const std::string &init_system,
+                                                 const PlaceholderValues &values,
+                                                 bool configuration)
+{
+    std::vector<std::string> names;
+    for (const pugi::xpath_node match : userinput.select_nodes(".//replaceable"))
+    {
+        if (!matches_revision(match.node(), init_system))
+            continue;
+        std::string inner;
+        collect_text_recursive(match.node(), init_system, inner);
+        std::string name = replaceable_placeholder_name(inner);
+        if (name.empty() && configuration)
+            name = trim_copy(inner);
+        if (!name.empty() && !known_placeholder_value(name, values))
+            names.push_back("<" + name + ">");
+    }
+    return names;
+}
+
+/// @brief Tells whether a configuration command only works on the running system.
+///
+/// @details Starting or querying services, display and network kProbes,
+/// database clients, and background daemons cannot run in the build
+/// sandbox. `systemctl enable` and similar unit-file changes work offline
+/// and are kept.
+///
+/// @param command Rendered command block.
+/// @return True when a command line needs a booted system.
+/// @throws None.
+bool needs_running_system(std::string_view command)
+{
+    const std::vector<std::string> lines = command_lines(command);
+    return std::ranges::any_of(lines, [](const std::string &line)
+                               { return line_needs_running_system(line); });
+}
+
+/// @brief Tells whether a configuration command writes a user's home directory.
+///
+/// @details Book text such as `~/.xinitrc` targets the reader's own account,
+/// which does not exist while the system is built.
+///
+/// @param command Rendered command block.
+/// @return True when a command line (not a here-document body) uses `~/` or `$HOME`.
+/// @throws None.
+bool writes_user_home(std::string_view command)
+{
+    const std::vector<std::string> lines = command_lines(command);
+    return std::ranges::any_of(
+        lines,
+        [](const std::string &line)
+        {
+            if (line.find("$HOME") != std::string::npos ||
+                line.find("${HOME}") != std::string::npos)
+                return true;
+            for (std::size_t tilde = line.find('~'); tilde != std::string::npos;
+                 tilde = line.find('~', tilde + 1))
+            {
+                const bool word_start =
+                    tilde == 0 || std::isspace(static_cast<unsigned char>(line[tilde - 1])) != 0 ||
+                    std::string_view("=>'\"").find(line[tilde - 1]) != std::string_view::npos;
+                const bool path = tilde + 1 == line.size() || line[tilde + 1] == '/' ||
+                                  std::isspace(static_cast<unsigned char>(line[tilde + 1])) != 0;
+                if (word_start && path)
+                    return true;
+            }
+            return false;
+        });
+}
+
+/// @brief Tells whether a command installs a boot script or unit from the shared tarball.
+///
+/// @details Those `make install-*` commands run from the blfs-bootscripts or
+/// blfs-systemd-units tree and are added by the init-script handling.
+///
+/// @param command Rendered command block.
+/// @return True for a `make install-*` command line.
+/// @throws None.
+bool installs_init_unit(std::string_view command)
+{
+    const std::vector<std::string> lines = command_lines(command);
+    return std::ranges::any_of(lines,
+                               [](const std::string &line)
+                               {
+                                   const std::vector<std::string> words = shell_words(line);
+                                   return words.size() >= 2 && words[0] == "make" &&
+                                          words[1].starts_with("install-");
+                               });
+}
+
+/// @brief Tells whether a `<screen>` command is never part of a build.
+///
+/// @details `role="nodump"` (on the screen or its userinput; SLFS also spells
+/// it `remap="nodump"`) marks text for the reader. `remap="doc"` builds
+/// optional documentation that needs extra tools (doxygen, texlive); jhalfs
+/// leaves it out unless asked as well.
+///
+/// @param userinput `<userinput>` element of the command.
+/// @return True when the command is skipped.
+/// @throws None.
+bool skips_screen(const pugi::xml_node &userinput)
+{
+    const pugi::xml_node screen = userinput.parent();
+    for (const pugi::xml_node &element : {screen, userinput})
+    {
+        if (std::string_view(element.attribute("role").as_string()) == "nodump" ||
+            std::string_view(element.attribute("remap").as_string()) == "nodump")
+            return true;
+    }
+    return std::string_view(screen.attribute("remap").as_string()) == "doc";
+}
+
+/// @brief Returns the build role of a command from its userinput or screen markup.
+///
+/// @details BLFS-style books mark test commands on the screen
+/// (`<screen remap="test">` or `role="test"`); LFS marks the userinput.
+///
+/// @param userinput `<userinput>` element of the command.
+/// @return Command role.
+/// @throws None.
+CommandRole screen_command_role(const pugi::xml_node &userinput)
+{
+    const std::string_view remap = userinput.attribute("remap").as_string();
+    if (!remap.empty())
+        return map_remap_to_role(remap);
+    const pugi::xml_node screen = userinput.parent();
+    if (std::string_view(screen.attribute("remap").as_string()) == "test" ||
+        std::string_view(screen.attribute("role").as_string()) == "test")
+        return CommandRole::Test;
+    return CommandRole::Build;
+}
+
+} // namespace alfs::parser::CommandMarkup

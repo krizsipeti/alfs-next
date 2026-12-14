@@ -604,6 +604,7 @@ private:
                                  const PackageNode *source) const;
     bool references_with_classes(const PackageNode &from, const std::string &target) const;
     bool cycle_path_active(const CycleBreakRule &rule) const;
+    void warn_manual_placeholders();
     void apply_cycle_breakers();
     void apply_cycle_breaker(const CycleBreakRule &rule);
     void enqueue_dependencies(const PackageNode &node, std::queue<std::string> &queue);
@@ -684,7 +685,35 @@ BuildPlan DependencyResolver::Resolution::run(const std::vector<PackageNode> &al
     move_selections_last();
     trim_partial_groups();
     keep_scheduled_nodes();
+    warn_manual_placeholders();
     return std::move(plan_);
+}
+
+/// @brief Warns about scheduled packages whose book commands need the user's values.
+///
+/// @details The loader leaves out commands with placeholders such as
+/// `<username>`; they have to be run by hand on the finished system.
+///
+/// @throws None.
+void DependencyResolver::Resolution::warn_manual_placeholders()
+{
+    for (const std::string &id : plan_.execution_order)
+    {
+        const PackageNode &node = plan_.nodes.at(id);
+        if (node.manual_placeholders.empty())
+            continue;
+        std::string names;
+        for (const std::string &placeholder : node.manual_placeholders)
+        {
+            if (!names.empty())
+                names += ", ";
+            names += placeholder;
+        }
+        std::string warning = "Book commands of ";
+        warning.append(id).append(" that need ").append(names);
+        warning += " were left out; run them by hand after the build.";
+        plan_.warnings.push_back(std::move(warning));
+    }
 }
 
 /// @brief Collects every node and the lookup tables for unqualified references.

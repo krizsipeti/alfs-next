@@ -71,6 +71,7 @@ add_library(alfs_core STATIC
     src/parser/CustomPolicy.cpp
     src/parser/DependencyResolver.cpp
     src/parser/DocBookXml.cpp
+    src/parser/CommandMarkup.cpp
     src/parser/BookArtifactHelpers.cpp
     src/parser/BootstrapSetup.cpp
     src/runner/NamespaceJail.cpp

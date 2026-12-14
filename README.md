@@ -354,6 +354,37 @@ The generated-plan summary includes total estimated SBU and installed disk
 space parsed from package documentation. SBU values are relative build units,
 not wall-clock durations.
 
+### Which book commands a plan runs
+
+A package runs its installation sections, the BLFS `qt5-prefix`/`qt6-prefix`
+sections (such as `export QT6PREFIX=/opt/qt6`), and its configuration
+sections, in book order. LFS and MLFS configuration must succeed; in BLFS,
+GLFS, and SLFS a failing configuration command is logged and the build goes on.
+The plan leaves out:
+
+- reader-only commands (`role="nodump"`) and optional documentation builds
+  (`remap="doc"`, such as doxygen or texlive manuals);
+- book introductions (BLFS and SLFS `introduction/`; GLFS keeps only its
+  `/etc/profile` page) and placeholder pages;
+- configuration that needs a booted system (starting services, `xrandr`,
+  `kinit`, database clients, background daemons) or a user's home directory
+  (`~/.xinitrc`), and configuration examples the book offers to adapt (BLFS
+  firewall scripts, Kea and DHCP samples, SLFS PrismLauncher's JDK switch).
+
+Test commands (`remap="test"` on the screen too) only run with
+`[build].test_level`, and their failures are tolerated.
+
+Values the book leaves to the reader are filled in when they are known: paper
+size, the language, territory, and charmap parts of `[system].locale`,
+`<PREFIX>` as `/usr`, `<N>` as the job count, and a placeholder password. A
+command that still needs a value of yours, such as
+`usermod -a -G lpadmin <username>` or the `wlan0` interface of a
+configuration section, is left out, and `plan` warns:
+
+```text
+[WARN] Book commands of blfs:cups that need <username> were left out; run them by hand after the build.
+```
+
 ## Execute a plan
 
 Execute the plan directory in the target root filesystem. The default root filesystem is

@@ -5,6 +5,8 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/parser/BookPolicy.hpp"
 
+#include <pugixml.hpp>
+
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -93,6 +95,52 @@ private:
     std::optional<core::PackageNode>
     parse_package_xml_impl(const std::string &resolved_xml_content,
                            core::ExecContext default_context) const;
+
+    /// @brief Collects the build steps of one installation, prefix, or configuration section.
+    /// @param scope Section whose `<screen><userinput>` commands are read.
+    /// @param command_prefix Text put before every command (such as a `cd`).
+    /// @param node Package being parsed; receives placeholders that need the user.
+    /// @return Steps in document order.
+    /// @throws std::runtime_error If a command contains an unexpanded entity.
+    [[nodiscard]] std::vector<core::BuildStep>
+    collect_section_steps(const pugi::xml_node &scope, const std::string &command_prefix,
+                          core::PackageNode &node) const;
+
+    /// @brief Tells whether a command is left out before it is rendered.
+    /// @param userinput `<userinput>` element of the command.
+    /// @param scope Section the commands are collected from.
+    /// @param configuration True when `scope` is a configuration section.
+    /// @param node Package being parsed.
+    /// @return True for inactive, reader-only, documentation, example, or unwanted locale commands.
+    /// @throws None.
+    [[nodiscard]] bool skips_command(const pugi::xml_node &userinput, const pugi::xml_node &scope,
+                                     bool configuration, const core::PackageNode &node) const;
+
+    /// @brief Renders one command into a build step without the section prefix.
+    /// @param userinput `<userinput>` element of the command.
+    /// @param configuration True for a configuration-section command.
+    /// @param node Package being parsed (for error messages).
+    /// @return Step with one command, possibly empty.
+    /// @throws std::runtime_error If the command contains an unexpanded entity.
+    [[nodiscard]] core::BuildStep render_step(const pugi::xml_node &userinput, bool configuration,
+                                              const core::PackageNode &node) const;
+
+    /// @brief Tells whether a command lies in a subsection the policy marks as an example.
+    /// @param userinput `<userinput>` element of the command.
+    /// @param scope Section the commands are collected from.
+    /// @return True when a section between the command and `scope` (inclusive) is an example.
+    /// @throws None.
+    [[nodiscard]] bool is_in_configuration_example(const pugi::xml_node &userinput,
+                                                   const pugi::xml_node &scope) const;
+
+    /// @brief Records the placeholders of a command that only the user can fill in.
+    /// @param userinput `<userinput>` element of the command.
+    /// @param configuration True for a configuration-section command.
+    /// @param node Package being parsed; receives the placeholders to report.
+    /// @return True when the command has such placeholders and must be left out.
+    /// @throws None.
+    [[nodiscard]] bool records_placeholders(const pugi::xml_node &userinput, bool configuration,
+                                            core::PackageNode &node) const;
 };
 
 } // namespace alfs::parser

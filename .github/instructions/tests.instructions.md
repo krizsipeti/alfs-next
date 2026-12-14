@@ -6,7 +6,8 @@ applyTo: "tests/**"
 - Add a targeted unit test in `tests/` and register it in `tests/CMakeLists.txt` for every new feature or regression fix.
 - Follow the existing thematic test organization:
   - `test_config.cpp` – `DistroConfig` TOML parsing, defaults, and round-trip serialization
-  - `test_book_order.cpp` – Book traversal order, XInclude/entity expansion, and grouped recipes
+  - `test_book_order.cpp` – Book traversal order, XInclude/entity expansion, grouped recipes, and which section roles, screens, and configuration commands a package runs
+  - `test_command_markup.cpp` – `CommandMarkup` placeholder expansion and reporting, `nodump`/`doc`/`test` screen markup, and the running-system, home-directory, and boot-script command detectors
   - `test_resolver.cpp` – Dependency resolution, missing/ambiguous references, `resolved_dependencies`, and `cycle_breakers.toml`
   - `test_host_requirements.cpp` – `version-check.sh` extraction and temporary-directory execution
   - `test_bootstrap.cpp` & `test_chroot_environment.hpp` – Chapter 4 and Chapter 7 setup extraction and chroot helpers

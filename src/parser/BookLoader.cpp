@@ -5,6 +5,7 @@
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/BookArtifactHelpers.hpp"
 #include "alfs/parser/BootstrapSetup.hpp"
+#include "alfs/parser/CommandMarkup.hpp"
 #include "alfs/parser/DocBookXml.hpp"
 #include "alfs/parser/EntityResolver.hpp"
 
@@ -41,6 +42,14 @@ namespace
 {
 using BookArtifactHelpers::normalize_name;
 using BookArtifactHelpers::trim_text;
+using CommandMarkup::expand_replaceable_placeholder;
+using CommandMarkup::installs_init_unit;
+using CommandMarkup::needs_running_system;
+using CommandMarkup::PlaceholderValues;
+using CommandMarkup::screen_command_role;
+using CommandMarkup::skips_screen;
+using CommandMarkup::unresolved_placeholders;
+using CommandMarkup::writes_user_home;
 using DocBookXml::collect_text_recursive;
 using DocBookXml::expand_installation_xincludes;
 using DocBookXml::is_admonition_element;
@@ -50,17 +59,6 @@ using DocBookXml::matches_revision;
 bool is_section_element(std::string_view name)
 {
     return name.size() == 5 && name.starts_with("sect") && name[4] >= '1' && name[4] <= '9';
-}
-
-CommandRole map_remap_to_role(std::string_view remap)
-{
-    if (remap == "test")
-        return CommandRole::Test;
-    if (remap == "install")
-        return CommandRole::Install;
-    if (remap == "configure")
-        return CommandRole::Configure;
-    return CommandRole::Build;
 }
 
 /// @brief Holds a dependency link and the prose that determines its role in the paragraph.
@@ -547,7 +545,8 @@ std::vector<std::string> extract_dep_links(const pugi::xml_node &dependency_sect
 ///
 /// @param pkg_sect Package overview containing dependency headings.
 /// @param init_system Active DocBook revision.
-/// @return Active section identifiers, excluding references marked nodep.
+/// @return Active section identifiers, excluding references marked nodep and
+///         paragraphs marked nodump.
 /// @throws None.
 std::vector<std::string> extract_dependency_section_links(const pugi::xml_node &pkg_sect,
                                                           std::string_view init_system)
@@ -568,7 +567,10 @@ std::vector<std::string> extract_dependency_section_links(const pugi::xml_node &
             if (sibling.type() == pugi::node_element &&
                 std::string_view(sibling.name()) == "bridgehead")
                 break;
-            if (!matches_revision(sibling, init_system) || is_in_admonition(sibling, pkg_sect))
+            // A `role="nodump"` paragraph is for the reader only (e.g. a
+            // kernel-configuration link listed as a runtime dependency).
+            if (!matches_revision(sibling, init_system) || is_in_admonition(sibling, pkg_sect) ||
+                std::string_view(sibling.attribute("role").as_string()) == "nodump")
                 continue;
 
             for (pugi::xpath_node xnode : sibling.select_nodes(".//xref"))
@@ -2131,46 +2133,39 @@ std::string trim_copy(std::string_view sv)
     return std::string(sv.substr(first, last - first));
 }
 
-/// @brief Expands a DocBook <replaceable> placeholder into a safe shell value.
+/// @brief Tells whether a command sits in a boot-script or systemd-unit subsection.
 ///
-/// @param raw_inner Raw text inside `<replaceable>...</replaceable>`.
-/// @param paper_size Configured paper size (defaults to "A4" if empty).
-/// @return Expanded value with outer `<` and `>` stripped.
+/// @details Such subsections are merged into their package by the
+/// init-script handling, so a configuration section does not repeat them.
+///
+/// @param userinput `<userinput>` element of the command.
+/// @param scope Section the commands are collected from.
+/// @param init_system Active init system filter.
+/// @return True when a subsection between the command and `scope` installs an init script.
 /// @throws None.
-std::string expand_replaceable_placeholder(std::string_view raw_inner, std::string_view paper_size)
+bool is_in_init_script_section(const pugi::xml_node &userinput, const pugi::xml_node &scope,
+                               std::string_view init_system)
 {
-    std::string inner = trim_copy(raw_inner);
-    if (inner.size() >= 2 && inner.front() == '<' && inner.back() == '>')
-        inner = trim_copy(inner.substr(1, inner.size() - 2));
-
-    std::string lower;
-    lower.reserve(inner.size());
-    for (const unsigned char ch : inner)
-        lower.push_back(static_cast<char>(std::tolower(ch)));
-
-    if (inner == "paper_size")
-        return paper_size.empty() ? "A4" : std::string(paper_size);
-    if (inner == "PREFIX")
-        return "/usr";
-    if (lower == "username" || lower == "user running xorg")
-        return "tester";
-    if (inner == "N" || inner == "4")
-        return "4";
-    if (lower.find("password") != std::string::npos || lower.find("secret") != std::string::npos ||
-        lower.find("passphrase") != std::string::npos)
-        return "alfs-default";
-    return inner;
+    for (pugi::xml_node current = userinput.parent(); !current.empty() && current != scope;
+         current = current.parent())
+    {
+        std::string source_page;
+        if (is_section_element(current.name()) && !current.attribute("id").empty() &&
+            is_init_script_section(current, init_system, source_page))
+            return true;
+    }
+    return false;
 }
 
 /// @brief Recursively collects `<userinput>` text while expanding `<replaceable>` nodes.
 ///
 /// @param node Current XML node.
 /// @param init_system Active init system filter.
-/// @param paper_size Configured paper size.
+/// @param values Configured paper size and locale.
 /// @param out Output string buffer.
 /// @throws None.
 void collect_userinput_text(const pugi::xml_node &node, const std::string &init_system,
-                            const std::string &paper_size, std::string &out)
+                            const PlaceholderValues &values, std::string &out)
 {
     for (pugi::xml_node child : node.children())
     {
@@ -2190,10 +2185,10 @@ void collect_userinput_text(const pugi::xml_node &node, const std::string &init_
         {
             std::string inner;
             collect_text_recursive(child, init_system, inner);
-            out += expand_replaceable_placeholder(inner, paper_size);
+            out += expand_replaceable_placeholder(inner, values);
             continue;
         }
-        collect_userinput_text(child, init_system, paper_size, out);
+        collect_userinput_text(child, init_system, values, out);
     }
 }
 
@@ -2201,11 +2196,11 @@ void collect_userinput_text(const pugi::xml_node &node, const std::string &init_
 ///
 /// @param ui_node The `<userinput>` XML node.
 /// @param init_system Active init system filter.
-/// @param paper_size Configured paper size.
+/// @param values Configured paper size and locale.
 /// @return Rendered shell command block.
 /// @throws None.
 std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::string &init_system,
-                                      const std::string &paper_size)
+                                      const PlaceholderValues &values)
 {
     bool has_prompt = false;
     for (const pugi::xpath_node &p : ui_node.select_nodes(".//prompt"))
@@ -2220,7 +2215,7 @@ std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::
     if (!has_prompt)
     {
         std::string cmd_block;
-        collect_userinput_text(ui_node, init_system, paper_size, cmd_block);
+        collect_userinput_text(ui_node, init_system, values, cmd_block);
         return cmd_block;
     }
 
@@ -2257,11 +2252,11 @@ std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::
             {
                 std::string inner;
                 collect_text_recursive(child, init_system, inner);
-                piece = expand_replaceable_placeholder(inner, paper_size);
+                piece = expand_replaceable_placeholder(inner, values);
             }
             else
             {
-                collect_userinput_text(child, init_system, paper_size, piece);
+                collect_userinput_text(child, init_system, values, piece);
             }
             if (!seen_prompt)
                 command_part += piece;
@@ -2578,9 +2573,18 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
                 !matches_revision(candidate, init_system_) || candidate == download_sect)
                 continue;
 
-            const std::string_view role = candidate.attribute("role").as_string();
-            if (role == "installation" || (role == "configuration" && !pkg_sect.empty() &&
-                                           policy_->runs_package_configuration()))
+            const std::string_view role =
+                policy_->canonical_section_role(candidate.attribute("role").as_string());
+            // Like jhalfs: the Qt prefix setup (`export QT6PREFIX=...`) and
+            // the package's configuration belong to its build.
+            // A boot-script/unit subsection with an id is merged into the
+            // package on its own (see load_book_directory()).
+            std::string init_page;
+            const bool merged_init_section =
+                !candidate.attribute("id").empty() &&
+                is_init_script_section(candidate, init_system_, init_page);
+            if (role == "installation" || role == "qt5-prefix" || role == "qt6-prefix" ||
+                (role == "configuration" && !pkg_sect.empty() && !merged_init_section))
             {
                 installation_sections.push_back(candidate);
                 continue;
@@ -2630,78 +2634,6 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
         }
     }
 
-    auto collect_steps = [&](const pugi::xml_node &scope, const std::string &command_prefix)
-    {
-        // A configuration command with a placeholder (such as the
-        // /etc/localtime link) needs the user's choice; the runner's system
-        // configuration writes those files instead.
-        const bool configuration_scope =
-            std::string_view(scope.attribute("role").as_string()) == "configuration";
-        std::vector<BuildStep> steps;
-        for (pugi::xpath_node uinput : scope.select_nodes(".//screen/userinput"))
-        {
-            pugi::xml_node ui_node = uinput.node();
-            if (!matches_revision(ui_node, init_system_) ||
-                (configuration_scope && ui_node.select_node(".//replaceable")))
-            {
-                continue;
-            }
-            const std::string_view remap = ui_node.attribute("remap").as_string();
-            const bool minimal_locales = locales_.set == "minimal";
-            // A minimal locale set swaps glibc's full install for the book's test list.
-            const bool wanted_locale_list = minimal_locales && remap == "locale-test";
-            if (!wanted_locale_list &&
-                (std::string_view(ui_node.parent().attribute("role").as_string()) == "nodump" ||
-                 std::string_view(ui_node.attribute("role").as_string()) == "nodump"))
-            {
-                continue;
-            }
-            if (minimal_locales && remap == "locale-full")
-            {
-                continue;
-            }
-
-            BuildStep step;
-            step.role = map_remap_to_role(ui_node.attribute("remap").as_string());
-            step.allow_failure = (step.role == CommandRole::Test);
-
-            std::string cmd_block = render_userinput_commands(ui_node, init_system_, paper_size_);
-            replace_all(cmd_block, "<paper_size>", paper_size_.empty() ? "A4" : paper_size_);
-            replace_all(cmd_block, "<PREFIX>", "/usr");
-            if (const auto unexpanded = find_unexpanded_entity(cmd_block))
-            {
-                throw std::runtime_error("Unexpanded XML entity '" + *unexpanded +
-                                         "' in build command for " + node.node_id + ".");
-            }
-            if (wanted_locale_list)
-            {
-                append_target_localedef(cmd_block, locales_.locale);
-            }
-
-            // A bare "grep ... *.log" only inspects test-suite logs (for
-            // example "grep -A9 summary *make_check.log" in the Xorg
-            // pages). Before any test ran it exits non-zero, so treat it
-            // as an optional, failure-tolerant test step.
-            {
-                static const std::regex test_log_inspection(R"(^\s*grep\s[^\n|;&]*\.log\s*$)");
-                const std::size_t first_word = cmd_block.find_first_not_of(" \t\n\v\f\r");
-                if (first_word != std::string::npos &&
-                    cmd_block.compare(first_word, 4, "grep") == 0 &&
-                    std::regex_match(cmd_block, test_log_inspection))
-                {
-                    step.role = CommandRole::Test;
-                    step.allow_failure = true;
-                }
-            }
-            if (!cmd_block.empty())
-            {
-                step.commands.push_back(command_prefix + std::move(cmd_block));
-                steps.push_back(std::move(step));
-            }
-        }
-        return steps;
-    };
-
     std::string download_directory;
     std::vector<BuildStep> download_steps;
     if (download_sect)
@@ -2721,7 +2653,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
         if (std::regex_search(download_commands, match, download_directory_pattern))
             download_directory = match[1].str();
 
-        download_steps = collect_steps(download_sect, "");
+        download_steps = collect_section_steps(download_sect, "", node);
         strip_noninteractive_wrappers(download_steps);
     }
 
@@ -2734,7 +2666,8 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
             installation_sections.push_back(section);
         for (const pugi::xml_node &installation_section : installation_sections)
         {
-            std::vector<BuildStep> steps = collect_steps(installation_section, command_prefix);
+            std::vector<BuildStep> steps =
+                collect_section_steps(installation_section, command_prefix, node);
             installation_steps.insert(installation_steps.end(),
                                       std::make_move_iterator(steps.begin()),
                                       std::make_move_iterator(steps.end()));
@@ -2907,10 +2840,20 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
                     !matches_revision(userinput, init_system_) ||
                     std::string_view(child.attribute("role").as_string()) == "nodump")
                     continue;
-                std::string command =
-                    trim_text(render_userinput_commands(userinput, init_system_, paper_size_));
+                std::string command = trim_text(render_userinput_commands(
+                    userinput, init_system_,
+                    {.paper_size = paper_size_, .locale = locales_.locale}));
                 if (!std::regex_match(command, unit_command))
                     continue;
+                // The configuration section may already hold the same
+                // `systemctl enable`; keep only this init-script step.
+                std::erase_if(node.steps,
+                              [&](const BuildStep &existing)
+                              {
+                                  return existing.role != CommandRole::PostInstall &&
+                                         existing.commands.size() == 1 &&
+                                         trim_text(existing.commands.front()).ends_with(command);
+                              });
                 BuildStep step;
                 step.role = CommandRole::PostInstall;
                 step.commands.push_back(std::move(command));
@@ -2919,8 +2862,166 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
             }
         }
     }
+    // `role="dummy"` pages only hold a link target for the book's navigation.
+    if (std::string_view(section.attribute("role").as_string()) == "dummy")
+        node.steps.clear();
     node.buildable = !node.steps.empty();
     return node;
+}
+
+/// @brief Collects the build steps of one installation, prefix, or configuration section.
+///
+/// @details Configuration commands that need a booted system, a user's home,
+/// or the shared boot-script tarball stay out, and so do commands with
+/// placeholders only the user can fill in (those are recorded in `node`).
+///
+/// @param scope Section whose `<screen><userinput>` commands are read.
+/// @param command_prefix Text put before every command (such as a `cd`).
+/// @param node Package being parsed; receives placeholders that need the user.
+/// @return Steps in document order.
+/// @throws std::runtime_error If a command contains an unexpanded entity.
+std::vector<BuildStep> BookLoader::collect_section_steps(const pugi::xml_node &scope,
+                                                         const std::string &command_prefix,
+                                                         PackageNode &node) const
+{
+    const bool configuration =
+        policy_->canonical_section_role(scope.attribute("role").as_string()) == "configuration";
+    std::string scope_init_page;
+    const bool init_scope = is_init_script_section(scope, init_system_, scope_init_page);
+    std::vector<BuildStep> steps;
+    for (const pugi::xpath_node match : scope.select_nodes(".//screen/userinput"))
+    {
+        const pugi::xml_node userinput = match.node();
+        if (skips_command(userinput, scope, configuration, node))
+            continue;
+        BuildStep step = render_step(userinput, configuration, node);
+        const std::string &command = step.commands.front();
+        // Configuration meant for a booted system or a user account, and
+        // boot-script installs (added by the init-script handling), stay out.
+        if (configuration &&
+            (needs_running_system(command) || writes_user_home(command) ||
+             (!init_scope && (installs_init_unit(command) ||
+                              is_in_init_script_section(userinput, scope, init_system_)))))
+            continue;
+        if (records_placeholders(userinput, configuration, node) || command.empty())
+            continue;
+        step.commands.front() = command_prefix + step.commands.front();
+        steps.push_back(std::move(step));
+    }
+    return steps;
+}
+
+/// @brief Tells whether a command is left out before it is rendered.
+///
+/// @details A minimal locale set swaps glibc's full locale install for the
+/// book's (nodump) test list.
+///
+/// @param userinput `<userinput>` element of the command.
+/// @param scope Section the commands are collected from.
+/// @param configuration True when `scope` is a configuration section.
+/// @param node Package being parsed.
+/// @return True for inactive, reader-only, documentation, example, or unwanted locale commands.
+/// @throws None.
+bool BookLoader::skips_command(const pugi::xml_node &userinput, const pugi::xml_node &scope,
+                               bool configuration, const PackageNode &node) const
+{
+    const std::string_view remap = userinput.attribute("remap").as_string();
+    const bool minimal_locales = locales_.set == "minimal";
+    const bool wanted_locale_list = minimal_locales && remap == "locale-test";
+    return !matches_revision(userinput, init_system_) ||
+           (!wanted_locale_list && skips_screen(userinput)) ||
+           (configuration && (policy_->skips_configuration_example(node.xml_id) ||
+                              is_in_configuration_example(userinput, scope))) ||
+           (minimal_locales && remap == "locale-full");
+}
+
+/// @brief Renders one command into a build step without the section prefix.
+///
+/// @details Tests are failure-tolerant, and so are companion-book
+/// configuration commands. A bare "grep ... *.log" only inspects test-suite
+/// logs (for example "grep -A9 summary *make_check.log" in the Xorg pages);
+/// before any test ran it exits non-zero, so it becomes a tolerant test.
+///
+/// @param userinput `<userinput>` element of the command.
+/// @param configuration True for a configuration-section command.
+/// @param node Package being parsed (for error messages).
+/// @return Step with one command, possibly empty.
+/// @throws std::runtime_error If the command contains an unexpanded entity.
+BuildStep BookLoader::render_step(const pugi::xml_node &userinput, bool configuration,
+                                  const PackageNode &node) const
+{
+    BuildStep step;
+    step.role = screen_command_role(userinput);
+    step.allow_failure =
+        step.role == CommandRole::Test || (configuration && !policy_->strict_configuration());
+    std::string command = render_userinput_commands(
+        userinput, init_system_, {.paper_size = paper_size_, .locale = locales_.locale});
+    replace_all(command, "<paper_size>", paper_size_.empty() ? "A4" : paper_size_);
+    replace_all(command, "<PREFIX>", "/usr");
+    if (const auto unexpanded = find_unexpanded_entity(command))
+        throw std::runtime_error("Unexpanded XML entity '" + *unexpanded +
+                                 "' in build command for " + node.node_id + ".");
+    if (locales_.set == "minimal" &&
+        std::string_view(userinput.attribute("remap").as_string()) == "locale-test")
+        append_target_localedef(command, locales_.locale);
+
+    static const std::regex test_log_inspection(R"(^\s*grep\s[^\n|;&]*\.log\s*$)");
+    const std::size_t first_word = command.find_first_not_of(" \t\n\v\f\r");
+    if (first_word != std::string::npos && command.compare(first_word, 4, "grep") == 0 &&
+        std::regex_match(command, test_log_inspection))
+    {
+        step.role = CommandRole::Test;
+        step.allow_failure = true;
+    }
+    step.commands.push_back(std::move(command));
+    return step;
+}
+
+/// @brief Tells whether a command lies in a subsection the policy marks as an example.
+///
+/// @param userinput `<userinput>` element of the command.
+/// @param scope Section the commands are collected from.
+/// @return True when a section between the command and `scope` (inclusive) is an example.
+/// @throws None.
+bool BookLoader::is_in_configuration_example(const pugi::xml_node &userinput,
+                                             const pugi::xml_node &scope) const
+{
+    for (pugi::xml_node current = userinput.parent(); !current.empty(); current = current.parent())
+    {
+        if (is_section_element(current.name()) &&
+            policy_->skips_configuration_example(current.attribute("id").as_string()))
+            return true;
+        if (current == scope)
+            break;
+    }
+    return false;
+}
+
+/// @brief Records the placeholders of a command that only the user can fill in.
+///
+/// @details Such a command (for example `usermod -a -G lpadmin <username>`)
+/// is left out and reported in the plan, unless the policy says the runner
+/// writes that file itself (the LFS /etc/localtime link).
+///
+/// @param userinput `<userinput>` element of the command.
+/// @param configuration True for a configuration-section command.
+/// @param node Package being parsed; receives the placeholders to report.
+/// @return True when the command has such placeholders and must be left out.
+/// @throws None.
+bool BookLoader::records_placeholders(const pugi::xml_node &userinput, bool configuration,
+                                      PackageNode &node) const
+{
+    const std::vector<std::string> placeholders = unresolved_placeholders(
+        userinput, init_system_, {.paper_size = paper_size_, .locale = locales_.locale},
+        configuration);
+    for (const std::string &placeholder : placeholders)
+    {
+        if (!policy_->runner_fills_placeholder(placeholder) &&
+            std::ranges::find(node.manual_placeholders, placeholder) ==
+                node.manual_placeholders.end())
+            node.manual_placeholders.push_back(placeholder);
+    }
+    return !placeholders.empty();
 }
 
 /// @brief Loads and parses package content from a book directory.
@@ -2963,6 +3064,7 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
             if (!policy_->is_buildable(relative_path))
             {
                 pkg->steps.clear();
+                pkg->manual_placeholders.clear();
                 pkg->buildable = false;
             }
             known_node_ids.insert(pkg->node_id);
@@ -3044,6 +3146,7 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
                     if (!policy_->is_buildable(relative_path))
                     {
                         section->steps.clear();
+                        section->manual_placeholders.clear();
                         section->buildable = false;
                     }
                     known_node_ids.insert(section->node_id);

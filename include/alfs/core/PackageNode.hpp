@@ -47,6 +47,9 @@ struct PackageNode
     std::vector<std::string> selected_subpackages;
     std::vector<BuildStep> steps;
     std::string env_preamble;
+    /// @brief Book placeholders (such as `<username>`) whose commands were
+    ///        left out because only the user can supply the value.
+    std::vector<std::string> manual_placeholders;
 
     /// @brief Estimated installed disk space in megabytes.
     double estimated_disk_mb = 0.0;
@@ -73,7 +76,7 @@ struct PackageNode
         PackageNode, node_id, xml_id, html_name, name, menu_path, version, book, pass, buildable,
         auto_schedule, context, artifacts, dependencies, dependency_sections, env_overrides,
         resolved_dependencies, resolved_runtime_dependencies, selected_subpackages, steps,
-        env_preamble, estimated_disk_mb, estimated_sbu, create_snapshot_after)
+        env_preamble, manual_placeholders, estimated_disk_mb, estimated_sbu, create_snapshot_after)
 };
 
 /// @brief One member of a grouped package page (Xorg Libraries, XCB
