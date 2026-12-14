@@ -293,6 +293,34 @@ int main(void)
     std::getline(verbose_output, verbose_contents);
     assert(verbose_contents == "verbose output");
 
+    {
+        // Give the test process a stdin that never delivers data or EOF, like an idle
+        // terminal. A sandboxed `read` must still end at once because it sees /dev/null.
+        int idle_stdin[2] = {-1, -1};
+        require(pipe(idle_stdin) == 0, "Unable to create the idle stdin pipe.");
+        const int saved_stdin = dup(STDIN_FILENO);
+        require(saved_stdin >= 0 && dup2(idle_stdin[0], STDIN_FILENO) >= 0,
+                "Unable to replace the test stdin.");
+        alarm(30);
+        const auto read_started = std::chrono::steady_clock::now();
+        const int read_status = sandbox.run_in_context(
+            alfs::core::ExecContext::HostCrossUser,
+            "if read -r answer; then exit 3; fi\n"
+            "if IFS= read -r -s -p 'Password: ' password; then exit 4; fi\n"
+            "cat <<'ALFS_PROMPT_EOF' | { read -r fed; test \"$fed\" = heredoc; }\n"
+            "heredoc\n"
+            "ALFS_PROMPT_EOF\n",
+            {}, rootfs / "sources", "", temp_root / "stdin-package.log", false);
+        alarm(0);
+        const auto read_elapsed = std::chrono::steady_clock::now() - read_started;
+        dup2(saved_stdin, STDIN_FILENO);
+        ::close(saved_stdin);
+        ::close(idle_stdin[0]);
+        ::close(idle_stdin[1]);
+        require(read_status == 0, "Sandboxed read did not get EOF, or the heredoc input failed.");
+        require(read_elapsed < std::chrono::seconds(10), "Sandboxed read waited for input.");
+    }
+
     if (orig_path_env)
         setenv("PATH", orig_path.c_str(), 1);
     else
