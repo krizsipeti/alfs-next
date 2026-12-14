@@ -739,6 +739,22 @@ add-on selections with:
 ./build/alfs-builder installed --rootfs /mnt/lfs --explicit-only
 ```
 
+After the books move to a new release (`fetch --update` or a new
+`[books]` revision), `installed --upgradable` lists the installed packages the
+current book checkouts have a newer version of, with the recorded and the book
+version side by side (`--json` for a machine-readable list). Versions compare
+component by component (`1.2.10` is newer than `1.2.9`, `1.0rc1` older than
+`1.0`); packages without a recorded version or no longer in the books are left
+out. `--selected` limits the check to the configured `[selection]` and its
+dependencies, and `--plan <dir>` compares with a saved build plan's packages
+instead of the books:
+
+```sh
+./build/alfs-builder installed --rootfs /mnt/lfs --upgradable --config distro.toml
+./build/alfs-builder installed --rootfs /mnt/lfs --upgradable --selected
+./build/alfs-builder installed --rootfs /mnt/lfs --upgradable --plan build-plan
+```
+
 Use `add` to resolve and install additional BLFS, GLFS, SLFS, or custom package
 IDs on top of an existing rootfs. It reuses explicitly installed packages as
 dependency roots, skips packages already present in the installed database,
@@ -870,6 +886,7 @@ the build `sources` directory.
 | `check` | Run only the selected LFS or MLFS host requirements script (`--book`) |
 | `plan` | Resolve selected packages and dependencies into a build plan and report total SBU and disk space |
 | `build` | Execute a build plan in a staged target root filesystem |
+| `installed` | List the target's installed-package database (`--rootfs`, `--json`, `--explicit-only`), or the packages the current books have newer versions of (`--upgradable`, `--config`, `--selected`, `--plan`) |
 | `add` | Install add-on packages into an existing staged target or, with `--live` as root, the running system (`<node_id>...`, `--rootfs`, `--live`, `--logs`, `--reinstall`, `--dry-run`) |
 | `prefetch` | Download and checksum-verify every plan source artifact (`--plan`, `--sources`, `--cache-dir`, `-j`, `--verify-only`) |
 | `status` | Inspect progress, preview `--resume` actions, and report total/remaining SBU and disk space (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |

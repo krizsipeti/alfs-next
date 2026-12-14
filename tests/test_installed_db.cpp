@@ -5,6 +5,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
+#include "alfs/runner/PackageUpgrades.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -406,6 +407,74 @@ void test_installed_and_add_cli(const fs::path &test_root)
                 explicit_table.output.find("blfs:addon") != std::string::npos &&
                 explicit_table.output.find("blfs:missing-dep") == std::string::npos,
             "The installed --explicit-only table should filter dependencies.");
+
+    auto outdated = alfs::runner::load_installed_database(rootfs);
+    outdated.packages.at("blfs:addon").version = "2.9";
+    alfs::runner::save_installed_database(rootfs, outdated);
+    std::vector<std::string> upgradable_arguments = {ALFS_BUILDER_PATH, "installed", "--upgradable",
+                                                     "--json"};
+    upgradable_arguments.insert(upgradable_arguments.end(), common_arguments.begin(),
+                                common_arguments.end());
+    const CommandResult upgradable = run_command(upgradable_arguments);
+    require(upgradable.exit_code == 0,
+            "installed --upgradable should succeed: " + upgradable.output);
+    const auto upgrades = nlohmann::json::parse(upgradable.output);
+    require(upgrades.size() == 1 && upgrades[0]["node_id"] == "blfs:addon" &&
+                upgrades[0]["installed_version"] == "2.9" && upgrades[0]["book_version"] == "3.0.0",
+            "installed --upgradable should list only the package the book has a newer version of.");
+}
+
+/// @brief Checks version ordering and the upgradable-package selection.
+///
+/// @throws std::runtime_error If a comparison or the selected upgrades are wrong.
+void test_package_upgrades()
+{
+    using alfs::runner::compare_package_versions;
+    require(compare_package_versions("1.2.10", "1.2.9") > 0 &&
+                compare_package_versions("1.2", "1.2.0.1") < 0 &&
+                compare_package_versions("1.2", "1.2.0") == 0,
+            "Numeric components should compare numerically.");
+    require(compare_package_versions("1.0rc1", "1.0") < 0 &&
+                compare_package_versions("1.2.3a", "1.2.3") > 0 &&
+                compare_package_versions("1.2.3a", "1.2.4") < 0,
+            "Pre-release words sort before the release, other letters after it.");
+    require(compare_package_versions("2.40", "2.040") == 0 &&
+                compare_package_versions("6.5-20240", "6.5") > 0,
+            "Leading zeros and separators should not change the order.");
+
+    alfs::runner::InstalledDatabase database;
+    const auto record = [&](const std::string &node_id, const std::string &version)
+    {
+        alfs::runner::InstalledPackageRecord package;
+        package.node_id = node_id;
+        package.version = version;
+        database.packages.emplace(node_id, package);
+    };
+    record("blfs:old", "1.0");
+    record("blfs:same", "2.0");
+    record("blfs:gone", "1.0");
+    record("blfs:unknown", "");
+    record("blfs:other", "1.0");
+    std::vector<alfs::core::PackageNode> nodes(4);
+    for (std::size_t index = 0;
+         const auto &[id, version] :
+         std::vector<std::pair<std::string, std::string>>{{"blfs:old", "1.1"},
+                                                          {"blfs:same", "2.0"},
+                                                          {"blfs:unknown", "3.0"},
+                                                          {"blfs:other", "1.5"}})
+    {
+        nodes[index].node_id = id;
+        nodes[index].name = id.substr(5);
+        nodes[index].version = version;
+        ++index;
+    }
+    const auto all = alfs::runner::find_package_upgrades(database, nodes);
+    require(all.size() == 2 && all[0].node_id == "blfs:old" && all[0].book_version == "1.1" &&
+                all[1].node_id == "blfs:other",
+            "Only packages with a known, newer book version should be upgradable.");
+    const auto limited = alfs::runner::find_package_upgrades(database, nodes, {"blfs:other"});
+    require(limited.size() == 1 && limited[0].node_id == "blfs:other",
+            "A limit should restrict the compared packages.");
 }
 } // namespace
 
@@ -419,6 +488,7 @@ int main()
     test_database_round_trip_and_version_inference(temporary.path);
     test_executor_records_completed_packages(temporary.path);
     test_installed_and_add_cli(temporary.path);
+    test_package_upgrades();
     std::cout << "Installed database tests passed!\n";
     return 0;
 }

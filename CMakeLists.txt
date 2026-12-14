@@ -81,6 +81,7 @@ add_library(alfs_core STATIC
     src/runner/BuildReport.cpp
     src/runner/PackageManifest.cpp
     src/runner/InstalledDatabase.cpp
+    src/runner/PackageUpgrades.cpp
     src/runner/PackageRemoval.cpp
     src/runner/TargetSystem.cpp
     src/runner/OverlayTracking.cpp
