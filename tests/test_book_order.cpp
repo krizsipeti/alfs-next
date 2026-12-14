@@ -1221,6 +1221,42 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
         "MLFS multilib installation sections must preserve order while excluding "
         "package, content, and configuration sections");
 
+    // LFS/MLFS package pages run their configuration sections in book order
+    // (glibc creates /etc/ld.so.conf.d before the 32-bit section uses it),
+    // except placeholder commands that need the user's choice.
+    const std::string base_configuration = R"(<sect1 id="base-configuration">
+  <title>Glibc</title>
+  <sect2 role="package"><para>Package</para></sect2>
+  <sect2 role="installation">
+    <screen><userinput>make install</userinput></screen>
+  </sect2>
+  <sect2 role="configuration">
+    <screen><userinput>mkdir -pv /etc/ld.so.conf.d</userinput></screen>
+    <screen role="nodump"><userinput>tzselect</userinput></screen>
+    <screen><userinput>ln -sfv /usr/share/zoneinfo/<replaceable>&lt;xxx&gt;</replaceable> /etc/localtime</userinput></screen>
+  </sect2>
+  <sect2>
+    <screen><userinput>echo "/usr/lib32" &gt; /etc/ld.so.conf.d/lib32.conf</userinput></screen>
+  </sect2>
+</sect1>)";
+    for (const auto book : {alfs::core::BookSource::LFS, alfs::core::BookSource::MLFS})
+    {
+        const auto configured =
+            alfs::parser::make_book_loader(book)->parse_package_xml(base_configuration);
+        require(
+            configured.has_value() && configured->steps.size() == 3 &&
+                configured->steps[0].commands == std::vector<std::string>{"make install"} &&
+                configured->steps[1].commands ==
+                    std::vector<std::string>{"mkdir -pv /etc/ld.so.conf.d"} &&
+                configured->steps[2].commands ==
+                    std::vector<std::string>{"echo \"/usr/lib32\" > /etc/ld.so.conf.d/lib32.conf"},
+            "Base-book configuration sections must run in order without placeholder "
+            "or nodump commands");
+    }
+    const auto blfs_configuration = blfs_loader->parse_package_xml(base_configuration);
+    require(blfs_configuration.has_value() && blfs_configuration->steps.size() == 2,
+            "BLFS configuration sections must stay out of the build");
+
     const auto additional_downloads =
         glfs_loader->parse_package_xml(R"(<sect1 id="additional-downloads">
   <title>Additional Downloads</title>

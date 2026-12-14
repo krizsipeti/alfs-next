@@ -34,4 +34,13 @@ bool MlfsPolicy::uses_material_artifact_pages() const
     return true;
 }
 
+/// @brief Base-system package pages run their configuration sections.
+///
+/// @return Always true.
+/// @throws None.
+bool MlfsPolicy::runs_package_configuration() const
+{
+    return true;
+}
+
 } // namespace alfs::parser

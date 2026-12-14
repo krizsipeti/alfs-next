@@ -2579,7 +2579,8 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
                 continue;
 
             const std::string_view role = candidate.attribute("role").as_string();
-            if (role == "installation")
+            if (role == "installation" || (role == "configuration" && !pkg_sect.empty() &&
+                                           policy_->runs_package_configuration()))
             {
                 installation_sections.push_back(candidate);
                 continue;
@@ -2631,11 +2632,17 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
 
     auto collect_steps = [&](const pugi::xml_node &scope, const std::string &command_prefix)
     {
+        // A configuration command with a placeholder (such as the
+        // /etc/localtime link) needs the user's choice; the runner's system
+        // configuration writes those files instead.
+        const bool configuration_scope =
+            std::string_view(scope.attribute("role").as_string()) == "configuration";
         std::vector<BuildStep> steps;
         for (pugi::xpath_node uinput : scope.select_nodes(".//screen/userinput"))
         {
             pugi::xml_node ui_node = uinput.node();
-            if (!matches_revision(ui_node, init_system_))
+            if (!matches_revision(ui_node, init_system_) ||
+                (configuration_scope && ui_node.select_node(".//replaceable")))
             {
                 continue;
             }
