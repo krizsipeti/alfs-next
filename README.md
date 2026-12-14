@@ -770,6 +770,25 @@ packages in the resolved add-on plan.
   --logs ./logs --no-export
 ```
 
+A system built by hand (following the books without alfs-next) has no
+installed database yet. `add --register` records the packages it already has
+instead of building them, so `installed`, `installed --upgradable`, and later
+`add` runs know about them: it resolves the named packages like `add` does,
+lists each one with the version it will record, and asks before writing
+`installed.json` (`--yes` records without asking, `--dry-run` only lists). The
+version is taken from the target's `/usr/share/doc/<name>-<version>`
+directory when the package installed one, otherwise the book's version is
+used and marked as not found on the target. Named packages are recorded as
+explicit and their dependencies as implicit; `--no-deps` records only the named
+ones, and `--base` also records the LFS/MLFS base-system packages (it works
+without package IDs too). Registered packages have no file manifests, so
+`remove` cannot uninstall them:
+
+```sh
+./build/alfs-builder add --register --base --config distro.toml --rootfs /mnt/lfs
+./build/alfs-builder add --register blfs:xorg-server blfs:firefox --rootfs /mnt/lfs
+```
+
 Remove packages with `remove`. It uses the per-package file manifests in
 `<rootfs>/var/lib/alfs/manifests/` (and legacy ones in `logs/manifests/`), so
 file tracking must have been enabled when the packages were installed. Files still listed by another package's manifest, files the
@@ -887,7 +906,7 @@ the build `sources` directory.
 | `plan` | Resolve selected packages and dependencies into a build plan and report total SBU and disk space |
 | `build` | Execute a build plan in a staged target root filesystem |
 | `installed` | List the target's installed-package database (`--rootfs`, `--json`, `--explicit-only`), or the packages the current books have newer versions of (`--upgradable`, `--config`, `--selected`, `--plan`) |
-| `add` | Install add-on packages into an existing staged target or, with `--live` as root, the running system (`<node_id>...`, `--rootfs`, `--live`, `--logs`, `--reinstall`, `--dry-run`) |
+| `add` | Install add-on packages into an existing staged target or, with `--live` as root, the running system (`<node_id>...`, `--rootfs`, `--live`, `--logs`, `--reinstall`, `--dry-run`), or record packages a hand-built system already has (`--register`, `--base`, `--no-deps`, `--yes`) |
 | `prefetch` | Download and checksum-verify every plan source artifact (`--plan`, `--sources`, `--cache-dir`, `-j`, `--verify-only`) |
 | `status` | Inspect progress, preview `--resume` actions, and report total/remaining SBU and disk space (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |
 | `report` | Compare estimated and measured package time/SBU and rootfs disk deltas (`--plan`, `--rootfs`, `--logs`, `--all`) |

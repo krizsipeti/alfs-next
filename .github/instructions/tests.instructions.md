@@ -26,7 +26,7 @@ applyTo: "tests/**"
   - `test_value_setting.cpp` – `ValueSetting` choice lists (empty value, aligned rows, `Custom value...`, initial highlight), value checks and validators, and host presets
   - `test_archive_io.cpp` – `ArchiveIO` extraction, `TarWriter` entries (owners, modes, hard links, symlinks), and zstd compression/decompression
   - `test_host_tools.cpp` – `HostTools` version parsing, requirement table, and host checks with fake programs
-  - `test_installed_db.cpp` – `InstalledDatabase` round trip and version inference, `Executor` recording of completed packages, `PackageUpgrades` version ordering and upgradable-package selection, and the `installed` (including `--upgradable`)/`add` CLI subcommands
+  - `test_installed_db.cpp` – `InstalledDatabase` round trip and version inference, `Executor` recording of completed packages, `PackageUpgrades` version ordering and upgradable-package selection, `PackageRegistration` documented-version detection, and the `installed` (including `--upgradable`)/`add` (including `--register`) CLI subcommands
   - `test_kernel_firmware.cpp` – kernel `.config` firmware parsing, candidate URLs, cache and staging, dry run, path-traversal and symlink-escape rejection
   - `test_optional_flags.cpp` – `OptionalFlagRules` (`rules/optional_flags.toml`) configure flags for absent optional packages, verified through `Executor` dry runs
   - `test_overlay_tracking.cpp` – `OverlayTracking` layers, whiteouts, journaled merge into the rootfs, and `compute_manifest_for_paths`

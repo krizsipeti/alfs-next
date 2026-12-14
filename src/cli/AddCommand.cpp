@@ -3,6 +3,7 @@
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PackageExporter.hpp"
+#include "alfs/runner/PackageRegistration.hpp"
 #include "alfs/runner/TargetSystem.hpp"
 
 #include <algorithm>
@@ -41,6 +42,10 @@ struct AddOptions
     bool skip_tool_check = false;
     bool no_export = false;
     bool reinstall = false;
+    bool register_only = false;
+    bool register_base = false;
+    bool no_deps = false;
+    bool assume_yes = false;
     std::string track_method;
     std::string package_format;
     std::string package_dir;
@@ -59,6 +64,17 @@ struct AddSelection
     std::vector<std::string> to_build;
     /// @brief Subset of @ref to_build that is already installed.
     std::vector<std::string> to_reinstall;
+};
+
+/// @brief Resolved plan and target state that `add` works on.
+struct AddContext
+{
+    /// @brief Configuration with the resolver roots and profile filled in.
+    core::DistroConfig config;
+    /// @brief Target's installed-package database as it was before `add`.
+    runner::InstalledDatabase database;
+    /// @brief Plan resolved for the target.
+    core::BuildPlan plan;
 };
 
 /// @brief Appends @p node_id unless @p destination already contains it.
@@ -171,16 +187,20 @@ bool is_fully_installed(const runner::InstalledDatabase &database, const std::st
 /// @param plan Resolved plan for the target.
 /// @param database Target's installed-package database.
 /// @param reinstall Whether installed nodes are rebuilt too.
+/// @param include_base Whether LFS/MLFS base-system nodes are selected too
+///        (only `add --register --base` records them).
 /// @return Nodes to build and the installed subset among them.
 /// @throws std::out_of_range If the execution order names an unknown node.
 AddSelection select_nodes_to_build(const core::BuildPlan &plan,
-                                   const runner::InstalledDatabase &database, bool reinstall)
+                                   const runner::InstalledDatabase &database, bool reinstall,
+                                   bool include_base = false)
 {
     AddSelection selection;
     for (const std::string &node_id : plan.execution_order)
     {
         const core::PackageNode &node = plan.nodes.at(node_id);
-        if (node.book == core::BookSource::LFS || node.book == core::BookSource::MLFS)
+        if (!include_base &&
+            (node.book == core::BookSource::LFS || node.book == core::BookSource::MLFS))
         {
             continue;
         }
@@ -278,60 +298,187 @@ void mark_explicit_installs(const std::filesystem::path &rootfs, const core::Bui
     runner::save_installed_database(rootfs, database);
 }
 
-/// @brief Installs add-on packages into an existing target system.
+/// @brief Loads the configuration and target database and resolves the add-on plan.
+///
 /// @param options Parsed options.
-/// @return 0 when every package was installed, otherwise 1.
-/// @throws std::runtime_error If the target, configuration, or plan is unusable.
-int run_add(AddOptions &options)
+/// @return Configuration, database, and the plan resolved for the target.
+/// @throws std::runtime_error If the configuration, database, or plan is unusable.
+AddContext resolve_add_plan(const AddOptions &options)
 {
-    runner::BuildOptions &build = options.build;
-    if (options.live)
-    {
-        build.rootfs_dir = "/";
-    }
-    build.target_mode = runner::resolve_target_mode(build.rootfs_dir, options.live);
-    if (options.live && !build.dry_run)
-    {
-        runner::require_live_privileges(::geteuid());
-    }
-    if (!build.dry_run && !options.skip_tool_check)
-    {
-        require_host_tools(options.live);
-    }
-    if (!runner::require_existing_system(build.rootfs_dir))
-    {
-        std::cerr << "[WARN] " << build.rootfs_dir.string()
-                  << " has no alfs-next installed database; base-system "
-                     "packages are assumed to be present.\n";
-    }
-    std::optional<runner::TargetLock> target_lock;
-    if (!build.dry_run)
-    {
-        target_lock.emplace(build.rootfs_dir);
-    }
-
-    core::DistroConfig config = core::DistroConfig::load_from_file(options.config_path);
-    const runner::InstalledDatabase database = runner::load_installed_database(build.rootfs_dir);
-    const std::string target_profile = database.profile.empty() ? config.profile : database.profile;
+    const runner::BuildOptions &build = options.build;
+    AddContext context;
+    context.config = core::DistroConfig::load_from_file(options.config_path);
+    context.database = runner::load_installed_database(build.rootfs_dir);
+    core::DistroConfig &config = context.config;
+    const std::string target_profile =
+        context.database.profile.empty() ? config.profile : context.database.profile;
     if (!core::is_supported_profile(target_profile))
     {
         throw std::runtime_error("Installed database contains unsupported target profile '" +
                                  target_profile + "'.");
     }
-    config.selected_packages = collect_roots(database, options.packages);
+    config.selected_packages = collect_roots(context.database, options.packages);
     config.profile = choose_resolver_profile(config.selected_packages, target_profile);
 
     const bool target_uses_mlfs = core::profile_uses_mlfs_base(target_profile);
     const auto packages =
         load_configured_packages(config, load_placeholder_rules(options.rules_path));
-    core::BuildPlan plan =
-        resolve_plan(packages, config, options.rules_path, options.optional_flags_path);
-    plan.profile = target_profile;
-    attach_host_setup(plan, target_uses_mlfs ? config.mlfs_dir : config.lfs_dir, target_uses_mlfs,
-                      config.init_system);
-    config.apply_system_overrides(plan.system);
+    context.plan = resolve_plan(packages, config, options.rules_path, options.optional_flags_path);
+    context.plan.profile = target_profile;
+    attach_host_setup(context.plan, target_uses_mlfs ? config.mlfs_dir : config.lfs_dir,
+                      target_uses_mlfs, config.init_system);
+    config.apply_system_overrides(context.plan.system);
+    return context;
+}
 
-    AddSelection selection = select_nodes_to_build(plan, database, options.reinstall);
+/// @brief Picks the plan nodes that `add --register` records.
+///
+/// @param options Parsed options (`--no-deps`, `--base`, `--reinstall`).
+/// @param context Resolved plan and target database.
+/// @return Node IDs to record, in plan order.
+/// @throws std::out_of_range If the execution order names an unknown node.
+std::vector<std::string> select_nodes_to_register(const AddOptions &options,
+                                                  const AddContext &context)
+{
+    std::vector<std::string> node_ids =
+        select_nodes_to_build(context.plan, context.database, options.reinstall,
+                              options.register_base)
+            .to_build;
+    if (!options.no_deps)
+    {
+        return node_ids;
+    }
+    std::erase_if(node_ids,
+                  [&](const std::string &node_id)
+                  {
+                      const core::PackageNode &node = context.plan.nodes.at(node_id);
+                      const bool base =
+                          node.book == core::BookSource::LFS || node.book == core::BookSource::MLFS;
+                      return !(base && options.register_base) &&
+                             std::ranges::none_of(options.packages,
+                                                  [&](const std::string &requested)
+                                                  {
+                                                      return requested == node_id ||
+                                                             requested.starts_with(
+                                                                 node_id +
+                                                                 core::kGroupMemberSeparator);
+                                                  });
+                  });
+    return node_ids;
+}
+
+/// @brief Asks on the terminal whether the listed packages may be recorded.
+///
+/// @param count Number of listed packages.
+/// @param rootfs Target root filesystem.
+/// @return True when the user answered yes.
+/// @throws std::runtime_error If standard input is not a terminal.
+bool confirm_registration(std::size_t count, const std::filesystem::path &rootfs)
+{
+    if (::isatty(STDIN_FILENO) == 0)
+    {
+        throw std::runtime_error("add --register needs a terminal to confirm the list; pass "
+                                 "--yes to record it without asking.");
+    }
+    std::cout << "Record these " << count << " package(s) as installed in "
+              << runner::installed_db_path(rootfs).string() << "? [y/N] " << std::flush;
+    std::string answer;
+    std::getline(std::cin, answer);
+    return answer == "y" || answer == "Y" || answer == "yes";
+}
+
+/// @brief Records packages a hand-built target already has, without building them.
+///
+/// @param options Parsed options.
+/// @param context Resolved plan and target database.
+/// @return 0 when the packages were recorded or nothing was to do, 1 when declined.
+/// @throws std::runtime_error If the database cannot be written or confirmation is impossible.
+int run_register(const AddOptions &options, const AddContext &context)
+{
+    const std::filesystem::path &rootfs = options.build.rootfs_dir;
+    const std::vector<runner::RegistrationEntry> entries = runner::plan_package_registration(
+        rootfs, context.plan, select_nodes_to_register(options, context), options.packages);
+    if (entries.empty())
+    {
+        std::cout << "Nothing to register: every selected package is already recorded.\n";
+        return 0;
+    }
+    for (const runner::RegistrationEntry &entry : entries)
+    {
+        std::cout << "[REGISTER] " << entry.node_id << " "
+                  << (entry.version.empty() ? "(unknown version)" : entry.version) << " ("
+                  << (entry.evidence.empty() ? "book version, not found on the target"
+                                             : "found " + entry.evidence.string())
+                  << (entry.explicit_install ? ", explicit" : "") << ")\n";
+    }
+    if (options.build.dry_run)
+    {
+        return 0;
+    }
+    if (!options.assume_yes && !confirm_registration(entries.size(), rootfs))
+    {
+        std::cout << "Nothing recorded.\n";
+        return 1;
+    }
+    runner::register_packages(rootfs, context.plan, entries);
+    std::cout << "Recorded " << entries.size() << " package(s) in "
+              << runner::installed_db_path(rootfs).string() << ".\n";
+    return 0;
+}
+
+/// @brief Checks the arguments, the target, and the host before `add` starts.
+///
+/// @param options Parsed options; the build options receive the target mode.
+/// @throws std::runtime_error If the arguments, target, privileges, or host tools are unusable.
+void prepare_add_target(AddOptions &options)
+{
+    runner::BuildOptions &build = options.build;
+    if (options.packages.empty() && !(options.register_only && options.register_base))
+    {
+        throw std::runtime_error("add needs package IDs (only add --register --base works "
+                                 "without them).");
+    }
+    if (options.live)
+    {
+        build.rootfs_dir = "/";
+    }
+    build.target_mode = runner::resolve_target_mode(build.rootfs_dir, options.live);
+    if (options.live && !build.dry_run && !options.register_only)
+    {
+        runner::require_live_privileges(::geteuid());
+    }
+    if (!build.dry_run && !options.skip_tool_check && !options.register_only)
+    {
+        require_host_tools(options.live);
+    }
+    if (!runner::require_existing_system(build.rootfs_dir) && !options.register_only)
+    {
+        std::cerr << "[WARN] " << build.rootfs_dir.string()
+                  << " has no alfs-next installed database; base-system "
+                     "packages are assumed to be present.\n";
+    }
+}
+
+/// @brief Installs add-on packages into an existing target system, or only records them.
+/// @param options Parsed options.
+/// @return 0 when every package was installed (or recorded), otherwise 1.
+/// @throws std::runtime_error If the target, configuration, or plan is unusable.
+int run_add(AddOptions &options)
+{
+    prepare_add_target(options);
+    std::optional<runner::TargetLock> target_lock;
+    if (!options.build.dry_run)
+    {
+        target_lock.emplace(options.build.rootfs_dir);
+    }
+    AddContext context = resolve_add_plan(options);
+    if (options.register_only)
+    {
+        return run_register(options, context);
+    }
+    const runner::BuildOptions &build = options.build;
+    core::BuildPlan &plan = context.plan;
+    AddSelection selection = select_nodes_to_build(plan, context.database, options.reinstall);
     plan.execution_order = std::move(selection.to_build);
     for (const std::string &node_id : plan.execution_order)
     {
@@ -339,7 +486,7 @@ int run_add(AddOptions &options)
                   << runner::infer_node_version(plan.nodes.at(node_id)) << ")\n";
     }
 
-    configure_build(options, config, std::move(selection.to_reinstall));
+    configure_build(options, context.config, std::move(selection.to_reinstall));
     runner::Executor executor(build);
     if (!executor.execute_plan(plan))
     {
@@ -359,8 +506,7 @@ Command register_add_command(CLI::App &app)
     runner::BuildOptions &build = options->build;
     CLI::App *command = app.add_subcommand(
         "add", "Install add-on packages into an existing target root filesystem");
-    command->add_option("packages", options->packages, "Explicit package node IDs to install")
-        ->required();
+    command->add_option("packages", options->packages, "Explicit package node IDs to install");
     command->add_option("-c,--config", options->config_path, "Distribution configuration");
     command->add_option("-r,--rules", options->rules_path, "Cycle breaker TOML rules");
     command->add_option("--optional-flags", options->optional_flags_path,
@@ -413,6 +559,20 @@ Command register_add_command(CLI::App &app)
                       "Do not regenerate the final rootfs archive");
     command->add_flag("--reinstall", options->reinstall,
                       "Rebuild packages already present in the installed database");
+    CLI::Option *register_option = command->add_flag(
+        "--register", options->register_only,
+        "Only record the packages (and their dependencies) as installed, without building: "
+        "for a system built by hand");
+    command
+        ->add_flag("--base", options->register_base,
+                   "With --register, also record the LFS/MLFS base-system packages")
+        ->needs(register_option);
+    command
+        ->add_flag("--no-deps", options->no_deps,
+                   "With --register, record only the named packages, not their dependencies")
+        ->needs(register_option);
+    command->add_flag("-y,--yes", options->assume_yes, "With --register, record without asking")
+        ->needs(register_option);
     return {command, [options] { return run_add(*options); }};
 }
 

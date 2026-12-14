@@ -3,8 +3,10 @@
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
+#include "alfs/runner/PackageRegistration.hpp"
 #include "alfs/runner/PackageUpgrades.hpp"
 
 #include <nlohmann/json.hpp>
@@ -268,7 +270,12 @@ void test_executor_records_completed_packages(const fs::path &test_root)
 /// @param test_root Temporary directory reserved for CLI fixtures and target rootfs.
 /// @return None.
 /// @throws std::runtime_error If CLI execution or package-state assertions fail.
-void test_installed_and_add_cli(const fs::path &test_root)
+/// @brief Writes the small LFS/BLFS book checkouts and the configuration the CLI tests use.
+///
+/// @param test_root Temporary directory receiving `books/` and `distro.toml`.
+/// @return Path of the written configuration.
+/// @throws std::runtime_error If a fixture file cannot be written.
+fs::path write_cli_fixture(const fs::path &test_root)
 {
     const fs::path lfs_book = test_root / "books" / "lfs";
     const fs::path mlfs_book = test_root / "books" / "mlfs";
@@ -339,7 +346,16 @@ void test_installed_and_add_cli(const fs::path &test_root)
                 << "track_files = false\n"
                 << "package_format = \"none\"\n";
     write_file(config_path, config_text.str());
+    return config_path;
+}
 
+/// @brief Runs `add`, `installed`, and `installed --upgradable` against a staged target.
+///
+/// @param test_root Temporary directory holding the fixture.
+/// @param config_path Configuration written by `write_cli_fixture`.
+/// @throws std::runtime_error If a command fails or reports the wrong packages.
+void test_installed_and_add_cli(const fs::path &test_root, const fs::path &config_path)
+{
     const fs::path rootfs = test_root / "target-rootfs";
     const fs::path logs = test_root / "target-logs";
     test_helpers::prepare_chroot_bash(rootfs);
@@ -424,6 +440,94 @@ void test_installed_and_add_cli(const fs::path &test_root)
             "installed --upgradable should list only the package the book has a newer version of.");
 }
 
+/// @brief Records the packages of a hand-built target with `add --register`.
+///
+/// @param test_root Temporary directory holding the fixture.
+/// @param config_path Configuration written by `write_cli_fixture`.
+/// @throws std::runtime_error If the wrong packages or versions are recorded.
+void test_register_cli(const fs::path &test_root, const fs::path &config_path)
+{
+    const fs::path rootfs = test_root / "hand-built-rootfs";
+    write_file(rootfs / "etc" / "passwd", "root:x:0:0:root:/root:/bin/bash\n");
+    const std::vector<std::string> common = {
+        ALFS_BUILDER_PATH,
+        "add",
+        "--register",
+        "--config",
+        config_path.string(),
+        "--rootfs",
+        rootfs.string(),
+        "--rules",
+        (fs::path(ALFS_SOURCE_DIR) / "rules" / "cycle_breakers.toml").string()};
+    const auto run_add = [&](const std::vector<std::string> &extra)
+    {
+        std::vector<std::string> arguments = common;
+        arguments.insert(arguments.end(), extra.begin(), extra.end());
+        return run_command(arguments);
+    };
+
+    const CommandResult dry_run = run_add({"blfs:addon", "--dry-run"});
+    require(dry_run.exit_code == 0 &&
+                dry_run.output.find("[REGISTER] blfs:missing-dep 2.0.0") != std::string::npos &&
+                !fs::exists(alfs::runner::installed_db_path(rootfs)),
+            "A register dry run should list the packages without recording them: " +
+                dry_run.output);
+
+    const CommandResult registered = run_add({"blfs:addon", "--yes"});
+    require(registered.exit_code == 0, "add --register should succeed: " + registered.output);
+    auto database = alfs::runner::load_installed_database(rootfs);
+    require(database.packages.size() == 3 && database.packages.at("blfs:addon").explicit_install &&
+                !database.packages.at("blfs:installed-dep").explicit_install &&
+                database.packages.at("blfs:missing-dep").version == "2.0.0" &&
+                database.packages.at("blfs:addon").dependencies_recorded,
+            "add --register should record the package and its dependencies.");
+
+    const CommandResult base = run_add({"--base", "--no-deps", "--yes"});
+    database = alfs::runner::load_installed_database(rootfs);
+    require(base.exit_code == 0 && database.packages.contains("lfs:base-system") &&
+                database.packages.size() == 4 && database.profile == "lfs",
+            "add --register --base should record only the base system: " + base.output);
+    require(run_command({ALFS_BUILDER_PATH, "add", "--config", config_path.string(), "--rootfs",
+                         rootfs.string()})
+                    .exit_code != 0,
+            "add without package IDs should fail outside --register --base.");
+}
+
+/// @brief Finds versions in versioned documentation directories of the target.
+///
+/// @param test_root Temporary directory for the fake target.
+/// @throws std::runtime_error If the wrong version is found.
+void test_documented_version(const fs::path &test_root)
+{
+    const fs::path rootfs = test_root / "doc-rootfs";
+    for (const char *directory : {"foo-1.2", "foo-1.10", "foobar-9.0", "foo-doc"})
+        fs::create_directories(rootfs / "usr" / "share" / "doc" / directory);
+    alfs::core::PackageNode node;
+    node.node_id = "blfs:foo";
+    node.version = "1.0";
+    alfs::core::SourceArtifact archive;
+    archive.filename = "foo-1.0.tar.xz";
+    node.artifacts.push_back(archive);
+    const auto documented = alfs::runner::find_documented_version(rootfs, node);
+    require(documented && documented->version == "1.10" &&
+                documented->directory.filename() == "foo-1.10",
+            "The newest foo-<version> documentation directory should give the version.");
+    const auto entries =
+        alfs::runner::plan_package_registration(rootfs,
+                                                [&]
+                                                {
+                                                    alfs::core::BuildPlan plan;
+                                                    plan.nodes.emplace(node.node_id, node);
+                                                    return plan;
+                                                }(),
+                                                {"blfs:foo"}, {"blfs:foo"});
+    require(entries.size() == 1 && entries[0].version == "1.10" && entries[0].explicit_install,
+            "Registration should prefer the documented version and mark named packages.");
+    node.artifacts.front().filename = "bar-2.0.tar.xz";
+    require(!alfs::runner::find_documented_version(rootfs, node),
+            "A package without a documentation directory should have no documented version.");
+}
+
 /// @brief Checks version ordering and the upgradable-package selection.
 ///
 /// @throws std::runtime_error If a comparison or the selected upgrades are wrong.
@@ -487,7 +591,10 @@ int main()
     TemporaryDirectory temporary;
     test_database_round_trip_and_version_inference(temporary.path);
     test_executor_records_completed_packages(temporary.path);
-    test_installed_and_add_cli(temporary.path);
+    const fs::path config_path = write_cli_fixture(temporary.path);
+    test_installed_and_add_cli(temporary.path, config_path);
+    test_register_cli(temporary.path, config_path);
+    test_documented_version(temporary.path);
     test_package_upgrades();
     std::cout << "Installed database tests passed!\n";
     return 0;
