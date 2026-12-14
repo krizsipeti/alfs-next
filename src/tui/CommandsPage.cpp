@@ -188,9 +188,18 @@ bool CommandsPage::handle_event(const Event &event)
     {
         return handle_history_key(event);
     }
+    if (show_home_ && handle_home_key(event))
+    {
+        return true;
+    }
     if (event == Event::Character('h'))
     {
         open_history();
+        return true;
+    }
+    if (event == Event::Character('w'))
+    {
+        open_home();
         return true;
     }
     return form_focused_ ? handle_form_key(event) : handle_list_key(event);
@@ -645,6 +654,7 @@ void CommandsPage::finish_job()
 {
     const bool succeeded = job_->status().succeeded();
     record_run();
+    home_loaded_ = false;
     if (succeeded && job_command_ == "fetch" && host_.books_fetched)
     {
         host_.books_fetched();

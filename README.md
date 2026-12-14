@@ -271,6 +271,26 @@ output. The command list marks the saved plan (the `--out` directory) as
 `rule files changed`, a book that moved to another commit, was fetched after
 the plan, or is gone) with the plan's totals.
 
+#### Workflow view
+
+The tab opens on a workflow view in the right panel: one row per step of
+`fetch` → `check` → `plan` → `build`, each marked done (`✓`), out of date or
+half finished (`!`), failed (`✗`), running (`▶`), or still to do (`·`):
+
+- `fetch`: how many of the configured books are checked out, and which are missing;
+- `check`: the last `check` run from the menu (the run history), out of date
+  when books were fetched after it;
+- `plan`: the saved plan's state (fresh with its package count, stale with the
+  reasons, missing, or unreadable);
+- `build`: the build of `logs/events.jsonl` (running with its progress and
+  current package, built, stopped, failed, or interrupted).
+
+The step to do next is marked `next` and selected. `Up`/`Down` select a step
+and show its details, `Enter` opens its form, `r` runs it with the form's
+values, `f`, `c`, `p`, and `b` jump to a step's form, `a` opens the build
+dashboard, and `Esc` (or `w`) shows the command list; `w` there shows the
+workflow view again.
+
 #### Status and report views
 
 `status` and `report` show their result as a table instead of text (`Tab`

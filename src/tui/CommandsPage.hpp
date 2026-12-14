@@ -10,6 +10,7 @@
 #include "alfs/tui/ReportViews.hpp"
 #include "alfs/tui/RunHistory.hpp"
 #include "alfs/tui/SavedDefaults.hpp"
+#include "alfs/tui/Workflow.hpp"
 
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -138,6 +139,8 @@ public:
     /// @return Key and description pairs.
     /// @throws None.
     [[nodiscard]] std::vector<std::pair<std::string, std::string>> key_hints() const;
+    [[nodiscard]] std::vector<std::pair<std::string, std::string>> form_key_hints() const;
+    [[nodiscard]] std::string attach_build_text() const;
 
 private:
     ftxui::Element render_command_list() const;
@@ -156,6 +159,13 @@ private:
     void save_defaults();
     void apply_saved_defaults();
     [[nodiscard]] std::string describe_default_changes() const;
+    // Workflow view (CommandsPageHome.cpp).
+    void open_home();
+    void refresh_home();
+    [[nodiscard]] WorkflowInputs workflow_inputs() const;
+    void open_step(const std::string &command, bool run);
+    bool handle_home_key(const ftxui::Event &event);
+    [[nodiscard]] ftxui::Element render_home() const;
     // Run history (CommandsPageHistory.cpp).
     void note_job_start(std::vector<std::string> arguments);
     void record_run();
@@ -305,6 +315,13 @@ private:
 
     /// @brief Changes "Save as default" asks about.
     std::vector<DefaultChange> pending_defaults_;
+
+    // Workflow view, the start view of the tab.
+    bool show_home_ = true;
+    bool home_loaded_ = false;
+    std::optional<std::size_t> home_cursor_;
+    std::vector<std::string> home_books_;
+    std::vector<std::string> home_missing_books_;
 
     // Run history.
     bool show_history_ = false;

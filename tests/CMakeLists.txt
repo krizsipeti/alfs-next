@@ -180,3 +180,7 @@ add_test(NAME RunHistoryTest COMMAND test_run_history)
 add_executable(test_saved_defaults test_saved_defaults.cpp)
 target_link_libraries(test_saved_defaults PRIVATE alfs_tui)
 add_test(NAME SavedDefaultsTest COMMAND test_saved_defaults)
+
+add_executable(test_workflow test_workflow.cpp)
+target_link_libraries(test_workflow PRIVATE alfs_tui)
+add_test(NAME WorkflowTest COMMAND test_workflow)

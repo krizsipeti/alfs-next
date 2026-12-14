@@ -1,5 +1,6 @@
 #include "alfs/tui/ScrollWindow.hpp"
 #include "alfs/tui/SummaryView.hpp"
+#include "alfs/tui/Workflow.hpp"
 
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/color.hpp>
@@ -173,7 +174,11 @@ Element CommandsPage::render(int height)
     {
         refresh_plan_freshness();
     }
-    if (build_selected() && !show_dashboard_ && !preflight_)
+    if (show_home_ && !home_loaded_)
+    {
+        refresh_home();
+    }
+    if (build_selected() && !show_dashboard_ && !preflight_ && !show_home_)
     {
         refresh_preflight();
     }
@@ -188,8 +193,16 @@ Element CommandsPage::render(int height)
     }
     else
     {
-        base = hbox({render_command_list(), separator() | color(kMcBorder),
-                     (show_history_ ? render_history() : render_form()) | flex});
+        Element panel = render_form();
+        if (show_history_)
+        {
+            panel = render_history();
+        }
+        else if (show_home_)
+        {
+            panel = render_home();
+        }
+        base = hbox({render_command_list(), separator() | color(kMcBorder), panel | flex});
     }
     if (editing_)
     {
@@ -583,6 +596,19 @@ Element CommandsPage::render_edit_dialog(Element base) const
 /// @param base Page underneath.
 /// @return Page with the dialog.
 /// @throws None.
+/// @brief Describes the unfinished build the attach question is about.
+/// @return Its state, progress, process, and events file.
+/// @throws None.
+std::string CommandsPage::attach_build_text() const
+{
+    const runner::BuildView &build = dashboard_->view();
+    const std::size_t built = built_package_count(build);
+    return " " + runner::build_state_name(build.state) + ": " + std::to_string(built) + " of " +
+           std::to_string(build.total) + " packages built" +
+           (build.pid > 0 ? " (pid " + std::to_string(build.pid) + ")" : "") +
+           ". Its events are in logs/" + runner::kBuildEventsFile + ".";
+}
+
 Element CommandsPage::render_confirm_dialog(Element base) const
 {
     std::string title = " RUN A COMMAND THAT CHANGES DATA? ";
@@ -624,21 +650,11 @@ Element CommandsPage::render_confirm_dialog(Element base) const
     }
     else if (prompt_ == RunPrompt::AttachBuild)
     {
-        const runner::BuildView &build = dashboard_->view();
-        title = " A BUILD IS " + std::string(build.state == runner::BuildRunState::Running
-                                                 ? "RUNNING "
-                                                 : "NOT FINISHED ");
-        const auto built =
-            std::ranges::count_if(build.packages,
-                                  [](const runner::MonitoredPackage &package)
-                                  {
-                                      return package.status == runner::PackageRunStatus::Done ||
-                                             package.status == runner::PackageRunStatus::Skipped;
-                                  });
-        body = " " + runner::build_state_name(build.state) + ": " + std::to_string(built) + " of " +
-               std::to_string(build.total) + " packages built" +
-               (build.pid > 0 ? " (pid " + std::to_string(build.pid) + ")" : "") +
-               ". Its events are in logs/" + runner::kBuildEventsFile + ".";
+        title =
+            " A BUILD IS " + std::string(dashboard_->view().state == runner::BuildRunState::Running
+                                             ? "RUNNING "
+                                             : "NOT FINISHED ");
+        body = attach_build_text();
         keys = " a attach (show the dashboard)   any other key closes";
         title_color = kMcCyan;
     }
@@ -748,10 +764,15 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
     {
         return {{"s", "Save and run"}, {"r", "Run as saved"}, {"Esc", "Cancel"}};
     }
+    if (show_home_ && !show_history_ && !show_output_ && !show_dashboard_)
+    {
+        return {{"Up/Down", "Step"}, {"Enter", "Open form"}, {"r", "Run"},
+                {"f/c/p/b", "Jump"}, {"h", "History"},       {"Esc", "Commands"}};
+    }
     if (show_history_)
     {
         return {{"Up/Down", "Select"},
-                {"Enter", "Load into form"},
+                {"Enter", "Load"},
                 {"r", "Run again"},
                 {"l", "Log"},
                 {"Esc", "Back"}};
@@ -771,6 +792,14 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
         }
         return hints;
     }
+    return form_key_hints();
+}
+
+/// @brief Lists the keys of the command list and the form.
+/// @return Key and action pairs.
+/// @throws None.
+std::vector<std::pair<std::string, std::string>> CommandsPage::form_key_hints() const
+{
     if (form_focused_ && build_selected())
     {
         return {{"Up/Down", "Move"},  {"Enter/Space", "Change"}, {"Del", "Default"}, {"r", "Start"},
@@ -782,9 +811,9 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
                 {"Del", "Default"},  {"d", "All defaults"},     {"s", "Save as default"},
                 {"r", "Run"},        {"h", "History"},          {"Esc", "Commands"}};
     }
-    return {{"Up/Down", "Command"},    {"Enter", "Form"}, {"r", "Run"},
-            {"o", "Output"},           {"h", "History"},  {"a", "Build dashboard"},
-            {"1-6", "Books/Settings"}, {"Esc", "Back"}};
+    return {{"Up/Down", "Command"},   {"Enter", "Form"},         {"r", "Run"},
+            {"o", "Output"},          {"h", "History"},          {"w", "Workflow"},
+            {"a", "Build dashboard"}, {"1-6", "Books/Settings"}, {"Esc", "Back"}};
 }
 
 } // namespace alfs::tui
