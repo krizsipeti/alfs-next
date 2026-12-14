@@ -64,18 +64,19 @@ void save_build_progress(const std::filesystem::path &checkpoint_path,
     if (!output)
         throw std::runtime_error("Cannot write build checkpoint: " + temporary_path);
 
-    nlohmann::json checkpoint = {{"version", 7},
-                                 {"rootfs", rootfs.string()},
-                                 {"sources", sources.string()},
-                                 {"profile", plan.profile},
-                                 {"target_arch", plan.target_arch},
-                                 {"init_system", plan.init_system},
-                                 {"host_requirements_passed", progress.host_requirements_passed},
-                                 {"bootstrap_completed", progress.bootstrap_completed},
-                                 {"chroot_setup_completed", progress.chroot_setup_completed},
-                                 {"system_config_completed", progress.system_config_completed},
-                                 {"temp_system_saved", progress.temp_system_saved},
-                                 {"packages", progress.packages}};
+    const nlohmann::json checkpoint = {
+        {"version", kBuildCheckpointVersion},
+        {"rootfs", rootfs.string()},
+        {"sources", sources.string()},
+        {"profile", plan.profile},
+        {"target_arch", plan.target_arch},
+        {"init_system", plan.init_system},
+        {"host_requirements_passed", progress.host_requirements_passed},
+        {"bootstrap_completed", progress.bootstrap_completed},
+        {"chroot_setup_completed", progress.chroot_setup_completed},
+        {"system_config_completed", progress.system_config_completed},
+        {"temp_system_saved", progress.temp_system_saved},
+        {"packages", progress.packages}};
     output << checkpoint.dump(2) << '\n';
     output.close();
     if (!output)

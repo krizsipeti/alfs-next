@@ -884,8 +884,18 @@ The report uses the recorded duration of the first completed LFS or MLFS
 estimated and actual SBU and rootfs disk deltas. It also lists the ten slowest
 measured packages. Use `--all` to include every package in execution order;
 `--plan`, `--rootfs`, and `--logs` choose the plan, target rootfs, and checkpoint
-directory. Older schema-v7 checkpoints without timing or disk-delta fields
-remain readable, but those actual measurements are shown as unavailable.
+directory. Older checkpoints without timing or disk-delta fields remain
+readable, but those actual measurements are shown as unavailable.
+
+Every built package also records its peak memory: the largest resident set
+size (`ru_maxrss`) of any process its commands ran, measured by reaping the
+whole sandbox process tree. It is the biggest single process (for example one
+`cc1plus` or linker), not the sum of parallel `make -j` jobs. The value is
+stored as `peak_rss_kb` in `logs/build-state.json` (schema v8; v7 checkpoints
+from earlier releases are still read and simply have no value), appended to
+the package's log, and shown on its `[OK]` line. The report prints the largest
+peak memory and its package, adds it to the slowest-packages list, and shows a
+`Peak Mem` column with `--all`.
 
 The `[image]` table configures the image output path and format (`raw` or
 `qcow2`), boot mode (`hybrid`, `uefi`, or `bios`), disk size (`auto`, e.g.

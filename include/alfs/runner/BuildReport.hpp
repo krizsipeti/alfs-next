@@ -31,6 +31,9 @@ struct BuildReportEntry
     double estimated_disk_mb = 0.0;
     /// @brief Signed rootfs size change, excluding sources, in megabytes.
     std::optional<double> actual_disk_delta_mb;
+    /// @brief Peak resident memory of the package's largest process, in KiB
+    ///        (unset for schema-v7 checkpoints and packages not built since).
+    std::optional<std::int64_t> peak_rss_kb;
 };
 
 /// @brief Summarizes actual-versus-estimated build time and rootfs disk changes.
@@ -59,6 +62,10 @@ struct BuildReport
     std::optional<double> total_actual_disk_mb;
     /// @brief Per-node report entries in plan execution order.
     std::vector<BuildReportEntry> nodes;
+    /// @brief Largest recorded package peak memory, in KiB, if any was recorded.
+    std::optional<std::int64_t> max_peak_rss_kb;
+    /// @brief Node that reached @ref max_peak_rss_kb.
+    std::string max_peak_rss_node;
     /// @brief Up to ten measured nodes sorted by descending elapsed time.
     std::vector<BuildReportEntry> slowest_nodes;
 };
@@ -71,6 +78,13 @@ struct BuildReport
 /// @throws std::runtime_error If the checkpoint is invalid or belongs to another environment.
 [[nodiscard]] BuildReport generate_build_report(const core::BuildPlan &plan,
                                                 const BuildOptions &opts);
+
+/// @brief Formats a memory size given in KiB with a binary unit.
+///
+/// @param kib Size in kibibytes.
+/// @return Text such as `812 KiB`, `512.0 MiB`, or `1.25 GiB`.
+/// @throws None.
+[[nodiscard]] std::string format_memory_kb(std::int64_t kib);
 
 /// @brief Formats a build report summary and optional complete node table.
 ///

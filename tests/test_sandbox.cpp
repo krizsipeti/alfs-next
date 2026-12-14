@@ -93,6 +93,14 @@ int main()
     result >> contents;
     require(contents == "isolated", "HostCrossUser rootfs write failed.");
 
+    // wait4() reports the largest process of the sandbox tree: here bash holding 40 MB.
+    require(sandbox.run_in_context(alfs::core::ExecContext::HostCrossUser,
+                                   "x=$(head -c 40000000 /dev/zero | tr '\\0' a); "
+                                   "test ${#x} -eq 40000000",
+                                   {}, rootfs / "sources") == 0 &&
+                sandbox.last_peak_rss_kb() >= 30000,
+            "The sandbox should report the peak memory of its commands.");
+
     const auto ownership_root = temp_root / "ownership-shim";
     const auto ownership_rootfs = ownership_root / "rootfs";
     test_helpers::prepare_chroot_bash(ownership_rootfs);

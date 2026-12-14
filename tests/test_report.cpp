@@ -10,9 +10,11 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -100,19 +102,20 @@ alfs::runner::BuildOptions make_options(const std::filesystem::path &directory)
     return options;
 }
 
-/// @brief Writes a schema-v7 checkpoint for report analyzer tests.
+/// @brief Writes a checkpoint (schema v7 unless told otherwise) for report analyzer tests.
 ///
 /// @param options Environment paths used to validate the checkpoint.
 /// @param plan Plan whose global metadata identifies the environment.
 /// @param packages Per-node checkpoint entries.
+/// @param version Schema version written into the checkpoint.
 /// @return No value.
 /// @throws std::runtime_error If the checkpoint cannot be written.
 void write_checkpoint(const alfs::runner::BuildOptions &options, const alfs::core::BuildPlan &plan,
-                      const nlohmann::json &packages)
+                      const nlohmann::json &packages, int version = 7)
 {
     const auto normalized = alfs::runner::normalize_build_options(options);
     std::filesystem::create_directories(normalized.log_dir);
-    const nlohmann::json checkpoint = {{"version", 7},
+    const nlohmann::json checkpoint = {{"version", version},
                                        {"rootfs", normalized.rootfs_dir.string()},
                                        {"sources", normalized.sources_dir.string()},
                                        {"profile", plan.profile},
@@ -168,8 +171,12 @@ void test_executor_records_metrics_and_preserves_resume_hashes()
     package.node_id = "test:metrics";
     package.name = "Metrics package";
     package.context = alfs::core::ExecContext::HostCrossUser;
+    // Holding a 40 MB string in bash makes the peak memory measurable.
     package.steps.push_back(
-        {alfs::core::CommandRole::Build, {"printf x >> \"$LFS/etc/report-marker\""}, false});
+        {alfs::core::CommandRole::Build,
+         {"printf x >> \"$LFS/etc/report-marker\"",
+          "x=$(head -c 40000000 /dev/zero | tr '\\0' a); test ${#x} -eq 40000000"},
+         false});
     plan.execution_order.push_back(package.node_id);
     plan.nodes.emplace(package.node_id, package);
     const std::string original_hash = plan.nodes.at(package.node_id).compute_node_hash();
@@ -191,6 +198,20 @@ void test_executor_records_metrics_and_preserves_resume_hashes()
             "Completed package should record integer elapsed_seconds.");
     require(state["disk_delta_mb"].is_number() && state["disk_delta_mb"].get<double>() > 0.0,
             "Completed package should record a positive rootfs disk delta.");
+    require(checkpoint["version"] == alfs::runner::kBuildCheckpointVersion &&
+                state["peak_rss_kb"].is_number_integer() &&
+                state["peak_rss_kb"].get<std::int64_t>() >= 30000,
+            "A schema-v8 checkpoint should record the package's peak memory: " + state.dump());
+    bool log_has_peak = false;
+    for (const auto &log : std::filesystem::directory_iterator(
+             alfs::runner::normalize_build_options(options).log_dir / "packages"))
+    {
+        std::ifstream log_file(log.path());
+        const std::string text((std::istreambuf_iterator<char>(log_file)),
+                               std::istreambuf_iterator<char>());
+        log_has_peak = log_has_peak || text.find("alfs-next: peak memory") != std::string::npos;
+    }
+    require(log_has_peak, "The package log should end with the peak memory.");
     require(std::filesystem::is_symlink(options.rootfs_dir / "proc"),
             "Rootfs measurement must leave symlinked proc entries untouched.");
 
@@ -309,6 +330,58 @@ void test_report_calibrates_sbu_and_handles_legacy_entries()
             "Formatted report should include baseline, slowest nodes, and full table.");
 }
 
+/// @brief Verifies per-package and maximum peak memory, and the accepted schema versions.
+///
+/// @return No value.
+/// @throws std::runtime_error If peak memory values, formatting, or version checks are wrong.
+void test_report_peak_memory()
+{
+    TemporaryDirectory temporary;
+    const auto options = make_options(temporary.path);
+    const auto plan = make_plan({"lfs:small", "lfs:large", "lfs:legacy"});
+    nlohmann::json packages = nlohmann::json::object();
+    packages["lfs:small"] = {{"status", "completed"}, {"elapsed_seconds", 5}, {"peak_rss_kb", 900}};
+    packages["lfs:large"] = {
+        {"status", "completed"}, {"elapsed_seconds", 9}, {"peak_rss_kb", 2097152}};
+    packages["lfs:legacy"] = {{"status", "completed"}, {"elapsed_seconds", 1}};
+    write_checkpoint(options, plan, packages, alfs::runner::kBuildCheckpointVersion);
+
+    const auto report = alfs::runner::generate_build_report(plan, options);
+    require(find_entry(report, "lfs:small").peak_rss_kb == 900 &&
+                !find_entry(report, "lfs:legacy").peak_rss_kb,
+            "Entries should carry their recorded peak memory, if any.");
+    require(report.max_peak_rss_kb == 2097152 && report.max_peak_rss_node == "lfs:large",
+            "The report should keep the largest peak memory and its node.");
+    const std::string formatted = alfs::runner::format_build_report(report, true);
+    require(formatted.find("Peak memory (largest process): 2.00 GiB in lfs:large") !=
+                    std::string::npos &&
+                formatted.find("Peak Mem") != std::string::npos &&
+                formatted.find("900 KiB") != std::string::npos,
+            "Formatted report should show the maximum and per-package peak memory: " + formatted);
+    require(alfs::runner::format_memory_kb(1536) == "1.5 MiB",
+            "Memory sizes should use binary units.");
+
+    write_checkpoint(options, plan, packages, 7);
+    require(alfs::runner::format_build_report(alfs::runner::generate_build_report(plan, options))
+                    .find("Peak memory (largest process): 2.00 GiB") != std::string::npos,
+            "Schema-v7 checkpoints should still be read.");
+    write_checkpoint(options, plan, nlohmann::json::object(), 7);
+    require(alfs::runner::format_build_report(alfs::runner::generate_build_report(plan, options))
+                    .find("Peak memory (largest process): not recorded") != std::string::npos,
+            "Without measurements the peak memory should be reported as not recorded.");
+    write_checkpoint(options, plan, packages, alfs::runner::kBuildCheckpointVersion + 1);
+    bool newer_rejected = false;
+    try
+    {
+        (void)alfs::runner::generate_build_report(plan, options);
+    }
+    catch (const std::runtime_error &)
+    {
+        newer_rejected = true;
+    }
+    require(newer_rejected, "A checkpoint from a newer schema should be refused.");
+}
+
 /// @brief Verifies report generation when no checkpoint is present.
 ///
 /// @return No value.
@@ -338,6 +411,7 @@ int main()
     test_executor_records_failed_package_metrics();
     test_report_calibrates_sbu_and_handles_legacy_entries();
     test_report_without_checkpoint();
+    test_report_peak_memory();
     std::cout << "Build report test passed!\n";
     return 0;
 }

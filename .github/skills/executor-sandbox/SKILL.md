@@ -20,7 +20,7 @@ Use this workflow when a package build fails inside `NamespaceJail`, or when `--
    - *Source Archive Lifecycle:* Single-package source directories are extracted into `sources_dir`, removed upon success, and retained on failure for inspection.
    - *Pre-Kernel System Setup:* Verify Chapter 9–10 file generation (`/etc/hostname`, `/etc/hosts`, `/etc/locale.conf`, `/etc/vconsole.conf`, `/etc/os-release`, `/etc/lsb-release`, `/etc/profile`, `/etc/shells`, `/etc/inputrc`, `/etc/fstab`, `/etc/localtime`) and `kernel_config` override handling (`make olddefconfig` vs. `make defconfig`) around `ch-bootable-kernel`.
 
-3. **Check Incremental Resume & Cascade State (`logs/build-state.json`, schema v7):**
+3. **Check Incremental Resume & Cascade State (`logs/build-state.json`, schema v8; v7 is still read):**
    - Verify global environment invariants (`rootfs`, `sources`, `profile`, `target_arch`, `init_system`).
    - Confirm per-package `node_hash`, `status`, and `run_tests` comparisons, transitive dependent rebuilds (`rebuilt_nodes` unless `--no-cascade` is passed), and grouped-recipe subpackage resumption from the first changed or failed unit.
 

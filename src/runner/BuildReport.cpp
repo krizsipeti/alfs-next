@@ -202,6 +202,7 @@ BuildReport generate_build_report(const core::BuildPlan &plan, const BuildOption
             entry.status = package_status(*state);
             entry.elapsed_seconds = optional_integer(*state, "elapsed_seconds");
             entry.actual_disk_delta_mb = optional_number(*state, "disk_delta_mb");
+            entry.peak_rss_kb = optional_integer(*state, "peak_rss_kb");
         }
         else
         {
@@ -219,6 +220,11 @@ BuildReport generate_build_report(const core::BuildPlan &plan, const BuildOption
                     static_cast<double>(*entry.elapsed_seconds) / report.measured_sbu_seconds;
                 *report.total_actual_sbu += *entry.actual_sbu;
             }
+        }
+        if (entry.peak_rss_kb && *entry.peak_rss_kb > report.max_peak_rss_kb.value_or(0))
+        {
+            report.max_peak_rss_kb = entry.peak_rss_kb;
+            report.max_peak_rss_node = node_id;
         }
         if (entry.actual_disk_delta_mb)
         {
@@ -242,6 +248,82 @@ BuildReport generate_build_report(const core::BuildPlan &plan, const BuildOption
         report.slowest_nodes.resize(10);
     return report;
 }
+
+std::string format_memory_kb(std::int64_t kib)
+{
+    std::ostringstream text;
+    constexpr std::int64_t kKibPerMib = 1024;
+    if (kib < kKibPerMib)
+    {
+        text << kib << " KiB";
+    }
+    else if (kib < kKibPerMib * kKibPerMib)
+    {
+        text << std::fixed << std::setprecision(1) << static_cast<double>(kib) / 1024.0 << " MiB";
+    }
+    else
+    {
+        text << std::fixed << std::setprecision(2) << static_cast<double>(kib) / (1024.0 * 1024.0)
+             << " GiB";
+    }
+    return text.str();
+}
+
+namespace
+{
+/// @brief Writes the slowest-packages list of a report.
+///
+/// @param output Stream receiving the text.
+/// @param report Report to format.
+/// @throws None.
+void write_slowest_nodes(std::ostringstream &output, const BuildReport &report)
+{
+    output << "\nSlowest packages (top 10):\n";
+    if (report.slowest_nodes.empty())
+    {
+        output << "  (no measured package durations)\n";
+        return;
+    }
+    for (const BuildReportEntry &entry : report.slowest_nodes)
+    {
+        output << "  " << format_duration(entry.elapsed_seconds.value_or(0)) << "  "
+               << entry.node_id;
+        if (!entry.name.empty() && entry.name != entry.node_id)
+            output << " (" << entry.name << ")";
+        if (entry.peak_rss_kb)
+            output << ", peak memory " << format_memory_kb(*entry.peak_rss_kb);
+        output << "\n";
+    }
+}
+
+/// @brief Writes the table of every node in execution order.
+///
+/// @param output Stream receiving the text.
+/// @param report Report to format.
+/// @throws None.
+void write_node_table(std::ostringstream &output, const BuildReport &report)
+{
+    output << "\n"
+           << std::left << std::setw(42) << "Node" << std::setw(12) << "Status" << std::setw(14)
+           << "Time" << std::setw(12) << "Est SBU" << std::setw(12) << "Act SBU" << std::setw(15)
+           << "Est Disk" << std::setw(15) << "Act Disk"
+           << "Peak Mem\n";
+    for (const BuildReportEntry &entry : report.nodes)
+    {
+        output << std::left << std::setw(42) << entry.node_id << std::setw(12) << entry.status
+               << std::setw(14)
+               << (entry.elapsed_seconds ? format_duration(*entry.elapsed_seconds)
+                                         : std::string("n/a"))
+               << std::setw(12) << std::fixed << std::setprecision(1) << entry.estimated_sbu
+               << std::setw(12) << format_optional_decimal(entry.actual_sbu, 2) << std::setw(15)
+               << format_disk_value(entry.estimated_disk_mb, false) << std::setw(15)
+               << (entry.actual_disk_delta_mb ? format_disk_value(*entry.actual_disk_delta_mb, true)
+                                              : std::string("n/a"))
+               << (entry.peak_rss_kb ? format_memory_kb(*entry.peak_rss_kb) : std::string("n/a"))
+               << "\n";
+    }
+}
+} // namespace
 
 /// @brief Formats metadata, aggregate metrics, slowest nodes, and an optional full table.
 ///
@@ -277,43 +359,15 @@ std::string format_build_report(const BuildReport &report, bool all_nodes)
            << format_disk_value(report.total_estimated_disk_mb, false) << " vs. "
            << (report.total_actual_disk_mb ? format_disk_value(*report.total_actual_disk_mb, true)
                                            : std::string("not recorded"))
-           << "\n\nSlowest packages (top 10):\n";
-    if (report.slowest_nodes.empty())
-    {
-        output << "  (no measured package durations)\n";
-    }
-    else
-    {
-        for (const BuildReportEntry &entry : report.slowest_nodes)
-        {
-            output << "  " << format_duration(*entry.elapsed_seconds) << "  " << entry.node_id;
-            if (!entry.name.empty() && entry.name != entry.node_id)
-                output << " (" << entry.name << ")";
-            output << "\n";
-        }
-    }
-
+           << "\nPeak memory (largest process): "
+           << (report.max_peak_rss_kb
+                   ? format_memory_kb(*report.max_peak_rss_kb) + " in " + report.max_peak_rss_node
+                   : std::string("not recorded"))
+           << "\n";
+    write_slowest_nodes(output, report);
     if (all_nodes)
     {
-        output << "\n"
-               << std::left << std::setw(42) << "Node" << std::setw(12) << "Status" << std::setw(14)
-               << "Time" << std::setw(12) << "Est SBU" << std::setw(12) << "Act SBU"
-               << std::setw(15) << "Est Disk"
-               << "Act Disk\n";
-        for (const BuildReportEntry &entry : report.nodes)
-        {
-            output << std::left << std::setw(42) << entry.node_id << std::setw(12) << entry.status
-                   << std::setw(14)
-                   << (entry.elapsed_seconds ? format_duration(*entry.elapsed_seconds)
-                                             : std::string("n/a"))
-                   << std::setw(12) << std::fixed << std::setprecision(1) << entry.estimated_sbu
-                   << std::setw(12) << format_optional_decimal(entry.actual_sbu, 2) << std::setw(15)
-                   << format_disk_value(entry.estimated_disk_mb, false)
-                   << (entry.actual_disk_delta_mb
-                           ? format_disk_value(*entry.actual_disk_delta_mb, true)
-                           : std::string("n/a"))
-                   << "\n";
-        }
+        write_node_table(output, report);
     }
     return output.str();
 }

@@ -11,12 +11,12 @@ applyTo: "tests/**"
   - `test_resolver.cpp` – Dependency resolution, missing/ambiguous references, `resolved_dependencies`, and `cycle_breakers.toml`
   - `test_host_requirements.cpp` – `version-check.sh` extraction and temporary-directory execution
   - `test_bootstrap.cpp` & `test_chroot_environment.hpp` – Chapter 4 and Chapter 7 setup extraction and chroot helpers
-  - `test_sandbox.cpp` – `NamespaceJail` namespace isolation, HostCrossUser writable temporary mounts, and `ExecContext` flag verification
+  - `test_sandbox.cpp` – `NamespaceJail` namespace isolation, peak memory of the reaped sandbox tree (`last_peak_rss_kb`), HostCrossUser writable temporary mounts, and `ExecContext` flag verification
   - `test_source_lifecycle.cpp` – Source downloads, checksums, archive extraction/cleanup, and kernel/system config generation
-  - `test_resume.cpp` – Content-addressed `build-plan/` directory serialization, `logs/build-state.json` schema v7 resume, cascade rebuilds (`--no-cascade`), and grouped-recipe retries
+  - `test_resume.cpp` – Content-addressed `build-plan/` directory serialization, `logs/build-state.json` schema v8 resume, cascade rebuilds (`--no-cascade`), and grouped-recipe retries
   - `test_status.cpp` – Build progress inspection, resume action previews, setup phases, and grouped-recipe unit progress
   - `test_progress.cpp` – `BuildProgress` clock and status-line formatting, progress-mode choice, `[PROGRESS]` lines, SBU-based ETA from the checkpoint calibration and from measured packages, and live-mode output passing through around the status line
-  - `test_report.cpp` – Build timing, rootfs disk deltas, SBU calibration, legacy checkpoint metrics, and slowest-node reports
+  - `test_report.cpp` – Build timing, rootfs disk deltas, peak memory (checkpoint, package log, per-package and maximum in the report), SBU calibration, legacy (schema v7) checkpoint metrics, newer-schema rejection, and slowest-node reports
   - `test_manifest.cpp` – Rootfs snapshot diffing, `PackageManifest` JSON serialization, `uninstall_package_manifest`, clean rebuilds, conflict warnings, and `files`/`owner` CLI subcommands
   - `test_package_export.cpp` – Binary package export (`tar.zst`, `deb`, `pacman`), `Executor` auto-export, and `pack` CLI subcommand
   - `test_prefetch.cpp` – `SourcePrefetcher` mirror resolution with upstream fallback, offline `source_cache_dir` restoration replacing corrupt files, `--verify-only` failure accounting, `file://` rejection before any transfer (`HttpDownload` only accepts `http://`, `https://`, and `ftp://`), and the `prefetch` CLI exit status

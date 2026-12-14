@@ -22,7 +22,16 @@ namespace alfs::runner
 [[nodiscard]] bool should_run_tests_for_node(const core::PackageNode &node,
                                              std::string_view test_level);
 
-/// @brief Holds the validated schema-v7 checkpoint shared by execution and inspection.
+/// @brief Schema version that `build` writes to `logs/build-state.json`.
+///
+/// @details Version 8 adds the optional per-package `peak_rss_kb`; version 7
+/// checkpoints (without it) are still read.
+inline constexpr int kBuildCheckpointVersion = 8;
+
+/// @brief Oldest checkpoint schema version that is still read.
+inline constexpr int kOldestBuildCheckpointVersion = 7;
+
+/// @brief Holds the validated schema-v8 (or v7) checkpoint shared by execution and inspection.
 struct BuildCheckpoint
 {
     bool exists = false;
@@ -88,7 +97,7 @@ struct BuildStatusReport
 /// @throws std::filesystem::filesystem_error If path normalization fails.
 [[nodiscard]] BuildOptions normalize_build_options(BuildOptions opts);
 
-/// @brief Loads and validates an optional schema-v7 checkpoint for an environment.
+/// @brief Loads and validates an optional schema-v8 (or v7) checkpoint for an environment.
 ///
 /// @param checkpoint_path Path to logs/build-state.json.
 /// @param rootfs Target root filesystem used by the build.

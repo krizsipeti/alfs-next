@@ -945,7 +945,7 @@ int main()
     std::ifstream chroot_state_file(chroot_root / "logs" / "build-state.json");
     nlohmann::json chroot_state;
     chroot_state_file >> chroot_state;
-    require(chroot_state["version"] == 7 && chroot_state["chroot_setup_completed"] == true,
+    require(chroot_state["version"] == 8 && chroot_state["chroot_setup_completed"] == true,
             "Checkpoint v7 should persist completed Chapter 7 setup");
 
     const fs::path la_cleanup_root = temp_root / "la-cleanup";
@@ -1486,7 +1486,7 @@ int main()
         std::ifstream state_file(configured_kernel_root / "logs" / "build-state.json");
         nlohmann::json state;
         state_file >> state;
-        require(state["version"] == 7 && state["system_config_completed"] == true,
+        require(state["version"] == 8 && state["system_config_completed"] == true,
                 "Checkpoint v7 should persist completed system configuration");
     }
 

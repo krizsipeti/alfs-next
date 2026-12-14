@@ -3,6 +3,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
+#include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/BuildTreeKeeper.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
@@ -410,7 +411,13 @@ bool Executor::PlanRun::install_node(NodeRun &run)
         }
     }
     const auto elapsed_seconds = record_package_metrics(run);
-    std::cout << "[OK]    " << node.node_id << " finished in " << elapsed_seconds << "s\n";
+    std::cout << "[OK]    " << node.node_id << " finished in " << elapsed_seconds << "s";
+    if (run.state.contains("peak_rss_kb"))
+    {
+        std::cout << " (peak memory "
+                  << format_memory_kb(run.state["peak_rss_kb"].get<std::int64_t>()) << ")";
+    }
+    std::cout << '\n';
     run.state["status"] = "completed";
     persist_node_state(run);
     detail::record_installed_package(opts_.rootfs_dir, installed_database_, plan_, run.effective(),
@@ -675,6 +682,7 @@ bool Executor::PlanRun::run_package_session(NodeRun &run)
     }
     const int rc = jail_.run_in_context(node.context, package_script, run.env, run.workdir,
                                         run.env_preamble, run.package_log_path, opts_.verbose);
+    run.peak_rss_kb = std::max(run.peak_rss_kb, jail_.last_peak_rss_kb());
     if (rc == 0)
     {
         return true;
@@ -751,6 +759,7 @@ bool Executor::PlanRun::run_resume_units(NodeRun &run, bool persist_environment)
             const int rc =
                 jail_.run_in_context(node.context, step_script, run.env, run.workdir,
                                      run.env_preamble, run.package_log_path, opts_.verbose);
+            run.peak_rss_kb = std::max(run.peak_rss_kb, jail_.last_peak_rss_kb());
             if (rc != 0 && !step.allow_failure)
             {
                 std::cerr << "[ERROR] Package " << node.node_id
@@ -896,6 +905,29 @@ void Executor::PlanRun::store_manifest(const NodeRun &run, const PackageManifest
     std::cout << "[PKG]   Exported " << package_path.filename().string() << '\n';
 }
 
+/// @brief Stores the node's peak memory in its state and appends it to the package log.
+///
+/// @details An earlier value of a resumed node is kept when it is larger, because the
+/// steps that ran before the resume are not run again.
+///
+/// @param run Node state; its `peak_rss_kb` comes from the sandbox runs.
+/// @throws None.
+void Executor::PlanRun::record_peak_memory(NodeRun &run)
+{
+    const std::int64_t previous = run.state.value("peak_rss_kb", std::int64_t{0});
+    const std::int64_t peak = std::max(previous, run.peak_rss_kb);
+    if (peak <= 0)
+    {
+        return;
+    }
+    run.state["peak_rss_kb"] = peak;
+    if (!run.package_log_path.empty())
+    {
+        std::ofstream log(run.package_log_path, std::ios::app);
+        log << "alfs-next: peak memory (largest process) " << format_memory_kb(peak) << '\n';
+    }
+}
+
 /// @brief Records package duration and signed rootfs disk change in the node state.
 /// @param run Node state with the start time and initial disk usage.
 /// @return Elapsed package duration in whole seconds.
@@ -912,6 +944,7 @@ std::int64_t Executor::PlanRun::record_package_metrics(NodeRun &run) const
                                  (1024.0L * 1024.0L);
     run.state["elapsed_seconds"] = static_cast<std::int64_t>(elapsed_seconds);
     run.state["disk_delta_mb"] = disk_delta_mb;
+    record_peak_memory(run);
     return static_cast<std::int64_t>(elapsed_seconds);
 }
 

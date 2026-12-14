@@ -235,6 +235,8 @@ struct Executor::NodeRun
     // Set while the node is installed for real.
     std::chrono::steady_clock::time_point start;
     std::uintmax_t rootfs_bytes_before = 0;
+    /// @brief Largest peak RSS (KiB) of the node's sandbox runs so far.
+    std::int64_t peak_rss_kb = 0;
     std::filesystem::path package_log_path;
     std::filesystem::path workdir;
     std::map<std::string, std::string> env;
@@ -302,6 +304,7 @@ private:
     void store_manifest(const NodeRun &run, const PackageManifest &manifest,
                         const std::filesystem::path &previous_manifest_path) const;
     std::int64_t record_package_metrics(NodeRun &run) const;
+    static void record_peak_memory(NodeRun &run);
     void persist_node_state(const NodeRun &run);
     void persist_unit(NodeRun &run, const core::BuildStep &step, const std::string &status);
     void save_progress();

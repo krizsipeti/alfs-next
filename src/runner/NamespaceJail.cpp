@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +21,8 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -149,6 +153,71 @@ std::filesystem::path prepare_ownership_log(const std::filesystem::path &path)
                                  absolute_path.string());
     }
     return absolute_path;
+}
+/// @brief Starts bwrap below a subreaper that reaps the whole sandbox tree, then exits like bwrap.
+///
+/// @details With `--unshare-pid`, bwrap's own parent process does not reap
+/// the namespace's init, so the init's memory would be lost to `wait4` of
+/// bwrap. This process becomes a child subreaper, runs bwrap as its child,
+/// and reaps every orphaned descendant before it exits, so its `ru_maxrss`
+/// covers all commands. It exits with bwrap's status, or dies by bwrap's
+/// signal. Called in the forked child: only async-signal-safe calls.
+///
+/// @param argv Null-terminated bwrap argument vector.
+/// @param parent Process ID of alfs-next, taken before the fork.
+/// @throws None (does not return).
+[[noreturn]] void run_reaping_sandbox(char *const *argv, pid_t parent)
+{
+    // Follow alfs-next if it dies, as bwrap's --die-with-parent does.
+    if (::prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || ::getppid() != parent ||
+        ::prctl(PR_SET_CHILD_SUBREAPER, 1) != 0)
+        _exit(126);
+    const pid_t sandbox = ::fork();
+    if (sandbox < 0)
+        _exit(126);
+    if (sandbox == 0)
+    {
+        execvp(argv[0], argv);
+        std::perror("bwrap");
+        _exit(127);
+    }
+    int sandbox_status = 0;
+    while (true)
+    {
+        int status = 0;
+        const pid_t reaped = ::wait(&status);
+        if (reaped == sandbox)
+            sandbox_status = status;
+        if (reaped < 0 && errno != EINTR)
+            break;
+    }
+    if (WIFSIGNALED(sandbox_status))
+    {
+        (void)std::signal(WTERMSIG(sandbox_status), SIG_DFL);
+        (void)std::raise(WTERMSIG(sandbox_status));
+    }
+    _exit(WIFEXITED(sandbox_status) ? WEXITSTATUS(sandbox_status) : 126);
+}
+
+/// @brief Waits for the sandbox process and reads its peak memory.
+///
+/// @param pid Sandbox process.
+/// @param peak_rss_kb Receives `ru_maxrss` (KiB) of the process and its reaped descendants.
+/// @return Raw wait status.
+/// @throws std::runtime_error If waiting fails.
+int wait_for_sandbox(pid_t pid, std::int64_t &peak_rss_kb)
+{
+    int status = 0;
+    rusage usage{};
+    while (::wait4(pid, &status, 0, &usage) < 0)
+    {
+        if (errno != EINTR)
+            throw std::runtime_error("waitpid() failed for build sandbox");
+    }
+    // glibc declares ru_maxrss inside a union (for x32); it is a plain field.
+    peak_rss_kb = static_cast<std::int64_t>(
+        usage.ru_maxrss); // NOLINT(cppcoreguidelines-pro-type-union-access)
+    return status;
 }
 } // namespace
 
@@ -476,6 +545,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         }
     }
 
+    const pid_t parent_pid = ::getpid();
     pid_t pid = fork();
     if (pid < 0)
     {
@@ -519,9 +589,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         for (auto &arg : args)
             argv.push_back(arg.data());
         argv.push_back(nullptr);
-        execvp(argv.front(), argv.data());
-        std::perror("bwrap");
-        _exit(127);
+        run_reaping_sandbox(argv.data(), parent_pid);
     }
     if (log_descriptor >= 0 && !verbose)
         ::close(log_descriptor);
@@ -560,12 +628,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         ::close(output_pipe[0]);
         ::close(log_descriptor);
     }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0)
-    {
-        if (errno != EINTR)
-            throw std::runtime_error("waitpid() failed for build sandbox");
-    }
+    const int status = wait_for_sandbox(pid, last_peak_rss_kb_);
     if (capture_failure)
         std::rethrow_exception(capture_failure);
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;

@@ -1,6 +1,7 @@
 #pragma once
 #include "alfs/core/ExecContext.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -109,6 +110,7 @@ public:
     /// @param log_file Optional file receiving combined command output.
     /// @param verbose Whether command output is also streamed to the terminal.
     /// ChrootRoot also binds the configured host ownership map at `/tmp`.
+    /// The peak memory of the run is kept for @ref last_peak_rss_kb.
     /// @return Process exit status, or -1 if the process did not exit normally.
     /// @throws std::runtime_error If process creation, output capture, or waiting fails.
     int run_in_context(core::ExecContext context, const std::string &script,
@@ -116,11 +118,24 @@ public:
                        const std::filesystem::path &workdir, const std::string &env_preamble = "",
                        const std::filesystem::path &log_file = {}, bool verbose = false) const;
 
+    /// @brief Returns the peak resident set size of the last `run_in_context` call.
+    ///
+    /// @details Taken from `wait4` (`ru_maxrss`) of the process that starts
+    /// bwrap as a child subreaper and reaps every descendant: it is the largest
+    /// single process of the command tree, not the sum of processes that ran
+    /// at the same time.
+    ///
+    /// @return Kibibytes, or 0 before the first run or when the kernel reported none.
+    /// @throws None.
+    [[nodiscard]] std::int64_t last_peak_rss_kb() const { return last_peak_rss_kb_; }
+
 private:
     std::filesystem::path rootfs_dir_;
     std::filesystem::path ownership_log_path_;
     std::filesystem::path sources_dir_;
     bool live_system_ = false;
     std::vector<OverlayMount> overlay_mounts_;
+    /// @brief Peak RSS of the last sandbox run, in KiB (see @ref last_peak_rss_kb).
+    mutable std::int64_t last_peak_rss_kb_ = 0;
 };
 } // namespace alfs::runner

@@ -216,7 +216,7 @@ BuildOptions normalize_build_options(BuildOptions opts)
     return opts;
 }
 
-/// @brief Loads and validates an optional schema-v7 checkpoint for an environment.
+/// @brief Loads and validates an optional schema-v8 (or v7) checkpoint for an environment.
 ///
 /// @param checkpoint_path Path to logs/build-state.json.
 /// @param rootfs Target root filesystem used by the build.
@@ -243,7 +243,8 @@ BuildCheckpoint load_build_checkpoint(const std::filesystem::path &checkpoint_pa
 
     nlohmann::json checkpoint;
     input >> checkpoint;
-    if (checkpoint.at("version").get<int>() != 7)
+    const int version = checkpoint.at("version").get<int>();
+    if (version < kOldestBuildCheckpointVersion || version > kBuildCheckpointVersion)
     {
         throw std::runtime_error("Unsupported build checkpoint version in " +
                                  checkpoint_path.string());
