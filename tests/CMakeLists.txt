@@ -130,3 +130,13 @@ target_compile_definitions(test_chown_shim PRIVATE
     ALFS_CHOWN_SHIM_PATH="$<TARGET_FILE:alfs_chown_shim>")
 add_dependencies(test_chown_shim alfs_chown_shim)
 add_test(NAME ChownShimTest COMMAND test_chown_shim)
+
+add_executable(test_command_spec test_command_spec.cpp)
+target_link_libraries(test_command_spec PRIVATE alfs_tui)
+target_compile_definitions(test_command_spec PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
+add_test(NAME CommandSpecTest COMMAND test_command_spec)
+
+add_executable(test_job_runner test_job_runner.cpp)
+target_link_libraries(test_job_runner PRIVATE alfs_core)
+target_compile_definitions(test_job_runner PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
+add_test(NAME JobRunnerTest COMMAND test_job_runner)

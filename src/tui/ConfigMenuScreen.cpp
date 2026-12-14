@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "CommandsPage.hpp"
 #include "ConfigMenuDetail.hpp"
 
 namespace alfs::tui
@@ -101,7 +102,7 @@ Element ConfigMenu::Session::render_base_ui(const Dimensions &screen_size)
                                ? emptyElement()
                                : hbox({text(" " + config_error_ + " "), filler()}) |
                                      bgcolor(Color::Red) | color(Color::White) | bold | xflex;
-    const std::vector<std::pair<std::string, std::string>> hints =
+    std::vector<std::pair<std::string, std::string>> hints =
         active_main_page_ == 0
             ? std::vector<std::pair<std::string, std::string>>{{"Space", "Toggle"},
                                                                {"Enter", "Open"},
@@ -113,12 +114,17 @@ Element ConfigMenu::Session::render_base_ui(const Dimensions &screen_size)
                                                                {"a/n", "All/None"},
                                                                {"g", "Go to folder"},
                                                                {"1-5", "Books"},
-                                                               {"7", "Settings"},
+                                                               {"6", "Settings"},
+                                                               {"7", "Commands"},
                                                                {"F10", "Save"},
                                                                {"Esc", "Back/Quit"}}
             : std::vector<std::pair<std::string, std::string>>{
                   {"Up/Down", "Move"}, {"Enter", "Select/Edit"}, {"Space", "Toggle"},
                   {"Esc", "Back"},     {"1-5", "Books"},         {"F10", "Save"}};
+    if (active_main_page_ == kCommandsMainPage)
+    {
+        hints = commands_page_->key_hints();
+    }
     return vbox({header, error_banner, main_pages_->Render() | flex | kMcPanelBackground,
                  separator() | color(kMcBorder) | bgcolor(kMcBlue),
                  hbox({btn_save_->Render(), text("  "), btn_quit_->Render(), filler(),
@@ -316,18 +322,19 @@ bool ConfigMenu::Session::info_pane_visible() const
 
 /// @brief Tells whether a text field has focus, so letter shortcuts must be typed instead.
 ///
-/// @return True while the text dialog or the search dialog is open.
+/// @return True while the text dialog, the search dialog, or the Commands value dialog is open.
 /// @throws None.
 bool ConfigMenu::Session::text_input_focused() const
 {
-    return show_text_modal_ || show_search_modal_;
+    return show_text_modal_ || show_search_modal_ || commands_page_->editing();
 }
 
 /// @brief Handles global configurator shortcuts before forwarding other events.
 ///
-/// @details Open dialogs take every key first; then F10, the settings-page
-/// Back keys, the package-browser Esc and Backspace, tab switching, search,
-/// details, and the package-browser letter keys.
+/// @details Open dialogs take every key first; then the Commands tab (which
+/// leaves tab keys, F10, and Esc in its command list to the configurator),
+/// F10, the settings-page Back keys, the package-browser Esc and Backspace,
+/// tab switching, search, details, and the package-browser letter keys.
 ///
 /// @param event Keyboard or terminal event received by the configurator.
 /// @return True when the event is consumed by a global shortcut.
@@ -338,6 +345,10 @@ bool ConfigMenu::Session::handle_event(const Event &event)
         show_search_modal_ || show_symbol_info_)
     {
         return handle_dialog_event(event);
+    }
+    if (active_main_page_ == kCommandsMainPage && handle_commands_event(event))
+    {
+        return true;
     }
     if (event == Event::F10)
     {
@@ -384,6 +395,27 @@ bool ConfigMenu::Session::handle_event(const Event &event)
         return true;
     }
     return handle_folder_arrows(event);
+}
+
+/// @brief Sends a key to the Commands page; Esc and Backspace it leaves return to the browser.
+///
+/// @param event Key event.
+/// @return True when consumed.
+/// @throws None.
+bool ConfigMenu::Session::handle_commands_event(const Event &event)
+{
+    if (commands_page_->handle_event(event))
+    {
+        return true;
+    }
+    if (event == Event::Escape || event == Event::Backspace)
+    {
+        active_main_page_ = 0;
+        focused_book_ = active_book_;
+        package_tabs_->TakeFocus();
+        return true;
+    }
+    return false;
 }
 
 /// @brief Sends a key to the open dialog or overlay, topmost first.
@@ -620,15 +652,15 @@ bool ConfigMenu::Session::handle_browser_backspace(const Event &event)
     return false;
 }
 
-/// @brief Maps F1-F6, and 1-6 outside text inputs, to a top navigation tab.
+/// @brief Maps F1-F7, and 1-7 outside text inputs, to a top navigation tab.
 ///
 /// @param event Key event.
-/// @return Tab index (6 is Settings), or -1.
+/// @return Tab index (5 is Settings, 6 is Commands), or -1.
 /// @throws None.
 int ConfigMenu::Session::requested_tab(const Event &event) const
 {
-    const std::vector<Event> function_keys = {Event::F1, Event::F2, Event::F3,
-                                              Event::F4, Event::F5, Event::F6};
+    const std::vector<Event> function_keys = {Event::F1, Event::F2, Event::F3, Event::F4,
+                                              Event::F5, Event::F6, Event::F7};
     for (std::size_t tab = 0; tab < function_keys.size(); ++tab)
     {
         if (event == function_keys[tab])
@@ -640,7 +672,7 @@ int ConfigMenu::Session::requested_tab(const Event &event) const
     {
         return -1;
     }
-    for (int tab = 0; tab <= kSettingsTab; ++tab)
+    for (int tab = 0; tab <= kCommandsTab; ++tab)
     {
         if (event == Event::Character(static_cast<char>('1' + tab)))
         {
@@ -650,14 +682,18 @@ int ConfigMenu::Session::requested_tab(const Event &event) const
     return -1;
 }
 
-/// @brief Shows a book's package list, or the Settings Main Menu for the Settings tab.
+/// @brief Shows a book's package list, the Settings Main Menu, or the Commands page.
 ///
 /// @param tab Top navigation tab index.
 /// @throws None.
 void ConfigMenu::Session::switch_to_tab(int tab)
 {
     focused_book_ = tab;
-    if (tab == kSettingsTab)
+    if (tab == kCommandsTab)
+    {
+        active_main_page_ = kCommandsMainPage;
+    }
+    else if (tab == kSettingsTab)
     {
         last_settings_category_ = 0;
         active_main_page_ = 1;
