@@ -440,9 +440,15 @@ Element CommandsPage::render_option_value(std::size_t option) const
     {
         element = element | color(kChangedColor) | bold;
     }
-    const Element note = form().default_from_config(option) && !form().changed(option)
-                             ? text("  (from distro.toml)") | dim
-                             : emptyElement();
+    Element note = emptyElement();
+    if (form().default_saved(option) && !form().changed(option))
+    {
+        note = text("  (saved default)") | dim;
+    }
+    else if (form().default_from_config(option) && !form().changed(option))
+    {
+        note = text("  (from distro.toml)") | dim;
+    }
     return hbox({element, note});
 }
 
@@ -589,6 +595,13 @@ Element CommandsPage::render_confirm_dialog(Element base) const
         body = " " + form().spec().name + " reads " + config_path_ +
                ". It differs from the settings in this menu.";
         keys = " s save and run   r run with the file as it is   Esc cancel";
+        title_color = kMcCyan;
+    }
+    else if (prompt_ == RunPrompt::SaveDefaults)
+    {
+        title = " SAVE AS DEFAULT? ";
+        body = describe_default_changes();
+        keys = " y save   any other key cancels";
         title_color = kMcCyan;
     }
     else if (prompt_ == RunPrompt::Overwrite)
@@ -766,8 +779,8 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
     if (form_focused_)
     {
         return {{"Up/Down", "Move"}, {"Enter/Space", "Change"}, {"Left/Right", "Choice"},
-                {"Del", "Default"},  {"d", "All defaults"},     {"r", "Run"},
-                {"o", "Output"},     {"h", "History"},          {"Esc", "Commands"}};
+                {"Del", "Default"},  {"d", "All defaults"},     {"s", "Save as default"},
+                {"r", "Run"},        {"h", "History"},          {"Esc", "Commands"}};
     }
     return {{"Up/Down", "Command"},    {"Enter", "Form"}, {"r", "Run"},
             {"o", "Output"},           {"h", "History"},  {"a", "Build dashboard"},

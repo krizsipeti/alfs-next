@@ -1,3 +1,5 @@
+#include "alfs/core/CommandCatalog.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -5,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -100,6 +103,101 @@ void ConfigMenu::Session::books_fetched()
         reload_base_book(true);
         base_book_error_ = "reloading the books failed: " + std::string(error.what());
     }
+}
+
+/// @brief Moves a choice selector of the settings to a value.
+/// @param values Stored values of the choices.
+/// @param display_values Labels of the choices.
+/// @param label Setting name in the selector row.
+/// @param value Value to select.
+/// @param selected Receives the choice index.
+/// @param row_text Receives the selector row.
+/// @return False when @p value is not a choice.
+/// @throws None.
+bool ConfigMenu::Session::set_choice_value(const std::vector<std::string> &values,
+                                           const std::vector<std::string> &display_values,
+                                           std::string_view label, const std::string &value,
+                                           int &selected, std::string &row_text)
+{
+    const auto found = std::ranges::find(values, value);
+    if (found == values.end())
+    {
+        return false;
+    }
+    selected = static_cast<int>(found - values.begin());
+    row_text =
+        detail::format_selector_row(label, display_values[static_cast<std::size_t>(selected)]);
+    return true;
+}
+
+/// @brief Stores one option value of the Commands tab in the setting it defaults from.
+/// @details Edits the settings page's own field, so the next validation and save keep it.
+/// @param key `OptionSpec::config_key` (see `core::config_setting_label`).
+/// @param value Option value text.
+/// @return False for a key that is not a writable setting or a value that is not a choice.
+/// @throws None.
+bool ConfigMenu::Session::set_command_setting(const std::string &key, const std::string &value)
+{
+    const std::map<std::string_view, std::string *> text_fields = {
+        {core::kJobsKey, &jobs_text_},
+        {core::kSourceCacheKey, &source_cache_dir_},
+        {core::kPackageDirKey, &package_dir_},
+        {"image.output", &image_output_},
+        {"image.size", &image_size_},
+        {"image.esp_size_mb", &image_esp_size_text_},
+        {"image.kernel_cmdline", &image_kernel_cmdline_}};
+    if (const auto field = text_fields.find(key); field != text_fields.end())
+    {
+        *field->second = value;
+        return true;
+    }
+    if (key == core::kTestLevelKey &&
+        set_choice_value(test_level_values_, test_level_labels_, "Package test level", value,
+                         selected_test_level_, test_level_selector_text_))
+    {
+        config_.test_level = value;
+        return true;
+    }
+    if (key == core::kPackageFormatKey &&
+        set_choice_value(package_formats_, package_formats_, "Binary package format", value,
+                         selected_package_format_, package_format_selector_text_))
+    {
+        config_.package_format = value;
+        return true;
+    }
+    if (key == "image.format")
+    {
+        return set_choice_value(image_formats_, image_formats_, "Image format", value,
+                                image_format_index_, image_format_selector_text_);
+    }
+    return key == "image.boot_mode" &&
+           set_choice_value(image_boot_modes_, image_boot_modes_, "Boot mode", value,
+                            image_boot_mode_index_, image_boot_selector_text_);
+}
+
+/// @brief Saves option values of the Commands tab as `distro.toml` settings.
+/// @details The values go into the settings page, which is then validated, applied, and
+/// written to the menu's `distro.toml` as when a command asks to save first.
+/// @param settings `config_key` and value pairs.
+/// @return An error message, or nothing when the file was written.
+/// @throws None.
+std::optional<std::string> ConfigMenu::Session::save_command_defaults(
+    const std::vector<std::pair<std::string, std::string>> &settings)
+{
+    for (const auto &[key, value] : settings)
+    {
+        if (!set_command_setting(key, value))
+        {
+            std::string error = "cannot store ";
+            error.append(value).append(" as ").append(key);
+            return error;
+        }
+    }
+    if (std::optional<std::string> error = apply_edits_for_command())
+    {
+        return error;
+    }
+    return save_config_for_command();
 }
 
 void ConfigMenu::Session::set_all_books_loader(BaseBookLoader load_all_books)

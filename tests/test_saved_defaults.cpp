@@ -1,0 +1,123 @@
+#include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/Config.hpp"
+#include "alfs/tui/CommandForm.hpp"
+#include "alfs/tui/SavedDefaults.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <unistd.h>
+
+namespace
+{
+/// @brief Throws a readable error when a test condition fails.
+/// @param condition Condition being checked.
+/// @param message Error description.
+/// @throws std::runtime_error If the condition is false.
+void require(bool condition, const std::string &message)
+{
+    if (!condition)
+    {
+        throw std::runtime_error(message);
+    }
+}
+
+/// @brief Finds the index of an option of a form's spec.
+/// @param form Form.
+/// @param name Option name.
+/// @return Index.
+/// @throws std::runtime_error If there is no such option.
+std::size_t index_of(const alfs::tui::CommandForm &form, const std::string &name)
+{
+    const auto &options = form.spec().options;
+    const auto found = std::ranges::find(options, name, &alfs::core::OptionSpec::name);
+    require(found != options.end(), "--" + name + " exists");
+    return static_cast<std::size_t>(found - options.begin());
+}
+
+/// @brief Checks which configuration keys can be written, and their labels.
+/// @throws std::runtime_error If a key is mapped wrongly.
+void test_setting_labels()
+{
+    require(alfs::core::config_setting_label("build.jobs") == "[build] jobs", "jobs");
+    require(alfs::core::config_setting_label("build.package_dir") == "[build] package_dir",
+            "package_dir");
+    require(alfs::core::config_setting_label("image.boot_mode") == "[image] boot_mode",
+            "boot mode");
+    require(!alfs::core::config_setting_label("image.nonsense"), "an unknown image key");
+    require(!alfs::core::config_setting_label(alfs::core::kConfigFileKey), "config_file");
+    require(!alfs::core::config_setting_label(alfs::core::kBaseBookKey), "the base book");
+    require(!alfs::core::config_setting_label(""), "no key");
+}
+
+/// @brief Checks the destinations, the store round trip, and the form defaults.
+/// @throws std::runtime_error If a value goes to the wrong place or is lost.
+void test_store_and_forms()
+{
+    const alfs::core::DistroConfig config;
+    alfs::tui::CommandForm form(alfs::core::build_command_spec(), config, "distro.toml");
+    require(alfs::tui::plan_default_changes(form).empty(), "nothing changed");
+    require(!form.set_value(index_of(form, "jobs"), "3"), "jobs");
+    form.toggle_flag(index_of(form, "resume"));
+    const std::vector<alfs::tui::DefaultChange> changes = alfs::tui::plan_default_changes(form);
+    require(changes.size() == 2 && changes[0].option == "jobs" &&
+                changes[0].setting == "[build] jobs" && changes[1].option == "resume" &&
+                changes[1].config_key.empty() && changes[1].value == "true",
+            "jobs goes to distro.toml, --resume to the menu's file");
+
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / ("alfs-saved-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(directory);
+    alfs::tui::SavedDefaults saved = alfs::tui::load_saved_defaults(directory);
+    alfs::tui::merge_saved_defaults(saved, form, changes);
+    alfs::tui::save_saved_defaults(directory, saved);
+    saved = alfs::tui::load_saved_defaults(directory);
+    require(saved.size() == 1 && saved["build"].size() == 1 && saved["build"]["resume"] == "true",
+            "only --resume is stored");
+
+    alfs::tui::CommandForm fresh(alfs::core::build_command_spec(), config, "distro.toml");
+    fresh.set_saved_defaults(saved["build"], config, "distro.toml");
+    const std::size_t resume = index_of(fresh, "resume");
+    require(fresh.value(resume) == "true" && !fresh.changed(resume) && fresh.default_saved(resume),
+            "a saved default is the form default");
+    fresh.set_saved_defaults({}, config, "distro.toml");
+    require(fresh.value(resume).empty() && !fresh.default_saved(resume),
+            "dropping it falls back to the command-line default");
+
+    form.toggle_flag(index_of(form, "resume"));
+    alfs::tui::CommandForm back(alfs::core::build_command_spec(), config, "distro.toml");
+    back.set_saved_defaults(saved["build"], config, "distro.toml");
+    back.toggle_flag(index_of(back, "resume"));
+    alfs::tui::merge_saved_defaults(saved, back, alfs::tui::plan_default_changes(back));
+    require(!saved.contains("build"), "saving the command-line default removes the entry");
+
+    std::ofstream(directory / "defaults.json") << "{broken";
+    require(alfs::tui::load_saved_defaults(directory).empty(), "a broken file applies nothing");
+    std::filesystem::remove_all(directory);
+}
+} // namespace
+
+/// @brief Runs the "Save as default" tests.
+/// @return Zero on success, one on failure.
+int main()
+{
+    try
+    {
+        test_setting_labels();
+        test_store_and_forms();
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "FAILED: " << error.what() << '\n';
+        return 1;
+    }
+    std::cout << "Saved defaults tests passed\n";
+    return 0;
+}

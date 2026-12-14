@@ -299,6 +299,19 @@ In both views `Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End` select a package,
 `v` runs `report` for the followed build's plan, rootfs, and logs once the
 build is no longer running.
 
+#### Save as default
+
+`s` in a command form saves the options that differ from their defaults as the
+new defaults, after a question that lists each value and where it goes. An
+option that takes its default from `distro.toml` (`--jobs`, `--test-level`,
+`--source-cache-dir`, `--package-format`, `--package-dir`, and the `image`
+options) is written there, through the Settings page, so it shows up in
+SETTINGS too. Every other option is saved for its command in
+`.alfs-menu/defaults.json` next to the menu's `distro.toml`, and the form marks
+it "(saved default)". Saving an option at its command-line default removes it
+from that file again. The defaults only change the forms; `alfs-builder` on the
+command line does not read `defaults.json`.
+
 #### Run history
 
 Every command the menu runs (except `build`, which has its own dashboard and

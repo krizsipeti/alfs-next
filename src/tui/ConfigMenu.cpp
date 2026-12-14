@@ -485,12 +485,15 @@ void ConfigMenu::Session::build_layout()
 /// @throws None.
 Component ConfigMenu::Session::build_commands_page()
 {
-    CommandsHost host{.request_redraw = [this] { screen_.PostEvent(Event::Custom); },
-                      .apply_edits = [this] { return apply_edits_for_command(); },
-                      .save_config = [this] { return save_config_for_command(); },
-                      .books_fetched = [this] { books_fetched(); },
-                      .with_terminal = [this](const std::function<void()> &work)
-                      { screen_.WithRestoredIO(work)(); }};
+    CommandsHost host{
+        .request_redraw = [this] { screen_.PostEvent(Event::Custom); },
+        .apply_edits = [this] { return apply_edits_for_command(); },
+        .save_config = [this] { return save_config_for_command(); },
+        .books_fetched = [this] { books_fetched(); },
+        .with_terminal = [this](const std::function<void()> &work)
+        { screen_.WithRestoredIO(work)(); },
+        .save_defaults = [this](const std::vector<std::pair<std::string, std::string>> &settings)
+        { return save_command_defaults(settings); }};
     commands_page_ =
         std::make_shared<CommandsPage>(config_, config_path_, std::string{}, std::move(host));
     return Renderer(

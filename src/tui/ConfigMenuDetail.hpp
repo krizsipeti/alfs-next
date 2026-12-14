@@ -398,6 +398,13 @@ private:
     std::optional<std::string> apply_edits_for_command();
     std::optional<std::string> save_config_for_command();
     void books_fetched();
+    std::optional<std::string>
+    save_command_defaults(const std::vector<std::pair<std::string, std::string>> &settings);
+    bool set_command_setting(const std::string &key, const std::string &value);
+    static bool set_choice_value(const std::vector<std::string> &values,
+                                 const std::vector<std::string> &display_values,
+                                 std::string_view label, const std::string &value, int &selected,
+                                 std::string &row_text);
     [[nodiscard]] core::DistroConfig book_probe_config() const;
     [[nodiscard]] std::string book_header(int book_index) const;
     void save_and_exit();

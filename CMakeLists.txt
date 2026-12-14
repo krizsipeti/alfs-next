@@ -160,10 +160,12 @@ add_library(alfs_tui STATIC
     src/tui/BuildPreflight.cpp
     src/tui/CommandForm.cpp
     src/tui/RunHistory.cpp
+    src/tui/SavedDefaults.cpp
     src/tui/ScrollWindow.cpp
     src/tui/SummaryView.cpp
     src/tui/CommandsPage.cpp
     src/tui/CommandsPageBuild.cpp
+    src/tui/CommandsPageDefaults.cpp
     src/tui/CommandsPageHistory.cpp
     src/tui/CommandsPagePackages.cpp
     src/tui/CommandsPageRender.cpp

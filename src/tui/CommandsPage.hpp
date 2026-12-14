@@ -9,6 +9,7 @@
 #include "alfs/tui/CommandForm.hpp"
 #include "alfs/tui/ReportViews.hpp"
 #include "alfs/tui/RunHistory.hpp"
+#include "alfs/tui/SavedDefaults.hpp"
 
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -40,6 +41,11 @@ struct CommandsHost
     std::function<void()> books_fetched;
     /// @brief Runs a function with the terminal given back (for `$PAGER`).
     std::function<void(const std::function<void()> &)> with_terminal;
+    /// @brief Saves option values as `distro.toml` settings (`config_key`, value) through the
+    ///        settings page and writes the file; returns an error or nothing.
+    std::function<std::optional<std::string>(
+        const std::vector<std::pair<std::string, std::string>> &)>
+        save_defaults;
 };
 
 class BuildDashboard;
@@ -60,7 +66,9 @@ enum class RunPrompt : std::uint8_t
     /// @brief The menu found a running or interrupted build at startup.
     AttachBuild,
     /// @brief A `--dry-run` preview of `add` or `remove` finished; y runs the command itself.
-    ApplyPreview
+    ApplyPreview,
+    /// @brief "Save as default" lists what it writes; y writes it.
+    SaveDefaults
 };
 
 /// @brief The Commands tab: a form per `alfs-builder` subcommand and the output of the run.
@@ -143,6 +151,11 @@ private:
     [[nodiscard]] ftxui::Elements render_plan_state() const;
     [[nodiscard]] static ftxui::Element scroll_window(ftxui::Elements lines, std::size_t focus_line,
                                                       ftxui::Box &box, std::size_t &first);
+    // Save as default (CommandsPageDefaults.cpp).
+    void ask_save_defaults();
+    void save_defaults();
+    void apply_saved_defaults();
+    [[nodiscard]] std::string describe_default_changes() const;
     // Run history (CommandsPageHistory.cpp).
     void note_job_start(std::vector<std::string> arguments);
     void record_run();
@@ -289,6 +302,9 @@ private:
     std::optional<std::vector<PreflightCheck>> preflight_;
     std::unique_ptr<runner::JobRunner> doctor_job_;
     DoctorResult doctor_;
+
+    /// @brief Changes "Save as default" asks about.
+    std::vector<DefaultChange> pending_defaults_;
 
     // Run history.
     bool show_history_ = false;

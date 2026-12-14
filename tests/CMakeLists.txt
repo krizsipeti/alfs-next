@@ -176,3 +176,7 @@ add_test(NAME MenuLayoutTest COMMAND test_menu_layout)
 add_executable(test_run_history test_run_history.cpp)
 target_link_libraries(test_run_history PRIVATE alfs_tui)
 add_test(NAME RunHistoryTest COMMAND test_run_history)
+
+add_executable(test_saved_defaults test_saved_defaults.cpp)
+target_link_libraries(test_saved_defaults PRIVATE alfs_tui)
+add_test(NAME SavedDefaultsTest COMMAND test_saved_defaults)

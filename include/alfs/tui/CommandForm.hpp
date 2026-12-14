@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -79,6 +80,25 @@ public:
     /// @return True when the default came from the configuration.
     /// @throws std::out_of_range For an invalid index.
     [[nodiscard]] bool default_from_config(std::size_t option) const;
+
+    /// @brief Tells whether an option's form default was saved with "Save as default".
+    /// @param option Option index.
+    /// @return True when the default comes from the menu's saved defaults.
+    /// @throws std::out_of_range For an invalid index.
+    [[nodiscard]] bool default_saved(std::size_t option) const;
+
+    /// @brief Sets the defaults saved for this command and recomputes the form defaults.
+    ///
+    /// @details A saved default takes precedence over the command-line and
+    /// `distro.toml` defaults; an unknown option name is ignored. Values the
+    /// user changed are kept, as in `refresh_defaults`.
+    ///
+    /// @param saved Option name to value text.
+    /// @param config Configuration the other defaults come from.
+    /// @param config_path Path of the configuration file.
+    /// @throws None.
+    void set_saved_defaults(std::map<std::string, std::string> saved,
+                            const core::DistroConfig &config, const std::string &config_path);
 
     /// @brief Tells whether an option differs from its form default.
     /// @param option Option index.
@@ -218,6 +238,8 @@ private:
     std::vector<std::string> values_;
     std::vector<std::string> defaults_;
     std::vector<bool> from_config_;
+    /// @brief Defaults saved for this command, by option name.
+    std::map<std::string, std::string> saved_;
     bool show_advanced_ = false;
 };
 

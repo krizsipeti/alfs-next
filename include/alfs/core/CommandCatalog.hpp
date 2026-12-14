@@ -151,4 +151,13 @@ inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
                                                                const DistroConfig &config,
                                                                const std::string &config_path);
 
+/// @brief Names the `distro.toml` setting an option's default can be saved to.
+/// @details Writable keys are the `[build]` ones (`build.jobs`, `build.test_level`,
+/// `build.source_cache_dir`, `build.package_format`, `build.package_dir`) and the
+/// `[image]` ones; `config_file` and the profile's base book are not.
+/// @param config_key `OptionSpec::config_key`.
+/// @return `[build] jobs` and so on, or nothing for a key that cannot be written.
+/// @throws None.
+[[nodiscard]] std::optional<std::string> config_setting_label(std::string_view config_key);
+
 } // namespace alfs::core

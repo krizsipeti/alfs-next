@@ -181,7 +181,38 @@ void CommandForm::refresh_defaults(const core::DistroConfig &config, const std::
         }
         defaults_[index] = fresh;
         from_config_[index] = configured.has_value();
+        if (const auto saved = saved_.find(option.name); saved != saved_.end())
+        {
+            if (values_[index] == fresh)
+            {
+                values_[index] = saved->second;
+            }
+            defaults_[index] = saved->second;
+            from_config_[index] = false;
+        }
     }
+}
+
+bool CommandForm::default_saved(std::size_t option) const
+{
+    return saved_.contains(spec_->options.at(option).name);
+}
+
+void CommandForm::set_saved_defaults(std::map<std::string, std::string> saved,
+                                     const core::DistroConfig &config,
+                                     const std::string &config_path)
+{
+    // Undo the previous saved defaults first, so a removed one falls back to the configuration.
+    for (std::size_t index = 0; index < spec_->options.size(); ++index)
+    {
+        const auto old = saved_.find(spec_->options[index].name);
+        if (old != saved_.end() && values_[index] == old->second)
+        {
+            values_[index] = defaults_[index] = std::string{};
+        }
+    }
+    saved_ = std::move(saved);
+    refresh_defaults(config, config_path);
 }
 
 bool CommandForm::reads_config_file(const std::string &config_path) const

@@ -95,6 +95,7 @@ CommandsPage::CommandsPage(const core::DistroConfig &config, std::string config_
     {
         forms_.emplace_back(*spec, config, config_path_);
     }
+    apply_saved_defaults();
     const auto doctor = std::ranges::find_if(forms_, [](const CommandForm &entry)
                                              { return entry.spec().name == "doctor"; });
     selected_command_ =
@@ -282,6 +283,10 @@ bool CommandsPage::handle_form_key(const Event &event)
     {
         form().reset_all();
     }
+    else if (event == Event::Character('s'))
+    {
+        ask_save_defaults();
+    }
     else if (event == Event::Character('r'))
     {
         request_run();
@@ -439,6 +444,10 @@ bool CommandsPage::handle_confirm_key(const Event &event)
     else if (prompt == RunPrompt::UnsavedConfig && event == Event::Character('r'))
     {
         confirm_and_start();
+    }
+    else if (prompt == RunPrompt::SaveDefaults && yes)
+    {
+        save_defaults();
     }
     else if (prompt == RunPrompt::Overwrite && yes)
     {

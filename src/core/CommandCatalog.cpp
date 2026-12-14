@@ -1,5 +1,6 @@
 #include "alfs/core/CommandCatalog.hpp"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -527,6 +528,24 @@ const CommandSpec *find_command_spec(std::string_view name)
         }
     }
     return nullptr;
+}
+
+std::optional<std::string> config_setting_label(std::string_view config_key)
+{
+    static const std::vector<std::string_view> image_settings = {
+        "output", "format", "boot_mode", "size", "esp_size_mb", "kernel_cmdline"};
+    if (config_key == kJobsKey || config_key == kTestLevelKey || config_key == kSourceCacheKey ||
+        config_key == kPackageFormatKey || config_key == kPackageDirKey)
+    {
+        return "[build] " + std::string(config_key.substr(config_key.find('.') + 1));
+    }
+    if (config_key.starts_with(kImageKeyPrefix) &&
+        std::ranges::find(image_settings, config_key.substr(kImageKeyPrefix.size())) !=
+            image_settings.end())
+    {
+        return "[image] " + std::string(config_key.substr(kImageKeyPrefix.size()));
+    }
+    return std::nullopt;
 }
 
 std::optional<std::string> config_option_default(const OptionSpec &option,
