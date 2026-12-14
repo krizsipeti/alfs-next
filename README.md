@@ -262,7 +262,10 @@ because they only make sense on the running system; a failing
 
 The `[dependencies]` section selects the `mta` provider for the virtual
 `server-mail` dependency (`postfix`, `sendmail`, `exim`, or `""` to leave it
-unresolved with a warning). The `[build]` section supports `del_la_files` to
+unresolved with a warning). The BLFS link to its "Graphical Environments"
+chapter (`x-window-system`) is another virtual dependency: it resolves to
+`xorg-server`, so packages that need an X server are built after it. The
+`[build]` section supports `del_la_files` to
 remove regular libtool `.la` files under `/usr/lib` and `/usr/local/lib` after
 successful chroot package builds; files in `ImageMagick` directories are
 preserved. The same setting can be enabled for a build with `--del-la-files`.

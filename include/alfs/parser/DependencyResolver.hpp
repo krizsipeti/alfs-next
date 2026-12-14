@@ -18,9 +18,17 @@ namespace alfs::parser
 /// @throws None.
 struct CycleBreakRule
 {
+    /// @brief Package that uses the reduced pass-1 build of `before`.
     std::string target;
+    /// @brief Package split into a pass-1 build (without its recommended and
+    ///        optional dependencies) and a full rebuild after `target`.
     std::string before;
+    /// @brief Node id of the pass-1 build, ending in `-pass1`.
     std::string pass1_id;
+    /// @brief Packages on the cycle between `before` and `target`, in order:
+    ///        `before` references `via[0]`, each entry the next, and the last one
+    ///        `target`. Empty when `before` references `target` directly.
+    std::vector<std::string> via;
     /// @brief Additional flags for an autotools ./configure invocation.
     std::vector<std::string> configure_flags;
     /// @brief Additional flags for a meson setup invocation.

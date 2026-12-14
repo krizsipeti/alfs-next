@@ -11,6 +11,10 @@
 # rules for such pairs stay inert with current books but remain for older,
 # pinned book revisions. Whenever a pass-1 node is scheduled, the complete
 # `before` package is scheduled as well and rebuilt after `target`.
+#
+# A longer cycle lists the packages between `before` and `target` in `via`:
+# `before` references via[0], each entry the next, and the last one `target`.
+# Only `target` switches to the pass-1 node.
 
 [[break]]
 target = "blfs:systemd"
@@ -127,4 +131,15 @@ extra_configure_flags = []
 target = "blfs:openjdk"
 before = "blfs:java"
 pass1_id = "blfs:java-pass1"
+extra_configure_flags = []
+
+# BLFS gdk-pixbuf: "build gdk-pixbuf without glycin first, then build glycin
+# with all its recommended dependencies, and rebuild gdk-pixbuf again". The
+# cycle runs gdk-pixbuf -> glycin -> librsvg -> gdk-pixbuf (all recommended);
+# the book's meson command already disables glycin when it is missing.
+[[break]]
+target = "blfs:librsvg"
+before = "blfs:gdk-pixbuf"
+via = ["blfs:glycin"]
+pass1_id = "blfs:gdk-pixbuf-pass1"
 extra_configure_flags = []

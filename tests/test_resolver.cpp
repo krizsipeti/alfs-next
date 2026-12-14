@@ -698,6 +698,107 @@ ninja install</userinput></screen>
         std::filesystem::remove(active_rules);
     }
 
+    // A `via` chain breaks a longer cycle: pixbuf -> loader -> svg -> pixbuf.
+    {
+        PackageNode pixbuf;
+        pixbuf.node_id = "blfs:pixbuf";
+        pixbuf.xml_id = "pixbuf";
+        pixbuf.dependencies.recommended = {"loader"};
+        pixbuf.steps.push_back({CommandRole::Build, {"meson setup build"}, false});
+        PackageNode loader;
+        loader.node_id = "blfs:loader";
+        loader.xml_id = "loader";
+        loader.dependencies.recommended = {"svg"};
+        loader.steps.push_back({CommandRole::Build, {"true"}, false});
+        PackageNode svg;
+        svg.node_id = "blfs:svg";
+        svg.xml_id = "svg";
+        svg.dependencies.recommended = {"pixbuf"};
+        svg.steps.push_back({CommandRole::Build, {"true"}, false});
+        PackageNode viewer;
+        viewer.node_id = "blfs:viewer";
+        viewer.xml_id = "viewer";
+        viewer.dependencies.required = {"pixbuf"};
+        viewer.steps.push_back({CommandRole::Build, {"true"}, false});
+        const auto via_rules =
+            rules_root.parent_path() /
+            ("alfs-next-via-rule-" +
+             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
+        {
+            std::ofstream rule(via_rules);
+            rule << "[[break]]\ntarget = \"blfs:svg\"\nbefore = \"blfs:pixbuf\"\n"
+                 << "via = [\"blfs:loader\"]\npass1_id = \"blfs:pixbuf-pass1\"\n";
+        }
+        DistroConfig via_config;
+        via_config.profile = "blfs-lfs";
+        via_config.include_recommended = true;
+        via_config.selected_packages = {"blfs:viewer"};
+        DependencyResolver via_resolver;
+        via_resolver.load_cycle_breakers(via_rules);
+        const std::vector<PackageNode> via_nodes = {lfs_first, lfs_second, pixbuf,
+                                                    loader,    svg,        viewer};
+        const auto via_plan = via_resolver.resolve(via_nodes, via_config);
+        const auto &order = via_plan.execution_order;
+        const auto position = [&](const std::string &id)
+        {
+            return std::find(order.begin(), order.end(), id) - order.begin();
+        };
+        assert(position("blfs:pixbuf-pass1") < position("blfs:svg"));
+        assert(position("blfs:svg") < position("blfs:loader"));
+        assert(position("blfs:loader") < position("blfs:pixbuf"));
+        assert(position("blfs:pixbuf") < position("blfs:viewer"));
+        assert(position("blfs:viewer") < static_cast<long>(order.size()));
+        assert(via_plan.nodes.at("blfs:pixbuf-pass1").dependencies.recommended.empty());
+        assert(std::none_of(via_plan.warnings.begin(), via_plan.warnings.end(),
+                            [](const std::string &warning)
+                            { return warning.starts_with("Dependency cycle relaxed"); }));
+
+        // A broken chain link leaves the rule inert.
+        loader.dependencies.recommended.clear();
+        const auto broken_plan =
+            via_resolver.resolve({lfs_first, lfs_second, pixbuf, loader, svg, viewer}, via_config);
+        assert(broken_plan.nodes.count("blfs:pixbuf-pass1") == 0);
+        std::filesystem::remove(via_rules);
+    }
+
+    // The virtual x-window-system section resolves to the book's Xorg server.
+    {
+        PackageNode chapter;
+        chapter.node_id = "blfs:x-window-system";
+        chapter.xml_id = "x-window-system";
+        chapter.buildable = false;
+        PackageNode server;
+        server.node_id = "blfs:xorg-server";
+        server.xml_id = "xorg-server";
+        server.auto_schedule = false;
+        server.steps.push_back({CommandRole::Build, {"true"}, false});
+        PackageNode manager;
+        manager.node_id = "blfs:window-manager";
+        manager.xml_id = "window-manager";
+        manager.dependencies.required = {"x-window-system"};
+        manager.steps.push_back({CommandRole::Build, {"true"}, false});
+        DistroConfig x_config;
+        x_config.profile = "blfs-lfs";
+        x_config.selected_packages = {"blfs:window-manager"};
+        DependencyResolver x_resolver;
+        const auto x_plan =
+            x_resolver.resolve({lfs_first, lfs_second, chapter, server, manager}, x_config);
+        const auto &order = x_plan.execution_order;
+        const auto position = [&](const std::string &id)
+        {
+            return std::find(order.begin(), order.end(), id) - order.begin();
+        };
+        assert(position("blfs:xorg-server") < position("blfs:window-manager"));
+        assert(position("blfs:window-manager") < static_cast<long>(order.size()));
+        const auto &manager_dependencies =
+            x_plan.nodes.at("blfs:window-manager").resolved_dependencies;
+        assert(std::find(manager_dependencies.begin(), manager_dependencies.end(),
+                         "blfs:xorg-server") != manager_dependencies.end());
+        assert(std::none_of(x_plan.warnings.begin(), x_plan.warnings.end(),
+                            [](const std::string &warning)
+                            { return warning.find("x-window-system") != std::string::npos; }));
+    }
+
     // Selecting members of a grouped package builds only those members.
     {
         PackageNode group;

@@ -37,6 +37,24 @@ bool is_server_mail_reference(std::string_view reference)
            reference == "glfs:server-mail" || reference == "slfs:server-mail";
 }
 
+/// @brief Identifies the virtual graphical-environment dependency in all supported forms.
+///
+/// @details BLFS links to its "Graphical Environments" chapter
+/// (`x-window-system`) where a package needs an X server; the chapter itself
+/// has no commands.
+///
+/// @param reference Dependency reference extracted from a book.
+/// @return True when the reference names the virtual x-window-system section.
+/// @throws None.
+bool is_x_window_reference(std::string_view reference)
+{
+    return reference == "x-window-system" || reference == "blfs:x-window-system" ||
+           reference == "glfs:x-window-system" || reference == "slfs:x-window-system";
+}
+
+/// @brief Package that provides the virtual x-window-system dependency.
+const std::string kXServerProvider = "xorg-server";
+
 /// @brief Quotes a configure flag as one shell argument.
 ///
 /// @param flag Configure option to quote.
@@ -253,6 +271,31 @@ bool inject_configure_flags(std::string &command, const CycleBreakRule &rule, bo
     return found;
 }
 
+/// @brief Adds a rule's configure flags to the configure commands of a pass-1 node.
+///
+/// @details Only the first configure invocation gets the flags unless the
+/// rule's `configure_target` is `all`.
+///
+/// @param pass1 Pass-1 copy of the `before` node.
+/// @param rule Cycle-breaker rule with the flags.
+/// @throws None.
+void inject_pass1_flags(core::PackageNode &pass1, const CycleBreakRule &rule)
+{
+    const bool all_invocations = rule.configure_target == "all";
+    bool primary_seen = false;
+    for (auto &step : pass1.steps)
+    {
+        for (auto &command : step.commands)
+        {
+            if (primary_seen && !all_invocations)
+            {
+                return;
+            }
+            primary_seen = inject_configure_flags(command, rule, all_invocations) || primary_seen;
+        }
+    }
+}
+
 /// @brief Tests whether a dependency list contains a reference to a node.
 ///
 /// @param dependencies Raw dependency references of one node.
@@ -360,6 +403,7 @@ void DependencyResolver::load_cycle_breakers(const std::filesystem::path &toml_p
                 read_flags("meson_flags", rule.meson_flags);
                 read_flags("cmake_flags", rule.cmake_flags);
                 read_flags("extra_configure_flags", rule.extra_configure_flags);
+                read_flags("via", rule.via);
 
                 if (!rule.target.empty() && !rule.before.empty() && !rule.pass1_id.empty())
                 {
@@ -554,10 +598,12 @@ private:
     void index_nodes(const std::vector<PackageNode> &all_nodes);
     void fill_glfs_checksums(const std::vector<PackageNode> &all_nodes);
     std::string resolve_id(const std::string &raw, const PackageNode *source = nullptr) const;
-    std::string resolve_mail_provider(const std::string &raw, const PackageNode *source) const;
+    std::string resolve_virtual_provider(const std::string &raw, const std::string &provider,
+                                         const PackageNode *source) const;
     std::string choose_candidate(const std::string &raw, const std::vector<std::string> &candidates,
                                  const PackageNode *source) const;
     bool references_with_classes(const PackageNode &from, const std::string &target) const;
+    bool cycle_path_active(const CycleBreakRule &rule) const;
     void apply_cycle_breakers();
     void apply_cycle_breaker(const CycleBreakRule &rule);
     void enqueue_dependencies(const PackageNode &node, std::queue<std::string> &queue);
@@ -760,7 +806,11 @@ std::string DependencyResolver::Resolution::resolve_id(const std::string &raw,
 {
     if (is_server_mail_reference(raw))
     {
-        return resolve_mail_provider(raw, source);
+        return config_.mta.empty() ? "" : resolve_virtual_provider(raw, config_.mta, source);
+    }
+    if (is_x_window_reference(raw))
+    {
+        return resolve_virtual_provider(raw, kXServerProvider, source);
     }
     if (plan_.nodes.find(raw) != plan_.nodes.end())
     {
@@ -784,28 +834,25 @@ std::string DependencyResolver::Resolution::resolve_id(const std::string &raw,
     return "";
 }
 
-/// @brief Resolves the virtual server-mail section to the configured MTA.
+/// @brief Resolves a virtual section (server-mail, x-window-system) to its provider package.
 ///
-/// @details Candidates are the MTA in the reference's book, in the source
+/// @details Candidates are the provider in the reference's book, in the source
 /// node's book, and in BLFS; a buildable one wins.
 ///
-/// @param raw Server-mail reference.
+/// @param raw Virtual section reference.
+/// @param provider Provider section id, such as the configured MTA or `xorg-server`.
 /// @param source Node that contains the reference, if any.
-/// @return MTA node id, or an empty string when no MTA is configured or found.
+/// @return Provider node id, or an empty string when none is found.
 /// @throws None.
-std::string DependencyResolver::Resolution::resolve_mail_provider(const std::string &raw,
-                                                                  const PackageNode *source) const
+std::string DependencyResolver::Resolution::resolve_virtual_provider(
+    const std::string &raw, const std::string &provider, const PackageNode *source) const
 {
-    if (config_.mta.empty())
-    {
-        return "";
-    }
     std::vector<std::string> candidate_ids;
     const auto add_candidate = [&](std::string_view book_prefix)
     {
         if (!book_prefix.empty())
         {
-            append_unique(candidate_ids, std::string(book_prefix) + ":" + config_.mta);
+            append_unique(candidate_ids, std::string(book_prefix) + ":" + provider);
         }
     };
     const std::size_t raw_separator = raw.find(':');
@@ -982,11 +1029,35 @@ void DependencyResolver::Resolution::apply_cycle_breakers()
     }
 }
 
+/// @brief Tells whether `before` reaches `target` through the rule's `via` chain.
+///
+/// @details Every link must be an enabled edge (required, or recommended or
+/// optional when those classes are enabled), and every `via` node must exist.
+///
+/// @param rule Cycle-breaker rule whose `before` and `target` nodes exist.
+/// @return True when the cycle path is active for the configured classes.
+/// @throws std::runtime_error If a reference is ambiguous.
+bool DependencyResolver::Resolution::cycle_path_active(const CycleBreakRule &rule) const
+{
+    std::string from = rule.before;
+    for (const std::string &next : rule.via)
+    {
+        const auto node = plan_.nodes.find(next);
+        if (node == plan_.nodes.end() || !references_with_classes(plan_.nodes.at(from), next))
+        {
+            return false;
+        }
+        from = next;
+    }
+    return references_with_classes(plan_.nodes.at(from), rule.target);
+}
+
 /// @brief Splits `before` into a reduced pass-1 build that `target` uses instead.
 ///
 /// @details A rule only fires when the cycle is actually active for the
 /// configured dependency classes: `before` must reference `target` through an
-/// enabled edge, or the rule would schedule a needless reduced pass-1 build.
+/// enabled edge (directly, or through the rule's `via` chain), or the rule
+/// would schedule a needless reduced pass-1 build.
 /// The rewrite only redirects *direct* references from the target to the
 /// pass-1 node, so the target must really reference `before` (or an existing
 /// pass-1 node); without that edge there is no cycle, and stripping `target`
@@ -996,8 +1067,7 @@ void DependencyResolver::Resolution::apply_cycle_breakers()
 /// @throws std::runtime_error If a reference is ambiguous.
 void DependencyResolver::Resolution::apply_cycle_breaker(const CycleBreakRule &rule)
 {
-    const PackageNode &original_before = plan_.nodes.at(rule.before);
-    const bool cycle_active = references_with_classes(original_before, rule.target);
+    const bool cycle_active = cycle_path_active(rule);
     const PackageNode &original_target = plan_.nodes.at(rule.target);
     const bool target_needs_before =
         references_with_classes(original_target, rule.before) ||
@@ -1015,23 +1085,7 @@ void DependencyResolver::Resolution::apply_cycle_breaker(const CycleBreakRule &r
     pass1.node_id = rule.pass1_id;
     pass1.pass = 1;
 
-    const bool all_invocations = rule.configure_target == "all";
-    bool primary_seen = false;
-    for (auto &step : pass1.steps)
-    {
-        for (auto &command : step.commands)
-        {
-            if (primary_seen && !all_invocations)
-            {
-                break;
-            }
-            primary_seen = inject_configure_flags(command, rule, all_invocations) || primary_seen;
-        }
-        if (primary_seen && !all_invocations)
-        {
-            break;
-        }
-    }
+    inject_pass1_flags(pass1, rule);
 
     const PackageNode &before_node = plan_.nodes.at(rule.before);
     const auto matches_target = [&](const std::string &dep)
