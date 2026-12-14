@@ -490,6 +490,27 @@ void ConfigMenu::Session::save_and_exit()
     }
 }
 
+/// @brief Validates the settings and writes them to the menu's `distro.toml`, staying open.
+///
+/// @details Ctrl+S. On success a green banner shows where the file was written;
+/// a validation or write error shows in the red banner instead. The package
+/// selection is saved too, as with F10.
+/// @throws None.
+void ConfigMenu::Session::save_without_exit()
+{
+    notice_.clear();
+    if (!save_configuration())
+    {
+        return;
+    }
+    if (const std::optional<std::string> error = save_config_for_command())
+    {
+        config_error_ = "Cannot save: " + *error;
+        return;
+    }
+    notice_ = "Saved to " + config_path_;
+}
+
 /// @brief Leaves the loop without saving.
 ///
 /// @throws None.

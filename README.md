@@ -514,8 +514,9 @@ full-screen package and dependency-chain details view (Up/Down or `j`/`k` by
 line, PgUp/PgDn or Space by page, Home/End or `g`/`G`); Escape, `q`, or `?`
 closes it. `s` toggles selected-only mode, `i` (or F9) toggles the inspector
 pane, `J`/`K` scroll the inspector pane by one line and `]`/`[` by one page
-(the inspector header shows the position while it is scrollable), and F10
-saves and exits. Long inspector and details lines (URLs, checksums, dependency
+(the inspector header shows the position while it is scrollable). On every
+tab, `Ctrl+S` saves `distro.toml` and keeps the menu open (a green
+`Saved to distro.toml` line confirms it), and F10 saves and exits. Long inspector and details lines (URLs, checksums, dependency
 lists) are word-wrapped to the available width, so horizontal scrolling is
 never needed. The layout adapts to the terminal size: the inspector is
 shown automatically from 100 columns (about 40% of the width, 36–72 columns)

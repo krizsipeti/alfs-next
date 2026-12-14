@@ -29,7 +29,7 @@ Element ConfigMenu::Session::render()
     }
     const auto screen_size = Terminal::Size();
     const bool narrow = screen_size.dimx < 80;
-    save_button_label_ = narrow ? "Save [F10]" : "Save & Exit [F10]";
+    save_button_label_ = narrow ? "Save&Exit [F10]" : "Save & Exit [F10]";
     quit_button_label_ = narrow ? "Quit [Esc]" : "Cancel [Esc]";
     if (screen_size.dimx < 60 || screen_size.dimy < 16)
     {
@@ -76,7 +76,7 @@ Element ConfigMenu::Session::render_too_small(const Dimensions &screen_size) con
                      hcenter,
                  text(show_quit_confirm_
                           ? "Quit without saving? Y discard, S save, N keep editing"
-                          : "Enlarge the window, or press F10 to save / Esc to quit.") |
+                          : "Enlarge the window; Ctrl+S saves, F10 saves and exits.") |
                      dim | hcenter,
                  filler()}) |
            flex | color(Color::White) | kMcPanelBackground;
@@ -102,6 +102,11 @@ Element ConfigMenu::Session::render_base_ui(const Dimensions &screen_size)
                                ? emptyElement()
                                : hbox({text(" " + config_error_ + " "), filler()}) |
                                      bgcolor(Color::Red) | color(Color::White) | bold | xflex;
+    if (config_error_.empty() && !notice_.empty())
+    {
+        error_banner = hbox({text(" " + notice_ + " "), filler()}) | bgcolor(Color::Green) |
+                       color(Color::Black) | bold | xflex;
+    }
     std::vector<std::pair<std::string, std::string>> hints =
         active_main_page_ == 0
             ? std::vector<std::pair<std::string, std::string>>{{"Space", "Toggle"},
@@ -116,11 +121,13 @@ Element ConfigMenu::Session::render_base_ui(const Dimensions &screen_size)
                                                                {"1-5", "Books"},
                                                                {"6", "Settings"},
                                                                {"7", "Commands"},
-                                                               {"F10", "Save"},
+                                                               {"Ctrl+S", "Save"},
+                                                               {"F10", "Save & Exit"},
                                                                {"Esc", "Back/Quit"}}
             : std::vector<std::pair<std::string, std::string>>{
-                  {"Up/Down", "Move"}, {"Enter", "Select/Edit"}, {"Space", "Toggle"},
-                  {"Esc", "Back"},     {"1-5", "Books"},         {"F10", "Save"}};
+                  {"Up/Down", "Move"},   {"Enter", "Select/Edit"}, {"Space", "Toggle"},
+                  {"Esc", "Back"},       {"1-5", "Books"},         {"Ctrl+S", "Save"},
+                  {"F10", "Save & Exit"}};
     if (active_main_page_ == kCommandsMainPage)
     {
         hints = commands_page_->key_hints();
@@ -332,8 +339,8 @@ bool ConfigMenu::Session::text_input_focused() const
 /// @brief Handles global configurator shortcuts before forwarding other events.
 ///
 /// @details Open dialogs take every key first; then the Commands tab (which
-/// leaves tab keys, F10, and Esc in its command list to the configurator),
-/// F10, the settings-page Back keys, the package-browser Esc and Backspace,
+/// leaves tab keys, F10, and Esc in its command list to the configurator; Ctrl+S
+/// comes before it), F10, the settings-page Back keys, the package-browser Esc and Backspace,
 /// tab switching, search, details, and the package-browser letter keys.
 ///
 /// @param event Keyboard or terminal event received by the configurator.
@@ -342,10 +349,19 @@ bool ConfigMenu::Session::text_input_focused() const
 bool ConfigMenu::Session::handle_event(const Event &event)
 {
     commands_page_->poll();
+    if (!event.is_mouse() && event != Event::Custom)
+    {
+        notice_.clear();
+    }
     if (show_quit_confirm_ || show_selection_modal_ || show_text_modal_ || show_revision_list_ ||
         show_search_modal_ || show_symbol_info_)
     {
         return handle_dialog_event(event);
+    }
+    if (event == Event::CtrlS)
+    {
+        save_without_exit();
+        return true;
     }
     if (active_main_page_ == kCommandsMainPage && handle_commands_event(event))
     {
@@ -356,6 +372,15 @@ bool ConfigMenu::Session::handle_event(const Event &event)
         save_and_exit();
         return true;
     }
+    return handle_navigation_key(event);
+}
+
+/// @brief Handles Back, Escape, tab switching, search, and the package-browser keys.
+/// @param event Key event (no dialog is open, Commands did not take it).
+/// @return True when consumed.
+/// @throws None.
+bool ConfigMenu::Session::handle_navigation_key(const Event &event)
+{
     if (active_main_page_ == 1 && (event == Event::Escape || event == Event::Backspace))
     {
         return handle_settings_back();

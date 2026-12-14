@@ -408,6 +408,8 @@ private:
     [[nodiscard]] core::DistroConfig book_probe_config() const;
     [[nodiscard]] std::string book_header(int book_index) const;
     void save_and_exit();
+    void save_without_exit();
+    bool handle_navigation_key(const ftxui::Event &event);
     void cancel_and_exit();
 
     core::DistroConfig &config_;
@@ -443,6 +445,8 @@ private:
     std::vector<std::string> symbol_info_lines_;
     std::size_t symbol_info_scroll_ = 0;
     std::string config_error_;
+    /// @brief Short confirmation shown in a green banner until the next key (Ctrl+S).
+    std::string notice_;
 
     // Edited text values, copied into the configuration on save.
     std::string distro_name_ = config_.name;
