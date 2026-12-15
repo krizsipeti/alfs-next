@@ -191,6 +191,13 @@ void load_build(const toml::table &build, DistroConfig &cfg)
         throw std::runtime_error("Invalid [build].memory_reserve_mb " +
                                  std::to_string(cfg.memory_reserve_mb) +
                                  ": expected 0 to 1048576 MiB");
+    read_value(build, "build_tree_placement", cfg.build_tree_placement);
+    if (cfg.build_tree_placement != "sources" && cfg.build_tree_placement != "auto" &&
+        cfg.build_tree_placement != "ram" && cfg.build_tree_placement != "disk")
+        throw std::runtime_error("Invalid [build].build_tree_placement '" +
+                                 cfg.build_tree_placement +
+                                 "': expected sources, auto, ram, or disk");
+    read_value(build, "build_tree_dir", cfg.build_tree_dir);
     cfg.keep_build_trees = read_string_list(build, "keep_build_trees");
     read_value(build, "del_la_files", cfg.del_la_files);
     read_value(build, "strip", cfg.strip_binaries);
@@ -519,6 +526,8 @@ toml::table build_table(const DistroConfig &cfg)
                        {"download_timeout", cfg.download_timeout},
                        {"adaptive_jobs", cfg.adaptive_jobs},
                        {"memory_reserve_mb", cfg.memory_reserve_mb},
+                       {"build_tree_placement", cfg.build_tree_placement},
+                       {"build_tree_dir", cfg.build_tree_dir},
                        {"keep_build_trees", to_toml_array(cfg.keep_build_trees)},
                        {"del_la_files", cfg.del_la_files},
                        {"strip", cfg.strip_binaries},

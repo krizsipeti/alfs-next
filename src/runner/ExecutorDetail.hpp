@@ -244,6 +244,8 @@ struct Executor::NodeRun
     std::filesystem::path workdir;
     std::map<std::string, std::string> env;
     std::optional<std::filesystem::path> extracted_source_dir;
+    /// @brief Estimated size of a tree built in RAM, kept out of the jobs' memory; else 0.
+    std::int64_t ram_tree_kb = 0;
     bool kernel_configuration_applied = false;
     std::optional<RootfsSnapshot> before_snapshot;
     std::optional<OverlayStaging> overlay_staging;
@@ -300,6 +302,34 @@ private:
     bool prepare_sources(NodeRun &run);
     void begin_file_tracking(NodeRun &run);
     void prepare_source_tree(NodeRun &run) const;
+    /// @brief Finds the tree an interrupted build of the node left, to resume in it.
+    /// @param run Node state.
+    /// @return The tree, or nothing when the node starts from its first step or none is left.
+    /// @throws None.
+    [[nodiscard]] std::optional<std::filesystem::path>
+    resumable_source_tree(const NodeRun &run) const;
+    /// @brief Decides where the node's tree is built and reports why.
+    /// @param run Node state; receives the RAM share of the tree.
+    /// @return Location of the tree.
+    /// @throws None.
+    BuildTreeLocation decide_build_tree(NodeRun &run) const;
+    /// @brief Returns the directory a location extracts trees into, without stale trees.
+    /// @param location Chosen location.
+    /// @return The sources directory, or the RAM or fast disk tree directory.
+    /// @throws std::runtime_error If a directory cannot be created or cleaned.
+    [[nodiscard]] std::filesystem::path build_tree_root(BuildTreeLocation location) const;
+    /// @brief Records the node's tree and binds it in the sandbox when it is outside sources.
+    /// @param run Node state with the extracted tree.
+    /// @throws None.
+    void mount_build_tree(NodeRun &run) const;
+    /// @brief Records the size of the node's tree for the next placement decision.
+    /// @param run Node state with the extracted tree.
+    /// @throws None.
+    static void record_build_tree_size(NodeRun &run);
+    /// @brief Removes the node's tree and, for a tree outside sources, its mount point.
+    /// @param run Node state with the extracted tree.
+    /// @throws std::runtime_error If the tree cannot be removed.
+    void remove_source_tree(const NodeRun &run) const;
     void set_job_environment(NodeRun &run) const;
     std::string compose_step_script(NodeRun &run, const core::BuildStep &step) const;
     bool run_package_session(NodeRun &run);
@@ -340,6 +370,10 @@ private:
     /// @brief Separately mounted system trees below the rootfs that get overlays too.
     std::vector<std::string> overlay_submounts_;
     std::optional<OptimizationPolicy> optimization_policy_;
+    /// @brief Whether the sources directory and fast disk were benchmarked (auto placement).
+    mutable bool tree_storage_measured_ = false;
+    mutable std::optional<StorageSpeed> sources_speed_;
+    mutable std::optional<StorageSpeed> disk_speed_;
     std::string effective_test_level_;
     bool dry_run_chroot_setup_logged_ = false;
     /// @brief Set when the loop ended at a breakpoint (`--break-at` or a stop after a package).

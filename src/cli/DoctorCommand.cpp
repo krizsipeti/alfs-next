@@ -1,4 +1,5 @@
 #include "alfs/core/CommandCatalog.hpp"
+#include "alfs/runner/BuildTreePlacement.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/HostResources.hpp"
 #include "alfs/runner/HostTools.hpp"
@@ -6,6 +7,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,6 +68,31 @@ runner::HostCheckOptions make_check_options(const core::OptionValues &options)
     return check_options;
 }
 
+/// @brief Measures how fast each examined directory takes the writes of a build.
+///
+/// @details Writes 32 MiB and 256 small files into the directory (or the existing
+/// directory it is in) and removes them; the results are `benchmark/...` step
+/// events, always `ok`.
+///
+/// @param storage Examined directories.
+/// @return Report lines for the console.
+/// @throws None.
+std::string benchmark_storage(const std::vector<runner::StorageInfo> &storage)
+{
+    runner::EventStream &events = runner::EventStream::process();
+    std::string report = "Storage speed (build writes):\n";
+    for (const runner::StorageInfo &info : storage)
+    {
+        const std::optional<runner::StorageSpeed> speed =
+            runner::measure_storage_speed(info.probed);
+        const std::string detail =
+            speed ? runner::format_storage_speed(*speed) : "not writable by this user";
+        events.step("benchmark/" + info.path.string(), info.path.string(), "ok", detail);
+        report += "  " + info.path.string() + ": " + detail + "\n";
+    }
+    return report;
+}
+
 /// @brief Examines the processors, memory, and the directories a build would use.
 ///
 /// @details Each directory of `--path` (default `/mnt/lfs`) and `/dev/shm` is
@@ -105,7 +132,10 @@ std::string examine_hardware(const core::OptionValues &options)
             detail.append("; ").append(warning);
         events.step("hardware/" + info.path.string(), info.path.string(), "ok", detail);
     }
-    return runner::format_host_resources(cpu, memory, storage);
+    std::string report = runner::format_host_resources(cpu, memory, storage);
+    if (options.flag("benchmark"))
+        report += benchmark_storage(storage);
+    return report;
 }
 
 /// @brief Checks host programs, versions, and kernel features, examines the hardware, and prints

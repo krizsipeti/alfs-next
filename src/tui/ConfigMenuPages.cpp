@@ -310,7 +310,8 @@ Component ConfigMenu::Session::make_build_page()
          optimization_preset_selector_, Maybe(optimization_cflags_row_, custom_preset),
          Maybe(optimization_cxxflags_row_, custom_preset),
          Maybe(optimization_ldflags_row_, custom_preset),
-         Maybe(optimization_rustflags_row_, custom_preset), keep_build_trees_row_},
+         Maybe(optimization_rustflags_row_, custom_preset), build_tree_selector_,
+         Maybe(build_tree_dir_row_, [this] { return uses_fast_disk(); }), keep_build_trees_row_},
         [this]
         {
             Elements rows = {heading("Compilation & Testing"), jobs_row_->Render(),
@@ -333,6 +334,13 @@ Component ConfigMenu::Session::make_build_page()
             }
             rows.push_back(note("Flags apply only to chroot packages not in opt_blacklist.toml."));
             rows.push_back(heading("Build Trees"));
+            rows.push_back(build_tree_selector_->Render());
+            if (uses_fast_disk())
+                rows.push_back(build_tree_dir_row_->Render());
+            if (config_.build_tree_placement != "sources")
+                rows.push_back(note("Trees outside the sources directory keep their "
+                                    "/sources/<name> path in the sandbox; a slow or USB target "
+                                    "only receives the installed files."));
             rows.push_back(keep_build_trees_row_->Render());
             rows.push_back(note("Kept trees move to /usr/src after a successful build; the "
                                 "kernel's /lib/modules/<version>/build link points there."));

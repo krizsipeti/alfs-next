@@ -731,6 +731,66 @@ void test_package_job_environment(const fs::path &test_root)
             "The package log should record the choice");
 }
 
+/// @brief Builds an archive package with its tree in RAM and on a fast disk.
+///
+/// @details The build commands must see the usual `sources/<name>` path while
+/// the files land in the chosen directory; afterwards the tree and its mount
+/// point are gone and the tree size is recorded for the next decision.
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If an assertion fails.
+void test_build_tree_placement(const fs::path &test_root)
+{
+    for (const auto placement :
+         {alfs::runner::BuildTreePlacement::Ram, alfs::runner::BuildTreePlacement::Disk})
+    {
+        const bool ram = placement == alfs::runner::BuildTreePlacement::Ram;
+        const fs::path root = test_root / (ram ? "tree-ram" : "tree-disk");
+        const fs::path sources = root / "rootfs" / "sources";
+        const fs::path fast = root / "fast";
+        fs::create_directories(sources);
+        fs::create_directories(fast);
+        create_source_archive(sources, "placed-1.0", "placed-1.0.tar.gz", "-czf");
+        fs::remove_all(sources / "placed-1.0");
+
+        auto package = make_host_package("test:placed");
+        package.artifacts.push_back({"", "placed-1.0.tar.gz", "", "", false});
+        package.estimated_disk_mb = 1.0;
+        package.steps.push_back(
+            {alfs::core::CommandRole::Build,
+             {"test -f README && pwd > \"$LFS/placed-pwd\" && head -c 65536 /dev/zero > object "
+              "&& grep -F \" $(pwd) \" /proc/self/mountinfo > \"$LFS/placed-where\""},
+             false});
+        alfs::runner::BuildOptions options;
+        options.build_tree_placement = placement;
+        // One job (~512 MiB) and no reserve: RAM fits on any test host.
+        options.jobs = 1;
+        options.memory_reserve_mb = 0;
+        (ram ? options.ram_tree_dir : options.build_tree_dir) = fast;
+        std::string output;
+        require(run_quiet(root, package, options, output), "A placed tree should build");
+        require(output.find(std::string("[TREE] test:placed: ") + (ram ? "RAM" : "fast disk")) !=
+                    std::string::npos,
+                "The console should say where the tree is built");
+        require(read_text(root / "rootfs" / "placed-pwd") ==
+                    (sources / "placed-1.0").string() + "\n",
+                "The commands should run at the usual sources path");
+        const std::string tree_name =
+            ram ? "alfs-next-" + std::to_string(::getuid()) : std::string("alfs-next-trees");
+        require(read_text(root / "rootfs" / "placed-where").find(tree_name + "/placed-1.0 ") !=
+                    std::string::npos,
+                "The sources path should be a bind of the tree in the chosen directory");
+        require(!fs::exists(sources / "placed-1.0"), "The mount point should be removed");
+        const fs::path tree_root =
+            ram ? fast / ("alfs-next-" + std::to_string(::getuid())) : fast / "alfs-next-trees";
+        require(fs::is_directory(tree_root) && fs::is_empty(tree_root),
+                "The tree should be removed after the build");
+        const std::string checkpoint = read_text(root / "logs" / "build-state.json");
+        require(checkpoint.find("\"build_tree_kb\"") != std::string::npos,
+                "The tree size should be recorded for the next decision");
+    }
+}
+
 /// @brief Checks that a zip without a single top directory is extracted into a directory of its
 /// own.
 ///
@@ -2245,6 +2305,7 @@ int main()
     test_zero_byte_sources(temp_root);
     test_flat_zip_source(temp_root);
     test_package_job_environment(temp_root);
+    test_build_tree_placement(temp_root);
     test_mirror_redirect_retries(temp_root);
     test_rejected_download_content(temp_root);
 

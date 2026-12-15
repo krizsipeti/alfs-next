@@ -90,6 +90,8 @@ void apply_config_defaults(BuildCommandOptions &options, const core::DistroConfi
     {
         build.memory_reserve_mb = config.memory_reserve_mb;
     }
+    apply_build_tree_placement(values.text("build-tree"), values.text("build-tree-dir"), config,
+                               build);
     build.strip_binaries = config.strip_binaries || build.strip_binaries;
     build.save_temp_system = config.save_temp_system || build.save_temp_system;
     if (!values.given("temp-system-output"))

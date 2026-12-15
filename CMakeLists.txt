@@ -105,6 +105,8 @@ add_library(alfs_core STATIC
     src/runner/OverlayTracking.cpp
     src/runner/HostTools.cpp
     src/runner/HostResources.cpp
+    src/runner/BuildTreePlacement.cpp
+    src/runner/ExecutorBuildTree.cpp
     src/runner/HttpDownload.cpp
     src/runner/DownloadContent.cpp
     src/runner/ArchiveIO.cpp

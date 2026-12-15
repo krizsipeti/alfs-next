@@ -272,6 +272,44 @@ int main(void)
         capture_bwrap_args(alfs::core::ExecContext::HostCrossUser, rootfs / "sources");
     assert(std::count(rootfs_workdir_args.begin(), rootfs_workdir_args.end(), "--bind") == 1);
 
+    // A tree built in RAM or on a fast disk appears at its usual sources path.
+    {
+        const fs::path tree_sources = temp_root / "tree-sources";
+        const fs::path ram_tree = temp_root / "ram" / "pkg-1.0";
+        fs::create_directories(ram_tree);
+        alfs::runner::NamespaceJail tree_sandbox(rootfs, {}, tree_sources);
+        tree_sandbox.set_build_tree_mount(ram_tree);
+        const auto capture_tree_args = [&](alfs::core::ExecContext ctx)
+        {
+            fs::remove(args_log);
+            assert(tree_sandbox.run_in_context(ctx, "true", {}, {}) == 0);
+            std::vector<std::string> captured;
+            std::ifstream in(args_log);
+            for (std::string line; std::getline(in, line);)
+                captured.push_back(line);
+            return captured;
+        };
+        const auto chroot_args = capture_tree_args(alfs::core::ExecContext::ChrootRoot);
+        const size_t sources_bind =
+            find_mount(chroot_args, "--bind",
+                       fs::absolute(tree_sources).lexically_normal().string(), "/sources");
+        const size_t tree_bind =
+            find_mount(chroot_args, "--bind", ram_tree.string(), "/sources/pkg-1.0");
+        assert(sources_bind < tree_bind && tree_bind < chroot_args.size());
+        assert(fs::is_directory(tree_sources / "pkg-1.0"));
+        const auto cross_args = capture_tree_args(alfs::core::ExecContext::HostCrossUser);
+        const size_t cross_tree_bind =
+            find_mount(cross_args, "--bind", ram_tree.string(),
+                       (fs::absolute(tree_sources).lexically_normal() / "pkg-1.0").string());
+        const size_t cross_rootfs_bind = find_mount(
+            cross_args, "--bind", fs::absolute(rootfs).string(), fs::absolute(rootfs).string());
+        assert(cross_rootfs_bind < cross_tree_bind && cross_tree_bind < cross_args.size());
+        tree_sandbox.set_build_tree_mount({});
+        const auto plain_args = capture_tree_args(alfs::core::ExecContext::ChrootRoot);
+        assert(find_mount(plain_args, "--bind", ram_tree.string(), "/sources/pkg-1.0") ==
+               plain_args.size());
+    }
+
     {
         std::ofstream shim(shim_path);
         shim << "#!/bin/sh\n"

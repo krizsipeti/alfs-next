@@ -4,6 +4,7 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/PlaceholderRules.hpp"
+#include "alfs/runner/Executor.hpp"
 
 #include <CLI/CLI.hpp>
 
@@ -19,6 +20,16 @@ inline constexpr const char *kDefaultConfigPath = "distro.toml";
 /// @brief Default cycle-breaker rules used by `plan` and `add`; `menu` reads
 ///        `placeholders.toml` from the same directory.
 inline constexpr const char *kDefaultRulesPath = "rules/cycle_breakers.toml";
+
+/// @brief Sets the build tree placement of a build from its options or the configuration.
+///
+/// @param placement `--build-tree` value, or empty for `[build].build_tree_placement`.
+/// @param directory `--build-tree-dir` value, or empty for `[build].build_tree_dir`.
+/// @param config Loaded configuration.
+/// @param build Build options receiving the placement and the absolute fast disk path.
+/// @throws std::runtime_error For an unknown placement, or `disk` without a directory.
+void apply_build_tree_placement(const std::string &placement, const std::string &directory,
+                                const core::DistroConfig &config, runner::BuildOptions &build);
 
 /// @brief Validator for `--test-level` (none, critical, or all).
 /// @return CLI11 membership validator.

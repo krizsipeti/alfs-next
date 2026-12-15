@@ -50,6 +50,16 @@ Unix owners and permissions (vfat, exFAT, NTFS), a read-only mount, and
 ./build/alfs-builder doctor --path /mnt/lfs --path /var/cache/alfs
 ```
 
+With `--benchmark` it also measures how fast each of these directories takes
+the writes of a build (32 MiB flushed to the device, then 256 small files), so
+a slow USB stick or an old disk stands out before a build tree is placed on it:
+
+```text
+Storage speed (build writes):
+  /mnt/lfs: 24 MiB/s, 310 files/s (2.15 s)
+  /dev/shm: 1992 MiB/s, 74448 files/s (0.02 s)
+```
+
 | Feature | Program | Minimum | Why |
 | --- | --- | --- | --- |
 | core | Linux kernel | 4.9 | rootless sandbox (`bwrap --disable-userns`); unprivileged user namespaces must be allowed |
@@ -882,6 +892,41 @@ Optimization, with the reserve below it:
 [JOBS] blfs:llvm: -j5, limited by memory (12034 MiB available, 2048 MiB reserved, ~1986 MiB per job measured, 12 CPUs, at most 12)
 ```
 
+### Build trees in RAM or on a fast disk
+
+By default every package is extracted and built in the sources directory,
+which is usually on the target. `--build-tree` (`[build].build_tree_placement`)
+moves each package's tree elsewhere, so a slow or USB target only receives the
+installed files and the compile runs on faster storage:
+
+- `sources`: the sources directory (the default).
+- `ram`: `/dev/shm` when the tree with 25% margin fits there and, with the
+  memory of the package's jobs, in the memory usable after
+  `--memory-reserve`; else the sources directory.
+- `disk`: the fast disk directory `--build-tree-dir`
+  (`[build].build_tree_dir`; an SSD or NVMe directory outside the target
+  rootfs) when the tree fits in its free space; else the sources directory.
+- `auto`: RAM when it fits, else the fast disk when a short benchmark at the
+  start of the build shows it faster than the sources directory (it must take
+  at most 80% of the time), else the sources directory.
+
+The size of a tree is the size measured after the package's previous build
+plus 10%, else the disk space the book gives, else 2 GiB. The tree keeps its
+usual path in the sandbox (`/sources/<name>`, a bind of the RAM or fast disk
+directory), so commands and resumed builds work unchanged; a tree in RAM also
+counts against the memory that `--adaptive-jobs` divides among jobs. Trees
+listed in `keep_build_trees` stay in the sources directory. A failed package
+leaves its tree in place for resuming; the next package removes it. The choice
+and its reason go to the console (`[TREE]`) and the package log. In the menu it
+is the "Build tree placement" selector under Build Trees on Settings -> Build &
+Optimization:
+
+```text
+[TREE] Storage benchmark: sources 24 MiB/s, 310 files/s (2.15 s); fast disk 331 MiB/s, 1882 files/s (0.23 s)
+[TREE] blfs:libass: RAM (~38 MiB tree in RAM (7980 MiB free))
+[TREE] blfs:llvm: fast disk (~5120 MiB tree and 23830 MiB for jobs exceed the 13600 MiB of memory left after the reserve; ~5120 MiB tree on the fast disk (140000 MiB free))
+```
+
 ### Keep a build tree (for example the kernel)
 
 A package's extracted source tree is deleted after it builds. To keep it, name
@@ -1484,7 +1529,7 @@ events.
 | `fetch` | Clone the configured book repositories; `--update` fast-forwards existing checkouts |
 | `menu` | Interactively select packages, inspect SBU and disk-space estimates, save configuration, and run commands (`7:COMMANDS`) |
 | `--events` | Global option, before the subcommand: write machine-readable JSON-lines events to a file or `fd:N` |
-| `doctor` | Check the host programs, versions, and kernel features alfs-next itself needs (`--feature`, `--all`, `--live`, `--no-probe`), and report the processors, memory, and the storage of each `--path` directory |
+| `doctor` | Check the host programs, versions, and kernel features alfs-next itself needs (`--feature`, `--all`, `--live`, `--no-probe`), and report the processors, memory, and the storage of each `--path` directory (`--benchmark` also measures their write speed) |
 | `check` | Run only the selected LFS or MLFS host requirements script (`--book`) |
 | `plan` | Resolve selected packages and dependencies into a build plan and report total SBU and disk space |
 | `build` | Execute a build plan in a staged target root filesystem |

@@ -228,6 +228,8 @@ std::vector<OptionSpec> add_advanced_options()
         flag_option("no-export", "Do not regenerate the final rootfs archive")};
     const std::vector<OptionSpec> adaptive = adaptive_jobs_options();
     options.insert(options.end(), adaptive.begin(), adaptive.end());
+    const std::vector<OptionSpec> tree = build_tree_options();
+    options.insert(options.end(), tree.begin(), tree.end());
     for (OptionSpec &option : options)
     {
         option.advanced = true;

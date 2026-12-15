@@ -120,6 +120,10 @@ add_executable(test_host_resources test_host_resources.cpp)
 target_link_libraries(test_host_resources PRIVATE alfs_core)
 add_test(NAME HostResourcesTest COMMAND test_host_resources)
 
+add_executable(test_build_tree_placement test_build_tree_placement.cpp)
+target_link_libraries(test_build_tree_placement PRIVATE alfs_core)
+add_test(NAME BuildTreePlacementTest COMMAND test_build_tree_placement)
+
 add_executable(test_archive_io test_archive_io.cpp)
 target_link_libraries(test_archive_io PRIVATE alfs_core)
 add_test(NAME ArchiveIOTest COMMAND test_archive_io)

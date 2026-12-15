@@ -67,4 +67,11 @@ namespace alfs::core::catalog_detail
 /// @throws None.
 [[nodiscard]] std::vector<OptionSpec> adaptive_jobs_options();
 
+/// @brief Describes the advanced `--build-tree` and `--build-tree-dir` options of `build` and
+///        `add`.
+/// @return The placement choice and the fast disk path; both fall back to
+///         `[build].build_tree_placement` and `[build].build_tree_dir`.
+/// @throws None.
+[[nodiscard]] std::vector<OptionSpec> build_tree_options();
+
 } // namespace alfs::core::catalog_detail

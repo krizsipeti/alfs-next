@@ -1,6 +1,7 @@
 #pragma once
 #include "alfs/core/Accounts.hpp"
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/runner/BuildTreePlacement.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PackageExporter.hpp"
@@ -49,6 +50,15 @@ struct BuildOptions
     bool adaptive_jobs = false;
     /// @brief Memory kept free for the host while `adaptive_jobs` chooses, in MiB.
     std::int64_t memory_reserve_mb = 2048;
+    /// @brief Where package trees are extracted and built (BuildTreePlacement.hpp).
+    ///
+    /// Trees outside the sources directory are bound at their usual
+    /// `/sources/<name>` path in the sandbox; the memory reserve also applies.
+    BuildTreePlacement build_tree_placement = BuildTreePlacement::Sources;
+    /// @brief Fast disk directory for `disk` and `auto` placement; empty when there is none.
+    std::filesystem::path build_tree_dir;
+    /// @brief RAM filesystem for `ram` and `auto` placement.
+    std::filesystem::path ram_tree_dir = "/dev/shm";
     /// @brief Package test selection: none, critical toolchain packages, or all packages.
     std::string test_level = "none";
     /// @brief Legacy shorthand retained for callers that enable all package tests.

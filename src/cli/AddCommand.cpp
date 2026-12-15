@@ -56,6 +56,10 @@ struct AddOptions
 
     /// @brief Whether `--memory-reserve` was given; otherwise `[build].memory_reserve_mb` is used.
     bool memory_reserve_given = false;
+    /// @brief `--build-tree`, or empty for `[build].build_tree_placement`.
+    std::string build_tree;
+    /// @brief `--build-tree-dir`, or empty for `[build].build_tree_dir`.
+    std::string build_tree_dir;
     /// @brief Whether `--cache-dir` was given; otherwise the configured cache is used.
     bool cache_dir_given = false;
     /// @brief Whether `--source-cache-dir` was given; otherwise `[build].source_cache_dir` is
@@ -100,6 +104,8 @@ AddOptions add_options_of(const core::OptionValues &values)
     build.adaptive_jobs = values.flag("adaptive-jobs");
     options.memory_reserve_given = values.given("memory-reserve");
     build.memory_reserve_mb = values.integer("memory-reserve", 2048);
+    options.build_tree = values.text("build-tree");
+    options.build_tree_dir = values.text("build-tree-dir");
     build.strip_binaries = values.flag("strip");
     build.keep_build_trees = values.list("keep-build-tree");
     options.no_track_files = values.flag("no-track-files");
@@ -300,6 +306,7 @@ void configure_build(AddOptions &options, const core::DistroConfig &config,
     build.adaptive_jobs = config.adaptive_jobs || build.adaptive_jobs;
     if (!options.memory_reserve_given)
         build.memory_reserve_mb = config.memory_reserve_mb;
+    apply_build_tree_placement(options.build_tree, options.build_tree_dir, config, build);
     build.strip_binaries = config.strip_binaries || build.strip_binaries;
     build.track_files = config.track_files && !options.no_track_files;
     build.tracking_method = runner::parse_tracking_method(

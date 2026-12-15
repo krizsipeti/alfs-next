@@ -345,6 +345,19 @@ void ConfigMenu::Session::build_build_controls()
         [this](int selected)
         { config_.test_level = test_level_values_[static_cast<std::size_t>(selected)]; },
         test_level_selector_);
+    make_choice_selector(
+        "SELECT BUILD TREE PLACEMENT", "Build tree placement", build_tree_values_,
+        build_tree_labels_, build_tree_descriptions_, selected_build_tree_,
+        build_tree_selector_text_, [this](int selected)
+        { config_.build_tree_placement = build_tree_values_[static_cast<std::size_t>(selected)]; },
+        build_tree_selector_);
+    build_tree_dir_row_ = make_value_setting(
+        {.label = "Fast disk directory",
+         .title = "FAST DISK FOR BUILD TREES",
+         .value = &build_tree_dir_,
+         .empty_text = "none",
+         .empty_description = "No fast disk: build in RAM or in sources",
+         .hint = "Host directory on an SSD or NVMe disk, outside the target rootfs."});
     keep_build_trees_row_ = make_value_setting(
         {.label = "Keep build trees",
          .title = "KEEP BUILD TREES",

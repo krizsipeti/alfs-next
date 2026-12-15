@@ -235,13 +235,16 @@ std::filesystem::path extract_into_own_directory(const std::filesystem::path &ar
 /// `docbook-xml-4.5.zip`) is extracted into a directory named after the
 /// archive (`detail::archive_stem`), as the book's "use unzip" note does.
 ///
-/// @param sources_dir Host sources directory.
+/// @param sources_dir Host sources directory holding the archive.
 /// @param archive Primary source archive of the package.
+/// @param tree_parent Directory the tree is extracted into: @p sources_dir, or
+///        the RAM or fast disk tree directory (PlanRun::build_tree_root).
 /// @return The source tree: the archive's top directory or the created one.
 /// @throws std::runtime_error If cleanup or extraction fails, or the archive
 ///         does not create exactly one top-level directory.
 std::filesystem::path extract_fresh_source_tree(const std::filesystem::path &sources_dir,
-                                                const core::SourceArtifact &archive)
+                                                const core::SourceArtifact &archive,
+                                                const std::filesystem::path &tree_parent)
 {
     for (const std::filesystem::path &stale_directory : subdirectories(sources_dir))
     {
@@ -266,16 +269,16 @@ std::filesystem::path extract_fresh_source_tree(const std::filesystem::path &sou
     }
     if (!top)
         return extract_into_own_directory(archive_path,
-                                          sources_dir / detail::archive_stem(archive.filename));
+                                          tree_parent / detail::archive_stem(archive.filename));
 
     std::set<std::string> existing_entries;
-    for (const auto &entry : std::filesystem::directory_iterator(sources_dir))
+    for (const auto &entry : std::filesystem::directory_iterator(tree_parent))
     {
         existing_entries.insert(entry.path().filename().string());
     }
     try
     {
-        extract_archive(archive_path, sources_dir);
+        extract_archive(archive_path, tree_parent);
     }
     catch (const std::exception &error)
     {
@@ -283,7 +286,7 @@ std::filesystem::path extract_fresh_source_tree(const std::filesystem::path &sou
     }
 
     std::vector<std::filesystem::path> new_directories;
-    for (const auto &entry : std::filesystem::directory_iterator(sources_dir))
+    for (const auto &entry : std::filesystem::directory_iterator(tree_parent))
     {
         if (!existing_entries.contains(entry.path().filename().string()) && entry.is_directory())
         {
@@ -353,11 +356,12 @@ void warn_file_conflicts(const std::string &node_id, const PackageManifest &mani
 /// @param options Build options: the job count and whether to adapt it to memory.
 /// @param previous_peak_kb Largest process of an earlier build of the package, or 0.
 /// @param estimated_disk_mb Disk space the book gives for the package, or 0.
+/// @param ram_tree_kb Memory the package's tree in RAM may still take, or 0.
 /// @param note Receives why the count was chosen; empty when `adaptive_jobs` is off.
 /// @return The configured count, or the count that fits in the memory usable now.
 /// @throws None.
 int package_job_count(const BuildOptions &options, std::int64_t previous_peak_kb,
-                      double estimated_disk_mb, std::string &note)
+                      double estimated_disk_mb, std::int64_t ram_tree_kb, std::string &note)
 {
     note.clear();
     if (!options.adaptive_jobs)
@@ -369,23 +373,37 @@ int package_job_count(const BuildOptions &options, std::int64_t previous_peak_kb
         choose_package_jobs({.max_jobs = options.jobs,
                              .usable_cpus = cpu.usable,
                              .available_kb = available_kb,
-                             .reserve_kb = options.memory_reserve_mb * 1024,
+                             .reserve_kb = (options.memory_reserve_mb * 1024) + ram_tree_kb,
                              .per_job_kb = per_job_kb});
     note = "-j" + std::to_string(decision.jobs) +
            (decision.memory_limited ? ", limited by memory" : "") + " (" +
            std::to_string(available_kb / 1024) + " MiB available, " +
-           std::to_string(options.memory_reserve_mb) + " MiB reserved, ~" +
-           std::to_string(per_job_kb / 1024) + " MiB per job" +
+           std::to_string(options.memory_reserve_mb) + " MiB reserved, " +
+           (ram_tree_kb > 0 ? std::to_string(ram_tree_kb / 1024) + " MiB for the tree in RAM, "
+                            : std::string{}) +
+           "~" + std::to_string(per_job_kb / 1024) + " MiB per job" +
            (previous_peak_kb > 0 ? " measured" : " estimated") + ", " + std::to_string(cpu.usable) +
            " CPUs, at most " + std::to_string(options.jobs) + ")";
     return decision.jobs;
 }
 
-/// @brief Resets the sandbox's overlay mounts when a package build ends.
-struct OverlayMountReset
+/// @brief Resets the sandbox's overlay and build tree mounts when a package build ends.
+struct SandboxMountReset
 {
+    explicit SandboxMountReset(NamespaceJail &sandbox)
+        : jail(sandbox)
+    {
+    }
+    SandboxMountReset(const SandboxMountReset &) = delete;
+    SandboxMountReset &operator=(const SandboxMountReset &) = delete;
+    SandboxMountReset(SandboxMountReset &&) = delete;
+    SandboxMountReset &operator=(SandboxMountReset &&) = delete;
     NamespaceJail &jail;
-    ~OverlayMountReset() { jail.set_overlay_mounts({}); }
+    ~SandboxMountReset()
+    {
+        jail.set_overlay_mounts({});
+        jail.set_build_tree_mount({});
+    }
 };
 } // namespace
 
@@ -425,7 +443,7 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     }
 
     // Whatever happens below, later sandbox runs use the plain rootfs.
-    const OverlayMountReset overlay_mount_reset{jail_};
+    const SandboxMountReset sandbox_mount_reset{jail_};
     begin_file_tracking(run);
     prepare_source_tree(run);
 
@@ -444,17 +462,10 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     }
 
     const bool keep_tree = run.extracted_source_dir && keeps_build_tree(run);
+    if (run.extracted_source_dir)
+        record_build_tree_size(run);
     if (run.extracted_source_dir && !keep_tree)
-    {
-        std::error_code cleanup_error;
-        std::filesystem::remove_all(*run.extracted_source_dir, cleanup_error);
-        if (cleanup_error)
-        {
-            throw std::runtime_error("Package succeeded, but source cleanup failed for " +
-                                     run.extracted_source_dir->string() + ": " +
-                                     cleanup_error.message());
-        }
-    }
+        remove_source_tree(run);
     std::optional<PackageManifest> manifest = finish_file_tracking(run);
     if (keep_tree)
     {
@@ -609,7 +620,7 @@ void Executor::PlanRun::set_job_environment(NodeRun &run) const
     std::string note;
     const int jobs =
         package_job_count(opts_, run.previous_state.value("peak_rss_kb", std::int64_t{0}),
-                          run.node.estimated_disk_mb, note);
+                          run.node.estimated_disk_mb, run.ram_tree_kb, note);
     const std::string count = std::to_string(jobs);
     run.env["MAKEFLAGS"] = "-j" + count;
     for (const char *name : {"NINJAJOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "CARGO_BUILD_JOBS"})
@@ -632,18 +643,11 @@ void Executor::PlanRun::prepare_source_tree(NodeRun &run) const
     const core::PackageNode &node = run.node;
     if (run.primary_archive)
     {
-        const std::filesystem::path previous_tree =
-            opts_.sources_dir / detail::archive_stem(run.primary_archive->filename);
-        if (run.has_resume_units && run.first_invalid_step > 0 &&
-            std::filesystem::is_directory(previous_tree))
-        {
-            run.extracted_source_dir = previous_tree;
-        }
-        else
-        {
-            run.extracted_source_dir =
-                extract_fresh_source_tree(opts_.sources_dir, *run.primary_archive);
-        }
+        run.extracted_source_dir = resumable_source_tree(run);
+        if (!run.extracted_source_dir)
+            run.extracted_source_dir = extract_fresh_source_tree(
+                opts_.sources_dir, *run.primary_archive, build_tree_root(decide_build_tree(run)));
+        mount_build_tree(run);
     }
 
     run.env = run.effective().env_overrides;

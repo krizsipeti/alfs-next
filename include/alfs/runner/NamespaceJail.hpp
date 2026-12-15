@@ -6,6 +6,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace alfs::runner
@@ -89,6 +90,20 @@ public:
     /// @throws None.
     void set_overlay_mounts(std::vector<OverlayMount> mounts);
 
+    /// @brief Binds a package's tree built outside the sources directory at its place there.
+    ///
+    /// @details The tree (in RAM or on a fast disk) appears as
+    /// `/sources/<name>` in chroot contexts and as `<sources>/<name>` in the
+    /// host-cross context, so build commands see the usual path. The empty
+    /// mount point is created in the sources directory.
+    ///
+    /// @param host_tree Host path of the tree; empty removes the bind.
+    /// @throws None.
+    void set_build_tree_mount(std::filesystem::path host_tree)
+    {
+        build_tree_mount_ = std::move(host_tree);
+    }
+
     /// @brief Returns the Bubblewrap arguments that mount the chroot root.
     ///
     /// @param rootfs Normalized rootfs path.
@@ -135,6 +150,7 @@ private:
     std::filesystem::path sources_dir_;
     bool live_system_ = false;
     std::vector<OverlayMount> overlay_mounts_;
+    std::filesystem::path build_tree_mount_;
     /// @brief Peak RSS of the last sandbox run, in KiB (see @ref last_peak_rss_kb).
     mutable std::int64_t last_peak_rss_kb_ = 0;
 };

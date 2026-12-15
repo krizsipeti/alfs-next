@@ -446,6 +446,18 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         }
     }
 
+    if (!build_tree_mount_.empty() && !sources_dir_.empty())
+    {
+        const std::filesystem::path sources =
+            std::filesystem::absolute(sources_dir_).lexically_normal();
+        const std::filesystem::path name = build_tree_mount_.filename();
+        std::filesystem::create_directories(sources / name);
+        const std::filesystem::path destination = context == core::ExecContext::HostCrossUser
+                                                      ? sources / name
+                                                      : std::filesystem::path("/sources") / name;
+        args.insert(args.end(), {"--bind", build_tree_mount_.string(), destination.string()});
+    }
+
     if (context != core::ExecContext::HostCrossUser)
     {
         args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs",

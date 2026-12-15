@@ -305,6 +305,13 @@ private:
     ftxui::Component make_network_page();
     ftxui::Component make_kernel_page();
     ftxui::Component make_build_page();
+    /// @brief Tells whether the build tree placement uses the fast disk directory.
+    /// @return True for `auto` and `disk`.
+    /// @throws None.
+    [[nodiscard]] bool uses_fast_disk() const
+    {
+        return config_.build_tree_placement == "auto" || config_.build_tree_placement == "disk";
+    }
     ftxui::Component make_sources_page();
     ftxui::Component make_outputs_page();
     ftxui::Component make_image_page();
@@ -476,6 +483,7 @@ private:
     std::string memory_reserve_text_ = std::to_string(config_.memory_reserve_mb);
     std::string cache_dir_ = config_.cache_dir;
     std::string source_cache_dir_ = config_.source_cache_dir;
+    std::string build_tree_dir_ = config_.build_tree_dir;
     std::string download_retries_text_ = std::to_string(config_.download_retries);
     std::string download_timeout_text_ = std::to_string(config_.download_timeout);
     std::string keep_build_trees_text_ = detail::join_comma_list(config_.keep_build_trees);
@@ -566,6 +574,13 @@ private:
     const std::vector<std::string> test_level_descriptions_ = {
         "Skip package test suites", "Test core LFS/MLFS toolchain packages",
         "Run every package test suite"};
+    const std::vector<std::string> build_tree_values_ = {"sources", "auto", "ram", "disk"};
+    const std::vector<std::string> build_tree_labels_ = {"sources", "auto", "RAM", "fast disk"};
+    const std::vector<std::string> build_tree_descriptions_ = {
+        "Extract and build every package in the sources directory",
+        "RAM when it fits, else the fast disk when measured faster, else sources",
+        "RAM (/dev/shm) when the tree and the jobs fit, else sources",
+        "The fast disk directory below when it has room, else sources"};
     const std::vector<std::string> package_formats_ = {"none", "tar.zst", "deb", "pacman"};
     const std::vector<std::string> package_format_descriptions_ = {
         "Do not create binary packages", "Compressed tar package archives", "Debian packages",
@@ -607,6 +622,8 @@ private:
     int selected_optimization_preset_ =
         detail::find_choice_index(optimization_preset_values_, config_.optimize_preset);
     int selected_test_level_ = detail::find_choice_index(test_level_values_, config_.test_level);
+    int selected_build_tree_ =
+        detail::find_choice_index(build_tree_values_, config_.build_tree_placement);
     int selected_package_format_ =
         detail::find_choice_index(package_formats_, config_.package_format);
     int selected_track_method_ = detail::find_choice_index(track_methods_, config_.track_method);
@@ -623,6 +640,7 @@ private:
     std::string mta_selector_text_;
     std::string optimization_selector_text_;
     std::string test_level_selector_text_;
+    std::string build_tree_selector_text_;
     std::string package_format_selector_text_;
     std::string track_method_selector_text_;
     std::string locale_set_selector_text_;
@@ -635,6 +653,7 @@ private:
     ftxui::Component mta_selector_;
     ftxui::Component optimization_preset_selector_;
     ftxui::Component test_level_selector_;
+    ftxui::Component build_tree_selector_;
     ftxui::Component package_format_selector_;
     ftxui::Component track_method_selector_;
     ftxui::Component locale_set_selector_;
@@ -678,6 +697,7 @@ private:
     ftxui::Component download_retries_row_;
     ftxui::Component download_timeout_row_;
     ftxui::Component keep_build_trees_row_;
+    ftxui::Component build_tree_dir_row_;
     ftxui::Component hostname_row_;
     ftxui::Component timezone_row_;
     ftxui::Component locale_row_;

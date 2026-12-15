@@ -52,6 +52,14 @@ download_timeout = 30 # Seconds a download may spend connecting to a server (1-6
 # job is the largest process of the package's previous build, else estimated.
 adaptive_jobs = false
 memory_reserve_mb = 2048 # MiB kept free for the host while adaptive_jobs chooses (0-1048576)
+# Where each package's source tree is extracted and built; the sandbox still
+# sees it at /sources/<name>. "sources" (the sources directory), "ram" (RAM,
+# /dev/shm, when the tree and the jobs fit next to memory_reserve_mb), "disk"
+# (build_tree_dir when it has room), or "auto" (RAM, else build_tree_dir when a
+# short benchmark shows it faster than the sources directory, else sources).
+# Spares a slow or USB target: only the installed files are written to it.
+build_tree_placement = "sources"
+build_tree_dir = "" # Fast disk directory for "disk" and "auto"; not inside the target rootfs
 # Packages whose build tree is moved to /usr/src after a successful build, by
 # package name or node ID; e.g. ["linux"] keeps the compiled kernel tree so
 # out-of-tree modules (such as the NVIDIA driver) build against it.

@@ -95,6 +95,26 @@ void require_kernel_lock(const core::DistroConfig &config)
                              "); run alfs-builder fetch first");
 }
 
+void apply_build_tree_placement(const std::string &placement, const std::string &directory,
+                                const core::DistroConfig &config, runner::BuildOptions &build)
+{
+    const std::string &name = placement.empty() ? config.build_tree_placement : placement;
+    const std::optional<runner::BuildTreePlacement> parsed =
+        runner::parse_build_tree_placement(name);
+    if (!parsed)
+        throw std::runtime_error("Unknown build tree placement '" + name +
+                                 "': expected sources, auto, ram, or disk");
+    build.build_tree_placement = *parsed;
+    const std::string &fast_disk = directory.empty() ? config.build_tree_dir : directory;
+    build.build_tree_dir = fast_disk.empty()
+                               ? std::filesystem::path{}
+                               : std::filesystem::absolute(fast_disk).lexically_normal();
+    if (build.build_tree_placement == runner::BuildTreePlacement::Disk &&
+        build.build_tree_dir.empty())
+        throw std::runtime_error("Build tree placement 'disk' needs a fast disk directory: set "
+                                 "[build].build_tree_dir or --build-tree-dir");
+}
+
 core::PlaceholderRules load_placeholder_rules(const std::string &rules_path)
 {
     return core::PlaceholderRules::load_from_file(std::filesystem::path(rules_path).parent_path() /

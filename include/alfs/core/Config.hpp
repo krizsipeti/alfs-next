@@ -85,6 +85,10 @@ struct DistroConfig
     bool adaptive_jobs = false;
     /// @brief MiB kept free for the host while `adaptive_jobs` chooses (0 to 1048576).
     int memory_reserve_mb = 2048;
+    /// @brief Where package trees are built: `sources`, `auto`, `ram`, or `disk`.
+    std::string build_tree_placement = "sources";
+    /// @brief Fast disk directory for `disk` and `auto` placement; empty for none.
+    std::string build_tree_dir;
     /// @brief Optional persistent directory for verified downloaded source artifacts.
     std::string cache_dir;
     /// @brief Optional host directory of prefetched sources checked before any download.

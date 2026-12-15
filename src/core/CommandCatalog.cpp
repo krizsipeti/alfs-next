@@ -97,6 +97,25 @@ std::vector<OptionSpec> adaptive_jobs_options()
                         true),
             reserve};
 }
+
+std::vector<OptionSpec> build_tree_options()
+{
+    OptionSpec placement;
+    placement.name = "build-tree";
+    placement.type = OptionType::Choice;
+    placement.choices = {"sources", "auto", "ram", "disk"};
+    placement.help =
+        "Where package trees are built: sources, auto (RAM when it fits, else the "
+        "fast disk when faster), ram, or disk (overrides [build].build_tree_placement)";
+    placement.value_name = "MODE";
+    placement.advanced = true;
+    const OptionSpec directory =
+        path_option("build-tree-dir", '\0', "",
+                    "Fast disk directory for --build-tree disk/auto (overrides "
+                    "[build].build_tree_dir)",
+                    true);
+    return {placement, directory};
+}
 } // namespace catalog_detail
 
 namespace
@@ -190,7 +209,11 @@ CommandSpec make_doctor_spec()
             feature, path, flag_option("all", "Check every feature"),
             flag_option("live",
                         "Check for live mode (running system, root) instead of rootless builds"),
-            flag_option("no-probe", "Only look for programs; do not start test sandboxes", true)}};
+            flag_option("no-probe", "Only look for programs; do not start test sandboxes", true),
+            flag_option("benchmark",
+                        "Measure how fast each --path and /dev/shm take build writes "
+                        "(32 MiB and 256 small files each)",
+                        true)}};
 }
 
 /// @brief Builds the description of `fetch`.
@@ -319,7 +342,9 @@ CommandSpec make_build_spec()
         flag_option("dry-run", "Print commands without executing", true),
         flag_option("no-cascade", "Do not rebuild dependent packages when a dependency changes",
                     true)};
-    const std::vector<OptionSpec> adaptive = adaptive_jobs_options();
+    std::vector<OptionSpec> adaptive = adaptive_jobs_options();
+    const std::vector<OptionSpec> tree = build_tree_options();
+    adaptive.insert(adaptive.end(), tree.begin(), tree.end());
     advanced.insert(advanced.begin() + 1, adaptive.begin(), adaptive.end());
     for (OptionSpec &option : advanced)
     {
