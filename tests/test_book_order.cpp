@@ -754,6 +754,34 @@ int main()
     <para revision="sysv">Estimated disk space required: 99 GB</para>
   </sect2>
 </sect1>)");
+    const auto disk_decimal_comma = glfs_loader->parse_package_xml(R"(<sect1 id="disk-comma">
+  <title>Disk decimal comma</title>
+  <sect2 role="package"><para>Estimated disk space required: 4,2 MB</para></sect2>
+</sect1>)");
+    const auto disk_thousands = glfs_loader->parse_package_xml(R"(<sect1 id="disk-thousands">
+  <title>Disk thousands</title>
+  <sect2 role="package"><para>Estimated disk space required: 1,200 MB</para></sect2>
+</sect1>)");
+    const auto disk_unitless_first = glfs_loader->parse_package_xml(R"(<sect1 id="disk-unitless">
+  <title>Disk number without unit first</title>
+  <sect2 role="package">
+    <para>Estimated disk space required: 2 passes, x264 files, 1.5x then 35 MB (with tests)</para>
+  </sect2>
+</sect1>)");
+    const auto disk_range_units = glfs_loader->parse_package_xml(R"(<sect1 id="disk-range-units">
+  <title>Disk range with units</title>
+  <sect2 role="package"><para>Estimated disk space required: 900 MB to 1.2 GB</para></sect2>
+</sect1>)");
+    const auto disk_no_unit = glfs_loader->parse_package_xml(R"(<sect1 id="disk-no-unit">
+  <title>Disk without unit</title>
+  <sect2 role="package"><para>Estimated disk space required: 12 MBytes or 3 units</para></sect2>
+</sect1>)");
+    assert(disk_decimal_comma && std::abs(disk_decimal_comma->estimated_disk_mb - 4.2) < 1e-9);
+    assert(disk_thousands && std::abs(disk_thousands->estimated_disk_mb - 1200.0) < 1e-9);
+    assert(disk_unitless_first && std::abs(disk_unitless_first->estimated_disk_mb - 35.0) < 1e-9);
+    assert(disk_range_units &&
+           std::abs(disk_range_units->estimated_disk_mb - (1.2 * 1024.0)) < 1e-9);
+    assert(disk_no_unit && disk_no_unit->estimated_disk_mb == 0.0);
     assert(disk_mb && std::abs(disk_mb->estimated_disk_mb - 120.0) < 1e-9);
     assert(disk_less_than && std::abs(disk_less_than->estimated_disk_mb - 1.0) < 1e-9);
     assert(disk_gb && std::abs(disk_gb->estimated_disk_mb - 1536.0) < 1e-9);

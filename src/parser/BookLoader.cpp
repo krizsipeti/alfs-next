@@ -959,67 +959,181 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
     return 0.0;
 }
 
+/// @brief A number with an optional disk-space unit found in a text.
+struct DiskQuantity
+{
+    double value = 0.0;
+    /// @brief Megabytes per unit; no value when no unit follows the number.
+    std::optional<double> megabytes_per_unit;
+    /// @brief Position after the number and its unit.
+    std::size_t end = 0;
+};
+
+/// @brief Tells whether a character continues a word (as for `\b` in a regular expression).
+///
+/// @param character Character to classify.
+/// @return True for ASCII letters, digits, and the underscore.
+/// @throws None.
+bool is_word_character(char character)
+{
+    return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
+}
+
+/// @brief Tells whether a number starts at a position: a digit, or a point before a digit.
+///
+/// @param text Text to inspect.
+/// @param position Position to check.
+/// @return True when a number starts there.
+/// @throws None.
+bool starts_disk_number(std::string_view text, std::size_t position)
+{
+    const auto is_digit = [text](std::size_t index)
+    {
+        return index < text.size() && std::isdigit(static_cast<unsigned char>(text[index])) != 0;
+    };
+    return is_digit(position) ||
+           (position < text.size() && text[position] == '.' && is_digit(position + 1));
+}
+
+/// @brief Reads a disk-space unit (KB, KiB, MB, MiB, GB, GiB; any case) at a position.
+///
+/// @param text Text to inspect.
+/// @param[in,out] position Start of the unit; moved past it when one is read.
+/// @return Megabytes per unit, or no value when no unit ending a word starts there.
+/// @throws None.
+std::optional<double> read_disk_unit(std::string_view text, std::size_t &position)
+{
+    static constexpr std::array<std::pair<std::string_view, double>, 6> kUnits = {
+        {{"kib", 1.0 / 1024.0},
+         {"kb", 1.0 / 1024.0},
+         {"mib", 1.0},
+         {"mb", 1.0},
+         {"gib", 1024.0},
+         {"gb", 1024.0}}};
+    for (const auto &[unit, megabytes] : kUnits)
+    {
+        const std::string_view rest = text.substr(std::min(position, text.size()));
+        if (rest.size() < unit.size() ||
+            (rest.size() > unit.size() && is_word_character(rest[unit.size()])))
+            continue;
+        if (std::equal(unit.begin(), unit.end(), rest.begin(), [](char expected, char actual)
+                       { return std::tolower(static_cast<unsigned char>(actual)) == expected; }))
+        {
+            position += unit.size();
+            return megabytes;
+        }
+    }
+    return std::nullopt;
+}
+
+/// @brief Reads a number and an optional unit at a position where a number starts.
+///
+/// @details A comma followed by exactly three digits groups thousands (`1,200`);
+/// a comma followed by other digits is a decimal comma (`4,2`). The unit may
+/// follow after white space and must end a word.
+///
+/// @param text Text to read.
+/// @param position Start of the number (see starts_disk_number()).
+/// @return The quantity, or no value when the digits do not form a number.
+/// @throws None.
+std::optional<DiskQuantity> read_disk_quantity(std::string_view text, std::size_t position)
+{
+    const auto digits_from = [text](std::size_t index)
+    {
+        while (index < text.size() && std::isdigit(static_cast<unsigned char>(text[index])) != 0)
+            ++index;
+        return index;
+    };
+    std::size_t end = digits_from(position);
+    std::string number(text.substr(position, end - position));
+    if (end + 1 < text.size() && (text[end] == '.' || text[end] == ',') &&
+        std::isdigit(static_cast<unsigned char>(text[end + 1])) != 0)
+    {
+        const std::size_t fraction_end = digits_from(end + 1);
+        const bool thousands = text[end] == ',' && fraction_end - end - 1 == 3;
+        number.append(thousands ? "" : ".").append(text.substr(end + 1, fraction_end - end - 1));
+        end = fraction_end;
+    }
+    DiskQuantity quantity;
+    const auto [ptr, error] = std::from_chars(number.data(), number.data() + number.size(),
+                                              quantity.value, std::chars_format::general);
+    if (error != std::errc{} || ptr != number.data() + number.size())
+        return std::nullopt;
+    quantity.end = end;
+    std::size_t unit_position = end;
+    while (unit_position < text.size() &&
+           std::isspace(static_cast<unsigned char>(text[unit_position])) != 0)
+        ++unit_position;
+    quantity.megabytes_per_unit = read_disk_unit(text, unit_position);
+    if (quantity.megabytes_per_unit)
+        quantity.end = unit_position;
+    return quantity;
+}
+
+/// @brief Reads the upper end of a `-` or `to` range after a quantity, if there is one.
+///
+/// @param text Text to read.
+/// @param position Position after the first quantity.
+/// @return The second quantity, or no value when no range follows.
+/// @throws None.
+std::optional<DiskQuantity> read_disk_range_end(std::string_view text, std::size_t position)
+{
+    const auto skip_space = [text](std::size_t index)
+    {
+        while (index < text.size() && std::isspace(static_cast<unsigned char>(text[index])) != 0)
+            ++index;
+        return index;
+    };
+    position = skip_space(position);
+    if (text.substr(position).starts_with('-'))
+        position = skip_space(position + 1);
+    else if (position + 1 < text.size() &&
+             std::tolower(static_cast<unsigned char>(text[position])) == 't' &&
+             std::tolower(static_cast<unsigned char>(text[position + 1])) == 'o')
+        position = skip_space(position + 2);
+    else
+        return std::nullopt;
+    return starts_disk_number(text, position) ? read_disk_quantity(text, position) : std::nullopt;
+}
+
 /// @brief Parses a disk-space quantity and converts it to megabytes.
 ///
-/// Ranges use the upper bound. KB and KiB are converted using 1024 units
-/// per megabyte, and GB and GiB using 1024 megabytes per unit.
+/// @details Scans for the first number that has a unit (KB/KiB, MB/MiB, GB/GiB,
+/// any case), skipping numbers without one, so "2 builds: 35 MB" gives 35 MB.
+/// Ranges (`12 - 18 MB`, `1 GB to 2 GB`) use the upper bound, whose unit may be
+/// the only one given. A decimal comma is accepted ("4,2 MB"). KB and KiB are
+/// converted using 1024 units per megabyte, and GB and GiB using 1024 megabytes
+/// per unit. Hand-written instead of a regular expression: this runs for every
+/// package page.
 ///
 /// @param text Text containing a disk-space amount and unit.
-/// @return Parsed megabyte quantity, or no value when no valid quantity exists.
+/// @return Parsed megabyte quantity, or no value when no number has a unit.
 /// @throws None.
 std::optional<double> parse_disk_space_value(std::string_view text)
 {
-    static const std::regex disk_expression(
-        R"((?:less\s+than|about|approx(?:imately)?\.?|approximately|<)?\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*(KiB|KB|MiB|MB|GiB|GB)?(?:\s*(?:-|to)\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*(KiB|KB|MiB|MB|GiB|GB)?)?\b)",
-        std::regex::icase);
-    const std::string owned_text(text);
-    std::smatch match;
-    if (!std::regex_search(owned_text, match, disk_expression))
+    std::size_t position = 0;
+    while (position < text.size())
     {
-        return std::nullopt;
-    }
-
-    const auto parse_number = [](const std::string &number) -> std::optional<double>
-    {
-        double value = 0.0;
-        const char *begin = number.data();
-        const char *end = begin + number.size();
-        const auto result = std::from_chars(begin, end, value, std::chars_format::general);
-        if (result.ec != std::errc{} || result.ptr != end)
+        if (!starts_disk_number(text, position))
         {
-            return std::nullopt;
+            ++position;
+            continue;
         }
-        return value;
-    };
-    const auto to_megabytes = [](double value, std::string unit)
-    {
-        std::transform(unit.begin(), unit.end(), unit.begin(), [](unsigned char character)
-                       { return static_cast<char>(std::tolower(character)); });
-        if (unit == "kb" || unit == "kib")
+        const std::optional<DiskQuantity> first = read_disk_quantity(text, position);
+        if (!first)
         {
-            return value / 1024.0;
+            ++position;
+            continue;
         }
-        if (unit == "gb" || unit == "gib")
-        {
-            return value * 1024.0;
-        }
-        return value;
-    };
-
-    const std::string first_unit = match[2].str();
-    const std::string second_unit = match[4].matched ? match[4].str() : first_unit;
-    const std::string effective_first_unit = first_unit.empty() ? second_unit : first_unit;
-    if (effective_first_unit.empty())
-    {
-        return std::nullopt;
+        const std::optional<DiskQuantity> second = read_disk_range_end(text, first->end);
+        const DiskQuantity &upper = second ? *second : *first;
+        const std::optional<double> unit =
+            upper.megabytes_per_unit ? upper.megabytes_per_unit : first->megabytes_per_unit;
+        if (unit)
+            return upper.value * *unit;
+        position = std::max(upper.end, position + 1);
     }
-    const std::string &selected_number = match[3].matched ? match[3].str() : match[1].str();
-    const auto value = parse_number(selected_number);
-    if (!value)
-    {
-        return std::nullopt;
-    }
-    return to_megabytes(*value, match[3].matched ? second_unit : effective_first_unit);
+    return std::nullopt;
 }
 
 /// @brief Extracts an estimated disk-space value from DocBook package information.
