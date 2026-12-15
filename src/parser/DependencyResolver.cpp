@@ -1086,14 +1086,16 @@ bool DependencyResolver::Resolution::cycle_path_active(const CycleBreakRule &rul
 
 /// @brief Splits `before` into a reduced pass-1 build that `target` uses instead.
 ///
-/// @details A rule only fires when the cycle is actually active for the
-/// configured dependency classes: `before` must reference `target` through an
-/// enabled edge (directly, or through the rule's `via` chain), or the rule
-/// would schedule a needless reduced pass-1 build.
-/// The rewrite only redirects *direct* references from the target to the
-/// pass-1 node, so the target must really reference `before` (or an existing
-/// pass-1 node); without that edge there is no cycle, and stripping `target`
-/// from the pass-1 node would merely build a crippled copy of `before`.
+/// @details The pass-1 node keeps only the required dependencies of `before`
+/// minus its edge into the cycle: the reference to `target`, and with a `via`
+/// chain also the one to `via.front()` (whatever its class), so a chain whose
+/// first link is required is broken as well. A rule only fires when the cycle is actually active
+/// for the configured dependency classes: `before` must reference `target` through an enabled edge
+/// (directly, or through the rule's `via` chain), or the rule would schedule a needless reduced
+/// pass-1 build. The rewrite only redirects *direct* references from the target to the pass-1 node,
+/// so the target must really reference `before` (or an existing pass-1 node); without that edge
+/// there is no cycle, and stripping `target` from the pass-1 node would merely build a crippled
+/// copy of `before`.
 ///
 /// @param rule Cycle-breaker rule whose nodes both exist.
 /// @throws std::runtime_error If a reference is ambiguous.
@@ -1119,12 +1121,18 @@ void DependencyResolver::Resolution::apply_cycle_breaker(const CycleBreakRule &r
 
     inject_pass1_flags(pass1, rule);
 
+    // The pass-1 node drops its edge into the cycle: `target` itself, or with a
+    // `via` chain the first package of the chain (the edge may be required).
+    const std::string &cycle_entry = rule.via.empty() ? rule.target : rule.via.front();
     const PackageNode &before_node = plan_.nodes.at(rule.before);
-    const auto matches_target = [&](const std::string &dep)
+    const auto enters_cycle = [&](const std::string &dep)
     {
-        return dep == rule.target || resolve_id(dep, &before_node) == rule.target;
+        if (dep == rule.target || dep == cycle_entry)
+            return true;
+        const std::string resolved = resolve_id(dep, &before_node);
+        return resolved == rule.target || resolved == cycle_entry;
     };
-    std::erase_if(pass1.dependencies.required, matches_target);
+    std::erase_if(pass1.dependencies.required, enters_cycle);
     pass1.dependencies.recommended.clear();
     pass1.dependencies.optional.clear();
 

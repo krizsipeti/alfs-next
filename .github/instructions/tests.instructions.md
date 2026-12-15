@@ -9,7 +9,7 @@ applyTo: "tests/**"
   - `test_book_refs.cpp` – `parser/BookRefs` against temporary Git repositories: branch, tag, and commit ordering, the 50-entry commit page, filtering by name, subject, and hash, pin resolution and its row status (including `checkout differs`), rejection of `-`-prefixed values, fetching refs into a shallow single-branch clone without moving its checkout, and each book policy's listed branches and release tags
   - `test_book_order.cpp` – Book traversal order, XInclude/entity expansion, SBU and disk-space estimates (units, ranges, a decimal comma, numbers without a unit skipped), grouped recipes, which section roles, screens, and configuration commands a package runs, and the commands configured placeholder values fill (with their node hashes)
   - `test_command_markup.cpp` – `CommandMarkup` placeholder expansion (built-in and user values) and reporting, `nodump`/`doc`/`test` screen markup, and the running-system, home-directory, password-prompt, and boot-script command detectors
-  - `test_resolver.cpp` – Dependency resolution, missing/ambiguous references, `resolved_dependencies`, and `cycle_breakers.toml`
+  - `test_resolver.cpp` – Dependency resolution, missing/ambiguous references, `resolved_dependencies`, and `cycle_breakers.toml` (including a `via` chain whose first link is required)
   - `test_host_requirements.cpp` – `version-check.sh` extraction and temporary-directory execution
   - `test_bootstrap.cpp` & `test_chroot_environment.hpp` – Chapter 4 and Chapter 7 setup extraction and chroot helpers
   - `test_sandbox.cpp` – `NamespaceJail` namespace isolation, peak memory of the reaped sandbox tree (`last_peak_rss_kb`), HostCrossUser writable temporary mounts, and `ExecContext` flag verification

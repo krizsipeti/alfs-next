@@ -753,6 +753,27 @@ ninja install</userinput></screen>
                             [](const std::string &warning)
                             { return warning.starts_with("Dependency cycle relaxed"); }));
 
+        // A required first link is dropped from the pass-1 node too, or the cycle stays.
+        PackageNode required_pixbuf = pixbuf;
+        required_pixbuf.dependencies.recommended.clear();
+        required_pixbuf.dependencies.required = {"loader"};
+        const auto required_plan = via_resolver.resolve(
+            {lfs_first, lfs_second, required_pixbuf, loader, svg, viewer}, via_config);
+        const auto &required_order = required_plan.execution_order;
+        const auto required_position = [&](const std::string &id)
+        {
+            return std::ranges::find(required_order, id) - required_order.begin();
+        };
+        const PackageNode &required_pass1 = required_plan.nodes.at("blfs:pixbuf-pass1");
+        assert(required_pass1.dependencies.required.empty());
+        assert(required_plan.nodes.at("blfs:pixbuf").dependencies.required ==
+               std::vector<std::string>{"loader"});
+        assert(required_position("blfs:pixbuf-pass1") < required_position("blfs:svg"));
+        assert(required_position("blfs:svg") < required_position("blfs:loader"));
+        assert(required_position("blfs:loader") < required_position("blfs:pixbuf"));
+        assert(std::ranges::none_of(required_plan.warnings, [](const std::string &warning)
+                                    { return warning.starts_with("Dependency cycle relaxed"); }));
+
         // A broken chain link leaves the rule inert.
         loader.dependencies.recommended.clear();
         const auto broken_plan =
