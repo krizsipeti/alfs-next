@@ -2356,21 +2356,36 @@ std::vector<std::pair<std::string, std::string>> entity_declarations(std::string
     return declarations;
 }
 
-/// @brief Lists the files with @p extension under @p directory, sorted.
+/// @brief Lists the files with @p extension under an overlay directory, sorted.
+///
+/// @details Subdirectories that may not be opened are skipped
+/// (`skip_permission_denied`), like the plan's overlay hash does; any other
+/// error names the path it happened at.
 ///
 /// @param directory Directory searched recursively.
 /// @param extension Extension such as `.xml`.
 /// @return Canonical paths.
-/// @throws std::filesystem::filesystem_error If the directory cannot be read.
+/// @throws std::runtime_error If the directory or one of its entries cannot be read.
 std::vector<std::filesystem::path> files_with_extension(const std::filesystem::path &directory,
                                                         std::string_view extension)
 {
-    std::vector<std::filesystem::path> files;
-    for (const auto &entry : std::filesystem::recursive_directory_iterator(directory))
+    namespace fs = std::filesystem;
+    std::vector<fs::path> files;
+    std::error_code error;
+    fs::recursive_directory_iterator entry(directory, fs::directory_options::skip_permission_denied,
+                                           error);
+    fs::path last = directory;
+    for (; !error && entry != fs::recursive_directory_iterator(); entry.increment(error))
     {
-        if (entry.is_regular_file() && entry.path().extension() == extension)
-            files.push_back(std::filesystem::weakly_canonical(entry.path()));
+        last = entry->path();
+        if (last.extension() == extension && entry->is_regular_file(error))
+            files.push_back(fs::weakly_canonical(last, error));
+        if (error)
+            break;
     }
+    if (error)
+        throw std::runtime_error("Unable to read BLFS overlay entry " + last.string() + ": " +
+                                 error.message());
     std::ranges::sort(files);
     return files;
 }

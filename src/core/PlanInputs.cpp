@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -86,28 +87,59 @@ void compare_book_revisions(const std::map<std::string, std::string> &recorded,
     }
 }
 
+/// @brief Lists the `.xml` and `.ent` files below an overlay directory, sorted.
+///
+/// @details Subdirectories that may not be opened are skipped
+/// (`skip_permission_denied`), as the book loader skips them; any other error
+/// names the path it happened at.
+///
+/// @param directory Existing overlay directory.
+/// @return Paths of the pages and entity files.
+/// @throws std::runtime_error If the directory or one of its entries cannot be read.
+std::vector<std::filesystem::path> overlay_files(const std::filesystem::path &directory)
+{
+    namespace fs = std::filesystem;
+    std::vector<fs::path> files;
+    std::error_code error;
+    fs::recursive_directory_iterator entry(directory, fs::directory_options::skip_permission_denied,
+                                           error);
+    fs::path last = directory;
+    for (; !error && entry != fs::recursive_directory_iterator(); entry.increment(error))
+    {
+        last = entry->path();
+        const fs::path extension = last.extension();
+        if ((extension == ".xml" || extension == ".ent") && entry->is_regular_file(error))
+            files.push_back(last);
+        if (error)
+            break;
+    }
+    if (error)
+        throw std::runtime_error("Unable to read BLFS overlay entry " + last.string() + ": " +
+                                 error.message());
+    std::ranges::sort(files);
+    return files;
+}
+
 /// @brief Lists the pages and entity files of a BLFS overlay with their contents.
 ///
 /// @param directory Overlay directory; a missing one contributes only its name.
 /// @return Text that changes when a page or entity file changes.
-/// @throws std::runtime_error If a file cannot be read.
+/// @throws std::runtime_error If a directory entry or a file cannot be read; the
+///         message names its path.
 std::string overlay_text(const std::string &directory)
 {
     std::string text = "\n# blfs_overlay " + directory + "\n";
     std::error_code error;
     if (!std::filesystem::is_directory(directory, error))
         return text;
-    std::vector<std::filesystem::path> files;
-    for (const auto &entry : std::filesystem::recursive_directory_iterator(directory))
+    for (const std::filesystem::path &file : overlay_files(directory))
     {
-        const std::filesystem::path extension = entry.path().extension();
-        if (entry.is_regular_file() && (extension == ".xml" || extension == ".ent"))
-            files.push_back(entry.path());
+        std::ifstream input(file, std::ios::binary);
+        if (!input)
+            throw std::runtime_error("Unable to read BLFS overlay file " + file.string() + ".");
+        text += "## " + file.lexically_relative(directory).generic_string() + "\n";
+        text.append(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
     }
-    std::ranges::sort(files);
-    for (const std::filesystem::path &file : files)
-        text += "## " + file.lexically_relative(directory).generic_string() + "\n" +
-                read_file(file.string());
     return text;
 }
 } // namespace

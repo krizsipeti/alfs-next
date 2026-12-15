@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include <unistd.h>
+
 namespace
 {
 namespace fs = std::filesystem;
@@ -271,6 +273,46 @@ void test_config(const fs::path &overlay, const fs::path &scratch)
     write_file(overlay / "extras" / "tools" / "extra.xml", "<sect1 id=\"extra\"/>");
     assert(alfs::core::plan_config_hash(config) != before);
 }
+
+/// @brief Checks unreadable overlay entries: a closed subdirectory is skipped, an
+///        unreadable page is an error that names it (in the hash and in the loader).
+void test_unreadable_entries(const fs::path &book, const fs::path &scratch)
+{
+    if (::geteuid() == 0)
+        return; // root reads everything; the permission checks cannot fail
+    const fs::path overlay = scratch / "closed-overlay";
+    write_file(overlay / "closed" / "hidden.xml", "<sect1 id=\"hidden\"/>");
+    fs::permissions(overlay / "closed", fs::perms::none);
+    alfs::core::DistroConfig config;
+    config.blfs_overlay = {overlay.string()};
+    const std::string hash = alfs::core::plan_config_hash(config);
+    assert(std::ranges::none_of(load(book, {overlay}).nodes, [](const PackageNode &package)
+                                { return package.xml_id == "hidden"; }));
+
+    const fs::path page = overlay / "unreadable.xml";
+    write_file(page, "<sect1 id=\"unreadable\"/>");
+    fs::permissions(page, fs::perms::none);
+    const auto error_of = [](const auto &action)
+    {
+        try
+        {
+            action();
+        }
+        catch (const std::runtime_error &error)
+        {
+            return std::string(error.what());
+        }
+        return std::string();
+    };
+    const std::string hash_error = error_of([&] { (void)alfs::core::plan_config_hash(config); });
+    assert(hash_error.find(page.string()) != std::string::npos);
+    const std::string load_error = error_of([&] { (void)load(book, {overlay}); });
+    assert(load_error.find(page.string()) != std::string::npos);
+    assert(!hash.empty());
+
+    fs::permissions(overlay / "closed", fs::perms::owner_all);
+    fs::permissions(page, fs::perms::owner_read | fs::perms::owner_write);
+}
 } // namespace
 
 /// @brief Runs the BLFS overlay tests.
@@ -285,6 +327,7 @@ int main()
     test_overlay_pages(book, overlay);
     test_overlay_order_and_errors(book, overlay, scratch.path);
     test_config(overlay, scratch.path);
+    test_unreadable_entries(book, scratch.path);
     std::cout << "BLFS overlay tests passed\n";
     return 0;
 }
