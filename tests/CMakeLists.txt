@@ -189,3 +189,7 @@ add_executable(test_accounts test_accounts.cpp)
 target_link_libraries(test_accounts PRIVATE alfs_core alfs_tui ${ALFS_CRYPT_LIBRARY})
 target_compile_definitions(test_accounts PRIVATE ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME AccountsTest COMMAND test_accounts)
+
+add_executable(test_kernel_version test_kernel_version.cpp)
+target_link_libraries(test_kernel_version PRIVATE alfs_core)
+add_test(NAME KernelVersionTest COMMAND test_kernel_version)

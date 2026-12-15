@@ -1,5 +1,6 @@
 #pragma once
 
+#include "alfs/core/BookOverrides.hpp"
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
@@ -71,6 +72,13 @@ public:
     static void extract_bootstrap_setup(const std::filesystem::path &book_root,
                                         std::string_view init_system, core::BuildPlan &plan);
 
+    /// @brief Sets the entity and artifact overrides applied by load_book_directory().
+    ///
+    /// @param overrides Entities pinned before the book's entity files are read,
+    ///        pages that keep the book's values, and replacement archives.
+    /// @throws None.
+    void set_overrides(core::BookOverrides overrides);
+
     /// @brief Returns the immutable book policy used by this loader.
     ///
     /// @return The loader's active book policy.
@@ -97,6 +105,7 @@ private:
     std::string paper_size_;
     LocaleSelection locales_;
     std::map<std::string, std::string> replaceables_;
+    core::BookOverrides overrides_;
 
     std::optional<core::PackageNode>
     parse_package_xml_impl(const std::string &resolved_xml_content,

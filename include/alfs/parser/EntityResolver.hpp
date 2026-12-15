@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace alfs::parser
@@ -39,6 +40,18 @@ public:
     /// @param init_system `sysv` or `systemd`; any other value is ignored.
     /// @throws None.
     void set_init_system(std::string_view init_system);
+
+    /// @brief Sets an entity to a value that later declarations cannot change.
+    ///
+    /// @details Used for version overrides: pinned before the book's entity
+    /// files are loaded, the value wins over the book's own declaration, so
+    /// every entity built from it (URLs, file names) and every page that
+    /// references it follows.
+    ///
+    /// @param name General entity name without `&` and `;`.
+    /// @param value Replacement text.
+    /// @throws std::bad_alloc If the entity table cannot grow.
+    void pin_entity(const std::string &name, std::string value);
 
     /// @brief Loads all entity files beneath a book root in deterministic order.
     ///
@@ -124,6 +137,9 @@ private:
     /// @brief Whether set_init_system() pinned the init revision switches.
     bool init_system_pinned_ = false;
 
+    /// @brief Entities set by pin_entity(); declarations of them are ignored.
+    std::unordered_set<std::string> pinned_entities_;
+
     /// @brief Immutable entities shared with copies of this resolver.
     std::shared_ptr<const EntityMap> frozen_entities_;
 
@@ -137,4 +153,13 @@ private:
     /// @brief Parsed entity files keyed by normalized path, shared by copies.
     std::shared_ptr<StatementCache> statement_cache_;
 };
+
+/// @brief Reads one entity's value from a book's `.ent` files.
+///
+/// @param book_root Book checkout.
+/// @param name Entity name, such as `linux-version`.
+/// @return The expanded value, or an empty string when the book does not define it.
+/// @throws std::runtime_error When an entity file cannot be read.
+[[nodiscard]] std::string book_entity_value(const std::filesystem::path &book_root,
+                                            const std::string &name);
 } // namespace alfs::parser

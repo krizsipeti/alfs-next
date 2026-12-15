@@ -2,15 +2,21 @@
 
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/KernelVersion.hpp"
 #include "alfs/parser/BookFetcher.hpp"
 #include "alfs/parser/BookLoader.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/parser/HostRequirements.hpp"
+#include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/HostTools.hpp"
+#include "alfs/runner/HttpDownload.hpp"
+#include "alfs/runner/KernelRelease.hpp"
 
+#include <exception>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -36,6 +42,59 @@ core::DistroConfig load_config_if_present(const std::string &path)
     return {};
 }
 
+void resolve_kernel_version(const core::DistroConfig &config)
+{
+    if (config.kernel_version == "book")
+    {
+        return;
+    }
+    runner::EventStream &events = runner::EventStream::process();
+    const std::string label = "Kernel version " + config.kernel_version;
+    const std::optional<core::KernelLock> current = core::matching_kernel_lock(config);
+    if (current && core::is_explicit_kernel_version(config.kernel_version))
+    {
+        events.step("kernel", label, "ok", "locked at " + current->version);
+        return;
+    }
+    events.step("kernel", label, "running", "asking kernel.org");
+    try
+    {
+        const core::KernelLock lock = runner::resolve_kernel_lock(
+            config.kernel_version,
+            runner::http_text_fetcher(config.download_timeout, config.download_retries),
+            [&config](const std::string &url)
+            {
+                runner::HttpDownloadOptions options;
+                options.connect_timeout_seconds = config.download_timeout;
+                return runner::http_content_length(url, options);
+            });
+        core::write_kernel_lock(core::version_lock_path(config), lock);
+        std::cout << "Kernel " << config.kernel_version << " resolved to " << lock.version
+                  << (current && current->version != lock.version
+                          ? " (was " + current->version + ")"
+                          : std::string())
+                  << "; recorded in " << core::version_lock_path(config).string() << "\n";
+        events.step("kernel", label, "ok", lock.version);
+    }
+    catch (const std::exception &error)
+    {
+        events.step("kernel", label, "failed", error.what());
+        throw;
+    }
+}
+
+void require_kernel_lock(const core::DistroConfig &config)
+{
+    if (config.kernel_version == "book" || core::matching_kernel_lock(config))
+    {
+        return;
+    }
+    throw std::runtime_error("[system].kernel_version '" + config.kernel_version +
+                             "' is not resolved yet (no matching entry in " +
+                             core::version_lock_path(config).string() +
+                             "); run alfs-builder fetch first");
+}
+
 core::PlaceholderRules load_placeholder_rules(const std::string &rules_path)
 {
     return core::PlaceholderRules::load_from_file(std::filesystem::path(rules_path).parent_path() /
@@ -47,6 +106,7 @@ namespace
 /// @brief Parses one book checkout with the configured placeholders and locale.
 /// @param config Distribution settings.
 /// @param placeholder_rules Aliases and defaults of book placeholders.
+/// @details The base book gets the kernel version override of a matching version lock.
 /// @param directory Book checkout to parse.
 /// @param source Book the checkout holds.
 /// @return Parsed nodes; empty when @p directory does not exist.
@@ -58,6 +118,16 @@ std::vector<core::PackageNode> load_book(const core::DistroConfig &config,
     auto loader = parser::make_book_loader(source, config.init_system, config.paper_size,
                                            {.set = config.locale_set, .locale = config.locale},
                                            placeholder_rules.values_for(source, config));
+    if (source == core::BookSource::LFS || source == core::BookSource::MLFS)
+    {
+        // Without a matching lock (not fetched yet) the book's kernel is shown;
+        // `plan` refuses that case through require_kernel_lock().
+        if (const std::optional<core::KernelLock> lock = core::matching_kernel_lock(config))
+        {
+            loader->set_overrides(
+                core::kernel_book_overrides(*lock, config.kernel_headers == "same"));
+        }
+    }
     return loader->load_book_directory(directory);
 }
 } // namespace

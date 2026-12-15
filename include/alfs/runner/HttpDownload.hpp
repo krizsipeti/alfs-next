@@ -48,4 +48,12 @@ struct HttpDownloadResult
 [[nodiscard]] HttpDownloadResult http_download(const std::string &url,
                                                const std::filesystem::path &destination,
                                                const HttpDownloadOptions &options = {});
+/// @brief Asks a server for the size of a file without downloading it (HTTP HEAD).
+///
+/// @param url Source URL (http, https, or ftp).
+/// @param options Connection limits.
+/// @return Size in bytes, or -1 when the server does not report it or the request fails.
+/// @throws std::runtime_error If libcurl cannot be initialized.
+[[nodiscard]] long long http_content_length(const std::string &url,
+                                            const HttpDownloadOptions &options = {});
 } // namespace alfs::runner

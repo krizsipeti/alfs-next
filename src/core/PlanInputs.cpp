@@ -1,5 +1,7 @@
 #include "alfs/core/PlanInputs.hpp"
 
+#include "alfs/core/KernelVersion.hpp"
+
 #include <openssl/evp.h>
 
 #include <array>
@@ -7,6 +9,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -106,6 +109,14 @@ std::string plan_config_hash(const DistroConfig &config)
     if (!config.custom_file.empty())
     {
         text += "\n# custom_file\n" + read_file(config.custom_file);
+    }
+    if (config.kernel_version != "book")
+    {
+        // A new resolution of "latest" changes the plan without a change of distro.toml.
+        if (const std::optional<KernelLock> lock = matching_kernel_lock(config))
+        {
+            text += "\n# kernel\n" + lock->version + " " + lock->url + " " + lock->sha256;
+        }
     }
     return sha256_hex(text);
 }

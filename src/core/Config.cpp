@@ -1,6 +1,7 @@
 #include "alfs/core/Config.hpp"
 
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/KernelVersion.hpp"
 #include "alfs/core/SystemConfig.hpp"
 
 #include <toml++/toml.hpp>
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <initializer_list>
 #include <sstream>
@@ -33,12 +35,14 @@ void read_value(const toml::table &table, const char *key, T &destination)
         destination = node->value_or(destination);
 }
 
-/// @brief Reads an optional `[build]` array of strings, skipping empty and non-string entries.
-/// @param table `[build]` table holding the key.
+/// @brief Reads an optional array of strings, skipping empty and non-string entries.
+/// @param table Table holding the key.
 /// @param key Array key.
+/// @param section Name of the table, for the error message.
 /// @return The strings, or an empty list when the key is missing.
 /// @throws std::runtime_error If the key is present but is not an array.
-std::vector<std::string> read_string_list(const toml::table &table, const char *key)
+std::vector<std::string> read_string_list(const toml::table &table, const char *key,
+                                          std::string_view section = "build")
 {
     std::vector<std::string> values;
     const auto *node = table.get(key);
@@ -46,7 +50,7 @@ std::vector<std::string> read_string_list(const toml::table &table, const char *
         return values;
     const auto *array = node->as_array();
     if (array == nullptr)
-        throw std::runtime_error(std::string("Invalid [build].") + key +
+        throw std::runtime_error("Invalid [" + std::string(section) + "]." + key +
                                  ": expected an array of strings");
     for (const auto &element : *array)
     {
@@ -244,7 +248,8 @@ void load_replaceables(const toml::table &replaceables, DistroConfig &cfg)
 /// @brief Reads the identity, locale, kernel, and root filesystem keys of `[system]`.
 /// @param system `[system]` table.
 /// @param cfg Configuration to fill, including the `_configured` flags.
-/// @throws std::runtime_error If the locale set is not full or minimal.
+/// @throws std::runtime_error If the locale set, the kernel version, or the kernel
+///         headers choice is not accepted.
 void load_system_identity(const toml::table &system, DistroConfig &cfg)
 {
     cfg.hostname_configured = system.get("hostname") != nullptr;
@@ -268,6 +273,15 @@ void load_system_identity(const toml::table &system, DistroConfig &cfg)
     read_value(system, "fstab_file", cfg.fstab_file);
     read_value(system, "root_device", cfg.root_device);
     read_value(system, "root_fstype", cfg.root_fstype);
+    read_value(system, "kernel_version", cfg.kernel_version);
+    if (!is_valid_kernel_request(cfg.kernel_version))
+        throw std::runtime_error("Invalid [system].kernel_version '" + cfg.kernel_version +
+                                 "': expected book, latest, latest-lts, or a version such as "
+                                 "6.18 or 6.18.2");
+    read_value(system, "kernel_headers", cfg.kernel_headers);
+    require_one_of(cfg.kernel_headers, {"same", "book"},
+                   "Invalid [system].kernel_headers '" + cfg.kernel_headers +
+                       "': expected same or book");
 }
 
 /// @brief Reads the console font and log level keys of `[system]`.
@@ -523,6 +537,8 @@ toml::table system_table(const DistroConfig &cfg)
                       {"keymap", cfg.keymap},
                       {"paper_size", cfg.paper_size},
                       {"kernel_config", cfg.kernel_config},
+                      {"kernel_version", cfg.kernel_version},
+                      {"kernel_headers", cfg.kernel_headers},
                       {"locale_set", cfg.locale_set},
                       {"console_font", cfg.console_font},
                       {"console_loglevel", cfg.console_loglevel},
@@ -569,6 +585,7 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
 {
     DistroConfig cfg;
     const auto tbl = toml::parse_file(path);
+    cfg.config_dir = std::filesystem::path(path).parent_path().string();
     bool profile_configured = false;
     if (const auto *distro = tbl["distro"].as_table())
         profile_configured = load_distro(*distro, cfg);

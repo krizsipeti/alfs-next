@@ -1,9 +1,15 @@
+#include "alfs/core/KernelVersion.hpp"
+#include "alfs/parser/EntityResolver.hpp"
+
 #include <ftxui/component/component.hpp>
 #include <ftxui/dom/elements.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <exception>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -200,6 +206,28 @@ void ConfigMenu::Session::build_kernel_controls()
          .value = &kernel_config_,
          .empty_text = "none: make defconfig",
          .hint = "Host path of a kernel .config; it is copied and updated with olddefconfig."});
+    kernel_version_row_ = make_value_setting(
+        {.label = "Kernel version",
+         .title = "SELECT KERNEL VERSION",
+         .value = &kernel_version_,
+         .choices = {{"book", "The book's kernel"},
+                     {"latest", "Newest stable kernel.org release, resolved by fetch"},
+                     {"latest-lts", "Newest longterm kernel.org release, resolved by fetch"}},
+         .hint = "Kernel version such as 6.18 or 6.18.2.",
+         .validate =
+             [](std::string_view value)
+         {
+             return core::is_valid_kernel_request(value)
+                        ? std::string()
+                        : std::string("Use book, latest, latest-lts, or a version such as 6.18.2.");
+         },
+         .status = [this] { return kernel_lock_status(); }});
+    kernel_headers_row_ = make_value_setting(
+        {.label = "Linux API headers",
+         .title = "SELECT LINUX API HEADERS VERSION",
+         .value = &kernel_headers_,
+         .choices = {{"same", "Same version as the kernel"}, {"book", "The book's version"}},
+         .allow_custom = false});
     root_device_row_ = make_value_setting(
         {.label = "Root device",
          .title = "SELECT ROOT DEVICE",
@@ -222,6 +250,52 @@ void ConfigMenu::Session::build_kernel_controls()
          .value = &fstab_file_,
          .empty_text = "none: generated",
          .hint = "Host file installed as /etc/fstab instead of the generated one."});
+}
+
+/// @brief Returns the base book's kernel version, read once per book directory.
+///
+/// @return `linux-version` from the book's `.ent` files; empty when unknown.
+/// @throws None.
+const std::string &ConfigMenu::Session::book_kernel_version()
+{
+    const std::string &directory =
+        selected_base_book() == core::BookSource::MLFS ? config_.mlfs_dir : config_.lfs_dir;
+    if (directory != book_kernel_directory_)
+    {
+        book_kernel_directory_ = directory;
+        try
+        {
+            book_kernel_version_ = parser::book_entity_value(directory, "linux-version");
+        }
+        catch (const std::exception &)
+        {
+            book_kernel_version_.clear();
+        }
+    }
+    return book_kernel_version_;
+}
+
+/// @brief Describes what the kernel version row resolves to.
+///
+/// @return The locked version, or why there is none yet.
+/// @throws None.
+std::string ConfigMenu::Session::kernel_lock_status() const
+{
+    if (kernel_version_ == "book" || !core::is_valid_kernel_request(kernel_version_))
+        return {};
+    core::DistroConfig probe;
+    probe.config_dir = config_.config_dir;
+    probe.kernel_version = kernel_version_;
+    try
+    {
+        if (const std::optional<core::KernelLock> lock = core::matching_kernel_lock(probe))
+            return "locked: " + lock->version;
+    }
+    catch (const std::exception &)
+    {
+        return "lock file unreadable";
+    }
+    return "resolved by the next fetch";
 }
 
 /// @brief Creates the dependency toggles, the job and test rows, and the kept build trees.

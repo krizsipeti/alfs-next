@@ -120,4 +120,33 @@ HttpDownloadResult http_download(const std::string &url, const std::filesystem::
     }
     return result;
 }
+
+long long http_content_length(const std::string &url, const HttpDownloadOptions &options)
+{
+    if (!has_network_scheme(url))
+        return -1;
+    ensure_libcurl_initialized();
+    const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(),
+                                                                   curl_easy_cleanup);
+    if (!curl)
+        return -1;
+    curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl.get(), CURLOPT_NOBODY, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(curl.get(), CURLOPT_PROTOCOLS_STR, "http,https,ftp");
+    curl_easy_setopt(curl.get(), CURLOPT_REDIR_PROTOCOLS_STR, "http,https,ftp");
+#endif
+    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, options.connect_timeout_seconds);
+    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, options.connect_timeout_seconds * 2);
+    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, options.user_agent.c_str());
+    if (curl_easy_perform(curl.get()) != CURLE_OK)
+        return -1;
+    curl_off_t length = -1;
+    if (curl_easy_getinfo(curl.get(), CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &length) != CURLE_OK)
+        return -1;
+    return static_cast<long long>(length);
+}
 } // namespace alfs::runner

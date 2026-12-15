@@ -72,6 +72,12 @@ console_font = "" # Optional console font, e.g. "Lat2-Terminus16"
 console_loglevel = 0 # Kernel console log level 1-8; 0 keeps the kernel default
 paper_size = "A4" # "A4" or "letter"
 kernel_config = "" # Optional path to a host kernel .config; empty uses make defconfig
+# Kernel to build: "book" (the book's version), "latest" (newest stable),
+# "latest-lts" (newest supported longterm), or "X.Y[.Z]". `alfs-builder fetch`
+# resolves it from kernel.org into alfs-versions.lock next to this file; `plan`
+# reads only the lock file.
+kernel_version = "book"
+kernel_headers = "same" # Chapter 5 Linux API headers: "same" as the kernel, or the "book" version
 root_device = "/dev/sda2"
 root_fstype = "ext4"
 fstab_file = "" # Optional host file installed as /etc/fstab instead of the generated one

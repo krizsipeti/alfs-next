@@ -258,10 +258,18 @@ Component ConfigMenu::Session::make_kernel_page()
 {
     return make_settings_page(
         6, "Kernel & Storage",
-        {kernel_config_row_, root_device_row_, root_fstype_row_, fstab_file_row_},
+        {kernel_version_row_, kernel_headers_row_, kernel_config_row_, root_device_row_,
+         root_fstype_row_, fstab_file_row_},
         [this]
         {
-            Elements rows = {heading("Kernel Configuration"), kernel_config_row_->Render()};
+            const std::string &book_version = book_kernel_version();
+            Elements rows = {heading("Kernel Version"), kernel_version_row_->Render(),
+                             kernel_headers_row_->Render(),
+                             note(book_version.empty()
+                                      ? "The base book's kernel version is unknown."
+                                      : "The base book builds Linux " + book_version + ".")};
+            rows.push_back(heading("Kernel Configuration"));
+            rows.push_back(kernel_config_row_->Render());
             if (!kernel_config_.empty())
             {
                 std::error_code error;

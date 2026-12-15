@@ -37,6 +37,23 @@ inline constexpr const char *kDefaultRulesPath = "rules/cycle_breakers.toml";
 /// @throws std::runtime_error If an existing file cannot be parsed.
 [[nodiscard]] core::DistroConfig load_config_if_present(const std::string &path);
 
+/// @brief Resolves `[system].kernel_version` against kernel.org into the version lock.
+///
+/// @details Does nothing for `book`; an explicit version that is already locked
+/// is not asked again; `latest`/`latest-lts` are resolved anew. Reported as the
+/// `kernel` step event.
+///
+/// @param config Configuration (its directory holds the lock).
+/// @throws std::runtime_error If kernel.org cannot be reached or lists no such version.
+void resolve_kernel_version(const core::DistroConfig &config);
+
+/// @brief Refuses a kernel version request that `fetch` has not resolved yet.
+///
+/// @param config Configuration with `[system].kernel_version`.
+/// @throws std::runtime_error If the request is not `book` and the version lock has no
+///         matching entry.
+void require_kernel_lock(const core::DistroConfig &config);
+
 /// @brief Loads the book placeholder rules that sit next to the cycle-breaker rules.
 ///
 /// @param rules_path Cycle-breaker rules file; `placeholders.toml` is read from its directory.

@@ -1968,6 +1968,78 @@ std::string wrap_init_script_command(const std::string &command, const std::stri
            "[ \"$_alfs_init_rc\" = 0 ]";
 }
 
+/// @brief Attaches book-wide materials, reading them with the book's own entities
+///        for the pages that keep book values.
+///
+/// @param nodes Loaded nodes; pages named by @p book_value_pages are merged apart.
+/// @param book_root Root directory of the book.
+/// @param entities Entities with the overrides pinned.
+/// @param book_value_entities Entities without overrides, or nullptr when none.
+/// @param book_value_pages Page ids that keep the book's own values.
+/// @param init_system Init system used for conditional text.
+/// @throws std::runtime_error When a material page cannot be read.
+void merge_material_artifacts_split(std::vector<PackageNode> &nodes,
+                                    const std::filesystem::path &book_root,
+                                    const EntityResolver &entities,
+                                    const EntityResolver *book_value_entities,
+                                    const std::vector<std::string> &book_value_pages,
+                                    const std::string &init_system)
+{
+    const auto keeps_book_values = [&](const PackageNode &node)
+    {
+        return std::ranges::find(book_value_pages, node.xml_id) != book_value_pages.end();
+    };
+    if (book_value_entities == nullptr || std::ranges::none_of(nodes, keeps_book_values))
+    {
+        merge_material_artifacts(nodes, book_root, entities, init_system);
+        return;
+    }
+    std::vector<PackageNode> others;
+    std::vector<PackageNode> held;
+    std::vector<bool> held_at;
+    for (PackageNode &node : nodes)
+    {
+        held_at.push_back(keeps_book_values(node));
+        (held_at.back() ? held : others).push_back(std::move(node));
+    }
+    merge_material_artifacts(others, book_root, entities, init_system);
+    merge_material_artifacts(held, book_root, *book_value_entities, init_system);
+    nodes.clear();
+    auto next_other = others.begin();
+    auto next_held = held.begin();
+    for (const bool from_held : held_at)
+        nodes.push_back(std::move(from_held ? *next_held++ : *next_other++));
+}
+
+/// @brief Gives archives named by an override their URL and checksum.
+///
+/// @param nodes Loaded nodes.
+/// @param replacements Archives from core::BookOverrides::artifacts, matched by filename.
+/// @param book_value_pages Page ids that keep the book's own archives.
+/// @throws None.
+void apply_artifact_overrides(std::vector<PackageNode> &nodes,
+                              const std::vector<SourceArtifact> &replacements,
+                              const std::vector<std::string> &book_value_pages)
+{
+    if (replacements.empty())
+        return;
+    for (PackageNode &node : nodes)
+    {
+        if (std::ranges::find(book_value_pages, node.xml_id) != book_value_pages.end())
+            continue;
+        for (SourceArtifact &artifact : node.artifacts)
+        {
+            const auto replacement =
+                std::ranges::find(replacements, artifact.filename, &SourceArtifact::filename);
+            if (replacement == replacements.end())
+                continue;
+            artifact.url = replacement->url;
+            artifact.hash_algo = replacement->hash_algo;
+            artifact.checksum = replacement->checksum;
+        }
+    }
+}
+
 /// @brief Associates a book XML file with its hierarchical menu location.
 struct OrderedBookFile
 {
@@ -2007,11 +2079,29 @@ std::string read_book_file(const std::filesystem::path &path)
 /// @param book_entities Entity definitions loaded from the book.
 /// @param init_system Init system used to select revision-specific titles.
 /// @param visitor Called once per file, in book order.
+/// @param book_value_entities Optional entities without overrides, used for
+///        the files that declare one of @p book_value_pages as an `id`.
+/// @param book_value_pages Page ids that keep the book's own entity values.
 /// @throws std::runtime_error If a traversed XML file cannot be opened.
 void visit_book_files(const std::filesystem::path &book_root, const EntityResolver &book_entities,
-                      std::string_view init_system, const BookFileVisitor &visitor)
+                      std::string_view init_system, const BookFileVisitor &visitor,
+                      const EntityResolver *book_value_entities = nullptr,
+                      const std::vector<std::string> &book_value_pages = {})
 {
     namespace fs = std::filesystem;
+    // Picks the entities of one file: the book's own for pages kept at book values.
+    const auto entities_for = [&](const std::string &raw_xml) -> const EntityResolver &
+    {
+        if (book_value_entities != nullptr)
+        {
+            for (const std::string &page : book_value_pages)
+            {
+                if (raw_xml.find("id=\"" + page + "\"") != std::string::npos)
+                    return *book_value_entities;
+            }
+        }
+        return book_entities;
+    };
     const fs::path canonical_root = fs::weakly_canonical(book_root);
     std::set<fs::path> visited;
 
@@ -2035,7 +2125,7 @@ void visit_book_files(const std::filesystem::path &book_root, const EntityResolv
             return;
         }
         const std::string raw_xml = read_book_file(canonical);
-        EntityResolver file_entities = book_entities;
+        EntityResolver file_entities = entities_for(raw_xml);
         file_entities.load_inline_doctype(raw_xml, canonical.parent_path());
         const std::string expanded_xml = file_entities.expand(raw_xml);
         visitor(OrderedBookFile{canonical, menu_path}, file_entities, expanded_xml);
@@ -2113,7 +2203,7 @@ void visit_book_files(const std::filesystem::path &book_root, const EntityResolv
         for (const OrderedBookFile &file : files)
         {
             const std::string raw_xml = read_book_file(file.path);
-            EntityResolver file_entities = book_entities;
+            EntityResolver file_entities = entities_for(raw_xml);
             file_entities.load_inline_doctype(raw_xml, file.path.parent_path());
             visitor(file, file_entities, file_entities.expand(raw_xml));
         }
@@ -2408,6 +2498,11 @@ BookLoader::BookLoader(std::unique_ptr<const BookPolicy> policy, std::string ini
 {
     if (!policy_)
         throw std::invalid_argument("Book policy must not be null");
+}
+
+void BookLoader::set_overrides(core::BookOverrides overrides)
+{
+    overrides_ = std::move(overrides);
 }
 
 const BookPolicy &BookLoader::policy() const
@@ -3069,7 +3164,18 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
 
     EntityResolver entities;
     entities.set_init_system(init_system_);
+    for (const auto &[name, value] : overrides_.entities)
+        entities.pin_entity(name, value);
     entities.load_book_entities(book_root);
+    // Pages kept at the book's values (such as the Chapter 5 kernel headers) get
+    // their own entities without the pins.
+    std::optional<EntityResolver> book_value_entities;
+    if (!overrides_.entities.empty() && !overrides_.book_value_pages.empty())
+    {
+        book_value_entities.emplace();
+        book_value_entities->set_init_system(init_system_);
+        book_value_entities->load_book_entities(book_root);
+    }
     std::unordered_set<std::string> known_node_ids;
 
     const auto load_file = [&](const OrderedBookFile &file, const EntityResolver &file_entities,
@@ -3209,7 +3315,9 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
             }
         }
     };
-    visit_book_files(book_root, entities, init_system_, load_file);
+    visit_book_files(book_root, entities, init_system_, load_file,
+                     book_value_entities ? &*book_value_entities : nullptr,
+                     overrides_.book_value_pages);
 
     std::unordered_map<std::string, SourceArtifact> init_script_tarballs;
     for (const PackageNode &candidate : results)
@@ -3322,7 +3430,10 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
     }
 
     if (policy_->uses_material_artifact_pages())
-        merge_material_artifacts(results, book_root, entities, init_system_);
+        merge_material_artifacts_split(results, book_root, entities,
+                                       book_value_entities ? &*book_value_entities : nullptr,
+                                       overrides_.book_value_pages, init_system_);
+    apply_artifact_overrides(results, overrides_.artifacts, overrides_.book_value_pages);
 
     std::unordered_map<std::string, const PackageNode *> nodes_by_id;
     for (const auto &node : results)

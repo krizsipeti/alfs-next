@@ -694,6 +694,44 @@ a value of yours is left out, and `plan` warns:
 The values are part of the commands, so changing one changes the hash of the
 packages that use it, and `build --resume` rebuilds them.
 
+### Kernel version
+
+The LFS and MLFS books pin one kernel release. `[system].kernel_version`
+builds another one:
+
+| Value | Kernel |
+|---|---|
+| `book` (default) | The book's version. |
+| `latest` | The newest stable release on kernel.org. |
+| `latest-lts` | The newest longterm release that is not end-of-life. |
+| `X.Y` or `X.Y.Z` | That release, for example `6.18` or `6.18.2`. |
+
+`alfs-builder fetch` (and `plan --fetch-books`) resolves the value: it reads
+`https://www.kernel.org/releases.json` for `latest` and `latest-lts`, and takes
+the tarball's SHA-256 from the series' `sha256sums.asc`. The result goes to
+`alfs-versions.lock` next to `distro.toml`:
+
+```text
+Kernel latest resolved to 7.3.9; recorded in alfs-versions.lock
+```
+
+`plan` uses only the lock file, so planning stays offline and reproducible;
+it stops with an error when the lock does not match `kernel_version` yet. Run
+`fetch` again to move `latest` to a newer release. The plan's staleness hash
+covers the locked version, and the kernel's node hash covers its tarball, so
+`build --resume` rebuilds the kernel after a change.
+
+The override replaces the book's `linux-*` entities (version, URL, size) and
+gives the tarball the SHA-256 checksum instead of the book's MD5.
+`[system].kernel_headers` chooses the Chapter 5 Linux API headers: `same`
+(default) uses the same release as the kernel; `book` keeps the book's
+version. The book's kernel configuration steps are kept as they are, so a much
+newer kernel may need its own `kernel_config`.
+
+The menu sets both under Settings -> Kernel & Storage. The page shows the
+book's version and, for a keyword, the locked release or "resolved by the next
+fetch".
+
 ### Users, passwords, and sudo
 
 The LFS book leaves the root password to the reader (`passwd root` is not run),

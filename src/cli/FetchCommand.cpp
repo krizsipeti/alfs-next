@@ -45,6 +45,7 @@ void fetch_book(const parser::BookRepoSpec &repo, bool update)
 /// @brief Clones missing book repositories, optionally pulling existing ones.
 ///
 /// @details Each book is a `step` event, and a `progress` event counts the books done.
+/// Then a `[system].kernel_version` other than `book` is resolved into the version lock.
 ///
 /// @param options Parsed options (see `core::fetch_command_spec`).
 /// @return Exit code 0.
@@ -67,6 +68,7 @@ int run_fetch(const core::OptionValues &options)
     progress.node_id.clear();
     progress.step.clear();
     runner::EventStream::process().progress(progress);
+    resolve_kernel_version(config);
     return 0;
 }
 } // namespace

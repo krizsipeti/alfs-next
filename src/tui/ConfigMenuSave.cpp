@@ -1,4 +1,5 @@
 #include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/KernelVersion.hpp"
 
 #include <algorithm>
 #include <array>
@@ -333,6 +334,12 @@ bool ConfigMenu::Session::validate_system_settings(detail::ParsedNumbers &number
         const auto parsed = std::from_chars(text.data(), end, value);
         return parsed.ec == std::errc{} && parsed.ptr == end && value >= low && value <= high;
     };
+    if (!core::is_valid_kernel_request(kernel_version_) ||
+        (kernel_headers_ != "same" && kernel_headers_ != "book"))
+    {
+        config_error_ = "Kernel version must be book, latest, latest-lts, or X.Y[.Z].";
+        return false;
+    }
     if (!parse(download_retries_text_, numbers.download_retries, 0, 20))
     {
         config_error_ = "Download retries must be a whole number from 0 to 20.";
@@ -446,6 +453,8 @@ void ConfigMenu::Session::apply_system_settings(const detail::ParsedNumbers &num
     config_.secondary_dns_server = secondary_dns_server_;
     config_.paper_size = paper_size_;
     config_.kernel_config = kernel_config_;
+    config_.kernel_version = kernel_version_;
+    config_.kernel_headers = kernel_headers_;
     config_.root_device = root_device_;
     config_.root_fstype = root_fstype_;
     config_.network_mode = network_modes_[static_cast<std::size_t>(selected_network_mode_)];

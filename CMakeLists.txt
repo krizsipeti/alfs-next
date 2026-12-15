@@ -67,6 +67,7 @@ add_library(alfs_core STATIC
     src/core/PackageCommandCatalog.cpp
     src/core/PlanInputs.cpp
     src/core/Accounts.cpp
+    src/core/KernelVersion.cpp
     src/parser/EntityResolver.cpp
     src/parser/BookFetcher.cpp
     src/parser/BookRefs.cpp
@@ -120,6 +121,7 @@ add_library(alfs_core STATIC
     src/runner/ExecutorRun.cpp
     src/runner/ExecutorSystemConfig.cpp
     src/runner/AccountSetup.cpp
+    src/runner/KernelRelease.cpp
 )
 
 target_include_directories(alfs_core PUBLIC include)

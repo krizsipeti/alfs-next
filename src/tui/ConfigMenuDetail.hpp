@@ -282,6 +282,8 @@ private:
     void build_book_revision_controls();
     void build_network_controls();
     void build_kernel_controls();
+    const std::string &book_kernel_version();
+    [[nodiscard]] std::string kernel_lock_status() const;
     void build_build_controls();
     void build_source_controls();
     void build_output_controls();
@@ -498,6 +500,12 @@ private:
     std::string secondary_dns_server_ = config_.secondary_dns_server;
     std::string paper_size_ = config_.paper_size;
     std::string kernel_config_ = config_.kernel_config;
+    std::string kernel_version_ = config_.kernel_version;
+    std::string kernel_headers_ = config_.kernel_headers;
+    /// @brief Book directory whose kernel version is cached in book_kernel_version_.
+    std::string book_kernel_directory_;
+    /// @brief `linux-version` of the base book; empty when unknown.
+    std::string book_kernel_version_;
     std::string root_device_ = config_.root_device;
     std::string root_fstype_ = config_.root_fstype;
     std::string network_device_ = config_.network_device;
@@ -678,6 +686,8 @@ private:
     ftxui::Component secondary_dns_server_row_;
     ftxui::Component domain_name_row_;
     ftxui::Component kernel_config_row_;
+    ftxui::Component kernel_version_row_;
+    ftxui::Component kernel_headers_row_;
     ftxui::Component root_device_row_;
     ftxui::Component root_fstype_row_;
     ftxui::Component toggle_rec_;

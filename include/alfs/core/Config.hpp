@@ -202,6 +202,13 @@ struct DistroConfig
     std::string keymap = "us";
     std::string paper_size = "A4";
     std::string kernel_config;
+    /// @brief Kernel version: `book` (default), `latest`, `latest-lts`, or an explicit `X.Y[.Z]`.
+    ///
+    /// Anything but `book` is resolved by `fetch` (kernel.org) into the version
+    /// lock next to this file, and overrides the base book's `linux-*` entities.
+    std::string kernel_version = "book";
+    /// @brief Chapter 5 Linux API headers: `same` (follow kernel_version) or `book`.
+    std::string kernel_headers = "same";
     /// @brief Glibc locales to install: "full" (every supported locale) or "minimal".
     std::string locale_set = "full";
     /// @brief Optional console font (for example `Lat2-Terminus16`).
@@ -270,6 +277,12 @@ struct DistroConfig
     /// its own resumable step after the packages; the first user's name is the
     /// default of the `<username>` book placeholder.
     AccountSettings accounts;
+
+    /// @brief Directory of the file this configuration was loaded from; not saved.
+    ///
+    /// The version lock (`alfs-versions.lock`) lives here. Empty for an
+    /// in-memory configuration, which then uses the working directory.
+    std::string config_dir;
 
     /// @brief Loads distribution settings from a TOML file.
     ///

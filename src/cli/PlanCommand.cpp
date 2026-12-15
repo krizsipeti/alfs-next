@@ -185,9 +185,11 @@ int run_plan(const core::OptionValues &options)
                   [&config]
                   {
                       parser::BookFetcher::sync_all(config, false);
+                      resolve_kernel_version(config);
                       return std::string{};
                   });
     }
+    require_kernel_lock(config);
     const std::string rules_path = options.text("rules");
     std::vector<core::PackageNode> packages;
     run_phase("books", "Load books",

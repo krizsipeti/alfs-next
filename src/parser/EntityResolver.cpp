@@ -591,6 +591,10 @@ void EntityResolver::execute_statements(const std::vector<Statement> &statements
             {
                 break;
             }
+            if (!pinned_entities_.empty() && pinned_entities_.contains(statement.name))
+            {
+                break;
+            }
             assign_entity(statement.name, statement.value);
             break;
         }
@@ -754,6 +758,12 @@ void EntityResolver::set_init_system(std::string_view init_system)
     init_system_pinned_ = true;
 }
 
+void EntityResolver::pin_entity(const std::string &name, std::string value)
+{
+    assign_entity(name, std::move(value));
+    pinned_entities_.insert(name);
+}
+
 /// @brief Loads all entity files beneath a book root in deterministic order.
 ///
 /// @param book_root Directory containing DocBook entity files.
@@ -860,5 +870,15 @@ std::string EntityResolver::expand(const std::string &raw_xml) const
             break;
     }
     return result;
+}
+
+std::string book_entity_value(const std::filesystem::path &book_root, const std::string &name)
+{
+    EntityResolver entities;
+    entities.load_book_entities(book_root);
+    const std::string reference = "&" + name + ";";
+    const std::string value = entities.expand(reference);
+    // An unknown entity stays a reference.
+    return value.find('&') == std::string::npos ? value : std::string();
 }
 } // namespace alfs::parser
