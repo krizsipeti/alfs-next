@@ -1,5 +1,6 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+#include "alfs/runner/DownloadContent.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/PackageExporter.hpp"
@@ -29,6 +30,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <unistd.h>
@@ -133,6 +135,47 @@ std::string empty_download_error(const std::filesystem::path &part_path, long ht
     return "the download was empty (0 bytes)";
 }
 
+/// @brief Turns a transfer that succeeded but delivered unusable bytes into a failure.
+///
+/// @details An empty body and a body that is not an archive although the name
+/// says it is become CURLE_GOT_NOTHING; an HTML page (a challenge or landing
+/// page) becomes HTTP 403, so the retry switches to a browser User-Agent. Either
+/// way the attempt fails and, once the retries are spent, the caller tries the
+/// next mirror or the upstream URL.
+///
+/// @param part_path File the transfer wrote.
+/// @param filename Artifact file name the download is for.
+/// @param content_type Content-Type of the response, or empty when unknown.
+/// @param[in,out] code Transfer result; changed when the body is rejected.
+/// @param[in,out] http_code HTTP status; set to 403 for an HTML page.
+/// @param[out] error Reason for the rejection; untouched when the body is kept.
+/// @return True when the body was rejected.
+/// @throws std::runtime_error If the downloaded file cannot be read.
+bool reject_downloaded_body(const std::filesystem::path &part_path, std::string_view filename,
+                            std::string_view content_type, CURLcode &code, long &http_code,
+                            std::string &error)
+{
+    std::string empty_error = empty_download_error(part_path, http_code);
+    if (!empty_error.empty())
+    {
+        code = CURLE_GOT_NOTHING;
+        error = std::move(empty_error);
+        return true;
+    }
+    DownloadContentCheck check = check_downloaded_content(part_path, filename, content_type);
+    if (check.verdict == DownloadContentVerdict::Ok)
+        return false;
+    if (check.verdict == DownloadContentVerdict::Html)
+    {
+        code = CURLE_HTTP_RETURNED_ERROR;
+        http_code = 403;
+    }
+    else
+        code = CURLE_GOT_NOTHING;
+    error = std::move(check.reason);
+    return true;
+}
+
 /// @brief Generates a process- and thread-unique temporary path beside a cache entry.
 ///
 /// @param destination Final cache file path.
@@ -215,55 +258,6 @@ std::string format_artifact_label(const core::PackageNode &node,
     if (!node.name.empty() && node.name != artifact.filename)
         return artifact.filename + " (" + node.name + ")";
     return artifact.filename;
-}
-
-/// @brief Tests whether a filename is a supported binary archive format.
-///
-/// @param filename Artifact filename to inspect.
-/// @return True when the filename uses a recognized archive suffix.
-/// @throws None.
-bool is_binary_archive_filename(std::string_view filename)
-{
-    std::string lowercase_filename(filename);
-    std::transform(lowercase_filename.begin(), lowercase_filename.end(), lowercase_filename.begin(),
-                   [](unsigned char character)
-                   { return static_cast<char>(std::tolower(character)); });
-    return lowercase_filename.ends_with(".tar.xz") || lowercase_filename.ends_with(".tar.gz") ||
-           lowercase_filename.ends_with(".tar.bz2") || lowercase_filename.ends_with(".tar.zst") ||
-           lowercase_filename.ends_with(".tgz") || lowercase_filename.ends_with(".tar") ||
-           lowercase_filename.ends_with(".zip");
-}
-
-/// @brief Detects an HTML landing page at the start of a downloaded file.
-///
-/// @param path Downloaded artifact path to inspect.
-/// @return True when the first 512 bytes begin with an HTML document tag.
-/// @throws std::runtime_error If the artifact cannot be opened or read.
-bool has_html_document_prefix(const std::filesystem::path &path)
-{
-    std::ifstream input(path, std::ios::binary);
-    if (!input)
-    {
-        throw std::runtime_error("Unable to inspect downloaded archive " + path.string() + ".");
-    }
-
-    std::array<char, 512> bytes{};
-    input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    if (input.bad())
-    {
-        throw std::runtime_error("Unable to read downloaded archive " + path.string() + ".");
-    }
-
-    const std::size_t length = static_cast<std::size_t>(input.gcount());
-    std::size_t first = 0;
-    while (first < length && std::isspace(static_cast<unsigned char>(bytes[first])) != 0)
-    {
-        ++first;
-    }
-    std::string prefix(bytes.data() + first, length - first);
-    std::transform(prefix.begin(), prefix.end(), prefix.begin(), [](unsigned char character)
-                   { return static_cast<char>(std::tolower(character)); });
-    return prefix.starts_with("<!doctype html") || prefix.starts_with("<html");
 }
 
 /// @brief Tracks terminal and periodic logging state for one source download.
@@ -531,24 +525,14 @@ void download_artifact(const core::PackageNode &node, const core::SourceArtifact
         last_code = curl_easy_perform(curl.get());
         last_http_code = 0;
         curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &last_http_code);
+        const char *content_type = nullptr;
+        curl_easy_getinfo(curl.get(), CURLINFO_CONTENT_TYPE, &content_type);
         output.close();
-        const bool html_landing_page = last_code == CURLE_OK && output &&
-                                       is_binary_archive_filename(artifact.filename) &&
-                                       has_html_document_prefix(part_path);
-        if (html_landing_page)
-        {
-            last_code = CURLE_HTTP_RETURNED_ERROR;
-            last_http_code = 403;
-            last_error = "server returned an HTML challenge or landing page instead of an archive";
-        }
-        bool empty_body = false;
-        if (!html_landing_page && last_code == CURLE_OK && output)
-        {
-            last_error = empty_download_error(part_path, last_http_code);
-            empty_body = !last_error.empty();
-            if (empty_body)
-                last_code = CURLE_GOT_NOTHING;
-        }
+        bool rejected_body = false;
+        if (last_code == CURLE_OK && output)
+            rejected_body = reject_downloaded_body(part_path, artifact.filename,
+                                                   content_type == nullptr ? "" : content_type,
+                                                   last_code, last_http_code, last_error);
 
         if (last_code == CURLE_OK && output)
         {
@@ -586,7 +570,7 @@ void download_artifact(const core::PackageNode &node, const core::SourceArtifact
             return;
         }
 
-        if (!html_landing_page && !empty_body)
+        if (!rejected_body)
         {
             if (last_code == CURLE_OK && !output)
                 last_error = "Failed while writing downloaded file " + part_path.string();
@@ -636,7 +620,7 @@ void download_artifact(const core::PackageNode &node, const core::SourceArtifact
                 user_agent_index == 1 || user_agent_index == 2
                     ? "browser"
                     : (user_agent_index == 0 ? "Wget" : "curl");
-            const std::string retry_reason = last_http_code > 0 && !empty_body
+            const std::string retry_reason = last_http_code > 0 && last_code != CURLE_GOT_NOTHING
                                                  ? "HTTP " + std::to_string(last_http_code)
                                                  : last_error;
             {

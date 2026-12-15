@@ -4,6 +4,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/BuildTreeKeeper.hpp"
+#include "alfs/runner/DownloadContent.hpp"
 #include "alfs/runner/Executor.hpp"
 
 #include <nlohmann/json.hpp>
@@ -627,6 +628,84 @@ void test_zero_byte_sources(const fs::path &test_root)
             "The package log should give the real cause of an empty download");
     require(!fs::exists(empty_root / "rootfs" / "sources" / "empty.txt"),
             "An empty download must not be left in the sources directory");
+}
+
+/// @brief Checks the archive signatures and HTML detection of downloaded files.
+///
+/// @param directory Scratch directory for the fixture files.
+/// @throws std::runtime_error If an assertion fails.
+void test_download_content_rules(const fs::path &directory)
+{
+    using alfs::runner::DownloadContentVerdict;
+    using namespace std::string_literals;
+    fs::create_directories(directory);
+    const auto verdict =
+        [&](const std::string &bytes, const std::string &name, std::string_view content_type = {})
+    {
+        std::ofstream(directory / "body", std::ios::binary) << bytes;
+        return alfs::runner::check_downloaded_content(directory / "body", name, content_type)
+            .verdict;
+    };
+    std::string tar_header(512, '\0');
+    tar_header.replace(257, 6, "ustar\0"s);
+    require(verdict("\xFD\x37\x7A\x58\x5A\x00rest"s, "a.tar.xz") == DownloadContentVerdict::Ok &&
+                verdict("\x1F\x8B\x08rest", "a.tgz") == DownloadContentVerdict::Ok &&
+                verdict("BZh91AY", "a.tar.bz2") == DownloadContentVerdict::Ok &&
+                verdict("\x28\xB5\x2F\xFDrest", "a.tar.zst") == DownloadContentVerdict::Ok &&
+                verdict("PK\x03\x04rest", "a.ZIP") == DownloadContentVerdict::Ok &&
+                verdict(tar_header, "a.tar") == DownloadContentVerdict::Ok,
+            "Every known archive signature should be accepted for an archive name");
+    require(verdict("Not Found\n", "a.tar.xz") == DownloadContentVerdict::NotArchive &&
+                verdict("\x1F", "a.tar.gz") == DownloadContentVerdict::NotArchive,
+            "An archive name without an archive signature should be rejected");
+    require(verdict("\xEF\xBB\xBF <?xml version=\"1.0\"?>\n<!-- x -->\n<HTML>", "a.tar.gz") ==
+                DownloadContentVerdict::Html,
+            "An HTML page behind a BOM, XML declaration, and comment should be named as such");
+    require(verdict("diff -Naur a b\n", "fix.patch", "text/plain") == DownloadContentVerdict::Ok &&
+                verdict("diff -Naur a b\n", "fix.patch", "Text/HTML; charset=utf-8") ==
+                    DownloadContentVerdict::Html &&
+                verdict("<?xml version=\"1.0\"?><!DOCTYPE html>", "fix.patch") ==
+                    DownloadContentVerdict::Html &&
+                verdict("<html></html>", "manual.html", "text/html") ==
+                    DownloadContentVerdict::Ok &&
+                verdict("<htmlish", "notes.txt", "text/htmlx") == DownloadContentVerdict::Ok,
+            "A non-archive should be rejected only for an HTML type or an HTML start");
+}
+
+/// @brief Checks that a mirror's non-archive or HTML body falls back to upstream.
+///
+/// @param test_root Scratch directory.
+/// @throws std::runtime_error If an assertion fails.
+void test_rejected_download_content(const fs::path &test_root)
+{
+    test_download_content_rules(test_root / "content-rules");
+    const fs::path fixtures = test_root / "content-fixtures";
+    fs::create_directories(fixtures / "mirror");
+    fs::create_directories(fixtures / "upstream");
+    create_source_archive(fixtures / "upstream", "content-source", "content-source.tar.gz", "-czf");
+    std::ofstream(fixtures / "mirror" / "content-source.tar.gz") << "Not Found\n";
+    std::ofstream(fixtures / "upstream" / "fix.patch") << "--- a\n+++ b\n";
+    std::ofstream(fixtures / "mirror" / "fix.patch")
+        << "<?xml version=\"1.0\"?>\n<!-- mirror -->\n<html><body>moved</body></html>\n";
+
+    auto package = make_host_package("test:content-check");
+    const std::string upstream = "file://" + (fixtures / "upstream").string() + "/";
+    package.artifacts.push_back(
+        {upstream + "content-source.tar.gz", "content-source.tar.gz", "", "", false});
+    package.artifacts.push_back({upstream + "fix.patch", "fix.patch", "", "", false});
+    package.steps.push_back({alfs::core::CommandRole::Build,
+                             {"test -f README && grep -q '+++ b' \"$LFS/sources/fix.patch\""},
+                             false});
+    alfs::runner::BuildOptions mirrored;
+    mirrored.mirrors.emplace(upstream, "file://" + (fixtures / "mirror").string() + "/");
+    std::string output;
+    require(run_quiet(test_root / "content-mirror", package, mirrored, output),
+            "A mirror body that fails the content check should fall back to upstream");
+    require(output.find("Unable to download content-source.tar.gz: the download is not an "
+                        "archive") != std::string::npos &&
+                output.find("Unable to download fix.patch: server sent an HTML page") !=
+                    std::string::npos,
+            "The rejected mirror bodies should be reported before the fallback");
 }
 } // namespace
 
@@ -1959,6 +2038,7 @@ int main()
     test_optional_debug_symbol_stripping(temp_root);
     test_temp_system_snapshot_after_chroot_setup(temp_root);
     test_zero_byte_sources(temp_root);
+    test_rejected_download_content(temp_root);
 
     fs::remove_all(temp_root);
     std::cout << "Source artifact lifecycle test passed!\n";
