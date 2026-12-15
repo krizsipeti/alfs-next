@@ -170,6 +170,8 @@ add_library(alfs_tui STATIC
     src/tui/BuildPreflight.cpp
     src/tui/CommandForm.cpp
     src/tui/RunHistory.cpp
+    src/tui/LogViewer.cpp
+    src/tui/LogViewerView.cpp
     src/tui/SavedDefaults.cpp
     src/tui/Workflow.cpp
     src/tui/ScrollWindow.cpp

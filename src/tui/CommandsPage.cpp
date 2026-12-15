@@ -122,7 +122,16 @@ CommandsPage::~CommandsPage() = default;
 
 bool CommandsPage::editing() const
 {
-    return editing_ || picking_;
+    return editing_ || picking_ || log_prompting();
+}
+
+/// @brief Tells whether a log view's search prompt is open (dashboard or run history).
+/// @return True while a search term is typed.
+/// @throws None.
+bool CommandsPage::log_prompting() const
+{
+    return (show_dashboard_ && dashboard_ && dashboard_->log_prompting()) ||
+           (show_history_ && show_history_log_ && history_log_.prompting());
 }
 
 bool CommandsPage::offers_attach() const
@@ -152,6 +161,14 @@ bool CommandsPage::job_running() const
 
 bool CommandsPage::handle_event(const Event &event)
 {
+    if (event.is_mouse() && show_dashboard_)
+    {
+        return handle_dashboard_key(event);
+    }
+    if (event.is_mouse() && show_history_ && show_history_log_)
+    {
+        return handle_history_log_key(event);
+    }
     if (event == Event::Custom || event.is_mouse())
     {
         return false;
@@ -172,7 +189,7 @@ bool CommandsPage::handle_event(const Event &event)
     {
         return handle_confirm_key(event);
     }
-    if (is_global_key(event))
+    if (is_global_key(event) && !log_prompting())
     {
         return false;
     }

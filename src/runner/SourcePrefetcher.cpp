@@ -190,15 +190,23 @@ bool copy_atomically(const std::filesystem::path &source, const std::filesystem:
 /// @param url Candidate download URL.
 /// @param part_path Temporary file receiving the transfer.
 /// @param prefetch Prefetch options with the retry count and connect timeout.
-/// @return True when the transfer succeeded.
+/// @return Empty when the transfer delivered a non-empty file; otherwise the reason
+///         (the libcurl error, or an empty body with its HTTP status).
 /// @throws std::runtime_error If libcurl cannot be initialized.
-bool download_candidate(const std::string &url, const std::filesystem::path &part_path,
-                        const PrefetchOptions &prefetch)
+std::string download_candidate(const std::string &url, const std::filesystem::path &part_path,
+                               const PrefetchOptions &prefetch)
 {
     HttpDownloadOptions options;
     options.connect_timeout_seconds = prefetch.download_timeout;
     options.retries = prefetch.download_retries;
-    return http_download(url, part_path, options).ok;
+    const HttpDownloadResult result = http_download(url, part_path, options);
+    if (!result.ok)
+        return result.error.empty() ? "download failed" : result.error;
+    std::error_code size_error;
+    if (std::filesystem::file_size(part_path, size_error) == 0 && !size_error)
+        return "the server sent an empty body (HTTP " + std::to_string(result.http_code) +
+               ", 0 bytes)";
+    return {};
 }
 
 /// @brief Clamps a requested worker count into the supported range.
@@ -327,24 +335,24 @@ ArtifactOutcome stage_artifact(const PrefetchOptions &options, const core::Sourc
         const std::filesystem::path part_path = unique_temporary_path(destination);
         log_message(options, console_mutex,
                     "[PREFETCH] Downloading " + artifact.filename + " from " + candidate);
-        bool downloaded = false;
+        std::string problem;
         try
         {
-            downloaded = download_candidate(candidate, part_path, options) &&
-                         std::filesystem::is_regular_file(part_path) &&
-                         artifact_checksum_matches(artifact, part_path);
+            problem = download_candidate(candidate, part_path, options);
+            if (problem.empty() && !artifact_checksum_matches(artifact, part_path))
+                problem = "checksum mismatch";
         }
         catch (const std::exception &error)
         {
-            log_message(options, console_mutex, std::string("[PREFETCH] ") + error.what(), true);
-            downloaded = false;
+            problem = error.what();
         }
 
-        if (!downloaded)
+        if (!problem.empty())
         {
             remove_if_present(part_path);
-            log_message(options, console_mutex,
-                        "[PREFETCH] Candidate failed for " + artifact.filename + ": " + candidate);
+            std::string failure = "[PREFETCH] Candidate failed for " + artifact.filename;
+            failure.append(": ").append(candidate).append(" (").append(problem).append(")");
+            log_message(options, console_mutex, failure);
             continue;
         }
 
@@ -373,11 +381,14 @@ ArtifactOutcome stage_artifact(const PrefetchOptions &options, const core::Sourc
 ///
 /// @param artifact Artifact describing the expected hash algorithm and digest.
 /// @param path Local file to verify.
-/// @return True when the checksum is absent or matches the file contents.
+/// @return True when the file is not empty and the checksum is absent or matches.
 /// @throws None.
 bool artifact_checksum_matches(const core::SourceArtifact &artifact,
                                const std::filesystem::path &path)
 {
+    std::error_code size_error;
+    if (std::filesystem::file_size(path, size_error) == 0 || size_error)
+        return false;
     if (artifact.checksum.empty())
         return true;
     try

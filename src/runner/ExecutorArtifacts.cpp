@@ -87,15 +87,50 @@ std::string file_digest(const std::filesystem::path &path, const std::string &al
     return result.str();
 }
 
-void verify_artifact_checksum(const core::SourceArtifact &artifact,
-                              const std::filesystem::path &path)
+/// @brief Explains why a local file cannot serve as the source of its artifacts.
+///
+/// @details A zero-byte file is never a usable source, even when an artifact
+/// records no checksum: it is what an interrupted copy or an empty HTTP body
+/// leaves behind.
+///
+/// @param references Artifacts that share the file name.
+/// @param path Local file to check.
+/// @return Empty when the file is usable; otherwise the reason it is not.
+/// @throws std::runtime_error If the checksum algorithm is unsupported.
+std::string source_file_problem(const std::vector<const core::SourceArtifact *> &references,
+                                const std::filesystem::path &path)
 {
-    if (artifact.checksum.empty())
-        return;
-    const std::string actual = file_digest(path, artifact.hash_algo);
-    if (detail::lowercase(actual) != detail::lowercase(artifact.checksum))
-        throw std::runtime_error("Checksum mismatch for " + artifact.filename + ": expected " +
-                                 artifact.checksum + ", got " + actual + ".");
+    std::error_code size_error;
+    const auto size = std::filesystem::file_size(path, size_error);
+    if (size_error)
+        return "cannot read its size: " + size_error.message();
+    if (size == 0)
+        return "the file is empty (0 bytes)";
+    for (const core::SourceArtifact *artifact : references)
+    {
+        if (artifact->checksum.empty())
+            continue;
+        const std::string actual = file_digest(path, artifact->hash_algo);
+        if (detail::lowercase(actual) != detail::lowercase(artifact->checksum))
+            return "checksum mismatch: expected " + artifact->checksum + ", got " + actual;
+    }
+    return {};
+}
+
+/// @brief Describes a finished transfer that delivered no bytes.
+///
+/// @param part_path File the transfer wrote.
+/// @param http_code HTTP status of the transfer, or 0 for other protocols.
+/// @return Empty when the file has content; otherwise the error text.
+/// @throws None.
+std::string empty_download_error(const std::filesystem::path &part_path, long http_code)
+{
+    std::error_code size_error;
+    if (std::filesystem::file_size(part_path, size_error) != 0 || size_error)
+        return {};
+    if (http_code > 0)
+        return "the server sent an empty body (HTTP " + std::to_string(http_code) + ", 0 bytes)";
+    return "the download was empty (0 bytes)";
 }
 
 /// @brief Generates a process- and thread-unique temporary path beside a cache entry.
@@ -506,6 +541,14 @@ void download_artifact(const core::PackageNode &node, const core::SourceArtifact
             last_http_code = 403;
             last_error = "server returned an HTML challenge or landing page instead of an archive";
         }
+        bool empty_body = false;
+        if (!html_landing_page && last_code == CURLE_OK && output)
+        {
+            last_error = empty_download_error(part_path, last_http_code);
+            empty_body = !last_error.empty();
+            if (empty_body)
+                last_code = CURLE_GOT_NOTHING;
+        }
 
         if (last_code == CURLE_OK && output)
         {
@@ -543,7 +586,7 @@ void download_artifact(const core::PackageNode &node, const core::SourceArtifact
             return;
         }
 
-        if (!html_landing_page)
+        if (!html_landing_page && !empty_body)
         {
             if (last_code == CURLE_OK && !output)
                 last_error = "Failed while writing downloaded file " + part_path.string();
@@ -593,8 +636,9 @@ void download_artifact(const core::PackageNode &node, const core::SourceArtifact
                 user_agent_index == 1 || user_agent_index == 2
                     ? "browser"
                     : (user_agent_index == 0 ? "Wget" : "curl");
-            const std::string retry_reason =
-                last_http_code > 0 ? "HTTP " + std::to_string(last_http_code) : last_error;
+            const std::string retry_reason = last_http_code > 0 && !empty_body
+                                                 ? "HTTP " + std::to_string(last_http_code)
+                                                 : last_error;
             {
                 std::lock_guard lock(output_mutex);
                 std::cout << "[FETCH] Retrying " << artifact.filename << " after " << retry_reason
@@ -692,303 +736,335 @@ select_primary_archive(const core::PackageNode &node,
     return fallback;
 }
 
+namespace
+{
+/// @brief Source artifacts of one package grouped by their file name.
+using ArtifactReferences = std::map<std::string, std::vector<const core::SourceArtifact *>>;
+
+/// @brief Shared state of one package's parallel source downloads.
+class DownloadBatch
+{
+public:
+    /// @brief Starts a batch with no finished downloads.
+    /// @param batch_node Package whose sources are downloaded.
+    /// @param batch_options Build options with mirrors, cache, and retries.
+    /// @param batch_references Artifacts keyed by file name.
+    /// @param batch_total Number of downloads in the batch.
+    /// @throws None.
+    DownloadBatch(const core::PackageNode &batch_node, const BuildOptions &batch_options,
+                  const ArtifactReferences &batch_references, std::size_t batch_total)
+        : node(batch_node)
+        , options(batch_options)
+        , references(batch_references)
+        , total(batch_total)
+    {
+    }
+
+    const core::PackageNode &node;
+    const BuildOptions &options;
+    const ArtifactReferences &references;
+    std::size_t total;
+    std::mutex output_mutex;
+    std::atomic_size_t completed{0};
+};
+
+/// @brief Groups a package's artifacts by file name and rejects unsafe names.
+///
+/// @param node Package whose artifacts are grouped.
+/// @return Artifacts with a file name, keyed by that name.
+/// @throws std::runtime_error If a file name contains `..` or `/`.
+ArtifactReferences collect_artifact_references(const core::PackageNode &node)
+{
+    ArtifactReferences references;
+    for (const core::SourceArtifact &artifact : node.artifacts)
+    {
+        if (artifact.filename.empty())
+            continue;
+        if (artifact.filename.find("..") != std::string::npos ||
+            artifact.filename.find('/') != std::string::npos)
+            throw std::runtime_error("Unsafe source artifact filename: " + artifact.filename);
+        references[artifact.filename].push_back(&artifact);
+    }
+    return references;
+}
+
+/// @brief Deletes an unusable source or cache file.
+///
+/// @param path File to delete.
+/// @param what Description used in the error, such as "cached source".
+/// @throws std::runtime_error If the file cannot be removed.
+void remove_unusable_file(const std::filesystem::path &path, std::string_view what)
+{
+    std::error_code remove_error;
+    std::filesystem::remove_all(path, remove_error);
+    if (remove_error)
+        throw std::runtime_error("Unable to remove invalid " + std::string(what) + " " +
+                                 path.string() + ": " + remove_error.message());
+}
+
+/// @brief Keeps a usable file already in the sources directory, or drops a bad one.
+///
+/// @details A bad file is deleted only when a download URL can replace it; a file
+/// placed by hand without a URL is kept and the package fails.
+///
+/// @param filename Artifact file name.
+/// @param references Artifacts sharing the file name.
+/// @param options Build options naming the sources directory.
+/// @return True when the existing file is usable.
+/// @throws std::runtime_error If the entry is not a regular file, cannot be removed, or is
+/// unusable without a download URL.
+bool keep_existing_source(const std::string &filename,
+                          const std::vector<const core::SourceArtifact *> &references,
+                          const BuildOptions &options)
+{
+    const std::filesystem::path destination = options.sources_dir / filename;
+    if (!std::filesystem::exists(destination))
+        return false;
+    if (!std::filesystem::is_regular_file(destination))
+        throw std::runtime_error("Source artifact is not a regular file: " + destination.string());
+    const std::string problem = source_file_problem(references, destination);
+    if (problem.empty())
+        return true;
+    if (std::ranges::none_of(references, [](const core::SourceArtifact *artifact)
+                             { return !artifact->url.empty(); }))
+        throw std::runtime_error("Unusable source " + filename + " (" + problem +
+                                 ") and no download URL to fetch it again");
+    remove_unusable_file(destination, "source");
+    std::cout << "[SOURCE] Removed unusable " << filename << " (" << problem
+              << "); fetching it again\n"
+              << std::flush;
+    return false;
+}
+
+/// @brief Copies a usable `source_cache_dir` entry into the sources directory.
+///
+/// @param filename Artifact file name.
+/// @param references Artifacts sharing the file name.
+/// @param options Build options naming both directories.
+/// @return True when the prefetched copy was used.
+/// @throws std::runtime_error If copying fails.
+bool use_prefetched_source(const std::string &filename,
+                           const std::vector<const core::SourceArtifact *> &references,
+                           const BuildOptions &options)
+{
+    if (options.source_cache_dir.empty())
+        return false;
+    const std::filesystem::path prefetched_path = options.source_cache_dir / filename;
+    std::error_code prefetched_error;
+    if (!std::filesystem::is_regular_file(prefetched_path, prefetched_error) || prefetched_error)
+        return false;
+    const std::string problem = source_file_problem(references, prefetched_path);
+    if (!problem.empty())
+    {
+        std::cout << "[CACHE] Ignoring unusable prefetched " << filename << " (" << problem << ")\n"
+                  << std::flush;
+        return false;
+    }
+    const std::filesystem::path destination = options.sources_dir / filename;
+    copy_file_atomically(prefetched_path, destination, destination.string() + ".part");
+    std::cout << "[CACHE] Using prefetched " << filename << '\n' << std::flush;
+    return true;
+}
+
+/// @brief Copies a usable download-cache entry in, or deletes an unusable one.
+///
+/// @param filename Artifact file name.
+/// @param references Artifacts sharing the file name.
+/// @param options Build options naming the cache and sources directories.
+/// @return True when the cached copy was used.
+/// @throws std::runtime_error If the cache entry cannot be inspected, removed, or copied.
+bool use_cached_source(const std::string &filename,
+                       const std::vector<const core::SourceArtifact *> &references,
+                       const BuildOptions &options)
+{
+    if (options.cache_dir.empty())
+        return false;
+    const std::filesystem::path cache_path = options.cache_dir / filename;
+    std::error_code status_error;
+    const auto status = std::filesystem::symlink_status(cache_path, status_error);
+    if (status_error && status_error != std::errc::no_such_file_or_directory)
+        throw std::runtime_error("Unable to inspect cached source " + cache_path.string() + ": " +
+                                 status_error.message());
+    if (status_error || status.type() == std::filesystem::file_type::not_found)
+        return false;
+
+    std::error_code regular_error;
+    std::string problem;
+    if (!std::filesystem::is_regular_file(cache_path, regular_error))
+        problem = regular_error ? regular_error.message() : "cached entry is not a regular file";
+    else
+        problem = source_file_problem(references, cache_path);
+    if (!problem.empty())
+    {
+        remove_unusable_file(cache_path, "cached source");
+        std::cout << "[CACHE] Invalid cached " << filename << " (" << problem
+                  << "); downloading fresh\n"
+                  << std::flush;
+        return false;
+    }
+    const std::filesystem::path destination = options.sources_dir / filename;
+    copy_file_atomically(cache_path, destination, destination.string() + ".part");
+    std::cout << "[CACHE] Using cached " << filename << "\n" << std::flush;
+    return true;
+}
+
+/// @brief Downloads one artifact, trying each mirror and then upstream until a file is usable.
+///
+/// @details A transfer that fails, delivers an empty body, or fails its checksum
+/// moves on to the next candidate URL. The usable file is copied into the
+/// download cache and renamed into the sources directory.
+///
+/// @param batch Shared download state of the package.
+/// @param filename Artifact file name.
+/// @throws std::runtime_error Naming every candidate's failure when none was usable.
+void fetch_missing_artifact(DownloadBatch &batch, const std::string &filename)
+{
+    const auto &references = batch.references.at(filename);
+    const auto source = std::ranges::find_if(references, [](const core::SourceArtifact *artifact)
+                                             { return !artifact->url.empty(); });
+    if (source == references.end())
+        throw std::runtime_error("Missing source file with no download URL: " + filename);
+    const std::filesystem::path destination = batch.options.sources_dir / filename;
+    const std::filesystem::path part_path = destination.string() + ".part";
+    const std::vector<std::string> urls =
+        resolve_artifact_urls((*source)->url, batch.options.mirrors);
+    std::string failures;
+    for (const std::string &url : urls)
+    {
+        std::string problem;
+        try
+        {
+            download_artifact(batch.node, **source, url, part_path, batch.output_mutex,
+                              batch.completed, batch.total, batch.options);
+            problem = source_file_problem(references, part_path);
+        }
+        catch (const std::runtime_error &error)
+        {
+            problem = error.what();
+        }
+        if (problem.empty())
+        {
+            if (!batch.options.cache_dir.empty())
+            {
+                const std::filesystem::path cache_path = batch.options.cache_dir / filename;
+                copy_file_atomically(part_path, cache_path,
+                                     unique_cache_temporary_path(cache_path));
+            }
+            std::error_code rename_error;
+            std::filesystem::rename(part_path, destination, rename_error);
+            if (rename_error)
+                throw std::runtime_error("Unable to place downloaded source " + filename + ": " +
+                                         rename_error.message());
+            return;
+        }
+        std::error_code remove_error;
+        std::filesystem::remove(part_path, remove_error);
+        failures.append(failures.empty() ? "" : "; ").append(url).append(": ").append(problem);
+        if (&url != &urls.back())
+        {
+            const std::scoped_lock lock(batch.output_mutex);
+            std::cout << "[FETCH] " << filename << " from " << url << " is unusable (" << problem
+                      << "); trying the next URL\n"
+                      << std::flush;
+        }
+    }
+    throw std::runtime_error("No usable download for " + filename + " (" + failures + ").");
+}
+
+/// @brief Downloads the missing artifacts with up to four parallel workers.
+///
+/// @param batch Shared download state of the package.
+/// @param missing File names to download.
+/// @throws The first worker failure, after removing every partial download.
+void run_download_batch(DownloadBatch &batch, const std::vector<std::string> &missing)
+{
+    std::atomic_size_t next_artifact{0};
+    std::mutex failure_mutex;
+    std::exception_ptr download_failure;
+    const auto worker = [&]
+    {
+        while (true)
+        {
+            {
+                const std::scoped_lock lock(failure_mutex);
+                if (download_failure)
+                    return;
+            }
+            const std::size_t index = next_artifact.fetch_add(1);
+            if (index >= missing.size())
+                return;
+            try
+            {
+                fetch_missing_artifact(batch, missing[index]);
+            }
+            catch (...)
+            {
+                const std::scoped_lock lock(failure_mutex);
+                if (!download_failure)
+                    download_failure = std::current_exception();
+                return;
+            }
+        }
+    };
+    std::vector<std::thread> workers;
+    const std::size_t worker_count = std::min(kMaxPackageDownloadWorkers, missing.size());
+    workers.reserve(worker_count);
+    for (std::size_t worker_index = 0; worker_index < worker_count; ++worker_index)
+        workers.emplace_back(worker);
+    for (std::thread &thread : workers)
+        thread.join();
+    if (!download_failure)
+        return;
+    for (const std::string &filename : missing)
+    {
+        std::error_code remove_error;
+        std::filesystem::remove(batch.options.sources_dir / (filename + ".part"), remove_error);
+    }
+    std::rethrow_exception(download_failure);
+}
+} // namespace
+
 /// @brief Verifies, restores, or downloads only the artifacts needed by one package.
 ///
-/// Existing files are checksum-verified, verified `source_cache_dir` entries are
-/// copied in before the persistent download cache is consulted, and remaining
-/// artifacts are fetched concurrently. Each download tries mirror prefixes from
-/// `BuildOptions::mirrors` first and falls back to the recorded upstream URL.
+/// Usable files already in the sources directory are kept; unusable ones (empty
+/// or checksum-invalid) are deleted and fetched again. Usable `source_cache_dir`
+/// entries are copied in before the persistent download cache is consulted, and
+/// unusable download-cache entries are deleted. Remaining artifacts are fetched
+/// concurrently; each tries mirror prefixes from `BuildOptions::mirrors` first
+/// and falls back to the recorded upstream URL, and an empty or checksum-invalid
+/// download moves on to the next URL.
 ///
 /// @param node Package whose source artifacts must be prepared before sandbox execution.
 /// @param options Normalized source, cache, and mirror settings for this build.
 /// @return None.
-/// @throws std::runtime_error If filenames are unsafe, checksums fail, or source
-/// preparation fails.
+/// @throws std::runtime_error If filenames are unsafe, no candidate URL gives a
+/// usable file, or source preparation fails.
 void prepare_node_artifacts(const core::PackageNode &node, const BuildOptions &options)
 {
-    std::map<std::string, std::vector<const core::SourceArtifact *>> artifact_references;
-    for (const core::SourceArtifact &artifact : node.artifacts)
-    {
-        if (artifact.filename.empty())
-        {
-            continue;
-        }
-        if (artifact.filename.find("..") != std::string::npos ||
-            artifact.filename.find('/') != std::string::npos)
-        {
-            throw std::runtime_error("Unsafe source artifact filename: " + artifact.filename);
-        }
-        artifact_references[artifact.filename].push_back(&artifact);
-    }
-
+    const ArtifactReferences references = collect_artifact_references(node);
     std::vector<std::string> missing_artifacts;
-    for (const auto &[filename, references] : artifact_references)
+    for (const auto &[filename, group] : references)
     {
-        const std::filesystem::path destination = options.sources_dir / filename;
-        if (std::filesystem::exists(destination))
-        {
-            if (!std::filesystem::is_regular_file(destination))
-            {
-                throw std::runtime_error("Source artifact is not a regular file: " +
-                                         destination.string());
-            }
-            for (const core::SourceArtifact *artifact : references)
-            {
-                verify_artifact_checksum(*artifact, destination);
-            }
+        if (keep_existing_source(filename, group, options) ||
+            use_prefetched_source(filename, group, options) ||
+            use_cached_source(filename, group, options))
             continue;
-        }
-
-        if (!options.source_cache_dir.empty())
-        {
-            const std::filesystem::path prefetched_path = options.source_cache_dir / filename;
-            std::error_code prefetched_error;
-            const bool prefetched_exists =
-                std::filesystem::is_regular_file(prefetched_path, prefetched_error) &&
-                !prefetched_error;
-            if (prefetched_exists)
-            {
-                std::string invalid_reason;
-                try
-                {
-                    for (const core::SourceArtifact *artifact : references)
-                    {
-                        verify_artifact_checksum(*artifact, prefetched_path);
-                    }
-                }
-                catch (const std::runtime_error &error)
-                {
-                    invalid_reason = error.what();
-                }
-
-                if (invalid_reason.empty())
-                {
-                    copy_file_atomically(prefetched_path, destination,
-                                         destination.string() + ".part");
-                    std::cout << "[CACHE] Using prefetched " << filename << '\n' << std::flush;
-                    continue;
-                }
-                std::cout << "[CACHE] Ignoring checksum-invalid prefetched " << filename << " ("
-                          << invalid_reason << ")\n"
-                          << std::flush;
-            }
-        }
-
-        if (!options.cache_dir.empty())
-        {
-            const std::filesystem::path cache_path = options.cache_dir / filename;
-            std::error_code cache_status_error;
-            const auto cache_status =
-                std::filesystem::symlink_status(cache_path, cache_status_error);
-            if (cache_status_error && cache_status_error != std::errc::no_such_file_or_directory)
-            {
-                throw std::runtime_error("Unable to inspect cached source " + cache_path.string() +
-                                         ": " + cache_status_error.message());
-            }
-
-            const bool cache_entry_exists =
-                !cache_status_error && cache_status.type() != std::filesystem::file_type::not_found;
-            if (cache_entry_exists)
-            {
-                std::string invalid_reason;
-                std::error_code regular_file_error;
-                if (!std::filesystem::is_regular_file(cache_path, regular_file_error))
-                {
-                    invalid_reason = regular_file_error ? regular_file_error.message()
-                                                        : "cached entry is not a regular file";
-                }
-                else
-                {
-                    try
-                    {
-                        for (const core::SourceArtifact *artifact : references)
-                        {
-                            verify_artifact_checksum(*artifact, cache_path);
-                        }
-                    }
-                    catch (const std::runtime_error &error)
-                    {
-                        invalid_reason = error.what();
-                    }
-                }
-
-                if (!invalid_reason.empty())
-                {
-                    std::error_code remove_error;
-                    std::filesystem::remove_all(cache_path, remove_error);
-                    if (remove_error)
-                    {
-                        throw std::runtime_error("Unable to remove invalid cached source " +
-                                                 cache_path.string() + ": " +
-                                                 remove_error.message());
-                    }
-                    std::cout << "[CACHE] Invalid cached " << filename << " (" << invalid_reason
-                              << "); downloading fresh\n"
-                              << std::flush;
-                }
-                else
-                {
-                    copy_file_atomically(cache_path, destination, destination.string() + ".part");
-                    std::cout << "[CACHE] Using cached " << filename << "\n" << std::flush;
-                    continue;
-                }
-            }
-        }
-
-        const auto source_reference = std::find_if(references.begin(), references.end(),
-                                                   [](const core::SourceArtifact *artifact)
-                                                   { return !artifact->url.empty(); });
-        if (source_reference == references.end())
-        {
+        if (std::ranges::none_of(group, [](const core::SourceArtifact *artifact)
+                                 { return !artifact->url.empty(); }))
             throw std::runtime_error("Missing source file with no download URL: " + filename);
-        }
-
         missing_artifacts.push_back(filename);
-        const std::filesystem::path part_path = destination.string() + ".part";
+        const std::filesystem::path part_path = options.sources_dir / (filename + ".part");
         std::error_code remove_error;
         std::filesystem::remove(part_path, remove_error);
         if (remove_error)
-        {
             throw std::runtime_error("Unable to remove stale download " + part_path.string() +
                                      ": " + remove_error.message());
-        }
     }
-
     if (missing_artifacts.empty())
-    {
         return;
-    }
-
     ensure_curl_initialized();
-    std::atomic_size_t next_artifact{0};
-    std::atomic_size_t completed_count{0};
-    std::mutex download_output_mutex;
-    std::mutex failure_mutex;
-    std::exception_ptr download_failure;
-    const size_t worker_count = std::min<size_t>(4, missing_artifacts.size());
-    std::vector<std::thread> workers;
-    workers.reserve(worker_count);
-    for (size_t worker_index = 0; worker_index < worker_count; ++worker_index)
-    {
-        workers.emplace_back(
-            [&]
-            {
-                while (true)
-                {
-                    {
-                        std::lock_guard lock(failure_mutex);
-                        if (download_failure)
-                        {
-                            return;
-                        }
-                    }
-                    const size_t index = next_artifact.fetch_add(1);
-                    if (index >= missing_artifacts.size())
-                    {
-                        return;
-                    }
-
-                    const std::string &filename = missing_artifacts[index];
-                    const auto &references = artifact_references.at(filename);
-                    const auto source_reference =
-                        std::find_if(references.begin(), references.end(),
-                                     [](const core::SourceArtifact *artifact)
-                                     { return !artifact->url.empty(); });
-                    const std::filesystem::path destination = options.sources_dir / filename;
-                    const std::filesystem::path part_path = destination.string() + ".part";
-                    try
-                    {
-                        if (source_reference == references.end())
-                        {
-                            throw std::runtime_error("Missing source file with no download URL: " +
-                                                     filename);
-                        }
-                        const std::vector<std::string> candidate_urls =
-                            resolve_artifact_urls((*source_reference)->url, options.mirrors);
-                        std::string last_candidate_error;
-                        bool downloaded_any_candidate = false;
-                        for (const std::string &candidate_url : candidate_urls)
-                        {
-                            try
-                            {
-                                download_artifact(node, **source_reference, candidate_url,
-                                                  part_path, download_output_mutex, completed_count,
-                                                  missing_artifacts.size(), options);
-                                downloaded_any_candidate = true;
-                                break;
-                            }
-                            catch (const std::runtime_error &candidate_error)
-                            {
-                                last_candidate_error = candidate_error.what();
-                                std::error_code remove_error;
-                                std::filesystem::remove(part_path, remove_error);
-                                if (candidate_url != candidate_urls.back())
-                                {
-                                    std::lock_guard lock(download_output_mutex);
-                                    std::cout << "[FETCH] Mirror failed for " << filename
-                                              << "; retrying upstream URL\n"
-                                              << std::flush;
-                                }
-                            }
-                        }
-                        if (!downloaded_any_candidate)
-                        {
-                            throw std::runtime_error(last_candidate_error.empty()
-                                                         ? "Unable to download " + filename + "."
-                                                         : last_candidate_error);
-                        }
-                        if (!std::filesystem::is_regular_file(part_path))
-                        {
-                            throw std::runtime_error(
-                                "Download did not produce a regular source file: " +
-                                part_path.string());
-                        }
-                        for (const core::SourceArtifact *artifact : references)
-                        {
-                            verify_artifact_checksum(*artifact, part_path);
-                        }
-                        if (!options.cache_dir.empty())
-                        {
-                            const std::filesystem::path cache_path = options.cache_dir / filename;
-                            copy_file_atomically(part_path, cache_path,
-                                                 unique_cache_temporary_path(cache_path));
-                        }
-                        std::error_code rename_error;
-                        std::filesystem::rename(part_path, destination, rename_error);
-                        if (rename_error)
-                        {
-                            throw std::runtime_error("Unable to place downloaded source " +
-                                                     filename + ": " + rename_error.message());
-                        }
-                    }
-                    catch (...)
-                    {
-                        std::error_code remove_error;
-                        std::filesystem::remove(part_path, remove_error);
-                        std::lock_guard lock(failure_mutex);
-                        if (!download_failure)
-                        {
-                            download_failure = std::current_exception();
-                        }
-                        return;
-                    }
-                }
-            });
-    }
-    for (std::thread &worker : workers)
-    {
-        worker.join();
-    }
-
-    if (download_failure)
-    {
-        for (const std::string &filename : missing_artifacts)
-        {
-            std::error_code remove_error;
-            std::filesystem::remove(options.sources_dir / (filename + ".part"), remove_error);
-        }
-        std::rethrow_exception(download_failure);
-    }
+    DownloadBatch batch{node, options, references, missing_artifacts.size()};
+    run_download_batch(batch, missing_artifacts);
 }
 } // namespace detail
 

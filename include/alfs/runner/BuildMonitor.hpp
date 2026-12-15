@@ -113,6 +113,10 @@ struct BuildView
     /// @brief Last failed package and its log.
     std::string failed_node;
     std::string failed_log;
+    /// @brief Phase of the failure (`sources` when its sources could not be prepared,
+    ///        empty for a failed command) and the reason the runner reported.
+    std::string failed_phase;
+    std::string failed_error;
     /// @brief Exit code from `finished`.
     std::optional<int> exit_code;
     /// @brief Last `error` message.
@@ -176,5 +180,17 @@ private:
 /// @return `running`, `finished`, `stopped`, `failed`, `interrupted`, or `no build`.
 /// @throws None.
 [[nodiscard]] std::string build_state_name(BuildRunState state);
+
+/// @brief Says in one sentence where a failed build stopped.
+///
+/// @details Names the failed package and its place in the plan
+/// (`Failed preparing sources for blfs:keyutils (package 131/397)` or
+/// `blfs:gcc failed (package 40/397)`). Without a failed package it tells
+/// whether any package had finished and adds the build's last error.
+///
+/// @param view Followed build.
+/// @return The sentence, without a final period.
+/// @throws None.
+[[nodiscard]] std::string describe_build_failure(const BuildView &view);
 
 } // namespace alfs::runner

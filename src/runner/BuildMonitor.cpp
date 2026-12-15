@@ -209,6 +209,8 @@ void BuildMonitor::apply_package_event(const std::string &type, const nlohmann::
         package->status = PackageRunStatus::Failed;
         view_.failed_node = id;
         view_.failed_log = package->log;
+        view_.failed_phase = event.value("phase", std::string{});
+        view_.failed_error = event.value("error", std::string{});
         return;
     }
     package->status = PackageRunStatus::Done;
@@ -265,6 +267,37 @@ const char *package_status_icon(PackageRunStatus status)
     default:
         return "·";
     }
+}
+
+std::string describe_build_failure(const BuildView &view)
+{
+    const auto failed = std::ranges::find(view.packages, view.failed_node, &MonitoredPackage::id);
+    const std::size_t total = view.total > 0 ? view.total : view.packages.size();
+    if (!view.failed_node.empty())
+    {
+        std::string place;
+        if (failed != view.packages.end())
+        {
+            const auto index = static_cast<std::size_t>(failed - view.packages.begin()) + 1;
+            place = " (package " + std::to_string(index) + "/" + std::to_string(total) + ")";
+        }
+        if (view.failed_phase == "sources")
+            return "Failed preparing sources for " + view.failed_node + place;
+        return view.failed_node + " failed" + place;
+    }
+    const auto finished =
+        std::ranges::count_if(view.packages,
+                              [](const MonitoredPackage &package)
+                              {
+                                  return package.status == PackageRunStatus::Done ||
+                                         package.status == PackageRunStatus::Skipped;
+                              });
+    std::string sentence = finished == 0 ? std::string("The build failed before its first package")
+                                         : "The build failed after " + std::to_string(finished) +
+                                               " of " + std::to_string(total) + " packages";
+    if (!view.error.empty())
+        sentence += ": " + view.error;
+    return sentence;
 }
 
 std::string build_state_name(BuildRunState state)

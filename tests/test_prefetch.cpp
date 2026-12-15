@@ -670,11 +670,19 @@ void test_mirror_fallback(const fs::path &root)
         std::string name;
         std::string mirror_status_line;
         std::string mirror_body;
+        bool with_checksum = true;
     };
 
+    // An empty 200 body must be refused even for an artifact without a checksum.
     const std::vector<Scenario> scenarios = {
-        {"http-404", "HTTP/1.1 404 Not Found", ""},
-        {"checksum-mismatch", "HTTP/1.1 200 OK", "corrupted mirror payload"}};
+        {.name = "http-404", .mirror_status_line = "HTTP/1.1 404 Not Found", .mirror_body = ""},
+        {.name = "checksum-mismatch",
+         .mirror_status_line = "HTTP/1.1 200 OK",
+         .mirror_body = "corrupted mirror payload"},
+        {.name = "empty-body",
+         .mirror_status_line = "HTTP/1.1 200 OK",
+         .mirror_body = "",
+         .with_checksum = false}};
 
     for (const Scenario &scenario : scenarios)
     {
@@ -688,8 +696,11 @@ void test_mirror_fallback(const fs::path &root)
         alfs::core::SourceArtifact artifact;
         artifact.url = upstream.base_url() + "/pub/sample.tar.xz";
         artifact.filename = "sample.tar.xz";
-        artifact.hash_algo = "sha256";
-        artifact.checksum = kPayloadSha256;
+        if (scenario.with_checksum)
+        {
+            artifact.hash_algo = "sha256";
+            artifact.checksum = kPayloadSha256;
+        }
 
         alfs::runner::PrefetchOptions options;
         options.sources_dir = sources;

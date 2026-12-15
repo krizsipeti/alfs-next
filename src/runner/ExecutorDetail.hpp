@@ -293,6 +293,11 @@ private:
     void print_dry_run_node(const NodeRun &run) const;
     void stage_kernel_firmware(const NodeRun &run, bool dry_run) const;
     bool install_node(NodeRun &run);
+    /// @brief Verifies, restores, or downloads a node's sources; a failure fails the node.
+    /// @param run Node state; its package log receives the failure.
+    /// @return False when the sources could not be prepared.
+    /// @throws std::runtime_error If the package log or checkpoint cannot be written.
+    bool prepare_sources(NodeRun &run);
     void begin_file_tracking(NodeRun &run);
     void prepare_source_tree(NodeRun &run) const;
     std::string compose_step_script(NodeRun &run, const core::BuildStep &step) const;

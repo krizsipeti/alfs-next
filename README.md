@@ -341,8 +341,9 @@ end time, status, duration, and the summary) and `runs/` their full output.
 `h` in the command list or a form shows the history, newest first, with the
 details and summary of the selected run. `Enter` loads the run into its
 command's form, `r` loads it and runs it again (through the usual questions and
-the `add`/`remove` preview), `l` opens its output in `$PAGER`, and `Esc`
-returns.
+the `add`/`remove` preview), `v` shows its output in the menu with the same
+log view as the build dashboard (search, `n`/`N`, `e`; `Esc` returns to the
+history), `l` opens it in `$PAGER`, and `Esc` returns.
 
 #### Prefetch, image, and pack
 
@@ -419,11 +420,35 @@ replaces the form:
 - the left column lists every package with its state (`✓` done, `▶` building,
   `✗` failed, `·` waiting, `↷` skipped by `--resume`), its measured time and
   SBU, or the estimate (`~`) for packages still to build;
-- the right column follows the end of the current package's log
-  (`logs/packages/<node>.log`); `Up`/`Down`/`PgUp`/`PgDn` show another
+- the right column shows the current package's log
+  (`logs/packages/<node>.log`, or `build-output.log` before the first package)
+  and follows its end while it is written (`FOLLOW` in its status row);
+  `Up`/`Down`/`PgUp`/`PgDn` (or the mouse wheel over the list) show another
   package's log, `End` follows the build again;
 - the footer shows the peak memory and its package, and the rootfs size against
-  the plan's estimate.
+  the plan's estimate. After a failure it names the package and its place in
+  the plan, for example `Failed preparing sources for blfs:keyutils (package
+  131/397)` when its sources could not be downloaded or verified.
+
+The whole log of every package can be read in the menu, also logs of tens of
+MB (only the line offsets are kept in memory, and the text is read a window at
+a time). `Tab` moves the keyboard between the package list and the log, and
+`Enter` on the list opens the selected log over the whole width; `Esc` (or
+`Tab`) goes back to the list. In the log:
+
+| Key | Action |
+| --- | --- |
+| `Up`/`Down` (`k`/`j`), `PgUp`/`PgDn`, mouse wheel | scroll; scrolling up stops following |
+| `Home` (`g`) | first line |
+| `End` (`G`) | last line, following the log again |
+| `/`, `?` | search forward or backward (a term with an upper-case letter matches case-sensitively); matches are highlighted |
+| `n`, `N` | next or previous match (the search wraps around the file) |
+| `e`, `E` | next or previous error line (`error:`, `fatal:`, make's `Error 1`, `FAILED`, `[ERROR]`); from the end of the log, `e` finds the first one |
+| `l` | open the log in `$PAGER` instead |
+
+The status row shows the lines in view (`lines a-b/n`), `FOLLOW`, the line of
+the last match, and the search term. While the log is read away from its end,
+it stays on that package even when the build moves on.
 
 `s` stops the build safely: `SIGINT` to its process group. The current package
 is interrupted and recorded as failed, the checkpoint is saved, and
@@ -789,8 +814,8 @@ installable artifact `alfs-rootfs.tar.zst`:
 Downloaded source archives and patches can be reused across clean rootfs builds
 with `--cache-dir`. The directory is optional; when omitted, sources are fetched
 as needed. The same setting can be saved as `[build].cache_dir` in
-`distro.toml`. Cached files are checksum-verified before reuse, and invalid
-entries are discarded and downloaded again:
+`distro.toml`. Cached files are checksum-verified before reuse, and empty or
+invalid entries are discarded and downloaded again:
 
 ```sh
 ./build/alfs-builder build --config distro.toml --cache-dir /var/cache/alfs/sources
@@ -859,7 +884,12 @@ sources directory only after their checksum succeeds. The optional `[mirrors]`
 table rewrites URL prefixes before downloading, tries mirrors first, and falls
 back to the original upstream URL automatically when a mirror transfer or its
 checksum verification fails. The longest matching key wins, and a key mapped to
-itself leaves the URL unchanged:
+itself leaves the URL unchanged. A zero-byte file is never accepted: an empty
+download (such as an HTTP 200 with an empty body) counts as a failed transfer
+and moves on to the next URL, an empty or checksum-invalid file already in the
+sources directory is deleted and fetched again (when it has a download URL),
+and when no URL gives a usable file the package fails with each URL's reason
+in its log:
 
 ```toml
 [build]
@@ -1367,7 +1397,7 @@ Every event has these fields:
 | `build_started` | `rootfs`, `log_dir` (absolute), `resume`, `dry_run`, `estimated_disk_mb`, `nodes` (array of `id`, `name`, `estimated_sbu`, and `status` from the checkpoint: `completed`, `failed`, or empty) | Once, before the first package |
 | `package_started` | `node_id`, `name`, `estimated_sbu`, `log` (package log path) | When a package starts |
 | `package_finished` | `node_id`, `name`, `estimated_sbu`, `seconds`, `sbu` (measured), `log`, optional `peak_rss_kb`, `disk_delta_mb`, `rootfs_mb` | When a package is built and installed |
-| `package_failed` | the fields of `package_finished`, and `stopped` (true when a stop request interrupted it) | When a package fails |
+| `package_failed` | the fields of `package_finished`, `stopped` (true when a stop request interrupted it), and for a source failure `phase` (`sources`) and `error` (the reason) | When a package fails, also when its sources cannot be prepared |
 | `package_skipped` | `node_id`, `name` | When `--resume` skips a completed package |
 | `build_stopped` | `reason` (`break-at`, `stop-after-package`, or `interrupted`), `node_id` (the package that runs next on `--resume`), `log_dir` | When the build stops early |
 

@@ -3,6 +3,7 @@
 
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/color.hpp>
+#include <ftxui/screen/terminal.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -15,6 +16,7 @@
 
 #include "BuildDashboard.hpp"
 #include "ConfigMenuDetail.hpp"
+#include "LogViewerView.hpp"
 
 namespace alfs::tui
 {
@@ -27,6 +29,17 @@ namespace
 {
 /// @brief Width of the package list column.
 constexpr int kPackageColumnWidth = 50;
+/// @brief Narrowest package list column, on small terminals.
+constexpr int kMinPackageColumnWidth = 30;
+
+/// @brief Width of the package list column for the terminal width.
+/// @return 50 columns, or two fifths of a narrower terminal (at least 30).
+/// @throws None.
+int package_column_width()
+{
+    const int columns = Terminal::Size().dimx;
+    return std::clamp((columns * 2) / 5, kMinPackageColumnWidth, kPackageColumnWidth);
+}
 /// @brief Rows of the header and the footer together.
 constexpr int kChromeRows = 6;
 
@@ -142,11 +155,15 @@ std::string fit(const std::string &text, std::size_t width)
 Element BuildDashboard::render(int height)
 {
     const int body = std::max(3, height - kChromeRows);
+    Element columns =
+        log_full_
+            ? render_log(body) | reflect(log_box_) | flex
+            : hbox({render_packages(body) | reflect(packages_box_) |
+                        size(WIDTH, EQUAL, package_column_width()),
+                    separator() | color(kMcBorder), render_log(body) | reflect(log_box_) | flex});
     return vbox({render_header(), separator() | color(kMcBorder),
-                 hbox({render_packages(body) | size(WIDTH, EQUAL, kPackageColumnWidth),
-                       separator() | color(kMcBorder), render_log(body) | flex}) |
-                     size(HEIGHT, EQUAL, body),
-                 separator() | color(kMcBorder), render_footer()});
+                 std::move(columns) | size(HEIGHT, EQUAL, body), separator() | color(kMcBorder),
+                 render_footer()});
 }
 
 /// @brief Renders the progress line and the current package.
@@ -192,7 +209,11 @@ Element BuildDashboard::render_header() const
     }
     else if (build.state == BuildRunState::Failed)
     {
-        now = build.failed_node.empty() ? "✗ " + build.error : "✗ " + build.failed_node + " failed";
+        now = "✗ " + runner::describe_build_failure(build);
+        if (!build.failed_error.empty())
+        {
+            now += ": " + build.failed_error;
+        }
     }
     else if (build.state == BuildRunState::Stopped)
     {
@@ -235,7 +256,7 @@ Element BuildDashboard::render_packages(int rows) const
     {
         const runner::MonitoredPackage &package = packages[index];
         const std::string time = package_time(package);
-        const std::size_t room = static_cast<std::size_t>(kPackageColumnWidth) - 4 - time.size();
+        const std::size_t room = static_cast<std::size_t>(package_column_width()) - 4 - time.size();
         Element row = hbox({text(" "),
                             text(runner::package_status_icon(package.status)) |
                                 color(status_color(package.status)),
@@ -253,20 +274,23 @@ Element BuildDashboard::render_packages(int rows) const
     return vbox(std::move(lines));
 }
 
-/// @brief Renders the tail of the focused package's log.
+/// @brief Renders the log pane over the focused package's log.
+///
+/// @details The pane switches to another log when the focused package changes,
+/// except while it has the keyboard and is scrolled away from the end, so a log
+/// being read does not jump to the next package.
+///
 /// @param rows Rows available.
 /// @return Log column.
 /// @throws None.
-Element BuildDashboard::render_log(int rows) const
+Element BuildDashboard::render_log(int rows)
 {
-    const std::filesystem::path log = log_to_show();
-    Elements lines = {text(" " + log.filename().string()) | color(kMcLightCyan) | bold};
-    for (const std::string &line :
-         read_log_tail(log, static_cast<std::size_t>(std::max(1, rows - 1))))
+    if (!log_focused_ || log_viewer_.following() || log_viewer_.path().empty())
     {
-        lines.push_back(text(" " + line));
+        log_viewer_.open(log_to_show());
     }
-    return vbox(std::move(lines));
+    return render_log_viewer(log_viewer_, rows, log_viewer_.path().filename().string(),
+                             log_focused_);
 }
 
 /// @brief Renders peak memory, rootfs size, and the message or the next steps.
@@ -286,13 +310,13 @@ Element BuildDashboard::render_footer() const
     Element next = text(" " + message_) | color(Color::Yellow);
     if (message_.empty() && build.state == BuildRunState::Failed && !build.failed_node.empty())
     {
-        next = text(" ✗ " + build.failed_node +
-                    " failed.  t Retry this package   l Open log   r Resume the build") |
+        next = text(" ✗ " + runner::describe_build_failure(build) +
+                    ".  t Retry this package   Enter Read the log   r Resume the build") |
                color(Color::RedLight) | bold;
     }
     else if (message_.empty() && build.state == BuildRunState::Failed)
     {
-        next = text(" ✗ The build stopped before any package: see the output (l).") |
+        next = text(" ✗ " + runner::describe_build_failure(build) + ".  Enter Read the output") |
                color(Color::RedLight) | bold;
     }
     else if (message_.empty() && build.state != BuildRunState::Running &&

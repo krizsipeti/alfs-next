@@ -7,6 +7,7 @@
 #include "alfs/runner/JobRunner.hpp"
 #include "alfs/tui/BuildPreflight.hpp"
 #include "alfs/tui/CommandForm.hpp"
+#include "alfs/tui/LogViewer.hpp"
 #include "alfs/tui/ReportViews.hpp"
 #include "alfs/tui/RunHistory.hpp"
 #include "alfs/tui/SavedDefaults.hpp"
@@ -130,8 +131,8 @@ public:
     /// @throws None.
     [[nodiscard]] bool offers_attach() const;
 
-    /// @brief Tells whether the value dialog is open, so digits and letters must be typed.
-    /// @return True while editing a value.
+    /// @brief Tells whether a text field takes the keys, so digits and letters must be typed.
+    /// @return True while editing a value, picking, or typing a log search.
     /// @throws None.
     [[nodiscard]] bool editing() const;
 
@@ -172,6 +173,8 @@ private:
     void open_history();
     void load_history_entry(bool run);
     bool handle_history_key(const ftxui::Event &event);
+    bool handle_history_log_key(const ftxui::Event &event);
+    [[nodiscard]] bool log_prompting() const;
     [[nodiscard]] ftxui::Element render_history() const;
     [[nodiscard]] static ftxui::Element render_history_row(const RunRecord &record, bool selected);
     ftxui::Element render_summary(int rows);
@@ -329,6 +332,9 @@ private:
     std::size_t history_cursor_ = 0;
     mutable std::size_t history_first_ = 0;
     mutable ftxui::Box history_box_;
+    /// @brief Log of the selected run, shown full-page with `v` in the history.
+    LogViewer history_log_;
+    bool show_history_log_ = false;
     /// @brief Start time (Unix ms) and arguments of the last job, for its history record.
     std::int64_t job_started_ms_ = 0;
     std::vector<std::string> job_arguments_;
