@@ -1447,6 +1447,7 @@ int main()
     profile_writer.context = alfs::core::ExecContext::ChrootRoot;
     profile_writer.steps.push_back({alfs::core::CommandRole::Build,
                                     {"printf '%s\\n' 'export XORG_CONFIG=\"--prefix=/usr\"' "
+                                     "'pathprepend /opt/xorg/bin' 'export LANG=hu_HU.UTF-8' "
                                      "> /etc/profile.d/xorg.sh; source /etc/profile; "
                                      "test \"$XORG_CONFIG\" = \"--prefix=/usr\""},
                                     false});
@@ -1460,8 +1461,12 @@ int main()
     profile_consumer.node_id = "glfs:xorg-consumer";
     profile_consumer.name = "Xorg environment consumer";
     profile_consumer.context = alfs::core::ExecContext::ChrootRoot;
+    // BLFS profile.d scripts extend PATH with the book's pathprepend helper.
     profile_consumer.steps.push_back(
-        {alfs::core::CommandRole::Build, {"test \"$XORG_CONFIG\" = \"--prefix=/usr\""}, false});
+        {alfs::core::CommandRole::Build,
+         {"test \"$XORG_CONFIG\" = \"--prefix=/usr\" && "
+          "test \"${PATH%%:*}\" = /opt/xorg/bin && test -z \"${LANG+x}\""},
+         false});
     alfs::core::PackageNode unprivileged_profile_consumer;
     unprivileged_profile_consumer.node_id = "glfs:xorg-unprivileged-consumer";
     unprivileged_profile_consumer.name = "Unprivileged Xorg environment consumer";

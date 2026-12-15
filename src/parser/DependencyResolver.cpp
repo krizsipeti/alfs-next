@@ -568,6 +568,9 @@ void keep_group_members(PackageNode &group, const std::set<std::string> &chosen)
 /// @brief Node identifier of the BLFS Xorg build environment page.
 const std::string kXorgEnvId = "blfs:xorg-env";
 
+/// @brief Node identifier of the BLFS "Bash Shell Startup Files" page.
+const std::string kShellStartupId = "blfs:postlfs-config-profile";
+
 /// @brief Adjacency sets keyed by node identifier.
 using EdgeMap = std::unordered_map<std::string, std::unordered_set<std::string>>;
 } // namespace
@@ -613,6 +616,7 @@ private:
     void drain_worklist();
     void schedule_full_passes();
     void schedule_xorg_environment();
+    void schedule_shell_startup_files();
     void build_edges(const std::vector<PackageNode> &all_nodes);
     void add_reference_edges(const std::string &id, const PackageNode &node);
     void sort_topologically();
@@ -642,6 +646,10 @@ private:
     std::map<std::string, std::set<std::string>> member_selections_;
     std::unordered_set<std::string> fully_selected_;
     bool inject_xorg_env_dependency_ = false;
+    bool shell_startup_first_ = false;
+    /// @brief Edges that only order nodes: kept out of `resolved_dependencies`,
+    ///        so they do not trigger cascade rebuilds.
+    EdgeMap ordering_only_deps_;
 
     EdgeMap hard_deps_;
     EdgeMap soft_deps_;
@@ -680,6 +688,7 @@ BuildPlan DependencyResolver::Resolution::run(const std::vector<PackageNode> &al
     drain_worklist();
     schedule_full_passes();
     schedule_xorg_environment();
+    schedule_shell_startup_files();
     // 3. Build the dependency edges (dep -> dependent).
     build_edges(all_nodes);
     // 4. Kahn's topological sort with iterative soft-edge cycle relaxation.
@@ -1390,10 +1399,31 @@ void DependencyResolver::Resolution::schedule_xorg_environment()
     }
 }
 
+/// @brief Schedules the BLFS shell startup files before every package past the base system.
+///
+/// @details The page writes `/etc/profile` with the `pathprepend`/`pathappend`
+/// helpers that BLFS `profile.d` scripts use, plus `/etc/bashrc`, the
+/// `profile.d` basics, and `/etc/dircolors`. Nothing references it, so it is
+/// added whenever a non-base package is needed and ordered right after the
+/// base system.
+/// @throws None.
+void DependencyResolver::Resolution::schedule_shell_startup_files()
+{
+    const auto startup = plan_.nodes.find(kShellStartupId);
+    if (startup == plan_.nodes.end() || !startup->second.buildable)
+        return;
+    shell_startup_first_ = std::ranges::any_of(
+        needed_, [&](const std::string &id)
+        { return id != kShellStartupId && plan_.nodes.at(id).book != base_book_; });
+    if (shell_startup_first_)
+        needed_.insert(kShellStartupId);
+}
+
 /// @brief Builds the hard and soft edges between needed nodes.
 ///
 /// @details Base-book nodes are chained in book order, and every other node
-/// depends on the last base node.
+/// depends on the last base node. When the shell startup files are scheduled,
+/// every other non-base node is ordered after them (an ordering-only edge).
 ///
 /// @param all_nodes Package nodes loaded from the configured books (book order).
 /// @throws std::runtime_error If a required reference cannot be resolved.
@@ -1427,6 +1457,9 @@ void DependencyResolver::Resolution::build_edges(const std::vector<PackageNode> 
         if (plan_.nodes.at(id).book != base_book_)
         {
             hard_deps_[id].insert(previous_base_node);
+            if (shell_startup_first_ && id != kShellStartupId &&
+                hard_deps_[id].insert(kShellStartupId).second)
+                ordering_only_deps_[id].insert(kShellStartupId);
         }
     }
 }
@@ -1889,6 +1922,8 @@ void DependencyResolver::Resolution::keep_scheduled_nodes()
         PackageNode &planned = plan_.nodes.at(id);
         std::set<std::string> resolved_dependencies(hard_deps_[id].begin(), hard_deps_[id].end());
         resolved_dependencies.insert(soft_deps_[id].begin(), soft_deps_[id].end());
+        for (const std::string &ordering_only : ordering_only_deps_[id])
+            resolved_dependencies.erase(ordering_only);
         planned.resolved_dependencies.assign(resolved_dependencies.begin(),
                                              resolved_dependencies.end());
 

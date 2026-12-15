@@ -973,6 +973,40 @@ ninja install</userinput></screen>
                fixed.dependencies.runtime_recommended.empty());
     }
 
+    // The BLFS shell startup files run right after the base system, before every other package.
+    {
+        PackageNode startup;
+        startup.node_id = "blfs:postlfs-config-profile";
+        startup.xml_id = "postlfs-config-profile";
+        startup.book = BookSource::BLFS;
+        startup.steps.push_back(
+            {CommandRole::Build, {"cat > /etc/profile << \"EOF\"\nEOF"}, false});
+        PackageNode tool;
+        tool.node_id = "blfs:tool";
+        tool.xml_id = "tool";
+        tool.book = BookSource::BLFS;
+        tool.steps.push_back({CommandRole::Build, {"make"}, false});
+        DistroConfig startup_config;
+        startup_config.profile = "blfs-lfs";
+        startup_config.selected_packages = {"blfs:tool"};
+        const BuildPlan with_blfs =
+            DependencyResolver().resolve({lfs_first, lfs_second, startup, tool}, startup_config);
+        const std::vector<std::string> expected{"lfs:base-first", "lfs:base-second",
+                                                "blfs:postlfs-config-profile", "blfs:tool"};
+        assert(with_blfs.execution_order == expected);
+        // Only an ordering edge: no cascade rebuild of every package when the page runs.
+        assert(std::ranges::find(with_blfs.nodes.at("blfs:tool").resolved_dependencies,
+                                 "blfs:postlfs-config-profile") ==
+               with_blfs.nodes.at("blfs:tool").resolved_dependencies.end());
+
+        startup_config.profile = "lfs";
+        startup_config.selected_packages.clear();
+        const BuildPlan base_only =
+            DependencyResolver().resolve({lfs_first, lfs_second, startup, tool}, startup_config);
+        assert(std::ranges::find(base_only.execution_order, "blfs:postlfs-config-profile") ==
+               base_only.execution_order.end());
+    }
+
     std::cout << "All resolver tests passed!\n";
     return 0;
 }

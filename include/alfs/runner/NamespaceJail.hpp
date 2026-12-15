@@ -11,6 +11,38 @@
 
 namespace alfs::runner
 {
+/// @brief The PATH helpers of the BLFS `/etc/profile` (`pathremove`,
+///        `pathprepend`, `pathappend`), exported to child shells.
+///
+/// @details BLFS `profile.d` scripts call them (rustc.sh adds `/opt/rustc/bin`
+/// with `pathprepend`). The book's Bash Shell Startup Files page defines them
+/// in `/etc/profile`, but chroot steps source only `/etc/profile.d`, so the
+/// steps define them first.
+inline constexpr std::string_view kProfilePathFunctions =
+    "pathremove () {\n"
+    "        local IFS=':'\n"
+    "        local NEWPATH\n"
+    "        local DIR\n"
+    "        local PATHVARIABLE=${2:-PATH}\n"
+    "        for DIR in ${!PATHVARIABLE} ; do\n"
+    "                if [ \"$DIR\" != \"$1\" ] ; then\n"
+    "                  NEWPATH=${NEWPATH:+$NEWPATH:}$DIR\n"
+    "                fi\n"
+    "        done\n"
+    "        export $PATHVARIABLE=\"$NEWPATH\"\n"
+    "}\n"
+    "pathprepend () {\n"
+    "        pathremove $1 $2\n"
+    "        local PATHVARIABLE=${2:-PATH}\n"
+    "        export $PATHVARIABLE=\"$1${!PATHVARIABLE:+:${!PATHVARIABLE}}\"\n"
+    "}\n"
+    "pathappend () {\n"
+    "        pathremove $1 $2\n"
+    "        local PATHVARIABLE=${2:-PATH}\n"
+    "        export $PATHVARIABLE=\"${!PATHVARIABLE:+${!PATHVARIABLE}:}$1\"\n"
+    "}\n"
+    "export -f pathremove pathprepend pathappend\n";
+
 /// @brief One overlay mount used to capture a package's writes.
 ///
 /// @details The sandbox mounts @p lower read-only underneath @p upper at

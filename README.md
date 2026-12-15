@@ -1216,7 +1216,24 @@ Chapter 7 FHS directories and essential files, including `/etc/passwd` with
 `tester`, `/etc/group`, `/etc/mtab`, and `/var/log/*`. Chroot steps source
 readable `/etc/profile.d/*.sh` files so add-on environment setup such as
 `xorg-env` persists across packages; host-cross-toolchain (`HostCrossUser`)
-steps do not source host profile scripts.
+steps do not source host profile scripts. The BLFS PATH helpers
+`pathremove`, `pathprepend`, and `pathappend` (from the book's Bash Shell
+Startup Files page) are defined first, because BLFS `profile.d` scripts use
+them: `rustc.sh` puts `/opt/rustc/bin` on `PATH` with `pathprepend`, so later
+packages find `cargo`. After the `profile.d` scripts the locale variables
+(`LANG`, `LANGUAGE`, `LC_*`) are unset again, so builds keep running in the C
+locale although the book's `i18n.sh` sets the configured locale for login
+shells.
+
+When the plan has any package beyond the base system and the BLFS book is
+loaded, the book's "The Bash Shell Startup Files" page
+(`blfs:postlfs-config-profile`) is scheduled right after the base system: it
+writes `/etc/profile` (with the PATH helpers), `/etc/bashrc`, the
+`profile.d` basics (`extrapaths.sh`, `readline.sh`, `umask.sh`, `i18n.sh`),
+`/etc/dircolors`, and root's `~/.bash_profile`, `~/.profile`, `~/.bashrc`,
+and `~/.bash_logout`. The other packages are only ordered after it: it is not
+in their `resolved_dependencies`, so running it (also in an existing build
+resumed with a new plan) rebuilds nothing.
 
 Use `--save-temp-system` (or `[build].save_temp_system = true`) to archive the
 rootfs immediately after Chapter 7 setup and before the first chroot package.

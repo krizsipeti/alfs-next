@@ -40,9 +40,12 @@ namespace detail
 {
 
 /// @brief Shell line that sources the chroot's `/etc/profile.d` scripts.
+///
+/// @details The locale the book's `i18n.sh` sets for login shells is dropped
+/// again: builds run in the C locale, so their output stays in English.
 inline constexpr std::string_view kChrootProfileSource =
     "for _alfs_prof in /etc/profile.d/*.sh; do "
-    "[ -r \"$_alfs_prof\" ] && . \"$_alfs_prof\"; done";
+    "[ -r \"$_alfs_prof\" ] && . \"$_alfs_prof\"; done; unset LANG LANGUAGE ${!LC_@}";
 
 /// @brief Records a successfully completed node in the target-resident database.
 ///

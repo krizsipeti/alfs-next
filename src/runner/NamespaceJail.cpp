@@ -625,6 +625,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     if (context == core::ExecContext::ChrootRoot ||
         context == core::ExecContext::ChrootUnprivileged)
     {
+        command += std::string(kProfilePathFunctions);
         command += "if [ -d /etc/profile.d ]; then\n"
                    "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
                    "    if [ -r \"$_alfs_profile\" ]; then\n"
@@ -633,6 +634,8 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
                    "  done\n"
                    "  unset _alfs_profile\n"
                    "fi\n"
+                   // Builds run in the C locale; i18n.sh is for login shells.
+                   "unset LANG LANGUAGE ${!LC_@}\n"
                    "set -e\n";
     }
     if (context == core::ExecContext::HostCrossUser && !env_preamble.empty())
