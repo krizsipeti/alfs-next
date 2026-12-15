@@ -1,19 +1,61 @@
 // Build events of `Executor::PlanRun` (see README "Machine-readable events").
 #include "alfs/runner/BuildControl.hpp"
+#include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 #include "ExecutorDetail.hpp"
 
 namespace alfs::runner
 {
+namespace
+{
+/// @brief Adds the metrics an earlier run measured to the event of a skipped node.
+///
+/// @details A node that `--resume` skips keeps its checkpoint entry, so its
+/// time, memory, disk change, and log stay visible; `previous` marks them as
+/// earlier measurements.
+///
+/// @param previous Checkpoint entry of the node from the earlier run.
+/// @param log Package log the earlier run wrote.
+/// @param result Event to extend.
+/// @throws None.
+void add_previous_metrics(const nlohmann::json &previous, const std::filesystem::path &log,
+                          nlohmann::json &result)
+{
+    if (!previous.is_object())
+    {
+        return;
+    }
+    bool measured = false;
+    for (const char *key : {"elapsed_seconds", "peak_rss_kb", "disk_delta_mb"})
+    {
+        if (const auto value = previous.find(key); value != previous.end() && value->is_number())
+        {
+            result[std::string_view(key) == "elapsed_seconds" ? "seconds" : key] = *value;
+            measured = true;
+        }
+    }
+    std::error_code error;
+    if (std::filesystem::is_regular_file(log, error))
+    {
+        result["log"] = log.string();
+    }
+    if (measured)
+    {
+        result["previous"] = true;
+    }
+}
+} // namespace
 
 /// @brief Writes `build_started` with the plan's nodes and their checkpoint status.
 ///
@@ -68,7 +110,8 @@ void Executor::PlanRun::emit_package_started(const NodeRun &run)
 }
 
 /// @brief Keeps the result event of a node until the progress tracking has counted it.
-/// @param run Node state with its metrics (`elapsed_seconds`, `peak_rss_kb`, `disk_delta_mb`).
+/// @param run Node state with its metrics (`elapsed_seconds`, `peak_rss_kb`, `disk_delta_mb`);
+///        a skipped node reports the metrics of its checkpoint entry.
 /// @param event `package_finished`, `package_failed`, or `package_skipped`.
 /// @throws None.
 void Executor::PlanRun::record_node_result(const NodeRun &run, std::string_view event)
@@ -77,7 +120,12 @@ void Executor::PlanRun::record_node_result(const NodeRun &run, std::string_view 
                              {"node_id", run.node_id},
                              {"name", run.node.name},
                              {"estimated_sbu", run.node.estimated_sbu}};
-    if (event != "package_skipped")
+    if (event == "package_skipped")
+    {
+        add_previous_metrics(run.previous_state, package_log_path(opts_.log_dir, run.node_id),
+                             result);
+    }
+    else
     {
         result["seconds"] = run.state.value("elapsed_seconds", std::int64_t{0});
         result["log"] = run.package_log_path.string();

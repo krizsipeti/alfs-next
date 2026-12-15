@@ -184,11 +184,7 @@ void BuildMonitor::apply_package_event(const std::string &type, const nlohmann::
         package->status = PackageRunStatus::Running;
         return;
     }
-    if (type == "package_skipped")
-    {
-        package->status = PackageRunStatus::Skipped;
-        return;
-    }
+    package->previous = event.value("previous", false);
     package->seconds = optional_integer(event, "seconds");
     package->peak_rss_kb = optional_integer(event, "peak_rss_kb");
     if (const auto sbu = event.find("sbu"); sbu != event.end() && sbu->is_number())
@@ -203,6 +199,11 @@ void BuildMonitor::apply_package_event(const std::string &type, const nlohmann::
     if (const auto rootfs = event.find("rootfs_mb"); rootfs != event.end() && rootfs->is_number())
     {
         view_.rootfs_mb = rootfs->get<double>();
+    }
+    if (type == "package_skipped")
+    {
+        package->status = PackageRunStatus::Skipped;
+        return;
     }
     if (type == "package_failed")
     {

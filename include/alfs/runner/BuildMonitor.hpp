@@ -46,12 +46,14 @@ struct MonitoredPackage
     double estimated_sbu = 0.0;
     /// @brief Current state.
     PackageRunStatus status = PackageRunStatus::Pending;
-    /// @brief Measured wall-clock seconds, once finished or failed.
+    /// @brief Measured wall-clock seconds, once finished or failed, or from the earlier run.
     std::optional<std::int64_t> seconds;
     /// @brief Measured SBU, once the run has an SBU calibration.
     std::optional<double> sbu;
     /// @brief Peak memory of the largest process (KiB).
     std::optional<std::int64_t> peak_rss_kb;
+    /// @brief The measurements come from an earlier run (a package `--resume` skipped).
+    bool previous = false;
     /// @brief Package log, or empty in a dry run.
     std::string log;
 };

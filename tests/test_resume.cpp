@@ -2,6 +2,8 @@
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/runner/BuildMonitor.hpp"
+#include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
 
 #include <nlohmann/json.hpp>
@@ -426,6 +428,54 @@ void test_breakpoint_resumes_from_checkpoint()
 /// @brief Runs package-level resume and dependency-cascade tests.
 ///
 /// @return Zero when all resume tests pass.
+/// @brief Reads the first event of a type from an event file.
+///
+/// @param path Event file.
+/// @param type Event type.
+/// @return The event, or null.
+/// @throws nlohmann::json::parse_error If a line is not JSON.
+nlohmann::json first_event(const std::filesystem::path &path, const std::string &type)
+{
+    std::ifstream input(path);
+    for (std::string text; std::getline(input, text);)
+    {
+        nlohmann::json event = nlohmann::json::parse(text);
+        if (event.value("event", "") == type)
+        {
+            return event;
+        }
+    }
+    return nullptr;
+}
+
+/// @brief Checks that a resumed run reports the earlier measurements of the nodes it skips.
+/// @throws std::runtime_error If a skipped node loses its time or log.
+void test_skipped_nodes_keep_earlier_metrics()
+{
+    const TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    const auto plan = make_plan({{"test:first", "true"}, {"test:second", "true"}});
+    alfs::runner::EventStream &events = alfs::runner::EventStream::process();
+    events.open((temporary.path / "first.jsonl").string());
+    require(run_build(options, plan).first, "Initial build should succeed");
+    events.open((temporary.path / "second.jsonl").string());
+    options.resume = true;
+    require(run_build(options, plan).first, "Unchanged plan should resume");
+    events.close();
+
+    const nlohmann::json skipped = first_event(temporary.path / "second.jsonl", "package_skipped");
+    require(skipped.value("node_id", "") == "test:first" && skipped.value("previous", false) &&
+                skipped.contains("seconds") && skipped.contains("log"),
+            "A skipped node should carry its earlier time and log");
+
+    alfs::runner::BuildMonitor monitor(temporary.path / "second.jsonl");
+    static_cast<void>(monitor.update());
+    const alfs::runner::MonitoredPackage &first = monitor.view().packages.at(0);
+    require(first.status == alfs::runner::PackageRunStatus::Skipped && first.seconds &&
+                first.previous && !first.log.empty(),
+            "The monitor should show the earlier time of a skipped node");
+}
+
 int main()
 {
     test_regenerated_plan_skips_unchanged_nodes();
@@ -435,6 +485,7 @@ int main()
     test_enabling_tests_rebuilds_completed_node();
     test_grouped_recipe_retries_failed_suffix();
     test_breakpoint_resumes_from_checkpoint();
+    test_skipped_nodes_keep_earlier_metrics();
     std::cout << "Build resume test passed!\n";
     return 0;
 }

@@ -421,7 +421,8 @@ replaces the form:
   time, the SBU-based ETA, and the current package and step;
 - the left column lists every package with its state (`✓` done, `▶` building,
   `✗` failed, `·` waiting, `↷` skipped by `--resume`), its measured time and
-  SBU, or the estimate (`~`) for packages still to build;
+  SBU (for a skipped package the time the earlier run measured), or the
+  estimate (`~`) for packages still to build;
 - the right column shows the current package's log
   (`logs/packages/<node>.log`, or `build-output.log` before the first package)
   and follows its end while it is written (`FOLLOW` in its status row);
@@ -1408,7 +1409,7 @@ Every event has these fields:
 | `package_started` | `node_id`, `name`, `estimated_sbu`, `log` (package log path) | When a package starts |
 | `package_finished` | `node_id`, `name`, `estimated_sbu`, `seconds`, `sbu` (measured), `log`, optional `peak_rss_kb`, `disk_delta_mb`, `rootfs_mb` | When a package is built and installed |
 | `package_failed` | the fields of `package_finished`, `stopped` (true when a stop request interrupted it), and for a source failure `phase` (`sources`) and `error` (the reason) | When a package fails, also when its sources cannot be prepared |
-| `package_skipped` | `node_id`, `name` | When `--resume` skips a completed package |
+| `package_skipped` | `node_id`, `name`, `estimated_sbu`, and from the earlier run that built it (`previous`: true) `seconds`, `sbu`, `log`, optional `peak_rss_kb`, `disk_delta_mb` | When `--resume` skips a completed package |
 | `build_stopped` | `reason` (`break-at`, `stop-after-package`, or `interrupted`), `node_id` (the package that runs next on `--resume`), `log_dir` | When the build stops early |
 
 Readers must ignore event types and fields they do not know. A command
