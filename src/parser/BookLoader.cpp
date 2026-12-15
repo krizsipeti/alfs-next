@@ -2045,6 +2045,8 @@ struct OrderedBookFile
 {
     std::filesystem::path path;
     std::vector<std::string> menu_path;
+    /// @brief Tree the file belongs to (an overlay directory); empty means the book.
+    std::filesystem::path root;
 };
 
 /// @brief Receives one book page with its entities and entity-expanded XML.
@@ -2128,7 +2130,8 @@ void visit_book_files(const std::filesystem::path &book_root, const EntityResolv
         EntityResolver file_entities = entities_for(raw_xml);
         file_entities.load_inline_doctype(raw_xml, canonical.parent_path());
         const std::string expanded_xml = file_entities.expand(raw_xml);
-        visitor(OrderedBookFile{canonical, menu_path}, file_entities, expanded_xml);
+        visitor(OrderedBookFile{.path = canonical, .menu_path = menu_path, .root = {}},
+                file_entities, expanded_xml);
 
         pugi::xml_document doc;
         if (!doc.load_string(expanded_xml.c_str()))
@@ -2194,7 +2197,8 @@ void visit_book_files(const std::filesystem::path &book_root, const EntityResolv
         {
             if (entry.is_regular_file() && entry.path().extension() == ".xml")
             {
-                files.push_back({fs::weakly_canonical(entry.path()), {}});
+                files.push_back(
+                    {.path = fs::weakly_canonical(entry.path()), .menu_path = {}, .root = {}});
             }
         }
         std::sort(files.begin(), files.end(),
@@ -2209,6 +2213,171 @@ void visit_book_files(const std::filesystem::path &book_root, const EntityResolv
         }
     }
 }
+/// @brief Reads the general entity declarations (`<!ENTITY name "value">`) of an entity file.
+///
+/// @param text Contents of a `.ent` file.
+/// @return Names and raw values in file order; parameter and external entities are skipped.
+/// @throws None.
+std::vector<std::pair<std::string, std::string>> entity_declarations(std::string_view text)
+{
+    constexpr std::string_view kSpace = " \t\r\n";
+    std::vector<std::pair<std::string, std::string>> declarations;
+    for (std::size_t start = text.find("<!ENTITY"); start != std::string_view::npos;
+         start = text.find("<!ENTITY", start + 8))
+    {
+        const std::size_t name_start = text.find_first_not_of(kSpace, start + 8);
+        if (name_start == std::string_view::npos || text[name_start] == '%')
+            continue;
+        const std::size_t name_end = text.find_first_of(kSpace, name_start);
+        const std::size_t value_start = text.find_first_not_of(kSpace, name_end);
+        if (value_start == std::string_view::npos ||
+            (text[value_start] != '"' && text[value_start] != '\''))
+            continue;
+        const std::size_t value_end = text.find(text[value_start], value_start + 1);
+        if (value_end == std::string_view::npos)
+            break;
+        declarations.emplace_back(text.substr(name_start, name_end - name_start),
+                                  text.substr(value_start + 1, value_end - value_start - 1));
+    }
+    return declarations;
+}
+
+/// @brief Lists the files with @p extension under @p directory, sorted.
+///
+/// @param directory Directory searched recursively.
+/// @param extension Extension such as `.xml`.
+/// @return Canonical paths.
+/// @throws std::filesystem::filesystem_error If the directory cannot be read.
+std::vector<std::filesystem::path> files_with_extension(const std::filesystem::path &directory,
+                                                        std::string_view extension)
+{
+    std::vector<std::filesystem::path> files;
+    for (const auto &entry : std::filesystem::recursive_directory_iterator(directory))
+    {
+        if (entry.is_regular_file() && entry.path().extension() == extension)
+            files.push_back(std::filesystem::weakly_canonical(entry.path()));
+    }
+    std::ranges::sort(files);
+    return files;
+}
+
+/// @brief Collects the entity values that overlay `.ent` files set.
+///
+/// @details Values are expanded against the book's entities, so an overlay may
+/// refer to book entities such as `&gnome-download-http;`; a later overlay wins.
+///
+/// @param overlay_dirs Overlay directories.
+/// @param book_root Book checkout.
+/// @param init_system Init system for conditional entity sections.
+/// @return Entity name to expanded value.
+/// @throws std::runtime_error If an entity file cannot be read.
+std::map<std::string, std::string>
+overlay_entities(const std::vector<std::filesystem::path> &overlay_dirs,
+                 const std::filesystem::path &book_root, std::string_view init_system)
+{
+    std::map<std::string, std::string> values;
+    if (overlay_dirs.empty())
+        return values;
+    EntityResolver book_entities;
+    book_entities.set_init_system(init_system);
+    book_entities.load_book_entities(book_root);
+    for (const std::filesystem::path &directory : overlay_dirs)
+    {
+        for (const std::filesystem::path &file : files_with_extension(directory, ".ent"))
+        {
+            for (const auto &[name, raw] : entity_declarations(read_book_file(file)))
+            {
+                std::string value = book_entities.expand(raw);
+                book_entities.pin_entity(name, value);
+                values.insert_or_assign(name, std::move(value));
+            }
+        }
+    }
+    return values;
+}
+
+/// @brief Returns the `id` of the first `<sect1>` of a page.
+///
+/// @param xml Page text.
+/// @return The id, or an empty string for pages without one.
+/// @throws None.
+std::string page_section_id(std::string_view xml)
+{
+    const std::size_t tag = xml.find("<sect1");
+    if (tag == std::string_view::npos)
+        return {};
+    const std::size_t tag_end = xml.find('>', tag);
+    const std::string_view element = xml.substr(tag, tag_end - tag);
+    for (const std::string_view key : {std::string_view(" id=\""), std::string_view(" id='")})
+    {
+        const std::size_t start = element.find(key);
+        if (start == std::string_view::npos)
+            continue;
+        const std::size_t end = element.find(key.back(), start + key.size());
+        if (end != std::string_view::npos)
+            return std::string(element.substr(start + key.size(), end - start - key.size()));
+    }
+    return {};
+}
+
+/// @brief One page of a `[books].blfs_overlay` directory.
+struct OverlayPage
+{
+    std::filesystem::path path;
+    /// @brief Overlay directory, canonical; paths below it mirror the book's layout.
+    std::filesystem::path root;
+    std::string raw_xml;
+    /// @brief `id` of the page's `<sect1>`; empty when it has none.
+    std::string id;
+};
+
+/// @brief Reads every page of the overlay directories.
+///
+/// @param overlay_dirs Overlay directories, in configuration order.
+/// @return Pages sorted by path within each directory.
+/// @throws std::runtime_error If an overlay directory does not exist or a page cannot be read.
+std::vector<OverlayPage> read_overlay_pages(const std::vector<std::filesystem::path> &overlay_dirs)
+{
+    std::vector<OverlayPage> pages;
+    for (const std::filesystem::path &directory : overlay_dirs)
+    {
+        if (!std::filesystem::is_directory(directory))
+            throw std::runtime_error("[books].blfs_overlay directory '" + directory.string() +
+                                     "' does not exist");
+        const std::filesystem::path root = std::filesystem::weakly_canonical(directory);
+        for (const std::filesystem::path &file : files_with_extension(directory, ".xml"))
+        {
+            OverlayPage page{.path = file, .root = root, .raw_xml = read_book_file(file), .id = {}};
+            page.id = page_section_id(page.raw_xml);
+            pages.push_back(std::move(page));
+        }
+    }
+    return pages;
+}
+
+/// @brief Chooses the menu path of an overlay page.
+///
+/// @param page Overlay page.
+/// @param book_menus Menu path of the book's pages per directory relative to the book.
+/// @return The book's chapter for the page's directory, else the directory names.
+/// @throws None.
+std::vector<std::string>
+overlay_menu_path(const OverlayPage &page,
+                  const std::map<std::filesystem::path, std::vector<std::string>> &book_menus)
+{
+    const std::filesystem::path directory = page.path.parent_path().lexically_relative(page.root);
+    if (const auto known = book_menus.find(directory);
+        known != book_menus.end() && !known->second.empty())
+        return known->second;
+    std::vector<std::string> menu_path{"Overlay"};
+    for (const std::filesystem::path &part : directory)
+    {
+        if (part != ".")
+            menu_path.push_back(part.string());
+    }
+    return menu_path;
+}
+
 /// @brief Trims leading and trailing ASCII whitespace from a string_view.
 ///
 /// @param sv Input string view.
@@ -2503,6 +2672,11 @@ BookLoader::BookLoader(std::unique_ptr<const BookPolicy> policy, std::string ini
 void BookLoader::set_overrides(core::BookOverrides overrides)
 {
     overrides_ = std::move(overrides);
+}
+
+const std::vector<std::string> &BookLoader::warnings() const
+{
+    return warnings_;
 }
 
 const BookPolicy &BookLoader::policy() const
@@ -3162,9 +3336,15 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
     if (!std::filesystem::exists(book_root))
         return results;
 
+    warnings_.clear();
+    const std::vector<OverlayPage> overlay_pages = read_overlay_pages(overrides_.overlay_dirs);
+    std::map<std::string, std::string> pinned = overrides_.entities;
+    for (auto &[name, value] : overlay_entities(overrides_.overlay_dirs, book_root, init_system_))
+        pinned.insert_or_assign(name, std::move(value));
+
     EntityResolver entities;
     entities.set_init_system(init_system_);
-    for (const auto &[name, value] : overrides_.entities)
+    for (const auto &[name, value] : pinned)
         entities.pin_entity(name, value);
     entities.load_book_entities(book_root);
     // Pages kept at the book's values (such as the Chapter 5 kernel headers) get
@@ -3185,7 +3365,8 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
         const std::vector<std::string> &menu_path = file.menu_path;
         const std::string expanded = expand_installation_xincludes(page_xml, path, file_entities);
 
-        const std::filesystem::path canonical_root = std::filesystem::weakly_canonical(book_root);
+        const std::filesystem::path canonical_root =
+            std::filesystem::weakly_canonical(file.root.empty() ? book_root : file.root);
         const std::filesystem::path canonical_path = std::filesystem::weakly_canonical(path);
         const std::string relative =
             canonical_path.lexically_relative(canonical_root).generic_string();
@@ -3315,9 +3496,51 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
             }
         }
     };
-    visit_book_files(book_root, entities, init_system_, load_file,
+    // Overlay pages replace the book's pages of the same id and are read after the
+    // book, under the book's chapter for their directory.
+    std::map<std::string, const OverlayPage *> overlay_by_id;
+    for (const OverlayPage &page : overlay_pages)
+    {
+        if (!page.id.empty() && !overlay_by_id.emplace(page.id, &page).second)
+            warnings_.push_back("BLFS overlay page " + page.path.string() + " repeats the id '" +
+                                page.id + "' of " + overlay_by_id.at(page.id)->path.string() +
+                                "; it is ignored");
+    }
+    std::map<std::filesystem::path, std::vector<std::string>> book_menus;
+    const std::filesystem::path canonical_book_root = std::filesystem::weakly_canonical(book_root);
+    const auto visit_page = [&](const OrderedBookFile &file, const EntityResolver &file_entities,
+                                const std::string &page_xml)
+    {
+        if (!overlay_pages.empty())
+        {
+            std::vector<std::string> &menu =
+                book_menus[file.path.parent_path().lexically_relative(canonical_book_root)];
+            if (file.menu_path.size() > menu.size())
+                menu = file.menu_path;
+            const auto replaced = overlay_by_id.find(page_section_id(page_xml));
+            if (replaced != overlay_by_id.end() && !replaced->first.empty())
+            {
+                warnings_.push_back("BLFS overlay page " + replaced->second->path.string() +
+                                    " replaces the book's page '" + replaced->first + "'");
+                return;
+            }
+        }
+        load_file(file, file_entities, page_xml);
+    };
+    visit_book_files(book_root, entities, init_system_, visit_page,
                      book_value_entities ? &*book_value_entities : nullptr,
                      overrides_.book_value_pages);
+    for (const OverlayPage &page : overlay_pages)
+    {
+        if (!page.id.empty() && overlay_by_id.at(page.id) != &page)
+            continue;
+        EntityResolver page_entities = entities;
+        page_entities.load_inline_doctype(page.raw_xml, page.path.parent_path());
+        load_file(OrderedBookFile{.path = page.path,
+                                  .menu_path = overlay_menu_path(page, book_menus),
+                                  .root = page.root},
+                  page_entities, page_entities.expand(page.raw_xml));
+    }
 
     std::unordered_map<std::string, SourceArtifact> init_script_tarballs;
     for (const PackageNode &candidate : results)

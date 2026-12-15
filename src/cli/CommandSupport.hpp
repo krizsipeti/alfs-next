@@ -81,11 +81,14 @@ load_base_book(const core::DistroConfig &config, const core::PlaceholderRules &p
 ///
 /// @param config Distribution settings naming the book checkouts.
 /// @param placeholder_rules Aliases and defaults of book placeholders.
+/// @param warnings Receives the loaders' warnings (such as replaced BLFS pages);
+///        nullptr prints them to standard error.
 /// @return Parsed package nodes from every configured source.
 /// @throws std::runtime_error If a repository or book XML file is invalid.
 [[nodiscard]] std::vector<core::PackageNode>
 load_configured_packages(const core::DistroConfig &config,
-                         const core::PlaceholderRules &placeholder_rules);
+                         const core::PlaceholderRules &placeholder_rules,
+                         std::vector<std::string> *warnings = nullptr);
 
 /// @brief Resolves the configured selection into a build plan.
 ///

@@ -4,8 +4,10 @@
 
 #include <openssl/evp.h>
 
+#include <algorithm>
 #include <array>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iterator>
@@ -15,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace alfs::core
 {
@@ -82,6 +85,31 @@ void compare_book_revisions(const std::map<std::string, std::string> &recorded,
         }
     }
 }
+
+/// @brief Lists the pages and entity files of a BLFS overlay with their contents.
+///
+/// @param directory Overlay directory; a missing one contributes only its name.
+/// @return Text that changes when a page or entity file changes.
+/// @throws std::runtime_error If a file cannot be read.
+std::string overlay_text(const std::string &directory)
+{
+    std::string text = "\n# blfs_overlay " + directory + "\n";
+    std::error_code error;
+    if (!std::filesystem::is_directory(directory, error))
+        return text;
+    std::vector<std::filesystem::path> files;
+    for (const auto &entry : std::filesystem::recursive_directory_iterator(directory))
+    {
+        const std::filesystem::path extension = entry.path().extension();
+        if (entry.is_regular_file() && (extension == ".xml" || extension == ".ent"))
+            files.push_back(entry.path());
+    }
+    std::ranges::sort(files);
+    for (const std::filesystem::path &file : files)
+        text += "## " + file.lexically_relative(directory).generic_string() + "\n" +
+                read_file(file.string());
+    return text;
+}
 } // namespace
 
 std::string plan_config_hash(const DistroConfig &config)
@@ -110,6 +138,8 @@ std::string plan_config_hash(const DistroConfig &config)
     {
         text += "\n# custom_file\n" + read_file(config.custom_file);
     }
+    for (const std::string &overlay : config.blfs_overlay)
+        text += overlay_text(overlay);
     if (config.kernel_version != "book")
     {
         // A new resolution of "latest" changes the plan without a change of distro.toml.

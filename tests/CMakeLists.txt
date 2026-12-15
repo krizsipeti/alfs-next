@@ -193,3 +193,7 @@ add_test(NAME AccountsTest COMMAND test_accounts)
 add_executable(test_kernel_version test_kernel_version.cpp)
 target_link_libraries(test_kernel_version PRIVATE alfs_core)
 add_test(NAME KernelVersionTest COMMAND test_kernel_version)
+
+add_executable(test_blfs_overlay test_blfs_overlay.cpp)
+target_link_libraries(test_blfs_overlay PRIVATE alfs_core)
+add_test(NAME BlfsOverlayTest COMMAND test_blfs_overlay)

@@ -32,6 +32,9 @@ slfs_branch = ""
 # glfs_revision = ""
 # slfs_revision = ""
 custom_file = "" # Optional TOML file defining custom packages (custom:<id>)
+# Directories of extra BLFS-format pages laid out like blfs-xml (with an
+# optional packages.ent); a page whose id is in the book replaces it.
+# blfs_overlay = ["../my-blfs-pages"]
 
 [dependencies]
 include_recommended = true

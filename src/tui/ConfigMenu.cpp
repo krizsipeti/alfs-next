@@ -273,6 +273,12 @@ void ConfigMenu::Session::build_profile_controls()
          .value = &custom_file_,
          .empty_text = "none",
          .hint = "Host path of a custom_packages.toml with extra package recipes."});
+    blfs_overlay_row_ = make_value_setting(
+        {.label = "BLFS overlay directories",
+         .title = "BLFS OVERLAY DIRECTORIES",
+         .value = &blfs_overlay_text_,
+         .empty_text = "none",
+         .hint = "Comma-separated directories of BLFS-format pages laid out like blfs-xml."});
     /// @brief Refreshes dependency closure after a different MTA is selected.
     make_choice_selector(
         "SELECT MTA PROVIDER", "MTA (server-mail provider)", mta_values_, mta_labels_,

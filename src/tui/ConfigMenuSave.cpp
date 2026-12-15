@@ -398,6 +398,7 @@ void ConfigMenu::Session::apply_settings(const detail::ParsedNumbers &numbers)
     config_.name = distro_name_;
     config_.target_arch = target_arch_;
     config_.custom_file = custom_file_;
+    config_.blfs_overlay = detail::split_comma_list(blfs_overlay_text_);
     config_.lfs_revision = book_revisions_[0];
     config_.mlfs_revision = book_revisions_[1];
     config_.blfs_revision = book_revisions_[2];

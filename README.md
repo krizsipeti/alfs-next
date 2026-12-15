@@ -176,7 +176,7 @@ remote tip. A pin takes precedence over `<book>_branch`. `plan`, `menu`, and
 records the commit of each book in `book_revisions` (also written to
 `ALFS-BUILD.json`). The plan manifest also records `config_hash` (SHA-256 of
 the settings `plan` used, without the `[image]` table, plus the `custom_file`
-content), `rule_files`, and `rules_hash` (their paths and contents), so the
+content and the `blfs_overlay` pages), `rule_files`, and `rules_hash` (their paths and contents), so the
 menu can tell when a saved plan no longer matches its inputs:
 
 ```toml
@@ -977,6 +977,45 @@ To add custom packages alongside book packages, set `[books].custom_file` in
 and optional `name`, `version`, `context`, `menu_path`, `required`,
 `recommended`, `optional`, and `[[package.artifacts]]`), which are loaded as
 `custom:<id>`.
+
+### Extra BLFS pages (overlay)
+
+Packages that the BLFS book does not have can be written as BLFS pages and
+added with `[books].blfs_overlay`, a list of directories laid out like
+`blfs-xml`:
+
+```toml
+[books]
+blfs_overlay = ["../my-blfs-pages"]
+```
+
+```text
+my-blfs-pages/
+  packages.ent                          <!ENTITY qbittorrent-version "5.2.3">
+  xsoft/other/qbittorrent.xml           <sect1 id="qbittorrent"> ...
+  networking/netlibs/libtorrent-rasterbar.xml
+```
+
+The pages are loaded with the BLFS book, as `blfs:<id>`:
+
+- Versions come from the overlay's `.ent` files (they win over the book's
+  values, and a later overlay wins over an earlier one) and from each page's
+  own DOCTYPE entities. A DOCTYPE that names the book's `general.ent` with a
+  relative path that does not exist in the overlay is fine: the book's
+  entities are already loaded.
+- A page whose `id` is already in the book replaces the book's page; `plan`
+  warns about it. A second overlay page with the same `id` is ignored, with a
+  warning.
+- `<xref linkend>` dependencies work in both directions between the book and
+  the overlay.
+- The menu shows a page under the book's chapter for its directory
+  (`xsoft/other` is "X Software > Other X-based Programs"); a directory the
+  book does not have becomes `Overlay > <directories>`.
+- Book placeholders such as `<username>` are filled as in the book.
+
+Editing an overlay page makes a saved plan stale, like a change of
+`distro.toml`. The menu sets the list under Settings -> Profile & Books (comma
+separated); the pages are read the next time the books are loaded.
 
 The `[build]` optimization settings provide `optimize_preset = "none"`,
 `"safe"`, `"native"`, or `"custom"`. The safe preset uses `-O2 -pipe`; native

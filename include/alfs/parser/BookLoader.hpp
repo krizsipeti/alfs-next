@@ -79,6 +79,12 @@ public:
     /// @throws None.
     void set_overrides(core::BookOverrides overrides);
 
+    /// @brief Returns what the last load_book_directory() call warned about.
+    ///
+    /// @return Messages such as overlay pages that replace book pages.
+    /// @throws None.
+    [[nodiscard]] const std::vector<std::string> &warnings() const;
+
     /// @brief Returns the immutable book policy used by this loader.
     ///
     /// @return The loader's active book policy.
@@ -106,6 +112,8 @@ private:
     LocaleSelection locales_;
     std::map<std::string, std::string> replaceables_;
     core::BookOverrides overrides_;
+    /// @brief Warnings of the last load; load_book_directory() is logically const.
+    mutable std::vector<std::string> warnings_;
 
     std::optional<core::PackageNode>
     parse_package_xml_impl(const std::string &resolved_xml_content,

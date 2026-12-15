@@ -41,7 +41,9 @@ int run_menu(const MenuOptions &options)
     const tui::ConfigMenu::BaseBookLoader load_all =
         [&placeholder_rules](const core::DistroConfig &probe)
     {
-        return load_configured_packages(probe, placeholder_rules);
+        // Not printed: the menu owns the terminal while it reloads.
+        std::vector<std::string> ignored_warnings;
+        return load_configured_packages(probe, placeholder_rules, &ignored_warnings);
     };
     if (tui::ConfigMenu::run(config, packages, placeholder_rules, load_base, options.config_path,
                              load_all))

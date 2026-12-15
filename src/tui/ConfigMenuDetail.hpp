@@ -514,6 +514,8 @@ private:
     std::string dns_server_ = config_.dns_server;
     std::string domain_name_ = config_.domain_name;
     std::string custom_file_ = config_.custom_file;
+    /// @brief `[books].blfs_overlay` as a comma-separated list.
+    std::string blfs_overlay_text_ = detail::join_comma_list(config_.blfs_overlay);
     /// @brief Edited `[books]` revision pins in LFS, MLFS, BLFS, GLFS, SLFS order.
     std::array<std::string, 5> book_revisions_ = {config_.lfs_revision, config_.mlfs_revision,
                                                   config_.blfs_revision, config_.glfs_revision,
@@ -642,6 +644,7 @@ private:
     ftxui::Component name_row_;
     ftxui::Component architecture_row_;
     ftxui::Component custom_file_row_;
+    ftxui::Component blfs_overlay_row_;
     std::array<ftxui::Component, 5> book_revision_rows_;
 
     // Book revision picker state.

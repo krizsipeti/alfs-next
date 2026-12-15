@@ -127,6 +127,7 @@ void load_books(const toml::table &books, DistroConfig &cfg)
     read_value(books, "glfs_branch", cfg.glfs_branch);
     read_value(books, "slfs_branch", cfg.slfs_branch);
     read_value(books, "custom_file", cfg.custom_file);
+    cfg.blfs_overlay = read_string_list(books, "blfs_overlay", "books");
     for (const auto &[key, revision] : {std::pair{"lfs_revision", &cfg.lfs_revision},
                                         std::pair{"mlfs_revision", &cfg.mlfs_revision},
                                         std::pair{"blfs_revision", &cfg.blfs_revision},
@@ -482,6 +483,8 @@ toml::table books_table(const DistroConfig &cfg)
                       {"lfs_branch", cfg.lfs_branch},   {"blfs_branch", cfg.blfs_branch},
                       {"glfs_branch", cfg.glfs_branch}, {"slfs_branch", cfg.slfs_branch},
                       {"custom_file", cfg.custom_file}};
+    if (!cfg.blfs_overlay.empty())
+        books.insert("blfs_overlay", to_toml_array(cfg.blfs_overlay));
     for (const auto &[key, revision] : {std::pair{"lfs_revision", &cfg.lfs_revision},
                                         std::pair{"mlfs_revision", &cfg.mlfs_revision},
                                         std::pair{"blfs_revision", &cfg.blfs_revision},

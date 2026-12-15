@@ -146,6 +146,10 @@ struct DistroConfig
     std::string slfs_revision;
     /// @brief Optional TOML file defining custom packages (custom:<id>).
     std::string custom_file = "";
+    /// @brief Directories of BLFS-format pages laid out like blfs-xml, added to the BLFS book.
+    /// @details A page whose id is already in the book replaces it; versions come
+    /// from the overlay's `.ent` files and the pages' own DOCTYPE entities.
+    std::vector<std::string> blfs_overlay;
 
     bool include_recommended = true;
     bool include_optional = false;

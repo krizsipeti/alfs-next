@@ -2,6 +2,7 @@
 
 #include "alfs/core/SourceArtifact.hpp"
 
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -22,11 +23,18 @@ struct BookOverrides
     std::vector<std::string> book_value_pages;
     /// @brief Archives whose URL and checksum replace those of artifacts with the same filename.
     std::vector<SourceArtifact> artifacts;
+    /// @brief Directories of extra pages laid out like the book (`[books].blfs_overlay`).
+    /// @details Their `.ent` files win over the book's entities; a page whose
+    /// `id` is already in the book replaces that page.
+    std::vector<std::filesystem::path> overlay_dirs;
 
     /// @brief Tells whether nothing is overridden.
-    /// @return True without entities and artifacts.
+    /// @return True without entities, artifacts, and overlays.
     /// @throws None.
-    [[nodiscard]] bool empty() const { return entities.empty() && artifacts.empty(); }
+    [[nodiscard]] bool empty() const
+    {
+        return entities.empty() && artifacts.empty() && overlay_dirs.empty();
+    }
 };
 
 } // namespace alfs::core

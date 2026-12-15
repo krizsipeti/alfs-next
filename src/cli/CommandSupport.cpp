@@ -107,13 +107,16 @@ namespace
 /// @param config Distribution settings.
 /// @param placeholder_rules Aliases and defaults of book placeholders.
 /// @details The base book gets the kernel version override of a matching version lock.
+/// @details BLFS gets the `[books].blfs_overlay` directories.
 /// @param directory Book checkout to parse.
 /// @param source Book the checkout holds.
+/// @param warnings Receives the loader's warnings; nullptr prints them to standard error.
 /// @return Parsed nodes; empty when @p directory does not exist.
-/// @throws std::runtime_error If a book XML file is invalid.
+/// @throws std::runtime_error If a book XML file is invalid or an overlay directory is missing.
 std::vector<core::PackageNode> load_book(const core::DistroConfig &config,
                                          const core::PlaceholderRules &placeholder_rules,
-                                         const std::string &directory, core::BookSource source)
+                                         const std::string &directory, core::BookSource source,
+                                         std::vector<std::string> *warnings = nullptr)
 {
     auto loader = parser::make_book_loader(source, config.init_system, config.paper_size,
                                            {.set = config.locale_set, .locale = config.locale},
@@ -128,7 +131,21 @@ std::vector<core::PackageNode> load_book(const core::DistroConfig &config,
                 core::kernel_book_overrides(*lock, config.kernel_headers == "same"));
         }
     }
-    return loader->load_book_directory(directory);
+    if (source == core::BookSource::BLFS && !config.blfs_overlay.empty())
+    {
+        core::BookOverrides overlay;
+        overlay.overlay_dirs.assign(config.blfs_overlay.begin(), config.blfs_overlay.end());
+        loader->set_overrides(std::move(overlay));
+    }
+    std::vector<core::PackageNode> nodes = loader->load_book_directory(directory);
+    for (const std::string &warning : loader->warnings())
+    {
+        if (warnings != nullptr)
+            warnings->push_back(warning);
+        else
+            std::cerr << "[WARN] " << warning << "\n";
+    }
+    return nodes;
 }
 } // namespace
 
@@ -142,7 +159,8 @@ std::vector<core::PackageNode> load_base_book(const core::DistroConfig &config,
 
 std::vector<core::PackageNode>
 load_configured_packages(const core::DistroConfig &config,
-                         const core::PlaceholderRules &placeholder_rules)
+                         const core::PlaceholderRules &placeholder_rules,
+                         std::vector<std::string> *warnings)
 {
     parser::BookFetcher::validate_repositories(config);
     std::vector<core::PackageNode> packages = load_base_book(config, placeholder_rules);
@@ -150,7 +168,7 @@ load_configured_packages(const core::DistroConfig &config,
                                             std::pair{config.glfs_dir, core::BookSource::GLFS},
                                             std::pair{config.slfs_dir, core::BookSource::SLFS}})
     {
-        auto loaded = load_book(config, placeholder_rules, directory, source);
+        auto loaded = load_book(config, placeholder_rules, directory, source, warnings);
         packages.insert(packages.end(), loaded.begin(), loaded.end());
     }
     if (!config.custom_file.empty())
