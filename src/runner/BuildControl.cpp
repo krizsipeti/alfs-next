@@ -2,10 +2,14 @@
 
 #include "alfs/runner/TargetSystem.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <csignal>
+#include <cstddef>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 #include <fcntl.h>
@@ -106,14 +110,11 @@ std::optional<pid_t> target_lock_holder(const std::filesystem::path &rootfs)
     pid_t pid = 0;
     if (length > 0)
     {
-        try
-        {
-            pid = static_cast<pid_t>(std::stol(std::string(buffer.data(), length)));
-        }
-        catch (const std::exception &)
-        {
+        // The lock file holds the decimal process ID, possibly after white space.
+        std::string_view text(buffer.data(), static_cast<std::size_t>(length));
+        text.remove_prefix(std::min(text.find_first_not_of(" \t\r\n"), text.size()));
+        if (std::from_chars(text.data(), text.data() + text.size(), pid).ec != std::errc{})
             pid = 0;
-        }
     }
     return pid;
 }

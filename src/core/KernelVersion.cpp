@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <fstream>
 #include <iterator>
@@ -14,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace alfs::core
@@ -21,7 +23,8 @@ namespace alfs::core
 namespace
 {
 /// @brief Splits a dotted version into its numeric parts.
-/// @param version `X.Y` or `X.Y.Z` (anything after a non-digit part is ignored).
+/// @param version `X.Y` or `X.Y.Z` (anything after a non-digit part, or a part too large
+///        for a `long`, is ignored).
 /// @return Numbers in order; empty when the version does not start with digits.
 /// @throws None.
 std::vector<long> version_numbers(std::string_view version)
@@ -35,7 +38,11 @@ std::vector<long> version_numbers(std::string_view version)
         if (part.empty() ||
             !std::ranges::all_of(part, [](char ch) { return ch >= '0' && ch <= '9'; }))
             break;
-        numbers.push_back(std::stol(std::string(part)));
+        long number = 0;
+        const auto [ptr, error] = std::from_chars(part.data(), part.data() + part.size(), number);
+        if (error != std::errc{} || ptr != part.data() + part.size())
+            break; // out of range
+        numbers.push_back(number);
         start = end + 1;
     }
     return numbers;

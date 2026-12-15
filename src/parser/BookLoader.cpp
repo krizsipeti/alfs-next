@@ -1693,13 +1693,17 @@ bool is_group_member_archive(std::string_view path)
 /// @brief Extracts every `cat > NAME << EOF` package list from a command.
 ///
 /// @details Accepts `md5  file`, `md5 dir/ file` (Xorg Legacy), and
-/// bare `path` lines; comments and non-archive lines are skipped.
+/// bare `path` lines; comments and non-archive lines are skipped. This runs
+/// for every installation command, so a command without a `<<` (which every
+/// list needs) returns before the regular expressions run.
 ///
 /// @param command Shell command text with entities expanded.
 /// @return Lists with at least one archive entry.
 /// @throws None.
 std::vector<GroupedPackageList> parse_package_lists(const std::string &command)
 {
+    if (command.find("<<") == std::string::npos)
+        return {};
     static const std::regex heredoc_start(
         R"(cat\s*>\s*([^\s<>]+)\s*<<\s*['"]?([A-Za-z_]+)['"]?[^\n]*\n)");
     static const std::regex md5_token("^[0-9a-fA-F]{32}$");

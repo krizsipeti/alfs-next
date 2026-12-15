@@ -110,6 +110,8 @@ void test_requests_and_picking()
     for (const char *bad : {"", "7", "7.", ".7", "7.4.2.1", "v7.4", "7.4-rc1", "LATEST", "7..4"})
         assert(!is_valid_kernel_request(bad));
     assert(is_explicit_kernel_version("7.4") && !is_explicit_kernel_version("latest"));
+    // A part too large for a number is no version (and no exception).
+    assert(!is_valid_kernel_request("99999999999999999999999.1"));
 
     assert(pick_kernel_version(kReleases, "latest") == "7.4.2");
     // The EOL 7.1 series loses against the newest supported longterm.

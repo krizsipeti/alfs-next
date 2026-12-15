@@ -18,6 +18,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -167,7 +168,9 @@ int main()
     assert(default_dev_entities.expand("&version;") == "dev-test");
     assert(default_dev_entities.expand("&versiond;") == "dev-test");
     assert(default_dev_entities.expand("&releasedate;") == "development");
-    assert(default_dev_entities.expand("&copyrightdate;") == "1999-2026");
+    // The default copyright range ends in the year the program was built.
+    const std::string build_copyright = "1999-" + std::string(std::string_view(__DATE__).substr(7));
+    assert(default_dev_entities.expand("&copyrightdate;") == build_copyright);
 
     const auto missing_version_ent_root = temp_root / "missing-version-ent";
     fs::create_directories(missing_version_ent_root);
@@ -180,7 +183,7 @@ int main()
     assert(systemd_fallback_entities.expand("&version;") == "systemd");
     assert(systemd_fallback_entities.expand("&versiond;") == "systemd");
     assert(systemd_fallback_entities.expand("&releasedate;") == "development");
-    assert(systemd_fallback_entities.expand("&copyrightdate;") == "1999-2026");
+    assert(systemd_fallback_entities.expand("&copyrightdate;") == build_copyright);
 
     const auto sysv_fallback_root = temp_root / "sysv-fallback-ent";
     fs::create_directories(sysv_fallback_root);

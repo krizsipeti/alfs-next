@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <sstream>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -18,6 +19,10 @@ namespace alfs::parser
 {
 namespace
 {
+/// @brief Year this program was compiled (from `__DATE__`, "Mmm dd yyyy"), the end of the
+///        default `copyrightdate` entity when the book's generated one is missing.
+constexpr std::string_view kBuildYear = std::string_view(__DATE__).substr(7, 4);
+
 /// @brief Trims ASCII whitespace from both ends of a string.
 ///
 /// @param value Text to normalize.
@@ -804,7 +809,7 @@ void EntityResolver::load_book_entities(const std::filesystem::path &book_root)
     }
     assign_default_entity("versiond", *find_entity("version"));
     assign_default_entity("releasedate", "development");
-    assign_default_entity("copyrightdate", "1999-2026");
+    assign_default_entity("copyrightdate", "1999-" + std::string(kBuildYear));
 
     // Every page copies this resolver; share the book entities instead.
     freeze();
