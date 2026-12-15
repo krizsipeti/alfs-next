@@ -9,6 +9,8 @@
 #include <cstring>
 #include <ctime>
 #include <stdexcept>
+#include <string>
+#include <system_error>
 #include <vector>
 
 #include <fcntl.h>
@@ -208,8 +210,19 @@ struct TarWriter::Impl
         archive_entry_copy_gname(entry, owner.gname.empty() ? nullptr : owner.gname.c_str());
     }
 
-    /// @brief Writes a header (resolving hard links) and the file data.
-    void write(struct archive_entry *entry, const std::filesystem::path *source)
+    /// @brief Writes a header (resolving hard links) and the data of a regular file.
+    ///
+    /// @details The data is read with pread() from @p fd, the descriptor whose
+    /// fstat() gave the entry its size, so the path is never opened twice and
+    /// a file replaced meanwhile cannot slip in. A file that grew is cut at the
+    /// recorded size; one that shrank fails, since the member would be short.
+    ///
+    /// @param entry Entry with the member name, metadata, and size.
+    /// @param fd Open descriptor of the regular file, or -1 for other entries.
+    /// @param source Path of the file on disk, for messages.
+    /// @throws std::runtime_error If the header or data cannot be written, the
+    ///         file cannot be read, or it shrank while it was archived.
+    void write(struct archive_entry *entry, int fd, const std::filesystem::path &source) const
     {
         struct archive_entry *sparse = nullptr;
         struct archive_entry *current = entry;
@@ -219,26 +232,44 @@ struct TarWriter::Impl
         const std::string name = archive_entry_pathname(current);
         if (archive_write_header(writer, current) < ARCHIVE_WARN)
             throw std::runtime_error(archive_error(writer, "Unable to archive " + name));
-        if (source != nullptr && archive_entry_filetype(current) == AE_IFREG &&
+        if (fd >= 0 && archive_entry_filetype(current) == AE_IFREG &&
             archive_entry_hardlink(current) == nullptr && archive_entry_size(current) > 0)
-        {
-            la_int64_t remaining = archive_entry_size(current);
-            read_file_chunks(*source,
-                             [&](const char *data, std::size_t size)
-                             {
-                                 // A file that grew meanwhile is cut at its recorded size.
-                                 const auto usable = static_cast<std::size_t>(std::min<la_int64_t>(
-                                     remaining, static_cast<la_int64_t>(size)));
-                                 if (usable > 0 && archive_write_data(writer, data, usable) < 0)
-                                     throw std::runtime_error(
-                                         archive_error(writer, "Unable to archive " + name));
-                                 remaining -= static_cast<la_int64_t>(usable);
-                             });
-            if (remaining > 0)
-                throw std::runtime_error(name + " shrank while it was archived.");
-        }
+            write_file_data(fd, source, name, archive_entry_size(current));
         if (archive_write_finish_entry(writer) < ARCHIVE_WARN)
             throw std::runtime_error(archive_error(writer, "Unable to archive " + name));
+    }
+
+    /// @brief Copies the first @p size bytes of an open file into the current member.
+    ///
+    /// @param fd Open descriptor of the file; read from offset 0 with pread().
+    /// @param source Path of the file on disk, for messages.
+    /// @param name Member name, for messages.
+    /// @param size Size recorded in the member header.
+    /// @throws std::runtime_error If reading or writing fails, or the file ends early.
+    void write_file_data(int fd, const std::filesystem::path &source, const std::string &name,
+                         la_int64_t size) const
+    {
+        std::vector<char> buffer(static_cast<std::size_t>(1) << 16);
+        la_int64_t offset = 0;
+        while (offset < size)
+        {
+            const auto wanted = static_cast<std::size_t>(
+                std::min<la_int64_t>(size - offset, static_cast<la_int64_t>(buffer.size())));
+            const ssize_t count = ::pread(fd, buffer.data(), wanted, static_cast<off_t>(offset));
+            if (count < 0 && errno == EINTR)
+                continue;
+            if (count < 0)
+                throw std::runtime_error("Unable to read " + source.string() + ": " +
+                                         std::generic_category().message(errno));
+            if (count == 0)
+                throw std::runtime_error(source.string() + " shrank from " + std::to_string(size) +
+                                         " to " + std::to_string(offset) +
+                                         " bytes while it was archived as " + name +
+                                         "; archive it again once nothing writes to it.");
+            if (archive_write_data(writer, buffer.data(), static_cast<std::size_t>(count)) < 0)
+                throw std::runtime_error(archive_error(writer, "Unable to archive " + name));
+            offset += count;
+        }
     }
 };
 
@@ -291,13 +322,23 @@ void TarWriter::add_path(const std::filesystem::path &source, const std::string 
     archive_entry_copy_sourcepath(entry.get(), source.c_str());
     // Regular files are opened here so that files without owner-read
     // permission (rootless builds) still have their xattrs read.
+    // The size and metadata of a regular file come from fstat() on the descriptor
+    // its data is read from, so both describe the same file.
     struct stat info{};
     if (::lstat(source.c_str(), &info) != 0)
         throw std::runtime_error("Unable to inspect " + source.string() + ": " +
                                  std::strerror(errno));
     FileDescriptor file;
     if (S_ISREG(info.st_mode))
+    {
         file.fd = open_readable(source);
+        if (::fstat(file.fd, &info) != 0)
+            throw std::runtime_error("Unable to inspect " + source.string() + ": " +
+                                     std::generic_category().message(errno));
+        if (!S_ISREG(info.st_mode))
+            throw std::runtime_error(source.string() + " stopped being a regular file while "
+                                                       "it was archived.");
+    }
     if (archive_read_disk_entry_from_file(impl_->disk, entry.get(), file.fd, &info) < ARCHIVE_WARN)
         throw std::runtime_error(
             archive_error(impl_->disk, "Unable to inspect " + source.string()));
@@ -305,7 +346,7 @@ void TarWriter::add_path(const std::filesystem::path &source, const std::string 
     Impl::apply_owner(entry.get(), owner);
     if (mode)
         archive_entry_set_perm(entry.get(), static_cast<mode_t>(*mode & 07777));
-    impl_->write(entry.get(), &source);
+    impl_->write(entry.get(), file.fd, source);
 }
 
 void TarWriter::add_data(const std::string &name, std::string_view data, std::uint32_t mode,

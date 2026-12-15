@@ -8,6 +8,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <sys/stat.h>
@@ -215,6 +216,38 @@ int main()
         require(throws([&] { extract_archive(evil, root / "safe2"); }) &&
                     !fs::exists(outside / "planted"),
                 "writing through an archived symlink is refused");
+    }
+
+    // A file that ends before its recorded size fails with both sizes, and no archive appears.
+    // sysfs attributes report 4096 bytes but read shorter, like a file truncated meanwhile.
+    for (const fs::path &shrinking :
+         {fs::path("/sys/kernel/mm/transparent_hugepage/enabled"), fs::path("/sys/power/state"),
+          fs::path("/sys/kernel/uevent_seqnum")})
+    {
+        struct stat info{};
+        if (::stat(shrinking.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
+            std::cmp_less_equal(info.st_size, read_file(shrinking).size()) ||
+            ::access(shrinking.c_str(), R_OK) != 0)
+            continue;
+        const fs::path short_archive = root / "short.tar";
+        std::string message;
+        {
+            TarWriter writer(short_archive, ArchiveCompression::None);
+            try
+            {
+                writer.add_path(shrinking, "./shrinking", {});
+            }
+            catch (const std::runtime_error &error)
+            {
+                message = error.what();
+            }
+        }
+        require(message.find(shrinking.string() + " shrank from " + std::to_string(info.st_size) +
+                             " to ") != std::string::npos &&
+                    message.find("archived as ./shrinking") != std::string::npos,
+                "a shrunk file names the file and both sizes: " + message);
+        require(!fs::exists(short_archive), "an unclosed archive is removed");
+        break;
     }
 
     // Raw zstd streams (initramfs).
