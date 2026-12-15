@@ -81,7 +81,7 @@ void warn_missing_sudo(const core::DistroConfig &config, core::BuildPlan &plan)
         return;
     }
     const bool planned = std::ranges::any_of(plan.nodes, [](const auto &entry)
-                                             { return entry.second.name == "sudo"; });
+                                             { return entry.second.xml_id == "sudo"; });
     if (!planned)
     {
         plan.warnings.emplace_back(
