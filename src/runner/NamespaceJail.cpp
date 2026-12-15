@@ -517,8 +517,12 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
                                                                             : workdir.string()});
     // Live mode has no user namespace, so --uid/--gid are unavailable:
     // root steps already run as root, unprivileged ones drop privileges.
+    // Root of a rootless chroot also bypasses file permissions like real root
+    // (`groupadd` rewrites the 0400 /etc/gshadow). Only the caller's own UID
+    // is mapped, so this grants nothing beyond the caller's own files.
     if (!live_system_ && context == core::ExecContext::ChrootRoot)
-        args.insert(args.end(), {"--uid", "0", "--gid", "0"});
+        args.insert(args.end(), {"--uid", "0", "--gid", "0", "--cap-add", "CAP_DAC_OVERRIDE",
+                                 "--cap-add", "CAP_DAC_READ_SEARCH", "--cap-add", "CAP_FOWNER"});
     else if (!live_system_ && context == core::ExecContext::ChrootUnprivileged)
         args.insert(args.end(), {"--uid", "65534", "--gid", "65534"});
     std::string command = "set -e\n";

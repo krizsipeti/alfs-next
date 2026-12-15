@@ -158,6 +158,28 @@ int main(void)
     const int ownership_status = ownership_sandbox.run_in_context(
         alfs::core::ExecContext::ChrootRoot, "/bin/ownership-probe", {}, {});
     require(ownership_status == 0, "ChrootRoot ownership calls to unmapped GID 5 should succeed.");
+
+    // Like real root, ChrootRoot writes files without write permission:
+    // `groupadd` rewrites /etc/gshadow, which shadow's grpconv leaves 0400.
+    {
+        const fs::path gshadow = ownership_rootfs / "etc" / "gshadow";
+        fs::create_directories(gshadow.parent_path());
+        std::ofstream(gshadow) << "root:*::\n";
+        fs::permissions(gshadow, fs::perms::owner_read, fs::perm_options::replace);
+        require(ownership_sandbox.run_in_context(alfs::core::ExecContext::ChrootRoot,
+                                                 "printf 'ldap:!::\\n' >> /etc/gshadow && "
+                                                 "test -r /etc/gshadow",
+                                                 {}, {}) == 0,
+                "ChrootRoot should write a read-only file like root.");
+        std::ifstream written(gshadow);
+        const std::string gshadow_text((std::istreambuf_iterator<char>(written)),
+                                       std::istreambuf_iterator<char>());
+        require(gshadow_text == "root:*::\nldap:!::\n",
+                "The appended group should be in the file.");
+        require(ownership_sandbox.run_in_context(alfs::core::ExecContext::ChrootUnprivileged,
+                                                 "printf x >> /etc/gshadow", {}, {}) != 0,
+                "The unprivileged context must stay without root's file access.");
+    }
     std::ifstream ownership_records(ownership_log);
     std::vector<std::string> ownership_lines;
     std::string ownership_line;
@@ -245,10 +267,12 @@ int main(void)
     const auto root_args = capture_bwrap_args(alfs::core::ExecContext::ChrootRoot, {});
     assert(has_flag_pair(root_args, "--uid", "0"));
     assert(has_flag_pair(root_args, "--gid", "0"));
+    assert(has_flag_pair(root_args, "--cap-add", "CAP_DAC_OVERRIDE"));
 
     const auto unpriv_args = capture_bwrap_args(alfs::core::ExecContext::ChrootUnprivileged, {});
     assert(has_flag_pair(unpriv_args, "--uid", "65534"));
     assert(has_flag_pair(unpriv_args, "--gid", "65534"));
+    assert(std::ranges::find(unpriv_args, "--cap-add") == unpriv_args.end());
 
     const auto host_args = capture_bwrap_args(alfs::core::ExecContext::HostCrossUser, {});
     assert(std::find(host_args.begin(), host_args.end(), "--uid") == host_args.end());
