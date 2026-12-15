@@ -250,6 +250,54 @@ void test_monitor_end_states()
     std::filesystem::remove_all(directory);
 }
 
+/// @brief Checks the sentence the dashboard shows for a failed build.
+/// @throws std::runtime_error If a sentence is wrong.
+void test_failure_description()
+{
+    nlohmann::json nodes = nlohmann::json::array();
+    for (const char *id : {"t:a", "t:b", "t:c"})
+    {
+        nodes.push_back({{"id", id}, {"name", id}});
+    }
+    BuildMonitor sources("/nonexistent/events.jsonl");
+    sources.apply({{"event", "started"}, {"pid", ::getpid()}});
+    sources.apply({{"event", "build_started"}, {"nodes", nodes}});
+    sources.apply({{"event", "package_finished"}, {"node_id", "t:a"}});
+    sources.apply({{"event", "package_failed"},
+                   {"node_id", "t:b"},
+                   {"phase", "sources"},
+                   {"error", "No usable download for b.tar.gz"},
+                   {"log", "/logs/t-b.log"}});
+    sources.apply({{"event", "finished"}, {"exit_code", 1}});
+    const alfs::runner::BuildView &view = sources.view();
+    require(view.failed_node == "t:b" && view.failed_phase == "sources" &&
+                view.failed_error == "No usable download for b.tar.gz" &&
+                view.failed_log == "/logs/t-b.log",
+            "a sources failure keeps its node, phase, reason, and log");
+    require(alfs::runner::describe_build_failure(view) ==
+                "Failed preparing sources for t:b (package 2/3)",
+            "a sources failure names the package and its place in the plan");
+
+    BuildMonitor command("/nonexistent/events.jsonl");
+    command.apply({{"event", "started"}, {"pid", ::getpid()}});
+    command.apply({{"event", "build_started"}, {"nodes", nodes}});
+    command.apply({{"event", "package_failed"}, {"node_id", "t:c"}});
+    require(alfs::runner::describe_build_failure(command.view()) == "t:c failed (package 3/3)",
+            "a failed command names the package and its place in the plan");
+
+    BuildMonitor early("/nonexistent/events.jsonl");
+    early.apply({{"event", "started"}, {"pid", ::getpid()}});
+    early.apply({{"event", "build_started"}, {"nodes", nodes}});
+    early.apply({{"event", "message"}, {"level", "error"}, {"text", "disk full"}});
+    require(alfs::runner::describe_build_failure(early.view()) ==
+                "The build failed before its first package: disk full",
+            "a failure without packages says so and adds the error");
+    early.apply({{"event", "package_finished"}, {"node_id", "t:a"}});
+    require(alfs::runner::describe_build_failure(early.view()) ==
+                "The build failed after 1 of 3 packages: disk full",
+            "a failure between packages counts the finished ones");
+}
+
 /// @brief Evaluates the pre-flight and names its first blocking check.
 /// @param inputs Pre-flight inputs.
 /// @return Label of the blocking check, or empty when nothing blocks.
@@ -521,6 +569,7 @@ int main()
         test_monitor_replays_event_file();
         test_monitor_restarts_on_shorter_file();
         test_monitor_end_states();
+        test_failure_description();
         test_preflight_levels();
         test_plan_helpers();
         test_resume_arguments();

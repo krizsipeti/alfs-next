@@ -222,9 +222,9 @@ void BuildDashboard::notify_end() const
     }
     const runner::BuildView &build = view();
     std::string body = "Build " + runner::build_state_name(build.state);
-    if (!build.failed_node.empty() && build.state == BuildRunState::Failed)
+    if (build.state == BuildRunState::Failed)
     {
-        body += ": " + build.failed_node;
+        body += ": " + runner::describe_build_failure(build);
     }
     try
     {

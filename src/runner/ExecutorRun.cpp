@@ -629,10 +629,49 @@ Executor::PlanRun::NodeOutcome Executor::PlanRun::build_node(const std::string &
         record_node_result(run, "package_finished");
         return NodeOutcome::Continue;
     }
-    detail::prepare_node_artifacts(node, opts_);
+    if (!prepare_sources(run))
+    {
+        return NodeOutcome::Failed;
+    }
     const bool installed = install_node(run);
     record_node_result(run, installed ? "package_finished" : "package_failed");
     return installed ? NodeOutcome::Continue : NodeOutcome::Failed;
+}
+
+/// @details A source that cannot be fetched or verified ends the node like a failed
+/// command: the reason goes to the package log and to a `package_failed` event with
+/// `"phase": "sources"`, and the checkpoint marks the node failed, so a retry or a
+/// resume starts with this node.
+bool Executor::PlanRun::prepare_sources(NodeRun &run)
+{
+    try
+    {
+        detail::prepare_node_artifacts(run.node, opts_);
+        return true;
+    }
+    catch (const std::exception &error)
+    {
+        const std::string reason = error.what();
+        run.package_log_path = package_log_path(opts_.log_dir, run.node_id);
+        std::error_code directory_error;
+        std::filesystem::create_directories(run.package_log_path.parent_path(), directory_error);
+        std::ofstream package_log(run.package_log_path, std::ios::trunc);
+        package_log << "[SOURCES] Failed preparing sources for " << run.node_id << ":\n"
+                    << reason << '\n';
+        if (!package_log)
+        {
+            throw std::runtime_error("Unable to write package log " +
+                                     run.package_log_path.string() + ".");
+        }
+        std::cerr << "[ERROR] Failed preparing sources for " << run.node_id << ": " << reason
+                  << '\n';
+        run.state["status"] = "failed";
+        persist_node_state(run);
+        record_node_result(run, "package_failed");
+        node_result_["phase"] = "sources";
+        node_result_["error"] = reason;
+        return false;
+    }
 }
 
 /// @brief Runs the Chapter 7 chroot setup and the optional temporary-system snapshot once.

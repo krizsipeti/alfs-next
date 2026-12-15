@@ -56,12 +56,14 @@ struct PrefetchSummary
 /// @brief Verifies a local file against an artifact's recorded checksum.
 ///
 /// Artifacts without a checksum are accepted so unsigned patches and secondary
-/// archives referenced by the books still pass verification. Unsupported digest
-/// names and unreadable files are reported as a mismatch rather than an exception.
+/// archives referenced by the books still pass verification. An empty file never
+/// matches, with or without a checksum: it is what an empty HTTP body or an
+/// interrupted copy leaves behind. Unsupported digest names and unreadable files
+/// are reported as a mismatch rather than an exception.
 ///
 /// @param artifact Artifact describing the expected hash algorithm and digest.
 /// @param path Local file to verify.
-/// @return True when the checksum is absent or matches the file contents.
+/// @return True when the file is not empty and the checksum is absent or matches.
 /// @throws None.
 [[nodiscard]] bool artifact_checksum_matches(const core::SourceArtifact &artifact,
                                              const std::filesystem::path &path);

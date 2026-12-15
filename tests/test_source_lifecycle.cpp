@@ -526,6 +526,108 @@ void test_temp_system_snapshot_after_chroot_setup(const fs::path &test_root)
     require(fs::last_write_time(options.temp_system_output) == snapshot_timestamp,
             "Resume must not regenerate an already-saved temporary system archive");
 }
+/// @brief Reads a whole file into a string.
+/// @param path File to read.
+/// @return File contents, or empty when it cannot be read.
+/// @throws None.
+std::string read_text(const fs::path &path)
+{
+    std::ifstream input(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+/// @brief Runs a plan with source downloads that never retry, capturing stdout.
+/// @param root Build root.
+/// @param node Single package to build.
+/// @param options Options with mirrors or a cache directory.
+/// @param output Receives the captured standard output.
+/// @return True when the build succeeds.
+/// @throws std::runtime_error If the executor fails unexpectedly.
+bool run_quiet(const fs::path &root, const alfs::core::PackageNode &node,
+               alfs::runner::BuildOptions options, std::string &output)
+{
+    options.download_retries = 0;
+    const std::ostringstream captured;
+    std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
+    bool succeeded = false;
+    try
+    {
+        succeeded = run_plan_with_options(root, make_plan(node), std::move(options));
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original);
+        throw;
+    }
+    std::cout.rdbuf(original);
+    output = captured.str();
+    return succeeded;
+}
+
+/// @brief Checks that empty source, cache, and download files never reach the checksum.
+///
+/// @details An empty file in the sources directory and in the download cache is
+/// deleted and fetched again; an empty mirror download falls back to upstream;
+/// and when every URL gives an empty body the package fails with that reason.
+///
+/// @param test_root Scratch directory.
+/// @throws std::runtime_error If an assertion fails.
+void test_zero_byte_sources(const fs::path &test_root)
+{
+    const fs::path fixtures = test_root / "zero-byte-fixtures";
+    fs::create_directories(fixtures / "mirror");
+    fs::create_directories(fixtures / "upstream");
+    std::ofstream(fixtures / "mirror" / "zero.txt").close();
+    std::ofstream(fixtures / "upstream" / "zero.txt") << "downloaded\n";
+    std::ofstream(fixtures / "empty.txt").close();
+    const std::string good_sha = "30031a9831674dd684c3817399acebc88a116ce5a7a3fbc0cf34d92521a534e6";
+
+    auto package = make_host_package("test:zero-byte");
+    package.artifacts.push_back({"file://" + (fixtures / "upstream" / "zero.txt").string(),
+                                 "zero.txt", "sha256", good_sha, false});
+    package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"test -s \"$LFS/sources/zero.txt\""}, false});
+
+    const fs::path stale_root = test_root / "zero-byte-stale";
+    fs::create_directories(stale_root / "rootfs" / "sources");
+    fs::create_directories(stale_root / "cache");
+    std::ofstream(stale_root / "rootfs" / "sources" / "zero.txt").close();
+    std::ofstream(stale_root / "cache" / "zero.txt").close();
+    alfs::runner::BuildOptions cached;
+    cached.cache_dir = stale_root / "cache";
+    std::string output;
+    require(run_quiet(stale_root, package, cached, output),
+            "Empty files in sources and in the cache should be fetched again");
+    require(output.find("[SOURCE] Removed unusable zero.txt (the file is empty (0 bytes))") !=
+                    std::string::npos &&
+                output.find("[CACHE] Invalid cached zero.txt (the file is empty") !=
+                    std::string::npos,
+            "Dropping an empty source or cache file should say why");
+    require(read_text(stale_root / "cache" / "zero.txt") == "downloaded\n",
+            "The fresh download should replace the empty cache entry");
+
+    alfs::runner::BuildOptions mirrored;
+    mirrored.mirrors.emplace("file://" + (fixtures / "upstream").string() + "/",
+                             "file://" + (fixtures / "mirror").string() + "/");
+    require(run_quiet(test_root / "zero-byte-mirror", package, mirrored, output),
+            "An empty mirror download should fall back to upstream");
+    require(output.find("is unusable (Unable to download zero.txt: the download was empty "
+                        "(0 bytes).); trying the next URL") != std::string::npos,
+            "An empty mirror download should be reported before the fallback");
+
+    auto empty_package = make_host_package("test:zero-byte-only");
+    empty_package.artifacts.push_back(
+        {"file://" + (fixtures / "empty.txt").string(), "empty.txt", "", "", false});
+    const fs::path empty_root = test_root / "zero-byte-only";
+    require(!run_quiet(empty_root, empty_package, {}, output),
+            "A source that only ever downloads empty must fail its package");
+    const std::string log = read_text(empty_root / "logs" / "packages" / "test-zero-byte-only.log");
+    require(log.find("Failed preparing sources for test:zero-byte-only") != std::string::npos &&
+                log.find("the download was empty (0 bytes)") != std::string::npos,
+            "The package log should give the real cause of an empty download");
+    require(!fs::exists(empty_root / "rootfs" / "sources" / "empty.txt"),
+            "An empty download must not be left in the sources directory");
+}
 } // namespace
 
 /// @brief Verifies source downloads, persistent caching, extraction, cleanup, and checkpoints.
@@ -698,11 +800,7 @@ int main()
     bool missing_second_source_rejected = false;
     try
     {
-        (void)run_plan(just_in_time_root, just_in_time_plan);
-    }
-    catch (const std::runtime_error &)
-    {
-        missing_second_source_rejected = true;
+        missing_second_source_rejected = !run_plan(just_in_time_root, just_in_time_plan);
     }
     catch (...)
     {
@@ -712,6 +810,14 @@ int main()
     std::cout.rdbuf(original_jit_output);
     require(missing_second_source_rejected,
             "The second package should fail when its source cannot be downloaded");
+    {
+        std::ifstream log(just_in_time_root / "logs" / "packages" / "test-unreachable-source.log");
+        const std::string contents((std::istreambuf_iterator<char>(log)),
+                                   std::istreambuf_iterator<char>());
+        require(contents.find("Failed preparing sources for test:unreachable-source") !=
+                    std::string::npos,
+                "A source failure should be written to the package log");
+    }
     require(fs::is_regular_file(just_in_time_root / "rootfs" / "first-package-completed"),
             "The first package should complete before the second package fetches sources");
     require(just_in_time_output.str().find("[OK]    test:first-before-fetch finished") <
@@ -723,6 +829,8 @@ int main()
         checkpoint_file >> checkpoint;
         require(checkpoint["packages"]["test:first-before-fetch"]["status"] == "completed",
                 "The first package should be checkpointed before the second fetch fails");
+        require(checkpoint["packages"]["test:unreachable-source"]["status"] == "failed",
+                "A package whose sources fail should be checkpointed as failed");
     }
 
     const fs::path cache_root = temp_root / "persistent-cache";
@@ -857,13 +965,12 @@ int main()
         {"file://" + (temp_root / "does-not-exist.tar.xz").string(), "does-not-exist.tar.xz", "",
          "", false});
     bool missing_download_rejected = false;
-    try
     {
         std::ostringstream discarded_output;
         std::streambuf *saved_output = std::cout.rdbuf(discarded_output.rdbuf());
         try
         {
-            (void)run_plan(missing_download_root, missing_download_node);
+            missing_download_rejected = !run_plan(missing_download_root, missing_download_node);
         }
         catch (...)
         {
@@ -872,11 +979,7 @@ int main()
         }
         std::cout.rdbuf(saved_output);
     }
-    catch (const std::runtime_error &)
-    {
-        missing_download_rejected = true;
-    }
-    require(missing_download_rejected, "Missing download target must fail cleanly");
+    require(missing_download_rejected, "Missing download target must fail the package");
     require(
         !fs::exists(missing_download_root / "rootfs" / "sources" / "does-not-exist.tar.xz.part"),
         "Failed downloads must remove partial temporary files");
@@ -1088,16 +1191,10 @@ int main()
     }
     auto corrupt_node = make_host_package("test:corrupt-checksum");
     corrupt_node.artifacts.push_back({"", "corrupt.txt", "sha256", std::string(64, '0'), false});
-    bool corrupted_checksum_rejected = false;
-    try
-    {
-        (void)run_plan(corrupt_root, corrupt_node);
-    }
-    catch (const std::runtime_error &)
-    {
-        corrupted_checksum_rejected = true;
-    }
+    const bool corrupted_checksum_rejected = !run_plan(corrupt_root, corrupt_node);
     require(corrupted_checksum_rejected, "Corrupted source checksums must be rejected");
+    require(fs::is_regular_file(corrupt_sources / "corrupt.txt"),
+            "A bad source without a download URL must be kept for the user to inspect");
 
     for (const auto &[suffix, compression] :
          {std::pair{".tar.gz", "-czf"}, std::pair{".tar.xz", "-cJf"}})
@@ -1861,6 +1958,7 @@ int main()
 
     test_optional_debug_symbol_stripping(temp_root);
     test_temp_system_snapshot_after_chroot_setup(temp_root);
+    test_zero_byte_sources(temp_root);
 
     fs::remove_all(temp_root);
     std::cout << "Source artifact lifecycle test passed!\n";

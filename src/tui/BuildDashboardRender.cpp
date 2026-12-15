@@ -192,7 +192,11 @@ Element BuildDashboard::render_header() const
     }
     else if (build.state == BuildRunState::Failed)
     {
-        now = build.failed_node.empty() ? "✗ " + build.error : "✗ " + build.failed_node + " failed";
+        now = "✗ " + runner::describe_build_failure(build);
+        if (!build.failed_error.empty())
+        {
+            now += ": " + build.failed_error;
+        }
     }
     else if (build.state == BuildRunState::Stopped)
     {
@@ -286,13 +290,13 @@ Element BuildDashboard::render_footer() const
     Element next = text(" " + message_) | color(Color::Yellow);
     if (message_.empty() && build.state == BuildRunState::Failed && !build.failed_node.empty())
     {
-        next = text(" ✗ " + build.failed_node +
-                    " failed.  t Retry this package   l Open log   r Resume the build") |
+        next = text(" ✗ " + runner::describe_build_failure(build) +
+                    ".  t Retry this package   l Open log   r Resume the build") |
                color(Color::RedLight) | bold;
     }
     else if (message_.empty() && build.state == BuildRunState::Failed)
     {
-        next = text(" ✗ The build stopped before any package: see the output (l).") |
+        next = text(" ✗ " + runner::describe_build_failure(build) + ".  l Open the output") |
                color(Color::RedLight) | bold;
     }
     else if (message_.empty() && build.state != BuildRunState::Running &&
