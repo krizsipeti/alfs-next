@@ -207,6 +207,7 @@ std::vector<OptionSpec> add_advanced_options()
         path_option("optional-flags", '\0', "", "Optional dependency flags TOML", true),
         path_option("logs", '\0', "./logs", "Build logs and resume checkpoint directory", true),
         path_option("cache-dir", '\0', "", "Optional persistent source archive cache", true),
+        source_cache_dir_option(),
         path_option("opt-blacklist", '\0', "rules/opt_blacklist.toml",
                     "TOML package list that disables optimization flags", true),
         path_option("output", '\0', "", "Optional final rootfs archive output (enables export)",

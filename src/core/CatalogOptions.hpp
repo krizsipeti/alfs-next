@@ -54,4 +54,10 @@ namespace alfs::core::catalog_detail
 /// @throws None.
 [[nodiscard]] OptionSpec package_dir_option();
 
+/// @brief Describes the advanced `--source-cache-dir` option of `build` and `add`.
+/// @return Path option without a command-line default whose menu default is
+///         `[build] source_cache_dir` (`kSourceCacheKey`); a given value overrides it.
+/// @throws None.
+[[nodiscard]] OptionSpec source_cache_dir_option();
+
 } // namespace alfs::core::catalog_detail

@@ -55,6 +55,9 @@ struct AddOptions
 
     /// @brief Whether `--cache-dir` was given; otherwise the configured cache is used.
     bool cache_dir_given = false;
+    /// @brief Whether `--source-cache-dir` was given; otherwise `[build].source_cache_dir` is
+    ///        used.
+    bool source_cache_dir_given = false;
     /// @brief Whether `--output` was given; only then is the rootfs archive exported.
     bool output_given = false;
 };
@@ -80,6 +83,8 @@ AddOptions add_options_of(const core::OptionValues &values)
     options.log_dir = values.text("logs");
     build.cache_dir = values.text("cache-dir");
     options.cache_dir_given = values.given("cache-dir");
+    build.source_cache_dir = values.text("source-cache-dir");
+    options.source_cache_dir_given = values.given("source-cache-dir");
     build.opt_blacklist_path = values.text("opt-blacklist");
     options.output_given = values.given("output");
     if (options.output_given)
@@ -297,7 +302,10 @@ void configure_build(AddOptions &options, const core::DistroConfig &config,
     {
         build.cache_dir = config.cache_dir;
     }
-    build.source_cache_dir = config.source_cache_dir;
+    if (!options.source_cache_dir_given)
+    {
+        build.source_cache_dir = config.source_cache_dir;
+    }
     build.mirrors = config.mirrors;
     build.download_retries = config.download_retries;
     build.download_timeout = config.download_timeout;

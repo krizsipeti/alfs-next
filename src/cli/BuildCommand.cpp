@@ -51,6 +51,10 @@ void apply_command_line(BuildCommandOptions &options)
     {
         build.cache_dir = values.text("cache-dir");
     }
+    if (values.given("source-cache-dir"))
+    {
+        build.source_cache_dir = values.text("source-cache-dir");
+    }
     if (values.given("test-level"))
     {
         build.test_level = values.text("test-level");
@@ -100,7 +104,10 @@ void apply_config_defaults(BuildCommandOptions &options, const core::DistroConfi
     {
         build.cache_dir = config.cache_dir;
     }
-    build.source_cache_dir = config.source_cache_dir;
+    if (!values.given("source-cache-dir"))
+    {
+        build.source_cache_dir = config.source_cache_dir;
+    }
     build.mirrors = config.mirrors;
     build.accounts = config.accounts;
     build.download_retries = config.download_retries;

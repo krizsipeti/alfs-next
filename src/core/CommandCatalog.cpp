@@ -70,6 +70,17 @@ OptionSpec package_dir_option()
     option.config_key = std::string(kPackageDirKey);
     return option;
 }
+
+OptionSpec source_cache_dir_option()
+{
+    OptionSpec option =
+        configured_option("source-cache-dir", OptionType::Path, {}, kSourceCacheKey,
+                          "Host directory of prefetched sources checked before downloading "
+                          "(overrides [build].source_cache_dir)");
+    option.value_name = "PATH";
+    option.advanced = true;
+    return option;
+}
 } // namespace catalog_detail
 
 namespace
@@ -259,6 +270,7 @@ CommandSpec make_build_spec()
         config_option("Optional build configuration for default options"),
         path_option("cache-dir", '\0', "",
                     "Optional directory for caching downloaded source archives", true),
+        source_cache_dir_option(),
         path_option("opt-blacklist", '\0', "rules/opt_blacklist.toml",
                     "TOML package list that disables optimization flags", true),
         path_option("output", '\0', "./alfs-rootfs.tar.zst", "Output rootfs archive (.tar.zst)",

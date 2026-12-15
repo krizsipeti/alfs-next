@@ -119,9 +119,12 @@ PreflightInputs CommandsPage::gather_preflight() const
         const core::DistroConfig config = file_config(config_error);
         std::vector<std::filesystem::path> directories = {rootfs / "sources", config.cache_dir,
                                                           config.source_cache_dir};
-        if (!value("cache-dir").empty())
+        for (const char *option : {"cache-dir", "source-cache-dir"})
         {
-            directories.emplace_back(value("cache-dir"));
+            if (!value(option).empty())
+            {
+                directories.emplace_back(value(option));
+            }
         }
         std::tie(inputs.sources_total, inputs.sources_missing) =
             count_missing_sources(plan, directories);

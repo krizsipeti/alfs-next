@@ -392,9 +392,9 @@ history), `l` opens it in `$PAGER`, and `Esc` returns.
 
 The `build` form shows the everyday options (`--plan`, `--rootfs`, `--jobs`,
 `--test-level`, `--resume`, `--break-at`, `--verbose`); the rest are under
-`Advanced options`, where `--track-method`, `--package-format`, and
-`--package-dir` (also in the `add` form) start from `[build]` of
-`distro.toml`. `Enter` on `--break-at` opens a list of the plan's
+`Advanced options`, where `--source-cache-dir`, `--track-method`,
+`--package-format`, and `--package-dir` (also in the `add` form) start from
+`[build]` of `distro.toml`. `Enter` on `--break-at` opens a list of the plan's
 packages: type to filter, `Enter` picks one, `Del` clears it.
 
 Above the form, a pre-flight check runs whenever the form is shown (`c` runs it
@@ -880,8 +880,10 @@ The command reads `distro.toml` when it exists, so `[build].source_cache_dir`
 and `[mirrors]` provide defaults that the CLI flags override.
 
 `[build].source_cache_dir` is an optional host directory of prefetched source
-files, comparable to `jhalfs`' `SRC_ARCHIVE`. It is checked before any network
-download by both `prefetch` and `build`, and entries are copied into the
+files, comparable to `jhalfs`' `SRC_ARCHIVE` (`--cache-dir` of `prefetch` and
+`--source-cache-dir` of `build` and `add` override it; `build` also takes it
+without a `distro.toml`). It is checked before any network
+download by `prefetch`, `build`, and `add`, and entries are copied into the
 sources directory only after their checksum succeeds. The optional `[mirrors]`
 table rewrites URL prefixes before downloading, tries mirrors first, and falls
 back to the original upstream URL automatically when a mirror transfer or its

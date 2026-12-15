@@ -188,7 +188,8 @@ void test_catalog()
     assert(!plan_values.flag("fetch-books"));
 }
 
-/// @brief Checks that `build` and `add` take tracking and packaging defaults from `distro.toml`.
+/// @brief Checks that `build` and `add` take tracking, packaging, and source cache defaults from
+///        `distro.toml`.
 /// @throws None.
 void test_build_and_add_config_defaults()
 {
@@ -209,6 +210,10 @@ void test_build_and_add_config_defaults()
         assert(option("track-method").config_key == alfs::core::kTrackMethodKey);
         assert(option("package-format").config_key == alfs::core::kPackageFormatKey);
         assert(option("package-dir").config_key == alfs::core::kPackageDirKey);
+        const OptionSpec &source_cache = option("source-cache-dir");
+        assert(source_cache.config_key == alfs::core::kSourceCacheKey && source_cache.advanced &&
+               source_cache.type == alfs::core::OptionType::Path);
+        assert(!alfs::core::config_option_default(source_cache, config, "x.toml"));
         assert(alfs::core::config_option_default(option("track-method"), config, "x.toml") ==
                "snapshot");
         assert(alfs::core::config_option_default(option("package-format"), config, "x.toml") ==
@@ -229,6 +234,13 @@ void test_build_and_add_config_defaults()
         assert(track != arguments.end() && *std::next(track) == "snapshot");
         const auto packages = std::ranges::find(arguments, "--package-format");
         assert(packages != arguments.end() && *std::next(packages) == "deb");
+    }
+    config.source_cache_dir = "/srv/prefetched";
+    for (const std::string command : {"build", "add"})
+    {
+        const CommandSpec *spec = alfs::core::find_command_spec(command);
+        const auto found = std::ranges::find(spec->options, "source-cache-dir", &OptionSpec::name);
+        assert(alfs::core::config_option_default(*found, config, "x.toml") == "/srv/prefetched");
     }
     config.package_format = "none";
     const CommandSpec *build = alfs::core::find_command_spec("build");
