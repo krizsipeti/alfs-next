@@ -167,6 +167,13 @@ bool ConfigMenu::Session::set_command_setting(const std::string &key, const std:
         config_.package_format = value;
         return true;
     }
+    if (key == core::kTrackMethodKey &&
+        set_choice_value(track_methods_, track_methods_, "File tracking method", value,
+                         selected_track_method_, track_method_selector_text_))
+    {
+        config_.track_method = value;
+        return true;
+    }
     if (key == "image.format")
     {
         return set_choice_value(image_formats_, image_formats_, "Image format", value,

@@ -49,6 +49,11 @@ void test_setting_labels()
     require(alfs::core::config_setting_label("build.jobs") == "[build] jobs", "jobs");
     require(alfs::core::config_setting_label("build.package_dir") == "[build] package_dir",
             "package_dir");
+    require(alfs::core::config_setting_label(alfs::core::kTrackMethodKey) == "[build] track_method",
+            "track_method");
+    require(alfs::core::config_setting_label(alfs::core::kPackageFormatKey) ==
+                "[build] package_format",
+            "package_format");
     require(alfs::core::config_setting_label("image.boot_mode") == "[image] boot_mode",
             "boot mode");
     require(!alfs::core::config_setting_label("image.nonsense"), "an unknown image key");

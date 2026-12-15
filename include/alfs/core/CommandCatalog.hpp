@@ -35,6 +35,9 @@ inline constexpr std::string_view kPackageFormatKey = "build.package_format";
 /// @brief `OptionSpec::config_key` of `[build] package_dir`.
 inline constexpr std::string_view kPackageDirKey = "build.package_dir";
 
+/// @brief `OptionSpec::config_key` of `[build] track_method`.
+inline constexpr std::string_view kTrackMethodKey = "build.track_method";
+
 /// @brief `OptionSpec::config_key` prefix of the `[image]` settings: `image.output`,
 ///        `image.format`, `image.boot_mode`, `image.size`, `image.esp_size_mb`, and
 ///        `image.kernel_cmdline`.
@@ -153,7 +156,8 @@ inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
 
 /// @brief Names the `distro.toml` setting an option's default can be saved to.
 /// @details Writable keys are the `[build]` ones (`build.jobs`, `build.test_level`,
-/// `build.source_cache_dir`, `build.package_format`, `build.package_dir`) and the
+/// `build.source_cache_dir`, `build.package_format`, `build.package_dir`,
+/// `build.track_method`) and the
 /// `[image]` ones; `config_file` and the profile's base book are not.
 /// @param config_key `OptionSpec::config_key`.
 /// @return `[build] jobs` and so on, or nothing for a key that cannot be written.

@@ -48,4 +48,10 @@ namespace alfs::core::catalog_detail
                                            std::vector<std::string> choices,
                                            std::string_view config_key, std::string help);
 
+/// @brief Describes the advanced `--package-dir` option of `build` and `add`.
+/// @return Path option without a command-line default whose menu default is
+///         `[build] package_dir` (`kPackageDirKey`).
+/// @throws None.
+[[nodiscard]] OptionSpec package_dir_option();
+
 } // namespace alfs::core::catalog_detail

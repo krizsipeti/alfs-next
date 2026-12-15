@@ -215,15 +215,14 @@ std::vector<OptionSpec> add_advanced_options()
         flag_option("strip", "Strip debug symbols after package builds"),
         keep_tree,
         flag_option("no-track-files", "Disable installed-file tracking"),
-        configured_option("track-method", OptionType::Choice, {"auto", "overlay", "snapshot"}, "",
-                          "File tracking method: auto, overlay, or snapshot"),
+        configured_option("track-method", OptionType::Choice, {"auto", "overlay", "snapshot"},
+                          kTrackMethodKey, "File tracking method: auto, overlay, or snapshot"),
         flag_option("skip-tool-check", "Do not check host programs before installing (see "
                                        "'doctor')"),
         configured_option("package-format", OptionType::Choice,
-                          {"none", "tar.zst", "deb", "pacman"}, "",
+                          {"none", "tar.zst", "deb", "pacman"}, kPackageFormatKey,
                           "Binary package format (none, tar.zst, deb, pacman)"),
-        path_option("package-dir", '\0', "", "Output directory for generated binary packages",
-                    true),
+        package_dir_option(),
         flag_option("verbose", "Stream full package command output"),
         flag_option("no-export", "Do not regenerate the final rootfs archive")};
     for (OptionSpec &option : options)

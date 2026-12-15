@@ -63,6 +63,13 @@ OptionSpec configured_option(std::string name, OptionType type, std::vector<std:
     option.value_name = type == OptionType::Integer ? "N" : "VALUE";
     return option;
 }
+OptionSpec package_dir_option()
+{
+    OptionSpec option = path_option("package-dir", '\0', "",
+                                    "Output directory for generated binary packages", true);
+    option.config_key = std::string(kPackageDirKey);
+    return option;
+}
 } // namespace catalog_detail
 
 namespace
@@ -103,8 +110,9 @@ std::optional<std::string> image_setting(const std::string &setting, const Distr
     return std::nullopt;
 }
 
-/// @brief Returns a `[build]` setting used by `prefetch` and `pack` as option text.
-/// @param key `kSourceCacheKey`, `kPackageFormatKey`, or `kPackageDirKey`.
+/// @brief Returns a `[build]` setting used by `prefetch`, `pack`, `build`, and `add` as option
+///        text.
+/// @param key `kSourceCacheKey`, `kPackageFormatKey`, `kPackageDirKey`, or `kTrackMethodKey`.
 /// @param config Loaded configuration.
 /// @return The value; nothing for an unknown key, an empty cache, or the format `none`.
 /// @throws None.
@@ -121,6 +129,10 @@ std::optional<std::string> build_setting(const std::string &key, const DistroCon
     if (key == kPackageDirKey)
     {
         return config.package_dir;
+    }
+    if (key == kTrackMethodKey)
+    {
+        return config.track_method;
     }
     return std::nullopt;
 }
@@ -238,11 +250,11 @@ CommandSpec make_build_spec()
     keep_tree.value_name = "NODE";
     keep_tree.advanced = true;
     const OptionSpec track_method = configured_option(
-        "track-method", OptionType::Choice, {"auto", "overlay", "snapshot"}, "",
+        "track-method", OptionType::Choice, {"auto", "overlay", "snapshot"}, kTrackMethodKey,
         "File tracking method: auto (overlay when supported), overlay, or snapshot");
     const OptionSpec package_format = configured_option(
-        "package-format", OptionType::Choice, {"none", "tar.zst", "deb", "pacman"}, "",
-        "Binary package format (none, tar.zst, deb, pacman)");
+        "package-format", OptionType::Choice, {"none", "tar.zst", "deb", "pacman"},
+        kPackageFormatKey, "Binary package format (none, tar.zst, deb, pacman)");
     std::vector<OptionSpec> advanced = {
         config_option("Optional build configuration for default options"),
         path_option("cache-dir", '\0', "",
@@ -268,8 +280,7 @@ CommandSpec make_build_spec()
         flag_option("skip-tool-check", "Do not check host programs before building (see 'doctor')",
                     true),
         package_format,
-        path_option("package-dir", '\0', "", "Output directory for generated binary packages",
-                    true),
+        package_dir_option(),
         flag_option("dry-run", "Print commands without executing", true),
         flag_option("no-cascade", "Do not rebuild dependent packages when a dependency changes",
                     true)};
@@ -535,7 +546,8 @@ std::optional<std::string> config_setting_label(std::string_view config_key)
     static const std::vector<std::string_view> image_settings = {
         "output", "format", "boot_mode", "size", "esp_size_mb", "kernel_cmdline"};
     if (config_key == kJobsKey || config_key == kTestLevelKey || config_key == kSourceCacheKey ||
-        config_key == kPackageFormatKey || config_key == kPackageDirKey)
+        config_key == kPackageFormatKey || config_key == kPackageDirKey ||
+        config_key == kTrackMethodKey)
     {
         return "[build] " + std::string(config_key.substr(config_key.find('.') + 1));
     }

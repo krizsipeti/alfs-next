@@ -324,8 +324,8 @@ build is no longer running.
 `s` in a command form saves the options that differ from their defaults as the
 new defaults, after a question that lists each value and where it goes. An
 option that takes its default from `distro.toml` (`--jobs`, `--test-level`,
-`--source-cache-dir`, `--package-format`, `--package-dir`, and the `image`
-options) is written there, through the Settings page, so it shows up in
+`--source-cache-dir`, `--package-format`, `--package-dir`, `--track-method`,
+and the `image` options) is written there, through the Settings page, so it shows up in
 SETTINGS too. Every other option is saved for its command in
 `.alfs-menu/defaults.json` next to the menu's `distro.toml`, and the form marks
 it "(saved default)". Saving an option at its command-line default removes it
@@ -392,7 +392,9 @@ history), `l` opens it in `$PAGER`, and `Esc` returns.
 
 The `build` form shows the everyday options (`--plan`, `--rootfs`, `--jobs`,
 `--test-level`, `--resume`, `--break-at`, `--verbose`); the rest are under
-`Advanced options`. `Enter` on `--break-at` opens a list of the plan's
+`Advanced options`, where `--track-method`, `--package-format`, and
+`--package-dir` (also in the `add` form) start from `[build]` of
+`distro.toml`. `Enter` on `--break-at` opens a list of the plan's
 packages: type to filter, `Enter` picks one, `Del` clears it.
 
 Above the form, a pre-flight check runs whenever the form is shown (`c` runs it

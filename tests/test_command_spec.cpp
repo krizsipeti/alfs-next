@@ -7,14 +7,17 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cassert>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <sys/wait.h>
@@ -185,6 +188,54 @@ void test_catalog()
     assert(!plan_values.flag("fetch-books"));
 }
 
+/// @brief Checks that `build` and `add` take tracking and packaging defaults from `distro.toml`.
+/// @throws None.
+void test_build_and_add_config_defaults()
+{
+    alfs::core::DistroConfig config;
+    config.track_method = "snapshot";
+    config.package_format = "deb";
+    config.package_dir = "/srv/packages";
+    for (const std::string command : {"build", "add"})
+    {
+        const CommandSpec *spec = alfs::core::find_command_spec(command);
+        assert(spec != nullptr);
+        const auto option = [spec](std::string_view name) -> const OptionSpec &
+        {
+            const auto found = std::ranges::find(spec->options, name, &OptionSpec::name);
+            assert(found != spec->options.end());
+            return *found;
+        };
+        assert(option("track-method").config_key == alfs::core::kTrackMethodKey);
+        assert(option("package-format").config_key == alfs::core::kPackageFormatKey);
+        assert(option("package-dir").config_key == alfs::core::kPackageDirKey);
+        assert(alfs::core::config_option_default(option("track-method"), config, "x.toml") ==
+               "snapshot");
+        assert(alfs::core::config_option_default(option("package-format"), config, "x.toml") ==
+               "deb");
+        assert(alfs::core::config_option_default(option("package-dir"), config, "x.toml") ==
+               "/srv/packages");
+
+        // The form shows them as configured and passes them on, as for other configured values.
+        const alfs::tui::CommandForm form(*spec, config, "x.toml");
+        for (std::size_t index = 0; index < spec->options.size(); ++index)
+        {
+            const std::string &name = spec->options[index].name;
+            if (name == "track-method" || name == "package-format" || name == "package-dir")
+                assert(form.default_from_config(index) && !form.changed(index));
+        }
+        const std::vector<std::string> arguments = form.arguments();
+        const auto track = std::ranges::find(arguments, "--track-method");
+        assert(track != arguments.end() && *std::next(track) == "snapshot");
+        const auto packages = std::ranges::find(arguments, "--package-format");
+        assert(packages != arguments.end() && *std::next(packages) == "deb");
+    }
+    config.package_format = "none";
+    const CommandSpec *build = alfs::core::find_command_spec("build");
+    const auto format = std::ranges::find(build->options, "package-format", &OptionSpec::name);
+    assert(!alfs::core::config_option_default(*format, config, "x.toml"));
+}
+
 /// @brief Checks the menu form: rows, defaults from the configuration, changes, and arguments.
 /// @throws None.
 void test_form()
@@ -342,6 +393,7 @@ int main()
     test_shell_quoting();
     test_values();
     test_catalog();
+    test_build_and_add_config_defaults();
     test_form();
     test_cli_events();
     test_fetch_events();
