@@ -1,5 +1,6 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/PlanInputs.hpp"
+#include "alfs/parser/BookArtifactHelpers.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
 
 #include <algorithm>
@@ -313,6 +314,28 @@ void test_unreadable_entries(const fs::path &book, const fs::path &scratch)
     fs::permissions(overlay / "closed", fs::perms::owner_all);
     fs::permissions(page, fs::perms::owner_read | fs::perms::owner_write);
 }
+
+/// @brief Checks that make-ca gets Mozilla's CA list as a source instead of downloading it.
+/// @param book Fixture book.
+/// @param scratch Scratch directory for the overlay.
+void test_make_ca_offline(const fs::path &book, const fs::path &scratch)
+{
+    const fs::path overlay = scratch / "make-ca-overlay";
+    std::string page = blfs_page("make-ca", "", "1.16", "77777777777777777777777777777777");
+    const std::string command = "echo build make-ca 1.16";
+    page.replace(page.find(command), command.size(), "/usr/sbin/make-ca -g");
+    write_file(overlay / "general" / "genlib" / "make-ca.xml", page);
+    const Loaded loaded = load(book, {overlay});
+    const PackageNode &make_ca = node(loaded.nodes, "make-ca");
+    assert(commands_of(make_ca).find("/usr/sbin/make-ca -C /sources/certdata.txt") !=
+               std::string::npos &&
+           commands_of(make_ca).find("make-ca -g") == std::string::npos);
+    assert(std::ranges::count(make_ca.artifacts, std::string("certdata.txt"),
+                              &alfs::core::SourceArtifact::filename) == 1);
+    assert(make_ca.artifacts.back().url == alfs::parser::BookArtifactHelpers::kCertdataUrl &&
+           make_ca.artifacts.back().checksum.empty());
+    assert(commands_of(node(loaded.nodes, "libfoo")).find("certdata") == std::string::npos);
+}
 } // namespace
 
 /// @brief Runs the BLFS overlay tests.
@@ -328,6 +351,7 @@ int main()
     test_overlay_order_and_errors(book, overlay, scratch.path);
     test_config(overlay, scratch.path);
     test_unreadable_entries(book, scratch.path);
+    test_make_ca_offline(book, scratch.path);
     std::cout << "BLFS overlay tests passed\n";
     return 0;
 }

@@ -4,6 +4,13 @@
 
 Chroot package build commands automatically use Meson's `--wrap-mode=nodownload` for `meson setup` and CMake's `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` for configure invocations (every `cmake` call, `cmake --preset` included, except the `--build`, `--install`, `--open`, `--workflow`, `--find-package`, `--list-presets`, `--version`, `--help`, `-E`, and `-P` modes) unless the command already supplies the setting. These defaults prevent configure steps from trying to fetch optional projects in the network-isolated build environment.
 
+The BLFS make-ca page runs `make-ca -g`, which downloads Mozilla's CA list
+(`certdata.txt`) during the build. alfs-next makes that file a source of the
+make-ca package instead: the executor and `prefetch` download it once into the
+source cache like any tarball (it has no published checksum), and the command
+becomes `make-ca -C /sources/certdata.txt`. The `update-pki` timer installed
+on the target still runs `make-ca -g` later, with network.
+
 Cycle-breaker TOML entries accept `configure_target = "primary"` (the default) to apply configure flags only to the first command block that contains a configure invocation in a pass-1 recipe, or `configure_target = "all"` to apply them to every matching invocation. A rule only fires when the cycle is really active for the configured dependency classes (`before` references `target` and `target` references `before`); whenever a pass-1 node is scheduled, the complete package is scheduled too and rebuilt after the cycle partner. `rules/optional_flags.toml` records conditional optional-dependency fallbacks for BLFS packages (`[[rule]]`) and corrections of book errors (`[[require]]`: `package`, `dependency` as the book references it, and `reason`), which make a dependency the book lists as recommended or optional a required one before resolution, so it is scheduled and built first; for example libass needs HarfBuzz although the book lists it as optional. CMake flags are only injected into configure invocations, never into `cmake --build`, `cmake --install`, `cmake -E`, or `cmake -P`.
 
 

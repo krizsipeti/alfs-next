@@ -3790,6 +3790,9 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
                                        book_value_entities ? &*book_value_entities : nullptr,
                                        overrides_.book_value_pages, init_system_);
     apply_artifact_overrides(results, overrides_.artifacts, overrides_.book_value_pages);
+    for (PackageNode &node : results)
+        if (node.xml_id == "make-ca")
+            static_cast<void>(BookArtifactHelpers::stage_make_ca_certdata(node));
 
     std::unordered_map<std::string, const PackageNode *> nodes_by_id;
     for (const auto &node : results)
