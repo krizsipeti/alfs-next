@@ -358,6 +358,29 @@ void test_build_network(const fs::path &book, const fs::path &scratch)
     assert(!node(loaded.nodes, "testnet").needs_network);
     assert(!node(loaded.nodes, "libfoo").needs_network);
 }
+
+/// @brief Checks that a command split into revision-specific parts of one screen stays one step.
+/// @param book Fixture book.
+/// @param scratch Scratch directory for the overlay.
+void test_split_command(const fs::path &book, const fs::path &scratch)
+{
+    const fs::path overlay = scratch / "split-overlay";
+    std::string page = blfs_page("splitpkg", "", "1.0", "99999999999999999999999999999999");
+    const std::string screen = "<screen><userinput>echo build splitpkg 1.0</userinput></screen>";
+    page.replace(page.find(screen), screen.size(),
+                 "<screen><userinput>./configure --prefix=/usr \\</userinput>"
+                 "<userinput revision='sysv'>\n    --disable-logind \\</userinput>"
+                 "<userinput>\n    --disable-static &amp;&amp;\nmake</userinput></screen>\n"
+                 "<screen><userinput>echo one</userinput><userinput>echo two</userinput></screen>");
+    write_file(overlay / "general" / "genlib" / "splitpkg.xml", page);
+    const Loaded loaded = load(book, {overlay});
+    const PackageNode &split = node(loaded.nodes, "splitpkg");
+    assert(split.steps.size() == 3);
+    assert(split.steps[0].commands.front() ==
+           "./configure --prefix=/usr \\\n    --disable-static &&\nmake");
+    assert(split.steps[1].commands.front() == "echo one" &&
+           split.steps[2].commands.front() == "echo two");
+}
 } // namespace
 
 /// @brief Runs the BLFS overlay tests.
@@ -375,6 +398,7 @@ int main()
     test_unreadable_entries(book, scratch.path);
     test_make_ca_offline(book, scratch.path);
     test_build_network(book, scratch.path);
+    test_split_command(book, scratch.path);
     std::cout << "BLFS overlay tests passed\n";
     return 0;
 }

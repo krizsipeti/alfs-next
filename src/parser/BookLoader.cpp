@@ -2814,6 +2814,24 @@ void append_target_localedef(std::string &commands, const std::string &locale)
     commands +=
         "localedef -i " + locale.substr(0, dot) + modifier + " -f " + charmap + " " + locale;
 }
+/// @brief Tells whether a command text stops in the middle of a shell command.
+///
+/// @details True when it ends with a line continuation (`\`) or with `&&`,
+/// `||`, or `|`, so the next part of its `<screen>` completes it.
+///
+/// @param command Rendered command text.
+/// @return True when the command is unfinished.
+/// @throws None.
+bool continues_command(std::string_view command)
+{
+    const std::size_t end = command.find_last_not_of(" \t\r\n");
+    if (end == std::string_view::npos)
+        return false;
+    const std::string_view text = command.substr(0, end + 1);
+    return text.ends_with('\\') || text.ends_with("&&") || text.ends_with("||") ||
+           text.ends_with('|');
+}
+
 } // namespace
 
 BookLoader::BookLoader(std::unique_ptr<const BookPolicy> policy, std::string init_system,
@@ -3327,12 +3345,24 @@ std::vector<BuildStep> BookLoader::collect_section_steps(const pugi::xml_node &s
     std::string scope_init_page;
     const bool init_scope = is_init_script_section(scope, init_system_, scope_init_page);
     std::vector<BuildStep> steps;
+    pugi::xml_node last_screen;
     for (const pugi::xpath_node match : scope.select_nodes(".//screen/userinput"))
     {
         const pugi::xml_node userinput = match.node();
         if (skips_command(userinput, scope, configuration, node))
             continue;
         BuildStep step = render_step(userinput, configuration, node);
+        // One <screen> may split a command into revision-specific <userinput>
+        // parts ("... \" / "-D systemd=disabled \" / ".. && ninja"): a part
+        // that continues the previous one belongs to the same step.
+        if (!steps.empty() && userinput.parent() == last_screen &&
+            continues_command(steps.back().commands.front()) && !step.commands.front().empty())
+        {
+            std::string &previous = steps.back().commands.front();
+            const std::string &part = step.commands.front();
+            previous += (part.front() == '\n' ? "" : "\n") + part;
+            continue;
+        }
         const std::string &command = step.commands.front();
         // Configuration meant for a booted system, a user account, or a
         // person at the terminal, and boot-script installs (added by the
@@ -3347,6 +3377,7 @@ std::vector<BuildStep> BookLoader::collect_section_steps(const pugi::xml_node &s
             continue;
         step.commands.front() = command_prefix + step.commands.front();
         steps.push_back(std::move(step));
+        last_screen = userinput.parent();
     }
     return steps;
 }
