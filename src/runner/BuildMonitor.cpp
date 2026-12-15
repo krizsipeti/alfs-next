@@ -270,6 +270,19 @@ const char *package_status_icon(PackageRunStatus status)
     }
 }
 
+std::int64_t earlier_build_seconds(const BuildView &view)
+{
+    std::int64_t seconds = 0;
+    for (const MonitoredPackage &package : view.packages)
+    {
+        if (package.previous && package.status == PackageRunStatus::Skipped && package.seconds)
+        {
+            seconds += std::max<std::int64_t>(0, *package.seconds);
+        }
+    }
+    return seconds;
+}
+
 std::string describe_build_failure(const BuildView &view)
 {
     const auto failed = std::ranges::find(view.packages, view.failed_node, &MonitoredPackage::id);

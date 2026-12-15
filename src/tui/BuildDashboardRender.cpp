@@ -137,6 +137,22 @@ std::string package_time(const runner::MonitoredPackage &package)
     return {};
 }
 
+/// @brief Formats the elapsed time, the resumed build's total, and the ETA of the header.
+/// @param elapsed Seconds of this run.
+/// @param earlier Seconds earlier runs measured for the packages this run skipped.
+/// @param eta Formatted ETA.
+/// @return `elapsed 0:49   total 2:51:02   ETA 4:02:51 `; no total without earlier time.
+/// @throws None.
+std::string timing_text(std::int64_t elapsed, std::int64_t earlier, const std::string &eta)
+{
+    std::string text = "elapsed " + runner::format_clock(elapsed) + "   ";
+    if (earlier > 0)
+    {
+        text += "total " + runner::format_clock(elapsed + earlier) + "   ";
+    }
+    return text + "ETA " + eta + " ";
+}
+
 /// @brief Cuts text to a width, marking the cut.
 /// @param text Text.
 /// @param width Columns.
@@ -201,7 +217,7 @@ Element BuildDashboard::render_header() const
          text(std::to_string(done) + "/" + std::to_string(build.total) + " packages "),
          gauge(fraction) | color(Color::GreenLight) | bgcolor(kMcInput) | size(WIDTH, EQUAL, 30),
          text(" " + std::to_string(std::lround(fraction * 100.0F)) + "%"), filler(),
-         text("elapsed " + runner::format_clock(elapsed) + "   ETA " + eta + " ") | bold});
+         text(timing_text(elapsed, runner::earlier_build_seconds(build), eta)) | bold});
     std::string now;
     if (active && !build.current_node.empty())
     {

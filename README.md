@@ -418,7 +418,9 @@ only checks the plan and the lock.
 replaces the form:
 
 - the header shows packages done out of the total with a gauge, the elapsed
-  time, the SBU-based ETA, and the current package and step;
+  time of this run, on a resumed build also the `total` (this run plus the
+  times earlier runs measured for the packages it skips, as `report` adds
+  them), the SBU-based ETA, and the current package and step;
 - the left column lists every package with its state (`✓` done, `▶` building,
   `✗` failed, `·` waiting, `↷` skipped by `--resume`), its measured time and
   SBU (for a skipped package the time the earlier run measured), or the

@@ -192,6 +192,37 @@ void test_monitor_replays_event_file()
     std::filesystem::remove_all(directory);
 }
 
+/// @brief Checks the total of earlier package times a resumed run reports.
+/// @throws std::runtime_error If the sum counts the wrong packages.
+void test_earlier_build_seconds()
+{
+    const std::filesystem::path directory = scratch_directory("alfs-monitor-earlier");
+    const std::filesystem::path events = directory / "events.jsonl";
+    append(events, line({{"event", "build_started"},
+                         {"time_ms", 1000},
+                         {"nodes",
+                          {{{"id", "t:a"}, {"name", "A"}, {"estimated_sbu", 1.0}},
+                           {{"id", "t:b"}, {"name", "B"}, {"estimated_sbu", 1.0}},
+                           {{"id", "t:c"}, {"name", "C"}, {"estimated_sbu", 1.0}}}}}));
+    BuildMonitor monitor(events);
+    static_cast<void>(monitor.update());
+    require(alfs::runner::earlier_build_seconds(monitor.view()) == 0, "no earlier time yet");
+    append(events, line({{"event", "package_skipped"},
+                         {"node_id", "t:a"},
+                         {"seconds", 100},
+                         {"previous", true},
+                         {"time_ms", 1100}}));
+    append(events, line({{"event", "package_skipped"}, {"node_id", "t:b"}, {"time_ms", 1100}}));
+    append(events, line({{"event", "package_finished"},
+                         {"node_id", "t:c"},
+                         {"seconds", 7},
+                         {"time_ms", 1200}}));
+    static_cast<void>(monitor.update());
+    require(alfs::runner::earlier_build_seconds(monitor.view()) == 100,
+            "only the earlier times of skipped packages count");
+    std::filesystem::remove_all(directory);
+}
+
 /// @brief Checks that the monitor starts over when a new build replaced the event file.
 /// @throws std::runtime_error If the old view is kept.
 void test_monitor_restarts_on_shorter_file()
@@ -568,6 +599,7 @@ int main()
     {
         test_monitor_replays_event_file();
         test_monitor_restarts_on_shorter_file();
+        test_earlier_build_seconds();
         test_monitor_end_states();
         test_failure_description();
         test_preflight_levels();

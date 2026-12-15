@@ -195,4 +195,14 @@ private:
 /// @throws None.
 [[nodiscard]] std::string describe_build_failure(const BuildView &view);
 
+/// @brief Adds up the build time earlier runs measured for the packages a resumed run skipped.
+///
+/// @details The packages' own times from the checkpoint, as `report` sums them:
+/// time between packages and failed attempts of earlier runs is not counted.
+///
+/// @param view Followed build.
+/// @return Seconds; 0 when no skipped package carries an earlier time.
+/// @throws None.
+[[nodiscard]] std::int64_t earlier_build_seconds(const BuildView &view);
+
 } // namespace alfs::runner
