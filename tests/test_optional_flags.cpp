@@ -219,15 +219,14 @@ int main()
     PackageNode chroot_node;
     chroot_node.node_id = "blfs:meson-cmake-demo";
     chroot_node.context = ExecContext::ChrootRoot;
-    chroot_node.steps.push_back(
-        BuildStep{CommandRole::Build,
-                  {"meson setup build --prefix=/usr", "meson setup already --wrap-mode=default",
-                   "meson configure -Dintrospection=enabled", "cmake -B build -G Ninja",
-                   "cmake --build build && cmake --install build", "echo cmake_minimum_required",
-                   "cmake --preset release", "cmake -DMODE=x -P setup.cmake",
-                   "cmake --workflow --preset ci"},
-                  false,
-                  {}});
+    chroot_node.steps.push_back(BuildStep{
+        CommandRole::Build,
+        {"meson setup build --prefix=/usr", "meson setup already --wrap-mode=default",
+         "meson configure -Dintrospection=enabled", "cmake -B build -G Ninja",
+         "cmake --build build && cmake --install build", "echo cmake_minimum_required",
+         "cmake --preset release", "cmake -DMODE=x -P setup.cmake", "cmake --workflow --preset ci"},
+        false,
+        {}});
     PackageNode host_node;
     host_node.node_id = "lfs:host-meson";
     host_node.context = ExecContext::HostCrossUser;
