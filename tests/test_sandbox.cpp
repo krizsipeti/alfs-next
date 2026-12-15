@@ -180,6 +180,25 @@ int main(void)
                                                  "printf x >> /etc/gshadow", {}, {}) != 0,
                 "The unprivileged context must stay without root's file access.");
     }
+    // The recorder is preloaded from /usr/lib (host AppArmor profiles such as
+    // Ubuntu's locale and hostname may not map it from /tmp) on a mount point
+    // that is gone after the run, also when a crashed run left an empty one.
+    {
+        const fs::path mount_point = ownership_rootfs / "usr" / "lib" / ".alfs-chown-shim.so";
+        fs::create_directories(mount_point.parent_path());
+        {
+            std::ofstream(mount_point).close();
+            require(ownership_sandbox.run_in_context(
+                        alfs::core::ExecContext::ChrootRoot,
+                        "test \"$LD_PRELOAD\" = /usr/lib/.alfs-chown-shim.so && "
+                        "test -s /usr/lib/.alfs-chown-shim.so",
+                        {}, {}) == 0,
+                    "The recorder should be preloaded from /usr/lib.");
+            require(!fs::exists(fs::symlink_status(mount_point)),
+                    "The recorder's mount point must not stay in the rootfs.");
+        }
+    }
+
     // Packages whose book needs the Internet keep the host's network and DNS
     // settings; the rootfs gets no resolv.conf from it.
     {

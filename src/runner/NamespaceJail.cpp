@@ -250,6 +250,40 @@ private:
     std::filesystem::path path_;
 };
 
+/// @brief Chooses where the chroot sees the ownership recorder.
+///
+/// @details Host AppArmor profiles that attach by path (Ubuntu's `locale`
+/// and `hostname`) also confine the target's programs of that name in the
+/// sandbox; they may map libraries from `/usr/lib/**.so*`, not from `/tmp`.
+/// So the recorder goes to `/usr/lib/.alfs-chown-shim.so` (ldconfig ignores
+/// names without `lib`) on an empty mount point created for the run and
+/// removed afterwards, as is an empty one a crashed run left behind. Without
+/// a real `/usr/lib` directory, or when a non-empty file has that name, it
+/// stays in the sandbox's `/tmp`.
+///
+/// @param rootfs Normalized rootfs path.
+/// @param mount_point Receives the mount point to remove after the run.
+/// @return In-chroot path of the recorder.
+/// @throws std::filesystem::filesystem_error If the mount point cannot be created.
+std::string ownership_shim_destination(const std::filesystem::path &rootfs,
+                                       std::optional<ScopedMountPoint> &mount_point)
+{
+    std::string library_path = "/usr/lib/.alfs-chown-shim.so";
+    std::error_code error;
+    if (!std::filesystem::is_directory(
+            std::filesystem::symlink_status(rootfs / "usr" / "lib", error)))
+        return "/tmp/.alfs-chown-shim.so";
+    const std::filesystem::path target = rootfs / "usr" / "lib" / ".alfs-chown-shim.so";
+    const std::filesystem::file_status status = std::filesystem::symlink_status(target, error);
+    if (!std::filesystem::exists(status))
+        std::ofstream(target).close();
+    else if (!std::filesystem::is_regular_file(status) ||
+             std::filesystem::file_size(target, error) != 0 || error)
+        return "/tmp/.alfs-chown-shim.so";
+    mount_point.emplace(target);
+    return library_path;
+}
+
 /// @brief Bubblewrap arguments that give a networked chroot run the host's DNS settings.
 struct ResolverBind
 {
@@ -546,14 +580,16 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         args.insert(args.end(), {"--bind", build_tree_mount_.string(), destination.string()});
     }
 
+    std::string shim_path;
+    std::optional<ScopedMountPoint> shim_mount_point;
     if (context != core::ExecContext::HostCrossUser)
     {
         args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs",
                                  "/run", "--tmpfs", "/dev/shm"});
         if (ownership_shim)
         {
-            args.insert(args.end(),
-                        {"--ro-bind", ownership_shim->string(), "/tmp/.alfs-chown-shim.so"});
+            shim_path = ownership_shim_destination(rootfs, shim_mount_point);
+            args.insert(args.end(), {"--ro-bind", ownership_shim->string(), shim_path});
         }
         if (ownership_log)
         {
@@ -589,9 +625,9 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     {
         const auto preload = sandbox_env.find("LD_PRELOAD");
         if (preload == sandbox_env.end() || preload->second.empty())
-            sandbox_env["LD_PRELOAD"] = "/tmp/.alfs-chown-shim.so";
+            sandbox_env["LD_PRELOAD"] = shim_path;
         else
-            preload->second = "/tmp/.alfs-chown-shim.so:" + preload->second;
+            preload->second = shim_path + ":" + preload->second;
     }
     if (ownership_log)
         sandbox_env["ALFS_OWNERSHIP_LOG"] = "/tmp/.alfs-ownership.tsv";

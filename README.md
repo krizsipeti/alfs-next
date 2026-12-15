@@ -37,7 +37,13 @@ All downloads (builds, `prefetch`, kernel firmware) go through the linked
 libcurl, and the rootless ownership recorder (`libalfs_chown_shim.so`, an
 `LD_PRELOAD` library that records `chown` calls of staged chroot steps) is
 built together with `alfs-builder`, so neither the `curl` program nor a C
-compiler is needed at run time.
+compiler is needed at run time. Inside the sandbox the recorder is preloaded
+from `/usr/lib/.alfs-chown-shim.so`, bound on an empty file that exists only
+while a step runs: host AppArmor profiles attach by path, so Ubuntu's
+profiles for `locale` and `hostname` also confine the target's programs of
+that name, and they may load libraries from `/usr/lib` but not from `/tmp`
+(where the recorder was before, which logged `ld.so: object ... cannot be
+preloaded` for every such call).
 
 At run time alfs-next uses these host programs; `alfs-builder doctor` checks
 them, their versions, and the kernel features (`--all` for every feature,
