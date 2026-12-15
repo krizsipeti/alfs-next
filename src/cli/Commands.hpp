@@ -124,6 +124,11 @@ struct Command
 /// @return The registered subcommand.
 [[nodiscard]] Command register_pack_command(CLI::App &app);
 
+/// @brief Registers `deploy`: copy a staged rootfs onto its mounted target.
+/// @param app Root CLI application.
+/// @return The registered subcommand.
+[[nodiscard]] Command register_deploy_command(CLI::App &app);
+
 /// @brief Registers `prefetch`: download and verify all plan sources.
 /// @param app Root CLI application.
 /// @return The registered subcommand.

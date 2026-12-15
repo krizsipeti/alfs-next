@@ -520,7 +520,39 @@ CommandSpec make_pack_spec()
                     path_option("logs", '\0', "./logs",
                                 "Build logs directory with legacy manifests/", true)}};
 }
+
+/// @brief Builds the description of `deploy`.
+/// @return Options of `deploy`.
+/// @throws None.
+CommandSpec make_deploy_spec()
+{
+    OptionSpec target = path_option("to", 't', "",
+                                    "Mounted target directory to deploy onto (a USB or disk "
+                                    "partition)",
+                                    false);
+    target.required = true;
+    target.dangerous = true;
+    OptionSpec remove = flag_option("delete", "Remove target files the rootfs no longer has");
+    remove.dangerous = true;
+    OptionSpec force =
+        flag_option("force", "Deploy into a non-empty directory that holds no system", true);
+    force.dangerous = true;
+    return {
+        .name = "deploy",
+        .summary = "Copy a staged rootfs onto its mounted target, writing only what changed",
+        .options = {path_option("rootfs", '\0', "/mnt/lfs", "Staged LFS rootfs directory", false),
+                    target, remove, flag_option("dry-run", "Count the changes only"),
+                    path_option("logs", '\0', "./logs",
+                                "Build logs directory with ownership-map.tsv", true),
+                    force}};
+}
 } // namespace
+
+const CommandSpec &deploy_command_spec()
+{
+    static const CommandSpec spec = make_deploy_spec();
+    return spec;
+}
 
 const CommandSpec &prefetch_command_spec()
 {
@@ -584,11 +616,12 @@ const CommandSpec &check_command_spec()
 
 std::vector<const CommandSpec *> command_catalog()
 {
-    return {&fetch_command_spec(),  &check_command_spec(),     &doctor_command_spec(),
-            &plan_command_spec(),   &prefetch_command_spec(),  &build_command_spec(),
-            &status_command_spec(), &report_command_spec(),    &image_command_spec(),
-            &pack_command_spec(),   &installed_command_spec(), &files_command_spec(),
-            &owner_command_spec(),  &add_command_spec(),       &remove_command_spec()};
+    return {&fetch_command_spec(),  &check_command_spec(),    &doctor_command_spec(),
+            &plan_command_spec(),   &prefetch_command_spec(), &build_command_spec(),
+            &status_command_spec(), &report_command_spec(),   &image_command_spec(),
+            &pack_command_spec(),   &deploy_command_spec(),   &installed_command_spec(),
+            &files_command_spec(),  &owner_command_spec(),    &add_command_spec(),
+            &remove_command_spec()};
 }
 
 const CommandSpec *find_command_spec(std::string_view name)

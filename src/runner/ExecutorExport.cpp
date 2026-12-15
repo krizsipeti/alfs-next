@@ -166,6 +166,13 @@ load_ownership_map(const std::filesystem::path &ownership_log, const std::filesy
 
 namespace detail
 {
+std::map<std::string, ArchiveOwnership>
+load_rootfs_ownership(const std::filesystem::path &ownership_log,
+                      const std::filesystem::path &rootfs)
+{
+    return load_ownership_map(ownership_log, rootfs);
+}
+
 /// @brief Packages rootfs and rewrites archive owners from the rootless ownership map.
 ///
 /// @param plan Build metadata embedded in the resulting archive.

@@ -124,6 +124,10 @@ add_executable(test_build_tree_placement test_build_tree_placement.cpp)
 target_link_libraries(test_build_tree_placement PRIVATE alfs_core)
 add_test(NAME BuildTreePlacementTest COMMAND test_build_tree_placement)
 
+add_executable(test_rootfs_deploy test_rootfs_deploy.cpp)
+target_link_libraries(test_rootfs_deploy PRIVATE alfs_core)
+add_test(NAME RootfsDeployTest COMMAND test_rootfs_deploy)
+
 add_executable(test_archive_io test_archive_io.cpp)
 target_link_libraries(test_archive_io PRIVATE alfs_core)
 add_test(NAME ArchiveIOTest COMMAND test_archive_io)

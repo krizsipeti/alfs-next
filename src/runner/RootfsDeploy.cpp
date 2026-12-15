@@ -1,0 +1,478 @@
+#include "alfs/runner/RootfsDeploy.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <cstring>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "ExecutorDetail.hpp"
+
+namespace alfs::runner
+{
+namespace
+{
+/// @brief Builds an error message with the text of `errno`.
+/// @param what What failed, with the path.
+/// @return Message such as `Unable to write /x: No space left on device`.
+/// @throws None.
+std::string system_error_text(const std::string &what)
+{
+    return what + ": " + std::generic_category().message(errno);
+}
+
+/// @brief Reads the status of a path without following a final symbolic link.
+/// @param path Path to inspect.
+/// @param status Receives the status.
+/// @return True when the path exists.
+/// @throws None.
+bool lstat_path(const std::filesystem::path &path, struct stat &status)
+{
+    return ::lstat(path.c_str(), &status) == 0;
+}
+
+/// @brief Tells whether two timestamps are equal.
+/// @param left First time.
+/// @param right Second time.
+/// @return True for the same second and nanosecond.
+/// @throws None.
+bool same_time(const struct timespec &left, const struct timespec &right)
+{
+    return left.tv_sec == right.tv_sec && left.tv_nsec == right.tv_nsec;
+}
+
+/// @brief Copies the data of one open file to another.
+/// @param source Readable descriptor.
+/// @param destination Writable descriptor.
+/// @return True when everything was copied.
+/// @throws None.
+bool copy_data(int source, int destination)
+{
+    std::vector<char> buffer(std::size_t{1} << 20U);
+    while (true)
+    {
+        const ssize_t got = ::read(source, buffer.data(), buffer.size());
+        if (got == 0)
+            return true;
+        if (got < 0)
+            return false;
+        for (ssize_t written = 0; written < got;)
+        {
+            const ssize_t put = ::write(destination, buffer.data() + written,
+                                        static_cast<std::size_t>(got - written));
+            if (put <= 0)
+                return false;
+            written += put;
+        }
+    }
+}
+
+/// @brief Lists the names in a directory, sorted.
+/// @param directory Directory to read.
+/// @return Entry names; empty when the directory cannot be read.
+/// @throws None.
+std::vector<std::string> sorted_names(const std::filesystem::path &directory)
+{
+    std::vector<std::string> names;
+    std::error_code error;
+    for (std::filesystem::directory_iterator entries(directory, error), end;
+         !error && entries != end; entries.increment(error))
+        names.push_back(entries->path().filename().string());
+    std::ranges::sort(names);
+    return names;
+}
+
+/// @brief One deployment: the settings, recorded owners, and counts.
+class DeployRun
+{
+public:
+    /// @brief Prepares a deployment.
+    /// @param options Checked deployment settings.
+    /// @throws std::runtime_error If the ownership map cannot be read.
+    explicit DeployRun(const DeployOptions &options)
+        : options_(options)
+        , owners_(
+              detail::load_rootfs_ownership(options.log_dir / "ownership-map.tsv", options.rootfs))
+    {
+        if (options.sources_dir.empty())
+            return;
+        const std::filesystem::path relative = std::filesystem::absolute(options.sources_dir)
+                                                   .lexically_normal()
+                                                   .lexically_relative(options.rootfs);
+        if (!relative.empty() && *relative.begin() != "..")
+            sources_relative_ = relative;
+    }
+
+    /// @brief Deploys the whole rootfs.
+    /// @return Counts of the changes.
+    /// @throws std::runtime_error If a file cannot be read or written.
+    DeployResult run()
+    {
+        struct stat root{};
+        if (!lstat_path(options_.rootfs, root) || !S_ISDIR(root.st_mode))
+            throw std::runtime_error("Root filesystem directory does not exist: " +
+                                     options_.rootfs.string());
+        deploy_directory({}, root);
+        if (!options_.dry_run)
+            flush_target();
+        return std::move(result_);
+    }
+
+private:
+    /// @brief Returns the owner a target path gets.
+    /// @param relative Path relative to the rootfs.
+    /// @return Recorded UID and GID, else the defaults.
+    /// @throws None.
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t>
+    owner_of(const std::filesystem::path &relative) const
+    {
+        const std::string key = "/" + relative.generic_string();
+        const auto found = owners_.find(relative.empty() ? std::string("/") : key);
+        if (found == owners_.end())
+            return {options_.default_uid, options_.default_gid};
+        return {static_cast<std::uint32_t>(found->second.uid),
+                static_cast<std::uint32_t>(found->second.gid)};
+    }
+
+    /// @brief Gives a target entry the owner, mode, and time of its source, when they differ.
+    /// @param relative Path relative to the rootfs and the target.
+    /// @param source Status of the source entry.
+    /// @throws std::runtime_error If the metadata cannot be set.
+    void apply_metadata(const std::filesystem::path &relative, const struct stat &source) const
+    {
+        if (options_.dry_run)
+            return;
+        const std::filesystem::path path = options_.target / relative;
+        struct stat current{};
+        if (!lstat_path(path, current))
+            return;
+        const bool link = S_ISLNK(source.st_mode);
+        const auto [uid, gid] = owner_of(relative);
+        // chown clears set-user-ID bits, so it comes before chmod.
+        if (options_.apply_owners && (current.st_uid != uid || current.st_gid != gid) &&
+            ::lchown(path.c_str(), uid, gid) != 0)
+            throw std::runtime_error(
+                system_error_text("Unable to set the owner of " + path.string()));
+        if (!link && (current.st_mode & 07777U) != (source.st_mode & 07777U) &&
+            ::chmod(path.c_str(), source.st_mode & 07777U) != 0)
+            throw std::runtime_error(
+                system_error_text("Unable to set the mode of " + path.string()));
+        if (!same_time(current.st_mtim, source.st_mtim))
+        {
+            const std::array<struct timespec, 2> times{source.st_atim, source.st_mtim};
+            if (::utimensat(AT_FDCWD, path.c_str(), times.data(), link ? AT_SYMLINK_NOFOLLOW : 0) !=
+                0)
+                throw std::runtime_error(
+                    system_error_text("Unable to set the time of " + path.string()));
+        }
+    }
+
+    /// @brief Removes a target entry (recursively for a directory).
+    /// @param path Target path.
+    /// @throws std::runtime_error If it cannot be removed.
+    void remove_target(const std::filesystem::path &path)
+    {
+        ++result_.removed;
+        if (options_.dry_run)
+            return;
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+        if (error)
+            throw std::runtime_error("Unable to remove " + path.string() + ": " + error.message());
+    }
+
+    /// @brief Deploys one rootfs entry by its type.
+    /// @param relative Path relative to the rootfs.
+    /// @throws std::runtime_error If it cannot be deployed.
+    void deploy_entry(const std::filesystem::path &relative)
+    {
+        struct stat source{};
+        if (!lstat_path(options_.rootfs / relative, source))
+            throw std::runtime_error(
+                system_error_text("Unable to inspect " + (options_.rootfs / relative).string()));
+        if (S_ISDIR(source.st_mode))
+            deploy_directory(relative, source);
+        else if (S_ISREG(source.st_mode))
+            deploy_file(relative, source);
+        else if (S_ISLNK(source.st_mode))
+            deploy_symlink(relative, source);
+        else
+            result_.skipped.push_back("/" + relative.generic_string());
+    }
+
+    /// @brief Deploys a directory, its contents in sorted order, and then its metadata.
+    /// @param relative Path relative to the rootfs; empty for the root.
+    /// @param source Status of the source directory.
+    /// @throws std::runtime_error If an entry cannot be deployed.
+    void deploy_directory(const std::filesystem::path &relative, const struct stat &source)
+    {
+        const std::filesystem::path path = options_.target / relative;
+        struct stat current{};
+        bool exists = lstat_path(path, current);
+        if (exists && !S_ISDIR(current.st_mode))
+        {
+            remove_target(path);
+            exists = false;
+        }
+        if (!exists)
+        {
+            ++result_.created_directories;
+            if (!options_.dry_run && ::mkdir(path.c_str(), 0700) != 0)
+                throw std::runtime_error(system_error_text("Unable to create " + path.string()));
+        }
+        std::set<std::string> deployed;
+        for (const std::string &name : sorted_names(options_.rootfs / relative))
+        {
+            const std::filesystem::path child = relative / name;
+            if (deploy_excludes(child, sources_relative_))
+                continue;
+            deployed.insert(name);
+            deploy_entry(child);
+        }
+        if (options_.remove_extra && exists)
+            remove_extra_entries(relative, deployed);
+        apply_metadata(relative, source);
+    }
+
+    /// @brief Removes the target entries of a directory that the rootfs does not have.
+    /// @param relative Directory relative to the rootfs.
+    /// @param deployed Names deployed from the rootfs.
+    /// @throws std::runtime_error If an entry cannot be removed.
+    void remove_extra_entries(const std::filesystem::path &relative,
+                              const std::set<std::string> &deployed)
+    {
+        for (const std::string &name : sorted_names(options_.target / relative))
+        {
+            const std::filesystem::path child = relative / name;
+            if (deployed.contains(name) || deploy_excludes(child, sources_relative_) ||
+                (relative.empty() && name == "lost+found"))
+                continue;
+            remove_target(options_.target / child);
+        }
+    }
+
+    /// @brief Deploys a regular file unless the target already has its content.
+    /// @param relative Path relative to the rootfs.
+    /// @param source Status of the source file.
+    /// @throws std::runtime_error If the file cannot be copied.
+    void deploy_file(const std::filesystem::path &relative, const struct stat &source)
+    {
+        const std::filesystem::path path = options_.target / relative;
+        if (source.st_nlink > 1 && link_to_earlier_copy(relative, source))
+            return;
+        struct stat current{};
+        const bool exists = lstat_path(path, current);
+        if (exists && S_ISREG(current.st_mode) && current.st_size == source.st_size &&
+            same_time(current.st_mtim, source.st_mtim))
+        {
+            ++result_.unchanged_files;
+            apply_metadata(relative, source);
+            return;
+        }
+        if (exists && S_ISDIR(current.st_mode))
+            remove_target(path);
+        ++result_.copied_files;
+        result_.copied_bytes += static_cast<std::uint64_t>(source.st_size);
+        if (!options_.dry_run)
+            copy_file(relative, source);
+    }
+
+    /// @brief Makes a further name of a hard-linked file a hard link on the target too.
+    /// @param relative Path relative to the rootfs.
+    /// @param source Status of the source file.
+    /// @return True when an earlier name was deployed and this one now links to it.
+    /// @throws std::runtime_error If the link cannot be created.
+    bool link_to_earlier_copy(const std::filesystem::path &relative, const struct stat &source)
+    {
+        const auto key = std::make_pair(source.st_dev, source.st_ino);
+        const auto earlier = hard_links_.find(key);
+        if (earlier == hard_links_.end())
+        {
+            hard_links_.emplace(key, relative);
+            return false;
+        }
+        const std::filesystem::path path = options_.target / relative;
+        const std::filesystem::path first = options_.target / earlier->second;
+        struct stat current{};
+        struct stat first_status{};
+        if (lstat_path(path, current) && lstat_path(first, first_status) &&
+            current.st_ino == first_status.st_ino && current.st_dev == first_status.st_dev)
+        {
+            ++result_.unchanged_files;
+            return true;
+        }
+        if (lstat_path(path, current))
+            remove_target(path);
+        ++result_.hard_links;
+        if (!options_.dry_run && ::link(first.c_str(), path.c_str()) != 0)
+            throw std::runtime_error(system_error_text("Unable to link " + path.string()));
+        return true;
+    }
+
+    /// @brief Writes a file through a temporary file renamed over the target.
+    /// @param relative Path relative to the rootfs.
+    /// @param source Status of the source file.
+    /// @throws std::runtime_error If the file cannot be read or written.
+    void copy_file(const std::filesystem::path &relative, const struct stat &source) const
+    {
+        const std::filesystem::path from = options_.rootfs / relative;
+        const std::filesystem::path path = options_.target / relative;
+        const std::filesystem::path temporary =
+            path.parent_path() / (".alfs-deploy-" + path.filename().string());
+        const int input = ::open(from.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (input < 0)
+            throw std::runtime_error(system_error_text("Unable to read " + from.string()));
+        const int output =
+            ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (output < 0)
+        {
+            ::close(input);
+            throw std::runtime_error(system_error_text("Unable to write " + temporary.string()));
+        }
+        const bool copied = copy_data(input, output);
+        ::close(input);
+        if (::close(output) != 0 || !copied)
+        {
+            ::unlink(temporary.c_str());
+            throw std::runtime_error(system_error_text("Unable to write " + path.string()));
+        }
+        if (::rename(temporary.c_str(), path.c_str()) != 0)
+        {
+            ::unlink(temporary.c_str());
+            throw std::runtime_error(system_error_text("Unable to replace " + path.string()));
+        }
+        apply_metadata(relative, source);
+    }
+
+    /// @brief Deploys a symbolic link unless the target has the same one.
+    /// @param relative Path relative to the rootfs.
+    /// @param source Status of the source link.
+    /// @throws std::runtime_error If the link cannot be read or created.
+    void deploy_symlink(const std::filesystem::path &relative, const struct stat &source)
+    {
+        const std::filesystem::path path = options_.target / relative;
+        std::error_code error;
+        const std::filesystem::path destination =
+            std::filesystem::read_symlink(options_.rootfs / relative, error);
+        if (error)
+            throw std::runtime_error("Unable to read link " +
+                                     (options_.rootfs / relative).string() + ": " +
+                                     error.message());
+        struct stat current{};
+        if (lstat_path(path, current))
+        {
+            if (S_ISLNK(current.st_mode) &&
+                std::filesystem::read_symlink(path, error) == destination && !error)
+            {
+                apply_metadata(relative, source);
+                return;
+            }
+            remove_target(path);
+        }
+        ++result_.links;
+        if (options_.dry_run)
+            return;
+        if (::symlink(destination.c_str(), path.c_str()) != 0)
+            throw std::runtime_error(system_error_text("Unable to create link " + path.string()));
+        apply_metadata(relative, source);
+    }
+
+    /// @brief Flushes the target filesystem, so the device holds everything when deploy ends.
+    /// @throws std::runtime_error If the filesystem cannot be flushed.
+    void flush_target() const
+    {
+        const int directory = ::open(options_.target.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (directory < 0)
+            throw std::runtime_error(
+                system_error_text("Unable to open " + options_.target.string()));
+        const bool synced = ::syncfs(directory) == 0;
+        ::close(directory);
+        if (!synced)
+            throw std::runtime_error(
+                system_error_text("Unable to flush " + options_.target.string()));
+    }
+
+    DeployOptions options_;
+    std::map<std::string, ArchiveOwnership> owners_;
+    std::filesystem::path sources_relative_;
+    std::map<std::pair<dev_t, ino_t>, std::filesystem::path> hard_links_;
+    DeployResult result_;
+};
+
+/// @brief Tells whether a directory holds an installed system.
+/// @param directory Directory to check.
+/// @return True when it has `etc/passwd` or alfs-next's installed database.
+/// @throws None.
+bool holds_system(const std::filesystem::path &directory)
+{
+    std::error_code error;
+    return std::filesystem::exists(directory / "etc" / "passwd", error) ||
+           std::filesystem::exists(directory / "var" / "lib" / "alfs" / "installed.json", error);
+}
+} // namespace
+
+bool deploy_excludes(const std::filesystem::path &relative,
+                     const std::filesystem::path &sources_relative)
+{
+    const auto first = relative.begin();
+    if (first == relative.end())
+        return false;
+    if (*first == "sources" || (*first == "tmp" && std::next(first) != relative.end()))
+        return true;
+    if (relative == "var/lib/alfs/lock" || relative == "var/lib/alfs/overlay")
+        return true;
+    if (sources_relative.empty())
+        return false;
+    const std::filesystem::path inside = relative.lexically_relative(sources_relative);
+    return !inside.empty() && *inside.begin() != "..";
+}
+
+void check_deploy_target(const DeployOptions &options)
+{
+    if (options.target.empty())
+        throw std::runtime_error("No deployment target given (--to)");
+    std::error_code error;
+    const std::filesystem::path target = std::filesystem::weakly_canonical(options.target, error);
+    const std::filesystem::path rootfs = std::filesystem::weakly_canonical(options.rootfs, error);
+    if (target == target.root_path())
+        throw std::runtime_error("Refusing to deploy onto / of the build host");
+    if (!std::filesystem::is_directory(target, error))
+        throw std::runtime_error("Deployment target " + target.string() +
+                                 " is not a directory; mount the target partition there first");
+    const auto inside = [](const std::filesystem::path &path, const std::filesystem::path &base)
+    {
+        const std::filesystem::path relative = path.lexically_relative(base);
+        return !relative.empty() && *relative.begin() != "..";
+    };
+    if (inside(target, rootfs) || inside(rootfs, target))
+        throw std::runtime_error("Deployment target " + target.string() +
+                                 " overlaps the staged rootfs " + rootfs.string());
+    if (options.force || holds_system(target))
+        return;
+    for (const std::string &name : sorted_names(target))
+        if (name != "lost+found")
+            throw std::runtime_error("Deployment target " + target.string() +
+                                     " holds files but no system (no etc/passwd); deploy into an "
+                                     "empty partition or give --force");
+}
+
+DeployResult deploy_rootfs(const DeployOptions &options)
+{
+    check_deploy_target(options);
+    DeployOptions normalized = options;
+    normalized.rootfs = std::filesystem::absolute(options.rootfs).lexically_normal();
+    normalized.target = std::filesystem::absolute(options.target).lexically_normal();
+    DeployRun run(normalized);
+    return run.run();
+}
+} // namespace alfs::runner

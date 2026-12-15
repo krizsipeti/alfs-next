@@ -21,6 +21,7 @@ std::vector<Command> register_commands(CLI::App &app)
         register_report_command(app),   register_files_command(app),
         register_owner_command(app),    register_pack_command(app),
         register_prefetch_command(app), register_image_command(app),
+        register_deploy_command(app),
     };
 }
 

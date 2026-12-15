@@ -156,6 +156,19 @@ void test_catalog()
         assert(alfs::core::find_command_spec(spec->name) == spec);
     }
     assert(alfs::core::find_command_spec("nonexistent") == nullptr);
+    // deploy writes onto a device: the target is required and, like --delete, confirmed.
+    const CommandSpec &deploy = alfs::core::deploy_command_spec();
+    assert(alfs::core::find_command_spec("deploy") == &deploy);
+    const auto deploy_option = [&](const std::string &name)
+    {
+        for (const OptionSpec &option : deploy.options)
+            if (option.name == name)
+                return option;
+        throw std::runtime_error("missing deploy option " + name);
+    };
+    assert(deploy_option("to").required && deploy_option("to").dangerous);
+    assert(deploy_option("delete").dangerous && deploy_option("force").dangerous &&
+           !deploy_option("dry-run").dangerous);
     const CommandSpec &doctor = alfs::core::doctor_command_spec();
     assert(doctor.name == "doctor");
     for (const std::string &feature : doctor.options.at(0).choices)

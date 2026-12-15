@@ -1469,6 +1469,38 @@ like `grub-install --no-rs-codes`). `grub-bios-setup` and `grub-install` are
 not used, because they probe the host device of their directories, which fails
 for images on tmpfs.
 
+### Deploy onto a slow target (USB stick, old disk)
+
+Building directly on a USB stick or an old disk is slow, and every compile and
+`make install` wears the device. Build the staged rootfs on fast local storage
+instead (`--rootfs` on an SSD, with the build trees in RAM or on a fast disk,
+see "Build trees in RAM or on a fast disk"), then copy only the finished
+system onto the mounted target partition with `deploy`:
+
+```sh
+sudo mount /dev/sdX2 /mnt/usb
+./build/alfs-builder deploy --rootfs /mnt/lfs --to /mnt/usb --dry-run
+sudo ./build/alfs-builder deploy --rootfs /mnt/lfs --to /mnt/usb
+```
+
+`deploy` walks the rootfs in sorted path order, so the device gets
+sequential writes, and writes a file only when its size or modification time
+differs from the target's copy; for an unchanged file at most its owner, mode,
+or time is corrected. Running it again after `add` or a resumed build
+therefore writes only what changed (`--delete` also removes files the rootfs
+no longer has, for example after `remove`). Changed files go through a
+temporary file renamed over the old one, hard links stay hard links, and the
+target file system is flushed (`syncfs`) before `deploy` ends, so the stick
+can be unmounted right away. The owners recorded while building
+(`logs/ownership-map.tsv`, `--logs`) are applied, everything else belongs to
+root, which is why `deploy` needs root unless `--dry-run` is given. It leaves
+out `sources/`, the contents of `/tmp`, and alfs-next's lock and overlay
+journal; `/var/lib/alfs` comes along, so `add --live` works on the booted
+target. It refuses `/`, a target inside or around the rootfs, and a non-empty
+directory without a system (`etc/passwd`) unless `--force` is given. In the
+menu it is on the Commands tab; run it there with `--dry-run` and use the shown
+command line with `sudo` for the real copy.
+
 Build execution changes the target root filesystem and writes the output
 archive. Review the plan and commands before running it. The archive is
 intended to be extracted as root onto the installation mount point; it excludes
@@ -1542,4 +1574,5 @@ events.
 | `remove` | Uninstall packages using their manifests (`<node_id>...`, `--rootfs`, `--live`, `--logs`, `--recursive`, `--autoremove`, `--force`, `--dry-run`) |
 | `owner` | Find which package manifest owns a rootfs path (`<path>`, `--rootfs`, `--logs`) |
 | `pack` | Export binary packages (`tar.zst`, `deb`, `pacman`) from saved manifests (`--plan`, `--rootfs`, `--logs`, `--format`, `--out`) |
+| `deploy` | Copy a staged rootfs onto its mounted target partition, writing only what changed (`--rootfs`, `--to`, `--delete`, `--dry-run`, `--logs`, `--force`; root unless `--dry-run`) |
 | `image` | Create a rootless bootable GPT disk image from a built rootfs (`--plan`, `--rootfs`, `--logs`, `--output`, `--format`, `--boot`, `--size`, `--esp-size`, `--cmdline`, `--no-initramfs`, `--dry-run`) |

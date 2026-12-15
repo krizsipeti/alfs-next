@@ -16,6 +16,7 @@
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/Optimization.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
+#include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
 #include <nlohmann/json.hpp>
@@ -185,6 +186,17 @@ void write_system_configuration(const std::filesystem::path &rootfs, const core:
 void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &rootfs,
                    const std::filesystem::path &output_file,
                    const std::filesystem::path &ownership_log);
+
+/// @brief Loads the recorded owners of the rootfs paths that still exist.
+///
+/// @param ownership_log TSV map emitted by root-context sandbox commands (may be missing).
+/// @param rootfs Target root filesystem used to drop stale entries.
+/// @return Owners keyed by absolute in-chroot path (`/etc/shadow`); sources and `/tmp` are
+///         left out.
+/// @throws std::runtime_error If a map row is malformed or cannot be read.
+[[nodiscard]] std::map<std::string, ArchiveOwnership>
+load_rootfs_ownership(const std::filesystem::path &ownership_log,
+                      const std::filesystem::path &rootfs);
 
 } // namespace detail
 

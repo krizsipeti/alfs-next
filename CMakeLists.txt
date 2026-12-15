@@ -107,6 +107,7 @@ add_library(alfs_core STATIC
     src/runner/HostResources.cpp
     src/runner/BuildTreePlacement.cpp
     src/runner/ExecutorBuildTree.cpp
+    src/runner/RootfsDeploy.cpp
     src/runner/HttpDownload.cpp
     src/runner/DownloadContent.cpp
     src/runner/ArchiveIO.cpp
@@ -220,6 +221,7 @@ add_executable(alfs-builder
     src/cli/MenuCommand.cpp
     src/cli/OwnerCommand.cpp
     src/cli/PackCommand.cpp
+    src/cli/DeployCommand.cpp
     src/cli/PlanCommand.cpp
     src/cli/PrefetchCommand.cpp
     src/cli/RemoveCommand.cpp

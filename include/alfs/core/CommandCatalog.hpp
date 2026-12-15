@@ -101,6 +101,11 @@ inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
 /// @throws None.
 [[nodiscard]] const CommandSpec &pack_command_spec();
 
+/// @brief Describes `alfs-builder deploy`.
+/// @return Static description; common options: rootfs, to, delete, dry-run.
+/// @throws None.
+[[nodiscard]] const CommandSpec &deploy_command_spec();
+
 /// @brief Describes `alfs-builder installed`.
 /// @return Static description; common options: rootfs, explicit-only, upgradable.
 /// @throws None.
