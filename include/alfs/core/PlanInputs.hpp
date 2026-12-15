@@ -24,6 +24,29 @@ namespace alfs::core
 /// @throws std::runtime_error If the configuration cannot be serialized.
 [[nodiscard]] std::string plan_config_hash(const DistroConfig &config);
 
+/// @brief Finds a rules file: as given, else among the rules shipped with alfs-next.
+///
+/// @details A relative path missing under the working directory (the menu runs
+/// commands in the project directory, which has no `rules/`) is looked up next
+/// to the executable (`<bin>/../<path>`, the build tree inside the source tree,
+/// and `<bin>/../share/alfs-next/<path>`), in the installed data directory, and
+/// in the source tree alfs-next was built from.
+///
+/// @param path Rules file as given, such as `rules/cycle_breakers.toml`.
+/// @return Absolute path of the first existing candidate, or @p path when none exists.
+/// @throws None.
+[[nodiscard]] std::string locate_rules_file(const std::string &path);
+
+/// @brief Finds a rules file that must exist, such as the cycle-breaker rules.
+///
+/// @details A plan made without its rules silently lacks the pass-1 nodes and
+/// book corrections, so `plan` and `add` stop instead.
+///
+/// @param path Rules file as given.
+/// @return Absolute path from locate_rules_file().
+/// @throws std::runtime_error If no candidate exists.
+[[nodiscard]] std::string require_rules_file(const std::string &path);
+
 /// @brief Hashes the rule files a plan is resolved with.
 /// @param rule_files Paths in a fixed order; a missing file counts as empty.
 /// @return Lowercase hexadecimal SHA-256 digest of every path and its content.

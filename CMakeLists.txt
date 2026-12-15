@@ -145,7 +145,10 @@ target_link_libraries(alfs_core
 target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(alfs_core PRIVATE
     ALFS_CHOWN_SHIM_BUILD_PATH="$<TARGET_FILE:alfs_chown_shim>"
-    ALFS_CHOWN_SHIM_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/libalfs_chown_shim.so")
+    ALFS_CHOWN_SHIM_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/libalfs_chown_shim.so"
+    # Where locate_rules_file() looks for rules/*.toml outside the working directory.
+    ALFS_DATA_DIR="${CMAKE_INSTALL_FULL_DATADIR}/alfs-next"
+    ALFS_SOURCE_TREE_DIR="${CMAKE_SOURCE_DIR}")
 add_dependencies(alfs_core alfs_chown_shim)
 if(TARGET alfs_bwrap)
     target_compile_definitions(alfs_core PRIVATE
@@ -227,6 +230,7 @@ target_compile_options(alfs-builder PRIVATE -Wall -Wextra -Wpedantic)
 
 install(TARGETS alfs-builder RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS alfs_chown_shim LIBRARY DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next)
+install(DIRECTORY rules DESTINATION ${CMAKE_INSTALL_DATADIR}/alfs-next)
 
 # --- 7. Unit Tests ---
 option(BUILD_TESTS "Build unit tests" ON)

@@ -1,5 +1,6 @@
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/PlanInputs.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
@@ -78,7 +79,7 @@ AddOptions add_options_of(const core::OptionValues &values)
     runner::BuildOptions &build = options.build;
     options.packages = values.list("packages");
     options.config_path = values.text("config");
-    options.rules_path = values.text("rules");
+    options.rules_path = core::require_rules_file(values.text("rules"));
     options.optional_flags_path = values.text("optional-flags");
     build.rootfs_dir = values.text("rootfs");
     options.live = values.flag("live");
@@ -87,7 +88,7 @@ AddOptions add_options_of(const core::OptionValues &values)
     options.cache_dir_given = values.given("cache-dir");
     build.source_cache_dir = values.text("source-cache-dir");
     options.source_cache_dir_given = values.given("source-cache-dir");
-    build.opt_blacklist_path = values.text("opt-blacklist");
+    build.opt_blacklist_path = core::locate_rules_file(values.text("opt-blacklist"));
     options.output_given = values.given("output");
     if (options.output_given)
     {

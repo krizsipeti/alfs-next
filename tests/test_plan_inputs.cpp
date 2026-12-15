@@ -8,6 +8,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -127,6 +128,39 @@ void test_freshness()
     assert(freshness.state == PlanState::Unreadable && !freshness.reasons.empty());
     std::filesystem::remove_all(directory);
 }
+/// @brief Checks that shipped rules are found outside the source tree and a missing one fails.
+/// @throws None.
+void test_rules_location()
+{
+    const std::filesystem::path previous = std::filesystem::current_path();
+    const std::filesystem::path directory = scratch_directory("alfs-test-plan-inputs-cwd");
+    std::filesystem::current_path(directory);
+    const std::string shipped = alfs::core::locate_rules_file("rules/optional_flags.toml");
+    assert(std::filesystem::path(shipped).is_absolute());
+    assert(std::filesystem::is_regular_file(shipped));
+    assert(alfs::core::require_rules_file("rules/cycle_breakers.toml")
+               .ends_with("rules/cycle_breakers.toml"));
+
+    std::filesystem::create_directories(directory / "rules");
+    write_file(directory / "rules" / "optional_flags.toml", "# local\n");
+    assert(alfs::core::locate_rules_file("rules/optional_flags.toml") ==
+           (directory / "rules" / "optional_flags.toml").string());
+
+    assert(alfs::core::locate_rules_file("rules/missing.toml") == "rules/missing.toml");
+    bool rejected = false;
+    try
+    {
+        (void)alfs::core::require_rules_file("rules/missing.toml");
+    }
+    catch (const std::runtime_error &)
+    {
+        rejected = true;
+    }
+    assert(rejected);
+    std::filesystem::current_path(previous);
+    std::filesystem::remove_all(directory);
+}
+
 } // namespace
 
 /// @brief Verifies the plan input hashes and the plan freshness check.
@@ -138,6 +172,7 @@ int main()
     test_to_toml();
     test_hashes();
     test_freshness();
+    test_rules_location();
     std::cout << "All plan input tests passed!\n";
     return 0;
 }

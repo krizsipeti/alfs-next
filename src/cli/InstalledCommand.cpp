@@ -1,5 +1,6 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/PlanInputs.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/PackageUpgrades.hpp"
@@ -51,7 +52,7 @@ InstalledOptions installed_options_of(const core::OptionValues &values)
     options.upgradable = values.flag("upgradable");
     options.selected_only = values.flag("selected");
     options.config_path = values.text("config");
-    options.rules_path = values.text("rules");
+    options.rules_path = core::locate_rules_file(values.text("rules"));
     options.plan_dir = values.text("plan");
     return options;
 }

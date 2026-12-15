@@ -1,3 +1,4 @@
+#include "alfs/core/PlanInputs.hpp"
 #include "alfs/parser/BookFetcher.hpp"
 #include "alfs/tui/ConfigMenu.hpp"
 
@@ -31,7 +32,8 @@ int run_menu(const MenuOptions &options)
     {
         parser::BookFetcher::sync_all(config, false);
     }
-    const core::PlaceholderRules placeholder_rules = load_placeholder_rules(kDefaultRulesPath);
+    const core::PlaceholderRules placeholder_rules =
+        load_placeholder_rules(core::locate_rules_file(kDefaultRulesPath));
     const auto packages = load_configured_packages(config, placeholder_rules);
     const tui::ConfigMenu::BaseBookLoader load_base =
         [&placeholder_rules](const core::DistroConfig &probe)

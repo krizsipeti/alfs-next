@@ -1,5 +1,6 @@
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
+#include "alfs/core/PlanInputs.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
@@ -10,6 +11,7 @@
 #include <memory>
 #include <string>
 
+#include "CommandSupport.hpp"
 #include "Commands.hpp"
 #include "SpecOptions.hpp"
 
@@ -27,7 +29,7 @@ runner::BuildOptions status_build_options(const core::OptionValues &values)
     runner::BuildOptions build;
     build.rootfs_dir = values.text("rootfs");
     build.log_dir = values.text("logs");
-    build.opt_blacklist_path = values.text("opt-blacklist");
+    build.opt_blacklist_path = core::locate_rules_file(values.text("opt-blacklist"));
     build.cascade_rebuild = !values.flag("no-cascade");
     if (values.given("test-level"))
     {

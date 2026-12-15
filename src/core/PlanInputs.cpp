@@ -183,6 +183,48 @@ std::string plan_config_hash(const DistroConfig &config)
     return sha256_hex(text);
 }
 
+std::string locate_rules_file(const std::string &path)
+{
+    const std::filesystem::path given(path);
+    std::vector<std::filesystem::path> candidates = {given};
+    if (given.is_relative())
+    {
+        std::error_code error;
+        const std::filesystem::path executable =
+            std::filesystem::read_symlink("/proc/self/exe", error);
+        if (!error)
+        {
+            const std::filesystem::path prefix = executable.parent_path() / "..";
+            candidates.push_back(prefix / given);
+            candidates.push_back(prefix / "share" / "alfs-next" / given);
+        }
+#ifdef ALFS_DATA_DIR
+        candidates.push_back(std::filesystem::path(ALFS_DATA_DIR) / given);
+#endif
+#ifdef ALFS_SOURCE_TREE_DIR
+        candidates.push_back(std::filesystem::path(ALFS_SOURCE_TREE_DIR) / given);
+#endif
+    }
+    for (const std::filesystem::path &candidate : candidates)
+    {
+        std::error_code error;
+        if (std::filesystem::is_regular_file(candidate, error))
+            return std::filesystem::absolute(candidate).lexically_normal().string();
+    }
+    return path;
+}
+
+std::string require_rules_file(const std::string &path)
+{
+    std::string located = locate_rules_file(path);
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(located, error))
+        throw std::runtime_error("Rules file " + path +
+                                 " not found in the working directory or the alfs-next "
+                                 "installation; give its path with --rules");
+    return located;
+}
+
 std::string plan_rules_hash(const std::vector<std::filesystem::path> &rule_files)
 {
     std::string text;

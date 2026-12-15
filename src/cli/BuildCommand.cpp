@@ -1,5 +1,6 @@
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
+#include "alfs/core/PlanInputs.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
@@ -36,7 +37,7 @@ void apply_command_line(BuildCommandOptions &options)
     const core::OptionValues &values = options.values;
     runner::BuildOptions &build = options.build;
     build.rootfs_dir = values.text("rootfs");
-    build.opt_blacklist_path = values.text("opt-blacklist");
+    build.opt_blacklist_path = core::locate_rules_file(values.text("opt-blacklist"));
     build.output_file = values.text("output");
     build.break_at = values.text("break-at");
     build.del_la_files = values.flag("del-la-files");

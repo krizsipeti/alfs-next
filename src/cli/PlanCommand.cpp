@@ -117,7 +117,7 @@ void run_phase(std::string_view id, std::string_view label,
 /// @throws None.
 std::vector<std::filesystem::path> plan_rule_files(const core::OptionValues &options)
 {
-    const std::filesystem::path rules = options.text("rules");
+    const std::filesystem::path rules = core::locate_rules_file(options.text("rules"));
     const std::string optional_flags = options.text("optional-flags");
     return {rules, rules.parent_path() / "placeholders.toml",
             optional_flags.empty() ? rules.parent_path() / "optional_flags.toml"
@@ -190,7 +190,7 @@ int run_plan(const core::OptionValues &options)
                   });
     }
     require_kernel_lock(config);
-    const std::string rules_path = options.text("rules");
+    const std::string rules_path = core::require_rules_file(options.text("rules"));
     std::vector<core::PackageNode> packages;
     run_phase("books", "Load books",
               [&]

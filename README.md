@@ -131,9 +131,10 @@ is configured, because unoptimized builds parse the books several times slower.
 The CLI executable is `build/alfs-builder`, with the ownership recorder
 `build/libalfs_chown_shim.so` and the bundled `build/libexec/alfs-next/bwrap`
 next to it. `cmake --install build` installs `bin/alfs-builder`,
-`libexec/alfs-next/libalfs_chown_shim.so`, and `libexec/alfs-next/bwrap` under
-the install prefix (`--prefix` or `CMAKE_INSTALL_PREFIX`); keep them together
-when copying the program elsewhere. Display available commands and options
+`libexec/alfs-next/libalfs_chown_shim.so`, `libexec/alfs-next/bwrap`, and the
+rule files as `share/alfs-next/rules/*.toml` under the install prefix (`--prefix`
+or `CMAKE_INSTALL_PREFIX`); keep them together when copying the program
+elsewhere. Display available commands and options
 with:
 
 ```sh
@@ -677,6 +678,14 @@ before they can be built.
 Use `--out` to choose another output directory, `--rules` to select a different
 cycle-breaker rules file, or `--fetch-books` to fetch missing book
 repositories before planning.
+A relative rules path (the default `rules/cycle_breakers.toml`, and
+`--opt-blacklist`) that does not exist under the working directory is taken
+from the alfs-next installation: next to the executable (`build/../rules` in a
+source checkout), `share/alfs-next/rules`, then the source tree alfs-builder was
+built from. So `plan` run from a separate work directory, such as the menu's
+project directory, still uses the shipped rules; the manifest records the
+absolute paths. When no cycle-breaker rules file is found, `plan` and `add`
+stop instead of producing a plan without its pass-1 nodes and book corrections.
 The generated-plan summary includes total estimated SBU and installed disk
 space parsed from package documentation. SBU values are relative build units,
 not wall-clock durations.
