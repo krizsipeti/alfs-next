@@ -1,3 +1,5 @@
+#include "alfs/core/Accounts.hpp"
+
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -5,6 +7,8 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
+#include <exception>
 #include <memory>
 #include <string>
 #include <utility>
@@ -27,6 +31,83 @@ void ConfigMenu::Session::build_text_modal()
     option.cursor_position = &text_modal_cursor_;
     // Enter is handled by handle_text_modal before the field sees it.
     text_modal_input_ = Input(&text_modal_buffer_, "", option);
+    option.password = true;
+    text_modal_secret_input_ = Input(&text_modal_buffer_, "", option);
+}
+
+/// @brief Returns the field of the open text dialog: masked for password rows.
+///
+/// @return The plain or the masked input.
+/// @throws None.
+Component ConfigMenu::Session::text_modal_field() const
+{
+    return text_modal_setting_ && text_modal_setting_->secret ? text_modal_secret_input_
+                                                              : text_modal_input_;
+}
+
+/// @brief Wipes the typed password text of the dialog.
+///
+/// @throws None.
+void ConfigMenu::Session::wipe_text_modal_secret()
+{
+    explicit_bzero(text_modal_buffer_.data(), text_modal_buffer_.size());
+    text_modal_buffer_.clear();
+    explicit_bzero(text_modal_first_secret_.data(), text_modal_first_secret_.size());
+    text_modal_first_secret_.clear();
+    text_modal_cursor_ = 0;
+}
+
+/// @brief Handles Enter in a password dialog: asks again, compares, and stores the hash.
+///
+/// @details An empty first entry clears the password. A mismatch starts over.
+///
+/// @param setting Password row.
+/// @throws None.
+void ConfigMenu::Session::apply_secret_text_modal(const std::shared_ptr<ValueSetting> &setting)
+{
+    if (!text_modal_repeat_)
+    {
+        if (text_modal_buffer_.empty())
+        {
+            setting->value->clear();
+            if (setting->on_change)
+            {
+                setting->on_change();
+            }
+            close_text_modal();
+            return;
+        }
+        text_modal_first_secret_ = text_modal_buffer_;
+        explicit_bzero(text_modal_buffer_.data(), text_modal_buffer_.size());
+        text_modal_buffer_.clear();
+        text_modal_cursor_ = 0;
+        text_modal_repeat_ = true;
+        text_modal_error_.clear();
+        return;
+    }
+    if (text_modal_buffer_ != text_modal_first_secret_)
+    {
+        wipe_text_modal_secret();
+        text_modal_repeat_ = false;
+        text_modal_error_ = "The passwords differ; type the password again.";
+        return;
+    }
+    try
+    {
+        *setting->value = core::hash_password(text_modal_buffer_);
+    }
+    catch (const std::exception &error)
+    {
+        wipe_text_modal_secret();
+        text_modal_repeat_ = false;
+        text_modal_error_ = error.what();
+        return;
+    }
+    if (setting->on_change)
+    {
+        setting->on_change();
+    }
+    close_text_modal();
 }
 
 /// @brief Creates a value row that opens its choice or text dialog on Enter.
@@ -118,12 +199,14 @@ void ConfigMenu::Session::open_text_modal(const std::shared_ptr<ValueSetting> &s
 {
     text_modal_setting_ = setting;
     text_modal_trigger_ = trigger;
-    text_modal_buffer_ = *setting->value;
+    text_modal_repeat_ = false;
+    // A password row never shows the stored hash; it starts empty.
+    text_modal_buffer_ = setting->secret ? std::string() : *setting->value;
     text_modal_cursor_ = static_cast<int>(text_modal_buffer_.size());
     text_modal_error_.clear();
     text_modal_preview_ready_ = false;
     show_text_modal_ = true;
-    text_modal_input_->TakeFocus();
+    text_modal_field()->TakeFocus();
 }
 
 /// @brief Stores the typed value when it is valid, otherwise shows the error.
@@ -135,6 +218,11 @@ void ConfigMenu::Session::apply_text_modal()
     if (!setting)
     {
         close_text_modal();
+        return;
+    }
+    if (setting->secret)
+    {
+        apply_secret_text_modal(setting);
         return;
     }
     const std::string value = trim_blanks(text_modal_buffer_);
@@ -157,6 +245,11 @@ void ConfigMenu::Session::apply_text_modal()
 void ConfigMenu::Session::close_text_modal()
 {
     show_text_modal_ = false;
+    if (text_modal_setting_ && text_modal_setting_->secret)
+    {
+        wipe_text_modal_secret();
+    }
+    text_modal_repeat_ = false;
     text_modal_setting_.reset();
     const Component trigger = text_modal_trigger_;
     text_modal_trigger_ = nullptr;
@@ -189,11 +282,12 @@ bool ConfigMenu::Session::handle_text_modal(const Event &event)
         // Keep the focus in the field while the dialog is open.
         return true;
     }
-    if (!text_modal_input_->Focused())
+    const Component field = text_modal_field();
+    if (!field->Focused())
     {
-        text_modal_input_->TakeFocus();
+        field->TakeFocus();
     }
-    return text_modal_input_->OnEvent(event);
+    return field->OnEvent(event);
 }
 
 /// @brief Overlays the text dialog of a value row.
@@ -205,15 +299,19 @@ Element ConfigMenu::Session::render_text_dialog(Element base_ui)
 {
     const auto terminal_size = Terminal::Size();
     const ValueSetting *setting = text_modal_setting_.get();
-    Elements rows = {hbox({text(" " + (setting != nullptr ? setting->title : std::string()) + " ") |
-                               bgcolor(kMcCyan) | color(Color::Black) | bold,
-                           filler()}),
-                     separator() | color(kMcBorder) | bgcolor(kMcBlue)};
+    std::string title = setting != nullptr ? setting->title : std::string();
+    if (setting != nullptr && setting->secret)
+    {
+        title += text_modal_repeat_ ? " (type it again)" : " (typed text is hidden)";
+    }
+    Elements rows = {
+        hbox({text(" " + title + " ") | bgcolor(kMcCyan) | color(Color::Black) | bold, filler()}),
+        separator() | color(kMcBorder) | bgcolor(kMcBlue)};
     if (setting != nullptr && !setting->hint.empty())
     {
         rows.push_back(paragraph(" " + setting->hint) | color(kMcLightCyan));
     }
-    rows.push_back(hbox({text(" > ") | color(Color::Yellow), text_modal_input_->Render() | flex}) |
+    rows.push_back(hbox({text(" > ") | color(Color::Yellow), text_modal_field()->Render() | flex}) |
                    bgcolor(kMcInputRecessed));
     if (setting != nullptr && setting->preview)
     {

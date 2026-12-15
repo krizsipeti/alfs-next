@@ -102,6 +102,7 @@ void apply_config_defaults(BuildCommandOptions &options, const core::DistroConfi
     }
     build.source_cache_dir = config.source_cache_dir;
     build.mirrors = config.mirrors;
+    build.accounts = config.accounts;
     build.download_retries = config.download_retries;
     build.download_timeout = config.download_timeout;
     // Command-line --keep-build-tree entries add to the configured ones.

@@ -6,6 +6,7 @@
 #include "alfs/tui/PackageBrowserState.hpp"
 #include "alfs/tui/PlaceholderSettings.hpp"
 #include "alfs/tui/RevisionPicker.hpp"
+#include "alfs/tui/UserSettings.hpp"
 #include "alfs/tui/ValueSetting.hpp"
 
 #include <ftxui/component/component.hpp>
@@ -57,6 +58,10 @@ inline const ftxui::Decorator kMcPanelBackground = ftxui::bgcolor(kMcBlue);
 inline const ftxui::Decorator kMcFrame = ftxui::borderStyled(ftxui::LIGHT, kMcBorder);
 /// @brief One-based settings page number of the Book Placeholders page.
 inline constexpr int kPlaceholderSettingsPage = 11;
+/// @brief One-based settings page number of the Users & Passwords page.
+inline constexpr int kUsersSettingsPage = 12;
+/// @brief Number of settings pages (without the Settings Main Menu).
+inline constexpr std::size_t kSettingsPageCount = 12;
 /// @brief Top navigation index of the Settings tab, right after the book tabs.
 inline constexpr int kSettingsTab = static_cast<int>(kBookTabCount);
 /// @brief Top navigation index of the Commands tab, after Settings.
@@ -301,6 +306,16 @@ private:
     ftxui::Component make_outputs_page();
     ftxui::Component make_image_page();
     ftxui::Component make_placeholders_page();
+
+    // Users & Passwords page (ConfigMenuUsers.cpp).
+    void build_user_controls();
+    void rebuild_user_rows(int focus_user);
+    void add_user();
+    void remove_user(std::size_t index);
+    [[nodiscard]] std::vector<UserEdit> user_edit_values() const;
+    bool validate_account_settings();
+    void apply_account_settings();
+    ftxui::Component make_users_page();
     ftxui::Component make_settings_page(int page, std::string title, ftxui::Components rows,
                                         std::function<ftxui::Elements()> render_rows);
 
@@ -315,6 +330,9 @@ private:
                          const ftxui::Component &trigger);
     void apply_text_modal();
     void close_text_modal();
+    [[nodiscard]] ftxui::Component text_modal_field() const;
+    void wipe_text_modal_secret();
+    void apply_secret_text_modal(const std::shared_ptr<ValueSetting> &setting);
     void build_text_modal();
     bool handle_text_modal(const ftxui::Event &event);
     ftxui::Element render_text_dialog(ftxui::Element base_ui);
@@ -694,6 +712,21 @@ private:
     /// @brief Container holding placeholder_rows_; rebuilt when the page opens.
     ftxui::Component placeholder_rows_container_;
 
+    // Users & Passwords page (ConfigMenuUsers.cpp).
+    /// @brief Edited `[system].root_password_hash`.
+    std::string root_password_hash_ = config_.accounts.root_password_hash;
+    /// @brief Edited `[[users]]` entries; the rows point into them.
+    std::vector<std::unique_ptr<UserEdit>> user_edits_;
+    /// @brief Entries and rows of the previous rebuild, kept alive until the next one
+    ///        because a Remove button rebuilds the page from inside its own handler.
+    std::vector<std::unique_ptr<UserEdit>> retired_user_edits_;
+    ftxui::Components retired_user_rows_;
+    ftxui::Component root_password_row_;
+    /// @brief Rows of each user: name, groups, shell, password, sudo, expiry, Remove.
+    std::vector<ftxui::Components> user_row_groups_;
+    ftxui::Component user_rows_container_;
+    ftxui::Component add_user_button_;
+
     // Text dialog of value rows (ConfigMenuEdit.cpp).
     bool show_text_modal_ = false;
     std::string text_modal_buffer_;
@@ -702,6 +735,12 @@ private:
     std::shared_ptr<ValueSetting> text_modal_setting_;
     ftxui::Component text_modal_trigger_;
     ftxui::Component text_modal_input_;
+    /// @brief Masked field used instead of text_modal_input_ for password rows.
+    ftxui::Component text_modal_secret_input_;
+    /// @brief Whether a password dialog asks for the second, confirming entry.
+    bool text_modal_repeat_ = false;
+    /// @brief First password entry, wiped when the dialog closes.
+    std::string text_modal_first_secret_;
     /// @brief Typed text the cached preview line belongs to.
     std::string text_modal_preview_input_;
     std::string text_modal_preview_;
@@ -727,8 +766,8 @@ private:
     ftxui::Component book_navigation_;
     ftxui::Component settings_main_menu_;
     ftxui::Components settings_category_buttons_;
-    std::array<std::vector<std::string>, 11> settings_back_labels_;
-    std::array<int, 11> settings_back_indexes_ = {};
+    std::array<std::vector<std::string>, detail::kSettingsPageCount> settings_back_labels_;
+    std::array<int, detail::kSettingsPageCount> settings_back_indexes_ = {};
     ftxui::Components settings_back_menus_;
     ftxui::Component settings_pages_;
     ftxui::Component main_pages_;

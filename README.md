@@ -16,8 +16,8 @@ dependencies into a build plan, and executing that plan.
 ## Requirements
 
 Building alfs-next needs Linux, a C11 and C++20 compiler (tested with GCC 13),
-CMake 3.20 or newer, and the OpenSSL (libcrypto) and libcurl development
-files. FTXUI, pugixml, nlohmann/json, toml++, and CLI11 are bundled in
+CMake 3.20 or newer, and the OpenSSL (libcrypto), libcurl, and libxcrypt
+(`crypt.h`, `libcrypt`; the menu hashes passwords with it) development files. FTXUI, pugixml, nlohmann/json, toml++, and CLI11 are bundled in
 `third_party/`, and so are libarchive 3.8.11, zlib 1.3.1, bzip2 1.0.8,
 xz/liblzma 5.8.5, and zstd 1.5.7: CMake builds them as static libraries (the first build takes a
 minute longer) and links them into `alfs-builder`. Unpacking sources and
@@ -460,13 +460,14 @@ multilib)`, and says when that book is not fetched. Changing the base system
 the add-on selection stays. The title badge and the book
 tabs share a single top bar, so the package browser and `PACKAGE INSPECTOR`
 fill the available height between that bar and the bottom action/status bar.
-Settings opens a jhalfs-style main menu in four groups: Target System
+Settings opens a jhalfs-style main menu in five groups: Target System
 (Profile & Books, Dependencies, System Identity & Locale, Console, Network,
 Kernel & Storage), Build Process (Build & Optimization, Sources & Downloads,
-Outputs & Packaging), Disk Image, and Book Commands (Book Placeholders: one
+Outputs & Packaging), Disk Image, Book Commands (Book Placeholders: one
 row per value the selected and pulled-in packages ask for, such as
 `<username>`, prefilled with its configured value or `[system]` default and
-saved to `[replaceables]`). Selecting a category opens its own
+saved to `[replaceables]`), and Accounts (Users & Passwords: the root
+password and the `[[users]]` entries, see "Users, passwords, and sudo"). Selecting a category opens its own
 scrollable submenu with `(Top) -> Settings -> ...` breadcrumbs; `Esc`,
 `Backspace`, or its back entry returns to the Settings Main Menu.
 Settings are never edited in place: `Enter` on a value opens a small dialog.
@@ -676,9 +677,10 @@ Book Placeholders, which lists the placeholders of the selected packages):
 (`<LOGIN>`, `<loginname>`, and `<user>` are `<username>`; `<yourdomain>` is
 `<example.org>`) and gives defaults built from `[system]`: `<hostname>`,
 `<example.org>` (`domain_name`), the Kerberos realm `<EXAMPLE.ORG>`, the FQDN
-`<belgarath.example.org>`, and SDDM's keyboard list (from `keymap`). A
+`<belgarath.example.org>`, SDDM's keyboard list (from `keymap`), and
+`<username>` (the first `[[users]]` entry, see "Users, passwords, and sudo"). A
 default whose setting is empty has no value, and there is no default for a
-user name or a network interface. An empty `[replaceables]` value keeps a
+network interface. An empty `[replaceables]` value keeps a
 default's commands out. In a configuration section an unbracketed default
 such as the `wlan0` interface counts as the placeholder `<wlan0>`.
 
@@ -691,6 +693,50 @@ a value of yours is left out, and `plan` warns:
 
 The values are part of the commands, so changing one changes the hash of the
 packages that use it, and `build --resume` rebuilds them.
+
+### Users, passwords, and sudo
+
+The LFS book leaves the root password to the reader (`passwd root` is not run),
+and the BLFS book creates no regular user. `distro.toml` can set both; only
+crypt(3) hashes are stored, never a plain-text password:
+
+```toml
+[system]
+root_password_hash = "$6$..."   # openssl passwd -6, or the menu
+
+[[users]]
+name = "pkr"
+groups = ["wheel", "audio", "video"]
+shell = "/bin/bash"
+password_hash = "$6$..."
+sudo = "nopasswd"               # "none", "password", or "nopasswd"
+expire_password = false
+```
+
+Loading the file accepts SHA-512 (`$6$`) and yescrypt (`$y$`) hashes and rejects
+anything else. In `alfs-builder menu`, Settings -> Users & Passwords adds,
+edits, and removes users and sets the root password: a password is typed twice
+(hidden) and hashed with SHA-512 by libxcrypt inside alfs-builder; it is never
+written anywhere or passed to another program.
+
+`build` applies the accounts inside the target as root, in two passes. The
+users pass runs right before the first package after the base system (LFS/MLFS
+has installed shadow by then), so book commands that name `<username>`, such as
+CUPS' `usermod -a -G lpadmin <username>`, find the user: an existing user gets
+its shell and supplementary groups appended (`usermod -a -G`, so memberships
+that packages added stay), a new one is created with `useradd -m`, groups that
+do not exist on the target yet are skipped with a warning, the passwords go
+through `chpasswd -e` from a mode-0600 file that is deleted right after the
+step, and `expire_password` runs `chage -d 0`. The final pass after the last
+package repeats this (now with the groups later packages created) and writes
+`sudo` rules to `/etc/sudoers.d/<user>` (mode 0440) once `visudo -cf` accepted
+them; `sudo = "none"` removes a rule alfs-next wrote earlier. Each pass keeps
+its settings hash in `logs/build-state.json`, so `build --resume` skips it while
+the settings are unchanged and applies it again when they change; a user or
+group removed from the list is not removed from the target. `plan` warns when a user asks for sudo but no sudo package is planned
+(select `blfs:sudo`). The password hashes do not make a plan stale; the user
+names and the sudo choice do (they feed `<username>` and that warning). The
+step's output is in `logs/accounts.log`.
 
 ## Execute a plan
 

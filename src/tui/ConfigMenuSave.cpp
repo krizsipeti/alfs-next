@@ -28,7 +28,8 @@ bool ConfigMenu::Session::save_configuration()
 {
     detail::ParsedNumbers numbers;
     if (!validate_build_settings(numbers.esp_size_mb) ||
-        !validate_selection_settings(numbers.jobs) || !validate_system_settings(numbers))
+        !validate_selection_settings(numbers.jobs) || !validate_system_settings(numbers) ||
+        !validate_account_settings())
     {
         return false;
     }
@@ -418,6 +419,7 @@ void ConfigMenu::Session::apply_settings(const detail::ParsedNumbers &numbers)
     config_.rustflags = optimization_rustflags_;
     config_.mta = mta_values_[static_cast<std::size_t>(selected_mta_)];
     apply_system_settings(numbers);
+    apply_account_settings();
     apply_placeholder_settings();
     config_.init_system = init_systems_[static_cast<std::size_t>(selected_init_system_)];
     config_.profile =

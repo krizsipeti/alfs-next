@@ -54,6 +54,10 @@ struct ValueSetting
     std::function<std::string()> status{};
     /// @brief Optional line shown under the text field for the typed value.
     std::function<std::string(std::string_view)> preview{};
+    /// @brief Password row: the text is typed masked, twice, and stored as its crypt hash.
+    /// @details The row never shows the value, only whether one is set; the
+    /// typed text is hashed by `core::hash_password` and then wiped.
+    bool secret = false;
     // NOLINTEND(readability-redundant-member-init)
 };
 

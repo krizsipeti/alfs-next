@@ -333,6 +333,61 @@ void load_system_network(const toml::table &system, DistroConfig &cfg)
         throw std::runtime_error("[system].network_mode \"static\" needs an ip_address");
 }
 
+/// @brief Reads a `[[users]]` entry's `groups` array.
+/// @param entry `[[users]]` table.
+/// @param user Account to fill.
+/// @throws std::runtime_error If `groups` is not an array of strings.
+void load_user_groups(const toml::table &entry, UserAccount &user)
+{
+    const auto *node = entry.get("groups");
+    if (node == nullptr)
+        return;
+    const auto *array = node->as_array();
+    if (array == nullptr)
+        throw std::runtime_error("Invalid [[users]] groups of '" + user.name +
+                                 "': expected an array of strings");
+    for (const auto &element : *array)
+    {
+        const auto group = element.value<std::string>();
+        if (!group)
+            throw std::runtime_error("Invalid [[users]] groups of '" + user.name +
+                                     "': expected an array of strings");
+        user.groups.push_back(*group);
+    }
+}
+
+/// @brief Reads the `[[users]]` array of tables.
+/// @param users `[[users]]` array.
+/// @param cfg Configuration to fill; earlier users are replaced.
+/// @throws std::runtime_error If an entry is not a table, has no name, or has an
+///         unknown `sudo` value (the values themselves are checked later).
+void load_users(const toml::array &users, DistroConfig &cfg)
+{
+    cfg.accounts.users.clear();
+    for (const auto &element : users)
+    {
+        const auto *entry = element.as_table();
+        if (entry == nullptr)
+            throw std::runtime_error("Invalid [[users]] entry: expected a table");
+        UserAccount user;
+        read_value(*entry, "name", user.name);
+        if (user.name.empty())
+            throw std::runtime_error("A [[users]] entry has no name");
+        load_user_groups(*entry, user);
+        read_value(*entry, "shell", user.shell);
+        read_value(*entry, "password_hash", user.password_hash);
+        read_value(*entry, "expire_password", user.expire_password);
+        std::string sudo(sudo_access_name(user.sudo));
+        read_value(*entry, "sudo", sudo);
+        const std::optional<SudoAccess> access = parse_sudo_access(sudo);
+        if (!access)
+            throw std::runtime_error("Invalid [[users]] sudo '" + sudo + "' of '" + user.name +
+                                     "': expected none, password, or nopasswd");
+        user.sudo = *access;
+        cfg.accounts.users.push_back(std::move(user));
+    }
+}
+
 /// @brief Reads the `[image]` table.
 /// @param image `[image]` table.
 /// @param cfg Configuration to fill.
@@ -374,6 +429,27 @@ toml::array to_toml_array(const std::vector<std::string> &values)
     toml::array array;
     for (const std::string &value : values)
         array.push_back(value);
+    return array;
+}
+
+/// @brief Converts the accounts to the `[[users]]` array of tables.
+/// @param users Accounts to save.
+/// @return Array with one table per user.
+/// @throws None.
+toml::array users_array(const std::vector<UserAccount> &users)
+{
+    toml::array array;
+    for (const UserAccount &user : users)
+    {
+        toml::table entry{{"name", user.name},
+                          {"groups", to_toml_array(user.groups)},
+                          {"shell", user.shell},
+                          {"sudo", std::string(sudo_access_name(user.sudo))},
+                          {"expire_password", user.expire_password}};
+        if (!user.password_hash.empty())
+            entry.insert("password_hash", user.password_hash);
+        array.push_back(std::move(entry));
+    }
     return array;
 }
 
@@ -436,29 +512,33 @@ toml::table build_table(const DistroConfig &cfg)
 
 /// @brief Builds the `[system]` table.
 /// @param cfg Configuration to save.
-/// @return Table with the identity, locale, console, storage, and network settings.
+/// @return Table with the identity, locale, console, storage, and network settings, and
+///         the root password hash when one is set.
 /// @throws None.
 toml::table system_table(const DistroConfig &cfg)
 {
-    return toml::table{{"hostname", cfg.hostname},
-                       {"timezone", cfg.timezone},
-                       {"locale", cfg.locale},
-                       {"keymap", cfg.keymap},
-                       {"paper_size", cfg.paper_size},
-                       {"kernel_config", cfg.kernel_config},
-                       {"locale_set", cfg.locale_set},
-                       {"console_font", cfg.console_font},
-                       {"console_loglevel", cfg.console_loglevel},
-                       {"fstab_file", cfg.fstab_file},
-                       {"root_device", cfg.root_device},
-                       {"root_fstype", cfg.root_fstype},
-                       {"network_mode", cfg.network_mode},
-                       {"network_device", cfg.network_device},
-                       {"ip_address", cfg.ip_address},
-                       {"gateway", cfg.gateway},
-                       {"dns_server", cfg.dns_server},
-                       {"secondary_dns_server", cfg.secondary_dns_server},
-                       {"domain_name", cfg.domain_name}};
+    toml::table table{{"hostname", cfg.hostname},
+                      {"timezone", cfg.timezone},
+                      {"locale", cfg.locale},
+                      {"keymap", cfg.keymap},
+                      {"paper_size", cfg.paper_size},
+                      {"kernel_config", cfg.kernel_config},
+                      {"locale_set", cfg.locale_set},
+                      {"console_font", cfg.console_font},
+                      {"console_loglevel", cfg.console_loglevel},
+                      {"fstab_file", cfg.fstab_file},
+                      {"root_device", cfg.root_device},
+                      {"root_fstype", cfg.root_fstype},
+                      {"network_mode", cfg.network_mode},
+                      {"network_device", cfg.network_device},
+                      {"ip_address", cfg.ip_address},
+                      {"gateway", cfg.gateway},
+                      {"dns_server", cfg.dns_server},
+                      {"secondary_dns_server", cfg.secondary_dns_server},
+                      {"domain_name", cfg.domain_name}};
+    if (!cfg.accounts.root_password_hash.empty())
+        table.insert("root_password_hash", cfg.accounts.root_password_hash);
+    return table;
 }
 
 /// @brief Builds the `[image]` table.
@@ -511,7 +591,11 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         load_system_identity(*system, cfg);
         load_system_console(*system, cfg);
         load_system_network(*system, cfg);
+        read_value(*system, "root_password_hash", cfg.accounts.root_password_hash);
     }
+    if (const auto *users = tbl["users"].as_array())
+        load_users(*users, cfg);
+    validate_account_settings(cfg.accounts);
     if (const auto *image = tbl["image"].as_table())
         load_image(*image, cfg);
     if (const auto *packages = tbl["selection"]["packages"].as_array())
@@ -579,6 +663,8 @@ std::string DistroConfig::to_toml() const
         }
         root.insert("mirrors", std::move(mirror_table));
     }
+    if (!accounts.users.empty())
+        root.insert("users", users_array(accounts.users));
     if (!replaceables.empty())
     {
         toml::table replaceable_table;

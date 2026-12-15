@@ -1,4 +1,5 @@
 #pragma once
+#include "alfs/core/Accounts.hpp"
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
@@ -80,6 +81,8 @@ struct BuildOptions
     bool skip_setup = false;
     /// @brief Skips regenerating the final rootfs archive after the package loop.
     bool no_export = false;
+    /// @brief Root password and `[[users]]` applied after the package loop; empty skips the step.
+    core::AccountSettings accounts;
 };
 
 /// @brief Executes a build plan in isolated package and system environments.

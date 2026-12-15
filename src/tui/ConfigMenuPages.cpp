@@ -96,7 +96,9 @@ Component ConfigMenu::Session::make_settings_main_page()
                                    heading("Disk Image"),
                                    button(9),
                                    heading("Book Commands"),
-                                   button(10)};
+                                   button(10),
+                                   heading("Accounts"),
+                                   button(11)};
             const Element body =
                 vbox(std::move(categories)) | vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({text("(Top) -> Settings") | color(Color::Yellow) | bold,

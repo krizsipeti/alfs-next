@@ -452,7 +452,8 @@ void ConfigMenu::Session::build_placeholder_controls()
 
 /// @brief Returns the configuration with the `[system]` values edited in this session.
 ///
-/// @return Copy of the configuration whose hostname, domain, and keymap give the defaults.
+/// @return Copy of the configuration whose hostname, domain, keymap, and first user give
+///         the defaults.
 /// @throws None.
 core::DistroConfig ConfigMenu::Session::edited_system_config() const
 {
@@ -460,6 +461,11 @@ core::DistroConfig ConfigMenu::Session::edited_system_config() const
     config.hostname = hostname_;
     config.domain_name = domain_name_;
     config.keymap = keymap_;
+    config.accounts.users.clear();
+    for (const UserEdit &edit : user_edit_values())
+    {
+        config.accounts.users.push_back(user_account_from(edit));
+    }
     return config;
 }
 

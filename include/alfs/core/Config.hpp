@@ -1,4 +1,6 @@
 #pragma once
+#include "alfs/core/Accounts.hpp"
+
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -261,6 +263,13 @@ struct DistroConfig
     bool domain_name_configured = false;
 
     std::vector<std::string> selected_packages;
+
+    /// @brief Login accounts: `[system].root_password_hash` and the `[[users]]` entries.
+    ///
+    /// Only crypt(3) hashes are stored, never plain text. `build` applies them in
+    /// its own resumable step after the packages; the first user's name is the
+    /// default of the `<username>` book placeholder.
+    AccountSettings accounts;
 
     /// @brief Loads distribution settings from a TOML file.
     ///

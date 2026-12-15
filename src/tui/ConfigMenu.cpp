@@ -80,6 +80,7 @@ ConfigMenu::Session::Session(core::DistroConfig &config,
     build_settings_back_menus();
     build_image_controls();
     build_placeholder_controls();
+    build_user_controls();
     build_settings_pages();
     build_layout();
     if (commands_page_->offers_attach())
@@ -376,7 +377,8 @@ void ConfigMenu::Session::build_settings_menu()
                                                                "  Sources & Downloads  --->",
                                                                "  Outputs & Packaging  --->",
                                                                "  Disk Image  --->",
-                                                               "  Book Placeholders  --->"};
+                                                               "  Book Placeholders  --->",
+                                                               "  Users & Passwords  --->"};
     for (std::size_t category = 0; category < settings_category_labels.size(); ++category)
     {
         // A category button selects and focuses its one-based settings page.
@@ -453,7 +455,8 @@ void ConfigMenu::Session::build_settings_pages()
     Components pages = {make_settings_main_page(), make_profile_page(), make_dependencies_page(),
                         make_identity_page(),      make_console_page(), make_network_page(),
                         make_kernel_page(),        make_build_page(),   make_sources_page(),
-                        make_outputs_page(),       make_image_page(),   make_placeholders_page()};
+                        make_outputs_page(),       make_image_page(),   make_placeholders_page(),
+                        make_users_page()};
     settings_pages_ = Container::Tab(std::move(pages), &active_settings_page_);
 }
 

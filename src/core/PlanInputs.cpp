@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace alfs::core
 {
@@ -91,6 +92,16 @@ std::string plan_config_hash(const DistroConfig &config)
     relevant.image_esp_size_mb = defaults.image_esp_size_mb;
     relevant.image_generate_initramfs = defaults.image_generate_initramfs;
     relevant.image_kernel_cmdline = defaults.image_kernel_cmdline;
+    // Accounts are applied by `build`; the plan only sees the user names (the
+    // <username> default) and whether sudo is wanted (a plan warning).
+    relevant.accounts.root_password_hash.clear();
+    for (UserAccount &user : relevant.accounts.users)
+    {
+        UserAccount kept;
+        kept.name = user.name;
+        kept.sudo = user.sudo;
+        user = std::move(kept);
+    }
     std::string text = relevant.to_toml();
     if (!config.custom_file.empty())
     {

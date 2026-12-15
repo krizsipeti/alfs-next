@@ -2,6 +2,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
+#include "alfs/tui/UserSettings.hpp"
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -574,7 +575,8 @@ ftxui::Element render_value_row(const ValueSetting &setting, bool focused)
     Element value_element;
     if (!value.empty())
     {
-        value_element = text(value) | color(focused ? Color::Black : Color::CyanLight) | bold;
+        value_element = text(setting.secret ? describe_password_hash(value) : value) |
+                        color(focused ? Color::Black : Color::CyanLight) | bold;
     }
     else if (!setting.empty_text.empty())
     {

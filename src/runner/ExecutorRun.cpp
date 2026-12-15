@@ -5,6 +5,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/HostRequirements.hpp"
+#include "alfs/runner/AccountSetup.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/EventStream.hpp"
@@ -78,6 +79,8 @@ void save_build_progress(const std::filesystem::path &checkpoint_path,
         {"chroot_setup_completed", progress.chroot_setup_completed},
         {"system_config_completed", progress.system_config_completed},
         {"temp_system_saved", progress.temp_system_saved},
+        {"accounts_hash", progress.accounts_hash},
+        {"accounts_users_hash", progress.accounts_users_hash},
         {"packages", progress.packages}};
     output << checkpoint.dump(2) << '\n';
     output.close();
@@ -146,6 +149,20 @@ for _alfs_directory in /usr/bin /usr/sbin /bin /sbin; do
     done < <(find "$_alfs_directory" -type f -perm /111 -print0)
 done
 )alfs";
+}
+
+/// @brief Describes the configured accounts for the build output.
+/// @param accounts Settings.
+/// @return Such as `the root password and 2 user(s)`.
+/// @throws None.
+std::string describe_accounts(const core::AccountSettings &accounts)
+{
+    std::string text = accounts.root_password_hash.empty() ? "" : "the root password";
+    if (!accounts.users.empty())
+    {
+        text += (text.empty() ? "" : " and ") + std::to_string(accounts.users.size()) + " user(s)";
+    }
+    return text;
 }
 
 /// @brief Formats the current wall-clock time as an ISO-8601 UTC timestamp.
@@ -367,7 +384,11 @@ bool Executor::PlanRun::execute()
         throw;
     }
     progress_display_.reset();
-    return stopped ? *stopped : finish();
+    if (stopped)
+    {
+        return *stopped;
+    }
+    return apply_accounts(AccountPass::Final) && finish();
 }
 
 /// @brief Builds the plan's nodes in order until one fails or a stop is requested.
@@ -563,6 +584,10 @@ Executor::PlanRun::NodeOutcome Executor::PlanRun::build_node(const std::string &
     {
         prepare_system_configuration();
     }
+    if (!users_pass_before(node))
+    {
+        return NodeOutcome::Failed;
+    }
 
     evaluate_node(run);
     if (opts_.resume && run.unchanged_completed && !run.dependency_rebuilt && !run.force_reinstall)
@@ -679,6 +704,100 @@ void Executor::PlanRun::prepare_system_configuration()
     detail::write_system_configuration(opts_.rootfs_dir, plan_);
     progress_.system_config_completed = true;
     save_progress();
+}
+
+/// @brief Creates or updates the configured accounts once their settings change.
+///
+/// @details The users pass runs before the first package after the base system (shadow
+/// is installed by then), so book commands that name `<username>` find the user; the
+/// final pass runs after the package loop and adds the sudo rules and the groups later
+/// packages created. Each pass keeps its settings hash in the checkpoint: `--resume`
+/// skips a pass while the settings are unchanged and applies it again otherwise.
+/// @param pass Which pass to run.
+/// @return False when the account script fails.
+/// @throws std::runtime_error If the password file or the checkpoint cannot be written.
+bool Executor::PlanRun::apply_accounts(AccountPass pass)
+{
+    const std::string hash = account_settings_hash(opts_.accounts);
+    std::string &applied =
+        pass == AccountPass::Users ? progress_.accounts_users_hash : progress_.accounts_hash;
+    const std::string label = pass == AccountPass::Users ? "users" : "accounts";
+    if (hash.empty() || hash == applied)
+    {
+        if (!hash.empty())
+        {
+            std::cout << "[SKIP]  The " << label << " pass was already applied\n";
+        }
+        return true;
+    }
+    const std::filesystem::path chroot_file = std::filesystem::path("/") / kAccountPasswordFile;
+    if (opts_.dry_run)
+    {
+        std::cout << "[DRY-RUN ACCOUNTS] Apply " << describe_accounts(opts_.accounts)
+                  << (pass == AccountPass::Users ? " without sudo rules" : "")
+                  << " in ChrootRoot; hashes go through " << chroot_file.string() << "\n";
+        return true;
+    }
+    std::cout << "[ACCOUNTS] Applying " << describe_accounts(opts_.accounts)
+              << (pass == AccountPass::Users ? " (sudo rules after the last package)" : "") << "\n";
+    if (!run_account_script(account_setup_script(opts_.accounts, chroot_file.string(), pass)))
+    {
+        return false;
+    }
+    applied = hash;
+    save_progress();
+    return true;
+}
+
+/// @brief Runs the users pass once, before the first node after the base system.
+/// @param node Node about to build.
+/// @return False when the users pass failed.
+/// @throws std::runtime_error If the password file or the checkpoint cannot be written.
+bool Executor::PlanRun::users_pass_before(const core::PackageNode &node)
+{
+    if (users_pass_checked_ || node.book == core::BookSource::LFS ||
+        node.book == core::BookSource::MLFS)
+    {
+        return true;
+    }
+    users_pass_checked_ = true;
+    return apply_accounts(AccountPass::Users);
+}
+
+/// @brief Runs an account script in the chroot with the password file in place.
+/// @param script Script from account_setup_script().
+/// @return False when the script fails.
+/// @throws std::runtime_error If the password file cannot be written or the sandbox fails.
+bool Executor::PlanRun::run_account_script(const std::string &script)
+{
+    const std::filesystem::path host_file = opts_.rootfs_dir / kAccountPasswordFile;
+    const std::filesystem::path log_file = opts_.log_dir / "accounts.log";
+    const std::string lines = account_password_lines(opts_.accounts);
+    if (!lines.empty())
+    {
+        write_account_password_file(host_file, lines);
+    }
+    int rc = -1;
+    try
+    {
+        rc = jail_.run_in_context(core::ExecContext::ChrootRoot, script, {},
+                                  std::filesystem::path("/"), "", log_file, true);
+    }
+    catch (...)
+    {
+        std::error_code ignored;
+        std::filesystem::remove(host_file, ignored);
+        throw;
+    }
+    std::error_code ignored;
+    std::filesystem::remove(host_file, ignored);
+    if (rc != 0)
+    {
+        std::cerr << "[ERROR] Account setup failed with exit code " << rc << "; see "
+                  << log_file.string() << "\n";
+        return false;
+    }
+    return true;
 }
 
 /// @brief Computes the node's effective form, hash, and resume decision inputs.

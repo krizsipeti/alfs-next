@@ -184,3 +184,8 @@ add_test(NAME SavedDefaultsTest COMMAND test_saved_defaults)
 add_executable(test_workflow test_workflow.cpp)
 target_link_libraries(test_workflow PRIVATE alfs_tui)
 add_test(NAME WorkflowTest COMMAND test_workflow)
+
+add_executable(test_accounts test_accounts.cpp)
+target_link_libraries(test_accounts PRIVATE alfs_core alfs_tui ${ALFS_CRYPT_LIBRARY})
+target_compile_definitions(test_accounts PRIVATE ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME AccountsTest COMMAND test_accounts)

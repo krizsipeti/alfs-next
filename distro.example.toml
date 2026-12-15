@@ -82,6 +82,22 @@ gateway = "" # Optional static gateway, e.g. "192.168.1.1"
 dns_server = "" # Optional DNS server, e.g. "1.1.1.1"
 secondary_dns_server = "" # Optional second DNS server, e.g. "9.9.9.9"
 domain_name = "" # Optional DNS domain, e.g. "localdomain"
+# crypt(3) hash (SHA-512 "$6$..." or yescrypt "$y$...") set as root's password by
+# `build`; never a plain-text password. Create one with `openssl passwd -6` or
+# set it in `alfs-builder menu` (Settings -> Users & Passwords). Empty: unchanged.
+# root_password_hash = "$6$..."
+
+# Login accounts `build` creates (useradd -m) or updates (usermod) after the
+# last package, inside the target; resumable: changed settings are applied
+# again by `build --resume`. The first user's name is the default of the
+# <username> book placeholder unless [replaceables] sets it.
+# [[users]]
+# name = "pkr"
+# groups = ["wheel", "audio", "video"] # groups missing on the target are skipped with a warning
+# shell = "/bin/bash"                  # default
+# password_hash = "$6$..."             # crypt(3) hash only; empty leaves the account locked
+# sudo = "nopasswd"                    # "none" (default), "password", or "nopasswd"; select blfs:sudo
+# expire_password = false              # true: the password must be changed at the first login
 
 [selection]
 packages = [
@@ -97,7 +113,8 @@ packages = [
 # value; otherwise the plan leaves it out and warns. rules/placeholders.toml
 # maps other spellings onto these keys (<LOGIN> and <loginname> are
 # <username>) and gives defaults from [system]: <hostname>, <example.org>
-# (domain_name), <EXAMPLE.ORG>, <belgarath.example.org> (hostname.domain_name).
+# (domain_name), <EXAMPLE.ORG>, <belgarath.example.org> (hostname.domain_name),
+# and <username> from the first [[users]] entry.
 # An empty value keeps a default's commands out. Nothing here is guessed:
 # leave a key out to skip its commands. `alfs-builder menu` lists the
 # placeholders of the selected packages under Settings -> Book Placeholders.

@@ -19,8 +19,8 @@ constexpr std::array<std::string_view, 6> kBookNames = {"lfs",  "mlfs", "blfs",
                                                         "glfs", "slfs", "custom"};
 
 /// @brief Variables a default template may use.
-constexpr std::array<std::string_view, 5> kVariables = {"hostname", "domain", "DOMAIN", "fqdn",
-                                                        "xkb_layout"};
+constexpr std::array<std::string_view, 6> kVariables = {"hostname", "domain",     "DOMAIN",
+                                                        "fqdn",     "xkb_layout", "username"};
 
 /// @brief Tells whether a text is written as a placeholder `<name>`.
 /// @param text Key or value from the rules.
@@ -68,7 +68,7 @@ std::string_view book_name(BookSource book)
 
 /// @brief Returns the value of a template variable.
 /// @param name Variable name without braces.
-/// @param config Configuration with `[system]` values.
+/// @param config Configuration with `[system]` values and `[[users]]`.
 /// @return Value, empty when the settings it needs are empty.
 /// @throws None.
 std::string variable_value(std::string_view name, const DistroConfig &config)
@@ -90,6 +90,8 @@ std::string variable_value(std::string_view name, const DistroConfig &config)
                    : config.hostname + "." + config.domain_name;
     if (name == "xkb_layout")
         return xkb_layout_from_keymap(config.keymap);
+    if (name == "username")
+        return config.accounts.users.empty() ? std::string() : config.accounts.users.front().name;
     return "";
 }
 

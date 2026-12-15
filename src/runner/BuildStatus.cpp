@@ -275,6 +275,8 @@ BuildCheckpoint load_build_checkpoint(const std::filesystem::path &checkpoint_pa
     progress.chroot_setup_completed = checkpoint.at("chroot_setup_completed").get<bool>();
     progress.system_config_completed = checkpoint.at("system_config_completed").get<bool>();
     progress.temp_system_saved = checkpoint.value("temp_system_saved", false);
+    progress.accounts_hash = checkpoint.value("accounts_hash", std::string());
+    progress.accounts_users_hash = checkpoint.value("accounts_users_hash", std::string());
     progress.packages = checkpoint.at("packages");
     return progress;
 }

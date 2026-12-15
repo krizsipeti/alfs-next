@@ -3,6 +3,7 @@
 #include "alfs/parser/BookFetcher.hpp"
 #include "alfs/runner/EventStream.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -67,6 +68,26 @@ void copy_system_settings(const core::DistroConfig &config, core::SystemConfig &
     system.console_font = config.console_font;
     system.console_loglevel = config.console_loglevel;
     system.fstab_file = config.fstab_file;
+}
+
+/// @brief Warns when a `[[users]]` entry asks for sudo but no sudo package is planned.
+/// @param config Configuration with the accounts.
+/// @param plan Resolved plan; receives the warning.
+/// @throws None.
+void warn_missing_sudo(const core::DistroConfig &config, core::BuildPlan &plan)
+{
+    if (!config.accounts.wants_sudo())
+    {
+        return;
+    }
+    const bool planned = std::ranges::any_of(plan.nodes, [](const auto &entry)
+                                             { return entry.second.name == "sudo"; });
+    if (!planned)
+    {
+        plan.warnings.emplace_back(
+            "[[users]] asks for sudo access, but no sudo package is in the plan; select "
+            "blfs:sudo or the sudoers files are written without visudo and stay unused");
+    }
 }
 
 /// @brief Runs one phase of `plan` framed by `running` and `ok`/`failed` step events.
@@ -187,6 +208,7 @@ int run_plan(const core::OptionValues &options)
               {
                   const bool uses_mlfs_base = core::profile_uses_mlfs_base(config.profile);
                   copy_system_settings(config, plan.system);
+                  warn_missing_sudo(config, plan);
                   attach_host_setup(plan, uses_mlfs_base ? config.mlfs_dir : config.lfs_dir,
                                     uses_mlfs_base, config.init_system);
                   return std::string{};

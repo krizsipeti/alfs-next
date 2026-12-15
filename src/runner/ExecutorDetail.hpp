@@ -8,6 +8,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+#include "alfs/runner/AccountSetup.hpp"
 #include "alfs/runner/BuildProgress.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Executor.hpp"
@@ -284,6 +285,9 @@ private:
     NodeOutcome build_node(const std::string &node_id);
     bool prepare_chroot_stage();
     void prepare_system_configuration();
+    bool apply_accounts(AccountPass pass);
+    bool run_account_script(const std::string &script);
+    bool users_pass_before(const core::PackageNode &node);
     void evaluate_node(NodeRun &run) const;
     void start_node_state(NodeRun &run) const;
     void print_dry_run_node(const NodeRun &run) const;
@@ -334,6 +338,8 @@ private:
     bool dry_run_chroot_setup_logged_ = false;
     /// @brief Set when the loop ended at a breakpoint (`--break-at` or a stop after a package).
     bool stopped_early_ = false;
+    /// @brief Whether the users pass was considered in this run (before the first add-on node).
+    bool users_pass_checked_ = false;
     std::set<std::string> rebuilt_nodes_;
     /// @brief Progress tracking of this run (silent for dry runs); writes `progress` events.
     std::optional<BuildProgress> progress_display_;

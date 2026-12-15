@@ -33,6 +33,9 @@ target_include_directories(CLI11 INTERFACE third_party/CLI11/include)
 find_package(OpenSSL REQUIRED)
 find_package(CURL REQUIRED)
 find_package(Threads REQUIRED)
+# libxcrypt: the menu hashes typed passwords with crypt_gensalt_rn()/crypt_r().
+find_library(ALFS_CRYPT_LIBRARY NAMES crypt REQUIRED)
+find_path(ALFS_CRYPT_INCLUDE_DIR crypt.h REQUIRED)
 include(cmake/BundledArchive.cmake)
 include(cmake/Bubblewrap.cmake)
 
@@ -63,6 +66,7 @@ add_library(alfs_core STATIC
     src/core/CommandCatalog.cpp
     src/core/PackageCommandCatalog.cpp
     src/core/PlanInputs.cpp
+    src/core/Accounts.cpp
     src/parser/EntityResolver.cpp
     src/parser/BookFetcher.cpp
     src/parser/BookRefs.cpp
@@ -115,6 +119,7 @@ add_library(alfs_core STATIC
     src/runner/ExecutorInstall.cpp
     src/runner/ExecutorRun.cpp
     src/runner/ExecutorSystemConfig.cpp
+    src/runner/AccountSetup.cpp
 )
 
 target_include_directories(alfs_core PUBLIC include)
@@ -130,6 +135,7 @@ target_link_libraries(alfs_core
         Threads::Threads
     PRIVATE
         alfs_archive
+        ${ALFS_CRYPT_LIBRARY}
 )
 
 target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -155,6 +161,8 @@ add_library(alfs_tui STATIC
     src/tui/ConfigMenuScreen.cpp
     src/tui/ConfigMenuSettings.cpp
     src/tui/ConfigMenuWidgets.cpp
+    src/tui/ConfigMenuUsers.cpp
+    src/tui/UserSettings.cpp
     src/tui/BuildDashboard.cpp
     src/tui/BuildDashboardRender.cpp
     src/tui/BuildPreflight.cpp

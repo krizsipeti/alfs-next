@@ -41,6 +41,10 @@ struct BuildCheckpoint
     bool system_config_completed = false;
     /// @brief Whether the configured temporary Chapter 7 system archive was exported.
     bool temp_system_saved = false;
+    /// @brief `account_settings_hash` of the accounts last applied; empty when none were.
+    std::string accounts_hash;
+    /// @brief `account_settings_hash` of the users pass before the first add-on package.
+    std::string accounts_users_hash;
     nlohmann::json packages = nlohmann::json::object();
 };
 
