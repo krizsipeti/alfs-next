@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -61,6 +62,20 @@ struct OptionalFlagRule
     std::string configure_target = "primary";
 };
 
+/// @brief Makes a dependency the book lists as recommended or optional a required one.
+///
+/// @details For book errors: a package whose build fails without a dependency
+/// the book does not require (libass needs HarfBuzz since 0.15.0).
+struct RequiredDependencyRule
+{
+    /// @brief Package node ID whose dependency is corrected.
+    std::string package;
+    /// @brief Dependency as the book references it (an XML ID such as `harfbuzz`).
+    std::string dependency;
+    /// @brief Why the dependency is required, for the rules file reader.
+    std::string reason;
+};
+
 /// @brief Loads and applies declarative optional-dependency configure rules.
 class OptionalFlagRules
 {
@@ -77,7 +92,26 @@ public:
     /// @throws None.
     void apply(BuildPlan &plan) const;
 
+    /// @brief Moves each `[[require]]` dependency into the required list of its package.
+    ///
+    /// @details Runs before dependency resolution, so the dependency is scheduled and
+    /// ordered first like any required one. The dependency leaves the recommended and
+    /// optional lists; a package that is not loaded is left alone.
+    ///
+    /// @param nodes Package nodes by node ID.
+    /// @throws None.
+    void require_dependencies(std::map<std::string, PackageNode> &nodes) const;
+
+    /// @brief Returns the `[[require]]` rules.
+    /// @return Rules in file order.
+    /// @throws None.
+    [[nodiscard]] const std::vector<RequiredDependencyRule> &required_dependencies() const
+    {
+        return required_;
+    }
+
 private:
     std::vector<OptionalFlagRule> rules_;
+    std::vector<RequiredDependencyRule> required_;
 };
 } // namespace alfs::core

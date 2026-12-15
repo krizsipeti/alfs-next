@@ -897,6 +897,48 @@ ninja install</userinput></screen>
 
     std::filesystem::remove_all(rules_root);
 
+    // A [[require]] rule corrects a book that lists a needed dependency as optional.
+    {
+        PackageNode harfbuzz;
+        harfbuzz.node_id = "blfs:harfbuzz";
+        harfbuzz.xml_id = "harfbuzz";
+        harfbuzz.book = BookSource::BLFS;
+        PackageNode libass;
+        libass.node_id = "blfs:libass";
+        libass.xml_id = "libass";
+        libass.book = BookSource::BLFS;
+        libass.dependencies.optional = {"harfbuzz"};
+        DistroConfig require_config;
+        require_config.profile = "blfs-lfs";
+        require_config.selected_packages = {"blfs:libass"};
+
+        const BuildPlan book_plan =
+            DependencyResolver().resolve({lfs_first, lfs_second, harfbuzz, libass}, require_config);
+        assert(std::ranges::find(book_plan.execution_order, "blfs:harfbuzz") ==
+               book_plan.execution_order.end());
+
+        const auto rules_path =
+            std::filesystem::temp_directory_path() /
+            ("alfs-require-" +
+             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
+        {
+            std::ofstream rules(rules_path);
+            rules << "[[require]]\npackage = \"blfs:libass\"\ndependency = \"harfbuzz\"\n";
+        }
+        DependencyResolver corrected;
+        corrected.load_optional_flag_rules(rules_path);
+        std::filesystem::remove(rules_path);
+        const BuildPlan fixed_plan =
+            corrected.resolve({lfs_first, lfs_second, harfbuzz, libass}, require_config);
+        const auto &order = fixed_plan.execution_order;
+        const auto harfbuzz_position = std::ranges::find(order, "blfs:harfbuzz");
+        assert(harfbuzz_position != order.end() &&
+               harfbuzz_position < std::ranges::find(order, "blfs:libass"));
+        const PackageNode &fixed_libass = fixed_plan.nodes.at("blfs:libass");
+        assert(fixed_libass.dependencies.required == std::vector<std::string>{"harfbuzz"} &&
+               fixed_libass.dependencies.optional.empty());
+    }
+
     std::cout << "All resolver tests passed!\n";
     return 0;
 }

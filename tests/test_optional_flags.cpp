@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -75,6 +76,26 @@ int main()
     TemporaryDirectory temporary;
     const auto shipped = OptionalFlagRules::load_from_file(std::filesystem::path(ALFS_SOURCE_DIR) /
                                                            "rules" / "optional_flags.toml");
+    assert(std::ranges::any_of(shipped.required_dependencies(),
+                               [](const RequiredDependencyRule &rule)
+                               {
+                                   return rule.package == "blfs:libass" &&
+                                          rule.dependency == "harfbuzz" && !rule.reason.empty();
+                               }));
+    {
+        const auto incomplete_path = temporary.path / "incomplete-require.toml";
+        std::ofstream(incomplete_path) << "[[require]]\npackage = \"blfs:libass\"\n";
+        bool rejected = false;
+        try
+        {
+            (void)OptionalFlagRules::load_from_file(incomplete_path);
+        }
+        catch (const std::runtime_error &)
+        {
+            rejected = true;
+        }
+        assert(rejected);
+    }
     BuildPlan optional_plan;
     PackageNode main_node;
     main_node.node_id = "blfs:glib2";

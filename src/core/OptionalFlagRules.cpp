@@ -429,6 +429,18 @@ OptionalFlagRules OptionalFlagRules::load_from_file(const std::filesystem::path 
     if (!std::filesystem::exists(toml_path))
         return result;
     const auto document = toml::parse_file(toml_path.string());
+    if (const auto *entries = document["require"].as_array())
+        for (const auto &entry : *entries)
+            if (const auto *table = entry.as_table())
+            {
+                RequiredDependencyRule rule{.package = (*table)["package"].value_or(""),
+                                            .dependency = (*table)["dependency"].value_or(""),
+                                            .reason = (*table)["reason"].value_or("")};
+                if (rule.package.empty() || rule.dependency.empty())
+                    throw std::runtime_error("A [[require]] rule in " + toml_path.string() +
+                                             " needs package and dependency");
+                result.required_.push_back(std::move(rule));
+            }
     if (auto entries = document["rule"].as_array())
         for (const auto &entry : *entries)
             if (auto table = entry.as_table())
@@ -446,6 +458,22 @@ OptionalFlagRules OptionalFlagRules::load_from_file(const std::filesystem::path 
                 result.rules_.push_back(std::move(rule));
             }
     return result;
+}
+
+void OptionalFlagRules::require_dependencies(std::map<std::string, PackageNode> &nodes) const
+{
+    for (const RequiredDependencyRule &rule : required_)
+    {
+        const auto found = nodes.find(rule.package);
+        if (found == nodes.end())
+            continue;
+        DependencySet &dependencies = found->second.dependencies;
+        std::erase(dependencies.recommended, rule.dependency);
+        std::erase(dependencies.optional, rule.dependency);
+        if (std::ranges::find(dependencies.required, rule.dependency) ==
+            dependencies.required.end())
+            dependencies.required.push_back(rule.dependency);
+    }
 }
 
 /// @brief Applies active rules to matching planned nodes without duplicate flags.

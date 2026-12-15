@@ -1,3 +1,13 @@
+# Book corrections: a [[require]] rule makes a dependency the book lists as
+# recommended or optional a required one, for a package that cannot build
+# without it. It applies before dependency resolution, so the dependency is
+# scheduled and built first. `dependency` is the book's reference (XML ID).
+[[require]]
+package = "blfs:libass"
+dependency = "harfbuzz"
+reason = "libass requires HarfBuzz unconditionally since 0.15.0; its configure fails without it"
+
+# [[rule]]: configure flags to add when an optional dependency is not scheduled.
 [[rule]]
 package = "blfs:glib2"
 when_missing = "blfs:gi-docgen"

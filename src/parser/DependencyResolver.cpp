@@ -669,6 +669,8 @@ DependencyResolver::Resolution::Resolution(const DependencyResolver &resolver,
 BuildPlan DependencyResolver::Resolution::run(const std::vector<PackageNode> &all_nodes)
 {
     index_nodes(all_nodes);
+    // Book errors first: a dependency a package cannot build without becomes required.
+    resolver_.optional_flag_rules_.require_dependencies(plan_.nodes);
     fill_glfs_checksums(all_nodes);
     // 1. Apply explicit 2-pass cycle breaker rules from cycle_breakers.toml.
     apply_cycle_breakers();
