@@ -6,6 +6,7 @@
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/TargetSystem.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -41,6 +42,13 @@ struct BuildOptions
     /// @brief Packages (node IDs or names) whose build tree is moved to /usr/src after a build.
     std::vector<std::string> keep_build_trees;
     int jobs = 4;
+    /// @brief Lowers the job count of each package so that its compiler jobs fit in memory.
+    ///
+    /// `jobs` is then the upper limit; `choose_package_jobs` (HostResources.hpp)
+    /// decides from the usable processors and memory when the package starts.
+    bool adaptive_jobs = false;
+    /// @brief Memory kept free for the host while `adaptive_jobs` chooses, in MiB.
+    std::int64_t memory_reserve_mb = 2048;
     /// @brief Package test selection: none, critical toolchain packages, or all packages.
     std::string test_level = "none";
     /// @brief Legacy shorthand retained for callers that enable all package tests.

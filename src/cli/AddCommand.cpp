@@ -53,6 +53,8 @@ struct AddOptions
     std::string package_format;
     std::string package_dir;
 
+    /// @brief Whether `--memory-reserve` was given; otherwise `[build].memory_reserve_mb` is used.
+    bool memory_reserve_given = false;
     /// @brief Whether `--cache-dir` was given; otherwise the configured cache is used.
     bool cache_dir_given = false;
     /// @brief Whether `--source-cache-dir` was given; otherwise `[build].source_cache_dir` is
@@ -94,6 +96,9 @@ AddOptions add_options_of(const core::OptionValues &values)
     options.jobs = values.integer("jobs", 0);
     build.test_level = values.text("test-level");
     build.del_la_files = values.flag("del-la-files");
+    build.adaptive_jobs = values.flag("adaptive-jobs");
+    options.memory_reserve_given = values.given("memory-reserve");
+    build.memory_reserve_mb = values.integer("memory-reserve", 2048);
     build.strip_binaries = values.flag("strip");
     build.keep_build_trees = values.list("keep-build-tree");
     options.no_track_files = values.flag("no-track-files");
@@ -291,6 +296,9 @@ void configure_build(AddOptions &options, const core::DistroConfig &config,
     }
     build.run_tests = build.test_level != "none";
     build.del_la_files = config.del_la_files || build.del_la_files;
+    build.adaptive_jobs = config.adaptive_jobs || build.adaptive_jobs;
+    if (!options.memory_reserve_given)
+        build.memory_reserve_mb = config.memory_reserve_mb;
     build.strip_binaries = config.strip_binaries || build.strip_binaries;
     build.track_files = config.track_files && !options.no_track_files;
     build.tracking_method = runner::parse_tracking_method(

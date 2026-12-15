@@ -226,6 +226,8 @@ std::vector<OptionSpec> add_advanced_options()
         package_dir_option(),
         flag_option("verbose", "Stream full package command output"),
         flag_option("no-export", "Do not regenerate the final rootfs archive")};
+    const std::vector<OptionSpec> adaptive = adaptive_jobs_options();
+    options.insert(options.end(), adaptive.begin(), adaptive.end());
     for (OptionSpec &option : options)
     {
         option.advanced = true;

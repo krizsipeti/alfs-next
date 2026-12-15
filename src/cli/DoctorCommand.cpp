@@ -1,7 +1,9 @@
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/runner/EventStream.hpp"
+#include "alfs/runner/HostResources.hpp"
 #include "alfs/runner/HostTools.hpp"
 
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -64,7 +66,50 @@ runner::HostCheckOptions make_check_options(const core::OptionValues &options)
     return check_options;
 }
 
-/// @brief Checks host programs, versions, and kernel features and prints the results.
+/// @brief Examines the processors, memory, and the directories a build would use.
+///
+/// @details Each directory of `--path` (default `/mnt/lfs`) and `/dev/shm` is
+/// examined. The results are informational `step` events (`hardware/...`, always
+/// `ok`): a warning about a directory the build may not use must not fail
+/// `doctor` or the build pre-flight.
+///
+/// @param options Parsed options.
+/// @return The report printed after the host checks.
+/// @throws None.
+std::string examine_hardware(const core::OptionValues &options)
+{
+    const runner::CpuResources cpu = runner::probe_cpu();
+    const runner::MemoryStatus memory = runner::probe_memory();
+    std::vector<std::string> paths = options.list("path");
+    if (paths.empty())
+        paths.emplace_back("/mnt/lfs");
+    if (std::filesystem::is_directory("/dev/shm"))
+        paths.emplace_back("/dev/shm");
+    std::vector<runner::StorageInfo> storage;
+    storage.reserve(paths.size());
+    for (const std::string &path : paths)
+        storage.push_back(runner::probe_storage(path));
+
+    runner::EventStream &events = runner::EventStream::process();
+    events.step("hardware/cpu", "CPU", "ok",
+                std::to_string(cpu.usable) + " usable of " + std::to_string(cpu.online));
+    events.step("hardware/memory", "Memory", "ok",
+                std::to_string(memory.usable_kb() / 1024) + " MiB available of " +
+                    std::to_string(memory.total_kb / 1024));
+    for (const runner::StorageInfo &info : storage)
+    {
+        std::string detail = std::string(runner::storage_kind_name(info.kind)) + ", " +
+                             info.mount.filesystem + ", " + std::to_string(info.free_mb) +
+                             " MiB free";
+        for (const std::string &warning : info.warnings)
+            detail.append("; ").append(warning);
+        events.step("hardware/" + info.path.string(), info.path.string(), "ok", detail);
+    }
+    return runner::format_host_resources(cpu, memory, storage);
+}
+
+/// @brief Checks host programs, versions, and kernel features, examines the hardware, and prints
+///        the results.
 ///
 /// @details Each result is also written as a `step` event to the `--events` stream.
 ///
@@ -81,7 +126,7 @@ int run_doctor(const core::OptionValues &options)
             std::string(runner::tool_feature_name(result.feature)) + "/" + result.label;
         events.step(id, result.label, check_status_name(result.status), result.detail);
     }
-    std::cout << runner::format_host_checks(results);
+    std::cout << runner::format_host_checks(results) << '\n' << examine_hardware(options);
     return runner::host_checks_passed(results) ? 0 : 1;
 }
 } // namespace

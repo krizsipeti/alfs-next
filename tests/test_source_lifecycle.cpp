@@ -674,6 +674,63 @@ void test_mirror_redirect_retries(const fs::path &test_root)
             "The output should announce the next round");
 }
 
+/// @brief Checks the job variables of a package and the memory-limited choice.
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If a variable is missing or the memory limit is ignored.
+void test_package_job_environment(const fs::path &test_root)
+{
+    auto package = make_host_package("test:jobs");
+    package.steps.push_back({alfs::core::CommandRole::Build,
+                             {"printf '%s %s %s %s' \"$MAKEFLAGS\" \"$NINJAJOBS\" "
+                              "\"$CMAKE_BUILD_PARALLEL_LEVEL\" \"$CARGO_BUILD_JOBS\" > "
+                              "\"$LFS/jobs\""},
+                             false});
+    const auto read_jobs = [](const fs::path &root)
+    {
+        std::ifstream input(root / "rootfs" / "jobs");
+        std::string line;
+        std::getline(input, line);
+        return line;
+    };
+
+    alfs::runner::BuildOptions fixed;
+    fixed.jobs = 3;
+    require(run_plan_with_options(test_root / "jobs-fixed", make_plan(package), fixed),
+            "The fixed-jobs package should build");
+    require(read_jobs(test_root / "jobs-fixed") == "-j3 3 3 3",
+            "make, ninja, CMake, and Cargo should all get the configured job count");
+
+    alfs::runner::BuildOptions adaptive;
+    adaptive.jobs = 3;
+    adaptive.adaptive_jobs = true;
+    // More reserve than any host has: memory allows a single job.
+    adaptive.memory_reserve_mb = std::int64_t{1} << 30;
+    const std::ostringstream captured;
+    std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
+    bool built = false;
+    try
+    {
+        built = run_plan_with_options(test_root / "jobs-adaptive", make_plan(package), adaptive);
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original);
+        throw;
+    }
+    std::cout.rdbuf(original);
+    require(built, "The adaptive-jobs package should build");
+    require(read_jobs(test_root / "jobs-adaptive") == "-j1 1 1 1",
+            "Memory below the reserve should leave one job");
+    require(captured.str().find("[JOBS] test:jobs: -j1, limited by memory") != std::string::npos,
+            "The console should say memory limited the jobs");
+    std::ifstream log(test_root / "jobs-adaptive" / "logs" / "packages" / "test-jobs.log");
+    const std::string log_text((std::istreambuf_iterator<char>(log)),
+                               std::istreambuf_iterator<char>());
+    require(log_text.find("alfs-next: parallel jobs -j1, limited by memory") != std::string::npos,
+            "The package log should record the choice");
+}
+
 /// @brief Checks that a zip without a single top directory is extracted into a directory of its
 /// own.
 ///
@@ -2187,6 +2244,7 @@ int main()
     test_temp_system_snapshot_after_chroot_setup(temp_root);
     test_zero_byte_sources(temp_root);
     test_flat_zip_source(temp_root);
+    test_package_job_environment(temp_root);
     test_mirror_redirect_retries(temp_root);
     test_rejected_download_content(temp_root);
 

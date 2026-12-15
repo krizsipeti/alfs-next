@@ -352,6 +352,11 @@ bool ConfigMenu::Session::validate_system_settings(detail::ParsedNumbers &number
         config_error_ = "Download retries must be a whole number from 0 to 20.";
         return false;
     }
+    if (!parse(memory_reserve_text_, numbers.memory_reserve_mb, 0, 1048576))
+    {
+        config_error_ = "Memory reserve must be a whole number of MiB from 0 to 1048576.";
+        return false;
+    }
     if (!parse(download_timeout_text_, numbers.download_timeout, 1, 600))
     {
         config_error_ = "Download timeout must be a whole number of seconds from 1 to 600.";
@@ -415,6 +420,7 @@ void ConfigMenu::Session::apply_settings(const detail::ParsedNumbers &numbers)
     config_.cache_dir = cache_dir_;
     config_.source_cache_dir = source_cache_dir_;
     config_.download_retries = numbers.download_retries;
+    config_.memory_reserve_mb = numbers.memory_reserve_mb;
     config_.download_timeout = numbers.download_timeout;
     config_.keep_build_trees = detail::split_comma_list(keep_build_trees_text_);
     config_.package_dir = package_dir_;

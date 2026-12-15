@@ -116,6 +116,10 @@ add_executable(test_host_tools test_host_tools.cpp)
 target_link_libraries(test_host_tools PRIVATE alfs_core)
 add_test(NAME HostToolsTest COMMAND test_host_tools)
 
+add_executable(test_host_resources test_host_resources.cpp)
+target_link_libraries(test_host_resources PRIVATE alfs_core)
+add_test(NAME HostResourcesTest COMMAND test_host_resources)
+
 add_executable(test_archive_io test_archive_io.cpp)
 target_link_libraries(test_archive_io PRIVATE alfs_core)
 add_test(NAME ArchiveIOTest COMMAND test_archive_io)

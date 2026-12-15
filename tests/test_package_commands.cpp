@@ -85,7 +85,7 @@ void test_specs()
                                                                "recursive", "autoremove", "force",
                                                                "dry-run"},
             "common remove options");
-    require(common_options(add).front() == "packages" && add.options.size() == 29,
+    require(common_options(add).front() == "packages" && add.options.size() == 31,
             "add keeps all its options");
     require(files.options.front().picker == alfs::core::kInstalledPackagePicker &&
                 remove.options.front().picker == alfs::core::kInstalledPackagePicker,

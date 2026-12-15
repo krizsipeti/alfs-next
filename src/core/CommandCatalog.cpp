@@ -81,6 +81,22 @@ OptionSpec source_cache_dir_option()
     option.advanced = true;
     return option;
 }
+
+std::vector<OptionSpec> adaptive_jobs_options()
+{
+    OptionSpec reserve;
+    reserve.name = "memory-reserve";
+    reserve.type = OptionType::Integer;
+    reserve.help = "MiB kept free while --adaptive-jobs chooses (overrides "
+                   "[build].memory_reserve_mb, default 2048)";
+    reserve.value_name = "MB";
+    reserve.advanced = true;
+    return {flag_option("adaptive-jobs",
+                        "Lower each package's job count so its compiler jobs fit in memory "
+                        "(--jobs is the upper limit)",
+                        true),
+            reserve};
+}
 } // namespace catalog_detail
 
 namespace
@@ -160,11 +176,18 @@ CommandSpec make_doctor_spec()
     feature.choices = {"core", "overlay", "fetch", "image", "live"};
     feature.help = "Feature to check";
     feature.value_name = "FEATURE";
+    OptionSpec path;
+    path.name = "path";
+    path.type = OptionType::List;
+    path.default_value = "/mnt/lfs";
+    path.help = "Directory to examine for building: target root, sources, cache (repeatable)";
+    path.value_name = "DIR";
     return {
         .name = "doctor",
-        .summary = "Check the host programs, versions, and kernel features alfs-next needs",
+        .summary = "Check the host programs, versions, kernel features, and hardware alfs-next "
+                   "uses",
         .options = {
-            feature, flag_option("all", "Check every feature"),
+            feature, path, flag_option("all", "Check every feature"),
             flag_option("live",
                         "Check for live mode (running system, root) instead of rootless builds"),
             flag_option("no-probe", "Only look for programs; do not start test sandboxes", true)}};
@@ -296,6 +319,8 @@ CommandSpec make_build_spec()
         flag_option("dry-run", "Print commands without executing", true),
         flag_option("no-cascade", "Do not rebuild dependent packages when a dependency changes",
                     true)};
+    const std::vector<OptionSpec> adaptive = adaptive_jobs_options();
+    advanced.insert(advanced.begin() + 1, adaptive.begin(), adaptive.end());
     for (OptionSpec &option : advanced)
     {
         option.advanced = true;

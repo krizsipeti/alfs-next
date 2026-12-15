@@ -782,6 +782,8 @@ packages = ["glfs:mesa"]
                        << "keep_build_trees = [\"linux\", \"\", \"blfs:nvidia\"]\n"
                        << "download_retries = 7\n"
                        << "download_timeout = 45\n"
+                       << "adaptive_jobs = true\n"
+                       << "memory_reserve_mb = 3072\n"
                        << "[system]\n"
                        << "locale_set = \"minimal\"\n"
                        << "console_font = \"Lat2-Terminus16\"\n"
@@ -792,6 +794,7 @@ packages = ["glfs:mesa"]
     auto options = DistroConfig::load_from_file(options_path);
     assert((options.keep_build_trees == std::vector<std::string>{"linux", "blfs:nvidia"}));
     assert(options.download_retries == 7 && options.download_timeout == 45);
+    assert(options.adaptive_jobs && options.memory_reserve_mb == 3072);
     assert(options.locale_set == "minimal");
     assert(options.console_font == "Lat2-Terminus16" && options.console_font_configured);
     assert(options.console_loglevel == 4 && options.console_loglevel_configured);
@@ -807,16 +810,19 @@ packages = ["glfs:mesa"]
     const auto reloaded_options = DistroConfig::load_from_file(options_path);
     assert(reloaded_options.keep_build_trees == options.keep_build_trees);
     assert(reloaded_options.download_retries == 7 && reloaded_options.download_timeout == 45);
+    assert(reloaded_options.adaptive_jobs && reloaded_options.memory_reserve_mb == 3072);
     assert(reloaded_options.locale_set == "minimal");
     assert(reloaded_options.console_loglevel == 4);
     assert(reloaded_options.fstab_file == "/etc/my-fstab");
     const DistroConfig defaults;
     assert(defaults.keep_build_trees.empty() && defaults.download_retries == 4 &&
            defaults.download_timeout == 30 && defaults.locale_set == "full" &&
-           defaults.console_loglevel == 0);
+           defaults.console_loglevel == 0 && !defaults.adaptive_jobs &&
+           defaults.memory_reserve_mb == 2048);
 
     for (const std::string &invalid : {std::string("[build]\ndownload_retries = 21\n"),
                                        std::string("[build]\ndownload_timeout = 0\n"),
+                                       std::string("[build]\nmemory_reserve_mb = -1\n"),
                                        std::string("[build]\nkeep_build_trees = \"linux\"\n"),
                                        std::string("[system]\nlocale_set = \"some\"\n"),
                                        std::string("[system]\nconsole_loglevel = 9\n"),

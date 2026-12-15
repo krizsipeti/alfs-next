@@ -7,6 +7,7 @@
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/BuildTreeKeeper.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/HostResources.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PackageExporter.hpp"
@@ -347,6 +348,39 @@ void warn_file_conflicts(const std::string &node_id, const PackageManifest &mani
     }
 }
 
+/// @brief Chooses the parallel job count of a package.
+///
+/// @param options Build options: the job count and whether to adapt it to memory.
+/// @param previous_peak_kb Largest process of an earlier build of the package, or 0.
+/// @param estimated_disk_mb Disk space the book gives for the package, or 0.
+/// @param note Receives why the count was chosen; empty when `adaptive_jobs` is off.
+/// @return The configured count, or the count that fits in the memory usable now.
+/// @throws None.
+int package_job_count(const BuildOptions &options, std::int64_t previous_peak_kb,
+                      double estimated_disk_mb, std::string &note)
+{
+    note.clear();
+    if (!options.adaptive_jobs)
+        return options.jobs;
+    const CpuResources cpu = probe_cpu();
+    const std::int64_t available_kb = probe_memory().usable_kb();
+    const std::int64_t per_job_kb = estimate_job_memory_kb(previous_peak_kb, estimated_disk_mb);
+    const JobDecision decision =
+        choose_package_jobs({.max_jobs = options.jobs,
+                             .usable_cpus = cpu.usable,
+                             .available_kb = available_kb,
+                             .reserve_kb = options.memory_reserve_mb * 1024,
+                             .per_job_kb = per_job_kb});
+    note = "-j" + std::to_string(decision.jobs) +
+           (decision.memory_limited ? ", limited by memory" : "") + " (" +
+           std::to_string(available_kb / 1024) + " MiB available, " +
+           std::to_string(options.memory_reserve_mb) + " MiB reserved, ~" +
+           std::to_string(per_job_kb / 1024) + " MiB per job" +
+           (previous_peak_kb > 0 ? " measured" : " estimated") + ", " + std::to_string(cpu.usable) +
+           " CPUs, at most " + std::to_string(options.jobs) + ")";
+    return decision.jobs;
+}
+
 /// @brief Resets the sandbox's overlay mounts when a package build ends.
 struct OverlayMountReset
 {
@@ -560,6 +594,36 @@ void Executor::PlanRun::begin_file_tracking(NodeRun &run)
         take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope_);
 }
 
+/// @brief Sets the parallel job count of a package for make, ninja, CMake, and Cargo.
+///
+/// @details `MAKEFLAGS` always gets the count. `NINJAJOBS` (read by the ninja LFS
+/// builds), `CMAKE_BUILD_PARALLEL_LEVEL`, and `CARGO_BUILD_JOBS` get it unless
+/// the node sets them itself, so ninja and Cargo no longer start a job per
+/// processor behind `jobs`. With `adaptive_jobs` the choice and its reason go to
+/// the console and the package log.
+///
+/// @param run Node state; receives the variables in its environment.
+/// @throws None.
+void Executor::PlanRun::set_job_environment(NodeRun &run) const
+{
+    std::string note;
+    const int jobs =
+        package_job_count(opts_, run.previous_state.value("peak_rss_kb", std::int64_t{0}),
+                          run.node.estimated_disk_mb, note);
+    const std::string count = std::to_string(jobs);
+    run.env["MAKEFLAGS"] = "-j" + count;
+    for (const char *name : {"NINJAJOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "CARGO_BUILD_JOBS"})
+        run.env.try_emplace(name, count);
+    if (note.empty())
+        return;
+    std::cout << "[JOBS] " << run.node_id << ": " << note << "\n" << std::flush;
+    if (!run.package_log_path.empty())
+    {
+        std::ofstream log(run.package_log_path, std::ios::app);
+        log << "alfs-next: parallel jobs " << note << '\n';
+    }
+}
+
 /// @brief Extracts (or reuses) the source tree, sets the environment, and stages the kernel config.
 /// @param run Node state; receives the source tree and environment.
 /// @throws std::runtime_error If extraction or kernel config staging fails.
@@ -583,7 +647,7 @@ void Executor::PlanRun::prepare_source_tree(NodeRun &run) const
     }
 
     run.env = run.effective().env_overrides;
-    run.env["MAKEFLAGS"] = "-j" + std::to_string(opts_.jobs);
+    set_job_environment(run);
     if (detail::is_chroot_context(node.context))
     {
         run.env["LFS"] = "/";

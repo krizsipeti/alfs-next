@@ -80,6 +80,11 @@ struct DistroConfig
     std::string target_arch = "x86_64";
     std::string init_system = "systemd";
     int jobs = 8;
+    /// @brief Lowers each package's job count so its compiler jobs fit in memory; `jobs` is the
+    ///        upper limit.
+    bool adaptive_jobs = false;
+    /// @brief MiB kept free for the host while `adaptive_jobs` chooses (0 to 1048576).
+    int memory_reserve_mb = 2048;
     /// @brief Optional persistent directory for verified downloaded source artifacts.
     std::string cache_dir;
     /// @brief Optional host directory of prefetched sources checked before any download.

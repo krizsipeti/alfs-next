@@ -40,6 +40,8 @@ void apply_command_line(BuildCommandOptions &options)
     build.output_file = values.text("output");
     build.break_at = values.text("break-at");
     build.del_la_files = values.flag("del-la-files");
+    build.adaptive_jobs = values.flag("adaptive-jobs");
+    build.memory_reserve_mb = values.integer("memory-reserve", 2048);
     build.strip_binaries = values.flag("strip");
     build.save_temp_system = values.flag("save-temp-system");
     build.keep_build_trees = values.list("keep-build-tree");
@@ -82,6 +84,11 @@ void apply_config_defaults(BuildCommandOptions &options, const core::DistroConfi
         build.test_level = config.test_level;
     }
     build.del_la_files = config.del_la_files || build.del_la_files;
+    build.adaptive_jobs = config.adaptive_jobs || build.adaptive_jobs;
+    if (!values.given("memory-reserve"))
+    {
+        build.memory_reserve_mb = config.memory_reserve_mb;
+    }
     build.strip_binaries = config.strip_binaries || build.strip_binaries;
     build.save_temp_system = config.save_temp_system || build.save_temp_system;
     if (!values.given("temp-system-output"))

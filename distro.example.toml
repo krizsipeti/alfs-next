@@ -47,6 +47,11 @@ cache_dir = "" # Optional persistent cache for verified source archives and patc
 source_cache_dir = "" # Optional host directory of prefetched sources used before downloading
 download_retries = 4 # Extra download attempts after a transient failure (0-20)
 download_timeout = 30 # Seconds a download may spend connecting to a server (1-600)
+# Lower each package's parallel job count so its compiler jobs fit in the memory
+# available when it starts ([distro].jobs is the upper limit); the memory of one
+# job is the largest process of the package's previous build, else estimated.
+adaptive_jobs = false
+memory_reserve_mb = 2048 # MiB kept free for the host while adaptive_jobs chooses (0-1048576)
 # Packages whose build tree is moved to /usr/src after a successful build, by
 # package name or node ID; e.g. ["linux"] keeps the compiled kernel tree so
 # out-of-tree modules (such as the NVIDIA driver) build against it.

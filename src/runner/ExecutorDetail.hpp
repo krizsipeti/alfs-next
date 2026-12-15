@@ -300,6 +300,7 @@ private:
     bool prepare_sources(NodeRun &run);
     void begin_file_tracking(NodeRun &run);
     void prepare_source_tree(NodeRun &run) const;
+    void set_job_environment(NodeRun &run) const;
     std::string compose_step_script(NodeRun &run, const core::BuildStep &step) const;
     bool run_package_session(NodeRun &run);
     bool run_resume_units(NodeRun &run, bool persist_environment);

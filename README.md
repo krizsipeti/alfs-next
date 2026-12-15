@@ -38,6 +38,18 @@ them, their versions, and the kernel features (`--all` for every feature,
 the test sandboxes). `build` and `add` run the core checks automatically
 before they change anything (`--skip-tool-check` skips them).
 
+`doctor` also reports the hardware a build gets: the processors it may use
+(affinity mask and cgroup `cpu.max` quota), the memory (`MemAvailable`, a
+cgroup `memory.max` limit, swap and zram), and for each `--path` directory
+(default `/mnt/lfs`, plus `/dev/shm`) the device kind (RAM, SSD, HDD, USB,
+network), file system, and free space. It warns about a file system without
+Unix owners and permissions (vfat, exFAT, NTFS), a read-only mount, and
+`noexec`:
+
+```sh
+./build/alfs-builder doctor --path /mnt/lfs --path /var/cache/alfs
+```
+
 | Feature | Program | Minimum | Why |
 | --- | --- | --- | --- |
 | core | Linux kernel | 4.9 | rootless sandbox (`bwrap --disable-userns`); unprivileged user namespaces must be allowed |
@@ -841,6 +853,26 @@ a source failed, all of them are tried again after 30 seconds and once more
 after 90 seconds before the package fails, so a short outage does not stop
 the build (with `download_retries = 0` they are tried once).
 
+### Parallel jobs and memory
+
+Every package gets the job count as `MAKEFLAGS=-jN`, `NINJAJOBS`,
+`CMAKE_BUILD_PARALLEL_LEVEL`, and `CARGO_BUILD_JOBS` (the last three unless
+the package sets them itself), so ninja and Cargo builds stay within `--jobs`
+too. With `--adaptive-jobs` (`[build].adaptive_jobs`) the count becomes an
+upper limit: when a package starts, alfs-next takes the memory usable at that
+moment, keeps `--memory-reserve` MiB (`[build].memory_reserve_mb`, default
+2048) for the host, and runs only as many jobs as fit. The memory of one job
+is the largest process of the package's previous build plus 10%; without one,
+a package the book gives more than 2 GB of disk for (LLVM, Qt, WebKitGTK, ...)
+counts as 2 GiB per job and any other as 512 MiB. The choice and its reason go
+to the console (`[JOBS]`) and the package log. In the menu it is the
+"Fit each package's jobs in memory" checkbox on Settings -> Build &
+Optimization, with the reserve below it:
+
+```text
+[JOBS] blfs:llvm: -j5, limited by memory (12034 MiB available, 2048 MiB reserved, ~1986 MiB per job measured, 12 CPUs, at most 12)
+```
+
 ### Keep a build tree (for example the kernel)
 
 A package's extracted source tree is deleted after it builds. To keep it, name
@@ -1409,7 +1441,7 @@ Every event has these fields:
 | --- | --- | --- |
 | `started` | `command`, `argv` (the full argument vector), `pid` | Before the command runs |
 | `message` | `level` (`info`, `warning`, `error`), `text` | For messages meant for the user; a fatal error is an `error` message |
-| `step` | `id` (stable within the command), `label`, `status` (`running`, `ok`, `warning`, `failed`, `skipped`), `detail` | When a unit of work changes state; `doctor` writes one per host check (`<feature>/<label>`), `fetch` one per book (`book/<NAME>`), `check` one for the script (`host-requirements/<BOOK>`), `plan` one per phase (`fetch`, `books`, `resolve`, `host-setup`, `write`), and `image` one per phase (`stage`, `initramfs`, `partitions`, `filesystem`, `bootloader`, `qcow2`; not in a dry run) |
+| `step` | `id` (stable within the command), `label`, `status` (`running`, `ok`, `warning`, `failed`, `skipped`), `detail` | When a unit of work changes state; `doctor` writes one per host check (`<feature>/<label>`) and an always-`ok` one per hardware item (`hardware/cpu`, `hardware/memory`, `hardware/<path>`), `fetch` one per book (`book/<NAME>`), `check` one for the script (`host-requirements/<BOOK>`), `plan` one per phase (`fetch`, `books`, `resolve`, `host-setup`, `write`), and `image` one per phase (`stage`, `initramfs`, `partitions`, `filesystem`, `bootloader`, `qcow2`; not in a dry run) |
 | `progress` | `done`, `total`, `node_id`, `step`, `elapsed_seconds`, optional `eta_seconds` | Units done out of the total: `fetch` counts books (`step` `fetch`, `node_id` the book); `prefetch` counts artifacts (`node_id` the file, `step` `prefetch`, or `failed` when it could not be provided); `pack` counts packages (`step` `pack`); `build` writes its progress (packages, current step, SBU-based ETA) when a package starts or ends and when its step changes |
 | `summary` | `title`, `items` (array of `label`/`value` objects), `warnings` (array of strings) | Once, near the end, with the result of the command; `plan` writes its totals and warnings, `prefetch` its counts (also when artifacts failed, as warnings), `image` the output, boot mode, size, and file size, `pack` the package count, directory, and total size, `installed` one item per package (`Target` first), `files` the counts and size, `owner` one item per owning package, `remove` the packages, dependents, orphans, and count (title `Removal preview` with `--dry-run`, warnings for forced blockers), and `add` the packages to build or record with their versions |
 | `build_status` | `report`: `distro_name`, `profile`, `target_arch`, `init_system`, `checkpoint_exists`, `host_requirements_passed`, `bootstrap_completed`, `chroot_setup_completed`, `system_config_completed`, `total`, `skip_count`, `build_count`, `rebuild_count`, `total_estimated_sbu`, `remaining_estimated_sbu`, `total_estimated_disk_mb`, `remaining_estimated_disk_mb`, `next_node` (empty when nothing is left), `nodes` (array of `id`, `name`, `action` (`skip`, `build`, `rebuild`), `reasons`, and for grouped recipes `completed_units`, `total_units`) | Once, by `status`, after the text report |
@@ -1443,7 +1475,7 @@ events.
 | `fetch` | Clone the configured book repositories; `--update` fast-forwards existing checkouts |
 | `menu` | Interactively select packages, inspect SBU and disk-space estimates, save configuration, and run commands (`7:COMMANDS`) |
 | `--events` | Global option, before the subcommand: write machine-readable JSON-lines events to a file or `fd:N` |
-| `doctor` | Check the host programs, versions, and kernel features alfs-next itself needs (`--feature`, `--all`, `--live`, `--no-probe`) |
+| `doctor` | Check the host programs, versions, and kernel features alfs-next itself needs (`--feature`, `--all`, `--live`, `--no-probe`), and report the processors, memory, and the storage of each `--path` directory |
 | `check` | Run only the selected LFS or MLFS host requirements script (`--book`) |
 | `plan` | Resolve selected packages and dependencies into a build plan and report total SBU and disk space |
 | `build` | Execute a build plan in a staged target root filesystem |

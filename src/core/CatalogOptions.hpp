@@ -60,4 +60,11 @@ namespace alfs::core::catalog_detail
 /// @throws None.
 [[nodiscard]] OptionSpec source_cache_dir_option();
 
+/// @brief Describes the advanced `--adaptive-jobs` and `--memory-reserve` options of `build`
+///        and `add`.
+/// @return The flag and the MiB option; both fall back to `[build].adaptive_jobs` and
+///         `[build].memory_reserve_mb`.
+/// @throws None.
+[[nodiscard]] std::vector<OptionSpec> adaptive_jobs_options();
+
 } // namespace alfs::core::catalog_detail

@@ -328,6 +328,16 @@ void ConfigMenu::Session::build_build_controls()
                      {std::to_string(std::max(1U, host_threads / 2)), "Half of the host threads"},
                      {"1", "One job (easiest to debug)"}},
          .validate = number_validator(1, 1024, "Parallel jobs")});
+    toggle_adaptive_jobs_ =
+        Checkbox("Fit each package's jobs in memory", &config_.adaptive_jobs, mc_checkbox_option());
+    memory_reserve_row_ =
+        make_value_setting({.label = "Memory reserve (MiB)",
+                            .title = "MEMORY KEPT FREE",
+                            .value = &memory_reserve_text_,
+                            .choices = {{"1024", "Small desktop or headless host"},
+                                        {"2048", "Default"},
+                                        {"4096", "Desktop with a browser open"}},
+                            .validate = number_validator(0, 1048576, "The memory reserve")});
     /// @brief Stores the canonical test-level value selected by the user.
     make_choice_selector(
         "SELECT PACKAGE TEST LEVEL", "Package test level", test_level_values_, test_level_labels_,

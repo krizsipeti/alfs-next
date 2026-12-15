@@ -219,6 +219,7 @@ struct ParsedNumbers
     int jobs = 0;
     std::uint64_t esp_size_mb = 0;
     int download_retries = 0;
+    int memory_reserve_mb = 0;
     int download_timeout = 0;
     int console_loglevel = 0;
 };
@@ -472,6 +473,7 @@ private:
     std::string distro_name_ = config_.name;
     std::string target_arch_ = config_.target_arch;
     std::string jobs_text_ = std::to_string(config_.jobs);
+    std::string memory_reserve_text_ = std::to_string(config_.memory_reserve_mb);
     std::string cache_dir_ = config_.cache_dir;
     std::string source_cache_dir_ = config_.source_cache_dir;
     std::string download_retries_text_ = std::to_string(config_.download_retries);
@@ -669,6 +671,8 @@ private:
     std::array<std::string, 5> revision_status_pin_{};
     std::array<bool, 5> revision_status_ready_{};
     ftxui::Component jobs_row_;
+    ftxui::Component toggle_adaptive_jobs_;
+    ftxui::Component memory_reserve_row_;
     ftxui::Component cache_dir_row_;
     ftxui::Component source_cache_dir_row_;
     ftxui::Component download_retries_row_;

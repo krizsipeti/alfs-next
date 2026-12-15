@@ -185,6 +185,12 @@ void load_build(const toml::table &build, DistroConfig &cfg)
         throw std::runtime_error("Invalid [build].download_timeout " +
                                  std::to_string(cfg.download_timeout) +
                                  ": expected 1 to 600 seconds");
+    read_value(build, "adaptive_jobs", cfg.adaptive_jobs);
+    read_value(build, "memory_reserve_mb", cfg.memory_reserve_mb);
+    if (cfg.memory_reserve_mb < 0 || cfg.memory_reserve_mb > 1048576)
+        throw std::runtime_error("Invalid [build].memory_reserve_mb " +
+                                 std::to_string(cfg.memory_reserve_mb) +
+                                 ": expected 0 to 1048576 MiB");
     cfg.keep_build_trees = read_string_list(build, "keep_build_trees");
     read_value(build, "del_la_files", cfg.del_la_files);
     read_value(build, "strip", cfg.strip_binaries);
@@ -511,6 +517,8 @@ toml::table build_table(const DistroConfig &cfg)
                        {"source_cache_dir", cfg.source_cache_dir},
                        {"download_retries", cfg.download_retries},
                        {"download_timeout", cfg.download_timeout},
+                       {"adaptive_jobs", cfg.adaptive_jobs},
+                       {"memory_reserve_mb", cfg.memory_reserve_mb},
                        {"keep_build_trees", to_toml_array(cfg.keep_build_trees)},
                        {"del_la_files", cfg.del_la_files},
                        {"strip", cfg.strip_binaries},

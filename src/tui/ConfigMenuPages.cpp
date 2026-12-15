@@ -305,16 +305,25 @@ Component ConfigMenu::Session::make_build_page()
     };
     return make_settings_page(
         7, "Build & Optimization",
-        {jobs_row_, test_level_selector_, optimization_preset_selector_,
-         Maybe(optimization_cflags_row_, custom_preset),
+        {jobs_row_, toggle_adaptive_jobs_,
+         Maybe(memory_reserve_row_, [this] { return config_.adaptive_jobs; }), test_level_selector_,
+         optimization_preset_selector_, Maybe(optimization_cflags_row_, custom_preset),
          Maybe(optimization_cxxflags_row_, custom_preset),
          Maybe(optimization_ldflags_row_, custom_preset),
          Maybe(optimization_rustflags_row_, custom_preset), keep_build_trees_row_},
         [this]
         {
             Elements rows = {heading("Compilation & Testing"), jobs_row_->Render(),
-                             test_level_selector_->Render(), heading("Optimization"),
-                             optimization_preset_selector_->Render()};
+                             toggle_adaptive_jobs_->Render()};
+            if (config_.adaptive_jobs)
+            {
+                rows.push_back(memory_reserve_row_->Render());
+                rows.push_back(note("Parallel jobs is the upper limit; each package gets what "
+                                    "fits in the free memory when it starts."));
+            }
+            rows.push_back(test_level_selector_->Render());
+            rows.push_back(heading("Optimization"));
+            rows.push_back(optimization_preset_selector_->Render());
             if (selected_optimization_preset_ == 3)
             {
                 rows.push_back(optimization_cflags_row_->Render());
