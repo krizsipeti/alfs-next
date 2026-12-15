@@ -104,6 +104,24 @@ public:
         build_tree_mount_ = std::move(host_tree);
     }
 
+    /// @brief Keeps or removes network access for the following runs.
+    ///
+    /// @details For packages whose book says building needs the Internet.
+    /// The sandbox then shares the host's network namespace, and chroot
+    /// contexts get the host's `/etc/resolv.conf` for DNS without writing it
+    /// to the rootfs: it is bound over the target's file, at the `/run` path
+    /// a target symbolic link names, or on an empty mount point created for
+    /// the run and removed afterwards.
+    ///
+    /// @param enabled True to keep the network.
+    /// @throws None.
+    void set_network(bool enabled) { network_ = enabled; }
+
+    /// @brief Tells whether runs keep network access.
+    /// @return The value of @ref set_network.
+    /// @throws None.
+    [[nodiscard]] bool network() const { return network_; }
+
     /// @brief Returns the Bubblewrap arguments that mount the chroot root.
     ///
     /// @param rootfs Normalized rootfs path.
@@ -151,6 +169,7 @@ private:
     bool live_system_ = false;
     std::vector<OverlayMount> overlay_mounts_;
     std::filesystem::path build_tree_mount_;
+    bool network_ = false;
     /// @brief Peak RSS of the last sandbox run, in KiB (see @ref last_peak_rss_kb).
     mutable std::int64_t last_peak_rss_kb_ = 0;
 };

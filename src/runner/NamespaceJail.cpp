@@ -219,6 +219,86 @@ int wait_for_sandbox(pid_t pid, std::int64_t &peak_rss_kb)
         usage.ru_maxrss); // NOLINT(cppcoreguidelines-pro-type-union-access)
     return status;
 }
+
+/// @brief Removes an empty mount point created in the rootfs for one run.
+class ScopedMountPoint
+{
+public:
+    /// @brief Takes over a mount point created for this run.
+    /// @param path Host path of the empty file.
+    /// @throws None.
+    explicit ScopedMountPoint(std::filesystem::path path)
+        : path_(std::move(path))
+    {
+    }
+    ScopedMountPoint(const ScopedMountPoint &) = delete;
+    ScopedMountPoint &operator=(const ScopedMountPoint &) = delete;
+    ScopedMountPoint(ScopedMountPoint &&) = delete;
+    ScopedMountPoint &operator=(ScopedMountPoint &&) = delete;
+
+    /// @brief Removes the file unless something wrote to it.
+    /// @throws None.
+    ~ScopedMountPoint()
+    {
+        std::error_code error;
+        if (std::filesystem::is_regular_file(path_, error) &&
+            std::filesystem::file_size(path_, error) == 0 && !error)
+            std::filesystem::remove(path_, error);
+    }
+
+private:
+    std::filesystem::path path_;
+};
+
+/// @brief Bubblewrap arguments that give a networked chroot run the host's DNS settings.
+struct ResolverBind
+{
+    /// @brief `--ro-bind` arguments; empty when the host has no resolver file.
+    std::vector<std::string> args;
+    /// @brief Empty mount point created in the rootfs, to remove after the run.
+    std::optional<std::filesystem::path> created;
+};
+
+/// @brief Plans the bind of the host's `/etc/resolv.conf` into a chroot.
+///
+/// @details The target's own file is never written: a regular file is
+/// covered by the bind; a symbolic link into `/run` (a tmpfs in the sandbox)
+/// is served at its destination; a missing file gets an empty mount point
+/// that the caller removes after the run.
+///
+/// @param rootfs Normalized rootfs path.
+/// @return Arguments to append after `/run` is mounted.
+/// @throws std::filesystem::filesystem_error If the mount point cannot be created.
+ResolverBind resolver_bind(const std::filesystem::path &rootfs)
+{
+    std::error_code error;
+    const std::filesystem::path host = std::filesystem::canonical("/etc/resolv.conf", error);
+    if (error || !std::filesystem::is_regular_file(host, error))
+        return {};
+    const std::filesystem::path target = rootfs / "etc" / "resolv.conf";
+    const std::filesystem::file_status status = std::filesystem::symlink_status(target, error);
+    std::filesystem::path destination = "/etc/resolv.conf";
+    ResolverBind bind;
+    if (std::filesystem::is_symlink(status))
+    {
+        const std::filesystem::path link = std::filesystem::read_symlink(target, error);
+        const std::filesystem::path resolved =
+            (std::filesystem::path("/etc") / link).lexically_normal();
+        const std::filesystem::path relative = resolved.lexically_relative("/run");
+        if (!relative.empty() && *relative.begin() != "..")
+            destination = resolved;
+        else if (!std::filesystem::exists(rootfs / resolved.relative_path(), error))
+            return {};
+    }
+    else if (!std::filesystem::exists(status))
+    {
+        std::filesystem::create_directories(target.parent_path());
+        std::ofstream(target).close();
+        bind.created = target;
+    }
+    bind.args = {"--ro-bind", host.string(), destination.string()};
+    return bind;
+}
 } // namespace
 
 /// @brief Stores the target root filesystem path used by the sandbox.
@@ -343,25 +423,33 @@ NamespaceJail::root_mount_arguments(const std::filesystem::path &rootfs) const
 
 std::vector<std::string> NamespaceJail::namespace_arguments(core::ExecContext context) const
 {
+    std::vector<std::string> args;
     if (!live_system_)
-        return {bubblewrap_program_path().string(),
+    {
+        args = {bubblewrap_program_path().string(),
                 "--unshare-all",
                 "--unshare-user",
                 "--disable-userns",
                 "--die-with-parent",
                 "--new-session"};
+        if (network_)
+            args.insert(args.begin() + 2, "--share-net");
+        return args;
+    }
     if (context == core::ExecContext::HostCrossUser)
         throw std::runtime_error("Cross-toolchain (host) steps cannot run in live mode.");
     // The running system is changed by the real root user: no user
     // namespace, so chown/chgrp to any system account really happens.
-    return {bubblewrap_program_path().string(),
+    args = {bubblewrap_program_path().string(),
             "--unshare-ipc",
             "--unshare-pid",
-            "--unshare-net",
             "--unshare-uts",
             "--unshare-cgroup-try",
             "--die-with-parent",
             "--new-session"};
+    if (!network_)
+        args.insert(args.begin() + 3, "--unshare-net");
+    return args;
 }
 
 /// @brief Executes commands inside a Bubblewrap namespace and captures their output.
@@ -472,6 +560,14 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
             args.insert(args.end(),
                         {"--bind", ownership_log->string(), "/tmp/.alfs-ownership.tsv"});
         }
+    }
+    std::optional<ScopedMountPoint> resolver_mount_point;
+    if (network_ && !live_system_ && context != core::ExecContext::HostCrossUser)
+    {
+        ResolverBind resolver = resolver_bind(rootfs);
+        if (resolver.created)
+            resolver_mount_point.emplace(*resolver.created);
+        args.insert(args.end(), resolver.args.begin(), resolver.args.end());
     }
 
     args.insert(args.end(), {"--clearenv"});

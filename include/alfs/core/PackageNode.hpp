@@ -60,6 +60,9 @@ struct PackageNode
     double estimated_disk_mb = 0.0;
     double estimated_sbu = 0.0;
     bool create_snapshot_after = false;
+    /// @brief The book says building needs an Internet connection
+    ///        (`&build-use-internet;`): the sandbox keeps the network for its steps.
+    bool needs_network = false;
 
     /// @brief Computes a deterministic SHA-256 hash from a package's build inputs.
     ///
@@ -81,7 +84,8 @@ struct PackageNode
         PackageNode, node_id, xml_id, html_name, name, menu_path, version, book, pass, buildable,
         auto_schedule, context, artifacts, dependencies, dependency_sections, env_overrides,
         resolved_dependencies, resolved_runtime_dependencies, selected_subpackages, steps,
-        env_preamble, manual_placeholders, estimated_disk_mb, estimated_sbu, create_snapshot_after)
+        env_preamble, manual_placeholders, estimated_disk_mb, estimated_sbu, create_snapshot_after,
+        needs_network)
 };
 
 /// @brief One member of a grouped package page (Xorg Libraries, XCB

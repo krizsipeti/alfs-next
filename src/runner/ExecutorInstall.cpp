@@ -403,6 +403,7 @@ struct SandboxMountReset
     {
         jail.set_overlay_mounts({});
         jail.set_build_tree_mount({});
+        jail.set_network(false);
     }
 };
 } // namespace
@@ -444,6 +445,15 @@ bool Executor::PlanRun::install_node(NodeRun &run)
 
     // Whatever happens below, later sandbox runs use the plain rootfs.
     const SandboxMountReset sandbox_mount_reset{jail_};
+    jail_.set_network(node.needs_network);
+    if (node.needs_network)
+    {
+        std::cout << "[NET]  " << node.node_id
+                  << ": network access for the build (the book requires an Internet connection)\n"
+                  << std::flush;
+        std::ofstream(run.package_log_path, std::ios::app)
+            << "alfs-next: the build has network access (the book requires it)\n";
+    }
     begin_file_tracking(run);
     prepare_source_tree(run);
 

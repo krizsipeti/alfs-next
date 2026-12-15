@@ -11,6 +11,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <unistd.h>
@@ -336,6 +337,27 @@ void test_make_ca_offline(const fs::path &book, const fs::path &scratch)
            make_ca.artifacts.back().checksum.empty());
     assert(commands_of(node(loaded.nodes, "libfoo")).find("certdata") == std::string::npos);
 }
+
+/// @brief Checks that pages whose book needs the Internet for building get network access.
+/// @param book Fixture book.
+/// @param scratch Scratch directory for the overlay.
+void test_build_network(const fs::path &book, const fs::path &scratch)
+{
+    const fs::path overlay = scratch / "network-overlay";
+    const std::string marker = "    <para role=\"required\">";
+    for (const auto &[id, note] : std::vector<std::pair<std::string, std::string>>{
+             {"netpkg", "An Internet connection is needed for building\n          this package."},
+             {"testnet", "An Internet connection is needed for some tests of this package."}})
+    {
+        std::string page = blfs_page(id, "", "1.0", "88888888888888888888888888888888");
+        page.insert(page.find(marker), "    <note><para>" + note + "</para></note>\n");
+        write_file(overlay / "general" / "genlib" / (id + ".xml"), page);
+    }
+    const Loaded loaded = load(book, {overlay});
+    assert(node(loaded.nodes, "netpkg").needs_network);
+    assert(!node(loaded.nodes, "testnet").needs_network);
+    assert(!node(loaded.nodes, "libfoo").needs_network);
+}
 } // namespace
 
 /// @brief Runs the BLFS overlay tests.
@@ -352,6 +374,7 @@ int main()
     test_config(overlay, scratch.path);
     test_unreadable_entries(book, scratch.path);
     test_make_ca_offline(book, scratch.path);
+    test_build_network(book, scratch.path);
     std::cout << "BLFS overlay tests passed\n";
     return 0;
 }

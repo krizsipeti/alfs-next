@@ -92,7 +92,14 @@ Bubblewrap runs build commands in isolated mount, user, PID, IPC, UTS, and netwo
 namespaces. Host filesystems are read-only in host-cross-toolchain steps; only
 the selected target root filesystem is writable. Network access is disabled
 inside build steps, so sources must be available in the target `sources`
-directory before each package enters the sandbox. The executor fetches and
+directory before each package enters the sandbox. The exception are the
+packages whose book page says an Internet connection is needed for building
+(BLFS `&build-use-internet;`: rust, cargo-c, cbindgen, rust-bindgen, librsvg,
+glycin, wayfire, and others that download a bootstrap compiler or Rust crates
+while building): their steps share the host's network (`--share-net`), and
+chroot steps read the host's `/etc/resolv.conf` for DNS, bound into the
+sandbox without being written to the target. The build prints `[NET]` for
+such a package. Pages that need the Internet only for tests stay offline. The executor fetches and
 checksum-verifies each package's sources just in time; unchanged packages
 skipped by `--resume` do not restore or fetch their artifacts. This is stronger
 containment than `chroot`, but it is not equivalent to a virtual machine and

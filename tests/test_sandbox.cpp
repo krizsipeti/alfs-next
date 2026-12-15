@@ -180,6 +180,65 @@ int main(void)
                                                  "printf x >> /etc/gshadow", {}, {}) != 0,
                 "The unprivileged context must stay without root's file access.");
     }
+    // Packages whose book needs the Internet keep the host's network and DNS
+    // settings; the rootfs gets no resolv.conf from it.
+    {
+        const auto line_count = [](const fs::path &path)
+        {
+            std::ifstream input(path);
+            std::size_t lines = 0;
+            for (std::string line; std::getline(input, line);)
+                ++lines;
+            return lines;
+        };
+        const std::string count_devices =
+            "n=0; while read -r l; do n=$((n+1)); done < /proc/net/dev; printf %s $n > /net-count";
+        require(ownership_sandbox.run_in_context(alfs::core::ExecContext::ChrootRoot, count_devices,
+                                                 {}, {}) == 0 &&
+                    line_count(ownership_rootfs / "net-count") == 1,
+                "Counting network devices should work.");
+        std::ifstream isolated_count(ownership_rootfs / "net-count");
+        std::size_t isolated = 0;
+        isolated_count >> isolated;
+        require(isolated == 3, "Without network the sandbox should only see loopback.");
+        const auto isolated_args =
+            ownership_sandbox.namespace_arguments(alfs::core::ExecContext::ChrootRoot);
+        require(std::ranges::find(isolated_args, "--share-net") == isolated_args.end(),
+                "The network stays unshared by default.");
+
+        ownership_sandbox.set_network(true);
+        const auto networked =
+            ownership_sandbox.namespace_arguments(alfs::core::ExecContext::ChrootRoot);
+        require(std::ranges::find(networked, "--share-net") != networked.end(),
+                "A networked package keeps the host network.");
+        const bool host_resolver = fs::is_regular_file("/etc/resolv.conf");
+        require(ownership_sandbox.run_in_context(
+                    alfs::core::ExecContext::ChrootRoot,
+                    count_devices + (host_resolver ? "; while IFS= read -r l; do printf '%s\\n' "
+                                                     "\"$l\"; done < /etc/resolv.conf > /dns-copy"
+                                                   : ""),
+                    {}, {}) == 0,
+                "A networked run should start.");
+        std::ifstream shared_count(ownership_rootfs / "net-count");
+        std::size_t shared = 0;
+        shared_count >> shared;
+        require(shared == line_count("/proc/net/dev"),
+                "A networked run should see the host's network devices.");
+        if (host_resolver)
+        {
+            std::ifstream host_file("/etc/resolv.conf");
+            std::ifstream copy_file(ownership_rootfs / "dns-copy");
+            const std::string host_text((std::istreambuf_iterator<char>(host_file)),
+                                        std::istreambuf_iterator<char>());
+            const std::string copy_text((std::istreambuf_iterator<char>(copy_file)),
+                                        std::istreambuf_iterator<char>());
+            require(!copy_text.empty() && host_text.starts_with(copy_text.substr(0, 10)),
+                    "A networked run should read the host's DNS settings.");
+        }
+        require(!fs::exists(fs::symlink_status(ownership_rootfs / "etc" / "resolv.conf")),
+                "The temporary resolv.conf mount point must not stay in the rootfs.");
+        ownership_sandbox.set_network(false);
+    }
     std::ifstream ownership_records(ownership_log);
     std::vector<std::string> ownership_lines;
     std::string ownership_line;

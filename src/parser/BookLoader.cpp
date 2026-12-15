@@ -1145,6 +1145,33 @@ std::optional<double> parse_disk_space_value(std::string_view text)
 /// @param init_system Active init-system revision.
 /// @return Estimated installed disk space in megabytes, or 0.0 if absent.
 /// @throws None.
+/// @brief Tells whether a page says building the package needs an Internet connection.
+///
+/// @details BLFS marks such pages with the `&build-use-internet;` note
+/// ("An Internet connection is needed for building this package"); the
+/// similar note for tests (`&test-use-internet;`) does not count.
+///
+/// @param package_info Package section of the page.
+/// @param init_system Init system used to select revision-specific text.
+/// @return True when one of its notes says so.
+/// @throws None.
+bool needs_internet_for_build(const pugi::xml_node &package_info, std::string_view init_system)
+{
+    for (const pugi::xpath_node &found : package_info.select_nodes(".//note"))
+    {
+        std::string text;
+        collect_text_recursive(found.node(), init_system, text);
+        std::string words;
+        std::istringstream stream(text);
+        for (std::string word; stream >> word;)
+            words += (words.empty() ? "" : " ") + word;
+        if (words.find("Internet connection is needed for building this package") !=
+            std::string::npos)
+            return true;
+    }
+    return false;
+}
+
 double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string_view init_system)
 {
     const auto lowercase = [](std::string text)
@@ -2907,6 +2934,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     const pugi::xml_node dependency_sect = pkg_sect ? pkg_sect : section;
     node.estimated_sbu = extract_estimated_sbu(dependency_sect, init_system_);
     node.estimated_disk_mb = extract_estimated_disk_mb(dependency_sect, init_system_);
+    node.needs_network = needs_internet_for_build(dependency_sect, init_system_);
     const bool include_external_links =
         policy_->include_external_dependency_links(static_cast<bool>(pkg_sect));
     node.dependencies.required =
