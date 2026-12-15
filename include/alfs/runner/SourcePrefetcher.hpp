@@ -75,9 +75,14 @@ struct PrefetchSummary
 /// returned first and the untouched upstream URL second so a failed mirror can
 /// fall back to the canonical download location.
 ///
+/// A URL of a redirector that sends each request to a random mirror
+/// (`ftpmirror.gnu.org`) also gets the redirector's master server
+/// (`ftp.gnu.org/gnu`) as the last candidate, for when every mirror it picks
+/// is broken.
+///
 /// @param original_url Canonical source URL recorded in the build plan.
 /// @param mirrors Original URL prefixes mapped to replacement mirror prefixes.
-/// @return One or two candidate URLs ordered by download priority.
+/// @return One to three candidate URLs ordered by download priority.
 /// @throws None.
 [[nodiscard]] std::vector<std::string>
 resolve_artifact_urls(std::string_view original_url,

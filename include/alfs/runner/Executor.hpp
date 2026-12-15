@@ -33,6 +33,11 @@ struct BuildOptions
     int download_retries = 4;
     /// @brief Seconds a download may spend connecting to a server.
     long download_timeout = 30;
+    /// @brief Seconds to wait before trying every URL of a source again after all failed.
+    ///
+    /// The third and last round waits three times as long. Rounds need
+    /// `download_retries` above zero and an HTTP(S) URL.
+    long download_round_wait = 30;
     /// @brief Packages (node IDs or names) whose build tree is moved to /usr/src after a build.
     std::vector<std::string> keep_build_trees;
     int jobs = 4;

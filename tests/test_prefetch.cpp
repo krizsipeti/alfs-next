@@ -436,6 +436,13 @@ void test_resolve_artifact_urls()
         alfs::runner::resolve_artifact_urls("https://gnu.org/software/bash.tar.xz", {});
     require(no_mirrors.size() == 1 && no_mirrors.front() == "https://gnu.org/software/bash.tar.xz",
             "An empty mirror table must return the upstream URL only");
+
+    const auto redirector =
+        alfs::runner::resolve_artifact_urls("https://ftpmirror.gnu.org/m4/m4-1.4.21.tar.xz", {});
+    require(redirector.size() == 2 &&
+                redirector.front() == "https://ftpmirror.gnu.org/m4/m4-1.4.21.tar.xz" &&
+                redirector.back() == "https://ftp.gnu.org/gnu/m4/m4-1.4.21.tar.xz",
+            "A GNU redirector URL must fall back to the GNU master server last");
 }
 
 /// @brief Verifies offline cache restoration replaces a corrupt sources entry.

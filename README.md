@@ -831,6 +831,16 @@ Downloads retry transient failures (timeouts, HTTP 408/429/5xx)
 server after `[build].download_timeout` seconds (default 30). Both settings
 apply to `build`, `add`, `prefetch`, and kernel firmware downloads.
 
+`build` and `add` also survive a broken mirror behind a redirector such as
+`ftpmirror.gnu.org`, `download.gnome.org`, or `downloads.sourceforge.net`,
+which sends each request to another mirror: a 404 or a file with the wrong
+checksum from the mirror it picked is asked for again (up to
+`download_retries` times), and every message names the mirror that answered.
+A `ftpmirror.gnu.org` URL falls back to `ftp.gnu.org` last. When every URL of
+a source failed, all of them are tried again after 30 seconds and once more
+after 90 seconds before the package fails, so a short outage does not stop
+the build (with `download_retries = 0` they are tried once).
+
 ### Keep a build tree (for example the kernel)
 
 A package's extracted source tree is deleted after it builds. To keep it, name
@@ -1089,9 +1099,12 @@ Grouped pages (Xorg libraries, applications, fonts, ...) download their
 tarballs with `wget` in their "Downloading" section; inside the network-less
 sandbox that command is replaced by one that links the already verified
 artifacts into the page's download directory (for example `/sources/lib`).
-Single-package source archives are extracted into the sources directory;
-package commands explicitly enter the extracted directory and return to
-`sources/` before successful cleanup. A failed package keeps its extracted
+Single-package source archives (tar in any compression, or zip) are extracted
+into the sources directory; package commands explicitly enter the extracted
+directory and return to `sources/` before successful cleanup. An archive
+without a single top directory, such as `docbook-xml-4.5.zip`, is extracted
+into a directory named after it (`sources/docbook-xml-4.5`), as the book's
+note on unzipping asks. A failed package keeps its extracted
 tree for inspection. When a package lists multiple source archives,
 the executor prefers the non-patch archive whose filename or extracted-name
 stem matches the package XML ID or normalized package name rather than always

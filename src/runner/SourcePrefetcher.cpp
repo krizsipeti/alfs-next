@@ -402,11 +402,31 @@ bool artifact_checksum_matches(const core::SourceArtifact &artifact,
     }
 }
 
+namespace
+{
+/// @brief Gives the master server of a mirror redirector for a URL.
+///
+/// @param url Source URL.
+/// @return The same file on the master server, or empty when @p url is not on a
+///         known redirector.
+/// @throws None.
+std::string redirector_master_url(std::string_view url)
+{
+    for (const std::string_view redirector :
+         {"https://ftpmirror.gnu.org/", "http://ftpmirror.gnu.org/"})
+    {
+        if (url.starts_with(redirector))
+            return "https://ftp.gnu.org/gnu/" + std::string(url.substr(redirector.size()));
+    }
+    return {};
+}
+} // namespace
+
 /// @brief Expands an artifact URL into mirror-first candidate URLs.
 ///
 /// @param original_url Canonical URL recorded in the build plan.
 /// @param mirrors Original URL prefixes mapped to replacement mirror prefixes.
-/// @return Mirror URL followed by the upstream URL, or the upstream URL alone.
+/// @return Mirror URL, upstream URL, and a redirector's master server, as they apply.
 /// @throws None.
 std::vector<std::string> resolve_artifact_urls(std::string_view original_url,
                                                const std::map<std::string, std::string> &mirrors)
@@ -425,14 +445,19 @@ std::vector<std::string> resolve_artifact_urls(std::string_view original_url,
         }
     }
 
-    if (best_prefix == nullptr)
-        return {upstream};
-
-    std::string mirrored = *best_replacement;
-    mirrored.append(original_url.substr(best_prefix->size()));
-    if (mirrored == upstream)
-        return {upstream};
-    return {mirrored, upstream};
+    std::vector<std::string> candidates;
+    if (best_prefix != nullptr)
+    {
+        std::string mirrored = *best_replacement;
+        mirrored.append(original_url.substr(best_prefix->size()));
+        if (mirrored != upstream)
+            candidates.push_back(std::move(mirrored));
+    }
+    candidates.push_back(upstream);
+    std::string master = redirector_master_url(original_url);
+    if (!master.empty() && std::ranges::find(candidates, master) == candidates.end())
+        candidates.push_back(std::move(master));
+    return candidates;
 }
 
 /// @brief Creates a prefetcher with validated options and a prepared cache path.

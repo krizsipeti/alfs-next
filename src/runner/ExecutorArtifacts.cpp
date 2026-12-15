@@ -403,16 +403,22 @@ int curl_progress_callback(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
 
 /// @brief Determines whether a curl or HTTP failure is safe to retry.
 ///
+/// @details A 404 or 410 after a redirect is retried too: redirectors such as
+/// ftpmirror.gnu.org or downloads.sourceforge.net send each request to another
+/// mirror, and only the one they picked lacks the file.
+///
 /// @param code Curl result for the completed transfer.
 /// @param http_code HTTP response code, or zero when unavailable.
-/// @return True for rate limits, access challenges, server errors, and transient
-/// transport failures.
+/// @param redirected Whether the request was redirected to another URL.
+/// @return True for rate limits, access challenges, server errors, files missing
+/// on a redirected-to mirror, and transient transport failures.
 /// @throws None.
-bool is_retryable_curl_error(CURLcode code, long http_code)
+bool is_retryable_curl_error(CURLcode code, long http_code, bool redirected)
 {
     if (code == CURLE_HTTP_RETURNED_ERROR)
         return http_code == 403 || http_code == 408 || http_code == 429 ||
-               (http_code >= 500 && http_code <= 599);
+               (http_code >= 500 && http_code <= 599) ||
+               (redirected && (http_code == 404 || http_code == 410));
     return code == CURLE_COULDNT_RESOLVE_HOST || code == CURLE_COULDNT_CONNECT ||
            code == CURLE_PARTIAL_FILE || code == CURLE_OPERATION_TIMEDOUT ||
            code == CURLE_SSL_CONNECT_ERROR || code == CURLE_GOT_NOTHING ||
@@ -422,6 +428,209 @@ bool is_retryable_curl_error(CURLcode code, long http_code)
 void ensure_curl_initialized()
 {
     ensure_libcurl_initialized();
+}
+
+/// @brief User-Agents offered to servers: Wget, two browsers, and curl.
+constexpr std::array<const char *, 4> kDownloadUserAgents = {
+    "Wget/1.21.4", "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+    "curl/8.12.1"};
+
+/// @brief Outcome of one transfer attempt.
+struct TransferResult
+{
+    CURLcode code = CURLE_OK;
+    long http_code = 0;
+    /// @brief URL that answered, after redirects.
+    std::string served_url;
+    /// @brief Why the attempt failed; empty when the file was downloaded.
+    std::string error;
+    /// @brief Size of the downloaded file.
+    std::uintmax_t size = 0;
+};
+
+/// @brief Ends a progress line that a transfer left open.
+/// @param progress Progress state of the transfer.
+/// @throws None.
+void end_progress_line(const DownloadProgressState &progress)
+{
+    if (!progress.rendered_any)
+        return;
+    const std::scoped_lock lock(*progress.output_mutex);
+    std::cout << '\n';
+}
+
+/// @brief Counts a finished transfer and prints its completion line.
+/// @param progress Progress state of the transfer.
+/// @param size Size of the downloaded file.
+/// @throws None.
+void report_download_complete(const DownloadProgressState &progress, std::uintmax_t size)
+{
+    const std::scoped_lock lock(*progress.output_mutex);
+    const size_t completed = progress.completed_count->fetch_add(1, std::memory_order_relaxed) + 1;
+    if (progress.is_tty)
+        std::cout << "\r\033[K";
+    std::cout << "[FETCH] (" << completed << "/" << progress.total_count << ") " << progress.label
+              << ": 100% (" << format_byte_size(size) << ")\n"
+              << std::flush;
+}
+
+/// @brief Picks the User-Agent of the next attempt.
+///
+/// @param index Index of the current User-Agent in kDownloadUserAgents.
+/// @param http_code HTTP status of the failed attempt.
+/// @return After 403 or 429 the other browser; otherwise the next User-Agent in turn.
+/// @throws None.
+std::size_t next_user_agent(std::size_t index, long http_code)
+{
+    if (http_code == 403 || http_code == 429)
+        return index == 1 ? 2 : 1;
+    return (index + 1) % kDownloadUserAgents.size();
+}
+
+/// @brief Names the kind of a User-Agent for retry messages.
+/// @param index Index in kDownloadUserAgents.
+/// @return "Wget", "browser", or "curl".
+/// @throws None.
+std::string_view user_agent_profile(std::size_t index)
+{
+    if (index == 0)
+        return "Wget";
+    return index == 1 || index == 2 ? "browser" : "curl";
+}
+
+/// @brief Seconds to wait before the next attempt.
+///
+/// @param curl Handle of the failed transfer, for its Retry-After header.
+/// @param attempt Number of the failed attempt, from 1.
+/// @param http_code HTTP status of the failed attempt.
+/// @return 2, 5, 12, then 25 seconds, or a longer Retry-After (at most 60) on 429 and 503.
+/// @throws None.
+long long retry_delay_seconds(CURL *curl, int attempt, long http_code)
+{
+    static constexpr std::array<long long, 4> kBackoff{2, 5, 12, 25};
+    long long delay =
+        kBackoff.at(std::min(static_cast<std::size_t>(attempt - 1), kBackoff.size() - 1));
+    curl_off_t retry_after = 0;
+    if ((http_code == 429 || http_code == 503) &&
+        curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retry_after) == CURLE_OK && retry_after > 0)
+        delay = std::max(delay, std::clamp<long long>(static_cast<long long>(retry_after), 1, 60));
+    return delay;
+}
+
+/// @brief Sets the URL, time limits, User-Agent, and callbacks of a transfer.
+///
+/// @param curl Transfer handle.
+/// @param url URL to request.
+/// @param options Build options with the connect timeout.
+/// @param user_agent User-Agent header value.
+/// @param output File receiving the body.
+/// @param progress Progress state the callback updates.
+/// @param error_buffer Buffer of CURL_ERROR_SIZE bytes for curl's error text.
+/// @throws None.
+void configure_transfer(CURL *curl, const std::string &url, const BuildOptions &options,
+                        const char *user_agent, std::ofstream &output,
+                        DownloadProgressState &progress, char *error_buffer)
+{
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, options.download_timeout);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 45L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 900L);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, user_agent);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_callback);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &output);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_progress_callback);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progress);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, error_buffer);
+}
+
+/// @brief Runs one transfer into the temporary file and checks what arrived.
+///
+/// @param curl Transfer handle.
+/// @param url URL to request.
+/// @param part_path Temporary destination.
+/// @param options Build options with the connect timeout.
+/// @param user_agent User-Agent header value.
+/// @param progress Progress state of the transfer.
+/// @return The result; its error is empty when a usable body arrived.
+/// @throws std::runtime_error If the temporary file cannot be opened or inspected.
+TransferResult perform_transfer(CURL *curl, const std::string &url,
+                                const std::filesystem::path &part_path, const BuildOptions &options,
+                                const char *user_agent, DownloadProgressState &progress)
+{
+    std::ofstream output(part_path, std::ios::binary | std::ios::trunc);
+    if (!output)
+    {
+        end_progress_line(progress);
+        throw std::runtime_error("Unable to open temporary download file " + part_path.string() +
+                                 ".");
+    }
+    std::array<char, CURL_ERROR_SIZE> error_buffer{};
+    progress.last_percent = -1;
+    progress.last_dlnow = -1;
+    configure_transfer(curl, url, options, user_agent, output, progress, error_buffer.data());
+    progress.last_live_log = std::chrono::steady_clock::now();
+
+    TransferResult result;
+    result.code = curl_easy_perform(curl);
+    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, nullptr);
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &result.http_code);
+    const char *effective_url = nullptr;
+    curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &effective_url);
+    result.served_url = effective_url == nullptr ? url : effective_url;
+    const char *content_type = nullptr;
+    curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &content_type);
+    output.close();
+    if (result.code == CURLE_OK && output)
+    {
+        if (reject_downloaded_body(part_path, progress.filename,
+                                   content_type == nullptr ? "" : content_type, result.code,
+                                   result.http_code, result.error))
+            return result;
+        std::error_code size_error;
+        result.size = std::filesystem::file_size(part_path, size_error);
+        if (size_error)
+        {
+            end_progress_line(progress);
+            throw std::runtime_error("Unable to inspect downloaded source file " +
+                                     part_path.string() + ": " + size_error.message());
+        }
+        return result;
+    }
+    if (result.code == CURLE_OK)
+        result.error = "Failed while writing downloaded file " + part_path.string();
+    else
+        result.error =
+            error_buffer[0] != '\0' ? error_buffer.data() : curl_easy_strerror(result.code);
+    return result;
+}
+
+/// @brief Prints why a transfer is retried and when.
+///
+/// @param progress Progress state of the transfer, for its file name and output mutex.
+/// @param result Failed attempt.
+/// @param redirected Whether the request was redirected; the mirror is named then.
+/// @param delay Seconds until the next attempt.
+/// @param attempt_text Attempt count and User-Agent of the next attempt.
+/// @throws None.
+void announce_retry(const DownloadProgressState &progress, const TransferResult &result,
+                    bool redirected, long long delay, std::string_view attempt_text)
+{
+    std::string reason = result.http_code > 0 && result.code != CURLE_GOT_NOTHING
+                             ? "HTTP " + std::to_string(result.http_code)
+                             : result.error;
+    if (redirected)
+        reason.append(" from ").append(result.served_url);
+    const std::scoped_lock lock(*progress.output_mutex);
+    std::cout << "[FETCH] Retrying " << progress.filename << " after " << reason << " in " << delay
+              << "s " << attempt_text << "...\n"
+              << std::flush;
 }
 
 /// @brief Downloads one source artifact from a candidate URL with bounded retries.
@@ -434,12 +643,13 @@ void ensure_curl_initialized()
 /// @param completed_count Atomic counter for artifacts whose transfers completed.
 /// @param total_count Total number of missing artifacts in the download batch.
 /// @param options Build options with the retry count and connect timeout.
-/// @return None.
-/// @throws std::runtime_error If the transfer or temporary-file operation fails.
-void download_artifact(const core::PackageNode &node, const core::SourceArtifact &artifact,
-                       const std::string &url, const std::filesystem::path &part_path,
-                       std::mutex &output_mutex, std::atomic_size_t &completed_count,
-                       size_t total_count, const BuildOptions &options)
+/// @return The URL that served the file, after any redirects.
+/// @throws std::runtime_error If the transfer or temporary-file operation fails;
+///         the message names the mirror a redirect led to.
+std::string download_artifact(const core::PackageNode &node, const core::SourceArtifact &artifact,
+                              const std::string &url, const std::filesystem::path &part_path,
+                              std::mutex &output_mutex, std::atomic_size_t &completed_count,
+                              size_t total_count, const BuildOptions &options)
 {
     ensure_curl_initialized();
 
@@ -455,196 +665,51 @@ void download_artifact(const core::PackageNode &node, const core::SourceArtifact
         render_download_progress(progress, 0, 0, true);
     else
     {
-        std::lock_guard lock(output_mutex);
-        const size_t completed = completed_count.load(std::memory_order_relaxed);
-        std::cout << "[FETCH] (" << completed << "/" << total_count << ") Downloading "
-                  << progress.label << "...\n"
+        const std::scoped_lock lock(output_mutex);
+        std::cout << "[FETCH] (" << completed_count.load(std::memory_order_relaxed) << "/"
+                  << total_count << ") Downloading " << progress.label << "...\n"
                   << std::flush;
     }
 
     const int max_attempts = std::max(0, options.download_retries) + 1;
-    // Waits before the 1st, 2nd, ... retry; later retries reuse the last wait.
-    static constexpr std::array<long long, 4> retry_backoff_seconds{2, 5, 12, 25};
-    static constexpr std::array<std::string_view, 4> user_agents = {
-        "Wget/1.21.4", "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0",
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
-        "curl/8.12.1"};
     std::size_t user_agent_index = 0;
-    CURLcode last_code = CURLE_OK;
-    long last_http_code = 0;
-    std::string last_error;
-
+    TransferResult result;
     for (int attempt = 1; attempt <= max_attempts; ++attempt)
     {
-        std::ofstream output(part_path, std::ios::binary | std::ios::trunc);
-        if (!output)
-        {
-            if (progress.rendered_any)
-            {
-                std::lock_guard lock(output_mutex);
-                std::cout << '\n';
-            }
-            throw std::runtime_error("Unable to open temporary download file " +
-                                     part_path.string() + ".");
-        }
-
-        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(),
-                                                                 curl_easy_cleanup);
+        const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(),
+                                                                       curl_easy_cleanup);
         if (!curl)
         {
-            if (progress.rendered_any)
-            {
-                std::lock_guard lock(output_mutex);
-                std::cout << '\n';
-            }
+            end_progress_line(progress);
             throw std::runtime_error("Unable to allocate curl transfer handle.");
         }
-
-        std::array<char, CURL_ERROR_SIZE> error_buffer{};
-        progress.last_percent = -1;
-        progress.last_dlnow = -1;
-
-        curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
-        curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
-        curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, options.download_timeout);
-        curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_LIMIT, 1024L);
-        curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_TIME, 45L);
-        curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 900L);
-        curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, user_agents[user_agent_index].data());
-        curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, curl_write_callback);
-        curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &output);
-        curl_easy_setopt(curl.get(), CURLOPT_XFERINFOFUNCTION, curl_progress_callback);
-        curl_easy_setopt(curl.get(), CURLOPT_XFERINFODATA, &progress);
-        curl_easy_setopt(curl.get(), CURLOPT_NOPROGRESS, 0L);
-        curl_easy_setopt(curl.get(), CURLOPT_ERRORBUFFER, error_buffer.data());
-
-        progress.last_live_log = std::chrono::steady_clock::now();
-        last_code = curl_easy_perform(curl.get());
-        last_http_code = 0;
-        curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &last_http_code);
-        const char *content_type = nullptr;
-        curl_easy_getinfo(curl.get(), CURLINFO_CONTENT_TYPE, &content_type);
-        output.close();
-        bool rejected_body = false;
-        if (last_code == CURLE_OK && output)
-            rejected_body = reject_downloaded_body(part_path, artifact.filename,
-                                                   content_type == nullptr ? "" : content_type,
-                                                   last_code, last_http_code, last_error);
-
-        if (last_code == CURLE_OK && output)
+        result = perform_transfer(curl.get(), url, part_path, options,
+                                  kDownloadUserAgents.at(user_agent_index), progress);
+        if (result.error.empty())
         {
-            std::error_code size_error;
-            const auto final_size = std::filesystem::file_size(part_path, size_error);
-            if (size_error)
-            {
-                if (progress.rendered_any)
-                {
-                    std::lock_guard lock(output_mutex);
-                    std::cout << '\n';
-                }
-                throw std::runtime_error("Unable to inspect downloaded source file " +
-                                         part_path.string() + ": " + size_error.message());
-            }
-            if (progress.is_tty)
-            {
-                std::lock_guard lock(output_mutex);
-                const size_t completed =
-                    completed_count.fetch_add(1, std::memory_order_relaxed) + 1;
-                std::cout << "\r\033[K";
-                std::cout << "[FETCH] (" << completed << "/" << total_count << ") "
-                          << progress.label << ": 100% (" << format_byte_size(final_size) << ")\n"
-                          << std::flush;
-            }
-            else
-            {
-                std::lock_guard lock(output_mutex);
-                const size_t completed =
-                    completed_count.fetch_add(1, std::memory_order_relaxed) + 1;
-                std::cout << "[FETCH] (" << completed << "/" << total_count << ") "
-                          << progress.label << ": 100% (" << format_byte_size(final_size) << ")\n"
-                          << std::flush;
-            }
-            return;
+            report_download_complete(progress, result.size);
+            return result.served_url;
         }
+        const bool redirected = result.served_url != url;
+        if (attempt >= max_attempts ||
+            !is_retryable_curl_error(result.code, result.http_code, redirected))
+            break;
 
-        if (!rejected_body)
-        {
-            if (last_code == CURLE_OK && !output)
-                last_error = "Failed while writing downloaded file " + part_path.string();
-            else if (error_buffer[0] != '\0')
-                last_error = error_buffer.data();
-            else
-                last_error = curl_easy_strerror(last_code);
-        }
-
-        if (attempt < max_attempts && is_retryable_curl_error(last_code, last_http_code))
-        {
-            long long retry_delay = retry_backoff_seconds[std::min(
-                static_cast<std::size_t>(attempt - 1), retry_backoff_seconds.size() - 1)];
-            if (last_http_code == 429 || last_http_code == 503)
-            {
-                curl_off_t retry_after = 0;
-                if (curl_easy_getinfo(curl.get(), CURLINFO_RETRY_AFTER, &retry_after) == CURLE_OK &&
-                    retry_after > 0)
-                {
-                    const long long bounded_retry_after =
-                        std::clamp<long long>(static_cast<long long>(retry_after), 1LL, 60LL);
-                    retry_delay = std::max(retry_delay, bounded_retry_after);
-                }
-            }
-
-            if (last_http_code == 403 || last_http_code == 429)
-            {
-                if (user_agent_index == 0)
-                {
-                    user_agent_index = 1;
-                }
-                else if (user_agent_index == 1)
-                {
-                    user_agent_index = 2;
-                }
-                else
-                {
-                    user_agent_index = 1;
-                }
-            }
-            else
-            {
-                user_agent_index = (user_agent_index + 1) % user_agents.size();
-            }
-
-            const std::string_view user_agent_profile =
-                user_agent_index == 1 || user_agent_index == 2
-                    ? "browser"
-                    : (user_agent_index == 0 ? "Wget" : "curl");
-            const std::string retry_reason = last_http_code > 0 && last_code != CURLE_GOT_NOTHING
-                                                 ? "HTTP " + std::to_string(last_http_code)
-                                                 : last_error;
-            {
-                std::lock_guard lock(output_mutex);
-                std::cout << "[FETCH] Retrying " << artifact.filename << " after " << retry_reason
-                          << " in " << retry_delay << "s (attempt " << attempt << "/"
-                          << max_attempts << "), using " << user_agent_profile << " User-Agent...\n"
-                          << std::flush;
-            }
-            std::this_thread::sleep_for(std::chrono::seconds(retry_delay));
-            continue;
-        }
-        break;
+        const long long delay = retry_delay_seconds(curl.get(), attempt, result.http_code);
+        user_agent_index = next_user_agent(user_agent_index, result.http_code);
+        announce_retry(progress, result, redirected, delay,
+                       "(attempt " + std::to_string(attempt) + "/" + std::to_string(max_attempts) +
+                           "), using " + std::string(user_agent_profile(user_agent_index)) +
+                           " User-Agent");
+        std::this_thread::sleep_for(std::chrono::seconds(delay));
     }
 
-    if (progress.rendered_any)
-    {
-        std::lock_guard lock(output_mutex);
-        std::cout << '\n';
-    }
-
+    end_progress_line(progress);
     std::error_code remove_error;
     std::filesystem::remove(part_path, remove_error);
-    throw std::runtime_error("Unable to download " + artifact.filename + ": " + last_error + ".");
+    if (result.served_url != url)
+        result.error.append(" (served by ").append(result.served_url).append(")");
+    throw std::runtime_error("Unable to download " + artifact.filename + ": " + result.error + ".");
 }
 
 /// @brief Normalizes a package or archive name for primary-source matching.
@@ -892,15 +957,135 @@ bool use_cached_source(const std::string &filename,
     return true;
 }
 
-/// @brief Downloads one artifact, trying each mirror and then upstream until a file is usable.
+/// @brief Outcome of one download from one candidate URL.
+struct CandidateOutcome
+{
+    /// @brief URL that served the file after redirects; the candidate when unknown.
+    std::string served_url;
+    /// @brief Why the file is unusable; empty when it is usable.
+    std::string problem;
+};
+
+/// @brief Downloads an artifact from one URL and checks the file.
 ///
-/// @details A transfer that fails, delivers an empty body, or fails its checksum
-/// moves on to the next candidate URL. The usable file is copied into the
-/// download cache and renamed into the sources directory.
+/// @param batch Shared download state of the package.
+/// @param references Artifacts naming the file, with their checksums.
+/// @param url Candidate URL.
+/// @param part_path Temporary download path.
+/// @return Where the file came from and what is wrong with it, if anything.
+/// @throws None; download failures become the outcome's problem.
+CandidateOutcome download_candidate(DownloadBatch &batch,
+                                    const std::vector<const core::SourceArtifact *> &references,
+                                    const std::string &url, const std::filesystem::path &part_path)
+{
+    const core::SourceArtifact &source = **std::ranges::find_if(
+        references, [](const core::SourceArtifact *artifact) { return !artifact->url.empty(); });
+    CandidateOutcome outcome{.served_url = url, .problem = {}};
+    try
+    {
+        outcome.served_url =
+            download_artifact(batch.node, source, url, part_path, batch.output_mutex,
+                              batch.completed, batch.total, batch.options);
+        outcome.problem = source_file_problem(references, part_path);
+    }
+    catch (const std::runtime_error &error)
+    {
+        outcome.problem = error.what();
+    }
+    return outcome;
+}
+
+/// @brief Copies a usable download into the cache and moves it into the sources directory.
 ///
 /// @param batch Shared download state of the package.
 /// @param filename Artifact file name.
-/// @throws std::runtime_error Naming every candidate's failure when none was usable.
+/// @param part_path Checked temporary download.
+/// @throws std::runtime_error If the file cannot be renamed into place.
+void place_download(const DownloadBatch &batch, const std::string &filename,
+                    const std::filesystem::path &part_path)
+{
+    if (!batch.options.cache_dir.empty())
+    {
+        const std::filesystem::path cache_path = batch.options.cache_dir / filename;
+        copy_file_atomically(part_path, cache_path, unique_cache_temporary_path(cache_path));
+    }
+    std::error_code rename_error;
+    std::filesystem::rename(part_path, batch.options.sources_dir / filename, rename_error);
+    if (rename_error)
+        throw std::runtime_error("Unable to place downloaded source " + filename + ": " +
+                                 rename_error.message());
+}
+
+/// @brief Tries every candidate URL once, in order, until one gives a usable file.
+///
+/// @details A redirected request that delivers a bad file (wrong checksum, empty)
+/// is asked again, up to `download_retries` times: the redirector picks another
+/// mirror for the next request.
+///
+/// @param batch Shared download state of the package.
+/// @param filename Artifact file name.
+/// @param urls Candidate URLs, mirrors first.
+/// @param failures Receives "url: problem" for each candidate that failed.
+/// @return True when the file was placed in the sources directory.
+/// @throws std::runtime_error If a usable file cannot be placed.
+bool try_candidate_urls(DownloadBatch &batch, const std::string &filename,
+                        const std::vector<std::string> &urls, std::string &failures)
+{
+    const auto &references = batch.references.at(filename);
+    const std::filesystem::path part_path =
+        (batch.options.sources_dir / filename).string() + ".part";
+    for (const std::string &url : urls)
+    {
+        CandidateOutcome outcome;
+        for (int attempt = 0;; ++attempt)
+        {
+            outcome = download_candidate(batch, references, url, part_path);
+            if (outcome.problem.empty())
+            {
+                place_download(batch, filename, part_path);
+                return true;
+            }
+            std::error_code remove_error;
+            std::filesystem::remove(part_path, remove_error);
+            if (outcome.served_url == url || attempt >= batch.options.download_retries)
+                break;
+            const std::scoped_lock lock(batch.output_mutex);
+            std::cout << "[FETCH] " << filename << " from mirror " << outcome.served_url
+                      << " is unusable (" << outcome.problem << "); asking " << url
+                      << " for another mirror\n"
+                      << std::flush;
+        }
+        // A failed transfer keeps the candidate URL; its error names the mirror already.
+        if (outcome.served_url != url)
+            outcome.problem.append(" (served by ").append(outcome.served_url).append(")");
+        failures.append(failures.empty() ? "" : "; ")
+            .append(url)
+            .append(": ")
+            .append(outcome.problem);
+        if (&url != &urls.back())
+        {
+            const std::scoped_lock lock(batch.output_mutex);
+            std::cout << "[FETCH] " << filename << " from " << url << " is unusable ("
+                      << outcome.problem << "); trying the next URL\n"
+                      << std::flush;
+        }
+    }
+    return false;
+}
+
+/// @brief Downloads one artifact, trying each mirror and then upstream until a file is usable.
+///
+/// @details A transfer that fails, delivers an empty body, or fails its checksum
+/// moves on to the next candidate URL. When every URL failed and one of them is
+/// HTTP(S), all of them are tried again after `download_round_wait` seconds and
+/// once more after three times that, so a server or mirror outage of a few
+/// minutes does not fail the build. The usable file is copied into the download
+/// cache and renamed into the sources directory.
+///
+/// @param batch Shared download state of the package.
+/// @param filename Artifact file name.
+/// @throws std::runtime_error Naming every candidate's failure in the last round when none was
+///         usable.
 void fetch_missing_artifact(DownloadBatch &batch, const std::string &filename)
 {
     const auto &references = batch.references.at(filename);
@@ -908,49 +1093,29 @@ void fetch_missing_artifact(DownloadBatch &batch, const std::string &filename)
                                              { return !artifact->url.empty(); });
     if (source == references.end())
         throw std::runtime_error("Missing source file with no download URL: " + filename);
-    const std::filesystem::path destination = batch.options.sources_dir / filename;
-    const std::filesystem::path part_path = destination.string() + ".part";
     const std::vector<std::string> urls =
         resolve_artifact_urls((*source)->url, batch.options.mirrors);
+    const bool network =
+        std::ranges::any_of(urls, [](const std::string &url)
+                            { return url.starts_with("http://") || url.starts_with("https://"); });
+    const int rounds = network && batch.options.download_retries > 0 ? 3 : 1;
     std::string failures;
-    for (const std::string &url : urls)
+    for (int round = 1;; ++round)
     {
-        std::string problem;
-        try
-        {
-            download_artifact(batch.node, **source, url, part_path, batch.output_mutex,
-                              batch.completed, batch.total, batch.options);
-            problem = source_file_problem(references, part_path);
-        }
-        catch (const std::runtime_error &error)
-        {
-            problem = error.what();
-        }
-        if (problem.empty())
-        {
-            if (!batch.options.cache_dir.empty())
-            {
-                const std::filesystem::path cache_path = batch.options.cache_dir / filename;
-                copy_file_atomically(part_path, cache_path,
-                                     unique_cache_temporary_path(cache_path));
-            }
-            std::error_code rename_error;
-            std::filesystem::rename(part_path, destination, rename_error);
-            if (rename_error)
-                throw std::runtime_error("Unable to place downloaded source " + filename + ": " +
-                                         rename_error.message());
+        failures.clear();
+        if (try_candidate_urls(batch, filename, urls, failures))
             return;
-        }
-        std::error_code remove_error;
-        std::filesystem::remove(part_path, remove_error);
-        failures.append(failures.empty() ? "" : "; ").append(url).append(": ").append(problem);
-        if (&url != &urls.back())
+        if (round >= rounds)
+            break;
+        const long wait = std::max(0L, batch.options.download_round_wait) * (round == 1 ? 1 : 3);
         {
             const std::scoped_lock lock(batch.output_mutex);
-            std::cout << "[FETCH] " << filename << " from " << url << " is unusable (" << problem
-                      << "); trying the next URL\n"
+            std::cout << "[FETCH] No URL gave a usable " << filename
+                      << "; trying them all again in " << wait << "s (round " << round + 1 << "/"
+                      << rounds << ")\n"
                       << std::flush;
         }
+        std::this_thread::sleep_for(std::chrono::seconds(wait));
     }
     throw std::runtime_error("No usable download for " + filename + " (" + failures + ").");
 }

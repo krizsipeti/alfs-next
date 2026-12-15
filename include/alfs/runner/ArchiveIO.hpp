@@ -138,6 +138,19 @@ struct ArchiveMemberInfo
 /// @throws std::runtime_error If the archive cannot be read.
 [[nodiscard]] std::vector<ArchiveMemberInfo> list_archive(const std::filesystem::path &archive);
 
+/// @brief Finds the one directory every member of an archive lies in.
+///
+/// @details Leading `./` is ignored, and so are members that only name the
+/// archive root (`./`). A member directly at the top (a file, or a second top
+/// directory) means the archive has no single top directory, as
+/// `docbook-xml-4.5.zip` has (DTD files next to an `ent/` directory).
+///
+/// @param members Members as `list_archive` returns them.
+/// @return The top directory's name, or no value.
+/// @throws None.
+[[nodiscard]] std::optional<std::string>
+single_top_directory(const std::vector<ArchiveMemberInfo> &members);
+
 /// @brief Reads the content of one regular member.
 /// @param archive Archive file.
 /// @param name Member name as listed ("./usr/bin/foo").

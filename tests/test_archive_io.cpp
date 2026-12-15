@@ -270,6 +270,26 @@ int main()
 
     ::chmod((tree / "usr/libexec/helper").c_str(), 0600);
     fs::remove_all(root);
+    {
+        const auto member = [](std::string name, char type)
+        {
+            ArchiveMemberInfo info;
+            info.name = std::move(name);
+            info.type = type;
+            return info;
+        };
+        require(single_top_directory({member("./", 'd'), member("./pkg-1.0/", 'd'),
+                                      member("./pkg-1.0/README", 'f')}) == "pkg-1.0",
+                "Members under one directory should name it as the top directory");
+        require(single_top_directory({member("pkg-1.0/src/a.c", 'f')}) == "pkg-1.0",
+                "A top directory without its own member should still be found");
+        require(!single_top_directory({member("catalog.xml", 'f'), member("ent/", 'd'),
+                                       member("ent/isoamsa.ent", 'f')}),
+                "A file at the top should leave no single top directory");
+        require(!single_top_directory({member("a/", 'd'), member("b/x", 'f')}),
+                "Two top directories should leave no single top directory");
+        require(!single_top_directory({}), "An empty archive has no top directory");
+    }
     std::cout << "Archive I/O test passed!\n";
     return 0;
 }

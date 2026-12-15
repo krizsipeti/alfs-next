@@ -203,11 +203,40 @@ std::vector<std::filesystem::path> subdirectories(const std::filesystem::path &d
     return result;
 }
 
+/// @brief Extracts an archive without a single top directory into a directory of its own.
+/// @param archive_path Archive in the sources directory.
+/// @param tree Directory to create and extract into.
+/// @return @p tree.
+/// @throws std::runtime_error If the directory cannot be created or extraction fails.
+std::filesystem::path extract_into_own_directory(const std::filesystem::path &archive_path,
+                                                 const std::filesystem::path &tree)
+{
+    std::error_code error;
+    std::filesystem::remove_all(tree, error);
+    if (!std::filesystem::create_directory(tree, error) && error)
+        throw std::runtime_error("Unable to create source tree " + tree.string() + ": " +
+                                 error.message());
+    try
+    {
+        extract_archive(archive_path, tree);
+    }
+    catch (const std::exception &extract_error)
+    {
+        throw std::runtime_error("Unable to extract " + archive_path.filename().string() + ": " +
+                                 extract_error.what());
+    }
+    return tree;
+}
+
 /// @brief Replaces any leftover source trees with a fresh extraction of an archive.
+///
+/// @details An archive without a single top directory (files at its top, like
+/// `docbook-xml-4.5.zip`) is extracted into a directory named after the
+/// archive (`detail::archive_stem`), as the book's "use unzip" note does.
 ///
 /// @param sources_dir Host sources directory.
 /// @param archive Primary source archive of the package.
-/// @return The single top-level directory the archive created.
+/// @return The source tree: the archive's top directory or the created one.
 /// @throws std::runtime_error If cleanup or extraction fails, or the archive
 ///         does not create exactly one top-level directory.
 std::filesystem::path extract_fresh_source_tree(const std::filesystem::path &sources_dir,
@@ -224,6 +253,20 @@ std::filesystem::path extract_fresh_source_tree(const std::filesystem::path &sou
         }
     }
 
+    const std::filesystem::path archive_path = sources_dir / archive.filename;
+    std::optional<std::string> top;
+    try
+    {
+        top = single_top_directory(list_archive(archive_path));
+    }
+    catch (const std::exception &error)
+    {
+        throw std::runtime_error("Unable to read " + archive.filename + ": " + error.what());
+    }
+    if (!top)
+        return extract_into_own_directory(archive_path,
+                                          sources_dir / detail::archive_stem(archive.filename));
+
     std::set<std::string> existing_entries;
     for (const auto &entry : std::filesystem::directory_iterator(sources_dir))
     {
@@ -231,7 +274,7 @@ std::filesystem::path extract_fresh_source_tree(const std::filesystem::path &sou
     }
     try
     {
-        extract_archive(sources_dir / archive.filename, sources_dir);
+        extract_archive(archive_path, sources_dir);
     }
     catch (const std::exception &error)
     {

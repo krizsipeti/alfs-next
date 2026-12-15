@@ -487,6 +487,29 @@ std::vector<ArchiveMemberInfo> list_archive(const std::filesystem::path &archive
     return members;
 }
 
+std::optional<std::string> single_top_directory(const std::vector<ArchiveMemberInfo> &members)
+{
+    std::optional<std::string> top;
+    for (const ArchiveMemberInfo &member : members)
+    {
+        std::string_view name = member.name;
+        while (name.starts_with("./"))
+            name.remove_prefix(2);
+        if (name.empty() || name == ".")
+            continue;
+        const std::size_t slash = name.find('/');
+        // A member at the top level that is not a directory leaves no single top.
+        const bool nested = slash != std::string_view::npos && slash + 1 < name.size();
+        if (!nested && member.type != 'd')
+            return std::nullopt;
+        const std::string first(name.substr(0, slash));
+        if (top && *top != first)
+            return std::nullopt;
+        top = first;
+    }
+    return top;
+}
+
 std::optional<std::string> read_archive_member(const std::filesystem::path &archive,
                                                std::string_view name)
 {

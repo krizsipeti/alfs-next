@@ -12,6 +12,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -44,16 +45,26 @@ void require(bool condition, const char *message)
         throw std::runtime_error(message);
 }
 
-/// @brief Serves an HTML challenge followed by a valid archive over loopback HTTP.
-class OneRetryHttpServer
+/// @brief One response of a ScriptedHttpServer.
+struct ScriptedResponse
+{
+    /// @brief Status code and reason, such as "302 Found".
+    std::string status = "200 OK";
+    /// @brief Extra header lines, each ending in CRLF.
+    std::string headers;
+    std::string body;
+};
+
+/// @brief Answers loopback HTTP requests with a fixed list of responses, in order.
+class ScriptedHttpServer
 {
 public:
-    /// @brief Opens an ephemeral loopback port and starts the two-response server.
+    /// @brief Opens an ephemeral loopback port and starts serving the responses.
     ///
-    /// @param archive_payload Valid archive bytes returned after the challenge response.
+    /// @param responses One response per expected request, in request order.
     /// @throws std::runtime_error If the listener cannot be created or bound.
-    explicit OneRetryHttpServer(std::string archive_payload)
-        : archive_payload_(std::move(archive_payload))
+    explicit ScriptedHttpServer(std::vector<ScriptedResponse> responses)
+        : responses_(std::move(responses))
     {
         listener_ = socket(AF_INET, SOCK_STREAM, 0);
         if (listener_ < 0)
@@ -92,10 +103,15 @@ public:
         }
     }
 
+    ScriptedHttpServer(const ScriptedHttpServer &) = delete;
+    ScriptedHttpServer &operator=(const ScriptedHttpServer &) = delete;
+    ScriptedHttpServer(ScriptedHttpServer &&) = delete;
+    ScriptedHttpServer &operator=(ScriptedHttpServer &&) = delete;
+
     /// @brief Stops the listener and joins its worker thread.
     ///
     /// @throws None.
-    ~OneRetryHttpServer()
+    ~ScriptedHttpServer()
     {
         if (worker_.joinable())
         {
@@ -108,14 +124,21 @@ public:
         }
     }
 
-    /// @brief Returns the loopback URL served by this test fixture.
+    /// @brief Returns a loopback URL served by this test fixture.
     ///
+    /// @param path Absolute URL path, such as "/source.tar.gz".
     /// @return HTTP URL for the fixture's ephemeral port.
     /// @throws None.
-    [[nodiscard]] std::string url() const
+    [[nodiscard]] std::string url(std::string_view path) const
     {
-        return "http://127.0.0.1:" + std::to_string(port_) + "/challenge.tar.gz";
+        return "http://127.0.0.1:" + std::to_string(port_) + std::string(path);
     }
+
+    /// @brief Returns the request paths observed by the server.
+    ///
+    /// @return Paths in request order; valid to inspect after joining the worker.
+    /// @throws None.
+    [[nodiscard]] const std::vector<std::string> &paths() const { return paths_; }
 
     /// @brief Returns the User-Agent headers observed by the server.
     ///
@@ -123,7 +146,7 @@ public:
     /// @throws None.
     [[nodiscard]] const std::vector<std::string> &user_agents() const { return user_agents_; }
 
-    /// @brief Waits for both requests and rethrows any server-side failure.
+    /// @brief Waits for every scripted request and rethrows any server-side failure.
     ///
     /// @throws std::runtime_error If an expected request or response fails.
     void join_and_rethrow()
@@ -139,7 +162,7 @@ public:
     }
 
 private:
-    /// @brief Handles the challenge response and the subsequent archive response.
+    /// @brief Answers one request per scripted response.
     ///
     /// @return None.
     /// @throws std::runtime_error If request handling or response transmission fails.
@@ -147,7 +170,7 @@ private:
     {
         try
         {
-            for (std::size_t request_index = 0; request_index < 2; ++request_index)
+            for (const ScriptedResponse &response : responses_)
             {
                 pollfd listener_poll{listener_, POLLIN, 0};
                 const int ready = poll(&listener_poll, 1, 10000);
@@ -179,6 +202,9 @@ private:
                         request.append(buffer.data(), static_cast<std::size_t>(received));
                     }
 
+                    const std::size_t path_start = request.find(' ') + 1;
+                    paths_.push_back(
+                        request.substr(path_start, request.find(' ', path_start) - path_start));
                     constexpr std::string_view user_agent_header = "User-Agent: ";
                     const std::size_t user_agent_start = request.find(user_agent_header);
                     if (user_agent_start == std::string::npos)
@@ -189,14 +215,12 @@ private:
                     const std::size_t value_end = request.find("\r\n", value_start);
                     user_agents_.push_back(request.substr(value_start, value_end - value_start));
 
-                    const std::string_view body =
-                        request_index == 0 ? "<!DOCTYPE html><html><body>Challenge</body></html>"
-                                           : std::string_view(archive_payload_);
-                    const std::string headers = "HTTP/1.1 200 OK\r\n"
-                                                "Content-Type: application/octet-stream\r\n"
-                                                "Content-Length: " +
-                                                std::to_string(body.size()) +
-                                                "\r\nConnection: close\r\n\r\n";
+                    const std::string_view body = response.body;
+                    const std::string headers =
+                        "HTTP/1.1 " + response.status + "\r\n" + response.headers +
+                        "Content-Type: application/octet-stream\r\n"
+                        "Content-Length: " +
+                        std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n";
                     const auto send_all = [client](std::string_view data)
                     {
                         std::size_t sent = 0;
@@ -230,9 +254,10 @@ private:
 
     int listener_ = -1;
     std::uint16_t port_ = 0;
-    std::string archive_payload_;
+    std::vector<ScriptedResponse> responses_;
     std::thread worker_;
     std::vector<std::string> user_agents_;
+    std::vector<std::string> paths_;
     std::exception_ptr server_error_;
 };
 
@@ -565,6 +590,127 @@ bool run_quiet(const fs::path &root, const alfs::core::PackageNode &node,
     return succeeded;
 }
 
+/// @brief Downloads one text source through a scripted server and captures the output.
+///
+/// @param root Build directory of the case.
+/// @param server Server answering the requests.
+/// @param round_wait Seconds between rounds over every URL.
+/// @param output Receives everything the build printed.
+/// @return Whether the build succeeded.
+/// @throws std::runtime_error If the server failed.
+bool fetch_from_script(const fs::path &root, ScriptedHttpServer &server, long round_wait,
+                       std::string &output)
+{
+    auto package = make_host_package("test:mirror-source");
+    package.artifacts.push_back(
+        {server.url("/redirect/mirror-source.txt"), "mirror-source.txt", "sha256",
+         "e83770d0d7c85c3c5c01d49cb4dfe252d7abc2a3616867f388bbc87f978b52e3", false});
+    package.steps.push_back(
+        {alfs::core::CommandRole::Build, {"test -s \"$LFS/sources/mirror-source.txt\""}, false});
+    alfs::runner::BuildOptions options;
+    options.download_retries = 1;
+    options.download_round_wait = round_wait;
+    const std::ostringstream captured;
+    std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
+    bool succeeded = false;
+    try
+    {
+        succeeded = run_plan_with_options(root, make_plan(package), options);
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original);
+        throw;
+    }
+    std::cout.rdbuf(original);
+    output = captured.str();
+    server.join_and_rethrow();
+    return succeeded;
+}
+
+/// @brief Checks the retries that make a redirector's broken mirror survivable.
+///
+/// @details A redirector (ftpmirror.gnu.org, downloads.sourceforge.net) sends
+/// each request to another mirror. A 404 or a file with the wrong checksum from
+/// the mirror it picked must lead to asking the redirector again, and a URL that
+/// failed must be tried again in a later round.
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If a broken mirror or a short outage fails the download.
+void test_mirror_redirect_retries(const fs::path &test_root)
+{
+    const std::string good = "mirror source\n";
+    const auto redirect = [](std::string_view mirror)
+    {
+        return ScriptedResponse{.status = "302 Found",
+                                .headers =
+                                    "Location: /" + std::string(mirror) + "/mirror-source.txt\r\n"};
+    };
+    std::string output;
+
+    ScriptedHttpServer missing(
+        {redirect("a"), {.status = "404 Not Found"}, redirect("b"), {.body = good}});
+    require(fetch_from_script(test_root / "mirror-404", missing, 0, output),
+            "A file missing on the redirected-to mirror should be asked for again");
+    require(missing.paths() ==
+                std::vector<std::string>{"/redirect/mirror-source.txt", "/a/mirror-source.txt",
+                                         "/redirect/mirror-source.txt", "/b/mirror-source.txt"},
+            "The second request should reach another mirror");
+    require(output.find("after HTTP 404 from " + missing.url("/a/mirror-source.txt")) !=
+                std::string::npos,
+            "The retry message should name the mirror that lacked the file");
+
+    ScriptedHttpServer corrupt({redirect("a"), {.body = "stale\n"}, redirect("b"), {.body = good}});
+    require(fetch_from_script(test_root / "mirror-checksum", corrupt, 0, output),
+            "A wrong file from the redirected-to mirror should be asked for again");
+    require(output.find("from mirror " + corrupt.url("/a/mirror-source.txt") +
+                        " is unusable (checksum mismatch") != std::string::npos,
+            "The output should name the mirror that sent the wrong file");
+
+    ScriptedHttpServer outage({{.status = "404 Not Found"}, {.body = good}});
+    require(fetch_from_script(test_root / "round", outage, 0, output),
+            "A URL that failed should be tried again in the next round");
+    require(output.find("trying them all again in 0s (round 2/3)") != std::string::npos,
+            "The output should announce the next round");
+}
+
+/// @brief Checks that a zip without a single top directory is extracted into a directory of its
+/// own.
+///
+/// @details Like `docbook-xml-4.5.zip`: files at the top next to one `ent/`
+/// directory. The commands must run in `sources/<archive stem>`, not in `ent/`
+/// and not in `sources/`.
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If the archive is not extracted where the book expects it.
+void test_flat_zip_source(const fs::path &test_root)
+{
+    const fs::path root = test_root / "flat-zip";
+    const fs::path sources = root / "rootfs" / "sources";
+    const fs::path content = root / "content";
+    fs::create_directories(content / "ent");
+    fs::create_directories(sources);
+    std::ofstream(content / "catalog.xml") << "<catalog/>\n";
+    std::ofstream(content / "ent" / "README") << "entities\n";
+    const std::string zip_command = "cd '" + content.string() + "' && python3 -m zipfile -c '" +
+                                    (sources / "flat-1.0.zip").string() + "' catalog.xml ent";
+    // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
+    require(std::system(zip_command.c_str()) == 0, "The test zip should be created");
+
+    auto package = make_host_package("test:flat");
+    package.artifacts.push_back({"", "flat-1.0.zip", "", "", false});
+    package.steps.push_back({alfs::core::CommandRole::Build,
+                             {"test -f catalog.xml && test -f ent/README && "
+                              "pwd > \"$LFS/flat-pwd\""},
+                             false});
+    require(run_plan(root, package), "A zip without a top directory should build");
+    std::ifstream pwd_file(root / "rootfs" / "flat-pwd");
+    std::string build_pwd;
+    std::getline(pwd_file, build_pwd);
+    require(build_pwd == (sources / "flat-1.0").string(),
+            "The commands should run in a directory named after the archive");
+}
+
 /// @brief Checks that empty source, cache, and download files never reach the checksum.
 ///
 /// @details An empty file in the sources directory and in the download cache is
@@ -785,8 +931,10 @@ int main()
     require(!valid_archive.empty(), "The HTTP retry fixture archive should not be empty");
 
     auto html_retry_package = make_host_package("test:html-challenge-retry");
-    OneRetryHttpServer html_server(valid_archive);
-    html_retry_package.artifacts.push_back({html_server.url(), "challenge.tar.gz", "", "", false});
+    ScriptedHttpServer html_server(
+        {{.body = "<!DOCTYPE html><html><body>Challenge</body></html>"}, {.body = valid_archive}});
+    html_retry_package.artifacts.push_back(
+        {html_server.url("/challenge.tar.gz"), "challenge.tar.gz", "", "", false});
     html_retry_package.steps.push_back({alfs::core::CommandRole::Build,
                                         {"test -f README && touch \"$LFS/html-retry-succeeded\""},
                                         false});
@@ -2038,6 +2186,8 @@ int main()
     test_optional_debug_symbol_stripping(temp_root);
     test_temp_system_snapshot_after_chroot_setup(temp_root);
     test_zero_byte_sources(temp_root);
+    test_flat_zip_source(temp_root);
+    test_mirror_redirect_retries(temp_root);
     test_rejected_download_content(temp_root);
 
     fs::remove_all(temp_root);
