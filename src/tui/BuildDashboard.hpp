@@ -1,9 +1,11 @@
 #pragma once
 // Internal to src/tui: the live dashboard of a `build` run on the Commands tab.
 #include "alfs/runner/BuildMonitor.hpp"
+#include "alfs/tui/LogViewer.hpp"
 
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/box.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -41,7 +43,10 @@ enum class DashboardAction : std::uint8_t
 /// @details `start` runs `alfs-builder --events <log dir>/events.jsonl build ...`
 /// detached (`runner::start_detached`), so closing the menu does not stop it;
 /// the dashboard only follows the event file (`runner::BuildMonitor`) and the
-/// package logs. `attach` follows a build that was started earlier, also one
+/// package logs. The log pane is a `LogViewer` over the focused package's log
+/// (or `build-output.log`): `Tab` moves the keyboard between the package list
+/// and the log pane, `Enter` on the list opens the log full-width, and `Esc`
+/// goes back to the list. `attach` follows a build that was started earlier, also one
 /// started from a terminal with the same `--events` file. While a build runs,
 /// a timer asks for a redraw twice a second. Stop sends `SIGINT` to the
 /// build's process group (a second Stop sends `SIGTERM`), Stop after package
@@ -117,6 +122,11 @@ public:
     /// @throws None.
     [[nodiscard]] std::vector<std::pair<std::string, std::string>> key_hints() const;
 
+    /// @brief Tells whether the log pane's search prompt takes the typed keys.
+    /// @return True while the prompt is open.
+    /// @throws None.
+    [[nodiscard]] bool log_prompting() const;
+
 private:
     void stop();
     void stop_after_package();
@@ -126,7 +136,9 @@ private:
     [[nodiscard]] std::filesystem::path log_to_show() const;
     ftxui::Element render_header() const;
     ftxui::Element render_packages(int rows) const;
-    ftxui::Element render_log(int rows) const;
+    ftxui::Element render_log(int rows);
+    bool handle_log_event(const ftxui::Event &event);
+    bool handle_mouse(const ftxui::Event &event);
     ftxui::Element render_footer() const;
 
     std::filesystem::path log_dir_;
@@ -139,15 +151,14 @@ private:
     /// @brief Package row chosen with the arrows; empty follows the current package.
     std::optional<std::size_t> cursor_;
     std::string message_;
+    /// @brief Log pane: its view, whether it has the keyboard, and whether it fills the width.
+    LogViewer log_viewer_;
+    bool log_focused_ = false;
+    bool log_full_ = false;
+    /// @brief Screen areas of the two columns at the last render (for the mouse wheel).
+    ftxui::Box packages_box_;
+    ftxui::Box log_box_;
     std::jthread timer_;
 };
-
-/// @brief Reads the last lines of a text file.
-/// @param path File.
-/// @param count Lines wanted.
-/// @return Up to @p count sanitized lines (control sequences removed), oldest first.
-/// @throws None. An unreadable file gives no lines.
-[[nodiscard]] std::vector<std::string> read_log_tail(const std::filesystem::path &path,
-                                                     std::size_t count);
 
 } // namespace alfs::tui

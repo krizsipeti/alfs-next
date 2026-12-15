@@ -17,6 +17,7 @@
 
 #include "CommandsPage.hpp"
 #include "ConfigMenuDetail.hpp"
+#include "LogViewerView.hpp"
 
 using ftxui::Element;
 using ftxui::Elements;
@@ -138,6 +139,10 @@ void CommandsPage::load_history_entry(bool run)
 /// @throws None.
 bool CommandsPage::handle_history_key(const Event &event)
 {
+    if (show_history_log_)
+    {
+        return handle_history_log_key(event);
+    }
     const std::size_t count = history_.size();
     if (event == Event::Escape || event == Event::Character('h') || event == Event::Backspace)
     {
@@ -172,6 +177,38 @@ bool CommandsPage::handle_history_key(const Event &event)
              !history_.at(history_cursor_).log.empty())
     {
         open_in_pager(run_history_directory(config_path_) / history_.at(history_cursor_).log);
+    }
+    else if (event == Event::Character('v') && count > 0 &&
+             !history_.at(history_cursor_).log.empty())
+    {
+        history_log_.open(run_history_directory(config_path_) / history_.at(history_cursor_).log);
+        history_log_.home();
+        show_history_log_ = true;
+    }
+    return true;
+}
+
+/// @brief Handles keys of the full-page log of a recorded run.
+/// @param event Key or mouse event.
+/// @return True when used (every key except a mouse click).
+/// @throws None.
+bool CommandsPage::handle_history_log_key(const Event &event)
+{
+    if (handle_log_viewer_event(history_log_, event))
+    {
+        return true;
+    }
+    if (event.is_mouse())
+    {
+        return false;
+    }
+    if (event == Event::Escape || event == Event::Backspace || event == Event::Character('q'))
+    {
+        show_history_log_ = false;
+    }
+    else if (event == Event::Character('l'))
+    {
+        open_in_pager(history_log_.path());
     }
     return true;
 }

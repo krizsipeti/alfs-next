@@ -3,6 +3,8 @@
 #include "alfs/runner/DetachedProcess.hpp"
 #include "alfs/runner/JobRunner.hpp"
 
+#include <ftxui/component/mouse.hpp>
+
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -19,6 +21,8 @@
 
 #include <unistd.h>
 
+#include "LogViewerView.hpp"
+
 namespace alfs::tui
 {
 using ftxui::Event;
@@ -27,9 +31,6 @@ using runner::PackageRunStatus;
 
 namespace
 {
-/// @brief Bytes read from the end of a log for its tail.
-constexpr std::streamoff kTailBytes = std::streamoff{64} * 1024;
-
 /// @brief Finds a program in `PATH`.
 /// @param name Program name.
 /// @return True when an executable file of that name is in `PATH`.
@@ -64,34 +65,6 @@ bool signal_build(pid_t pid, int signal_number)
     return ::kill(-pid, signal_number) == 0 || ::kill(pid, signal_number) == 0;
 }
 } // namespace
-
-std::vector<std::string> read_log_tail(const std::filesystem::path &path, std::size_t count)
-{
-    std::ifstream input(path, std::ios::binary);
-    if (!input || count == 0)
-    {
-        return {};
-    }
-    input.seekg(0, std::ios::end);
-    const std::streamoff size = input.tellg();
-    const std::streamoff start = std::max<std::streamoff>(0, size - kTailBytes);
-    input.seekg(start);
-    std::string line;
-    if (start > 0)
-    {
-        std::getline(input, line); // a partial first line
-    }
-    std::deque<std::string> lines;
-    while (std::getline(input, line))
-    {
-        lines.push_back(runner::sanitize_output_line(line));
-        if (lines.size() > count)
-        {
-            lines.pop_front();
-        }
-    }
-    return {lines.begin(), lines.end()};
-}
 
 BuildDashboard::BuildDashboard(std::filesystem::path log_dir, std::function<void()> request_redraw)
     : log_dir_(std::move(log_dir))
@@ -332,6 +305,10 @@ std::filesystem::path BuildDashboard::log_to_show() const
 DashboardAction BuildDashboard::handle_event(
     const Event &event, const std::function<void(const std::filesystem::path &)> &open_in_pager)
 {
+    if (handle_log_event(event) || handle_mouse(event))
+    {
+        return DashboardAction::None;
+    }
     const std::size_t count = view().packages.size();
     const std::size_t focused = focused_package();
     if (event == Event::Escape || event == Event::Backspace || event == Event::Character('q'))
@@ -361,7 +338,8 @@ DashboardAction BuildDashboard::handle_event(
     }
     else if (event == Event::Character('l') && open_in_pager)
     {
-        open_in_pager(log_to_show());
+        open_in_pager(log_focused_ && !log_viewer_.path().empty() ? log_viewer_.path()
+                                                                  : log_to_show());
     }
     else if ((event == Event::ArrowUp || event == Event::Character('k')) && count > 0)
     {
@@ -385,19 +363,97 @@ DashboardAction BuildDashboard::handle_event(
     return DashboardAction::None;
 }
 
+/// @brief Handles the keys of the log pane and the keys that move the keyboard to and from it.
+/// @param event Key event.
+/// @return True when used.
+/// @throws None.
+bool BuildDashboard::handle_log_event(const Event &event)
+{
+    if (log_focused_ && log_viewer_.prompting())
+    {
+        return handle_log_viewer_event(log_viewer_, event);
+    }
+    if (event == Event::Tab || event == Event::TabReverse)
+    {
+        log_focused_ = !log_focused_;
+        log_full_ = log_full_ && log_focused_;
+        return true;
+    }
+    if (event == Event::Return && !log_focused_)
+    {
+        log_focused_ = true;
+        log_full_ = true;
+        return true;
+    }
+    if (!log_focused_)
+    {
+        return false;
+    }
+    if (event == Event::Escape || event == Event::Backspace || event == Event::Character('q'))
+    {
+        log_focused_ = false;
+        log_full_ = false;
+        return true;
+    }
+    return !event.is_mouse() && handle_log_viewer_event(log_viewer_, event);
+}
+
+/// @brief Scrolls the column under the mouse wheel: the log, or the package cursor.
+/// @param event Event.
+/// @return True for a wheel turn over one of the columns.
+/// @throws None.
+bool BuildDashboard::handle_mouse(const Event &event)
+{
+    if (!event.is_mouse())
+    {
+        return false;
+    }
+    Event copy = event; // Event::mouse() is not const
+    const ftxui::Mouse mouse = copy.mouse();
+    if (mouse.button != ftxui::Mouse::WheelUp && mouse.button != ftxui::Mouse::WheelDown)
+    {
+        return false;
+    }
+    if (log_box_.Contain(mouse.x, mouse.y))
+    {
+        return handle_log_viewer_event(log_viewer_, event);
+    }
+    const std::size_t count = view().packages.size();
+    if (!log_full_ && packages_box_.Contain(mouse.x, mouse.y) && count > 0)
+    {
+        const std::size_t focused = focused_package();
+        const std::size_t above = focused > 0 ? focused - 1 : 0;
+        cursor_ = mouse.button == ftxui::Mouse::WheelUp ? above : std::min(focused + 1, count - 1);
+    }
+    return true;
+}
+
+bool BuildDashboard::log_prompting() const
+{
+    return log_focused_ && log_viewer_.prompting();
+}
+
 std::vector<std::pair<std::string, std::string>> BuildDashboard::key_hints() const
 {
+    if (log_focused_)
+    {
+        std::vector<std::pair<std::string, std::string>> hints = log_viewer_key_hints(log_viewer_);
+        if (!log_viewer_.prompting())
+        {
+            hints.insert(hints.end(), {{"l", "$PAGER"}, {"Tab/Esc", "Packages"}});
+        }
+        return hints;
+    }
     if (running())
     {
         return {{"s", "Stop"},     {"p", "Stop after package"},
-                {"l", "Open log"}, {"Up/Down", "Package"},
+                {"Tab", "Log"},    {"Enter", "Full log"},
+                {"l", "$PAGER"},   {"Up/Down", "Package"},
                 {"End", "Follow"}, {"Esc", "Back (keeps running)"}};
     }
-    std::vector<std::pair<std::string, std::string>> hints = {{"r", "Resume"},
-                                                              {"l", "Open log"},
-                                                              {"v", "Report"},
-                                                              {"Up/Down", "Package"},
-                                                              {"Esc", "Back"}};
+    std::vector<std::pair<std::string, std::string>> hints = {
+        {"r", "Resume"}, {"Tab", "Log"},         {"Enter", "Full log"}, {"l", "$PAGER"},
+        {"v", "Report"}, {"Up/Down", "Package"}, {"Esc", "Back"}};
     if (view().state == BuildRunState::Failed || view().state == BuildRunState::Interrupted)
     {
         hints.insert(hints.begin(), {"t", "Retry"});

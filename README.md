@@ -341,8 +341,9 @@ end time, status, duration, and the summary) and `runs/` their full output.
 `h` in the command list or a form shows the history, newest first, with the
 details and summary of the selected run. `Enter` loads the run into its
 command's form, `r` loads it and runs it again (through the usual questions and
-the `add`/`remove` preview), `l` opens its output in `$PAGER`, and `Esc`
-returns.
+the `add`/`remove` preview), `v` shows its output in the menu with the same
+log view as the build dashboard (search, `n`/`N`, `e`; `Esc` returns to the
+history), `l` opens it in `$PAGER`, and `Esc` returns.
 
 #### Prefetch, image, and pack
 
@@ -419,13 +420,35 @@ replaces the form:
 - the left column lists every package with its state (`✓` done, `▶` building,
   `✗` failed, `·` waiting, `↷` skipped by `--resume`), its measured time and
   SBU, or the estimate (`~`) for packages still to build;
-- the right column follows the end of the current package's log
-  (`logs/packages/<node>.log`); `Up`/`Down`/`PgUp`/`PgDn` show another
+- the right column shows the current package's log
+  (`logs/packages/<node>.log`, or `build-output.log` before the first package)
+  and follows its end while it is written (`FOLLOW` in its status row);
+  `Up`/`Down`/`PgUp`/`PgDn` (or the mouse wheel over the list) show another
   package's log, `End` follows the build again;
 - the footer shows the peak memory and its package, and the rootfs size against
   the plan's estimate. After a failure it names the package and its place in
   the plan, for example `Failed preparing sources for blfs:keyutils (package
   131/397)` when its sources could not be downloaded or verified.
+
+The whole log of every package can be read in the menu, also logs of tens of
+MB (only the line offsets are kept in memory, and the text is read a window at
+a time). `Tab` moves the keyboard between the package list and the log, and
+`Enter` on the list opens the selected log over the whole width; `Esc` (or
+`Tab`) goes back to the list. In the log:
+
+| Key | Action |
+| --- | --- |
+| `Up`/`Down` (`k`/`j`), `PgUp`/`PgDn`, mouse wheel | scroll; scrolling up stops following |
+| `Home` (`g`) | first line |
+| `End` (`G`) | last line, following the log again |
+| `/`, `?` | search forward or backward (a term with an upper-case letter matches case-sensitively); matches are highlighted |
+| `n`, `N` | next or previous match (the search wraps around the file) |
+| `e`, `E` | next or previous error line (`error:`, `fatal:`, make's `Error 1`, `FAILED`, `[ERROR]`); from the end of the log, `e` finds the first one |
+| `l` | open the log in `$PAGER` instead |
+
+The status row shows the lines in view (`lines a-b/n`), `FOLLOW`, the line of
+the last match, and the search term. While the log is read away from its end,
+it stays on that package even when the build moves on.
 
 `s` stops the build safely: `SIGINT` to its process group. The current package
 is interrupted and recorded as failed, the checkpoint is saved, and

@@ -18,6 +18,7 @@
 #include "BuildDashboard.hpp"
 #include "CommandsPage.hpp"
 #include "ConfigMenuDetail.hpp"
+#include "LogViewerView.hpp"
 
 namespace alfs::tui
 {
@@ -190,6 +191,11 @@ Element CommandsPage::render(int height)
     else if (show_output_)
     {
         base = render_output(height);
+    }
+    else if (show_history_ && show_history_log_)
+    {
+        base =
+            render_log_viewer(history_log_, height, history_log_.path().filename().string(), true);
     }
     else
     {
@@ -769,13 +775,19 @@ std::vector<std::pair<std::string, std::string>> CommandsPage::key_hints() const
         return {{"Up/Down", "Step"}, {"Enter", "Open form"}, {"r", "Run"},
                 {"f/c/p/b", "Jump"}, {"h", "History"},       {"Esc", "Commands"}};
     }
+    if (show_history_ && show_history_log_)
+    {
+        std::vector<std::pair<std::string, std::string>> hints = log_viewer_key_hints(history_log_);
+        if (!history_log_.prompting())
+        {
+            hints.insert(hints.end(), {{"l", "$PAGER"}, {"Esc", "History"}});
+        }
+        return hints;
+    }
     if (show_history_)
     {
-        return {{"Up/Down", "Select"},
-                {"Enter", "Load"},
-                {"r", "Run again"},
-                {"l", "Log"},
-                {"Esc", "Back"}};
+        return {{"Up/Down", "Select"}, {"Enter", "Load"}, {"r", "Run again"},
+                {"v", "View log"},     {"l", "$PAGER"},   {"Esc", "Back"}};
     }
     if (show_output_ && show_summary_)
     {
