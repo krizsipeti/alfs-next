@@ -10,7 +10,7 @@ OUTPUT_FILE="$1"
 OUTPUT_NAME=$(basename "$OUTPUT_FILE")
 SCRIPT_NAME=$(basename "$0")
 
-find . \( -path ./.git -o -path ./books -o -path ./build -o -path ./third_party -o -path ./logs \) -prune \
+find . \( -path ./.git -o -path ./books -o -path ./build -o -path ./third_party -o -path ./logs -o -path ./.claude \) -prune \
     -o -type f ! -name "$OUTPUT_NAME" ! -name "$SCRIPT_NAME" -print \
     | LC_ALL=C sort \
     | while IFS= read -r f; do
