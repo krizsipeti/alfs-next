@@ -1,11 +1,16 @@
 # Book corrections: a [[require]] rule makes a dependency the book lists as
-# recommended or optional a required one, for a package that cannot build
+# recommended, optional, or run-time only a required one, for a package that cannot build
 # without it. It applies before dependency resolution, so the dependency is
 # scheduled and built first. `dependency` is the book's reference (XML ID).
 [[require]]
 package = "blfs:libass"
 dependency = "harfbuzz"
 reason = "libass requires HarfBuzz unconditionally since 0.15.0; its configure fails without it"
+
+[[require]]
+package = "blfs:docbook-xsl"
+dependency = "libxml2"
+reason = "the book lists libxml2 only at run time, but the catalog step runs xmlcatalog; without it the stylesheets are not registered and xsltproc tries the network (polkit man pages)"
 
 # [[rule]]: configure flags to add when an optional dependency is not scheduled.
 [[rule]]

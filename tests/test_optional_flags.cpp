@@ -82,6 +82,9 @@ int main()
                                    return rule.package == "blfs:libass" &&
                                           rule.dependency == "harfbuzz" && !rule.reason.empty();
                                }));
+    assert(std::ranges::any_of(
+        shipped.required_dependencies(), [](const RequiredDependencyRule &rule)
+        { return rule.package == "blfs:docbook-xsl" && rule.dependency == "libxml2"; }));
     {
         const auto incomplete_path = temporary.path / "incomplete-require.toml";
         std::ofstream(incomplete_path) << "[[require]]\npackage = \"blfs:libass\"\n";

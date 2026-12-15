@@ -470,6 +470,9 @@ void OptionalFlagRules::require_dependencies(std::map<std::string, PackageNode> 
         DependencySet &dependencies = found->second.dependencies;
         std::erase(dependencies.recommended, rule.dependency);
         std::erase(dependencies.optional, rule.dependency);
+        std::erase(dependencies.runtime_required, rule.dependency);
+        std::erase(dependencies.runtime_recommended, rule.dependency);
+        std::erase(dependencies.runtime_optional, rule.dependency);
         if (std::ranges::find(dependencies.required, rule.dependency) ==
             dependencies.required.end())
             dependencies.required.push_back(rule.dependency);

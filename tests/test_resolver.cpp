@@ -939,6 +939,40 @@ ninja install</userinput></screen>
                fixed_libass.dependencies.optional.empty());
     }
 
+    // A [[require]] rule also moves a run-time-only dependency that install commands use
+    // (docbook-xsl runs libxml2's xmlcatalog), so it is built first.
+    {
+        PackageNode libxml2;
+        libxml2.node_id = "blfs:libxml2";
+        libxml2.xml_id = "libxml2";
+        libxml2.book = BookSource::BLFS;
+        PackageNode stylesheets;
+        stylesheets.node_id = "blfs:docbook-xsl";
+        stylesheets.xml_id = "docbook-xsl";
+        stylesheets.book = BookSource::BLFS;
+        stylesheets.dependencies.runtime_recommended = {"libxml2"};
+        DistroConfig require_config;
+        require_config.profile = "blfs-lfs";
+        require_config.selected_packages = {"blfs:docbook-xsl", "blfs:libxml2"};
+        const auto rules_path =
+            std::filesystem::temp_directory_path() /
+            ("alfs-require-runtime-" +
+             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
+        std::ofstream(rules_path) << "[[require]]\npackage = \"blfs:docbook-xsl\"\n"
+                                     "dependency = \"libxml2\"\n";
+        DependencyResolver corrected;
+        corrected.load_optional_flag_rules(rules_path);
+        std::filesystem::remove(rules_path);
+        const BuildPlan fixed_plan =
+            corrected.resolve({lfs_first, lfs_second, stylesheets, libxml2}, require_config);
+        const auto &order = fixed_plan.execution_order;
+        assert(std::ranges::find(order, "blfs:libxml2") <
+               std::ranges::find(order, "blfs:docbook-xsl"));
+        const PackageNode &fixed = fixed_plan.nodes.at("blfs:docbook-xsl");
+        assert(fixed.dependencies.required == std::vector<std::string>{"libxml2"} &&
+               fixed.dependencies.runtime_recommended.empty());
+    }
+
     std::cout << "All resolver tests passed!\n";
     return 0;
 }

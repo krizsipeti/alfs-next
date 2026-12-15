@@ -65,7 +65,9 @@ struct OptionalFlagRule
 /// @brief Makes a dependency the book lists as recommended or optional a required one.
 ///
 /// @details For book errors: a package whose build fails without a dependency
-/// the book does not require (libass needs HarfBuzz since 0.15.0).
+/// the book does not require (libass needs HarfBuzz since 0.15.0), or whose
+/// install commands use a dependency the book lists only for run time
+/// (docbook-xsl registers its catalog with libxml2's `xmlcatalog`).
 struct RequiredDependencyRule
 {
     /// @brief Package node ID whose dependency is corrected.
@@ -95,8 +97,8 @@ public:
     /// @brief Moves each `[[require]]` dependency into the required list of its package.
     ///
     /// @details Runs before dependency resolution, so the dependency is scheduled and
-    /// ordered first like any required one. The dependency leaves the recommended and
-    /// optional lists; a package that is not loaded is left alone.
+    /// ordered first like any required one. The dependency leaves the recommended,
+    /// optional, and run-time lists; a package that is not loaded is left alone.
     ///
     /// @param nodes Package nodes by node ID.
     /// @throws None.
