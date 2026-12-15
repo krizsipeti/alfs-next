@@ -1,5 +1,6 @@
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/OptionalFlagRules.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/Executor.hpp"
@@ -178,6 +179,8 @@ std::string disable_meson_downloads(std::string command)
 }
 
 /// @brief Adds `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` to every configuring `cmake` call.
+/// @details Whether a call configures is decided by `core::is_cmake_configure_call`, the
+/// same rule the optional-flag rules use (so `cmake --preset NAME` gets the flag too).
 /// @param command Shell command text.
 /// @return Command that never lets CMake's FetchContent download.
 /// @throws None.
@@ -194,9 +197,7 @@ std::string disable_cmake_downloads(std::string command)
         const std::size_t limit = find_simple_command_end(command, pos);
         const std::string segment = command.substr(pos, limit - pos);
         if (segment.find("-DFETCHCONTENT_FULLY_DISCONNECTED") == std::string::npos &&
-            segment.find("cmake --") != 0 && segment.find("cmake -E") != 0 &&
-            segment.find("cmake -P") != 0 && segment.find("cmake -L") != 0 &&
-            segment.find("cmake -N") != 0)
+            core::is_cmake_configure_call(command, pos + 5))
         {
             command.insert(pos + 5, " -DFETCHCONTENT_FULLY_DISCONNECTED=ON");
             pos += 39;

@@ -5,6 +5,7 @@
 #include <toml++/toml.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <stdexcept>
 #include <string_view>
@@ -341,6 +342,57 @@ bool inject(std::string &command, const std::string &tool, const std::vector<std
 }
 } // namespace
 
+namespace
+{
+/// @brief Tells whether one `cmake` argument selects a mode that does not configure.
+///
+/// @param token Argument as written (quotes are not removed).
+/// @return True for `--build`, `--install`, `--open`, `--workflow`, `--find-package`,
+///         `--list-presets`, `--version`, `--help` (with `=value` or `--help-*`), `-E`, `-P`.
+/// @throws None.
+bool is_cmake_non_configure_mode(std::string_view token)
+{
+    static constexpr std::array<std::string_view, 8> kLongModes = {
+        "--build",        "--install",      "--open",    "--workflow",
+        "--find-package", "--list-presets", "--version", "--help"};
+    if (token == "-E" || token == "-P" || token.starts_with("--help-"))
+        return true;
+    const std::string_view name = token.substr(0, token.find('='));
+    return std::ranges::find(kLongModes, name) != kLongModes.end();
+}
+} // namespace
+
+bool is_cmake_configure_call(std::string_view command, std::size_t arguments_start)
+{
+    constexpr std::string_view kCommandEnd = ";|&)`";
+    std::size_t index = arguments_start;
+    while (index < command.size())
+    {
+        const char character = command[index];
+        if (character == '\\' && index + 1 < command.size() &&
+            (command[index + 1] == '\n' || command[index + 1] == '\r'))
+        {
+            index += 2;
+            continue;
+        }
+        if (character == '\n' || kCommandEnd.find(character) != std::string_view::npos)
+            return true;
+        if (std::isspace(static_cast<unsigned char>(character)) != 0)
+        {
+            ++index;
+            continue;
+        }
+        const std::size_t start = index;
+        while (index < command.size() &&
+               std::isspace(static_cast<unsigned char>(command[index])) == 0 &&
+               kCommandEnd.find(command[index]) == std::string_view::npos)
+            ++index;
+        if (is_cmake_non_configure_mode(command.substr(start, index - start)))
+            return false;
+    }
+    return true;
+}
+
 /// @brief Finds the next standalone CMake configure invocation.
 /// @param command Shell command text to scan.
 /// @param from First offset to inspect.
@@ -358,26 +410,7 @@ std::size_t find_cmake_configure_invocation(std::string_view command, std::size_
             std::string_view(" \t\r\n;&|(`").find(command[position - 1]) != std::string_view::npos;
         const bool word_end =
             after < command.size() && std::isspace(static_cast<unsigned char>(command[after]));
-        if (!word_start || !word_end)
-        {
-            position = after;
-            continue;
-        }
-        std::size_t argument = after;
-        while (argument < command.size() &&
-               (std::isspace(static_cast<unsigned char>(command[argument])) ||
-                (command[argument] == '\\' && argument + 1 < command.size() &&
-                 (command[argument + 1] == '\n' || command[argument + 1] == '\r'))))
-        {
-            ++argument;
-        }
-        const std::string_view rest = command.substr(argument);
-        const bool non_configure_mode =
-            rest.starts_with("--build") || rest.starts_with("--install") ||
-            rest.starts_with("--version") || rest.starts_with("--help") ||
-            rest.starts_with("-E ") || rest.starts_with("-E\t") || rest.starts_with("-P ") ||
-            rest.starts_with("-P\t");
-        if (!non_configure_mode)
+        if (word_start && word_end && is_cmake_configure_call(command, after))
         {
             return position;
         }

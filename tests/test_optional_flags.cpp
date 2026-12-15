@@ -223,7 +223,9 @@ int main()
         BuildStep{CommandRole::Build,
                   {"meson setup build --prefix=/usr", "meson setup already --wrap-mode=default",
                    "meson configure -Dintrospection=enabled", "cmake -B build -G Ninja",
-                   "cmake --build build && cmake --install build", "echo cmake_minimum_required"},
+                   "cmake --build build && cmake --install build", "echo cmake_minimum_required",
+                   "cmake --preset release", "cmake -DMODE=x -P setup.cmake",
+                   "cmake --workflow --preset ci"},
                   false,
                   {}});
     PackageNode host_node;
@@ -257,6 +259,32 @@ int main()
     assert(output.find("cmake_minimum_required -DFETCHCONTENT_FULLY_DISCONNECTED=ON") ==
            std::string::npos);
     assert(output.find("meson setup host-build --wrap-mode=nodownload") == std::string::npos);
+    // `cmake --preset` configures; script and workflow modes do not.
+    assert(output.find("cmake -DFETCHCONTENT_FULLY_DISCONNECTED=ON --preset release") !=
+           std::string::npos);
+    assert(output.find("-DFETCHCONTENT_FULLY_DISCONNECTED=ON -DMODE=x -P") == std::string::npos);
+    assert(output.find("-DFETCHCONTENT_FULLY_DISCONNECTED=ON --workflow") == std::string::npos);
+
+    // The shared mode rule, as the optional-flag rules see it.
+    using alfs::core::find_cmake_configure_invocation;
+    using alfs::core::is_cmake_configure_call;
+    for (const std::string_view call :
+         {"cmake --build b", "cmake --install b --prefix /x", "cmake --open b", "cmake --workflow",
+          "cmake --find-package -DNAME=Z", "cmake --list-presets=all", "cmake --version",
+          "cmake --help", "cmake --help-command add_library", "cmake -E make_directory d",
+          "cmake -DX=1 -P s.cmake", "cmake \\\n  -E echo"})
+    {
+        assert(!is_cmake_configure_call(call, 5));
+        assert(find_cmake_configure_invocation(call) == std::string_view::npos);
+    }
+    for (const std::string_view call :
+         {"cmake ..", "cmake --preset default", "cmake -S . -B build -G Ninja",
+          "cmake -B b; cmake --build b", "cmake -LAH ..", "cmake -DOPT=--build .."})
+    {
+        assert(is_cmake_configure_call(call, 5));
+        assert(find_cmake_configure_invocation(call) == 0);
+    }
+    assert(find_cmake_configure_invocation("cmake --build b && cmake -B c") == 19);
 
     // Grouped pages: no single archive is unpacked for them, and their
     // network download step is replaced by offline staging of the

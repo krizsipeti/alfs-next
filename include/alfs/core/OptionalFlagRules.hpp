@@ -10,14 +10,30 @@
 
 namespace alfs::core
 {
+/// @brief Tells whether a `cmake` call configures a project (and so may download).
+///
+/// @details Reads the arguments of the simple command that follows the `cmake`
+/// word (up to an unquoted newline that is not a line continuation, `;`, `|`,
+/// `&`, `)`, or a backquote). The call does not configure when one of them is a
+/// non-configure mode: `--build`, `--install`, `--open`, `--workflow`,
+/// `--find-package`, `--list-presets`, `--version`, `--help` (also as
+/// `--name=value`, and the `--help-*` variants), `-E`, or `-P`. Everything else,
+/// `cmake --preset NAME` included, configures. This is the one place both the
+/// optional-flag rules and the runner's offline flags decide it.
+///
+/// @param command Shell command text.
+/// @param arguments_start Offset just after the `cmake` word.
+/// @return True for a configure call.
+/// @throws None.
+[[nodiscard]] bool is_cmake_configure_call(std::string_view command, std::size_t arguments_start);
+
 /// @brief Finds the next CMake *configure* invocation in a shell command.
 ///
 /// @details Matches `cmake` only as a standalone command word (start of the
 /// text or after whitespace, `;`, `&`, `|`, `(` or a backquote) that is
-/// followed by whitespace. Non-configure modes such as `cmake --build`,
-/// `cmake --install`, `cmake -E`, `cmake -P`, `cmake --version` and
-/// `cmake --help` are skipped, as are words such as `extra-cmake-modules`
-/// and paths such as `/usr/lib/cmake`.
+/// followed by whitespace. Calls in a non-configure mode (see
+/// is_cmake_configure_call()) are skipped, as are words such as
+/// `extra-cmake-modules` and paths such as `/usr/lib/cmake`.
 ///
 /// @param command Shell command text to scan.
 /// @param from First offset to inspect.

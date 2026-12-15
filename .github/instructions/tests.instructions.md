@@ -45,7 +45,7 @@ applyTo: "tests/**"
   - `test_host_tools.cpp` – `HostTools` version parsing, requirement table, and host checks with fake programs
   - `test_installed_db.cpp` – `InstalledDatabase` round trip and version inference, `Executor` recording of completed packages, `PackageUpgrades` version ordering and upgradable-package selection, `PackageRegistration` documented-version detection, and the `installed` (including `--upgradable`)/`add` (including `--register`) CLI subcommands
   - `test_kernel_firmware.cpp` – kernel `.config` firmware parsing, candidate URLs, cache and staging, dry run, path-traversal and symlink-escape rejection
-  - `test_optional_flags.cpp` – `OptionalFlagRules` (`rules/optional_flags.toml`) configure flags for absent optional packages, verified through `Executor` dry runs
+  - `test_optional_flags.cpp` – `OptionalFlagRules` (`rules/optional_flags.toml`) configure flags for absent optional packages, verified through `Executor` dry runs, and the shared CMake mode rule (`is_cmake_configure_call`: non-configure modes, `--preset`, offline flags)
   - `test_overlay_tracking.cpp` – `OverlayTracking` layers, whiteouts, journaled merge into the rootfs, and `compute_manifest_for_paths`
   - `test_chown_shim.cpp` – the `LD_PRELOAD` ownership recorder via `dlopen` and real preloading: `errno` preservation, emulated `EPERM`, partial owner/group merges, `AT_EMPTY_PATH`, symlink handling, and hidden internal symbols
   - `test_package_removal.cpp` – `PackageRemoval` planning, reverse-dependency guards, file cleanup, and live-root protection
