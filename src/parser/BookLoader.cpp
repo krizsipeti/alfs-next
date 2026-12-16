@@ -2822,7 +2822,7 @@ void append_target_localedef(std::string &commands, const std::string &locale)
 /// @param command Rendered command text.
 /// @return True when the command is unfinished.
 /// @throws None.
-bool continues_command(std::string_view command)
+[[nodiscard]] bool continues_command(std::string_view command)
 {
     const std::size_t end = command.find_last_not_of(" \t\r\n");
     if (end == std::string_view::npos)
@@ -3329,7 +3329,9 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
 /// @details Configuration commands that need a booted system, a user's home,
 /// a password typed on the terminal, or the shared boot-script tarball stay
 /// out, and so do commands with placeholders that have no value (those are
-/// recorded in `node`).
+/// recorded in `node`). Consecutive `<userinput>` elements within the same
+/// `<screen>` are merged into one step when the preceding command ends with a
+/// continuation (`\`, `&&`, `||`, or `|`).
 ///
 /// @param scope Section whose `<screen><userinput>` commands are read.
 /// @param command_prefix Text put before every command (such as a `cd`).
