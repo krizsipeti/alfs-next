@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -189,6 +190,21 @@ int main()
     require(::stat((tree / "usr/libexec/helper").c_str(), &helper_info) == 0 &&
                 (helper_info.st_mode & 07777) == 04110,
             "the temporarily granted read permission is taken back");
+
+    // A member written as a stream (zip with a data descriptor: no size in its
+    // local header) keeps its data when extracted.
+    if (::access("/usr/bin/zip", X_OK) == 0)
+    {
+        const fs::path zip_file = root / "streamed.zip";
+        const std::string command = "printf 'streamed-data\\n' | /usr/bin/zip -q '" +
+                                    zip_file.string() + "' -";
+        require(std::system(command.c_str()) == 0, "zip creates a streamed member");
+        const fs::path streamed = root / "streamed";
+        fs::create_directories(streamed);
+        extract_archive(zip_file, streamed);
+        require(read_file(streamed / "-") == "streamed-data\n",
+                "a member without a recorded size keeps its data");
+    }
 
     // Unsafe members are refused and nothing escapes the destination.
     {

@@ -106,6 +106,76 @@ std::string infer_package_version(const core::PackageNode &node)
     return "0.1.0";
 }
 
+/// @brief Makes a version safe for file names and package metadata.
+///
+/// @details Keeps letters, digits, `.`, `+`, `~`, and `-`; anything else
+/// (`/`, whitespace, a newline that would add a control field) becomes `.`.
+/// Debian and pacman versions start with a digit, so one is put in front
+/// when needed.
+/// @param version Inferred version.
+/// @return Safe version text, "0.1.0" when nothing is left.
+/// @throws None.
+std::string sanitize_version(std::string_view version)
+{
+    std::string out;
+    for (const char character : version)
+    {
+        const bool kept = std::isalnum(static_cast<unsigned char>(character)) != 0 ||
+                          std::string_view(".+~-").find(character) != std::string_view::npos;
+        out.push_back(kept ? character : '.');
+    }
+    if (out.find_first_not_of(".+~-") == std::string::npos)
+        return "0.1.0";
+    if (std::isdigit(static_cast<unsigned char>(out.front())) == 0)
+        out.insert(0, "0");
+    return out;
+}
+
+/// @brief Makes an architecture name safe for file names and metadata.
+/// @param arch Target architecture (`x86_64`, `aarch64`).
+/// @return Letters, digits, `_`, and `-` only; "unknown" when nothing is left.
+/// @throws None.
+std::string sanitize_arch(std::string_view arch)
+{
+    std::string out;
+    for (const char character : arch)
+    {
+        if (std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_' ||
+            character == '-')
+            out.push_back(character);
+    }
+    return out.empty() ? "unknown" : out;
+}
+
+/// @brief Makes text safe for one line of a control file or `.PKGINFO`.
+/// @param text Free text such as a description.
+/// @return The text with control characters replaced by spaces.
+/// @throws None.
+std::string single_line(std::string_view text)
+{
+    std::string out(text);
+    for (char &character : out)
+    {
+        if (static_cast<unsigned char>(character) < 0x20 || character == 0x7f)
+            character = ' ';
+    }
+    return out;
+}
+
+/// @brief Tells whether a manifest path stays inside the rootfs.
+/// @param path Manifest path (absolute in the target system).
+/// @return False for a `..` component.
+/// @throws None.
+bool is_contained_manifest_path(std::string_view path)
+{
+    for (const std::filesystem::path &component : std::filesystem::path(path))
+    {
+        if (component == "..")
+            return false;
+    }
+    return true;
+}
+
 /// @brief Maps target_arch to Debian architecture naming.
 ///
 /// @param target_arch Target architecture string.
@@ -120,20 +190,37 @@ std::string map_deb_arch(std::string_view target_arch)
     return std::string(target_arch);
 }
 
-/// @brief Writes a single member into an open Unix `ar` archive stream.
+/// @brief Writes the 60-byte `ar` header of one member.
 ///
 /// @param ar_out Output stream for the `ar` archive.
-/// @param member_name Member filename (<= 15 chars).
+/// @param member_name Member filename (at most 15 characters).
+/// @param size Member size in bytes (fewer than 11 digits).
+/// @throws std::runtime_error If the name or size does not fit the header, or writing fails.
+void write_ar_header(std::ofstream &ar_out, const std::string &member_name, std::uintmax_t size)
+{
+    if (member_name.size() > 15)
+        throw std::runtime_error("ar member name too long: " + member_name);
+    if (size > 9'999'999'999U)
+        throw std::runtime_error("ar member too large for its header: " + member_name);
+    std::ostringstream hdr;
+    hdr << std::left << std::setw(16) << member_name << std::setw(12) << 0 << std::setw(6) << 0
+        << std::setw(6) << 0 << std::setw(8) << std::oct << 0100644 << std::dec << std::setw(10)
+        << size << "`\n";
+    const std::string header_str = hdr.str();
+    ar_out.write(header_str.data(), static_cast<std::streamsize>(header_str.size()));
+    if (!ar_out || header_str.size() != 60)
+        throw std::runtime_error("Failed writing ar member: " + member_name);
+}
+
+/// @brief Writes an in-memory member into an open Unix `ar` archive stream.
+///
+/// @param ar_out Output stream for the `ar` archive.
+/// @param member_name Member filename (at most 15 characters).
 /// @param data Raw member bytes.
 /// @throws std::runtime_error If writing fails.
 void write_ar_member(std::ofstream &ar_out, const std::string &member_name, const std::string &data)
 {
-    std::ostringstream hdr;
-    hdr << std::left << std::setw(16) << member_name << std::setw(12) << 0 << std::setw(6) << 0
-        << std::setw(6) << 0 << std::setw(8) << std::oct << 0100644 << std::dec << std::setw(10)
-        << data.size() << "`\n";
-    const std::string header_str = hdr.str();
-    ar_out.write(header_str.data(), 60);
+    write_ar_header(ar_out, member_name, data.size());
     ar_out.write(data.data(), static_cast<std::streamsize>(data.size()));
     if ((data.size() % 2) != 0)
         ar_out.put('\n');
@@ -141,19 +228,30 @@ void write_ar_member(std::ofstream &ar_out, const std::string &member_name, cons
         throw std::runtime_error("Failed writing ar member: " + member_name);
 }
 
-/// @brief Reads an entire file into a std::string.
+/// @brief Streams a file into an open Unix `ar` archive as one member.
 ///
-/// @param path File path to read.
-/// @return File contents.
-/// @throws std::runtime_error If opening or reading fails.
-std::string read_binary_file(const std::filesystem::path &path)
+/// @param ar_out Output stream for the `ar` archive.
+/// @param member_name Member filename (at most 15 characters).
+/// @param source File to copy; never read into memory as a whole.
+/// @throws std::runtime_error If reading or writing fails.
+void write_ar_file_member(std::ofstream &ar_out, const std::string &member_name,
+                          const std::filesystem::path &source)
 {
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("Failed to open file: " + path.string());
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
+    const std::uintmax_t size = std::filesystem::file_size(source);
+    write_ar_header(ar_out, member_name, size);
+    std::uintmax_t copied = 0;
+    read_file_chunks(source,
+                     [&](const char *data, std::size_t count)
+                     {
+                         ar_out.write(data, static_cast<std::streamsize>(count));
+                         copied += count;
+                     });
+    if (copied != size)
+        throw std::runtime_error(source.string() + " changed while it was packaged");
+    if ((size % 2) != 0)
+        ar_out.put('\n');
+    if (!ar_out)
+        throw std::runtime_error("Failed writing ar member: " + member_name);
 }
 
 /// @brief Parses an unsigned decimal account ID without accepting trailing text.
@@ -303,7 +401,9 @@ std::filesystem::path export_binary_package(const core::PackageNode &node,
 
     namespace fs = std::filesystem;
     const std::string pkg_name = sanitize_pkg_name(node.node_id);
-    const std::string version = infer_package_version(node);
+    const std::string version = sanitize_version(infer_package_version(node));
+    const std::string arch = sanitize_arch(options.target_arch);
+    const std::string description = single_line(node.name.empty() ? pkg_name : node.name);
     const fs::path norm_rootfs = rootfs.lexically_normal();
     const ArchiveAccountNames account_names = load_archive_account_names(norm_rootfs);
     const auto owner_of = [&](std::uint64_t uid, std::uint64_t gid)
@@ -337,6 +437,8 @@ std::filesystem::path export_binary_package(const core::PackageNode &node,
             continue;
         if (entry.type != "dir" && entry.type != "file" && entry.type != "symlink")
             continue;
+        if (!is_contained_manifest_path(entry.path))
+            throw std::runtime_error("Manifest path leaves the rootfs: " + entry.path);
         const std::string rel = entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
         const fs::path source = norm_rootfs / rel;
         std::error_code ec;
@@ -359,8 +461,8 @@ std::filesystem::path export_binary_package(const core::PackageNode &node,
     fs::create_directories(options.output_dir);
     if (options.format == PackageFormat::TarZst)
     {
-        const fs::path out_file = options.output_dir / (pkg_name + "-" + version + "-" +
-                                                        options.target_arch + ".tar.zst");
+        const fs::path out_file =
+            options.output_dir / (pkg_name + "-" + version + "-" + arch + ".tar.zst");
         TarWriter writer(out_file, ArchiveCompression::Zstd);
         write_members(writer);
         writer.close();
@@ -370,7 +472,7 @@ std::filesystem::path export_binary_package(const core::PackageNode &node,
     if (options.format == PackageFormat::Deb)
     {
         StagingDirectory staging(options.output_dir);
-        const std::string deb_arch = map_deb_arch(options.target_arch);
+        const std::string deb_arch = map_deb_arch(arch);
         const std::uint64_t installed_kib = (total_size_bytes + 1023U) / 1024U;
         std::ostringstream control;
         control << "Package: " << pkg_name << '\n'
@@ -380,7 +482,7 @@ std::filesystem::path export_binary_package(const core::PackageNode &node,
                 << "Architecture: " << deb_arch << '\n'
                 << "Maintainer: alfs-next <builder@localhost>\n"
                 << "Installed-Size: " << installed_kib << '\n'
-                << "Description: " << (node.name.empty() ? pkg_name : node.name) << '\n';
+                << "Description: " << description << '\n';
         std::ostringstream md5sums;
         for (const Member &member : members)
         {
@@ -404,16 +506,22 @@ std::filesystem::path export_binary_package(const core::PackageNode &node,
 
         const fs::path out_file =
             options.output_dir / (pkg_name + "_" + version + "_" + deb_arch + ".deb");
-        std::ofstream ar_out(out_file, std::ios::binary | std::ios::trunc);
-        if (!ar_out)
-            throw std::runtime_error("Failed to open .deb output: " + out_file.string());
-        ar_out << "!<arch>\n";
-        write_ar_member(ar_out, "debian-binary", "2.0\n");
-        write_ar_member(ar_out, "control.tar.zst", read_binary_file(control_zst));
-        write_ar_member(ar_out, "data.tar.zst", read_binary_file(data_zst));
-        ar_out.close();
-        if (!ar_out)
-            throw std::runtime_error("Failed writing .deb output: " + out_file.string());
+        // Assembled in the staging directory and renamed into place: a failed
+        // export never leaves a truncated .deb, and the payload is streamed.
+        const fs::path partial = staging.path / "package.deb";
+        {
+            std::ofstream ar_out(partial, std::ios::binary | std::ios::trunc);
+            if (!ar_out)
+                throw std::runtime_error("Failed to open .deb output: " + partial.string());
+            ar_out << "!<arch>\n";
+            write_ar_member(ar_out, "debian-binary", "2.0\n");
+            write_ar_file_member(ar_out, "control.tar.zst", control_zst);
+            write_ar_file_member(ar_out, "data.tar.zst", data_zst);
+            ar_out.close();
+            if (!ar_out)
+                throw std::runtime_error("Failed writing .deb output: " + out_file.string());
+        }
+        fs::rename(partial, out_file);
         return out_file;
     }
 
@@ -424,14 +532,14 @@ std::filesystem::path export_binary_package(const core::PackageNode &node,
     std::ostringstream pkginfo;
     pkginfo << "pkgname = " << pkg_name << '\n'
             << "pkgver = " << version << "-1\n"
-            << "pkgdesc = " << (node.name.empty() ? pkg_name : node.name) << '\n'
+            << "pkgdesc = " << description << '\n'
             << "url = https://linuxfromscratch.org\n"
             << "builddate = " << build_epoch << '\n'
             << "packager = alfs-next <builder@localhost>\n"
             << "size = " << total_size_bytes << '\n'
-            << "arch = " << options.target_arch << '\n';
-    const fs::path out_file = options.output_dir / (pkg_name + "-" + version + "-1-" +
-                                                    options.target_arch + ".pkg.tar.zst");
+            << "arch = " << arch << '\n';
+    const fs::path out_file =
+        options.output_dir / (pkg_name + "-" + version + "-1-" + arch + ".pkg.tar.zst");
     TarWriter writer(out_file, ArchiveCompression::Zstd);
     writer.add_data(".PKGINFO", pkginfo.str());
     write_members(writer);

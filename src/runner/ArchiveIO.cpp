@@ -146,7 +146,8 @@ void extract_archive(const std::filesystem::path &archive, const std::filesystem
         }
         if (archive_write_header(writer.get(), entry) < ARCHIVE_WARN)
             throw std::runtime_error(archive_error(writer.get(), "Unable to extract " + name));
-        if (archive_entry_size(entry) > 0)
+        // A streamed entry (pax/zip without a size) still has data to copy.
+        if (archive_entry_size(entry) > 0 || archive_entry_size_is_set(entry) == 0)
             copy_member_data(reader.get(), writer.get(), name);
         if (archive_write_finish_entry(writer.get()) < ARCHIVE_WARN)
             throw std::runtime_error(archive_error(writer.get(), "Unable to finish " + name));
@@ -571,6 +572,26 @@ void compress_file_zstd(const std::filesystem::path &input, const std::filesyste
     archive_write_set_bytes_in_last_block(writer.get(), 1);
     const std::filesystem::path temporary =
         output.parent_path() / ("." + output.filename().string() + ".partial");
+    // Removes the partial file on every failure, a read error or a failed rename too.
+    struct PartialFile
+    {
+        const std::filesystem::path &path;
+        bool keep = false;
+        explicit PartialFile(const std::filesystem::path &partial_path)
+            : path(partial_path)
+        {
+        }
+        PartialFile(const PartialFile &) = delete;
+        PartialFile &operator=(const PartialFile &) = delete;
+        PartialFile(PartialFile &&) = delete;
+        PartialFile &operator=(PartialFile &&) = delete;
+        ~PartialFile()
+        {
+            std::error_code ignored;
+            if (!keep)
+                std::filesystem::remove(path, ignored);
+        }
+    } partial(temporary);
     if (archive_write_open_filename(writer.get(), temporary.c_str()) != ARCHIVE_OK)
         throw std::runtime_error(
             archive_error(writer.get(), "Unable to create " + temporary.string()));
@@ -589,17 +610,14 @@ void compress_file_zstd(const std::filesystem::path &input, const std::filesyste
                                  ok = false;
                          });
     ok = ok && archive_write_close(writer.get()) == ARCHIVE_OK;
-    std::error_code error;
     if (!ok)
-    {
-        const std::string message =
-            archive_error(writer.get(), "Unable to compress " + input.string());
-        std::filesystem::remove(temporary, error);
-        throw std::runtime_error(message);
-    }
+        throw std::runtime_error(
+            archive_error(writer.get(), "Unable to compress " + input.string()));
+    std::error_code error;
     std::filesystem::rename(temporary, output, error);
     if (error)
         throw std::runtime_error("Unable to move " + output.string() +
                                  " into place: " + error.message());
+    partial.keep = true;
 }
 } // namespace alfs::runner

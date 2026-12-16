@@ -13,6 +13,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -231,6 +233,53 @@ int main()
         assert(ar_res.stdout_text.find("debian-binary") != std::string::npos);
         assert(ar_res.stdout_text.find("control.tar.zst") != std::string::npos);
         assert(ar_res.stdout_text.find("data.tar.zst") != std::string::npos);
+    }
+
+    // 2b. The .deb members come out whole (the payload is streamed into the
+    // ar archive), and unsafe metadata cannot reach file names or fields.
+    {
+        PackageExportOptions opts;
+        opts.format = PackageFormat::Deb;
+        opts.output_dir = out_dir / "unsafe";
+        opts.target_arch = "x86_64";
+        alfs::core::PackageNode unsafe = node;
+        unsafe.version = "../../evil\nEssential: yes";
+        unsafe.name = "Demo\nDepends: evil";
+        const fs::path deb_file = export_binary_package(unsafe, manifest, rootfs, opts);
+        assert(deb_file.parent_path() == opts.output_dir);
+        assert(deb_file.filename() == "blfs-demo_0......evil.Essential..yes_amd64.deb");
+        const fs::path unpacked = root / "deb-members";
+        fs::create_directories(unpacked);
+        assert(run_cmd({"sh", "-c",
+                        "cd '" + unpacked.string() + "' && ar x '" + deb_file.string() + "'"})
+                   .exit_code == 0);
+        assert(list_numeric(unpacked / "data.tar.zst").find("usr/bin/demo") != std::string::npos);
+        const fs::path control_dir = root / "deb-control";
+        fs::create_directories(control_dir);
+        extract_archive(unpacked / "control.tar.zst", control_dir);
+        std::ifstream control_file(control_dir / "control");
+        const std::string control((std::istreambuf_iterator<char>(control_file)),
+                                  std::istreambuf_iterator<char>());
+        assert(control.find("\nEssential:") == std::string::npos &&
+               control.find("\nDepends:") == std::string::npos);
+        assert(control.find("Description: Demo Depends: evil\n") != std::string::npos);
+        for (const auto &entry : fs::directory_iterator(opts.output_dir))
+            assert(entry.path() == deb_file); // no staging or partial file is left
+
+        // A manifest path with ".." is refused.
+        PackageManifest escaping = manifest;
+        escaping.files.push_back(
+            TrackedFile{"/usr/../../outside", "file", 1, 0644, 0, 0, "", ""});
+        bool refused = false;
+        try
+        {
+            (void)export_binary_package(node, escaping, rootfs, opts);
+        }
+        catch (const std::runtime_error &error)
+        {
+            refused = std::string(error.what()).find("leaves the rootfs") != std::string::npos;
+        }
+        assert(refused);
     }
 
     // 3. Pacman
