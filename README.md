@@ -1312,7 +1312,9 @@ a later `--resume` build without `--break-at`:
 A running build can also be stopped from outside. `SIGINT` (Ctrl-C) stops it
 safely: the package being built is interrupted and recorded as failed, the
 checkpoint is saved, and the build exits with code 1; a later `--resume`
-builds that package again. A second `SIGINT` terminates at once. `SIGUSR1`
+builds that package again (an interrupted `allow_failure` step counts as
+failed too). `kill -INT` sent only to the `alfs-builder` process works the
+same way: it ends the package's sandbox itself. A second `SIGINT` terminates at once. `SIGUSR1`
 lets the current package finish and stops before the next one, like
 `--break-at` (exit code 0):
 

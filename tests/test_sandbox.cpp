@@ -1,16 +1,19 @@
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <sys/wait.h>
@@ -100,6 +103,85 @@ int main()
                                    {}, rootfs / "sources") == 0 &&
                 sandbox.last_peak_rss_kb() >= 30000,
             "The sandbox should report the peak memory of its commands.");
+
+    {
+        // `--events` makes alfs-builder ignore SIGPIPE, and an ignored signal survives
+        // execve. Book commands must still start with default handling and no blocked
+        // signals, or `cmd | head` and SIGPIPE test suites misbehave.
+        struct sigaction ignore = {};
+        ignore.sa_handler = SIG_IGN;
+        sigemptyset(&ignore.sa_mask);
+        struct sigaction previous = {};
+        require(::sigaction(SIGPIPE, &ignore, &previous) == 0, "Unable to ignore SIGPIPE.");
+        const int signal_status = sandbox.run_in_context(
+            alfs::core::ExecContext::HostCrossUser,
+            "while read -r key value; do\n"
+            "  case \"$key\" in SigIgn:) ignored=$value ;; SigBlk:) blocked=$value ;; esac\n"
+            "done < /proc/self/status\n"
+            "(( (16#$ignored >> (13 - 1)) & 1 )) && exit 3\n"
+            "(( 16#$blocked == 0 )) || exit 4\n"
+            "yes | head -n 1 >/dev/null",
+            {}, rootfs / "sources");
+        require(::sigaction(SIGPIPE, &previous, nullptr) == 0, "Unable to restore SIGPIPE.");
+        require(signal_status == 0,
+                "Sandboxed commands must start with SIGPIPE at its default and nothing blocked.");
+    }
+
+    struct StopCase
+    {
+        bool verbose;
+        int delay_ms;
+        const char *marker;
+    };
+    for (const StopCase stop_case :
+         {StopCase{false, 500, "20.5171"}, StopCase{true, 500, "20.5172"},
+          StopCase{false, 0, "20.5173"}})
+    {
+        // A SIGINT sent only to alfs-builder (not its process group) must still end
+        // the running package instead of waiting for it to finish. A delay of 0 sends
+        // it while bwrap is still starting, before its --die-with-parent is armed.
+        alfs::runner::reset_build_control();
+        alfs::runner::install_build_signal_handlers();
+        const bool verbose = stop_case.verbose;
+        const std::string marker = stop_case.marker;
+        std::thread interrupter(
+            [delay = stop_case.delay_ms]
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+                ::kill(::getpid(), SIGINT);
+            });
+        const auto started = std::chrono::steady_clock::now();
+        const int interrupted_status = sandbox.run_in_context(
+            alfs::core::ExecContext::HostCrossUser, "sleep " + marker + "; exit 0", {},
+            rootfs / "sources", "", temp_root / "interrupted-package.log", verbose);
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        interrupter.join();
+        std::signal(SIGINT, SIG_DFL);
+        require(alfs::runner::build_stop_requested(), "SIGINT should request a build stop.");
+        alfs::runner::reset_build_control();
+        require(interrupted_status != 0, "An interrupted package must not report success.");
+        require(elapsed < std::chrono::seconds(10),
+                "A stop request must end the running sandbox.");
+        // bwrap's --die-with-parent takes the sandboxed commands down too.
+        bool leftover = false;
+        for (int attempt = 0; attempt < 50; ++attempt)
+        {
+            leftover = false;
+            for (const auto &entry : fs::directory_iterator("/proc"))
+            {
+                std::ifstream cmdline(entry.path() / "cmdline", std::ios::binary);
+                const std::string text((std::istreambuf_iterator<char>(cmdline)),
+                                       std::istreambuf_iterator<char>());
+                if (text.find("sleep") != std::string::npos &&
+                    text.find(marker) != std::string::npos)
+                    leftover = true;
+            }
+            if (!leftover)
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        require(!leftover, "The interrupted package's commands must not keep running.");
+    }
 
     const auto ownership_root = temp_root / "ownership-shim";
     const auto ownership_rootfs = ownership_root / "rootfs";

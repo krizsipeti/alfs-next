@@ -5,10 +5,14 @@
 #include "alfs/core/OptionalFlagRules.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
+#include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/Executor.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -16,6 +20,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -726,6 +731,59 @@ int main()
             {
                 assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
             }
+        }
+
+        // 2c (stop): a stop request ends a running allow_failure step, fails the
+        // package instead of tolerating it, and runs no further step.
+        setenv("ALFS_TEST_SHIM_EXEC", "1", 1);
+        {
+            const std::filesystem::path stop_marker = exec_temp.path / "ran-after-stop";
+            std::filesystem::remove(stop_marker);
+            BuildPlan exec_plan;
+            exec_plan.host_requirements_book = "lfs";
+            exec_plan.host_requirements_script = "true";
+            PackageNode node;
+            node.node_id = "blfs:allow-failure-stop";
+            node.context = ExecContext::HostCrossUser;
+            node.steps = {{CommandRole::Build, {"sleep 20.6181"}, true, "stop:1"},
+                          {CommandRole::Build, {"touch " + stop_marker.string()}, false, "stop:2"}};
+            exec_plan.nodes.emplace(node.node_id, node);
+            exec_plan.execution_order = {node.node_id};
+
+            alfs::runner::BuildOptions exec_options;
+            exec_options.dry_run = false;
+            exec_options.skip_setup = true;
+            exec_options.no_export = true;
+            exec_options.track_files = false;
+            exec_options.rootfs_dir = rootfs;
+            exec_options.sources_dir = sources;
+            exec_options.log_dir = logs / "logs3-stop";
+            std::filesystem::create_directories(exec_options.log_dir / "packages");
+            std::filesystem::create_directories(exec_options.log_dir / "manifests");
+            exec_options.output_file = exec_temp.path / "rootfs3-stop.tar.zst";
+
+            alfs::runner::reset_build_control();
+            std::thread stopper(
+                []
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                    alfs::runner::request_build_stop();
+                });
+            const auto started = std::chrono::steady_clock::now();
+            alfs::runner::Executor executor(exec_options);
+            const bool success = executor.execute_plan(exec_plan);
+            const auto elapsed = std::chrono::steady_clock::now() - started;
+            stopper.join();
+            alfs::runner::reset_build_control();
+            assert(!success);
+            assert(elapsed < std::chrono::seconds(10));
+            assert(!std::filesystem::exists(stop_marker));
+            // The interrupted unit must not be recorded as done, or --resume skips it.
+            std::ifstream checkpoint_file(exec_options.log_dir / "build-state.json");
+            const nlohmann::json checkpoint = nlohmann::json::parse(checkpoint_file);
+            const nlohmann::json &package = checkpoint.at("packages").at(node.node_id);
+            assert(package.at("status") == "failed");
+            assert(package.at("units").at("stop:1").at("status") == "failed");
         }
 
         // 2d: a failed plan also leaves no temporary env state files behind.

@@ -3,6 +3,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
+#include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/BuildTreeKeeper.hpp"
@@ -864,11 +865,14 @@ bool Executor::PlanRun::run_resume_units(NodeRun &run, bool persist_environment)
                 jail_.run_in_context(node.context, step_script, run.env, run.workdir,
                                      run.env_preamble, run.package_log_path, opts_.verbose);
             run.peak_rss_kb = std::max(run.peak_rss_kb, jail_.last_peak_rss_kb());
-            if (rc != 0 && !step.allow_failure)
+            // A step ended by a stop request failed even when its failure is tolerated.
+            if (rc != 0 && (!step.allow_failure || build_stop_requested()))
             {
                 std::cerr << "[ERROR] Package " << node.node_id
                           << (step.resume_unit.empty() ? "" : " unit " + step.resume_unit)
-                          << " failed with exit code " << rc << "\n";
+                          << (build_stop_requested() ? " was interrupted (exit code "
+                                                     : " failed with exit code ")
+                          << rc << (build_stop_requested() ? ")\n" : "\n");
                 print_package_log_tail(run.package_log_path);
                 run.state["status"] = "failed";
                 record_package_metrics(run);
@@ -887,6 +891,15 @@ bool Executor::PlanRun::run_resume_units(NodeRun &run, bool persist_environment)
         {
             persist_unit(run, step, "completed");
             std::cout << "[OK]    " << node.node_id << "/" << step.resume_unit << " completed\n";
+        }
+        if (build_stop_requested() && step_index + 1 < node.steps.size())
+        {
+            // Stop between steps; --resume continues with the next unit.
+            std::cerr << "[STOP]  " << node.node_id << " interrupted before its next step\n";
+            run.state["status"] = "failed";
+            record_package_metrics(run);
+            persist_node_state(run);
+            return false;
         }
     }
     return true;

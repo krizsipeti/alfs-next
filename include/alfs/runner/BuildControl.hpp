@@ -10,10 +10,11 @@ namespace alfs::runner
 
 /// @brief Installs the signal handlers of a `build` run.
 ///
-/// @details The first `SIGINT` asks the run to stop: the package commands,
-/// which share the process group, die by the same signal, the package is
+/// @details The first `SIGINT` asks the run to stop: the running sandbox is
+/// ended (by the signal itself when it reaches the whole process group, or
+/// by `NamespaceJail` when only alfs-builder got it), the package is
 /// recorded as failed in `logs/build-state.json`, and the run ends without
-/// starting another package, so `build --resume` continues from there. A
+/// starting another package or step, so `build --resume` continues from there. A
 /// second `SIGINT` terminates at once. `SIGUSR1` asks the run to stop after
 /// the current package (a breakpoint at the next package boundary).
 /// @throws std::system_error If a handler cannot be installed.

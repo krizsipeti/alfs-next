@@ -1,13 +1,17 @@
 #include "alfs/runner/NamespaceJail.hpp"
 
+#include "alfs/runner/BuildControl.hpp"
+
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cerrno>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +25,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -154,6 +159,84 @@ std::filesystem::path prepare_ownership_log(const std::filesystem::path &path)
     }
     return absolute_path;
 }
+/// @brief Gives the forked sandbox launcher default signal handling.
+///
+/// @details alfs-builder catches `SIGINT` and `SIGUSR1` and, with `--events`,
+/// ignores `SIGPIPE`. A caught handler would keep the launcher alive on
+/// Ctrl+C, and an ignored signal stays ignored across `execve`, so every
+/// book command (`cmd | head`, test suites expecting `SIGPIPE`) would run
+/// with it. Every signal is reset to its default action and unblocked.
+/// Called in the forked child: only async-signal-safe calls.
+/// @throws None.
+void reset_signals_for_sandbox() noexcept
+{
+    struct sigaction action = {};
+    action.sa_handler = SIG_DFL;
+    sigemptyset(&action.sa_mask);
+    for (int signal_number = 1; signal_number < NSIG; ++signal_number)
+    {
+        if (signal_number != SIGKILL && signal_number != SIGSTOP)
+            (void)::sigaction(signal_number, &action, nullptr);
+    }
+    sigset_t unblocked;
+    sigemptyset(&unblocked);
+    (void)::sigprocmask(SIG_SETMASK, &unblocked, nullptr);
+}
+
+/// @brief Set in the sandbox launcher when it is told to stop (`SIGINT` or `SIGTERM`).
+volatile std::sig_atomic_t launcher_stop_requested = 0;
+
+/// @brief Records a stop request in the sandbox launcher.
+/// @param signal_number Signal received (unused).
+/// @throws None. Async-signal-safe.
+extern "C" void handle_launcher_stop(int /*signal_number*/)
+{
+    launcher_stop_requested = 1;
+}
+
+/// @brief Kills every process that is currently a child of the calling process.
+///
+/// @details After a stop, processes bwrap left behind are reparented to the
+/// subreaper; one that had not yet armed `--die-with-parent` would otherwise
+/// keep running. Reads `/proc/thread-self/children`; without it the caller
+/// just waits for them. Only async-signal-safe calls.
+/// @throws None.
+void kill_reparented_children() noexcept
+{
+    const int descriptor = ::open("/proc/thread-self/children", O_RDONLY | O_CLOEXEC);
+    if (descriptor < 0)
+        return;
+    std::array<char, 4096> buffer{};
+    pid_t child = 0;
+    bool in_number = false;
+    while (true)
+    {
+        const ssize_t count = ::read(descriptor, buffer.data(), buffer.size());
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            break;
+        for (ssize_t index = 0; index < count; ++index)
+        {
+            const char character = buffer[static_cast<std::size_t>(index)];
+            if (character >= '0' && character <= '9')
+            {
+                child = child * 10 + (character - '0');
+                in_number = true;
+            }
+            else if (in_number)
+            {
+                (void)::kill(child, SIGKILL);
+                child = 0;
+                in_number = false;
+            }
+        }
+    }
+    if (in_number)
+        (void)::kill(child, SIGKILL);
+    ::close(descriptor);
+}
+
 /// @brief Starts bwrap below a subreaper that reaps the whole sandbox tree, then exits like bwrap.
 ///
 /// @details With `--unshare-pid`, bwrap's own parent process does not reap
@@ -162,6 +245,11 @@ std::filesystem::path prepare_ownership_log(const std::filesystem::path &path)
 /// and reaps every orphaned descendant before it exits, so its `ru_maxrss`
 /// covers all commands. It exits with bwrap's status, or dies by bwrap's
 /// signal. Called in the forked child: only async-signal-safe calls.
+///
+/// On `SIGINT` or `SIGTERM` it kills bwrap, then kills and reaps whatever
+/// was reparented to it, and exits. It does not just die: bwrap might not
+/// have armed its `--die-with-parent` yet, and the sandbox would then
+/// outlive the build.
 ///
 /// @param argv Null-terminated bwrap argument vector.
 /// @param parent Process ID of alfs-next, taken before the fork.
@@ -172,24 +260,43 @@ std::filesystem::path prepare_ownership_log(const std::filesystem::path &path)
     if (::prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || ::getppid() != parent ||
         ::prctl(PR_SET_CHILD_SUBREAPER, 1) != 0)
         _exit(126);
+    struct sigaction stop_action = {};
+    stop_action.sa_handler = handle_launcher_stop;
+    sigemptyset(&stop_action.sa_mask);
+    // No SA_RESTART: the signal must interrupt wait() below.
+    if (::sigaction(SIGINT, &stop_action, nullptr) != 0 ||
+        ::sigaction(SIGTERM, &stop_action, nullptr) != 0)
+        _exit(126);
     const pid_t sandbox = ::fork();
     if (sandbox < 0)
         _exit(126);
     if (sandbox == 0)
     {
+        // Caught handlers reset on execve; this only closes the gap before it.
+        (void)::signal(SIGINT, SIG_DFL);
+        (void)::signal(SIGTERM, SIG_DFL);
         execvp(argv[0], argv);
-        std::perror("bwrap");
+        constexpr std::string_view kExecFailed = "bwrap: unable to execute the sandbox\n";
+        (void)!::write(STDERR_FILENO, kExecFailed.data(), kExecFailed.size());
         _exit(127);
     }
     int sandbox_status = 0;
+    bool sandbox_killed = false;
     while (true)
     {
+        if (launcher_stop_requested != 0 && !sandbox_killed)
+        {
+            (void)::kill(sandbox, SIGKILL);
+            sandbox_killed = true;
+        }
         int status = 0;
         const pid_t reaped = ::wait(&status);
         if (reaped == sandbox)
             sandbox_status = status;
         if (reaped < 0 && errno != EINTR)
             break;
+        if (sandbox_killed)
+            kill_reparented_children();
     }
     if (WIFSIGNALED(sandbox_status))
     {
@@ -199,20 +306,62 @@ std::filesystem::path prepare_ownership_log(const std::filesystem::path &path)
     _exit(WIFEXITED(sandbox_status) ? WEXITSTATUS(sandbox_status) : 126);
 }
 
+/// @brief Ends a running sandbox once a build stop was requested.
+///
+/// @details A `SIGINT` sent only to alfs-builder (not to its process group)
+/// would otherwise leave the package running until it finishes. The
+/// launcher kills bwrap when it gets `SIGTERM`; the signal is repeated about
+/// once a second in case it arrived just before the launcher began waiting.
+/// @param pid Sandbox launcher process.
+/// @param last_sent When the signal was last sent; empty before the first.
+/// @throws None.
+void terminate_sandbox_on_stop(pid_t pid,
+                               std::optional<std::chrono::steady_clock::time_point> &last_sent)
+{
+    if (!build_stop_requested())
+        return;
+    const auto now = std::chrono::steady_clock::now();
+    if (last_sent && now - *last_sent < std::chrono::seconds(1))
+        return;
+    (void)::kill(pid, SIGTERM);
+    last_sent = now;
+}
+
 /// @brief Waits for the sandbox process and reads its peak memory.
+///
+/// @details Polls with a short, growing interval instead of blocking, so a
+/// stop request is noticed even though alfs-builder's handlers restart
+/// interrupted system calls; quick commands still return within about a
+/// millisecond.
 ///
 /// @param pid Sandbox process.
 /// @param peak_rss_kb Receives `ru_maxrss` (KiB) of the process and its reaped descendants.
+/// @param stop_sent When the sandbox was last told to stop, if it was.
 /// @return Raw wait status.
 /// @throws std::runtime_error If waiting fails.
-int wait_for_sandbox(pid_t pid, std::int64_t &peak_rss_kb)
+int wait_for_sandbox(pid_t pid, std::int64_t &peak_rss_kb,
+                     std::optional<std::chrono::steady_clock::time_point> &stop_sent)
 {
+    constexpr long kFirstPollNs = 1'000'000L;
+    constexpr long kLongestPollNs = 100'000'000L;
     int status = 0;
     rusage usage{};
-    while (::wait4(pid, &status, 0, &usage) < 0)
+    long interval_ns = kFirstPollNs;
+    while (true)
     {
-        if (errno != EINTR)
+        const pid_t reaped = ::wait4(pid, &status, WNOHANG, &usage);
+        if (reaped == pid)
+            break;
+        if (reaped < 0)
+        {
+            if (errno == EINTR)
+                continue;
             throw std::runtime_error("waitpid() failed for build sandbox");
+        }
+        terminate_sandbox_on_stop(pid, stop_sent);
+        const timespec pause{0, interval_ns};
+        (void)::nanosleep(&pause, nullptr);
+        interval_ns = std::min(interval_ns * 2, kLongestPollNs);
     }
     // glibc declares ru_maxrss inside a union (for x32); it is a plain field.
     peak_rss_kb = static_cast<std::int64_t>(
@@ -696,6 +845,14 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         }
     }
 
+    // Built before fork(): the child may only make async-signal-safe calls,
+    // and another thread (the progress display) may hold the allocator lock.
+    std::vector<char *> argv;
+    argv.reserve(args.size() + 1);
+    for (auto &arg : args)
+        argv.push_back(arg.data());
+    argv.push_back(nullptr);
+
     const pid_t parent_pid = ::getpid();
     pid_t pid = fork();
     if (pid < 0)
@@ -735,22 +892,33 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
             }
             ::close(log_descriptor);
         }
-        std::vector<char *> argv;
-        argv.reserve(args.size() + 1);
-        for (auto &arg : args)
-            argv.push_back(arg.data());
-        argv.push_back(nullptr);
+        reset_signals_for_sandbox();
         run_reaping_sandbox(argv.data(), parent_pid);
     }
     if (log_descriptor >= 0 && !verbose)
         ::close(log_descriptor);
     std::exception_ptr capture_failure;
+    std::optional<std::chrono::steady_clock::time_point> stop_sent;
     if (verbose && output_pipe[1] >= 0)
     {
         ::close(output_pipe[1]);
         std::array<char, 4096> buffer{};
         while (true)
         {
+            // poll() is never restarted by SA_RESTART, so a stop request is seen here.
+            pollfd readable{output_pipe[0], POLLIN, 0};
+            const int ready = ::poll(&readable, 1, 200);
+            if (ready <= 0)
+            {
+                if (ready < 0 && errno != EINTR)
+                {
+                    capture_failure = std::make_exception_ptr(
+                        std::runtime_error("Unable to capture build command output."));
+                    break;
+                }
+                terminate_sandbox_on_stop(pid, stop_sent);
+                continue;
+            }
             const ssize_t count = ::read(output_pipe[0], buffer.data(), buffer.size());
             if (count == 0)
                 break;
@@ -779,7 +947,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         ::close(output_pipe[0]);
         ::close(log_descriptor);
     }
-    const int status = wait_for_sandbox(pid, last_peak_rss_kb_);
+    const int status = wait_for_sandbox(pid, last_peak_rss_kb_, stop_sent);
     if (capture_failure)
         std::rethrow_exception(capture_failure);
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
