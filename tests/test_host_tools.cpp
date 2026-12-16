@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -171,6 +172,37 @@ int main()
                 report.find("FAIL  Git") != std::string::npos &&
                 report.find("older than 2.23") != std::string::npos,
             "the report names the problems");
+
+    // The overlay probe passes its path as an argument: a scratch directory
+    // with a quote in its name gives the same answer as a plain one, and the
+    // probe leaves nothing behind.
+    {
+        const fs::path scratch_root = bin.parent_path() / (bin.filename().string() + "-scratch");
+        const fs::path plain = scratch_root / "plain";
+        const fs::path quoted = scratch_root / "it's here";
+        fs::create_directories(plain);
+        fs::create_directories(quoted);
+        HostCheckOptions probe;
+        probe.features = {ToolFeature::Overlay};
+        const auto probe_in = [&](const fs::path &scratch)
+        {
+            probe.scratch_directory = scratch;
+            for (const HostCheckResult &result : run_host_checks(probe))
+                if (result.label == "Overlay capture")
+                    return std::optional<HostCheckResult>(result);
+            return std::optional<HostCheckResult>();
+        };
+        const auto plain_result = probe_in(plain);
+        const auto quoted_result = probe_in(quoted);
+        require(plain_result.has_value() == quoted_result.has_value(),
+                "both probes run or neither does");
+        if (plain_result)
+            require(plain_result->status == quoted_result->status &&
+                        plain_result->found == quoted_result->found,
+                    "a quote in the scratch path does not change the overlay probe");
+        require(fs::is_empty(plain) && fs::is_empty(quoted), "the probe removes its directory");
+        fs::remove_all(scratch_root);
+    }
 
     // Live mode has no user-namespace requirements but needs setpriv.
     HostCheckOptions live = options;

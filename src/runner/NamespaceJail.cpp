@@ -389,10 +389,10 @@ public:
     /// @throws None.
     ~ScopedMountPoint()
     {
-        std::error_code error;
-        if (std::filesystem::is_regular_file(path_, error) &&
-            std::filesystem::file_size(path_, error) == 0 && !error)
-            std::filesystem::remove(path_, error);
+        // lstat: a link put in its place is never followed.
+        struct stat info{};
+        if (::lstat(path_.c_str(), &info) == 0 && S_ISREG(info.st_mode) && info.st_size == 0)
+            (void)::unlink(path_.c_str());
     }
 
 private:
@@ -412,8 +412,9 @@ private:
 ///
 /// @param rootfs Normalized rootfs path.
 /// @param mount_point Receives the mount point to remove after the run.
-/// @return In-chroot path of the recorder.
-/// @throws std::filesystem::filesystem_error If the mount point cannot be created.
+/// @return In-chroot path of the recorder; `/tmp/.alfs-chown-shim.so` when the
+///         mount point cannot be created (for example a read-only `/usr/lib`).
+/// @throws None.
 std::string ownership_shim_destination(const std::filesystem::path &rootfs,
                                        std::optional<ScopedMountPoint> &mount_point)
 {
@@ -425,7 +426,13 @@ std::string ownership_shim_destination(const std::filesystem::path &rootfs,
     const std::filesystem::path target = rootfs / "usr" / "lib" / ".alfs-chown-shim.so";
     const std::filesystem::file_status status = std::filesystem::symlink_status(target, error);
     if (!std::filesystem::exists(status))
-        std::ofstream(target).close();
+    {
+        const int descriptor =
+            ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (descriptor < 0)
+            return "/tmp/.alfs-chown-shim.so";
+        ::close(descriptor);
+    }
     else if (!std::filesystem::is_regular_file(status) ||
              std::filesystem::file_size(target, error) != 0 || error)
         return "/tmp/.alfs-chown-shim.so";
@@ -451,7 +458,7 @@ struct ResolverBind
 ///
 /// @param rootfs Normalized rootfs path.
 /// @return Arguments to append after `/run` is mounted.
-/// @throws std::filesystem::filesystem_error If the mount point cannot be created.
+/// @throws std::runtime_error If the mount point cannot be created.
 ResolverBind resolver_bind(const std::filesystem::path &rootfs)
 {
     std::error_code error;
@@ -468,15 +475,23 @@ ResolverBind resolver_bind(const std::filesystem::path &rootfs)
         const std::filesystem::path resolved =
             (std::filesystem::path("/etc") / link).lexically_normal();
         const std::filesystem::path relative = resolved.lexically_relative("/run");
-        if (!relative.empty() && *relative.begin() != "..")
+        // A file below /run; a link to /run itself would cover the whole directory.
+        if (!relative.empty() && relative != "." && *relative.begin() != "..")
             destination = resolved;
+        else if (relative == ".")
+            return {};
         else if (!std::filesystem::exists(rootfs / resolved.relative_path(), error))
             return {};
     }
     else if (!std::filesystem::exists(status))
     {
-        std::filesystem::create_directories(target.parent_path());
-        std::ofstream(target).close();
+        std::filesystem::create_directories(target.parent_path(), error);
+        const int descriptor =
+            ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (descriptor < 0)
+            throw std::runtime_error("Unable to create the resolver mount point " +
+                                     target.string() + ": " + std::strerror(errno));
+        ::close(descriptor);
         bind.created = target;
     }
     bind.args = {"--ro-bind", host.string(), destination.string()};
@@ -569,7 +584,10 @@ std::filesystem::path bubblewrap_program_path(std::string_view search_path)
         {
             const std::filesystem::path candidate =
                 std::filesystem::path(path_list.substr(start, end - start)) / "bwrap";
-            if (::access(candidate.c_str(), X_OK) == 0)
+            struct stat info{};
+            // A directory named bwrap passes X_OK too.
+            if (::stat(candidate.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+                ::access(candidate.c_str(), X_OK) == 0)
                 return candidate;
         }
         start = end + 1;

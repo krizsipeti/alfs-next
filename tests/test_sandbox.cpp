@@ -338,6 +338,17 @@ int main(void)
         }
         require(!fs::exists(fs::symlink_status(ownership_rootfs / "etc" / "resolv.conf")),
                 "The temporary resolv.conf mount point must not stay in the rootfs.");
+        // A resolv.conf that points at /run itself must not cover /run with a file.
+        if (host_resolver)
+        {
+            fs::create_directories(ownership_rootfs / "etc");
+            fs::create_symlink("../run", ownership_rootfs / "etc" / "resolv.conf");
+            require(ownership_sandbox.run_in_context(alfs::core::ExecContext::ChrootRoot,
+                                                     "test -d /run && : > /run/alfs-probe", {},
+                                                     {}) == 0,
+                    "/run should stay a directory when resolv.conf points at it.");
+            fs::remove(ownership_rootfs / "etc" / "resolv.conf");
+        }
         ownership_sandbox.set_network(false);
     }
     std::ifstream ownership_records(ownership_log);

@@ -560,10 +560,19 @@ HostCheckResult probe_overlay(const std::filesystem::path &bwrap, const std::str
     result.label = "Overlay capture";
     result.feature = ToolFeature::Overlay;
     std::error_code error;
-    std::filesystem::path base =
+    const std::filesystem::path parent =
         scratch.empty() ? std::filesystem::temp_directory_path(error) : scratch;
-    base /= "alfs-doctor-" + std::to_string(::getpid());
-    std::filesystem::remove_all(base, error);
+    // mkdtemp: an unpredictable, private directory that no other user can
+    // have planted (the old alfs-doctor-<pid> name in /tmp could be).
+    std::string pattern = (parent / "alfs-doctor-XXXXXX").string();
+    if (::mkdtemp(pattern.data()) == nullptr)
+    {
+        result.status = CheckStatus::Warning;
+        result.detail = "cannot create a probe directory in " + parent.string() + ": " +
+                        std::strerror(errno) + "; file tracking falls back to snapshots";
+        return result;
+    }
+    const std::filesystem::path base = pattern;
     const auto lower = base / "lower";
     const auto upper = base / "upper";
     const auto work = base / "work";
@@ -578,7 +587,8 @@ HostCheckResult probe_overlay(const std::filesystem::path &bwrap, const std::str
     arguments.insert(arguments.end(),
                      {"--die-with-parent", "--ro-bind", "/", "/", "--overlay-src", lower.string(),
                       "--overlay", upper.string(), work.string(), lower.string(), "--", "/bin/sh",
-                      "-c", "echo probe > '" + lower.string() + "/probe'"});
+                      // The path is an argument, never part of the script.
+                      "-c", "echo probe > \"$1\"", "sh", (lower / "probe").string()});
     const CommandOutput output = capture(arguments, search_path);
     const bool captured = std::filesystem::exists(upper / "probe", error);
     const bool leaked = std::filesystem::exists(lower / "probe", error);

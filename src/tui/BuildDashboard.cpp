@@ -19,6 +19,7 @@
 #include <sstream>
 #include <system_error>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "LogViewerView.hpp"
@@ -43,7 +44,9 @@ bool in_path(const std::string &name)
     {
         const std::filesystem::path candidate =
             std::filesystem::path(directory.empty() ? "." : directory) / name;
-        if (::access(candidate.c_str(), X_OK) == 0)
+        struct stat info{};
+        if (::stat(candidate.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+            ::access(candidate.c_str(), X_OK) == 0)
         {
             return true;
         }

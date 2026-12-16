@@ -98,9 +98,16 @@ std::optional<pid_t> target_lock_holder(const std::filesystem::path &rootfs)
     {
         return std::nullopt;
     }
-    if (::flock(descriptor, LOCK_SH | LOCK_NB) == 0)
+    int locked = 0;
+    do
+        locked = ::flock(descriptor, LOCK_SH | LOCK_NB);
+    while (locked != 0 && errno == EINTR);
+    // Only EWOULDBLOCK means another process holds the lock; any other
+    // error tells nothing about a holder.
+    if (locked == 0 || errno != EWOULDBLOCK)
     {
-        ::flock(descriptor, LOCK_UN);
+        if (locked == 0)
+            ::flock(descriptor, LOCK_UN);
         ::close(descriptor);
         return std::nullopt;
     }

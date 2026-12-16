@@ -289,7 +289,10 @@ bool executable_exists(std::string_view name)
     {
         if (directory.empty())
             directory = ".";
-        if (access((std::filesystem::path(directory) / name).c_str(), X_OK) == 0)
+        const std::filesystem::path candidate = std::filesystem::path(directory) / name;
+        struct stat info{};
+        if (::stat(candidate.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+            ::access(candidate.c_str(), X_OK) == 0)
             return true;
     }
     return false;

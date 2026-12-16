@@ -2,6 +2,7 @@
 
 #include "alfs/runner/HttpDownload.hpp"
 
+#include <cstdlib>
 #include <atomic>
 #include <cerrno>
 #include <cstddef>
@@ -171,6 +172,37 @@ struct TemporaryFirmwareFile
     ~TemporaryFirmwareFile() { remove_if_present(path); }
 };
 
+/// @brief A private (mode 0700) temporary directory, removed with its contents on scope exit.
+struct PrivateTemporaryDirectory
+{
+    /// @brief Directory created by mkdtemp below the host temporary directory.
+    std::filesystem::path path;
+
+    /// @brief Creates the directory.
+    /// @throws std::runtime_error If it cannot be created.
+    PrivateTemporaryDirectory()
+    {
+        std::string pattern =
+            (std::filesystem::temp_directory_path() / "alfs-kernel-firmware-XXXXXX").string();
+        if (::mkdtemp(pattern.data()) == nullptr)
+            throw std::runtime_error("Unable to create a temporary firmware directory: " +
+                                     std::string(std::strerror(errno)));
+        path = pattern;
+    }
+    PrivateTemporaryDirectory(const PrivateTemporaryDirectory &) = delete;
+    PrivateTemporaryDirectory &operator=(const PrivateTemporaryDirectory &) = delete;
+    PrivateTemporaryDirectory(PrivateTemporaryDirectory &&) = delete;
+    PrivateTemporaryDirectory &operator=(PrivateTemporaryDirectory &&) = delete;
+
+    /// @brief Removes the directory and what is left in it.
+    /// @throws None.
+    ~PrivateTemporaryDirectory()
+    {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+};
+
 /// @brief Copies a file through a temporary path and atomically renames it into place.
 ///
 /// @param source Existing file to copy.
@@ -258,10 +290,13 @@ void verify_no_symlink_escape(const std::filesystem::path &rootfs_dir,
         std::error_code status_error;
         const std::filesystem::file_status status =
             std::filesystem::symlink_status(current, status_error);
-        if (status_error)
-            continue;
+        // Only a missing component is fine (it is created below the checked
+        // prefix); any other error means the path cannot be checked.
         if (status.type() == std::filesystem::file_type::not_found)
             continue;
+        if (status_error)
+            throw std::runtime_error("Unable to check firmware destination " + current.string() +
+                                     ": " + status_error.message());
         if (!std::filesystem::is_symlink(status))
             continue;
 
@@ -627,8 +662,10 @@ void ensure_kernel_firmware(const ExtraFirmwareConfig &config,
             const std::vector<std::string> urls = candidate_firmware_urls(entry);
             if (!has_cache)
             {
-                const TemporaryFirmwareFile temporary_file(unique_temporary_path(
-                    std::filesystem::temp_directory_path() / "alfs-kernel-firmware"));
+                // A private mkdtemp directory: a predictable name in /tmp
+                // could be a link another user planted.
+                const PrivateTemporaryDirectory temporary_directory;
+                const TemporaryFirmwareFile temporary_file(temporary_directory.path / "firmware");
                 if (!fetch_firmware_candidates(urls, temporary_file.path, options.downloader))
                     throw std::runtime_error(firmware_fetch_failure_message(entry, urls));
 

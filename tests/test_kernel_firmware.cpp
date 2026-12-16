@@ -470,8 +470,12 @@ void test_uncached_fallback(const fs::path &root)
     {
         ++calls;
         downloaded_path = part_path;
-        require(part_path.parent_path() == fs::temp_directory_path(),
-                "Uncached transfers must stay outside the rootfs.");
+        require(part_path.parent_path().parent_path() == fs::temp_directory_path() &&
+                    part_path.parent_path().filename().string().starts_with(
+                        "alfs-kernel-firmware-") &&
+                    (fs::status(part_path.parent_path()).permissions() & fs::perms::all) ==
+                        fs::perms::owner_all,
+                "Uncached transfers must go to a private directory outside the rootfs.");
         require(part_path.filename().string().find(".part-") != std::string::npos,
                 "Uncached transfers must write a temporary sibling.");
         if (calls == 1)
@@ -492,8 +496,8 @@ void test_uncached_fallback(const fs::path &root)
         rootfs / "lib" / "firmware" / "amd-ucode" / "microcode_amd_fam19h.bin";
     require(read_file(destination) == "uncached-payload",
             "Uncached fallback must stage the second candidate.");
-    require(!fs::exists(downloaded_path),
-            "Successful uncached staging must remove the host temporary blob.");
+    require(!fs::exists(downloaded_path) && !fs::exists(downloaded_path.parent_path()),
+            "Successful uncached staging must remove the host temporary blob and directory.");
     for (const auto &entry : fs::recursive_directory_iterator(rootfs))
         require(entry.path().filename().string().find(".part-") == std::string::npos,
                 "Uncached transfers must not leave temporary files behind.");
@@ -519,8 +523,12 @@ void test_uncached_failure_leaves_rootfs_empty(const fs::path &root)
     {
         ++calls;
         download_paths.push_back(part_path);
-        require(part_path.parent_path() == fs::temp_directory_path(),
-                "Failed uncached fetch must download outside the rootfs.");
+        require(part_path.parent_path().parent_path() == fs::temp_directory_path() &&
+                    part_path.parent_path().filename().string().starts_with(
+                        "alfs-kernel-firmware-") &&
+                    (fs::status(part_path.parent_path()).permissions() & fs::perms::all) ==
+                        fs::perms::owner_all,
+                "Failed uncached fetch must download to a private directory outside the rootfs.");
         write_file(part_path, "partial-download");
         return false;
     };
