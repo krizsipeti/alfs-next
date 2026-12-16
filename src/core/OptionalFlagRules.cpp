@@ -315,6 +315,7 @@ bool inject(std::string &command, const std::string &tool, const std::vector<std
     {
         return false;
     }
+    bool before_source_dir = false;
     if (tool == "meson setup")
     {
         std::size_t token_end = insert_at;
@@ -326,10 +327,16 @@ bool inject(std::string &command, const std::string &tool, const std::vector<std
             token_end - 2 > pos && std::isspace(static_cast<unsigned char>(command[token_end - 3])))
         {
             insert_at = token_end - 2;
+            before_source_dir = true;
         }
     }
 
-    if (boundary == command.size() && insert_at > pos && command[insert_at - 1] == '\\')
+    if (before_source_dir)
+    {
+        // insert_at points at the trailing `..`, already preceded by blanks.
+        command.insert(insert_at, flags_to_insert + " ");
+    }
+    else if (boundary == command.size() && insert_at > pos && command[insert_at - 1] == '\\')
     {
         // Keep a trailing continuation marker adjacent to the newline it escapes.
         command.insert(insert_at, "\n    " + flags_to_insert);

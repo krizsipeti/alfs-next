@@ -112,8 +112,7 @@ int main()
     optional_plan.execution_order = {main_node.node_id, pass_one.node_id};
     shipped.apply(optional_plan);
     const auto &rewritten = optional_plan.nodes.at("blfs:glib2").steps[0].commands[0];
-    assert(rewritten.find("-Ddocumentation=false") != std::string::npos);
-    assert(rewritten.find("..") != std::string::npos);
+    assert(rewritten == "meson setup --prefix=/usr -Ddocumentation=false ..");
     assert(optional_plan.nodes.at("blfs:glib2-pass1")
                .steps[0]
                .commands[0]
