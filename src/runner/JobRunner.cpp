@@ -32,6 +32,10 @@ constexpr std::chrono::milliseconds kDestructorGrace{2000};
 constexpr std::size_t kReadChunk = 65536;
 /// @brief Most events kept per job.
 constexpr std::size_t kMaxEvents = 100000;
+/// @brief Longest output line kept whole; a longer one is split.
+constexpr std::size_t kMaxLineBytes = 64U * 1024U;
+/// @brief Longest event line; a longer one is dropped (a cut JSON line is useless).
+constexpr std::size_t kMaxEventBytes = 1024U * 1024U;
 
 /// @brief Closes a descriptor if it is open and marks it closed.
 /// @param fd Descriptor; set to -1.
@@ -94,6 +98,12 @@ void set_nonblocking(int fd)
          {SIGINT, SIGTERM, SIGQUIT, SIGHUP, SIGPIPE, SIGTSTP, SIGTTIN, SIGTTOU, SIGCHLD, SIGWINCH})
     {
         ::sigaction(signal_number, &default_action, nullptr);
+    }
+    if (event_fd >= 0 && error_fd == event_target)
+    {
+        // The event descriptor number is taken by the error pipe: move that away first.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX fcntl.
+        error_fd = ::fcntl(error_fd, F_DUPFD_CLOEXEC, event_target + 1);
     }
     for (int target = 0; target < 3; ++target)
     {
@@ -178,10 +188,10 @@ JobRunner::~JobRunner()
     {
         if (!wait(std::chrono::milliseconds(0)))
         {
-            ::kill(-pid_, SIGTERM);
+            signal_group(SIGTERM);
             if (!wait(kDestructorGrace))
             {
-                ::kill(-pid_, SIGKILL);
+                signal_group(SIGKILL);
             }
         }
         reader_.join();
@@ -197,15 +207,30 @@ void JobRunner::start()
     {
         throw std::logic_error("JobRunner::start: already started or no program");
     }
-    std::array<int, 2> out_pipe = make_pipe();
-    std::array<int, 2> err_pipe = make_pipe();
+    std::array<int, 2> out_pipe = {-1, -1};
+    std::array<int, 2> err_pipe = {-1, -1};
     std::array<int, 2> event_pipe = {-1, -1};
-    if (options_.events_fd >= 0)
+    try
     {
-        event_pipe = make_pipe();
+        out_pipe = make_pipe();
+        err_pipe = make_pipe();
+        if (options_.events_fd >= 0)
+        {
+            event_pipe = make_pipe();
+        }
+        wake_pipe_ = make_pipe();
+        spawn_child(out_pipe, err_pipe, event_pipe);
     }
-    wake_pipe_ = make_pipe();
-    spawn_child(out_pipe, err_pipe, event_pipe);
+    catch (...)
+    {
+        // Whatever was opened before the failure (spawn_child closes what it handled).
+        for (std::array<int, 2> *pipe : {&out_pipe, &err_pipe, &event_pipe, &wake_pipe_})
+        {
+            close_fd((*pipe)[0]);
+            close_fd((*pipe)[1]);
+        }
+        throw;
+    }
     fds_ = {out_pipe[0], err_pipe[0], event_pipe[0]};
     for (const int fd : fds_)
     {
@@ -219,17 +244,37 @@ void JobRunner::start()
         const std::scoped_lock lock(mutex_);
         status_.state = JobState::Running;
     }
-    reader_ = std::thread([this] { read_loop(); });
+    try
+    {
+        reader_ = std::thread([this] { read_loop(); });
+    }
+    catch (...)
+    {
+        // No reader: stop and reap the child here rather than leave it running.
+        ::kill(-pid_, SIGKILL);
+        while (::waitpid(pid_, nullptr, 0) < 0 && errno == EINTR)
+        {
+        }
+        close_channels();
+        close_fd(wake_pipe_[0]);
+        close_fd(wake_pipe_[1]);
+        const std::scoped_lock lock(mutex_);
+        reaped_ = true;
+        status_.state = JobState::FailedToStart;
+        status_.error = "cannot start the output reader";
+        throw;
+    }
 }
 
 /// @brief Forks and executes the child, then closes the child's pipe ends here.
 ///
-/// @param out_pipe Standard output pipe; its write end is closed on return.
-/// @param err_pipe Standard error pipe; its write end is closed on return.
-/// @param event_pipe Event pipe or `{-1, -1}`; its write end is closed on return.
+/// @param out_pipe Standard output pipe; its write end is closed (-1) on return, and its
+///        read end too when the child cannot be started.
+/// @param err_pipe Standard error pipe; handled like @p out_pipe.
+/// @param event_pipe Event pipe or `{-1, -1}`; handled like @p out_pipe.
 /// @throws std::runtime_error If `fork` fails or the program cannot be executed.
-void JobRunner::spawn_child(const std::array<int, 2> &out_pipe, const std::array<int, 2> &err_pipe,
-                            const std::array<int, 2> &event_pipe)
+void JobRunner::spawn_child(std::array<int, 2> &out_pipe, std::array<int, 2> &err_pipe,
+                            std::array<int, 2> &event_pipe)
 {
     std::vector<char *> argv;
     argv.reserve(options_.argv.size() + 1);
@@ -238,40 +283,56 @@ void JobRunner::spawn_child(const std::array<int, 2> &out_pipe, const std::array
         argv.push_back(argument.data());
     }
     argv.push_back(nullptr);
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX open.
-    const int null_fd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
     std::array<int, 2> error_pipe = make_pipe();
-    const pid_t child = ::fork();
-    if (child == 0)
-    {
-        exec_child(argv, {null_fd, out_pipe[1], err_pipe[1]}, event_pipe[1], options_.events_fd,
-                   error_pipe[1]);
-    }
-    for (int fd : {null_fd, out_pipe[1], err_pipe[1], event_pipe[1], error_pipe[1]})
-    {
-        close_fd(fd);
-    }
-    int exec_error = 0;
-    const bool exec_failed =
-        child > 0 && ::read(error_pipe[0], &exec_error, sizeof exec_error) == sizeof exec_error;
-    close_fd(error_pipe[0]);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX open.
+    int null_fd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
     std::string error;
-    if (child < 0)
+    pid_t child = -1;
+    if (null_fd < 0)
     {
-        error = std::string("cannot fork: ") + std::system_category().message(errno);
+        error = std::string("cannot open /dev/null: ") + std::system_category().message(errno);
     }
-    else if (exec_failed)
+    else
     {
-        ::waitpid(child, nullptr, 0);
-        error = "cannot run " + options_.argv.front() + ": " +
-                std::system_category().message(exec_error);
+        child = ::fork();
+        if (child == 0)
+        {
+            exec_child(argv, {null_fd, out_pipe[1], err_pipe[1]}, event_pipe[1],
+                       options_.events_fd, error_pipe[1]);
+        }
+        if (child < 0)
+        {
+            error = std::string("cannot fork: ") + std::system_category().message(errno);
+        }
     }
+    close_fd(null_fd);
+    close_fd(out_pipe[1]);
+    close_fd(err_pipe[1]);
+    close_fd(event_pipe[1]);
+    close_fd(error_pipe[1]);
+    if (child > 0)
+    {
+        int exec_error = 0;
+        ssize_t count = 0;
+        do
+        {
+            count = ::read(error_pipe[0], &exec_error, sizeof exec_error);
+        } while (count < 0 && errno == EINTR);
+        if (count == static_cast<ssize_t>(sizeof exec_error))
+        {
+            while (::waitpid(child, nullptr, 0) < 0 && errno == EINTR)
+            {
+            }
+            error = "cannot run " + options_.argv.front() + ": " +
+                    std::system_category().message(exec_error);
+        }
+    }
+    close_fd(error_pipe[0]);
     if (!error.empty())
     {
-        for (int fd : {out_pipe[0], err_pipe[0], event_pipe[0]})
-        {
-            close_fd(fd);
-        }
+        close_fd(out_pipe[0]);
+        close_fd(err_pipe[0]);
+        close_fd(event_pipe[0]);
         const std::scoped_lock lock(mutex_);
         status_.state = JobState::FailedToStart;
         status_.error = error;
@@ -279,6 +340,22 @@ void JobRunner::spawn_child(const std::array<int, 2> &out_pipe, const std::array
     }
     ::setpgid(child, child); // the child does the same; whichever runs first wins
     pid_ = child;
+}
+
+/// @brief Signals the child's process group unless the child was already reaped.
+///
+/// @details Holding the mutex across the check and kill() keeps reap_child()
+/// from reaping in between; once reaped, the process group ID may belong to
+/// an unrelated process.
+/// @param signal_number Signal to send.
+/// @throws None.
+void JobRunner::signal_group(int signal_number)
+{
+    const std::scoped_lock lock(mutex_);
+    if (pid_ > 0 && !reaped_)
+    {
+        ::kill(-pid_, signal_number);
+    }
 }
 
 void JobRunner::stop()
@@ -292,7 +369,7 @@ void JobRunner::stop()
         status_.state = JobState::Stopping;
         term_deadline_ = std::chrono::steady_clock::now() + options_.stop_timeout;
     }
-    ::kill(-pid_, SIGINT);
+    signal_group(SIGINT);
     add_line(OutputStream::Notice, "Sent SIGINT to process group " + std::to_string(pid_));
     const char wake = 1;
     [[maybe_unused]] const ssize_t written = ::write(wake_pipe_[1], &wake, 1);
@@ -326,7 +403,7 @@ std::size_t JobRunner::dropped_lines() const
 std::vector<nlohmann::json> JobRunner::events() const
 {
     const std::scoped_lock lock(mutex_);
-    return events_;
+    return {events_.begin(), events_.end()};
 }
 
 std::optional<nlohmann::json> JobRunner::last_event(std::string_view type) const
@@ -478,11 +555,31 @@ void JobRunner::feed(std::size_t channel, std::string_view data)
     {
         if (character == '\n')
         {
+            if (skipping_line_.at(channel))
+            {
+                skipping_line_.at(channel) = false; // the end of an oversized event line
+                partial.clear();
+                continue;
+            }
             if (!partial.empty() && partial.back() == '\r')
             {
                 partial.pop_back();
             }
             finish_line(channel, true);
+        }
+        else if (skipping_line_.at(channel))
+        {
+            continue;
+        }
+        else if (channel == kEventsChannel && partial.size() >= kMaxEventBytes)
+        {
+            partial.clear(); // drop the event: a cut JSON line cannot be parsed
+            skipping_line_.at(channel) = true;
+        }
+        else if (channel != kEventsChannel && partial.size() >= kMaxLineBytes)
+        {
+            finish_line(channel, true); // a child that never prints a newline
+            partial += character;
         }
         else if (!partial.empty() && partial.back() == '\r')
         {
@@ -515,7 +612,7 @@ void JobRunner::finish_line(std::size_t channel, bool end_of_line)
             const std::scoped_lock lock(mutex_);
             if (events_.size() >= kMaxEvents)
             {
-                events_.erase(events_.begin());
+                events_.pop_front();
             }
             events_.push_back(std::move(*event));
         }
@@ -557,7 +654,7 @@ void JobRunner::send_pending_signals()
         }
         term_sent_ = true;
     }
-    ::kill(-pid_, SIGTERM);
+    signal_group(SIGTERM);
     add_line(OutputStream::Notice, "Still running; sent SIGTERM");
     notify();
 }
@@ -567,6 +664,8 @@ void JobRunner::send_pending_signals()
 /// @throws None.
 bool JobRunner::reap_child()
 {
+    // Under the mutex, so signal_group() never signals a reaped (reusable) process group.
+    const std::scoped_lock lock(mutex_);
     int wait_status = 0;
     pid_t reaped = ::waitpid(pid_, &wait_status, WNOHANG);
     while (reaped < 0 && errno == EINTR)
@@ -577,7 +676,7 @@ bool JobRunner::reap_child()
     {
         return false;
     }
-    const std::scoped_lock lock(mutex_);
+    reaped_ = true;
     raw_wait_status_ = wait_status;
     return true;
 }

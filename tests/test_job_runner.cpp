@@ -116,6 +116,56 @@ void test_start_failure()
     }
     assert(threw);
     assert(job.status().state == JobState::FailedToStart && job.status().finished());
+
+    // A failed start leaves no descriptor open, while the runner still exists.
+    const auto open_descriptors = []
+    {
+        std::size_t count = 0;
+        for ([[maybe_unused]] const auto &entry :
+             std::filesystem::directory_iterator("/proc/self/fd"))
+        {
+            ++count;
+        }
+        return count;
+    };
+    const std::size_t before = open_descriptors();
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+        JobOptions failing;
+        failing.argv = {"/nonexistent/alfs-program"};
+        failing.events_fd = 3;
+        JobRunner failed(std::move(failing));
+        try
+        {
+            failed.start();
+        }
+        catch (const std::runtime_error &)
+        {
+        }
+        assert(open_descriptors() == before);
+    }
+}
+
+/// @brief Checks that a child without newlines cannot grow a line without bound,
+///        and that an oversized event line is dropped without losing the next one.
+/// @throws None.
+void test_long_lines()
+{
+    const auto job = run_script("head -c 200000 /dev/zero | tr '\\0' a; echo; echo next");
+    const std::vector<std::string> out = texts(*job, OutputStream::Stdout);
+    std::size_t total = 0;
+    for (std::size_t index = 0; index + 1 < out.size(); ++index)
+    {
+        assert(out[index].size() <= 64U * 1024U);
+        total += out[index].size();
+    }
+    assert(out.size() >= 4 && total == 200000 && out.back() == "next");
+
+    const auto events = run_script(
+        R"({ printf '{"event":"big","x":"'; head -c 2000000 /dev/zero | tr '\0' a; )"
+        R"(printf '"}\n'; echo '{"event":"after"}'; } >&3)",
+        3);
+    assert(events->events().size() == 1 && events->last_event("after").has_value());
 }
 
 /// @brief Checks Stop: SIGINT ends a normal child; SIGTERM follows when SIGINT is ignored.
@@ -279,6 +329,7 @@ int main()
     test_capture();
     test_events_pipe();
     test_start_failure();
+    test_long_lines();
     test_stop();
     test_line_limit();
     test_event_stream();

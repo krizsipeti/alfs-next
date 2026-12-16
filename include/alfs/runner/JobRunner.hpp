@@ -185,8 +185,9 @@ private:
     /// @brief Number of captured channels.
     static constexpr std::size_t kChannelCount = 3;
 
-    void spawn_child(const std::array<int, 2> &out_pipe, const std::array<int, 2> &err_pipe,
-                     const std::array<int, 2> &event_pipe);
+    void spawn_child(std::array<int, 2> &out_pipe, std::array<int, 2> &err_pipe,
+                     std::array<int, 2> &event_pipe);
+    void signal_group(int signal_number);
     void read_loop();
     bool poll_channels(std::chrono::milliseconds timeout);
     bool read_channel(std::size_t channel);
@@ -202,6 +203,7 @@ private:
     pid_t pid_ = -1;
     std::array<int, kChannelCount> fds_ = {-1, -1, -1};
     std::array<std::string, kChannelCount> partial_;
+    std::array<bool, kChannelCount> skipping_line_ = {false, false, false};
     std::array<int, 2> wake_pipe_ = {-1, -1};
     std::thread reader_;
 
@@ -210,11 +212,12 @@ private:
     JobStatus status_;
     std::deque<OutputLine> lines_;
     std::size_t dropped_lines_ = 0;
-    std::vector<nlohmann::json> events_;
+    std::deque<nlohmann::json> events_;
     std::string live_tail_;
     std::optional<std::chrono::steady_clock::time_point> term_deadline_;
     bool term_sent_ = false;
     int raw_wait_status_ = 0;
+    bool reaped_ = false;
 };
 
 /// @brief Makes one captured line printable.
