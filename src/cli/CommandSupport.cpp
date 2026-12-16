@@ -42,6 +42,24 @@ core::DistroConfig load_config_if_present(const std::string &path)
     return {};
 }
 
+bool config_file_present(const core::OptionValues &values)
+{
+    const std::string path = values.text("config");
+    std::error_code error;
+    if (std::filesystem::exists(path, error))
+        return true;
+    if (values.given("config"))
+        throw std::runtime_error("Configuration file " + path +
+                                 " does not exist (given with --config)");
+    return false;
+}
+
+core::DistroConfig load_config_option(const core::OptionValues &values)
+{
+    return config_file_present(values) ? core::DistroConfig::load_from_file(values.text("config"))
+                                       : core::DistroConfig{};
+}
+
 void resolve_kernel_version(const core::DistroConfig &config)
 {
     if (config.kernel_version == "book")

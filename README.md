@@ -207,6 +207,11 @@ Fetch the configured book repositories:
 
 Use `--update` to fast-forward repositories that have already been fetched.
 
+Every command reads `distro.toml` in the working directory by default and uses
+built-in defaults when it is missing. A file named with `--config` must exist:
+`build`, `fetch`, `prefetch`, `check`, `status`, and `image` stop with an error
+for a missing one instead of running with defaults.
+
 To build from a fixed book state instead of the branch tip, pin a book to a
 commit, tag, or branch with `[books].<book>_revision` (`lfs_revision`,
 `mlfs_revision`, `blfs_revision`, `glfs_revision`, `slfs_revision`, also on

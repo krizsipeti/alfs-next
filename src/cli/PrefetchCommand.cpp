@@ -59,7 +59,7 @@ void print_prefetch_summary(const runner::PrefetchSummary &summary,
 /// @throws std::runtime_error If the configuration cannot be read.
 runner::PrefetchOptions prefetch_options_of(const core::OptionValues &values)
 {
-    const core::DistroConfig config = load_config_if_present(values.text("config"));
+    const core::DistroConfig config = load_config_option(values);
     runner::PrefetchOptions options;
     if (values.given("sources"))
     {

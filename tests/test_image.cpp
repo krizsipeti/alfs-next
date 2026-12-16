@@ -413,14 +413,28 @@ int main()
         alfs::core::save_build_plan(plan, plan_directory);
         std::string cli_output;
         const auto inferred_qcow_output = temporary / "inferred.qcow2";
+        // An empty configuration: the command must not read a distro.toml of the working directory.
+        std::ofstream(temporary / "empty.toml").close();
         assert(
             run_tool({ALFS_BUILDER_PATH, "image", "--plan", plan_directory.string(), "--config",
-                      (temporary / "absent.toml").string(), "--rootfs", rootfs.string(), "--output",
+                      (temporary / "empty.toml").string(), "--rootfs", rootfs.string(), "--output",
                       inferred_qcow_output.string(), "--size", "4G", "--boot", "uefi", "--dry-run"},
                      cli_output) == 0);
         assert(cli_output.find("Boot mode: uefi") != std::string::npos);
         assert(cli_output.find("Format: qcow2") != std::string::npos);
         assert(!std::filesystem::exists(inferred_qcow_output));
+
+        // The root file system type comes from the plan unless the configuration sets it.
+        alfs::core::BuildPlan xfs_plan = plan;
+        xfs_plan.system.root_fstype = "xfs";
+        const auto xfs_plan_directory = temporary / "xfs-plan";
+        alfs::core::save_build_plan(xfs_plan, xfs_plan_directory);
+        cli_output.clear();
+        assert(run_tool({ALFS_BUILDER_PATH, "image", "--plan", xfs_plan_directory.string(),
+                         "--config", (temporary / "empty.toml").string(), "--rootfs",
+                         rootfs.string(), "--output", (temporary / "xfs.img").string(), "--size",
+                         "4G", "--boot", "uefi", "--dry-run"},
+                        cli_output) != 0);
 
         // End to end: the GPT and the ESP are written in-process, so only
         // e2fsprogs is needed for UEFI images; BIOS boot also needs GRUB.

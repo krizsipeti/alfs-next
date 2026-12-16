@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/CommandSpec.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/PlaceholderRules.hpp"
@@ -47,6 +48,23 @@ void apply_build_tree_placement(const std::string &placement, const std::string 
 /// @return Loaded configuration, or a default-constructed one.
 /// @throws std::runtime_error If an existing file cannot be parsed.
 [[nodiscard]] core::DistroConfig load_config_if_present(const std::string &path);
+
+/// @brief Tells whether the `--config` file of a command should be read.
+///
+/// @details The default `distro.toml` may be missing (the command then uses
+/// defaults), but a file named with `--config` must exist: a typo must not
+/// silently build with default settings.
+///
+/// @param values Parsed options of a command with a `config` option.
+/// @return True when the file exists.
+/// @throws std::runtime_error If `--config` was given and the file does not exist.
+[[nodiscard]] bool config_file_present(const core::OptionValues &values);
+
+/// @brief Loads the `--config` file, or returns defaults when the default file is missing.
+/// @param values Parsed options of a command with a `config` option.
+/// @return Loaded configuration, or a default-constructed one.
+/// @throws std::runtime_error If `--config` names a missing file or the file cannot be parsed.
+[[nodiscard]] core::DistroConfig load_config_option(const core::OptionValues &values);
 
 /// @brief Resolves `[system].kernel_version` against kernel.org into the version lock.
 ///

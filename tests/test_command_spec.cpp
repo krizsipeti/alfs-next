@@ -5,6 +5,8 @@
 #include "alfs/runner/HostTools.hpp"
 #include "alfs/tui/CommandForm.hpp"
 
+#include <cstdio>
+#include <array>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -321,6 +323,54 @@ void test_form()
     assert(form.value(1) == "6" && form.changed(1));
 }
 
+/// @brief Runs a shell command and captures what it prints (both streams).
+/// @param command Shell command.
+/// @param output Receives the output.
+/// @return Exit status of the command.
+/// @throws None.
+int run_captured(const std::string &command, std::string &output)
+{
+    output.clear();
+    FILE *pipe = ::popen((command + " 2>&1").c_str(), "r");
+    if (pipe == nullptr)
+        return -1;
+    std::array<char, 4096> buffer{};
+    while (std::fgets(buffer.data(), static_cast<int>(buffer.size()), pipe) != nullptr)
+        output += buffer.data();
+    const int status = ::pclose(pipe);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+/// @brief Checks how commands treat a missing configuration file.
+///
+/// @details A missing default `distro.toml` means defaults, but a file named
+/// with `--config` must exist; and `build --build-tree` is honored without any
+/// configuration file.
+///
+/// @throws None.
+void test_config_option()
+{
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "alfs-test-command-spec-config";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    const std::string cd = "cd '" + directory.string() + "' && ";
+    const std::string builder = std::string(ALFS_BUILDER_PATH);
+    std::string output;
+    for (const std::string command : {"build --dry-run --skip-tool-check", "fetch", "prefetch",
+                                      "check --book lfs", "status", "image --dry-run"})
+    {
+        assert(run_captured(cd + builder + " " + command + " --config typo.toml", output) != 0);
+        assert(output.find("typo.toml does not exist") != std::string::npos);
+    }
+    // Without distro.toml, --build-tree still applies: disk needs a directory.
+    assert(run_captured(cd + builder +
+                            " build --dry-run --skip-tool-check --build-tree disk --plan missing",
+                        output) != 0);
+    assert(output.find("needs a fast disk directory") != std::string::npos);
+    std::filesystem::remove_all(directory);
+}
+
 /// @brief Runs `alfs-builder --events <file> doctor` and checks the event file.
 /// @throws None.
 void test_cli_events()
@@ -414,6 +464,7 @@ void test_fetch_events()
 /// @throws None.
 int main()
 {
+    test_config_option();
     test_build_arguments();
     test_shell_quoting();
     test_values();

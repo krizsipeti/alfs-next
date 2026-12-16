@@ -62,7 +62,10 @@ runner::ImageBuildOptions make_image_options(const core::OptionValues &values,
     }
     image.kernel_cmdline = text_or("cmdline", config.image_kernel_cmdline);
     image.target_arch = plan.target_arch.empty() ? config.target_arch : plan.target_arch;
-    image.root_fstype = config.root_fstype;
+    // The plan carries the system settings; [system].root_fstype overrides them
+    // only when the file sets it, as for build.
+    image.root_fstype =
+        config.root_fstype_configured ? config.root_fstype : plan.system.root_fstype;
     image.dry_run = values.flag("dry-run");
     return image;
 }
@@ -104,7 +107,7 @@ void emit_image_summary(const runner::ImageBuildOptions &image)
 /// @throws std::runtime_error If the rootfs, plan, or image tools are unusable.
 int run_image(const core::OptionValues &values)
 {
-    const core::DistroConfig config = load_config_if_present(values.text("config"));
+    const core::DistroConfig config = load_config_option(values);
     const auto plan = core::load_build_plan(values.text("plan"));
     (void)runner::resolve_target_mode(values.text("rootfs"), false);
     const runner::ImageBuildOptions image = make_image_options(values, config, plan);

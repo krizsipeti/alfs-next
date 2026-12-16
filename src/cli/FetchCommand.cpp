@@ -52,7 +52,7 @@ void fetch_book(const parser::BookRepoSpec &repo, bool update)
 /// @throws std::runtime_error If a repository cannot be cloned or updated.
 int run_fetch(const core::OptionValues &options)
 {
-    const core::DistroConfig config = load_config_if_present(options.text("config"));
+    const core::DistroConfig config = load_config_option(options);
     std::vector<parser::BookRepoSpec> repos = parser::BookFetcher::default_repos(config);
     std::erase_if(repos, [](const parser::BookRepoSpec &repo) { return repo.target_dir.empty(); });
     runner::ProgressSnapshot progress;

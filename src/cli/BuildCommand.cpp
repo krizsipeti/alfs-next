@@ -153,6 +153,9 @@ void apply_command_line_only(BuildCommandOptions &options)
     {
         build.package_dir = values.text("package-dir");
     }
+    // --build-tree and --build-tree-dir work without a configuration file too.
+    apply_build_tree_placement(values.text("build-tree"), values.text("build-tree-dir"),
+                               core::DistroConfig{}, build);
 }
 
 /// @brief Executes a build plan into a staged target root filesystem.
@@ -168,7 +171,7 @@ int run_build(BuildCommandOptions &options)
     apply_command_line(options);
     const std::string config_path = options.values.text("config");
     core::DistroConfig config;
-    if (std::filesystem::exists(config_path))
+    if (config_file_present(options.values))
     {
         config = core::DistroConfig::load_from_file(config_path);
         apply_config_defaults(options, config);

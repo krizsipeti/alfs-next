@@ -22,7 +22,7 @@ namespace
 /// @throws std::runtime_error If the check fails or the book cannot be read.
 int run_check(const core::OptionValues &options)
 {
-    const core::DistroConfig config = load_config_if_present(options.text("config"));
+    const core::DistroConfig config = load_config_option(options);
     const bool lfs = options.text("book") == "lfs";
     const std::string book_name = lfs ? "LFS" : "MLFS";
     std::cout << "Checking host requirements using the " << book_name << " book...\n";

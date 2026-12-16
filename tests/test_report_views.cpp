@@ -358,7 +358,7 @@ nlohmann::json run_for_event(const std::filesystem::path &directory, const std::
 void test_command_events()
 {
     const std::filesystem::path directory = plan_directory();
-    const std::string location = " --plan plan --rootfs rootfs --logs logs --config none.toml";
+    const std::string location = " --plan plan --rootfs rootfs --logs logs";
     const nlohmann::json status = run_for_event(directory, "status" + location, "build_status");
     const BuildStatusReport read =
         alfs::runner::build_status_from_json(status.value("report", nlohmann::json{}));

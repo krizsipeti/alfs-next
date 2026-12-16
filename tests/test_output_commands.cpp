@@ -282,7 +282,7 @@ void test_command_events()
     const std::filesystem::path directory = scratch_directory("alfs-output-commands");
     alfs::core::save_build_plan(make_plan(directory / "cache"), directory / "plan");
     const std::vector<nlohmann::json> prefetch = run_events(
-        directory, "prefetch --plan plan --sources sources --cache-dir cache --config none.toml");
+        directory, "prefetch --plan plan --sources sources --cache-dir cache");
     require(count_of(prefetch, "progress") == 2 && summary_item(prefetch, "From the cache") == "2",
             "prefetch writes progress and a summary");
 
@@ -305,7 +305,7 @@ void test_command_events()
 
     write_file(rootfs / "boot/vmlinuz-6.1", "kernel");
     const std::vector<nlohmann::json> image = run_events(
-        directory, "image --plan plan --rootfs rootfs --dry-run --config none.toml -o disk.img");
+        directory, "image --plan plan --rootfs rootfs --dry-run -o disk.img");
     require(summary_item(image, "Output") == "disk.img" && count_of(image, "step") == 0,
             "a dry run writes only the summary");
     require(!std::filesystem::exists(directory / "disk.img"), "and no image");
@@ -348,7 +348,7 @@ void test_needs_network_preserves_meson_and_cmake_downloads()
     const std::string command =
         "cd '" + directory.string() +
         "' && '" ALFS_BUILDER_PATH
-        "' build --plan plan.json --rootfs rootfs --config none.toml --dry-run > out.txt 2>&1";
+        "' build --plan plan.json --rootfs rootfs --dry-run > out.txt 2>&1";
     // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
     const int rc = std::system(command.c_str());
 
