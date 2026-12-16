@@ -1165,8 +1165,7 @@ bool needs_internet_for_build(const pugi::xml_node &package_info, std::string_vi
         std::istringstream stream(text);
         for (std::string word; stream >> word;)
             words += (words.empty() ? "" : " ") + word;
-        if (words.find("Internet connection is needed for building this package") !=
-            std::string::npos)
+        if (words.find("Internet connection is needed for building") != std::string::npos)
             return true;
     }
     return false;

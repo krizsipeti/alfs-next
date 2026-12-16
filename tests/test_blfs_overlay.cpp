@@ -347,6 +347,8 @@ void test_build_network(const fs::path &book, const fs::path &scratch)
     const std::string marker = "    <para role=\"required\">";
     for (const auto &[id, note] : std::vector<std::pair<std::string, std::string>>{
              {"netpkg", "An Internet connection is needed for building\n          this package."},
+             {"mesapkg", "An Internet connection is needed for building the Nouveau Vulkan\n       "
+                         "   driver."},
              {"testnet", "An Internet connection is needed for some tests of this package."}})
     {
         std::string page = blfs_page(id, "", "1.0", "88888888888888888888888888888888");
@@ -355,6 +357,7 @@ void test_build_network(const fs::path &book, const fs::path &scratch)
     }
     const Loaded loaded = load(book, {overlay});
     assert(node(loaded.nodes, "netpkg").needs_network);
+    assert(node(loaded.nodes, "mesapkg").needs_network);
     assert(!node(loaded.nodes, "testnet").needs_network);
     assert(!node(loaded.nodes, "libfoo").needs_network);
 }
