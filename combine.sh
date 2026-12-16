@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# --- Konfiguráció (környezeti változóból felülírható) ---
+GITHUB_OWNER="${GITHUB_OWNER:-krizsipeti}"
+GITHUB_REPO="${GITHUB_REPO:-alfs-next}"
+GITHUB_BRANCH="${GITHUB_BRANCH:-main}"
+RAW_BASE="https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/refs/heads/${GITHUB_BRANCH}"
+
 is_text() {
     local mime
     mime=$(file -b --mime-type "$1" 2>/dev/null || echo 'application/octet-stream')
@@ -26,24 +32,16 @@ category_of() {
 
         tests/test_config.cpp|tests/test_plan_inputs.cpp|\
         tests/test_value_setting.cpp|tests/test_accounts.cpp|\
-        tests/test_kernel_version.cpp)
-            echo "tests-core" ;;
-
+        tests/test_kernel_version.cpp)                        echo "tests-core" ;;
         tests/test_book_refs.cpp|tests/test_book_order.cpp|\
         tests/test_command_markup.cpp|tests/test_resolver.cpp|\
-        tests/test_blfs_overlay.cpp|tests/test_optional_flags.cpp)
-            echo "tests-parser" ;;
-
+        tests/test_blfs_overlay.cpp|tests/test_optional_flags.cpp) echo "tests-parser" ;;
         tests/test_command_spec.cpp|tests/test_package_commands.cpp|\
-        tests/test_output_commands.cpp)
-            echo "tests-cli" ;;
-
+        tests/test_output_commands.cpp)                       echo "tests-cli" ;;
         tests/test_tui_state.cpp|tests/test_report_views.cpp|\
         tests/test_log_viewer.cpp|tests/test_workflow.cpp|\
         tests/test_saved_defaults.cpp|tests/test_run_history.cpp|\
-        tests/test_menu_layout.cpp)
-            echo "tests-tui" ;;
-
+        tests/test_menu_layout.cpp)                           echo "tests-tui" ;;
         tests/test_host_resources.cpp|tests/test_build_tree_placement.cpp|\
         tests/test_rootfs_deploy.cpp|tests/test_host_requirements.cpp|\
         tests/test_bootstrap.cpp|tests/test_chroot_environment.hpp|\
@@ -57,12 +55,8 @@ category_of() {
         tests/test_installed_db.cpp|tests/test_kernel_firmware.cpp|\
         tests/test_overlay_tracking.cpp|tests/test_chown_shim.cpp|\
         tests/test_package_removal.cpp|tests/test_job_runner.cpp|\
-        tests/test_build_monitor.cpp)
-            echo "tests-runner" ;;
-
-        tests/*)
-            echo "tests-other" ;;
-
+        tests/test_build_monitor.cpp)                         echo "tests-runner" ;;
+        tests/*)                                              echo "tests-other" ;;
         *)                                                    echo "root" ;;
     esac
 }
@@ -73,6 +67,23 @@ run_find() {
                               -o -name books -o -name build \
                               -o -name third_party -o -name logs \) \) -prune \
         -o -type f ! -name "$OUTPUT_NAME" ! -name "$SCRIPT_NAME" -print0
+}
+
+collect_files() {
+    FILES=()
+    SKIPPED=()
+    while IFS= read -r -d '' f; do
+        if is_text "$f"; then
+            FILES+=("$f")
+        else
+            SKIPPED+=("$f")
+        fi
+    done < <(run_find | LC_ALL=C sort -z)
+}
+
+raw_url_for() {
+    local rel="$1"
+    printf '%s/%s' "$RAW_BASE" "$rel"
 }
 
 write_header() {
@@ -90,6 +101,14 @@ write_header() {
     else
         printf '# Git: not a repository\n'
     fi
+    printf '# Raw base: %s\n' "$RAW_BASE"
+    printf '#\n'
+    printf '# Files in this snapshot (raw GitHub URLs):\n'
+    for f in "${FILES[@]}"; do
+        local rel="${f#./}"
+        [ "$(category_of "$rel")" = "${1:-full}" ] || [ "${1:-full}" = "full" ] || continue
+        printf '#   %-60s %s\n' "$rel" "$(raw_url_for "$rel")"
+    done
     printf '#\n'
 }
 
@@ -109,18 +128,6 @@ write_summary() {
     } >> "$outfile"
 }
 
-collect_files() {
-    FILES=()
-    SKIPPED=()
-    while IFS= read -r -d '' f; do
-        if is_text "$f"; then
-            FILES+=("$f")
-        else
-            SKIPPED+=("$f")
-        fi
-    done < <(run_find | LC_ALL=C sort -z)
-}
-
 emit_category() {
     local category="$1"
     local outfile="$2"
@@ -130,6 +137,7 @@ emit_category() {
             local rel="${f#./}"
             [ "$(category_of "$rel")" = "$category" ] || continue
             printf '\n=== FILE START: %s ===\n' "$rel"
+            printf '# RAW URL: %s\n' "$(raw_url_for "$rel")"
             nl -ba -w1 -s': ' "$f"
             printf '\n=== FILE END: %s ===\n' "$rel"
         done
@@ -144,6 +152,7 @@ emit_full() {
         for f in "${FILES[@]}"; do
             local rel="${f#./}"
             printf '\n=== FILE START: %s ===\n' "$rel"
+            printf '# RAW URL: %s\n' "$(raw_url_for "$rel")"
             nl -ba -w1 -s': ' "$f"
             printf '\n=== FILE END: %s ===\n' "$rel"
         done
@@ -151,13 +160,41 @@ emit_full() {
     write_summary "$outfile"
 }
 
+ensure_parent_dir() {
+    local target="$1"
+    local dir
+    dir=$(dirname -- "$target")
+    [ "$dir" = "." ] || mkdir -p -- "$dir"
+}
+
 # ---- main ----
 SCRIPT_NAME=$(basename "$0")
 
+# Új mód: csak a linkek listázása
+if [ "${1:-}" = "--urls" ]; then
+    [ "$#" -eq 1 ] || [ "$#" -eq 2 ] || { echo "Usage: $0 --urls [output_file]" >&2; exit 1; }
+    OUTPUT_NAME=""
+    collect_files
+    OUT="${2:-/dev/stdout}"
+    if [ "$OUT" != "/dev/stdout" ]; then ensure_parent_dir "$OUT"; fi
+    {
+        for f in "${FILES[@]}"; do
+            rel="${f#./}"
+            printf '%s\n' "$(raw_url_for "$rel")"
+        done
+    } > "$OUT"
+    if [ "$OUT" != "/dev/stdout" ]; then
+        echo "Saved URLs to $OUT (${#FILES[@]} files)" >&2
+    fi
+    exit 0
+fi
+
+# Mód: --split
 if [ "${1:-}" = "--split" ]; then
     [ "$#" -eq 2 ] || { echo "Usage: $0 --split <prefix>" >&2; exit 1; }
     PREFIX="$2"
     OUTPUT_NAME=""
+    ensure_parent_dir "${PREFIX}-core.txt"
     collect_files
 
     for cat in core parser runner tui cli tests-core tests-parser tests-runner \
@@ -171,6 +208,16 @@ if [ "${1:-}" = "--split" ]; then
         printf '%-30s files=%-4s lines=%-6s bytes=%s\n' "$OUT" "$fc" "$lc" "$bc"
     done
 
+    # Külön URL-lista is a split mellé
+    URL_OUT="${PREFIX}-urls.txt"
+    {
+        for f in "${FILES[@]}"; do
+            rel="${f#./}"
+            printf '%s\n' "$(raw_url_for "$rel")"
+        done
+    } > "$URL_OUT"
+    echo "URLs: $URL_OUT"
+
     if [ "${#SKIPPED[@]}" -gt 0 ]; then
         echo "Skipped (binary): ${#SKIPPED[@]} files" >&2
         for f in "${SKIPPED[@]}"; do echo "  ${f#./}" >&2; done
@@ -178,11 +225,13 @@ if [ "${1:-}" = "--split" ]; then
     exit 0
 fi
 
+# Mód: --only
 if [ "${1:-}" = "--only" ]; then
     [ "$#" -eq 3 ] || { echo "Usage: $0 --only <category> <output_file>" >&2; exit 1; }
     CATEGORY="$2"
     OUTPUT_FILE="$3"
     OUTPUT_NAME=$(basename "$OUTPUT_FILE")
+    ensure_parent_dir "$OUTPUT_FILE"
     collect_files
     emit_category "$CATEGORY" "$OUTPUT_FILE"
     fc=$(grep -c '^=== FILE START:' "$OUTPUT_FILE" || true)
@@ -190,10 +239,12 @@ if [ "${1:-}" = "--only" ]; then
     exit 0
 fi
 
-[ "$#" -eq 1 ] || { echo "Usage: $0 <output_file>" >&2; echo "       $0 --split <prefix>" >&2; echo "       $0 --only <category> <output_file>" >&2; exit 1; }
+# Egybefüggő mód
+[ "$#" -eq 1 ] || { echo "Usage: $0 <output_file>" >&2; echo "       $0 --split <prefix>" >&2; echo "       $0 --only <category> <output_file>" >&2; echo "       $0 --urls [output_file]" >&2; exit 1; }
 
 OUTPUT_FILE="$1"
 OUTPUT_NAME=$(basename "$OUTPUT_FILE")
+ensure_parent_dir "$OUTPUT_FILE"
 collect_files
 emit_full "$OUTPUT_FILE"
 
