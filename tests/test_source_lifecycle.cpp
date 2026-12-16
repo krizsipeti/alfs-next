@@ -2186,9 +2186,12 @@ int main()
     network_kernel.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
     auto network_plan = make_plan(network_kernel);
     network_plan.system.network_device = "enp0s3";
-    network_plan.system.ip_address = "192.168.1.10/24";
-    network_plan.system.gateway = "192.168.1.1";
-    network_plan.system.dns_server = "1.1.1.1";
+    // Values that contain the book's own example addresses: each must be
+    // replaced once, never again inside an earlier replacement.
+    network_plan.system.ip_address = "192.168.0.20";
+    network_plan.system.gateway = "192.168.0.254";
+    network_plan.system.dns_server = "192.168.0.10";
+    network_plan.distro_name = "Net `$x` \\ Distro";
     network_plan.system.secondary_dns_server = "9.9.9.9";
     network_plan.system.domain_name = "localdomain";
     network_plan.system.console_font = "Lat2-Terminus16";
@@ -2201,10 +2204,10 @@ int main()
         const std::string contents((std::istreambuf_iterator<char>(configured_network)),
                                    std::istreambuf_iterator<char>());
         require(contents.find("Name=enp0s3") != std::string::npos &&
-                    contents.find("Address=192.168.1.10/24") != std::string::npos &&
-                    contents.find("Gateway=192.168.1.1") != std::string::npos,
+                    contents.find("Address=192.168.0.20/24\n") != std::string::npos &&
+                    contents.find("Gateway=192.168.0.254\n") != std::string::npos,
                 "Network interface, address, and gateway placeholders should be replaced");
-        require(contents.find("DNS=1.1.1.1\nDNS=9.9.9.9\n") != std::string::npos,
+        require(contents.find("DNS=192.168.0.10\nDNS=9.9.9.9\n") != std::string::npos,
                 "The example DNS line should list the primary and secondary servers");
         std::ifstream untouched_network(network_directory / "50-custom.network");
         std::string custom_contents((std::istreambuf_iterator<char>(untouched_network)),
@@ -2214,7 +2217,8 @@ int main()
         std::ifstream configured_resolv(network_rootfs / "etc" / "resolv.conf");
         const std::string resolv_contents((std::istreambuf_iterator<char>(configured_resolv)),
                                           std::istreambuf_iterator<char>());
-        require(resolv_contents == "domain localdomain\nnameserver 1.1.1.1\nnameserver 9.9.9.9\n",
+        require(resolv_contents ==
+                    "domain localdomain\nnameserver 192.168.0.10\nnameserver 9.9.9.9\n",
                 "DNS placeholders should be replaced in /etc/resolv.conf");
         const auto read_etc = [&](const fs::path &relative)
         {
@@ -2223,8 +2227,12 @@ int main()
                                std::istreambuf_iterator<char>());
         };
         require(read_etc("systemd/resolved.conf.d/50-alfs-dns.conf") ==
-                    "[Resolve]\nDNS=1.1.1.1 9.9.9.9\nDomains=localdomain\n",
+                    "[Resolve]\nDNS=192.168.0.10 9.9.9.9\nDomains=localdomain\n",
                 "systemd targets should get a resolved drop-in with both DNS servers");
+        // os-release values follow shell double-quote rules.
+        require(read_etc("os-release").find("NAME=\"Net \\`\\$x\\` \\\\ Distro\"\n") !=
+                    std::string::npos,
+                "os-release should escape $, `, and \\ in quoted values");
         require(read_etc("vconsole.conf") == "KEYMAP=us\nFONT=Lat2-Terminus16\n",
                 "vconsole.conf should name the configured console font");
         require(read_etc("sysctl.d/50-alfs-console-loglevel.conf") == "kernel.printk = 4 4 1 7\n",
@@ -2233,6 +2241,22 @@ int main()
                 "A configured fstab file should replace the generated /etc/fstab");
         require(!fs::exists(network_rootfs / "etc" / "sysconfig" / "console"),
                 "systemd targets should not get the SysV console file");
+    }
+
+    // A static IPv6 address without a prefix gets /64, not /24.
+    {
+        const fs::path ipv6_root = temp_root / "systemd-ipv6";
+        fs::create_directories(ipv6_root / "rootfs" / "etc");
+        auto ipv6_plan = make_plan(network_kernel);
+        ipv6_plan.system.network_mode = "static";
+        ipv6_plan.system.ip_address = "fd00::5";
+        ipv6_plan.system.fstab_file = network_fstab.string();
+        require(run_plan(ipv6_root, ipv6_plan), "A static IPv6 network should be configured");
+        std::ifstream network(ipv6_root / "rootfs/etc/systemd/network/10-eth-static.network");
+        const std::string contents((std::istreambuf_iterator<char>(network)),
+                                   std::istreambuf_iterator<char>());
+        require(contents.find("Address=fd00::5/64\n") != std::string::npos,
+                "An IPv6 address without a prefix should get /64");
     }
 
     const fs::path sysv_root = temp_root / "sysv-system";

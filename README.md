@@ -636,7 +636,7 @@ DHCP server provides the address, gateway, DNS servers, and domain: systemd
 targets get `/etc/systemd/network/10-eth-dhcp.network`, SysV targets
 `/etc/sysconfig/ifconfig.<device>` using the BLFS `dhcpcd` bootscript (select
 `blfs:dhcpcd`; the build warns when it is missing). With `static`, the
-`ip_address` (prefix `/24` when omitted), `gateway`, `dns_server`,
+`ip_address` (prefix `/24` when omitted, `/64` for an IPv6 address), `gateway`, `dns_server`,
 `secondary_dns_server`, and `domain_name` go to
 `/etc/systemd/network/10-eth-static.network` or an `ipv4-static`
 `ifconfig.<device>` file. `network_device` names the interface; empty matches
@@ -644,7 +644,10 @@ every wired interface on systemd and means `eth0` on SysV. A configuration
 without `network_mode` but with an `ip_address` uses `static`.
 Outside DHCP mode the network values also replace the standard LFS/MLFS
 example placeholders in existing systemd network and resolver files; files
-without a recognized placeholder are left unchanged. With a `dns_server`
+without a recognized placeholder are left unchanged. Each placeholder is
+replaced once in the original text, so values that contain the book's own
+addresses (an `ip_address` of `192.168.0.20`, a `dns_server` of
+`192.168.0.10`) come out exactly as configured. With a `dns_server`
 (and not in DHCP mode), a SysV target also gets an `/etc/resolv.conf` and a
 systemd target a `/etc/systemd/resolved.conf.d/50-alfs-dns.conf` drop-in,
 unless the file already exists.

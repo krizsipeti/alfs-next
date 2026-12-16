@@ -88,21 +88,48 @@ bool replace_file_placeholders(const std::filesystem::path &path,
         throw std::runtime_error("Failed while reading network configuration file " +
                                  path.string() + ".");
 
+    // One pass over the original text: replaced text is never scanned again,
+    // so a value that contains another placeholder (192.168.0.20 contains
+    // 192.168.0.2) stays as configured. At each position the longest
+    // placeholder wins (192.168.0.2/24 before 192.168.0.2), and an address
+    // placeholder does not match inside a longer number (192.168.0.10).
+    const auto is_number_part = [](char character)
+    { return std::isdigit(static_cast<unsigned char>(character)) != 0 || character == '.'; };
+    std::string result;
+    result.reserve(contents.size());
     bool changed = false;
-    for (const auto &[placeholder, value] : replacements)
+    std::size_t position = 0;
+    while (position < contents.size())
     {
-        if (placeholder.empty() || value.empty())
-            continue;
-        std::size_t position = 0;
-        while ((position = contents.find(placeholder, position)) != std::string::npos)
+        const std::pair<std::string, std::string> *best = nullptr;
+        for (const auto &replacement : replacements)
         {
-            contents.replace(position, placeholder.size(), value);
-            position += value.size();
-            changed = true;
+            const std::string &placeholder = replacement.first;
+            if (placeholder.empty() || replacement.second.empty() ||
+                contents.compare(position, placeholder.size(), placeholder) != 0)
+                continue;
+            const std::size_t end = position + placeholder.size();
+            if (std::isdigit(static_cast<unsigned char>(placeholder.front())) != 0 &&
+                position > 0 && is_number_part(contents[position - 1]))
+                continue;
+            if (std::isdigit(static_cast<unsigned char>(placeholder.back())) != 0 &&
+                end < contents.size() && is_number_part(contents[end]))
+                continue;
+            if (best == nullptr || placeholder.size() > best->first.size())
+                best = &replacement;
         }
+        if (best == nullptr)
+        {
+            result.push_back(contents[position++]);
+            continue;
+        }
+        result += best->second;
+        position += best->first.size();
+        changed = true;
     }
     if (!changed)
         return false;
+    contents = std::move(result);
 
     std::ofstream output(path, std::ios::binary | std::ios::trunc);
     if (!output)
@@ -116,13 +143,25 @@ bool replace_file_placeholders(const std::filesystem::path &path,
     return true;
 }
 
+/// @brief Gives an address a prefix length when it has none.
+/// @param address Configured address, with or without `/<prefix>`.
+/// @return The address with `/24` (IPv4) or `/64` (IPv6) when it had no prefix.
+/// @throws None.
+std::string address_with_prefix(const std::string &address)
+{
+    if (address.find('/') != std::string::npos)
+        return address;
+    return address + (address.find(':') != std::string::npos ? "/64" : "/24");
+}
+
 /// @brief Lists the book's example network values and their configured replacements.
 ///
-/// @details The DNS line comes before the gateway: the book's example uses one
-/// address for both.
+/// @details The book's example uses 192.168.0.1 for both the gateway and the
+/// DNS server; `DNS=192.168.0.1` is the longer placeholder, so the DNS line
+/// gets the DNS servers and every other 192.168.0.1 the gateway.
 ///
 /// @param system System settings with the network values.
-/// @return Placeholder and replacement pairs, in replacement order.
+/// @return Placeholder and replacement pairs (replace_file_placeholders picks the longest).
 /// @throws None.
 std::vector<std::pair<std::string, std::string>>
 network_placeholder_replacements(const core::SystemConfig &system)
@@ -132,8 +171,10 @@ network_placeholder_replacements(const core::SystemConfig &system)
         replacements.emplace_back("<network-device-name>", system.network_device);
     if (!system.ip_address.empty())
     {
-        replacements.emplace_back("192.168.0.2/24", system.ip_address);
-        replacements.emplace_back("192.168.0.2", system.ip_address);
+        // The book's address has a prefix; a bare one is the address alone.
+        replacements.emplace_back("192.168.0.2/24", address_with_prefix(system.ip_address));
+        replacements.emplace_back("192.168.0.2",
+                                  system.ip_address.substr(0, system.ip_address.find('/')));
     }
     if (!system.dns_server.empty())
     {
@@ -268,7 +309,10 @@ bool is_default_hosts_file(const std::filesystem::path &path, const std::string 
     return !input.bad() && has_ipv4_localhost && has_ipv6_localhost;
 }
 
-/// @brief Quotes a value for os-release and lsb-release, escaping backslashes and quotes.
+/// @brief Quotes a value for os-release and lsb-release, escaping `\`, `"`, `$`, and `` ` ``.
+///
+/// @details os-release(5) values follow shell double-quote rules, so `$` and
+/// a backquote must be escaped as well.
 /// @param value Raw value.
 /// @return Double-quoted value.
 /// @throws std::runtime_error If the value contains a line break.
@@ -280,7 +324,7 @@ std::string os_release_quoted(std::string_view value)
     {
         if (ch == '\n' || ch == '\r')
             throw std::runtime_error("System release values must be single-line.");
-        if (ch == '\\' || ch == '"')
+        if (ch == '\\' || ch == '"' || ch == '$' || ch == '`')
             escaped.push_back('\\');
         escaped.push_back(ch);
     }
@@ -384,10 +428,8 @@ void write_networkd_configuration(const std::filesystem::path &etc,
                               match + "[Network]\nDHCP=ipv4\n\n[DHCPv4]\nUseDomains=true\n");
         return;
     }
-    std::string address = system.ip_address;
-    if (address.find('/') == std::string::npos)
-        address += "/24";
-    std::string contents = match + "[Network]\nAddress=" + address + "\n";
+    std::string contents =
+        match + "[Network]\nAddress=" + address_with_prefix(system.ip_address) + "\n";
     if (!system.gateway.empty())
         contents += "Gateway=" + system.gateway + "\n";
     for (const std::string *server : {&system.dns_server, &system.secondary_dns_server})
