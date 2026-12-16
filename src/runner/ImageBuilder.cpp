@@ -5,13 +5,16 @@
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
+#include "alfs/runner/OverlayTracking.hpp"
+#include "alfs/runner/RootfsDeploy.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <charconv>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <fstream>
 #include <iomanip>
@@ -19,16 +22,23 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <system_error>
 #include <vector>
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "ExecutorDetail.hpp"
 
 namespace alfs::runner
 {
@@ -42,24 +52,40 @@ constexpr std::uint64_t kGiB = 1024ULL * 1024ULL * 1024ULL;
 class TemporaryDirectory
 {
 public:
-    /// @brief Creates a unique temporary directory beneath the host temporary root.
+    /// @brief Creates a private (mode 0700) directory beneath the host temporary root.
+    ///
+    /// @details mkdtemp() picks an unpredictable name and fails instead of
+    /// reusing an existing path, so another local user cannot plant the
+    /// directory; the staged system's /etc/shadow is copied into it.
+    ///
     /// @param label Prefix used to distinguish image staging directories.
     /// @throws std::runtime_error If a directory cannot be created.
     explicit TemporaryDirectory(std::string_view label)
     {
-        const auto seed = std::chrono::steady_clock::now().time_since_epoch().count();
-        path_ = std::filesystem::temp_directory_path() /
-                (std::string(label) + "-" + std::to_string(seed) + "-" +
-                 std::to_string(static_cast<long long>(getpid())));
-        std::filesystem::create_directories(path_);
+        std::string pattern =
+            (std::filesystem::temp_directory_path() / (std::string(label) + "-XXXXXX")).string();
+        if (::mkdtemp(pattern.data()) == nullptr)
+            throw std::runtime_error("Unable to create a temporary directory " + pattern + ": " +
+                                     std::strerror(errno));
+        path_ = pattern;
     }
+    TemporaryDirectory(const TemporaryDirectory &) = delete;
+    TemporaryDirectory &operator=(const TemporaryDirectory &) = delete;
+    TemporaryDirectory(TemporaryDirectory &&) = delete;
+    TemporaryDirectory &operator=(TemporaryDirectory &&) = delete;
 
     /// @brief Removes the owned temporary directory without throwing.
     /// @throws None.
     ~TemporaryDirectory()
     {
-        std::error_code error;
-        std::filesystem::remove_all(path_, error);
+        try
+        {
+            // The staged rootfs may hold read-only directories.
+            remove_tree_forcibly(path_);
+        }
+        catch (...)
+        {
+        }
     }
 
     /// @brief Returns the temporary directory path.
@@ -74,55 +100,179 @@ private:
 /// @brief Runs a host executable with explicit arguments and optional standard input.
 /// @param arguments Executable name followed by argv values.
 /// @param input Bytes to provide through standard input.
-/// @return Exit status of the child process.
+/// @param stdout_file File that receives standard output; empty inherits it.
+/// @param stderr_file File that receives standard error; empty inherits it.
+/// @return Exit status of the child process (128 when it died by a signal).
 /// @throws std::runtime_error If process setup or waiting fails.
-int run_process(const std::vector<std::string> &arguments, std::string_view input = {})
+int run_process(const std::vector<std::string> &arguments, std::string_view input = {},
+                const std::filesystem::path &stdout_file = {},
+                const std::filesystem::path &stderr_file = {})
 {
+    // Everything the child needs is prepared before fork(): it may only make
+    // async-signal-safe calls.
+    std::vector<char *> argv;
+    argv.reserve(arguments.size() + 1);
+    for (const std::string &argument : arguments)
+        argv.push_back(const_cast<char *>(argument.c_str()));
+    argv.push_back(nullptr);
+    const auto open_output = [](const std::filesystem::path &path)
+    {
+        if (path.empty())
+            return -1;
+        const int descriptor =
+            ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (descriptor < 0)
+            throw std::runtime_error("Unable to create " + path.string() + ": " +
+                                     std::strerror(errno));
+        return descriptor;
+    };
+    const int out_descriptor = open_output(stdout_file);
+    int err_descriptor = -1;
     int pipe_fds[2] = {-1, -1};
-    if (!input.empty() && pipe(pipe_fds) != 0)
+    const auto close_all = [&]
+    {
+        for (const int descriptor : {out_descriptor, err_descriptor, pipe_fds[0], pipe_fds[1]})
+            if (descriptor >= 0)
+                ::close(descriptor);
+    };
+    try
+    {
+        err_descriptor = open_output(stderr_file);
+    }
+    catch (...)
+    {
+        close_all();
+        throw;
+    }
+    if (!input.empty() && ::pipe2(pipe_fds, O_CLOEXEC) != 0)
+    {
+        close_all();
         throw std::runtime_error("Unable to create a tool input pipe.");
+    }
     const pid_t child = fork();
     if (child < 0)
+    {
+        close_all();
         throw std::runtime_error("Unable to start host image tool.");
+    }
     if (child == 0)
     {
-        if (!input.empty())
-        {
-            close(pipe_fds[1]);
-            dup2(pipe_fds[0], STDIN_FILENO);
-            close(pipe_fds[0]);
-        }
-        std::vector<char *> argv;
-        argv.reserve(arguments.size() + 1);
-        for (const std::string &argument : arguments)
-            argv.push_back(const_cast<char *>(argument.c_str()));
-        argv.push_back(nullptr);
+        if (pipe_fds[0] >= 0 && ::dup2(pipe_fds[0], STDIN_FILENO) < 0)
+            _exit(127);
+        if (out_descriptor >= 0 && ::dup2(out_descriptor, STDOUT_FILENO) < 0)
+            _exit(127);
+        if (err_descriptor >= 0 && ::dup2(err_descriptor, STDERR_FILENO) < 0)
+            _exit(127);
         execvp(argv.front(), argv.data());
         _exit(127);
     }
+    if (pipe_fds[0] >= 0)
+    {
+        ::close(pipe_fds[0]);
+        pipe_fds[0] = -1;
+    }
+    bool input_failed = false;
     if (!input.empty())
     {
-        close(pipe_fds[0]);
         std::size_t written = 0;
         while (written < input.size())
         {
             const ssize_t count =
-                write(pipe_fds[1], input.data() + written, input.size() - written);
-            if (count < 0)
+                ::write(pipe_fds[1], input.data() + written, input.size() - written);
+            if (count < 0 && errno == EINTR)
+                continue;
+            if (count <= 0)
             {
-                close(pipe_fds[1]);
-                int ignored_status = 0;
-                waitpid(child, &ignored_status, 0);
-                throw std::runtime_error("Unable to provide input to host image tool.");
+                input_failed = true;
+                break;
             }
             written += static_cast<std::size_t>(count);
         }
-        close(pipe_fds[1]);
     }
+    close_all();
     int status = 0;
-    if (waitpid(child, &status, 0) < 0)
-        throw std::runtime_error("Unable to wait for host image tool.");
+    while (::waitpid(child, &status, 0) < 0)
+    {
+        if (errno != EINTR)
+            throw std::runtime_error("Unable to wait for host image tool.");
+    }
+    if (input_failed)
+        throw std::runtime_error("Unable to provide input to host image tool.");
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+}
+
+/// @brief Quotes a path for a debugfs command script.
+/// @details debugfs reads `"..."` as one argument and `""` inside it as a
+/// literal quote; a backslash has no special meaning.
+/// @param path In-filesystem path.
+/// @return Quoted path.
+/// @throws std::runtime_error If the path contains a newline (scripts are line based).
+std::string debugfs_quote(std::string_view path)
+{
+    if (path.find_first_of("\n\r") != std::string_view::npos)
+        throw std::runtime_error("Unable to set the owner of a path with a line break: " +
+                                 std::string(path));
+    std::string quoted = "\"";
+    for (const char character : path)
+    {
+        if (character == '"')
+            quoted += "\"\"";
+        else
+            quoted.push_back(character);
+    }
+    quoted.push_back('"');
+    return quoted;
+}
+
+/// @brief Gives every inode of a root filesystem image its owner in the target.
+///
+/// @details mkfs.ext4 -d copies the owners of the staged files, which a
+/// rootless build owns itself. Every entry of @p staged_rootfs gets its
+/// recorded owner from the ownership map, or root (0:0), in one debugfs run.
+/// debugfs exits with 0 even when a command fails, so its error output is
+/// checked instead.
+///
+/// @param staged_rootfs Tree the partition was made from.
+/// @param owners Recorded owners keyed by in-root path.
+/// @param partition ext4 partition image.
+/// @param work_dir Directory for the script and the log.
+/// @throws std::runtime_error If debugfs fails or reports an error.
+void apply_image_ownership(const std::filesystem::path &staged_rootfs,
+                           const std::map<std::string, ArchiveOwnership> &owners,
+                           const std::filesystem::path &partition,
+                           const std::filesystem::path &work_dir)
+{
+    const std::filesystem::path script_path = work_dir / "ownership.debugfs";
+    {
+        std::ofstream script(script_path, std::ios::trunc);
+        const auto add = [&](const std::string &path)
+        {
+            const auto found = owners.find(path);
+            const std::uint64_t uid = found == owners.end() ? 0 : found->second.uid;
+            const std::uint64_t gid = found == owners.end() ? 0 : found->second.gid;
+            const std::string quoted = debugfs_quote(path);
+            script << "set_inode_field " << quoted << " uid " << uid << '\n'
+                   << "set_inode_field " << quoted << " gid " << gid << '\n';
+        };
+        add("/");
+        for (std::filesystem::recursive_directory_iterator it(staged_rootfs), end; it != end; ++it)
+            add("/" + it->path().lexically_relative(staged_rootfs).generic_string());
+        script.close();
+        if (!script)
+            throw std::runtime_error("Unable to write " + script_path.string());
+    }
+    const std::filesystem::path log_path = work_dir / "ownership.debugfs.log";
+    if (run_process({"debugfs", "-w", "-f", script_path.string(), partition.string()}, {},
+                    "/dev/null", log_path) != 0)
+        throw std::runtime_error("debugfs failed to set the owners of the root filesystem.");
+    std::ifstream log(log_path);
+    for (std::string line; std::getline(log, line);)
+    {
+        // The first line is the version banner ("debugfs 1.47.2 (1-Jan-2025)").
+        if (line.empty() || line.starts_with("debugfs "))
+            continue;
+        throw std::runtime_error("debugfs could not set an owner in the root filesystem: " + line);
+    }
 }
 
 /// @brief Checks whether an executable can be found through the host PATH.
@@ -236,48 +386,32 @@ std::filesystem::path sources_path_relative_to_root(const std::filesystem::path 
     return relative;
 }
 
-/// @brief Copies rootfs entries while omitting configured sources and temporary data.
-/// @param source Source root filesystem.
+/// @brief Copies a rootfs into an image staging tree.
+///
+/// @details Uses the deploy copier without setting owners: it leaves out the
+/// same paths as `deploy` (sources, the contents of /tmp, alfs-next's lock
+/// and overlay journal) and keeps modes (set-user-ID, sticky /tmp), hard
+/// links, symbolic links, times, and extended attributes. Owners are set in
+/// the partition afterwards (apply_image_ownership).
+///
+/// @param rootfs Source root filesystem.
 /// @param destination Staging root filesystem.
-/// @param sources_relative Configured sources directory relative to source, if contained.
+/// @param sources_dir Configured sources directory (skipped when inside @p rootfs).
 /// @throws std::runtime_error If a filesystem entry cannot be copied.
-void copy_staged_rootfs(const std::filesystem::path &source,
+void copy_staged_rootfs(const std::filesystem::path &rootfs,
                         const std::filesystem::path &destination,
-                        const std::filesystem::path &sources_relative)
+                        const std::filesystem::path &sources_dir)
 {
-    if (!std::filesystem::is_directory(source))
-        throw std::runtime_error("Root filesystem directory does not exist: " + source.string());
+    if (!std::filesystem::is_directory(rootfs))
+        throw std::runtime_error("Root filesystem directory does not exist: " + rootfs.string());
     std::filesystem::create_directories(destination);
-    for (std::filesystem::recursive_directory_iterator it(source), end; it != end; ++it)
-    {
-        const auto relative = it->path().lexically_relative(source);
-        const auto first = relative.begin();
-        if ((first != relative.end() && (*first == "sources" || *first == "tmp")) ||
-            is_path_within(relative, sources_relative) ||
-            is_path_within(relative, "var/lib/alfs/overlay") || relative == "var/lib/alfs/lock")
-        {
-            if (it->is_directory())
-                it.disable_recursion_pending();
-            continue;
-        }
-        const auto target = destination / relative;
-        std::error_code error;
-        if (it->is_symlink(error))
-        {
-            const auto link_target = std::filesystem::read_symlink(it->path());
-            std::filesystem::create_directories(target.parent_path());
-            std::filesystem::create_symlink(link_target, target);
-        }
-        else if (it->is_directory(error))
-            std::filesystem::create_directories(target);
-        else if (it->is_regular_file(error))
-        {
-            std::filesystem::create_directories(target.parent_path());
-            std::filesystem::copy_file(it->path(), target,
-                                       std::filesystem::copy_options::overwrite_existing);
-            std::filesystem::permissions(target, it->status().permissions(), error);
-        }
-    }
+    DeployOptions options;
+    options.rootfs = rootfs;
+    options.target = destination;
+    options.sources_dir = sources_dir;
+    options.apply_owners = false;
+    options.force = true;
+    (void)deploy_rootfs(options);
 }
 
 /// @brief Estimates copied filesystem bytes without configured sources or temporary trees.
@@ -331,18 +465,96 @@ void write_at_offset(const std::filesystem::path &source, const std::filesystem:
     std::fstream output(destination, std::ios::binary | std::ios::in | std::ios::out);
     if (!input || !output)
         throw std::runtime_error("Unable to open image partition files for copying.");
-    output.seekp(static_cast<std::streamoff>(offset));
+    // The disk image is a fresh sparse file, so runs of zeros are skipped
+    // instead of written: the copy stays sparse and fast.
     std::array<char, 1024 * 1024> buffer{};
+    std::uint64_t position = offset;
     while (input)
     {
         input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const auto count = input.gcount();
-        if (count > 0)
+        if (count <= 0)
+            break;
+        if (std::any_of(buffer.begin(), buffer.begin() + count, [](char byte) { return byte != 0; }))
+        {
+            output.seekp(static_cast<std::streamoff>(position));
             output.write(buffer.data(), count);
+        }
+        position += static_cast<std::uint64_t>(count);
     }
+    output.close();
     if (!input.eof() || !output)
         throw std::runtime_error("Unable to write partition data into the disk image.");
 }
+
+/// @brief Creates a sparse file of a given size.
+/// @param path File to create or truncate.
+/// @param size Size in bytes (greater than zero).
+/// @throws std::runtime_error If the file cannot be created or sized.
+void create_sparse_file(const std::filesystem::path &path, std::uint64_t size)
+{
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file)
+        throw std::runtime_error("Unable to create " + path.string());
+    file.seekp(static_cast<std::streamoff>(size - 1));
+    file.put('\0');
+    file.close();
+    if (!file)
+        throw std::runtime_error("Unable to size " + path.string() + " to " +
+                                 std::to_string(size) + " bytes.");
+}
+
+/// @brief Holds an output file under a temporary name until it is complete.
+///
+/// @details The image is written next to its destination and renamed over it
+/// only at the end, so a failed or interrupted build never leaves a
+/// half-written image under the requested name (nor destroys an older one).
+class PendingOutput
+{
+public:
+    /// @brief Picks the temporary name next to @p destination.
+    /// @param destination Final output path; its directory is created.
+    /// @throws std::filesystem::filesystem_error If the directory cannot be created.
+    explicit PendingOutput(std::filesystem::path destination)
+        : destination_(std::move(destination)),
+          path_(sibling_temporary_path(destination_, ".alfs-image-"))
+    {
+        if (!destination_.parent_path().empty())
+            std::filesystem::create_directories(destination_.parent_path());
+    }
+    PendingOutput(const PendingOutput &) = delete;
+    PendingOutput &operator=(const PendingOutput &) = delete;
+    PendingOutput(PendingOutput &&) = delete;
+    PendingOutput &operator=(PendingOutput &&) = delete;
+
+    /// @brief Removes the temporary file unless it was committed.
+    /// @throws None.
+    ~PendingOutput()
+    {
+        if (!committed_)
+            (void)::unlink(path_.c_str());
+    }
+
+    /// @brief Returns the temporary path to write.
+    /// @return Temporary path.
+    /// @throws None.
+    [[nodiscard]] const std::filesystem::path &path() const { return path_; }
+
+    /// @brief Renames the finished file over the destination.
+    /// @throws std::runtime_error If the rename fails.
+    void commit()
+    {
+        if (::rename(path_.c_str(), destination_.c_str()) != 0)
+            throw std::runtime_error("Unable to move the finished image to " +
+                                     destination_.string() + ": " + std::strerror(errno));
+        committed_ = true;
+    }
+
+private:
+    std::filesystem::path destination_;
+    std::filesystem::path path_;
+    bool committed_ = false;
+};
 
 /// @brief Rewrites fstab with stable partition identifiers for image boot.
 /// @param rootfs Staged root filesystem.
@@ -462,79 +674,284 @@ void write_newc(const std::filesystem::path &tree, const std::filesystem::path &
         throw std::runtime_error("Unable to finish CPIO initramfs archive.");
 }
 
-/// @brief Copies an available utility into the initramfs command directory.
-/// @param rootfs Root filesystem supplying candidate utility binaries.
-/// @param name Utility basename.
-/// @param bin_dir Initramfs /bin directory.
-void copy_utility(const std::filesystem::path &rootfs, std::string_view name,
-                  const std::filesystem::path &bin_dir)
+/// @brief Resolves a path inside a root filesystem the way the target system would.
+///
+/// @details Symbolic links are followed component by component, and absolute
+/// link targets start again at @p rootfs instead of the host root, so
+/// `/usr/bin/sh -> /bin/bash` or `/lib -> usr/lib` lead to the target's files.
+///
+/// @param rootfs Target root filesystem.
+/// @param path Absolute or rootfs-relative path in the target.
+/// @return The rootfs-relative path of the final entry, or nothing when a
+///         component is missing or the links loop.
+/// @throws None.
+std::optional<std::filesystem::path> resolve_in_root(const std::filesystem::path &rootfs,
+                                                     const std::filesystem::path &path)
 {
-    for (const auto &candidate : {rootfs / "bin" / name, rootfs / "usr/bin" / name,
-                                  rootfs / "sbin" / name, rootfs / "usr/sbin" / name})
+    std::vector<std::string> pending;
+    for (const auto &component : path.relative_path())
+        pending.push_back(component.string());
+    std::reverse(pending.begin(), pending.end());
+    std::filesystem::path resolved;
+    int links = 0;
+    while (!pending.empty())
     {
-        std::error_code error;
-        if (std::filesystem::is_regular_file(candidate, error))
+        const std::string component = pending.back();
+        pending.pop_back();
+        if (component.empty() || component == ".")
+            continue;
+        if (component == "..")
         {
-            std::filesystem::copy_file(candidate, bin_dir / name,
-                                       std::filesystem::copy_options::overwrite_existing, error);
-            if (!error)
+            resolved = resolved.parent_path();
+            continue;
+        }
+        const auto candidate = resolved / component;
+        struct stat info{};
+        if (::lstat((rootfs / candidate).c_str(), &info) != 0)
+            return std::nullopt;
+        if (!S_ISLNK(info.st_mode))
+        {
+            resolved = candidate;
+            continue;
+        }
+        if (++links > 40)
+            return std::nullopt;
+        std::error_code error;
+        const auto target = std::filesystem::read_symlink(rootfs / candidate, error);
+        if (error)
+            return std::nullopt;
+        if (target.is_absolute())
+            resolved.clear();
+        std::vector<std::string> expanded;
+        for (const auto &part : target.relative_path())
+            expanded.push_back(part.string());
+        for (auto it = expanded.rbegin(); it != expanded.rend(); ++it)
+            pending.push_back(*it);
+    }
+    return resolved;
+}
+
+/// @brief Finds a regular, executable file in the command directories of a root filesystem.
+/// @param rootfs Target root filesystem.
+/// @param name Executable basename.
+/// @return Its rootfs-relative path after resolving links, or nothing.
+/// @throws None.
+std::optional<std::filesystem::path> find_rootfs_command(const std::filesystem::path &rootfs,
+                                                         std::string_view name)
+{
+    for (const char *directory : {"bin", "sbin", "usr/bin", "usr/sbin"})
+    {
+        const auto resolved = resolve_in_root(rootfs, std::filesystem::path(directory) / name);
+        if (!resolved)
+            continue;
+        struct stat info{};
+        if (::stat((rootfs / *resolved).c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+            (info.st_mode & 0111U) != 0)
+            return resolved;
+    }
+    return std::nullopt;
+}
+
+/// @brief Dynamic-linking needs of one ELF file.
+struct ElfNeeds
+{
+    /// @brief Program interpreter (PT_INTERP), such as /lib64/ld-linux-x86-64.so.2.
+    std::string interpreter;
+    /// @brief DT_NEEDED library names.
+    std::vector<std::string> libraries;
+};
+
+/// @brief Reads the interpreter and DT_NEEDED entries of a little-endian ELF file.
+/// @param file ELF executable or shared object.
+/// @return Its needs; empty for a static binary, a script, or anything that is not ELF.
+/// @throws None.
+ElfNeeds read_elf_needs(const std::filesystem::path &file)
+{
+    ElfNeeds needs;
+    std::ifstream input(file, std::ios::binary);
+    const std::string data((std::istreambuf_iterator<char>(input)), {});
+    if (data.size() < 64 || data.compare(0, 4, "\x7f" "ELF") != 0 || data[5] != 1)
+        return needs;
+    const bool wide = data[4] == 2;
+    const auto read = [&](std::uint64_t offset, std::size_t size) -> std::optional<std::uint64_t>
+    {
+        if (offset > data.size() || size > data.size() - offset)
+            return std::nullopt;
+        std::uint64_t value = 0;
+        for (std::size_t index = size; index-- > 0;)
+            value = (value << 8) | static_cast<unsigned char>(data[offset + index]);
+        return value;
+    };
+    const std::size_t word = wide ? 8 : 4;
+    const auto phoff = read(wide ? 0x20 : 0x1C, word);
+    const auto phentsize = read(wide ? 0x36 : 0x2A, 2);
+    const auto phnum = read(wide ? 0x38 : 0x2C, 2);
+    if (!phoff || !phentsize || !phnum)
+        return needs;
+    struct Segment
+    {
+        std::uint64_t type, offset, vaddr, filesz;
+    };
+    std::vector<Segment> segments;
+    for (std::uint64_t index = 0; index < *phnum; ++index)
+    {
+        const std::uint64_t base = *phoff + index * *phentsize;
+        const auto type = read(base, 4);
+        const auto offset = read(base + (wide ? 0x08 : 0x04), word);
+        const auto vaddr = read(base + (wide ? 0x10 : 0x08), word);
+        const auto filesz = read(base + (wide ? 0x20 : 0x10), word);
+        if (!type || !offset || !vaddr || !filesz)
+            return needs;
+        segments.push_back({*type, *offset, *vaddr, *filesz});
+    }
+    const auto c_string = [&](std::uint64_t offset)
+    {
+        if (offset >= data.size())
+            return std::string{};
+        const auto end = data.find('\0', offset);
+        return data.substr(offset, end == std::string::npos ? std::string::npos : end - offset);
+    };
+    const auto file_offset = [&](std::uint64_t address) -> std::optional<std::uint64_t>
+    {
+        for (const Segment &segment : segments)
+            if (segment.type == 1 && address >= segment.vaddr &&
+                address - segment.vaddr < segment.filesz)
+                return segment.offset + (address - segment.vaddr);
+        return std::nullopt;
+    };
+    for (const Segment &segment : segments)
+    {
+        if (segment.type == 3)
+            needs.interpreter = c_string(segment.offset);
+        if (segment.type != 2)
+            continue;
+        std::vector<std::uint64_t> needed;
+        std::optional<std::uint64_t> strtab;
+        for (std::uint64_t entry = segment.offset; entry + 2 * word <= segment.offset + segment.filesz;
+             entry += 2 * word)
+        {
+            const auto tag = read(entry, word);
+            const auto value = read(entry + word, word);
+            if (!tag || !value || *tag == 0)
+                break;
+            if (*tag == 1)
+                needed.push_back(*value);
+            else if (*tag == 5)
+                strtab = file_offset(*value);
+        }
+        if (strtab)
+            for (const std::uint64_t name : needed)
+                if (const std::string library = c_string(*strtab + name);
+                    !library.empty() && library.find('/') == std::string::npos)
+                    needs.libraries.push_back(library);
+    }
+    return needs;
+}
+
+/// @brief Copies a target file into the initramfs tree as a regular file.
+/// @param source Host path of the file.
+/// @param destination Path in the initramfs tree.
+/// @throws std::filesystem::filesystem_error If the file cannot be copied.
+void copy_into_tree(const std::filesystem::path &source, const std::filesystem::path &destination)
+{
+    std::filesystem::create_directories(destination.parent_path());
+    std::filesystem::copy_file(source, destination,
+                               std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::permissions(destination, std::filesystem::perms::owner_all |
+                                                  std::filesystem::perms::group_read |
+                                                  std::filesystem::perms::group_exec |
+                                                  std::filesystem::perms::others_read |
+                                                  std::filesystem::perms::others_exec);
+}
+
+/// @brief Copies the shared libraries the initramfs programs need, and nothing else.
+///
+/// @details Follows the program interpreter and DT_NEEDED entries from the
+/// copied commands through every library they pull in. Libraries land in
+/// `/lib`, and `/lib64`, `/usr/lib`, and `/usr/lib64` link to it, so both the
+/// interpreter path and the loader's default search find them without an
+/// ld.so cache.
+///
+/// @param rootfs Target root filesystem containing the libraries.
+/// @param tree Initramfs tree whose `/bin` programs are inspected.
+/// @throws std::runtime_error If a needed library cannot be found in @p rootfs.
+void copy_runtime_libraries(const std::filesystem::path &rootfs, const std::filesystem::path &tree)
+{
+    std::filesystem::create_directories(tree / "lib");
+    std::filesystem::create_directories(tree / "usr");
+    for (const auto &[link, target] : {std::pair{"lib64", "lib"}, std::pair{"usr/lib", "../lib"},
+                                       std::pair{"usr/lib64", "../lib"}})
+        std::filesystem::create_symlink(target, tree / link);
+    std::vector<std::filesystem::path> pending;
+    for (const auto &entry : std::filesystem::directory_iterator(tree / "bin"))
+        if (entry.is_regular_file() && !entry.is_symlink())
+            pending.push_back(entry.path());
+    std::set<std::string> copied;
+    while (!pending.empty())
+    {
+        const auto file = pending.back();
+        pending.pop_back();
+        const ElfNeeds needs = read_elf_needs(file);
+        if (!needs.interpreter.empty() && copied.insert(needs.interpreter).second)
+        {
+            const auto source = resolve_in_root(rootfs, needs.interpreter);
+            if (!source || !std::filesystem::is_regular_file(rootfs / *source))
+                throw std::runtime_error("The initramfs needs the program interpreter " +
+                                         needs.interpreter + ", which the rootfs lacks.");
+            const auto destination = tree / "lib" / std::filesystem::path(needs.interpreter).filename();
+            copy_into_tree(rootfs / *source, destination);
+        }
+        for (const std::string &library : needs.libraries)
+        {
+            if (!copied.insert(library).second)
+                continue;
+            std::optional<std::filesystem::path> source;
+            for (const char *directory : {"lib", "lib64", "usr/lib", "usr/lib64"})
             {
-                std::filesystem::permissions(bin_dir / name,
-                                             std::filesystem::perms::owner_exec |
-                                                 std::filesystem::perms::group_exec |
-                                                 std::filesystem::perms::others_exec,
-                                             std::filesystem::perm_options::add, error);
-                return;
+                source = resolve_in_root(rootfs, std::filesystem::path(directory) / library);
+                if (source && std::filesystem::is_regular_file(rootfs / *source))
+                    break;
+                source.reset();
             }
+            if (!source)
+                throw std::runtime_error("The initramfs needs " + library + " (for " +
+                                         file.filename().string() +
+                                         "), which the rootfs does not have in /lib or /usr/lib.");
+            const auto destination = tree / "lib" / library;
+            copy_into_tree(rootfs / *source, destination);
+            pending.push_back(destination);
         }
     }
 }
 
-/// @brief Adds shared-library objects from the target system for initramfs binaries.
-/// @param rootfs Target root filesystem containing runtime libraries.
-/// @param tree Initramfs root receiving libraries under their original paths.
-/// @throws std::runtime_error If a library entry cannot be copied.
-void copy_runtime_libraries(const std::filesystem::path &rootfs, const std::filesystem::path &tree)
+/// @brief Copies an available utility into the initramfs command directory.
+/// @param rootfs Root filesystem supplying candidate utility binaries.
+/// @param name Utility basename.
+/// @param bin_dir Initramfs /bin directory.
+/// @return Whether the utility was found.
+/// @throws std::filesystem::filesystem_error If a found utility cannot be copied.
+bool copy_utility(const std::filesystem::path &rootfs, std::string_view name,
+                  const std::filesystem::path &bin_dir)
 {
-    for (const auto &directory : {rootfs / "lib", rootfs / "lib64", rootfs / "usr/lib"})
-    {
-        std::error_code error;
-        if (!std::filesystem::is_directory(directory, error))
-            continue;
-        for (std::filesystem::recursive_directory_iterator it(directory), end; it != end; ++it)
-        {
-            const std::string name = it->path().filename().string();
-            if (name.find(".so") == std::string::npos)
-                continue;
-            const auto relative = it->path().lexically_relative(rootfs);
-            const auto destination = tree / relative;
-            std::filesystem::create_directories(destination.parent_path());
-            if (it->is_symlink())
-                std::filesystem::create_symlink(std::filesystem::read_symlink(it->path()),
-                                                destination);
-            else if (it->is_regular_file())
-                std::filesystem::copy_file(it->path(), destination,
-                                           std::filesystem::copy_options::overwrite_existing);
-        }
-    }
+    const auto found = find_rootfs_command(rootfs, name);
+    if (!found)
+        return false;
+    copy_into_tree(rootfs / *found, bin_dir / name);
+    return true;
 }
 
 /// @brief Locates an executable helper inside a target root filesystem.
 /// @param rootfs Target root filesystem to search.
 /// @param name Executable basename.
-/// @return Its in-root path, or an empty path when it is unavailable.
+/// @return Its host path, or an empty path when it is unavailable.
 /// @throws None.
 std::filesystem::path find_rootfs_executable(const std::filesystem::path &rootfs,
                                              std::string_view name)
 {
-    for (const auto &directory : {"bin", "sbin", "usr/bin", "usr/sbin"})
-    {
-        const auto candidate = rootfs / directory / name;
-        if (std::filesystem::is_regular_file(candidate) && access(candidate.c_str(), X_OK) == 0)
-            return candidate;
-    }
-    return {};
+    const auto found = find_rootfs_command(rootfs, name);
+    return found ? rootfs / *found : std::filesystem::path{};
 }
+
 /// @brief Writes the phases of an image build as `step` events.
 ///
 /// @details `next` marks the previous phase `ok` and the new one `running`;
@@ -608,7 +1025,7 @@ void ImageBuilder::stage_rootfs(const std::filesystem::path &rootfs,
                                 const std::filesystem::path &destination,
                                 const std::filesystem::path &sources_dir)
 {
-    copy_staged_rootfs(rootfs, destination, sources_path_relative_to_root(rootfs, sources_dir));
+    copy_staged_rootfs(rootfs, destination, sources_dir);
 }
 
 /// @brief Converts a textual boot mode to its typed representation.
@@ -676,19 +1093,19 @@ void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
     const auto tree = temporary.path() / "tree";
     const auto bin_dir = tree / "bin";
     std::filesystem::create_directories(bin_dir);
-    for (const std::string_view utility :
-         {"busybox", "sh", "mount", "switch_root", "blkid", "sleep", "mkdir", "mdev", "modprobe"})
-        copy_utility(rootfs, utility, bin_dir);
-    const auto busybox = bin_dir / "busybox";
-    if (std::filesystem::is_regular_file(busybox))
+    // The kernel mounts nothing for init: these are its mount points.
+    for (const char *directory : {"dev", "proc", "sys", "run", "newroot"})
+        std::filesystem::create_directories(tree / directory);
+    std::filesystem::create_symlink("bin", tree / "sbin");
+    constexpr std::array kUtilities{"sh", "mount", "switch_root", "blkid", "sleep", "modprobe"};
+    const bool busybox = copy_utility(rootfs, "busybox", bin_dir);
+    for (const char *utility : kUtilities)
     {
-        for (const std::string_view applet :
-             {"sh", "mount", "switch_root", "blkid", "sleep", "mkdir", "mdev", "modprobe"})
-        {
-            const auto link = bin_dir / applet;
-            if (!std::filesystem::exists(link))
-                std::filesystem::create_symlink("busybox", link);
-        }
+        if (busybox)
+            std::filesystem::create_symlink("busybox", bin_dir / utility);
+        else if (!copy_utility(rootfs, utility, bin_dir) && utility != std::string_view("modprobe"))
+            throw std::runtime_error(std::string("The fallback initramfs needs ") + utility +
+                                     ", which the rootfs does not have.");
     }
     copy_runtime_libraries(rootfs, tree);
     const auto modules = rootfs / "lib/modules" / kernel_version;
@@ -737,11 +1154,20 @@ void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
               "ROOT='"
            << root_partuuid
            << "'\n"
-              "DEV=$(blkid -t PARTUUID=$ROOT -o device 2>/dev/null)\n"
-              "[ -n \"$DEV\" ] || DEV=/dev/disk/by-partuuid/$ROOT\n"
-              "mkdir -p /newroot\nmount -o rw \"$DEV\" /newroot\n"
+              "# USB and NVMe disks may appear a few seconds after the modules load.\n"
+              "tries=0\n"
+              "while :; do\n"
+              "  DEV=$(blkid -t PARTUUID=$ROOT -o device 2>/dev/null)\n"
+              "  [ -n \"$DEV\" ] && break\n"
+              "  tries=$((tries + 1))\n"
+              "  [ $tries -lt 30 ] || { echo \"init: no partition with PARTUUID $ROOT\"; exec sh; }\n"
+              "  sleep 1\n"
+              "done\n"
+              "mount -o rw \"$DEV\" /newroot || exec sh\n"
               "exec switch_root /newroot /sbin/init\n";
     script.close();
+    if (!script)
+        throw std::runtime_error("Unable to write the initramfs init script.");
     std::filesystem::permissions(init,
                                  std::filesystem::perms::owner_exec |
                                      std::filesystem::perms::group_exec |
@@ -903,9 +1329,13 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     steps.next("stage", "Stage the root filesystem");
     if (!executable_exists("mkfs.ext4"))
         throw std::runtime_error("Image creation requires mkfs.ext4 (e2fsprogs).");
+    if (!executable_exists("debugfs"))
+        throw std::runtime_error("Image creation requires debugfs (e2fsprogs).");
+    if (format == ImageFormat::Qcow2 && !executable_exists("qemu-img"))
+        throw std::runtime_error("qcow2 output requires qemu-img.");
     TemporaryDirectory temporary("alfs-image");
     const auto staged_rootfs = temporary.path() / "rootfs";
-    copy_staged_rootfs(opts.rootfs_dir, staged_rootfs, excluded_sources);
+    copy_staged_rootfs(opts.rootfs_dir, staged_rootfs, opts.sources_dir);
     rewrite_fstab(staged_rootfs, root_uuid, esp_uuid, has_esp);
     steps.next("initramfs", "Initramfs");
     if (initramfs_path.empty() && opts.generate_initramfs)
@@ -933,16 +1363,10 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         initramfs_path = staged_rootfs / "boot" / initramfs_path.filename();
 
     steps.next("partitions", "Partition table");
+    PendingOutput output(opts.output_file);
     const auto raw_image =
-        format == ImageFormat::Raw ? opts.output_file : temporary.path() / "image.raw";
-    if (!raw_image.parent_path().empty())
-        std::filesystem::create_directories(raw_image.parent_path());
-    std::ofstream sparse(raw_image, std::ios::binary | std::ios::trunc);
-    if (!sparse)
-        throw std::runtime_error("Unable to create raw disk image: " + raw_image.string());
-    sparse.seekp(static_cast<std::streamoff>(disk_bytes - 1));
-    sparse.put('\0');
-    sparse.close();
+        format == ImageFormat::Raw ? output.path() : temporary.path() / "image.raw";
+    create_sparse_file(raw_image, disk_bytes);
     std::vector<GptPartition> partitions;
     if (has_bios)
         partitions.push_back({"21686148-6449-6E6F-744E-656564454649", bios_uuid, bios_start,
@@ -978,47 +1402,14 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
             throw std::runtime_error("Unable to write " + staged_grub.string());
     }
     const auto root_partition = temporary.path() / "root.ext4";
-    std::ofstream root_sparse(root_partition, std::ios::binary | std::ios::trunc);
-    root_sparse.seekp(static_cast<std::streamoff>(root_size * kSectorBytes - 1));
-    root_sparse.put('\0');
-    root_sparse.close();
+    create_sparse_file(root_partition, root_size * kSectorBytes);
     if (run_process({"mkfs.ext4", "-F", "-L", "alfs-root", "-U", fs_uuid, "-d",
                      staged_rootfs.string(), root_partition.string()}) != 0)
         throw std::runtime_error("mkfs.ext4 failed to create the root partition image.");
-    const auto ownership_map = opts.log_dir / "ownership-map.tsv";
-    std::ifstream ownership(ownership_map);
-    std::string row;
-    while (std::getline(ownership, row))
-    {
-        std::istringstream fields(row);
-        std::string path, uid, gid;
-        if (!std::getline(fields, path, '\t') || !std::getline(fields, uid, '\t') ||
-            !std::getline(fields, gid))
-            continue;
-        unsigned long long parsed_uid = 0, parsed_gid = 0;
-        const auto uid_result = std::from_chars(uid.data(), uid.data() + uid.size(), parsed_uid);
-        const auto gid_result = std::from_chars(gid.data(), gid.data() + gid.size(), parsed_gid);
-        const auto normalized_path = std::filesystem::path(path).lexically_normal();
-        const auto relative_path = normalized_path.relative_path();
-        const auto component = relative_path.begin();
-        const std::string first_component =
-            component == relative_path.end() ? std::string{} : component->string();
-        if (uid_result.ec != std::errc{} || gid_result.ec != std::errc{} || path.empty() ||
-            !normalized_path.is_absolute() || path.find("..") != std::string::npos ||
-            first_component == "sources" || first_component == "tmp")
-            continue;
-        if (parsed_uid > std::numeric_limits<std::uint32_t>::max() ||
-            parsed_gid > std::numeric_limits<std::uint32_t>::max())
-            continue;
-        const std::string target = "\"/" + relative_path.generic_string() + "\"";
-        const std::string uid_cmd =
-            "set_inode_field " + target + " uid " + std::to_string(parsed_uid);
-        const std::string gid_cmd =
-            "set_inode_field " + target + " gid " + std::to_string(parsed_gid);
-        if (run_process({"debugfs", "-w", "-R", uid_cmd, root_partition.string()}) != 0 ||
-            run_process({"debugfs", "-w", "-R", gid_cmd, root_partition.string()}) != 0)
-            throw std::runtime_error("debugfs failed to apply a recorded UID/GID override.");
-    }
+    apply_image_ownership(
+        staged_rootfs,
+        detail::load_rootfs_ownership(opts.log_dir / "ownership-map.tsv", opts.rootfs_dir),
+        root_partition, temporary.path());
     write_at_offset(root_partition, raw_image, root_start * kSectorBytes);
     steps.next("bootloader", "Boot loaders");
     // BIOS boot: grub-mkimage builds core.img, and alfs-next embeds it and
@@ -1093,13 +1484,10 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     if (format == ImageFormat::Qcow2)
     {
         steps.next("qcow2", "Convert to qcow2");
-        if (!opts.output_file.parent_path().empty())
-            std::filesystem::create_directories(opts.output_file.parent_path());
-        if (!executable_exists("qemu-img"))
-            throw std::runtime_error("qcow2 output requires qemu-img.");
         if (run_process({"qemu-img", "convert", "-f", "raw", "-O", "qcow2", raw_image.string(),
-                         opts.output_file.string()}) != 0)
+                         output.path().string()}) != 0)
             throw std::runtime_error("qemu-img failed to convert the raw image to qcow2.");
     }
+    output.commit();
 }
 } // namespace alfs::runner

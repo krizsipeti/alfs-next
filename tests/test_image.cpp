@@ -13,11 +13,14 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -74,6 +77,126 @@ int run_tool(const std::vector<std::string> &args, std::string &output)
     if (child < 0 || ::waitpid(child, &status, 0) < 0)
         return 127;
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+}
+
+/// @brief Copies a host program into a merged-/usr test rootfs with every library it needs.
+///
+/// @details Libraries go flat into `usr/lib` (as on LFS), whatever multiarch
+/// directory the host uses; the program interpreter is reached through an
+/// absolute symbolic link at its own path when that path is not under `/lib`.
+///
+/// @param rootfs Test root filesystem whose `lib` and `bin` link into `usr`.
+/// @param program Host program.
+/// @param name Name under `usr/bin` or `usr/sbin`.
+/// @param directory `usr/bin` or `usr/sbin`.
+/// @throws std::runtime_error If ldd fails.
+void install_host_program(const std::filesystem::path &rootfs, const std::filesystem::path &program,
+                          const std::string &name, const std::string &directory)
+{
+    namespace fs = std::filesystem;
+    const fs::path real = fs::canonical(program);
+    fs::create_directories(rootfs / directory);
+    fs::copy_file(real, rootfs / directory / name, fs::copy_options::overwrite_existing);
+    std::string listing;
+    if (run_tool({"ldd", real.string()}, listing) != 0)
+        throw std::runtime_error("ldd failed for " + real.string());
+    std::istringstream lines(listing);
+    for (std::string line; std::getline(lines, line);)
+    {
+        std::istringstream words(line);
+        std::string first, arrow, target;
+        words >> first >> arrow >> target;
+        const bool interpreter = first.starts_with("/");
+        const fs::path source = interpreter ? fs::path(first) : fs::path(target);
+        if (!source.is_absolute() || !fs::is_regular_file(source))
+            continue;
+        const fs::path library = rootfs / "usr/lib" / source.filename();
+        if (!fs::exists(library))
+            fs::copy_file(fs::canonical(source), library);
+        if (interpreter && source.parent_path() != "/lib" && source.parent_path() != "/usr/lib")
+        {
+            const fs::path link = rootfs / source.relative_path();
+            fs::create_directories(link.parent_path());
+            if (!fs::exists(fs::symlink_status(link)))
+                fs::create_symlink("/usr/lib" / source.filename(), link);
+        }
+    }
+}
+
+/// @brief Unpacks a newc archive into a directory.
+/// @param archive Uncompressed newc bytes.
+/// @param destination Directory to fill.
+/// @return Archive member names.
+/// @throws std::runtime_error If the archive is malformed.
+std::set<std::string> extract_newc(const std::string &archive,
+                                   const std::filesystem::path &destination)
+{
+    std::set<std::string> names;
+    std::size_t offset = 0;
+    const auto field = [&](std::size_t index)
+    { return std::stoul(archive.substr(offset + 6 + index * 8, 8), nullptr, 16); };
+    const auto align = [](std::size_t value) { return (value + 3) & ~std::size_t{3}; };
+    while (true)
+    {
+        if (archive.compare(offset, 6, "070701") != 0)
+            throw std::runtime_error("bad newc header");
+        const unsigned long mode = field(1);
+        const std::size_t size = field(6);
+        const std::size_t name_size = field(11);
+        const std::string name = archive.substr(offset + 110, name_size - 1);
+        const std::size_t data = align(offset + 110 + name_size);
+        if (name == "TRAILER!!!")
+            break;
+        const std::string contents = archive.substr(data, size);
+        names.insert(name);
+        const auto path = destination / name;
+        if ((mode & 0170000UL) == 0040000UL)
+            std::filesystem::create_directories(path);
+        else if ((mode & 0170000UL) == 0120000UL)
+        {
+            std::filesystem::create_directories(path.parent_path());
+            std::filesystem::create_symlink(contents, path);
+        }
+        else
+        {
+            std::filesystem::create_directories(path.parent_path());
+            std::ofstream(path, std::ios::binary) << contents;
+            ::chmod(path.c_str(), static_cast<mode_t>(mode & 07777UL));
+        }
+        offset = align(data + size);
+    }
+    return names;
+}
+
+/// @brief Reads one inode's owner, mode, and link count from an ext4 image.
+/// @param partition ext4 image.
+/// @param path In-filesystem path (quoted for debugfs here).
+/// @return `User:<uid>Group:<gid>Mode:<mode>Links:<n>`, or empty when missing.
+/// @throws None.
+std::string inode_summary(const std::filesystem::path &partition, const std::string &path)
+{
+    std::string quoted = "\"";
+    for (const char character : path)
+        quoted += character == '"' ? std::string("\"\"") : std::string(1, character);
+    quoted += '"';
+    std::string output;
+    if (run_tool({"debugfs", "-R", "stat " + quoted, partition.string()}, output) != 0 ||
+        output.find("Inode:") == std::string::npos)
+        return {};
+    // debugfs pads these fields differently between e2fsprogs releases.
+    std::istringstream words(output);
+    std::string word, previous;
+    std::map<std::string, std::string> fields;
+    while (words >> word)
+    {
+        if ((previous == "User:" || previous == "Group:" || previous == "Mode:" ||
+             previous == "Links:") &&
+            !fields.contains(previous))
+            fields[previous] = word;
+        previous = word;
+    }
+    return "User:" + fields["User:"] + "Group:" + fields["Group:"] + "Mode:" + fields["Mode:"] +
+           "Links:" + fields["Links:"];
 }
 
 /// @brief Builds a unique temporary directory for image fixtures.
@@ -178,8 +301,39 @@ int main()
         assert(std::filesystem::is_regular_file(staged_rootfs / "etc/machine-id"));
         assert(!std::filesystem::exists(staged_rootfs / "sources/excluded"));
         assert(!std::filesystem::exists(staged_rootfs / "cache/prefetched/large-source.tar"));
+        // The fallback initramfs refuses a rootfs it could not boot with.
+        bool refused = false;
+        try
+        {
+            ImageBuilder::create_newc_initramfs(rootfs, "test", temporary / "no-shell.img",
+                                                "12345678-1234-4234-8234-123456789abc");
+        }
+        catch (const std::runtime_error &error)
+        {
+            refused = std::string(error.what()).find("needs sh") != std::string::npos;
+        }
+        assert(refused);
+
+        // A merged-/usr rootfs (lib -> usr/lib, bin -> usr/bin) with real programs.
+        const auto initramfs_rootfs = temporary / "initramfs-rootfs";
+        std::filesystem::create_directories(initramfs_rootfs / "usr/lib");
+        std::filesystem::create_symlink("usr/lib", initramfs_rootfs / "lib");
+        std::filesystem::create_symlink("usr/bin", initramfs_rootfs / "bin");
+        std::filesystem::create_symlink("usr/sbin", initramfs_rootfs / "sbin");
+        install_host_program(initramfs_rootfs, "/bin/bash", "bash", "usr/bin");
+        // An absolute link, resolved inside the rootfs and not on the host.
+        std::filesystem::create_symlink("/bin/bash", initramfs_rootfs / "usr/bin/sh");
+        for (const std::string tool : {"mount", "switch_root", "blkid", "sleep"})
+        {
+            std::string location;
+            assert(run_tool({"sh", "-c", "command -v " + tool}, location) == 0);
+            location.erase(location.find_last_not_of('\n') + 1);
+            install_host_program(initramfs_rootfs, location, tool,
+                                 tool == "blkid" ? "usr/sbin" : "usr/bin");
+        }
+        std::ofstream(initramfs_rootfs / "usr/lib/libunrelated.so.1") << "not needed";
         const auto generated_initramfs = temporary / "generated-initramfs.img";
-        ImageBuilder::create_newc_initramfs(rootfs, "test", generated_initramfs,
+        ImageBuilder::create_newc_initramfs(initramfs_rootfs, "test", generated_initramfs,
                                             "12345678-1234-4234-8234-123456789abc");
         std::ifstream compressed(generated_initramfs, std::ios::binary);
         std::array<unsigned char, 4> magic{};
@@ -190,6 +344,36 @@ int main()
         const std::string initramfs_archive = alfs::runner::decompress_file(generated_initramfs);
         assert(initramfs_archive.starts_with("070701"));
         assert(initramfs_archive.find("exec switch_root /newroot /sbin/init") != std::string::npos);
+        {
+            const auto unpacked = temporary / "initramfs-tree";
+            const auto names = extract_newc(initramfs_archive, unpacked);
+            // init mounts /proc, /sys, and /dev before anything else.
+            for (const std::string directory : {"proc", "sys", "dev", "run", "newroot"})
+                assert(names.contains(directory) &&
+                       std::filesystem::is_directory(unpacked / directory));
+            assert(names.contains("bin/sh") && !names.contains("lib/libunrelated.so.1"));
+            // Only what the programs load: no copy of the whole library directory.
+            std::string interpreter;
+            for (const auto &name : names)
+                if (name.starts_with("lib/ld-"))
+                    interpreter = name;
+            assert(!interpreter.empty());
+            for (const std::string tool : {"sh", "mount", "switch_root", "blkid", "sleep"})
+            {
+                std::string listing;
+                assert(run_tool({(unpacked / interpreter).string(), "--library-path",
+                                 (unpacked / "lib").string(), "--list",
+                                 (unpacked / "bin" / tool).string()},
+                                listing) == 0);
+                assert(listing.find("not found") == std::string::npos);
+            }
+            std::string echoed;
+            assert(run_tool({(unpacked / interpreter).string(), "--library-path",
+                             (unpacked / "lib").string(), (unpacked / "bin/sh").string(), "-c",
+                             "echo initramfs-shell-ok"},
+                            echoed) == 0);
+            assert(echoed == "initramfs-shell-ok\n");
+        }
         alfs::core::BuildPlan plan;
         plan.distro_name = "image-test";
         ImageBuilder builder;
@@ -252,7 +436,21 @@ int main()
             std::ofstream(efi / "BOOTX64.EFI") << "fixture EFI application";
             const auto logs = temporary / "logs";
             std::filesystem::create_directories(logs);
-            std::ofstream(logs / "ownership-map.tsv") << "/etc/machine-id\t123\t456\n";
+            std::ofstream(logs / "ownership-map.tsv")
+                << "/etc/machine-id\t123\t456\n/etc/a \"quoted\" name\t77\t88\n";
+            // Files a rootless build owns itself: only the recorded ones keep
+            // their owner, everything else becomes root's.
+            std::ofstream(rootfs / "etc/a \"quoted\" name") << "quoted";
+            std::ofstream(rootfs / "etc/passwd") << "root:x:0:0::/root:/bin/sh\n";
+            std::filesystem::create_directories(rootfs / "usr/bin");
+            std::ofstream(rootfs / "usr/bin/su-tool") << "setuid fixture";
+            assert(::chmod((rootfs / "usr/bin/su-tool").c_str(), 04755) == 0);
+            std::ofstream(rootfs / "usr/bin/linked-a") << "hard link fixture";
+            std::filesystem::create_hard_link(rootfs / "usr/bin/linked-a",
+                                              rootfs / "usr/bin/linked-b");
+            std::filesystem::create_directories(rootfs / "tmp");
+            std::ofstream(rootfs / "tmp/scratch") << "left out";
+            assert(::chmod((rootfs / "tmp").c_str(), 01777) == 0);
             for (const BootMode mode : {BootMode::Uefi, BootMode::Hybrid})
             {
                 if (mode == BootMode::Hybrid && !bios_tools)
@@ -316,21 +514,17 @@ int main()
                                                            root_partition_entry.first_lba + 1),
                                  "conv=sparse", "status=none"},
                                 output) == 0);
-                output.clear();
-                assert(run_tool({"debugfs", "-R", "stat /etc/machine-id", root_partition.string()},
-                                output) == 0);
-                {
-                    // debugfs pads these fields differently between e2fsprogs releases.
-                    std::istringstream words(output);
-                    std::string word, previous, owner;
-                    while (words >> word)
-                    {
-                        if (previous == "User:" || previous == "Group:")
-                            owner += previous + word;
-                        previous = word;
-                    }
-                    assert(owner.find("User:123Group:456") != std::string::npos);
-                }
+                assert(inode_summary(root_partition, "/etc/machine-id")
+                           .starts_with("User:123Group:456"));
+                assert(inode_summary(root_partition, "/etc/a \"quoted\" name")
+                           .starts_with("User:77Group:88"));
+                assert(inode_summary(root_partition, "/etc/passwd").starts_with("User:0Group:0"));
+                assert(inode_summary(root_partition, "/").starts_with("User:0Group:0"));
+                assert(inode_summary(root_partition, "/usr/bin/su-tool") ==
+                       "User:0Group:0Mode:04755Links:1");
+                assert(inode_summary(root_partition, "/usr/bin/linked-b").ends_with("Links:2"));
+                assert(inode_summary(root_partition, "/tmp") == "User:0Group:0Mode:01777Links:2");
+                assert(inode_summary(root_partition, "/tmp/scratch").empty());
                 output.clear();
                 // The BIOS/UEFI GRUB menu is part of the root file system.
                 assert(
@@ -344,6 +538,35 @@ int main()
                 assert(output.find("Inode:") == std::string::npos);
                 std::filesystem::remove(root_partition);
             }
+
+            // A failing build leaves an existing image alone and no partial file behind.
+            const auto kept = temporary / "kept.img";
+            std::ofstream(kept) << "previous image";
+            std::ofstream(rootfs / "etc/line\nbreak") << "debugfs scripts are line based";
+            ImageBuildOptions failing;
+            failing.rootfs_dir = rootfs;
+            failing.sources_dir = custom_sources;
+            failing.log_dir = logs;
+            failing.output_file = kept;
+            failing.disk_size = "512M";
+            failing.boot_mode = BootMode::Uefi;
+            failing.generate_initramfs = false;
+            bool failed = false;
+            try
+            {
+                builder.build(plan, failing);
+            }
+            catch (const std::runtime_error &)
+            {
+                failed = true;
+            }
+            assert(failed);
+            std::ifstream kept_input(kept);
+            assert(std::string(std::istreambuf_iterator<char>(kept_input), {}) ==
+                   "previous image");
+            for (const auto &entry : std::filesystem::directory_iterator(temporary))
+                assert(!entry.path().filename().string().starts_with(".alfs-image-"));
+            std::filesystem::remove(rootfs / "etc/line\nbreak");
         }
     }
     catch (...)

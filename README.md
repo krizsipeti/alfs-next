@@ -1502,6 +1502,23 @@ Use `--format`, `--boot`, `--size`, `--esp-size`, `--cmdline`, and
 `--no-initramfs` to override `[image]`; `--dry-run` prints the planned GPT
 layout without writing disk or rootfs data.
 
+The rootfs is staged like `deploy` copies it: modes (set-user-ID programs, the
+sticky `/tmp`), hard links, symbolic links, times, and extended attributes are
+kept, and `/tmp` is created empty. A rootless build owns every staged file
+itself, so after `mkfs.ext4 -d` one `debugfs` run gives each inode of the root
+file system its owner: the one recorded in `logs/ownership-map.tsv`, or root
+(0:0) for everything else. The image is written under a temporary name next to
+`--output` and renamed into place only when it is complete, so a failed build
+leaves an existing image untouched.
+
+When the rootfs has no `dracut` or `mkinitfs`, alfs-next builds a small
+initramfs itself: busybox (or `sh`, `mount`, `switch_root`, `blkid`, and
+`sleep` from the rootfs), only the shared libraries those programs load (read
+from their ELF headers), the storage and file-system modules, and an `init`
+that mounts `/proc`, `/sys`, and `/dev`, waits up to 30 seconds for the root
+partition (USB disks appear late), and switches to it. Missing programs stop
+the image with an error instead of producing an initramfs that cannot boot.
+
 alfs-next writes the partition table and the EFI system partition itself: the
 protective MBR and the primary and backup GPT (with their CRC32 checksums), and
 a FAT32 file system with long file names holding `EFI/BOOT/BOOTX64.EFI` (or
