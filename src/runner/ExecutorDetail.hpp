@@ -114,6 +114,11 @@ std::string effective_command(const core::BuildStep &step, const core::PackageNo
 void append_script(std::string &script, std::string_view command);
 
 /// @brief Runs a script in a `set -e` subshell whose failure is ignored.
+///
+/// @details The subshell stops at its first failing command. It is not placed
+/// in a tested context such as `|| true`, where Bash would ignore its
+/// `set -e`; the caller's `errexit` is suspended around it instead.
+///
 /// @param script Step script.
 /// @return Wrapped script.
 /// @throws None.

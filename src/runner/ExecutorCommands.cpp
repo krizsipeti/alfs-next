@@ -352,13 +352,35 @@ void append_script(std::string &script, std::string_view command)
     script.append(command);
 }
 
+namespace
+{
+/// @brief Turns off `errexit` in the calling shell, remembering whether it was on.
+///
+/// @details A subshell on the left of `||` (or in any other tested context)
+/// runs with `set -e` ignored, so its commands would keep going after the
+/// first failure. The failure-tolerant subshell is therefore run as a plain
+/// command, with the caller's `errexit` turned off around it instead.
+constexpr std::string_view kSuspendErrexit =
+    "case $- in *e*) _alfs_af_errexit=1 ;; *) _alfs_af_errexit= ;; esac\n"
+    "set +e\n";
+
+/// @brief Restores the caller's `errexit` saved by @ref kSuspendErrexit.
+constexpr std::string_view kRestoreErrexit = "if [ -n \"$_alfs_af_errexit\" ]; then set -e; fi\n"
+                                             "unset _alfs_af_errexit";
+} // namespace
+
 /// @brief Runs a script in a `set -e` subshell whose failure is ignored.
 /// @param script Step script.
 /// @return Wrapped script.
 /// @throws None.
 std::string allow_failure_script(const std::string &script)
 {
-    return "( set -e\n" + script + "\n) || true";
+    std::string wrapped(kSuspendErrexit);
+    wrapped += "( set -e\n";
+    wrapped += script;
+    wrapped += "\n)\n";
+    wrapped += kRestoreErrexit;
+    return wrapped;
 }
 
 /// @brief Wraps a failure-tolerant step for a shared shell session.
@@ -373,18 +395,21 @@ std::string allow_failure_script(const std::string &script)
 /// @throws None.
 std::string allow_failure_session_script(const std::string &script)
 {
-    return std::string("_alfs_af_env=$(mktemp \"${TMPDIR:-/tmp}/.alfs-af.XXXXXX\") || "
-                       "_alfs_af_env=\n"
-                       "( set -e\n"
-                       "if [ -n \"$_alfs_af_env\" ]; then trap 'export -p | "
-                       "grep -v -E \"^(declare -[a-zA-Z-]* |export )"
-                       "(BASHOPTS|EUID|PPID|SHELLOPTS|UID)=\" > \"$_alfs_af_env\"; "
-                       "declare -fx >> \"$_alfs_af_env\" 2>/dev/null' EXIT; fi\n") +
-           script +
-           "\n) || true\n"
-           "if [ -n \"$_alfs_af_env\" ]; then "
-           "[ -s \"$_alfs_af_env\" ] && . \"$_alfs_af_env\"; "
-           "rm -f \"$_alfs_af_env\"; fi; unset _alfs_af_env";
+    std::string wrapped = "_alfs_af_env=$(mktemp \"${TMPDIR:-/tmp}/.alfs-af.XXXXXX\") || "
+                          "_alfs_af_env=\n";
+    wrapped += kSuspendErrexit;
+    wrapped += "( set -e\n"
+               "if [ -n \"$_alfs_af_env\" ]; then trap 'export -p | "
+               "grep -v -E \"^(declare -[a-zA-Z-]* |export )"
+               "(BASHOPTS|EUID|PPID|SHELLOPTS|UID)=\" > \"$_alfs_af_env\"; "
+               "declare -fx >> \"$_alfs_af_env\" 2>/dev/null' EXIT; fi\n";
+    wrapped += script;
+    wrapped += "\n)\n";
+    wrapped += kRestoreErrexit;
+    wrapped += "\nif [ -n \"$_alfs_af_env\" ]; then "
+               "[ -s \"$_alfs_af_env\" ] && . \"$_alfs_af_env\"; "
+               "rm -f \"$_alfs_af_env\"; fi; unset _alfs_af_env";
+    return wrapped;
 }
 
 /// @brief Makes a step restore the environment of earlier units and save its own.

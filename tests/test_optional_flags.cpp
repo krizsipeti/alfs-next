@@ -638,6 +638,9 @@ int main()
             assert(captured.find("echo step-two") != std::string::npos);
         }
 
+        // Created only if an allow_failure step keeps running after `false`.
+        const std::filesystem::path af_marker = exec_temp.path / "af-ran-after-false";
+        std::filesystem::remove(af_marker); // left over by an aborted earlier run
         // 2c: allow_failure step exports before failing; next step sees the value.
         // Resumable mode (separate step invocations).
         setenv("ALFS_TEST_SHIM_EXEC", "1", 1);
@@ -649,7 +652,10 @@ int main()
             node.node_id = "blfs:allow-failure-env";
             node.context = ExecContext::HostCrossUser;
             node.steps = {
-                {CommandRole::Build, {"export XORG_PREFIX=\"/usr\"\nfalse"}, true, "env:1"},
+                {CommandRole::Build,
+                 {"export XORG_PREFIX=\"/usr\"\nfalse\ntouch " + af_marker.string()},
+                 true,
+                 "env:1"},
                 {CommandRole::Build, {"test \"$XORG_PREFIX\" = \"/usr\""}, false, "env:2"}};
             exec_plan.nodes.emplace(node.node_id, node);
             exec_plan.execution_order = {node.node_id};
@@ -669,6 +675,9 @@ int main()
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(exec_plan);
             assert(success);
+            // The tolerated step stops at its first failure (regression: `|| true`
+            // used to disable the subshell's `set -e`).
+            assert(!std::filesystem::exists(af_marker));
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
@@ -686,7 +695,10 @@ int main()
             PackageNode node;
             node.node_id = "blfs:allow-failure-env-single";
             node.context = ExecContext::HostCrossUser;
-            node.steps = {{CommandRole::Build, {"export XORG_PREFIX=\"/usr\"\nfalse"}, true, ""},
+            node.steps = {{CommandRole::Build,
+                           {"export XORG_PREFIX=\"/usr\"\nfalse\ntouch " + af_marker.string()},
+                           true,
+                           ""},
                           {CommandRole::Build, {"test \"$XORG_PREFIX\" = \"/usr\""}, false, ""}};
             exec_plan.nodes.emplace(node.node_id, node);
             exec_plan.execution_order = {node.node_id};
@@ -706,6 +718,9 @@ int main()
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(exec_plan);
             assert(success);
+            // The tolerated step stops at its first failure (regression: `|| true`
+            // used to disable the subshell's `set -e`).
+            assert(!std::filesystem::exists(af_marker));
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
