@@ -50,6 +50,9 @@ struct SnapshotEntry
     std::string type;
     std::uint64_t size = 0;
     std::int64_t mtime_ns = 0;
+    /// @brief Inode change time; unlike mtime it cannot be preserved, so a
+    ///        file reinstalled with `install -p` or `cp -a` still shows up.
+    std::int64_t ctime_ns = 0;
     std::uint32_t mode = 0;
     std::string symlink_target;
 };

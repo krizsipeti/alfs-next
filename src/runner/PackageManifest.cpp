@@ -508,6 +508,13 @@ RootfsSnapshot take_rootfs_snapshot(const std::filesystem::path &rootfs,
                                              mtime.time_since_epoch())
                                              .count();
                     }
+                    struct stat inode{};
+                    if (::lstat(current.c_str(), &inode) == 0)
+                    {
+                        entry.ctime_ns = static_cast<std::int64_t>(inode.st_ctim.tv_sec) *
+                                             1'000'000'000LL +
+                                         inode.st_ctim.tv_nsec;
+                    }
                     snapshot.emplace(in_chroot_path, std::move(entry));
                 });
     return snapshot;
@@ -794,6 +801,7 @@ PackageManifest compute_package_manifest(std::string_view node_id, std::string_v
                              before_it->second.type != after_entry.type ||
                              before_it->second.size != after_entry.size ||
                              before_it->second.mtime_ns != after_entry.mtime_ns ||
+                             before_it->second.ctime_ns != after_entry.ctime_ns ||
                              before_it->second.mode != after_entry.mode ||
                              before_it->second.symlink_target != after_entry.symlink_target;
         if (!changed)

@@ -407,6 +407,72 @@ int main()
     assert(find_entry(pkg_a_v2_manifest, "/usr/bin/v2-only") != nullptr);
     assert(find_entry(pkg_a_v2_manifest, "/usr/bin/common") != nullptr);
 
+    // The rebuilt package wrote /usr/bin/common again: it stays its own file,
+    // not one it merely modified (which uninstall would keep forever).
+    assert(!find_entry(pkg_a_v2_manifest, "/usr/bin/common")->preexisting);
+
+    // A failed full rebuild keeps the previous install: its files stay in place
+    // during the build (a rebuilt tool can still run) and after the failure.
+    pkg_a.steps = {alfs::core::BuildStep{
+        alfs::core::CommandRole::Install,
+        {"test -f /usr/bin/v2-only && echo v3 > /usr/bin/v3-only && false"},
+        false,
+        {}}};
+    alfs::core::BuildPlan plan_a3;
+    init_test_plan(plan_a3);
+    plan_a3.nodes[pkg_a.node_id] = pkg_a;
+    plan_a3.execution_order = {pkg_a.node_id};
+    {
+        std::ostringstream quiet_err;
+        std::streambuf *saved_err = std::cerr.rdbuf(quiet_err.rdbuf());
+        const bool failed_rebuild_ok = Executor(rebuild_opts).execute_plan(plan_a3);
+        std::cerr.rdbuf(saved_err);
+        assert(!failed_rebuild_ok);
+    }
+    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-only"));
+    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"));
+    {
+        const PackageManifest kept =
+            load_package_manifest(package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
+        assert(find_entry(kept, "/usr/bin/v2-only") != nullptr);
+        assert(find_entry(kept, "/usr/bin/v3-only") == nullptr);
+    }
+    // Snapshot tracking leaves the failed attempt's writes in place; an overlay does not.
+    fs::remove(rebuild_rootfs / "usr" / "bin" / "v3-only");
+
+    // Snapshot tracking: a file reinstalled with its old mtime and size
+    // (`cp -p`, `install -p`) still belongs to the new install and is kept.
+    test_helpers::copy_host_program(rebuild_rootfs, "cp");
+    test_helpers::copy_host_program(rebuild_rootfs, "rm");
+    fs::last_write_time(rebuild_rootfs / "usr" / "bin" / "v2-only",
+                        fs::file_time_type::clock::now() - std::chrono::hours(24 * 365));
+    const auto preserved_mtime = fs::last_write_time(rebuild_rootfs / "usr" / "bin" / "v2-only");
+    pkg_a.steps = {alfs::core::BuildStep{
+        alfs::core::CommandRole::Install,
+        {"cp -p /usr/bin/v2-only /tmp/v2-only && rm /usr/bin/v2-only && "
+         "cp -p /tmp/v2-only /usr/bin/v2-only && echo common-a > /usr/bin/common"},
+        false,
+        {}}};
+    alfs::core::BuildPlan plan_a4;
+    init_test_plan(plan_a4);
+    plan_a4.nodes[pkg_a.node_id] = pkg_a;
+    plan_a4.execution_order = {pkg_a.node_id};
+    {
+        BuildOptions snapshot_rebuild_opts = rebuild_opts;
+        snapshot_rebuild_opts.tracking_method = TrackingMethod::Snapshot;
+        if (!Executor(snapshot_rebuild_opts).execute_plan(plan_a4))
+            throw std::runtime_error("plan_a4 execution failed");
+    }
+    assert(fs::last_write_time(rebuild_rootfs / "usr" / "bin" / "v2-only") == preserved_mtime);
+    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-only"));
+    {
+        const PackageManifest reinstalled =
+            load_package_manifest(package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
+        assert(find_entry(reinstalled, "/usr/bin/v2-only") != nullptr);
+        assert(!find_entry(reinstalled, "/usr/bin/v2-only")->preexisting);
+        assert(find_entry(reinstalled, "/usr/bin/common") != nullptr);
+    }
+
     alfs::core::PackageNode pkg_b;
     pkg_b.node_id = "lfs:pkg-b";
     pkg_b.xml_id = "pkg-b";

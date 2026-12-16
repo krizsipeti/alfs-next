@@ -1110,17 +1110,22 @@ the installed files are found:
   is journaled, so an interrupted one is finished on the next run. This needs
   bubblewrap 0.10 or newer and, for rootless staged builds, Linux 5.11 or
   newer.
-- `snapshot`: the rootfs is walked before and after the package and compared,
-  skipping `/sources`, `/tmp`, `/proc`, `/sys`, `/dev`, `/run`, and
+- `snapshot`: the rootfs is walked before and after the package and compared
+  (size, mode, mtime, and inode change time, so a file reinstalled with its old
+  mtime by `install -p` or `cp -a` is still seen), skipping `/sources`, `/tmp`, `/proc`, `/sys`, `/dev`, `/run`, and
   `/var/lib/alfs` (on a live system see below).
 - `auto` (default): checks once per run whether overlays work (the result is
   printed, details in `logs/overlay-probe.log`) and falls back to snapshots
   otherwise. A package resumed in the middle keeps the method it started with.
 
-Before a full `[REBUILD]`, obsolete files from the package's
-previous manifest are automatically removed (preserving paths still owned by
-other packages), and `[WARN] File conflict` diagnostics are emitted to `stderr`
-if a package overwrites a file tracked by another package:
+A full `[REBUILD]` keeps the previous install in place while the new version
+builds, so rebuilding a tool the build itself uses (bash, make, gcc on a live
+system) works, and a failed rebuild leaves the old version installed. Once the
+new version is installed, files the previous manifest lists but the new one
+does not are removed (preserving paths still owned by other packages). With
+file tracking off, files of the previous install are kept. `[WARN] File
+conflict` diagnostics are emitted to `stderr` if a package overwrites a file
+tracked by another package:
 
 ```sh
 ./build/alfs-builder files <node_id> --rootfs /mnt/lfs [--json]

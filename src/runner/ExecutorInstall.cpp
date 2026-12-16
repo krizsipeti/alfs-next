@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -157,35 +158,56 @@ private:
     std::filesystem::path path_;
 };
 
-/// @brief Removes the files of a package's previous install that no other package owns.
+/// @brief Removes what a rebuilt package's previous install had but the new one lacks.
+///
+/// @details Runs after the new version is installed and its manifest is
+/// computed, so a failed rebuild leaves the old version in place and a
+/// rebuild of a tool the build itself needs (bash, make, gcc on a live
+/// system) keeps working. Entries the new install wrote again keep the old
+/// manifest's `preexisting` flag: the old files were the package's own, not
+/// another package's. Paths of the new install and of other packages are
+/// never removed.
 ///
 /// @param rootfs Target root filesystem.
 /// @param log_dir Build log directory holding legacy manifests.
-/// @param node_id Package being reinstalled.
-/// @param previous_manifest_path Manifest of the previous install.
+/// @param replaced Manifest of the previous install.
+/// @param fresh Manifest of the new install; its `preexisting` flags are corrected.
+/// @return Number of entries removed.
 /// @throws std::runtime_error If a manifest cannot be read or a file cannot be removed.
-void remove_previous_install(const std::filesystem::path &rootfs,
-                             const std::filesystem::path &log_dir, const std::string &node_id,
-                             const std::filesystem::path &previous_manifest_path)
+std::size_t remove_replaced_files(const std::filesystem::path &rootfs,
+                                  const std::filesystem::path &log_dir,
+                                  const PackageManifest &replaced, PackageManifest &fresh)
 {
-    const PackageManifest old_manifest = load_package_manifest(previous_manifest_path);
+    std::map<std::string, const TrackedFile *> old_entries;
+    for (const TrackedFile &tracked : replaced.files)
+        old_entries.emplace(tracked.path, &tracked);
+
     std::set<std::string> protected_paths;
+    for (TrackedFile &tracked : fresh.files)
+    {
+        protected_paths.insert(tracked.path);
+        const auto old_it = old_entries.find(tracked.path);
+        if (old_it != old_entries.end() && old_it->second->type == tracked.type)
+            tracked.preexisting = old_it->second->preexisting;
+    }
     for (const auto &[other_id, other] : load_package_manifests(rootfs, log_dir))
     {
-        if (other_id == node_id)
-        {
+        if (other_id == replaced.node_id)
             continue;
-        }
         for (const TrackedFile &tracked : other.second.files)
-        {
             protected_paths.insert(tracked.path);
-        }
     }
-    const std::size_t removed = uninstall_package_manifest(old_manifest, rootfs, protected_paths);
-    if (removed > 0)
+
+    PackageManifest obsolete;
+    obsolete.node_id = replaced.node_id;
+    obsolete.node_hash = replaced.node_hash;
+    for (const TrackedFile &tracked : replaced.files)
     {
-        std::cout << "[CLEAN] Removed " << removed << " previous files for " << node_id << '\n';
+        if (!protected_paths.contains(tracked.path))
+            obsolete.files.push_back(tracked);
     }
+    return obsolete.files.empty() ? 0
+                                  : uninstall_package_manifest(obsolete, rootfs, protected_paths);
 }
 
 /// @brief Lists the directories directly below @p directory.
@@ -434,10 +456,12 @@ bool Executor::PlanRun::install_node(NodeRun &run)
                       : std::filesystem::path("/sources");
     const std::filesystem::path previous_manifest_path =
         find_package_manifest(opts_.rootfs_dir, opts_.log_dir, node.node_id);
+    // A full rebuild replaces the previous install: its files stay in place
+    // until the new version is installed (see remove_replaced_files).
+    std::optional<PackageManifest> replaced_manifest;
     if ((!run.has_resume_units || run.first_invalid_step == 0) && !previous_manifest_path.empty())
     {
-        remove_previous_install(opts_.rootfs_dir, opts_.log_dir, node.node_id,
-                                previous_manifest_path);
+        replaced_manifest = load_package_manifest(previous_manifest_path);
     }
     if (run.kernel_node)
     {
@@ -485,12 +509,29 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     }
     if (manifest)
     {
+        std::size_t replaced_removed = 0;
+        if (replaced_manifest)
+        {
+            replaced_removed = remove_replaced_files(opts_.rootfs_dir, opts_.log_dir,
+                                                     *replaced_manifest, *manifest);
+        }
         store_manifest(run, *manifest, previous_manifest_path);
+        if (replaced_removed > 0)
+        {
+            std::cout << "[CLEAN] Removed " << replaced_removed
+                      << " files the previous install of " << node.node_id
+                      << " had and this one does not\n";
+        }
         // The manifest is saved; the journal is no longer needed.
         if (run.overlay_staging)
         {
             run.overlay_staging->discard();
         }
+    }
+    else if (replaced_manifest)
+    {
+        std::cout << "[NOTE]  " << node.node_id
+                  << ": file tracking is off, so files of the previous install were kept\n";
     }
     const auto elapsed_seconds = record_package_metrics(run);
     std::cout << "[OK]    " << node.node_id << " finished in " << elapsed_seconds << "s";
