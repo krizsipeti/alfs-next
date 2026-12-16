@@ -311,6 +311,58 @@ void test_command_events()
     require(!std::filesystem::exists(directory / "disk.img"), "and no image");
     std::filesystem::remove_all(directory);
 }
+
+/// @brief Checks that `needs_network` leaves `meson setup` and `cmake` without offline flags.
+/// @throws std::runtime_error If offline download-disabling flags are injected when network is enabled.
+void test_needs_network_preserves_meson_and_cmake_downloads()
+{
+    const std::filesystem::path directory = scratch_directory("alfs-needs-network-commands");
+    alfs::core::BuildPlan plan;
+    plan.target_arch = "x86_64";
+    plan.distro_name = "test";
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script =
+        "#!/bin/bash\n"
+        "# A script to list version numbers of critical development tools\n"
+        "LC_ALL=C\n"
+        "ver_check() { printf 'OK: %s\\n' \"$1\"; }\n"
+        "ver_kernel() { printf 'OK: Linux Kernel\\n'; }\n"
+        "ver_check Coreutils sort 8.1\n"
+        "ver_check Bash bash 3.2\n";
+
+    alfs::core::PackageNode online_node;
+    online_node.node_id = "blfs:mesa";
+    online_node.name = "Mesa";
+    online_node.context = alfs::core::ExecContext::ChrootRoot;
+    online_node.needs_network = true;
+    online_node.steps.push_back(
+        {alfs::core::CommandRole::Build,
+         {"meson setup .. --prefix=/usr && cmake -B build -S ."},
+         false});
+    plan.execution_order.push_back(online_node.node_id);
+    plan.nodes.emplace(online_node.node_id, std::move(online_node));
+
+    const std::filesystem::path plan_path = directory / "plan.json";
+    alfs::core::save_build_plan(plan, plan_path);
+
+    const std::string command =
+        "cd '" + directory.string() +
+        "' && '" ALFS_BUILDER_PATH
+        "' build --plan plan.json --rootfs rootfs --config none.toml --dry-run > out.txt 2>&1";
+    // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
+    const int rc = std::system(command.c_str());
+
+    std::ifstream out(directory / "out.txt");
+    const std::string output((std::istreambuf_iterator<char>(out)),
+                             std::istreambuf_iterator<char>());
+    require(rc == 0, "dry-run build succeeds: " + output);
+    require(output.find("meson setup .. --prefix=/usr") != std::string::npos,
+            "meson setup runs without --wrap-mode=nodownload when needs_network is true");
+    require(output.find("--wrap-mode=nodownload") == std::string::npos &&
+                output.find("-DFETCHCONTENT_FULLY_DISCONNECTED=ON") == std::string::npos,
+            "offline flags are omitted when needs_network is true");
+    std::filesystem::remove_all(directory);
+}
 } // namespace
 
 /// @brief Runs the prefetch, image, and pack command tests.
@@ -323,6 +375,7 @@ int main()
         test_existing_output();
         test_prefetch_callback();
         test_command_events();
+        test_needs_network_preserves_meson_and_cmake_downloads();
     }
     catch (const std::exception &error)
     {

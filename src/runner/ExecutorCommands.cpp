@@ -213,14 +213,15 @@ std::string disable_cmake_downloads(std::string command)
 /// @brief Applies offline-safe meson/cmake flags to a chroot build command.
 ///
 /// @param step Build step owning the command.
-/// @param context Execution context of the package.
+/// @param node Package node containing execution context.
 /// @param command Original command text.
 /// @return Command with offline flags injected when applicable.
 /// @throws None.
-std::string apply_offline_build_wrapping(const core::BuildStep &step, core::ExecContext context,
+std::string apply_offline_build_wrapping(const core::BuildStep &step, const core::PackageNode &node,
                                          std::string command)
 {
-    if (step.role != core::CommandRole::Build || context == core::ExecContext::HostCrossUser)
+    if (node.needs_network || step.role != core::CommandRole::Build ||
+        node.context == core::ExecContext::HostCrossUser)
     {
         return command;
     }
@@ -335,7 +336,7 @@ std::string effective_command(const core::BuildStep &step, const core::PackageNo
 {
     return step.resume_unit.starts_with("download:")
                ? stage_grouped_downloads_offline(command, node)
-               : apply_offline_build_wrapping(step, node.context, command);
+               : apply_offline_build_wrapping(step, node, command);
 }
 
 /// @brief Appends a command to a script on its own line.
