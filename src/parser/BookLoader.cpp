@@ -2832,6 +2832,111 @@ void append_target_localedef(std::string &commands, const std::string &locale)
            text.ends_with('|');
 }
 
+/// @brief Returns the delimiter when a command ends with an unclosed heredoc header.
+///
+/// @details Recognizes `<< DELIM`, `<< "DELIM"`, `<< 'DELIM'`, and `<<- DELIM` on
+/// the last non-empty line when no closing line follows inside the same block.
+///
+/// @param command Rendered command text.
+/// @return Unquoted heredoc delimiter, or `std::nullopt`.
+/// @throws None.
+[[nodiscard]] std::optional<std::string> unclosed_heredoc_delimiter(std::string_view command)
+{
+    const std::size_t end = command.find_last_not_of(" \t\r\n");
+    if (end == std::string_view::npos)
+        return std::nullopt;
+    const std::size_t line_start = command.rfind('\n', end);
+    const std::string_view last_line = line_start == std::string_view::npos
+                                           ? command.substr(0, end + 1)
+                                           : command.substr(line_start + 1, end - line_start);
+    const std::size_t heredoc = last_line.rfind("<<");
+    if (heredoc == std::string_view::npos || (heredoc > 0 && last_line[heredoc - 1] == '<'))
+        return std::nullopt;
+    std::string_view rest = last_line.substr(heredoc + 2);
+    if (!rest.empty() && rest.front() == '-')
+        rest.remove_prefix(1);
+    while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t'))
+        rest.remove_prefix(1);
+    if (rest.empty() || rest.front() == '<')
+        return std::nullopt;
+    char quote = '\0';
+    if (rest.front() == '"' || rest.front() == '\'')
+    {
+        quote = rest.front();
+        rest.remove_prefix(1);
+        const std::size_t close = rest.find(quote);
+        if (close == std::string_view::npos)
+            return std::nullopt;
+        rest = rest.substr(0, close);
+    }
+    else
+    {
+        const std::size_t space = rest.find_first_of(" \t;&|)");
+        if (space != std::string_view::npos)
+            rest = rest.substr(0, space);
+    }
+    if (rest.empty())
+        return std::nullopt;
+    return std::string(rest);
+}
+
+/// @brief Completes a heredoc whose body was placed outside `<userinput>` in `<screen>`.
+///
+/// @details Some BLFS pages (such as `bluez`) put `cat > file << "EOF"` inside
+/// `<userinput>` and the `<literal>` body plus `EOF` in following siblings of
+/// the same `<screen>`. Without those siblings, bash fails on an unclosed
+/// heredoc.
+///
+/// @param userinput `<userinput>` node just rendered.
+/// @param init_system Active init system (`systemd` or `sysv`).
+/// @param values Configured placeholder values.
+/// @param command Rendered command text to complete in place.
+/// @throws None.
+void complete_screen_heredoc(const pugi::xml_node &userinput, const std::string &init_system,
+                             const PlaceholderValues &values, std::string &command)
+{
+    const std::optional<std::string> delimiter = unclosed_heredoc_delimiter(command);
+    if (!delimiter)
+        return;
+    std::string trailing;
+    for (pugi::xml_node sibling = userinput.next_sibling(); !sibling.empty();
+         sibling = sibling.next_sibling())
+    {
+        if (sibling.type() == pugi::node_element && std::string_view(sibling.name()) == "userinput")
+            break;
+        if (sibling.type() == pugi::node_pcdata || sibling.type() == pugi::node_cdata)
+        {
+            trailing += sibling.value();
+        }
+        else if (sibling.type() == pugi::node_element && matches_revision(sibling, init_system))
+        {
+            collect_userinput_text(sibling, init_system, values, trailing);
+        }
+    }
+    std::size_t cursor = 0;
+    while (cursor < trailing.size())
+    {
+        const std::size_t newline = trailing.find('\n', cursor);
+        const std::size_t line_end = newline == std::string::npos ? trailing.size() : newline;
+        std::string_view line(trailing.data() + cursor, line_end - cursor);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+            line.remove_suffix(1);
+        if (line == *delimiter)
+        {
+            std::string_view body(trailing.data(), line_end);
+            while (!body.empty() && (body.front() == '\n' || body.front() == '\r'))
+                body.remove_prefix(1);
+            if (!command.empty() && command.back() != '\n')
+                command.push_back('\n');
+            command.append(body);
+            return;
+        }
+        if (newline == std::string::npos)
+            break;
+        cursor = newline + 1;
+    }
+}
+
 } // namespace
 
 BookLoader::BookLoader(std::unique_ptr<const BookPolicy> policy, std::string init_system,
@@ -3428,6 +3533,7 @@ BuildStep BookLoader::render_step(const pugi::xml_node &userinput, bool configur
     step.allow_failure =
         step.role == CommandRole::Test || (configuration && !policy_->strict_configuration());
     std::string command = render_userinput_commands(userinput, init_system_, placeholder_values());
+    complete_screen_heredoc(userinput, init_system_, placeholder_values(), command);
     replace_all(command, "<paper_size>", paper_size_.empty() ? "A4" : paper_size_);
     replace_all(command, "<PREFIX>", "/usr");
     if (const auto unexpanded = find_unexpanded_entity(command))

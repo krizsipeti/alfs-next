@@ -381,6 +381,25 @@ void test_split_command(const fs::path &book, const fs::path &scratch)
     assert(split.steps[1].commands.front() == "echo one" &&
            split.steps[2].commands.front() == "echo two");
 }
+
+/// @brief Checks that a heredoc whose body follows `<userinput>` in `<screen>` is completed.
+/// @param book Fixture book.
+/// @param scratch Scratch directory for the overlay.
+void test_screen_heredoc(const fs::path &book, const fs::path &scratch)
+{
+    const fs::path overlay = scratch / "heredoc-overlay";
+    std::string page = blfs_page("heredocpkg", "", "1.0", "11111111111111111111111111111111");
+    const std::string screen = "<screen><userinput>echo build heredocpkg 1.0</userinput></screen>";
+    page.replace(page.find(screen), screen.size(),
+                 "<screen><userinput>cat &gt; /etc/heredoc.conf &lt;&lt; \"EOF\"</userinput>\n"
+                 "<literal># sample\nkey=value</literal>\nEOF</screen>");
+    write_file(overlay / "general" / "genlib" / "heredocpkg.xml", page);
+    const Loaded loaded = load(book, {overlay});
+    const PackageNode &pkg = node(loaded.nodes, "heredocpkg");
+    assert(pkg.steps.size() == 1);
+    assert(pkg.steps[0].commands.front() ==
+           "cat > /etc/heredoc.conf << \"EOF\"\n# sample\nkey=value\nEOF");
+}
 } // namespace
 
 /// @brief Runs the BLFS overlay tests.
@@ -399,6 +418,7 @@ int main()
     test_make_ca_offline(book, scratch.path);
     test_build_network(book, scratch.path);
     test_split_command(book, scratch.path);
+    test_screen_heredoc(book, scratch.path);
     std::cout << "BLFS overlay tests passed\n";
     return 0;
 }
