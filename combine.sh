@@ -7,11 +7,8 @@ set -euo pipefail
 GITHUB_OWNER="${GITHUB_OWNER:-krizsipeti}"
 GITHUB_REPO="${GITHUB_REPO:-alfs-next}"
 GITHUB_BRANCH="${GITHUB_BRANCH:-main}"
-
-# URL formátum: blob (github.com) vagy raw (raw.githubusercontent.com).
-# A blob a biztonságos alapérték webes AI eszközökhöz (Google, ChatGPT).
-# A raw-t scriptekhez/curl-hez érdemes használni: URL_FORMAT=raw ./combine.sh ...
 URL_FORMAT="${URL_FORMAT:-blob}"
+STRIP_COMMENTS="${STRIP_COMMENTS:-0}"
 
 SCRIPT_NAME=$(basename "$0")
 
@@ -19,7 +16,6 @@ SCRIPT_NAME=$(basename "$0")
 # Segédfüggvények
 # ============================================================
 
-# Szöveges fájl eldöntése MIME-típus alapján
 is_text() {
     local mime
     mime=$(file -b --mime-type "$1" 2>/dev/null || echo 'application/octet-stream')
@@ -33,7 +29,6 @@ is_text() {
     esac
 }
 
-# Kategória besorolás (forrás modulok + teszt modulok)
 category_of() {
     case "$1" in
         .github/*|README.md)                                  echo "docs" ;;
@@ -46,24 +41,16 @@ category_of() {
 
         tests/test_config.cpp|tests/test_plan_inputs.cpp|\
         tests/test_value_setting.cpp|tests/test_accounts.cpp|\
-        tests/test_kernel_version.cpp)
-            echo "tests-core" ;;
-
+        tests/test_kernel_version.cpp)                        echo "tests-core" ;;
         tests/test_book_refs.cpp|tests/test_book_order.cpp|\
         tests/test_command_markup.cpp|tests/test_resolver.cpp|\
-        tests/test_blfs_overlay.cpp|tests/test_optional_flags.cpp)
-            echo "tests-parser" ;;
-
+        tests/test_blfs_overlay.cpp|tests/test_optional_flags.cpp) echo "tests-parser" ;;
         tests/test_command_spec.cpp|tests/test_package_commands.cpp|\
-        tests/test_output_commands.cpp)
-            echo "tests-cli" ;;
-
+        tests/test_output_commands.cpp)                       echo "tests-cli" ;;
         tests/test_tui_state.cpp|tests/test_report_views.cpp|\
         tests/test_log_viewer.cpp|tests/test_workflow.cpp|\
         tests/test_saved_defaults.cpp|tests/test_run_history.cpp|\
-        tests/test_menu_layout.cpp)
-            echo "tests-tui" ;;
-
+        tests/test_menu_layout.cpp)                           echo "tests-tui" ;;
         tests/test_host_resources.cpp|tests/test_build_tree_placement.cpp|\
         tests/test_rootfs_deploy.cpp|tests/test_host_requirements.cpp|\
         tests/test_bootstrap.cpp|tests/test_chroot_environment.hpp|\
@@ -77,16 +64,34 @@ category_of() {
         tests/test_installed_db.cpp|tests/test_kernel_firmware.cpp|\
         tests/test_overlay_tracking.cpp|tests/test_chown_shim.cpp|\
         tests/test_package_removal.cpp|tests/test_job_runner.cpp|\
-        tests/test_build_monitor.cpp)
-            echo "tests-runner" ;;
-
-        tests/*) echo "tests-other" ;;
-        *)       echo "root" ;;
+        tests/test_build_monitor.cpp)                         echo "tests-runner" ;;
+        tests/*)                                              echo "tests-other" ;;
+        *)                                                    echo "root" ;;
     esac
 }
 
-# A find kifejezés: rejtett mappák kizárva (.github kivétel),
-# plusz books, build, third_party, logs.
+# Milyen stílusú kommentek vannak a fájlban?
+comment_style_of() {
+    local f="$1" base ext
+    base=$(basename "$f")
+    case "$base" in
+        Makefile|makefile|GNUmakefile|Dockerfile|CMakeLists.txt)
+            echo "hash"; return ;;
+    esac
+    ext="${f##*.}"
+    case "$ext" in
+        c|h|cpp|cc|cxx|hpp|hxx|ipp|inl|tpp|c++|h++|\
+        rs|go|js|ts|jsx|tsx|java|kt|swift|scala|cs|d)
+            echo "c"; return ;;
+        sh|bash|zsh|fish|py|rb|pl|pm|r|cmake|toml|yaml|yml|conf|ini|cfg|service)
+            echo "hash"; return ;;
+        xml|html|htm|svg|xhtml)
+            echo "xml"; return ;;
+        *)
+            echo "none"; return ;;
+    esac
+}
+
 run_find() {
     find . \
         \( -type d ! -path . \( -name '.*' ! -name '.github' \
@@ -95,7 +100,6 @@ run_find() {
         -o -type f ! -name "$OUTPUT_NAME" ! -name "$SCRIPT_NAME" -print0
 }
 
-# Fájllista begyűjtése egyszer (text + skipped)
 collect_files() {
     FILES=()
     SKIPPED=()
@@ -108,7 +112,6 @@ collect_files() {
     done < <(run_find | LC_ALL=C sort -z)
 }
 
-# GitHub URL generálás a kiválasztott formátumban
 url_for() {
     local rel="$1"
     case "$URL_FORMAT" in
@@ -121,12 +124,105 @@ url_for() {
     esac
 }
 
-# Szülő mappa létrehozása, ha kell
 ensure_parent_dir() {
-    local target="$1"
-    local dir
+    local target="$1" dir
     dir=$(dirname -- "$target")
     [ "$dir" = "." ] || mkdir -p -- "$dir"
+}
+
+# ============================================================
+# Fájltörzs kibocsátása (komment szűréssel vagy anélkül)
+# ============================================================
+emit_file_body() {
+    local f="$1"
+
+    if [ "$STRIP_COMMENTS" != "1" ]; then
+        nl -ba -w1 -s': ' "$f"
+        return
+    fi
+
+    local style
+    style=$(comment_style_of "$f")
+
+    case "$style" in
+        c)
+            awk '
+                BEGIN { line=0; block=0; printed=0 }
+                {
+                    line++
+                    if (block) {
+                        if (index($0, "*/") > 0) block = 0
+                        next
+                    }
+                    if ($0 ~ /^[ \t]*\/\*/) {
+                        if (index($0, "*/") == 0) { block = 1; next }
+                        # Egysoros /* ... */: van-e kód utána?
+                        rest = $0
+                        sub(/^[ \t]*\/\*.*\*\//, "", rest)
+                        if (rest ~ /[^ \t]/) { printed = 1; print line ": " $0 }
+                        next
+                    }
+                    if ($0 ~ /^[ \t]*\/\//) next
+                    printed = 1
+                    print line ": " $0
+                }
+                END {
+                    if (!printed) {
+                        if (line == 0) print "[empty file]"
+                        else print "[all " line " line(s) are comments - stripped]"
+                    }
+                }
+            ' "$f"
+            ;;
+        hash)
+            awk '
+                BEGIN { line=0; printed=0 }
+                {
+                    line++
+                    if ($0 ~ /^#!/) { printed = 1; print line ": " $0; next }
+                    if ($0 ~ /^[ \t]*#/) next
+                    printed = 1
+                    print line ": " $0
+                }
+                END {
+                    if (!printed) {
+                        if (line == 0) print "[empty file]"
+                        else print "[all " line " line(s) are comments - stripped]"
+                    }
+                }
+            ' "$f"
+            ;;
+        xml)
+            awk '
+                BEGIN { line=0; block=0; printed=0 }
+                {
+                    line++
+                    if (block) {
+                        if (index($0, "-->") > 0) block = 0
+                        next
+                    }
+                    if ($0 ~ /^[ \t]*<!--/) {
+                        if (index($0, "-->") == 0) { block = 1; next }
+                        rest = $0
+                        sub(/^[ \t]*<!--.*-->/, "", rest)
+                        if (rest ~ /[^ \t]/) { printed = 1; print line ": " $0 }
+                        next
+                    }
+                    printed = 1
+                    print line ": " $0
+                }
+                END {
+                    if (!printed) {
+                        if (line == 0) print "[empty file]"
+                        else print "[all " line " line(s) are comments - stripped]"
+                    }
+                }
+            ' "$f"
+            ;;
+        *)
+            nl -ba -w1 -s': ' "$f"
+            ;;
+    esac
 }
 
 # ============================================================
@@ -152,6 +248,11 @@ write_header() {
     printf '# Repo:   https://github.com/%s/%s\n' "$GITHUB_OWNER" "$GITHUB_REPO"
     printf '# Branch: %s\n' "$GITHUB_BRANCH"
     printf '# URLs:   %s (override with URL_FORMAT=raw)\n' "$URL_FORMAT"
+    if [ "$STRIP_COMMENTS" = "1" ]; then
+        printf '# Comments: stripped (full-line comments removed; line numbers = original positions)\n'
+    else
+        printf '# Comments: kept\n'
+    fi
     printf '#\n'
     printf '# Files in this snapshot:\n'
     local f rel
@@ -177,13 +278,13 @@ write_summary() {
         printf '# Files included: %s\n' "$fc"
         printf '# Total lines:    %s\n' "$lc"
         printf '# Total bytes:    %s\n' "$bc"
+        printf '# Comments:       %s\n' "$([ "$STRIP_COMMENTS" = "1" ] && echo stripped || echo kept)"
         printf '# ============================================================\n'
     } >> "$outfile"
 }
 
 emit_category() {
-    local category="$1"
-    local outfile="$2"
+    local category="$1" outfile="$2"
     {
         write_header "$category"
         for f in "${FILES[@]}"; do
@@ -191,7 +292,7 @@ emit_category() {
             [ "$(category_of "$rel")" = "$category" ] || continue
             printf '\n=== FILE START: %s ===\n' "$rel"
             printf '# URL: %s\n' "$(url_for "$rel")"
-            nl -ba -w1 -s': ' "$f"
+            emit_file_body "$f"
             printf '\n=== FILE END: %s ===\n' "$rel"
         done
     } > "$outfile"
@@ -206,7 +307,7 @@ emit_full() {
             local rel="${f#./}"
             printf '\n=== FILE START: %s ===\n' "$rel"
             printf '# URL: %s\n' "$(url_for "$rel")"
-            nl -ba -w1 -s': ' "$f"
+            emit_file_body "$f"
             printf '\n=== FILE END: %s ===\n' "$rel"
         done
     } > "$outfile"
@@ -221,18 +322,13 @@ run_urls() {
     local out="${1:-/dev/stdout}"
     OUTPUT_NAME=""
     collect_files
-    if [ "$out" != "/dev/stdout" ]; then
-        ensure_parent_dir "$out"
-    fi
+    [ "$out" = "/dev/stdout" ] || ensure_parent_dir "$out"
     {
         for f in "${FILES[@]}"; do
-            local rel="${f#./}"
-            printf '%s\n' "$(url_for "$rel")"
+            printf '%s\n' "$(url_for "${f#./}")"
         done
     } > "$out"
-    if [ "$out" != "/dev/stdout" ]; then
-        echo "Saved URLs to $out (${#FILES[@]} files)" >&2
-    fi
+    [ "$out" = "/dev/stdout" ] || echo "Saved URLs to $out (${#FILES[@]} files)" >&2
 }
 
 run_split() {
@@ -254,12 +350,10 @@ run_split() {
         printf '%-30s files=%-4s lines=%-6s bytes=%s\n' "$out" "$fc" "$lc" "$bc"
     done
 
-    # Külön URL-lista a split mellé
     local url_out="${prefix}-urls.txt"
     {
         for f in "${FILES[@]}"; do
-            local rel="${f#./}"
-            printf '%s\n' "$(url_for "$rel")"
+            printf '%s\n' "$(url_for "${f#./}")"
         done
     } > "$url_out"
     echo "URLs: $url_out"
@@ -271,8 +365,7 @@ run_split() {
 }
 
 run_only() {
-    local category="$1"
-    local output_file="$2"
+    local category="$1" output_file="$2"
     OUTPUT_NAME=$(basename "$output_file")
     ensure_parent_dir "$output_file"
     collect_files
@@ -304,10 +397,14 @@ run_full() {
 usage() {
     cat >&2 <<EOF
 Usage:
-  $0 <output_file>                     Egybefüggő snapshot
-  $0 --split <prefix>                  Modulonkénti fájlok + <prefix>-urls.txt
-  $0 --only <category> <output_file>   Egy kategória kiírása
-  $0 --urls [output_file]              Csak a GitHub URL-ek listája
+  $0 [--no-comments] <output_file>                     Egybefüggő snapshot
+  $0 [--no-comments] --split <prefix>                  Modulonkénti fájlok + <prefix>-urls.txt
+  $0 [--no-comments] --only <category> <output_file>   Egy kategória kiírása
+  $0 --urls [output_file]                              Csak a GitHub URL-ek listája
+  $0 -h | --help                                       Ez a súgó
+
+Kapcsolók:
+  --no-comments        Teljes soros kommenteket kihagy (sorszámok = eredeti pozíciók)
 
 Kategóriák (--only):
   core, parser, runner, tui, cli,
@@ -315,10 +412,11 @@ Kategóriák (--only):
   docs, build, root
 
 Környezeti változók:
-  GITHUB_OWNER   (alapérték: krizsipeti)
-  GITHUB_REPO    (alapérték: alfs-next)
-  GITHUB_BRANCH  (alapérték: main)
-  URL_FORMAT     blob (alapérték) | raw
+  GITHUB_OWNER     (alapérték: krizsipeti)
+  GITHUB_REPO      (alapérték: alfs-next)
+  GITHUB_BRANCH    (alapérték: main)
+  URL_FORMAT       blob (alapérték) | raw
+  STRIP_COMMENTS   0 (alapérték) | 1  (ugyanaz, mint a --no-comments)
 EOF
 }
 
@@ -326,29 +424,26 @@ EOF
 # main
 # ============================================================
 
+if [ "${1:-}" = "--no-comments" ]; then
+    STRIP_COMMENTS=1
+    shift
+fi
+
 case "${1:-}" in
     --urls)
         [ "$#" -le 2 ] || { usage; exit 1; }
-        run_urls "${2:-/dev/stdout}"
-        ;;
+        run_urls "${2:-/dev/stdout}" ;;
     --split)
         [ "$#" -eq 2 ] || { usage; exit 1; }
-        run_split "$2"
-        ;;
+        run_split "$2" ;;
     --only)
         [ "$#" -eq 3 ] || { usage; exit 1; }
-        run_only "$2" "$3"
-        ;;
+        run_only "$2" "$3" ;;
     -h|--help)
-        usage
-        exit 0
-        ;;
+        usage; exit 0 ;;
     "")
-        usage
-        exit 1
-        ;;
+        usage; exit 1 ;;
     *)
         if [ "$#" -ne 1 ]; then usage; exit 1; fi
-        run_full "$1"
-        ;;
+        run_full "$1" ;;
 esac
