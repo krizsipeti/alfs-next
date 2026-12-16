@@ -603,6 +603,51 @@ load_package_manifests(const std::filesystem::path &rootfs, const std::filesyste
     return manifests;
 }
 
+std::size_t refresh_manifest_file_digests(const std::filesystem::path &rootfs,
+                                          const std::filesystem::path &log_dir,
+                                          const std::set<std::string> &changed_paths)
+{
+    if (changed_paths.empty())
+        return 0;
+    std::size_t updated = 0;
+    for (auto &[node_id, stored] : load_package_manifests(rootfs, log_dir))
+    {
+        auto &[manifest_path, manifest] = stored;
+        bool changed = false;
+        for (TrackedFile &entry : manifest.files)
+        {
+            if (entry.type != "file" || !changed_paths.contains(entry.path))
+                continue;
+            const std::filesystem::path host_path =
+                rootfs / std::filesystem::path(entry.path).relative_path();
+            struct stat file_info{};
+            if (::lstat(host_path.c_str(), &file_info) != 0 || !S_ISREG(file_info.st_mode))
+                continue;
+            std::string digest;
+            try
+            {
+                digest = compute_file_sha256(host_path);
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "[WARN] Unable to refresh the SHA-256 of " << entry.path
+                          << " in the manifest of " << node_id << ": " << error.what() << '\n';
+                continue;
+            }
+            const auto size = static_cast<std::uint64_t>(file_info.st_size);
+            if (digest == entry.sha256 && size == entry.size)
+                continue;
+            entry.sha256 = std::move(digest);
+            entry.size = size;
+            changed = true;
+            ++updated;
+        }
+        if (changed)
+            save_package_manifest(manifest, manifest_path);
+    }
+    return updated;
+}
+
 std::size_t migrate_legacy_manifests(const std::filesystem::path &rootfs,
                                      const std::filesystem::path &log_dir)
 {

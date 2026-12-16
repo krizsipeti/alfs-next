@@ -6,6 +6,7 @@
 #include "alfs/runner/BuildTreeKeeper.hpp"
 #include "alfs/runner/DownloadContent.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/PackageManifest.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -491,6 +492,129 @@ void test_optional_debug_symbol_stripping(const fs::path &test_root)
             "The non-dry-run build should invoke the final strip phase");
     require(fs::is_regular_file(chroot_options.output_file),
             "Build should export its rootfs after strip is unavailable");
+}
+
+/// @brief Checks the strip pass on linker scripts and the manifest digests it changes.
+///
+/// @details A fake `strip` rewrites fixture files and, like binutils, fails
+/// on a GNU ld script such as glibc's libm.a. The build must not fail on the
+/// script, the C runtime keeps its symbols, and the package manifest must
+/// record the stripped digests so uninstall still removes the files.
+///
+/// @param test_root Temporary directory reserved for the strip checks.
+/// @throws std::runtime_error If any check fails.
+void test_strip_skips_linker_scripts_and_refreshes_manifests(const fs::path &test_root)
+{
+    alfs::core::BuildPlan plan;
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
+
+    const fs::path directory = test_root / "strip-manifests";
+    alfs::runner::BuildOptions options;
+    options.rootfs_dir = directory / "rootfs";
+    options.sources_dir = options.rootfs_dir / "sources";
+    options.log_dir = directory / "logs";
+    options.output_file = directory / "rootfs.tar.zst";
+    options.strip_binaries = true;
+    const fs::path &rootfs = options.rootfs_dir;
+    test_helpers::prepare_chroot_bash(rootfs);
+    for (const char *program : {"cp", "mv", "rm", "find"})
+        test_helpers::copy_host_program(rootfs, program);
+
+    const auto write_file = [&](const std::string &path, const std::string &text,
+                                fs::perms perms = fs::perms::owner_read | fs::perms::owner_write)
+    {
+        const fs::path host_path = rootfs / fs::path(path).relative_path();
+        fs::create_directories(host_path.parent_path());
+        std::ofstream(host_path, std::ios::binary | std::ios::trunc) << text;
+        fs::permissions(host_path, perms);
+    };
+    const auto read_file = [&](const std::string &path)
+    {
+        std::ifstream input(rootfs / fs::path(path).relative_path(), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(input), {});
+    };
+    const fs::perms executable = fs::perms::owner_all | fs::perms::group_read |
+                                 fs::perms::group_exec | fs::perms::others_read |
+                                 fs::perms::others_exec;
+    // Only FIXTURE files change, so the copied host tools keep working.
+    write_file("/usr/bin/strip",
+               "#!/bin/bash\n"
+               "mode=\"$1\"; file=\"${@: -1}\"\n"
+               "IFS= read -r first < \"$file\" || true\n"
+               "case \"$first\" in\n"
+               "  GROUP*|INPUT*|'/*'*) echo \"strip: $file: file format not recognized\" >&2;"
+               " exit 1 ;;\n"
+               "  FIXTURE*) printf 'stripped %s\\n' \"$mode\" > \"$file\" ;;\n"
+               "esac\n",
+               executable);
+    const std::string linker_script =
+        "/* GNU ld script */\nGROUP ( /usr/lib/libm-2.40.a /usr/lib/libmvec.a )\n";
+    write_file("/usr/libx32/libm.a", linker_script);
+    write_file("/usr/libx32/libfixture.a", "FIXTURE archive\n");
+    write_file("/usr/libx32/libc.so.6", "FIXTURE libc\n", executable);
+    write_file("/usr/libx32/libz.so.1", "FIXTURE libz\n", executable);
+    write_file("/usr/bin/tool", "FIXTURE tool with debug info\n", executable);
+
+    alfs::runner::PackageManifest manifest;
+    manifest.node_id = "lfs:tool";
+    manifest.node_hash = "hash";
+    for (const std::string path :
+         {"/usr/bin/tool", "/usr/libx32/libz.so.1", "/usr/libx32/libm.a"})
+    {
+        alfs::runner::TrackedFile entry;
+        entry.path = path;
+        entry.type = "file";
+        entry.size = read_file(path).size();
+        entry.mode = 0755;
+        entry.sha256 =
+            alfs::runner::compute_file_sha256(rootfs / fs::path(path).relative_path());
+        manifest.files.push_back(entry);
+    }
+    const fs::path manifest_path = alfs::runner::package_manifest_path(rootfs, manifest.node_id);
+    alfs::runner::save_package_manifest(manifest, manifest_path);
+
+    std::ostringstream output;
+    std::streambuf *original_output = std::cout.rdbuf(output.rdbuf());
+    bool succeeded = false;
+    try
+    {
+        alfs::runner::Executor executor(options);
+        succeeded = executor.execute_plan(plan);
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original_output);
+        throw;
+    }
+    std::cout.rdbuf(original_output);
+    require(succeeded, "A GNU ld script among the static libraries must not fail stripping");
+    require(read_file("/usr/libx32/libm.a") == linker_script,
+            "The ld script must be left untouched");
+    require(read_file("/usr/libx32/libfixture.a") == "stripped --strip-debug\n",
+            "Static archives keep their symbol tables");
+    require(read_file("/usr/libx32/libc.so.6") == "stripped --strip-debug\n",
+            "The C library keeps its symbols for debuggers");
+    require(read_file("/usr/libx32/libz.so.1") == "stripped --strip-unneeded\n",
+            "Ordinary shared libraries are fully stripped");
+    require(read_file("/usr/bin/tool") == "stripped --strip-unneeded\n",
+            "Executables are fully stripped");
+    require(!fs::exists(rootfs / "var/lib/alfs/.alfs-stripped-files"),
+            "The stripped-file list must be removed after use");
+
+    const alfs::runner::PackageManifest refreshed =
+        alfs::runner::load_package_manifest(manifest_path);
+    for (const alfs::runner::TrackedFile &entry : refreshed.files)
+    {
+        const fs::path host_path = rootfs / fs::path(entry.path).relative_path();
+        require(entry.sha256 == alfs::runner::compute_file_sha256(host_path),
+                "Manifest digests must match the stripped files");
+        require(entry.size == fs::file_size(host_path),
+                "Manifest sizes must match the stripped files");
+    }
+    require(alfs::runner::uninstall_package_manifest(refreshed, rootfs) == 3,
+            "Uninstall must remove the stripped files of the package");
+    require(!fs::exists(rootfs / "usr/bin/tool"), "The stripped executable must be removed");
 }
 
 /// @brief Saves the Chapter 7 snapshot once and reuses it on resume.
@@ -2306,6 +2430,7 @@ int main()
         "eligible chroot builds");
 
     test_optional_debug_symbol_stripping(temp_root);
+    test_strip_skips_linker_scripts_and_refreshes_manifests(temp_root);
     test_temp_system_snapshot_after_chroot_setup(temp_root);
     test_zero_byte_sources(temp_root);
     test_flat_zip_source(temp_root);

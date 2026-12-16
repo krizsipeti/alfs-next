@@ -1073,8 +1073,14 @@ subdirectories are excluded from cleanup.
 
 Use `--strip` (or `[build].strip = true`) to strip debug symbols from static
 libraries, shared libraries, and executable files after all packages finish.
-Shared libraries and executables are copied and stripped beside their targets
-before being atomically replaced, so active files are not modified in place.
+Every file is copied and stripped beside its target before being atomically
+replaced, so active files are not modified in place. Files `strip` does not
+understand, such as glibc's `libm.a` and `libc.so` GNU ld scripts, are left
+as they are. Like the LFS book, the dynamic loader, `libc.so.6`,
+`libthread_db`, `libquadmath`, `libstdc++`, `libitm`, and `libatomic` keep
+their symbol tables (`--strip-debug` only) so debuggers and Valgrind keep
+working. The package manifests are updated with the stripped files' sizes and
+SHA-256 digests, so `remove` and rebuilds still delete them.
 If `strip` is not installed inside the target system, the build warns and
 continues without stripping.
 

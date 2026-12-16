@@ -32,9 +32,11 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -101,13 +103,30 @@ void save_build_progress(const std::filesystem::path &checkpoint_path,
     }
 }
 
+/// @brief In-chroot path of the list of files the final strip pass changed.
+///
+/// @details The strip script appends each file it rewrote, NUL-terminated,
+/// so their manifest digests can be refreshed afterwards. It lives under
+/// /var/lib/alfs, which file tracking never records.
+constexpr std::string_view kStrippedFilesList = "/var/lib/alfs/.alfs-stripped-files";
+
 /// @brief Builds the chroot shell routine for safe final debug-symbol stripping.
+///
+/// @details Every file is stripped through a same-directory copy, so running
+/// programs and the shell itself keep their old inode. alfs-next's own
+/// `.alfs-*` files (such as the chown shim bind-mounted into /usr/lib) are
+/// skipped, and a file that cannot be replaced is reported and kept. A file `strip` cannot
+/// handle (a GNU ld script such as glibc's libm.a or libc.so, or any other
+/// non-ELF file) is left alone instead of failing the build. Like the LFS
+/// book, the C runtime and the libraries debuggers and Valgrind look into
+/// keep their symbol tables (`--strip-debug` only). Each file that was
+/// replaced is listed in @ref kStrippedFilesList.
 ///
 /// @return Bash commands that preserve active files through same-directory replacement.
 /// @throws None.
 std::string make_debug_symbol_strip_script()
 {
-    return R"alfs(
+    return std::string("_alfs_strip_list='") + std::string(kStrippedFilesList) + "'\n" + R"alfs(
 if ! command -v strip >/dev/null 2>&1; then
     printf '%s\n' '[WARN] strip is unavailable inside the chroot; skipping debug-symbol stripping.' >&2
     exit 0
@@ -121,34 +140,65 @@ _alfs_strip_copy_and_replace() {
         rm -f -- "$_alfs_temporary"
         return 1
     fi
-    if strip "$_alfs_mode" -- "$_alfs_temporary" >/dev/null 2>&1; then
-        mv -f -- "$_alfs_temporary" "$_alfs_target"
+    if ! strip "$_alfs_mode" -- "$_alfs_temporary" >/dev/null 2>&1; then
+        rm -f -- "$_alfs_temporary"
+        return 0
+    fi
+    if mv -f -- "$_alfs_temporary" "$_alfs_target"; then
+        printf '%s\0' "$_alfs_target" >> "$_alfs_strip_list"
     else
         rm -f -- "$_alfs_temporary"
+        printf '%s\n' "[WARN] Unable to replace $_alfs_target with its stripped copy; left as is." >&2
     fi
 }
 
 for _alfs_directory in /usr/lib /usr/lib32 /usr/libx32 /lib /lib64; do
     [[ -d "$_alfs_directory" ]] || continue
     while IFS= read -r -d '' _alfs_file; do
-        strip --strip-debug -- "$_alfs_file"
-    done < <(find "$_alfs_directory" -type f -name '*.a' ! -name '*_g.a' -print0)
+        _alfs_strip_copy_and_replace "$_alfs_file" --strip-debug
+    done < <(find "$_alfs_directory" -type f -name '*.a' ! -name '*_g.a' ! -name '*.alfs-strip.*' ! -name '.alfs-*' -print0)
 done
 
 for _alfs_directory in /usr/lib /usr/lib32 /usr/libx32 /lib /lib64; do
     [[ -d "$_alfs_directory" ]] || continue
     while IFS= read -r -d '' _alfs_file; do
-        _alfs_strip_copy_and_replace "$_alfs_file" --strip-unneeded
-    done < <(find "$_alfs_directory" -type f -name '*.so*' -print0)
+        case "${_alfs_file##*/}" in
+            ld-linux*.so* | libc.so.* | libthread_db.so.* | libquadmath.so.* | \
+                libstdc++.so.* | libitm.so.* | libatomic.so.*)
+                _alfs_strip_copy_and_replace "$_alfs_file" --strip-debug ;;
+            *)
+                _alfs_strip_copy_and_replace "$_alfs_file" --strip-unneeded ;;
+        esac
+    done < <(find "$_alfs_directory" -type f -name '*.so*' ! -name '*.alfs-strip.*' ! -name '.alfs-*' -print0)
 done
 
 for _alfs_directory in /usr/bin /usr/sbin /bin /sbin; do
     [[ -d "$_alfs_directory" ]] || continue
     while IFS= read -r -d '' _alfs_file; do
         _alfs_strip_copy_and_replace "$_alfs_file" --strip-unneeded
-    done < <(find "$_alfs_directory" -type f -perm /111 -print0)
+    done < <(find "$_alfs_directory" -type f -perm /111 ! -name '*.alfs-strip.*' ! -name '.alfs-*' -print0)
 done
 )alfs";
+}
+
+/// @brief Reads the NUL-separated list the strip script wrote, then deletes it.
+/// @param list Host path of the list.
+/// @return In-chroot paths of the stripped files.
+/// @throws None.
+std::set<std::string> take_stripped_files(const std::filesystem::path &list)
+{
+    std::set<std::string> paths;
+    std::ifstream input(list, std::ios::binary);
+    std::string path;
+    while (std::getline(input, path, '\0'))
+    {
+        if (!path.empty())
+            paths.insert(std::filesystem::path(path).lexically_normal().generic_string());
+    }
+    input.close();
+    std::error_code ec;
+    std::filesystem::remove(list, ec);
+    return paths;
 }
 
 /// @brief Describes the configured accounts for the build output.
@@ -1059,9 +1109,25 @@ bool Executor::PlanRun::finish()
         else
         {
             std::cout << "[STRIP] Stripping debug symbols from libraries and binaries...\n";
+            const std::filesystem::path stripped_list =
+                opts_.rootfs_dir / std::filesystem::path(kStrippedFilesList).relative_path();
+            std::filesystem::create_directories(stripped_list.parent_path());
+            {
+                std::ofstream reset(stripped_list, std::ios::trunc);
+                if (!reset)
+                    throw std::runtime_error("Unable to create " + stripped_list.string());
+            }
             const int strip_result = jail_.run_in_context(core::ExecContext::ChrootRoot,
                                                           make_debug_symbol_strip_script(), {},
                                                           std::filesystem::path("/"));
+            // Stripping changes file contents after their manifests were
+            // written; refresh the digests even after a partial run so
+            // uninstall still recognizes the files as the package's own.
+            const std::size_t refreshed = refresh_manifest_file_digests(
+                opts_.rootfs_dir, opts_.log_dir, take_stripped_files(stripped_list));
+            if (refreshed > 0)
+                std::cout << "[STRIP] Updated " << refreshed << " manifest entr"
+                          << (refreshed == 1 ? "y" : "ies") << " for stripped files.\n";
             if (strip_result != 0)
             {
                 std::cerr << "[ERROR] Debug-symbol stripping failed with exit code " << strip_result

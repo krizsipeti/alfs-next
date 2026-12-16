@@ -241,6 +241,23 @@ void save_package_manifest(const PackageManifest &manifest,
 /// @throws std::runtime_error If opening or parsing the file fails.
 [[nodiscard]] PackageManifest load_package_manifest(const std::filesystem::path &manifest_path);
 
+/// @brief Re-records size and SHA-256 of files changed after their manifests were written.
+///
+/// @details Used after the final debug-symbol strip pass, which rewrites
+/// installed binaries and libraries. Without it, uninstall_package_manifest()
+/// would treat every stripped file as modified by someone else and keep it.
+/// Only regular-file entries whose path is in @p changed_paths are touched,
+/// and only manifests that actually change are rewritten.
+///
+/// @param rootfs Target root filesystem.
+/// @param log_dir Build logs directory, for legacy manifests (may be empty).
+/// @param changed_paths Normalized in-chroot paths (`/usr/bin/foo`).
+/// @return Number of manifest entries updated.
+/// @throws std::runtime_error If a manifest cannot be read or written.
+std::size_t refresh_manifest_file_digests(const std::filesystem::path &rootfs,
+                                          const std::filesystem::path &log_dir,
+                                          const std::set<std::string> &changed_paths);
+
 /// @brief Removes files and symlinks recorded in a manifest from rootfs, followed by empty
 /// directories.
 ///
