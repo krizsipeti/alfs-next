@@ -1,32 +1,82 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "$#" -ne 1 ]; then
-    echo "Usage: $0 <output_file>" >&2
-    exit 1
-fi
-
-OUTPUT_FILE="$1"
-OUTPUT_NAME=$(basename "$OUTPUT_FILE")
-SCRIPT_NAME=$(basename "$0")
-
-# Szöveges fájl eldöntése MIME-típus alapján
 is_text() {
     local mime
     mime=$(file -b --mime-type "$1" 2>/dev/null || echo 'application/octet-stream')
     case "$mime" in
-        text/*)                                                         return 0 ;;
+        text/*) return 0 ;;
         application/json|application/xml|application/javascript|\
         application/x-javascript|application/x-yaml|application/yaml|\
-        application/toml|application/x-toml|application/x-sh)           return 0 ;;
-        inode/x-empty)                                                  return 0 ;;
-        *)                                                              return 1 ;;
+        application/toml|application/x-toml|application/x-sh) return 0 ;;
+        inode/x-empty) return 0 ;;
+        *) return 1 ;;
     esac
 }
 
-# 1. Fejléc (összegzés) — a kimeneti fájl elejére
-{
-    printf '# alfs-next — combined source snapshot\n'
+category_of() {
+    case "$1" in
+        .github/*|README.md)                                  echo "docs" ;;
+        src/core/*|include/alfs/core/*)                       echo "core" ;;
+        src/parser/*|include/alfs/parser/*)                   echo "parser" ;;
+        src/runner/*|include/alfs/runner/*)                   echo "runner" ;;
+        src/tui/*|include/alfs/tui/*)                         echo "tui" ;;
+        src/cli/*|src/main.cpp)                               echo "cli" ;;
+        rules/*|cmake/*|CMakeLists.txt|distro.example.toml)   echo "build" ;;
+
+        tests/test_config.cpp|tests/test_plan_inputs.cpp|\
+        tests/test_value_setting.cpp|tests/test_accounts.cpp|\
+        tests/test_kernel_version.cpp)
+            echo "tests-core" ;;
+
+        tests/test_book_refs.cpp|tests/test_book_order.cpp|\
+        tests/test_command_markup.cpp|tests/test_resolver.cpp|\
+        tests/test_blfs_overlay.cpp|tests/test_optional_flags.cpp)
+            echo "tests-parser" ;;
+
+        tests/test_command_spec.cpp|tests/test_package_commands.cpp|\
+        tests/test_output_commands.cpp)
+            echo "tests-cli" ;;
+
+        tests/test_tui_state.cpp|tests/test_report_views.cpp|\
+        tests/test_log_viewer.cpp|tests/test_workflow.cpp|\
+        tests/test_saved_defaults.cpp|tests/test_run_history.cpp|\
+        tests/test_menu_layout.cpp)
+            echo "tests-tui" ;;
+
+        tests/test_host_resources.cpp|tests/test_build_tree_placement.cpp|\
+        tests/test_rootfs_deploy.cpp|tests/test_host_requirements.cpp|\
+        tests/test_bootstrap.cpp|tests/test_chroot_environment.hpp|\
+        tests/test_sandbox.cpp|tests/test_source_lifecycle.cpp|\
+        tests/test_resume.cpp|tests/test_status.cpp|\
+        tests/test_progress.cpp|tests/test_report.cpp|\
+        tests/test_manifest.cpp|tests/test_package_export.cpp|\
+        tests/test_prefetch.cpp|tests/test_image.cpp|\
+        tests/test_disk_image.cpp|tests/test_artifact.cpp|\
+        tests/test_archive_io.cpp|tests/test_host_tools.cpp|\
+        tests/test_installed_db.cpp|tests/test_kernel_firmware.cpp|\
+        tests/test_overlay_tracking.cpp|tests/test_chown_shim.cpp|\
+        tests/test_package_removal.cpp|tests/test_job_runner.cpp|\
+        tests/test_build_monitor.cpp)
+            echo "tests-runner" ;;
+
+        tests/*)
+            echo "tests-other" ;;
+
+        *)                                                    echo "root" ;;
+    esac
+}
+
+run_find() {
+    find . \
+        \( -type d ! -path . \( -name '.*' ! -name '.github' \
+                              -o -name books -o -name build \
+                              -o -name third_party -o -name logs \) \) -prune \
+        -o -type f ! -name "$OUTPUT_NAME" ! -name "$SCRIPT_NAME" -print0
+}
+
+write_header() {
+    printf '# alfs-next — combined source snapshot (%s)\n' "${1:-full}"
     printf '# Generated: %s\n' "$(date -Iseconds)"
     printf '# Host: %s\n' "$(uname -srm)"
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -41,43 +91,118 @@ is_text() {
         printf '# Git: not a repository\n'
     fi
     printf '#\n'
-} > "$OUTPUT_FILE"
+}
 
-# 2. Fájlok gyűjtése és összefűzése
-TOTAL_FILES=0
-TOTAL_BYTES=0
+write_summary() {
+    local outfile="$1"
+    local fc lc bc
+    fc=$(grep -c '^=== FILE START:' "$outfile" || true)
+    lc=$(wc -l < "$outfile")
+    bc=$(wc -c < "$outfile")
+    {
+        printf '\n# ============================================================\n'
+        printf '# SUMMARY\n'
+        printf '# Files included: %s\n' "$fc"
+        printf '# Total lines:    %s\n' "$lc"
+        printf '# Total bytes:    %s\n' "$bc"
+        printf '# ============================================================\n'
+    } >> "$outfile"
+}
 
-find . \
-    \( -type d ! -path . \( -name '.*' ! -name '.github' \
-                          -o -name books -o -name build \
-                          -o -name third_party -o -name logs \) \) -prune \
-    -o -type f ! -name "$OUTPUT_NAME" ! -name "$SCRIPT_NAME" -print0 \
-    | LC_ALL=C sort -z \
-    | while IFS= read -r -d '' f; do
-        if ! is_text "$f"; then
-            printf '=== SKIPPED (binary): %s ===\n' "${f#./}" >&2
-            continue
+collect_files() {
+    FILES=()
+    SKIPPED=()
+    while IFS= read -r -d '' f; do
+        if is_text "$f"; then
+            FILES+=("$f")
+        else
+            SKIPPED+=("$f")
         fi
-        printf '\n=== FILE START: %s ===\n' "${f#./}"
-        nl -ba -w1 -s': ' "$f"
-        printf '\n=== FILE END: %s ===\n' "${f#./}"
-    done >> "$OUTPUT_FILE"
+    done < <(run_find | LC_ALL=C sort -z)
+}
 
-# 3. Lábléc (statisztika) — a kimeneti fájl végére
-FILE_COUNT=$(grep -c '^=== FILE START: ' "$OUTPUT_FILE" || true)
-BYTE_COUNT=$(wc -c < "$OUTPUT_FILE")
-LINE_COUNT=$(wc -l < "$OUTPUT_FILE")
+emit_category() {
+    local category="$1"
+    local outfile="$2"
+    {
+        write_header "$category"
+        for f in "${FILES[@]}"; do
+            local rel="${f#./}"
+            [ "$(category_of "$rel")" = "$category" ] || continue
+            printf '\n=== FILE START: %s ===\n' "$rel"
+            nl -ba -w1 -s': ' "$f"
+            printf '\n=== FILE END: %s ===\n' "$rel"
+        done
+    } > "$outfile"
+    write_summary "$outfile"
+}
 
-{
-    printf '\n# ============================================================\n'
-    printf '# SUMMARY\n'
-    printf '# Files included: %s\n' "$FILE_COUNT"
-    printf '# Total lines:    %s\n' "$LINE_COUNT"
-    printf '# Total bytes:    %s\n' "$BYTE_COUNT"
-    printf '# ============================================================\n'
-} >> "$OUTPUT_FILE"
+emit_full() {
+    local outfile="$1"
+    {
+        write_header "full"
+        for f in "${FILES[@]}"; do
+            local rel="${f#./}"
+            printf '\n=== FILE START: %s ===\n' "$rel"
+            nl -ba -w1 -s': ' "$f"
+            printf '\n=== FILE END: %s ===\n' "$rel"
+        done
+    } > "$outfile"
+    write_summary "$outfile"
+}
 
-echo "Saved combined output to $OUTPUT_FILE"
-echo "  Files: $FILE_COUNT"
-echo "  Lines: $LINE_COUNT"
-echo "  Bytes: $BYTE_COUNT"
+# ---- main ----
+SCRIPT_NAME=$(basename "$0")
+
+if [ "${1:-}" = "--split" ]; then
+    [ "$#" -eq 2 ] || { echo "Usage: $0 --split <prefix>" >&2; exit 1; }
+    PREFIX="$2"
+    OUTPUT_NAME=""
+    collect_files
+
+    for cat in core parser runner tui cli tests-core tests-parser tests-runner \
+               tests-tui tests-cli tests-other tests docs build root; do
+        OUT="${PREFIX}-${cat}.txt"
+        emit_category "$cat" "$OUT"
+        fc=$(grep -c '^=== FILE START:' "$OUT" || true)
+        if [ "$fc" -eq 0 ]; then rm -f "$OUT"; continue; fi
+        lc=$(wc -l < "$OUT")
+        bc=$(wc -c < "$OUT")
+        printf '%-30s files=%-4s lines=%-6s bytes=%s\n' "$OUT" "$fc" "$lc" "$bc"
+    done
+
+    if [ "${#SKIPPED[@]}" -gt 0 ]; then
+        echo "Skipped (binary): ${#SKIPPED[@]} files" >&2
+        for f in "${SKIPPED[@]}"; do echo "  ${f#./}" >&2; done
+    fi
+    exit 0
+fi
+
+if [ "${1:-}" = "--only" ]; then
+    [ "$#" -eq 3 ] || { echo "Usage: $0 --only <category> <output_file>" >&2; exit 1; }
+    CATEGORY="$2"
+    OUTPUT_FILE="$3"
+    OUTPUT_NAME=$(basename "$OUTPUT_FILE")
+    collect_files
+    emit_category "$CATEGORY" "$OUTPUT_FILE"
+    fc=$(grep -c '^=== FILE START:' "$OUTPUT_FILE" || true)
+    echo "Saved: $OUTPUT_FILE ($CATEGORY, files=$fc)"
+    exit 0
+fi
+
+[ "$#" -eq 1 ] || { echo "Usage: $0 <output_file>" >&2; echo "       $0 --split <prefix>" >&2; echo "       $0 --only <category> <output_file>" >&2; exit 1; }
+
+OUTPUT_FILE="$1"
+OUTPUT_NAME=$(basename "$OUTPUT_FILE")
+collect_files
+emit_full "$OUTPUT_FILE"
+
+fc=$(grep -c '^=== FILE START:' "$OUTPUT_FILE" || true)
+lc=$(wc -l < "$OUTPUT_FILE")
+bc=$(wc -c < "$OUTPUT_FILE")
+echo "Saved: $OUTPUT_FILE (files=$fc lines=$lc bytes=$bc)"
+
+if [ "$bc" -gt 500000 ]; then
+    echo "WARNING: output is $((bc / 1024)) KB — likely exceeds web AI context limits." >&2
+    echo "         Use: $0 --split <prefix>   to get per-module files." >&2
+fi
