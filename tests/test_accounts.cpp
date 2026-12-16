@@ -131,7 +131,14 @@ void test_config_parsing()
     assert(guest.sudo == SudoAccess::None && !guest.expire_password);
     assert(config.accounts.wants_sudo());
 
+    // A config holding password hashes is readable by its owner only, even
+    // when the file it replaces was world-readable.
+    std::ofstream(temp.path / "saved.toml") << "# old\n";
+    fs::permissions(temp.path / "saved.toml", fs::perms::owner_read | fs::perms::owner_write |
+                                                  fs::perms::group_read | fs::perms::others_read);
     config.save_to_file((temp.path / "saved.toml").string());
+    assert((fs::status(temp.path / "saved.toml").permissions() & fs::perms::all) ==
+           (fs::perms::owner_read | fs::perms::owner_write));
     const DistroConfig reloaded = DistroConfig::load_from_file((temp.path / "saved.toml").string());
     assert(reloaded.accounts == config.accounts);
 

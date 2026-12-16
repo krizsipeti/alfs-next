@@ -836,7 +836,10 @@ Loading the file accepts SHA-512 (`$6$`) and yescrypt (`$y$`) hashes and rejects
 anything else. In `alfs-builder menu`, Settings -> Users & Passwords adds,
 edits, and removes users and sets the root password: a password is typed twice
 (hidden) and hashed with SHA-512 by libxcrypt inside alfs-builder; it is never
-written anywhere or passed to another program.
+written anywhere or passed to another program. When `distro.toml` holds a
+password hash, saving it (from the menu) gives it mode 0600, so other users of
+the build host cannot read the hashes; saving always replaces the file in one
+step, so a full disk leaves the previous file intact.
 
 `build` applies the accounts inside the target as root, in two passes. The
 users pass runs right before the first package after the base system (LFS/MLFS

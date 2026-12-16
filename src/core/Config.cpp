@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <cstring>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +20,9 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace alfs::core
 {
@@ -647,20 +652,97 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
     return cfg;
 }
 
+namespace
+{
+/// @brief Replaces a configuration file with new text in one step.
+///
+/// @details The text goes to a temporary file next to the destination
+/// (through a symbolic link, next to its target), is flushed to disk, and is
+/// renamed over the old file, so a full disk or a crash leaves the old file
+/// intact instead of a truncated one. A file holding password hashes gets mode
+/// 0600; any other keeps the old file's mode, or 0666 less the umask when new.
+///
+/// @param path Destination file.
+/// @param text Complete new contents.
+/// @param secret Whether the text holds password hashes.
+/// @throws std::runtime_error If any step fails; the old file is then unchanged.
+void write_config_file_atomically(const std::string &path, std::string_view text, bool secret)
+{
+    std::filesystem::path destination(path);
+    std::error_code error;
+    if (std::filesystem::is_symlink(destination, error))
+        destination = std::filesystem::weakly_canonical(destination);
+    struct stat old_info{};
+    const bool existed = ::stat(destination.c_str(), &old_info) == 0;
+    mode_t mode = 0;
+    if (secret)
+        mode = 0600;
+    else if (existed)
+        mode = old_info.st_mode & 07777U;
+    else
+    {
+        const mode_t mask = ::umask(0);
+        ::umask(mask);
+        mode = 0666U & ~mask;
+    }
+    const std::filesystem::path directory =
+        destination.has_parent_path() ? destination.parent_path() : std::filesystem::path(".");
+    std::string temporary =
+        (directory / ("." + destination.filename().string() + ".XXXXXX")).string();
+    const int descriptor = ::mkstemp(temporary.data());
+    if (descriptor < 0)
+        throw std::runtime_error("Cannot open config file for writing: " + path + ": " +
+                                 std::strerror(errno));
+    const auto fail = [&](const std::string &what, int code)
+    {
+        ::close(descriptor);
+        ::unlink(temporary.c_str());
+        throw std::runtime_error(what + " " + path + ": " + std::strerror(code));
+    };
+    // mkstemp creates the file with mode 0600, so nothing is exposed meanwhile.
+    if (::fchmod(descriptor, mode) != 0)
+        fail("Cannot set the mode of config file", errno);
+    std::size_t written = 0;
+    while (written < text.size())
+    {
+        const ssize_t count = ::write(descriptor, text.data() + written, text.size() - written);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            fail("Cannot write config file", count < 0 ? errno : EIO);
+        written += static_cast<std::size_t>(count);
+    }
+    if (::fsync(descriptor) != 0)
+        fail("Cannot flush config file", errno);
+    if (::close(descriptor) != 0)
+    {
+        const int code = errno;
+        ::unlink(temporary.c_str());
+        throw std::runtime_error("Cannot write config file " + path + ": " + std::strerror(code));
+    }
+    if (::rename(temporary.c_str(), destination.c_str()) != 0)
+    {
+        const int code = errno;
+        ::unlink(temporary.c_str());
+        throw std::runtime_error("Cannot replace config file " + path + ": " + std::strerror(code));
+    }
+}
+} // namespace
+
 /// @brief Writes all current distribution settings and synchronizes the legacy test flag.
 ///
+/// @details Replaced atomically; mode 0600 when `accounts` holds a password hash.
+///
 /// @param path Destination path for the configuration file.
-/// @throws std::runtime_error If the test level is invalid or the file cannot be opened.
+/// @throws std::runtime_error If the test level is invalid or the file cannot be written.
 void DistroConfig::save_to_file(const std::string &path)
 {
     const std::string text = to_toml();
     run_tests = test_level != "none";
-    std::ofstream out(path);
-    if (!out)
-    {
-        throw std::runtime_error("Cannot open config file for writing: " + path);
-    }
-    out << text;
+    bool secret = !accounts.root_password_hash.empty();
+    for (const UserAccount &user : accounts.users)
+        secret = secret || !user.password_hash.empty();
+    write_config_file_atomically(path, text, secret);
 }
 
 /// @brief Serializes the settings as the TOML text `save_to_file` writes.

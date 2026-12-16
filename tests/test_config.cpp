@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include <unistd.h>
+
 #ifndef ALFS_SOURCE_DIR
 #define ALFS_SOURCE_DIR "."
 #endif
@@ -328,6 +330,52 @@ void test_placeholder_rule_files()
     assert(!shipped.default_value("<username>", BookSource::BLFS, DistroConfig{}));
     assert(!shipped.default_value("<wlan0>", BookSource::BLFS, DistroConfig{}));
 }
+
+/// @brief Checks that saving replaces the file atomically and keeps its mode and link.
+/// @throws std::runtime_error If a file cannot be written.
+void test_save_atomically()
+{
+    namespace fs = std::filesystem;
+    const fs::path directory = temporary_path("alfs-save-").replace_extension();
+    fs::create_directories(directory);
+    const fs::path target = directory / "real.toml";
+    write_text(target, "# old\n");
+    fs::permissions(target, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read);
+    fs::create_symlink("real.toml", directory / "distro.toml");
+    alfs::core::DistroConfig config;
+    config.name = "saved-atomically";
+    config.save_to_file((directory / "distro.toml").string());
+    // The link stays a link, its target gets the text, and no password hash
+    // means the mode is kept.
+    assert(fs::is_symlink(directory / "distro.toml"));
+    assert(alfs::core::DistroConfig::load_from_file(target.string()).name ==
+           "saved-atomically");
+    assert((fs::status(target).permissions() & fs::perms::all) ==
+           (fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read));
+    // A directory that cannot take the temporary file leaves the old file whole.
+    if (::geteuid() != 0)
+    {
+        fs::permissions(directory, fs::perms::owner_read | fs::perms::owner_exec);
+        config.name = "not-saved";
+        bool failed = false;
+        try
+        {
+            config.save_to_file(target.string());
+        }
+        catch (const std::runtime_error &)
+        {
+            failed = true;
+        }
+        fs::permissions(directory, fs::perms::owner_all);
+        assert(failed);
+        assert(alfs::core::DistroConfig::load_from_file(target.string()).name ==
+               "saved-atomically");
+    }
+    for (const auto &entry : fs::directory_iterator(directory))
+        assert(!entry.path().filename().string().starts_with(".real.toml."));
+    fs::remove_all(directory);
+}
+
 } // namespace
 
 /// @brief Verifies configuration parsing, source-cache round trips, and repository defaults.
@@ -338,6 +386,7 @@ int main()
 {
     using namespace alfs::core;
 
+    test_save_atomically();
     const DistroConfig default_config;
     assert(default_config.test_level == "none");
     assert(!default_config.run_tests);
