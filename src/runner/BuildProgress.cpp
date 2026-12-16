@@ -139,7 +139,7 @@ protected:
     /// @brief Flushes the terminal stream buffer.
     /// @return Result of the target's sync.
     /// @throws None.
-    int sync() override { return target_->pubsync(); }
+    int sync() override { return owner_->sync_through(target_); }
 
 private:
     BuildProgress *owner_;
@@ -212,9 +212,12 @@ BuildProgress::BuildProgress(const core::BuildPlan &plan, const nlohmann::json &
     error_terminal_ = std::cerr.rdbuf();
     out_filter_ = std::make_unique<LineFilter>(*this, terminal_);
     error_filter_ = std::make_unique<LineFilter>(*this, error_terminal_);
+    // The thread starts before the streams are redirected: if it cannot be
+    // created, std::cout and std::cerr still point at their own buffers
+    // instead of filters that the failed constructor frees.
+    redraw_thread_ = std::jthread([this](const std::stop_token &stop) { redraw_loop(stop); });
     std::cout.rdbuf(out_filter_.get());
     std::cerr.rdbuf(error_filter_.get());
-    redraw_thread_ = std::jthread([this](const std::stop_token &stop) { redraw_loop(stop); });
 }
 
 BuildProgress::~BuildProgress()
@@ -381,7 +384,7 @@ void BuildProgress::print_line_locked() const
 /// @throws None.
 void BuildProgress::draw_locked()
 {
-    if (mode_ != ProgressMode::Live || !at_line_start_)
+    if (mode_ != ProgressMode::Live || !at_line_start_ || paused_ > 0)
     {
         return;
     }
@@ -421,6 +424,42 @@ void BuildProgress::write_through(std::streambuf *target, std::string_view text)
     target->pubsync();
     at_line_start_ = text.back() == '\n';
     draw_locked();
+}
+
+/// @brief Flushes a terminal stream buffer under the display's lock.
+/// @param target Terminal stream buffer.
+/// @return Result of its sync.
+/// @throws None.
+int BuildProgress::sync_through(std::streambuf *target)
+{
+    const std::scoped_lock lock(mutex_);
+    return target->pubsync();
+}
+
+BuildProgress::Pause::Pause(BuildProgress *progress)
+    : progress_(progress != nullptr && progress->mode_ == ProgressMode::Live ? progress : nullptr)
+{
+    if (progress_ == nullptr)
+    {
+        return;
+    }
+    const std::scoped_lock lock(progress_->mutex_);
+    ++progress_->paused_;
+    progress_->erase_locked();
+}
+
+BuildProgress::Pause::~Pause()
+{
+    if (progress_ == nullptr)
+    {
+        return;
+    }
+    const std::scoped_lock lock(progress_->mutex_);
+    --progress_->paused_;
+    // The command's own output may have ended mid-line; the status line
+    // redraws over the current line either way (it starts with \r\033[K).
+    progress_->at_line_start_ = true;
+    progress_->draw_locked();
 }
 
 /// @brief Redraws the status line every second until stopped.

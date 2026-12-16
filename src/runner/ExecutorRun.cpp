@@ -742,6 +742,8 @@ bool Executor::PlanRun::prepare_chroot_stage()
     }
     else if (!progress_.chroot_setup_completed)
     {
+        // The setup commands write to the terminal directly.
+        const BuildProgress::Pause pause(progress_display_ ? &*progress_display_ : nullptr);
         for (const std::string &command : plan_.chroot_setup_commands)
         {
             const int rc = jail_.run_in_context(core::ExecContext::ChrootRoot, command, {},
@@ -869,6 +871,8 @@ bool Executor::PlanRun::run_account_script(const std::string &script)
     int rc = -1;
     try
     {
+        // Verbose: the script's output goes to the terminal directly.
+        const BuildProgress::Pause pause(progress_display_ ? &*progress_display_ : nullptr);
         rc = jail_.run_in_context(core::ExecContext::ChrootRoot, script, {},
                                   std::filesystem::path("/"), "", log_file, true);
     }

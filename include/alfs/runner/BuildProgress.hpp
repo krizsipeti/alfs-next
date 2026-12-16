@@ -143,8 +143,35 @@ public:
     /// @throws None.
     [[nodiscard]] std::optional<double> seconds_per_sbu() const;
 
+    /// @brief Hides the status line while a command writes straight to the terminal.
+    ///
+    /// @details A sandbox run without a log file (chroot setup) or a verbose one
+    /// (account scripts) writes to the terminal descriptor, past the stream
+    /// filter. While a Pause exists the line is erased and not redrawn; it
+    /// comes back when the last Pause ends.
+    class Pause
+    {
+    public:
+        /// @brief Erases the status line and stops redraws.
+        /// @param progress Display to pause; nullptr pauses nothing.
+        /// @throws None.
+        explicit Pause(BuildProgress *progress);
+        Pause(const Pause &) = delete;
+        Pause &operator=(const Pause &) = delete;
+        Pause(Pause &&) = delete;
+        Pause &operator=(Pause &&) = delete;
+        /// @brief Redraws the status line on a fresh line.
+        /// @throws None.
+        ~Pause();
+
+    private:
+        BuildProgress *progress_;
+    };
+
 private:
     class LineFilter;
+
+    int sync_through(std::streambuf *target);
 
     [[nodiscard]] ProgressSnapshot snapshot_locked() const;
     void emit_progress() const;
@@ -180,6 +207,7 @@ private:
     std::unique_ptr<LineFilter> error_filter_;
     bool line_visible_ = false;
     bool at_line_start_ = true;
+    int paused_ = 0;
     std::condition_variable_any wake_;
     std::jthread redraw_thread_;
 };

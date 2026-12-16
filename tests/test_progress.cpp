@@ -166,6 +166,36 @@ void test_live_output()
     require(captured.error.str() == "[WARN] something\n",
             "Error output should pass through unchanged.");
 }
+
+/// @brief Checks that a Pause hides the status line while a command writes past the filter.
+/// @throws std::runtime_error If the line is drawn during the pause or not restored after it.
+void test_pause()
+{
+    CapturedOutput captured;
+    std::string during;
+    {
+        BuildProgress progress(make_plan({{"blfs:a", 1.0}, {"blfs:b", 1.0}}),
+                               nlohmann::json::object(), ProgressMode::Live);
+        progress.start_node("blfs:a");
+        std::size_t paused_at = 0;
+        {
+            const BuildProgress::Pause pause(&progress);
+            paused_at = captured.out.str().size();
+            progress.set_step("setup");
+            progress.finish_node();
+            progress.start_node("blfs:b");
+            std::cout.flush(); // sync goes through the display's lock
+            during = captured.out.str().substr(paused_at);
+        }
+        require(captured.out.str().find("1/2 blfs:b (") == std::string::npos &&
+                    captured.out.str().find("1/2 blfs:b") != std::string::npos,
+                "The status line should come back after the pause: " + captured.out.str());
+        progress.finish_node();
+    }
+    require(during.empty(), "Nothing should be drawn while paused: " + during);
+    const BuildProgress::Pause nothing(nullptr); // no display: a no-op
+}
+
 } // namespace
 
 /// @brief Runs the build progress tests.
@@ -176,6 +206,7 @@ int main()
     test_formatting();
     test_lines_and_eta();
     test_live_output();
+    test_pause();
     std::cout << "Build progress tests passed!\n";
     return 0;
 }
