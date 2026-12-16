@@ -212,16 +212,29 @@ void test_username_default()
     const auto rules = alfs::core::PlaceholderRules::load_from_file(fs::path(ALFS_SOURCE_DIR) /
                                                                     "rules" / "placeholders.toml");
     DistroConfig config;
+    config = DistroConfig{};
+    assert(!alfs::core::missing_username_account_warning(config, rules));
+    config.replaceables["<username>"] = "root";
+    assert(!alfs::core::missing_username_account_warning(config, rules));
+    config.replaceables["<username>"] = "pkr";
+    const auto missing = alfs::core::missing_username_account_warning(config, rules);
+    assert(missing && missing->find("pkr") != std::string::npos &&
+           missing->find("[[users]]") != std::string::npos);
+
+    config.replaceables.clear();
     auto values = rules.values_for(alfs::core::BookSource::BLFS, config);
     assert(!values.contains("<username>") || values.at("<username>").empty());
     config.accounts.users.push_back({.name = "pkr"});
     config.accounts.users.push_back({.name = "other"});
     values = rules.values_for(alfs::core::BookSource::BLFS, config);
     assert(values.at("<username>") == "pkr");
+    assert(!alfs::core::missing_username_account_warning(config, rules));
     assert(rules.default_value("<username>", alfs::core::BookSource::LFS, config) == "pkr");
     config.replaceables["<username>"] = "someone";
     values = rules.values_for(alfs::core::BookSource::BLFS, config);
     assert(values.at("<username>") == "someone");
+    const auto mismatch = alfs::core::missing_username_account_warning(config, rules);
+    assert(mismatch && mismatch->find("someone") != std::string::npos);
 }
 
 /// @brief Password hashes do not make a plan stale; names and sudo do.

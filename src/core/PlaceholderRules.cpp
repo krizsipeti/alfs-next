@@ -348,4 +348,26 @@ std::string xkb_layout_from_keymap(std::string_view keymap)
     return std::string(prefix);
 }
 
+/// @brief Returns a warning when `<username>` resolves to a name absent from `[[users]]`.
+/// @param config Configuration with `[replaceables]` and `[[users]]`.
+/// @param rules Loaded placeholder rules.
+/// @return Warning text when `<username>` is missing from `[[users]]`, or `std::nullopt`.
+/// @throws None.
+std::optional<std::string> missing_username_account_warning(const DistroConfig &config,
+                                                            const PlaceholderRules &rules)
+{
+    const std::map<std::string, std::string> values = rules.values_for(BookSource::BLFS, config);
+    const auto found = values.find("<username>");
+    if (found == values.end() || found->second.empty() || found->second == "root")
+        return std::nullopt;
+    const bool has_user = std::ranges::any_of(config.accounts.users, [&](const UserAccount &user)
+                                              { return user.name == found->second; });
+    if (has_user)
+        return std::nullopt;
+    return "<username> resolves to '" + found->second +
+           "', which is not listed in [[users]]; packages that run usermod on it will fail "
+           "unless you add [[users]] name = '" +
+           found->second + "'";
+}
+
 } // namespace alfs::core

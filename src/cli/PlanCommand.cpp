@@ -191,11 +191,12 @@ int run_plan(const core::OptionValues &options)
     }
     require_kernel_lock(config);
     const std::string rules_path = core::require_rules_file(options.text("rules"));
+    const core::PlaceholderRules placeholder_rules = load_placeholder_rules(rules_path);
     std::vector<core::PackageNode> packages;
     run_phase("books", "Load books",
               [&]
               {
-                  packages = load_configured_packages(config, load_placeholder_rules(rules_path));
+                  packages = load_configured_packages(config, placeholder_rules);
                   return std::to_string(packages.size()) + " packages";
               });
     core::BuildPlan plan;
@@ -211,6 +212,11 @@ int run_plan(const core::OptionValues &options)
                   const bool uses_mlfs_base = core::profile_uses_mlfs_base(config.profile);
                   copy_system_settings(config, plan.system);
                   warn_missing_sudo(config, plan);
+                  if (const auto warning =
+                          core::missing_username_account_warning(config, placeholder_rules))
+                  {
+                      plan.warnings.push_back(*warning);
+                  }
                   attach_host_setup(plan, uses_mlfs_base ? config.mlfs_dir : config.lfs_dir,
                                     uses_mlfs_base, config.init_system);
                   return std::string{};

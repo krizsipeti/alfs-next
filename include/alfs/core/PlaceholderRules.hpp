@@ -100,4 +100,17 @@ private:
 /// @throws None.
 [[nodiscard]] std::string xkb_layout_from_keymap(std::string_view keymap);
 
+/// @brief Returns a warning when `<username>` resolves to a name absent from `[[users]]`.
+///
+/// @details Empty values and `"root"` are ignored; any other resolved name
+/// is checked against `config.accounts.users` so `plan` can warn before a
+/// package step runs `usermod` on a missing user.
+///
+/// @param config Configuration with `[replaceables]` and `[[users]]`.
+/// @param rules Loaded placeholder rules (handles `<username>` aliases too).
+/// @return Warning text when `<username>` is missing from `[[users]]`, or `std::nullopt`.
+/// @throws None.
+[[nodiscard]] std::optional<std::string>
+missing_username_account_warning(const DistroConfig &config, const PlaceholderRules &rules);
+
 } // namespace alfs::core
