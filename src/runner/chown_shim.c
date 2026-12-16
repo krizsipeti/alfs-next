@@ -89,16 +89,18 @@ static int write_all(int descriptor, const char *buffer, size_t length)
 /// @brief Parses an unsigned decimal ID that ends at one of the given characters.
 /// @param text Digits to parse.
 /// @param terminators Characters (including '\0') allowed after the digits.
+/// @param maximum Largest accepted value (an ID one below (uid_t)-1 or (gid_t)-1).
 /// @param value Destination for the parsed ID.
-/// @return Zero on success, otherwise -1 (no digits, overflow, or bad terminator).
-static int parse_id(const char *text, const char *terminators, unsigned long *value)
+/// @return Zero on success, otherwise -1 (no digits, too large, or bad terminator).
+static int parse_id(const char *text, const char *terminators, unsigned long maximum,
+                    unsigned long *value)
 {
     unsigned long result = 0;
     const char *position = text;
     while (*position >= '0' && *position <= '9')
     {
         const unsigned long digit = (unsigned long)(*position - '0');
-        if (result > (ULONG_MAX - digit) / 10)
+        if (result > (maximum - digit) / 10)
         {
             return -1;
         }
@@ -132,110 +134,154 @@ static int descriptor_path(int descriptor, char *path, size_t capacity)
         return -1;
     }
     path[count] = '\0';
+    // An unlinked file has no path to record ("/old/name (deleted)").
+    static const char deleted[] = " (deleted)";
+    const size_t suffix = sizeof(deleted) - 1;
+    if ((size_t)count >= suffix && strcmp(path + count - suffix, deleted) == 0)
+    {
+        return -1;
+    }
     return path[0] == '/' ? 0 : -1;
 }
 
-/// @brief Collapses dot components in an absolute in-chroot path.
-/// @param input Absolute path to normalize.
-/// @param output Destination buffer.
-/// @param capacity Destination buffer size.
-/// @return Zero on success, otherwise -1.
-static int normalize_absolute_path(const char *input, char *output, size_t capacity)
+/// @brief Collapses dot components of an absolute path lexically, in place.
+///
+/// Only a fallback for paths realpath() cannot resolve (a dangling link):
+/// across a symbolic link, ".." is only right after resolving it.
+/// @param path Absolute path, rewritten in place.
+/// @return Zero on success, otherwise -1 (not absolute).
+static int normalize_in_place(char *path)
 {
-    char copy[PATH_MAX * 2];
-    const int length = snprintf(copy, sizeof(copy), "%s", input);
-    if (length < 0 || (size_t)length >= sizeof(copy) || input[0] != '/' || capacity < 2)
+    if (path[0] != '/')
     {
         return -1;
     }
-
-    output[0] = '/';
-    output[1] = '\0';
-    size_t output_length = 1;
-    size_t component_starts[PATH_MAX / 2];
-    size_t component_count = 0;
-    char *save = NULL;
-    for (char *component = strtok_r(copy, "/", &save); component != NULL;
-         component = strtok_r(NULL, "/", &save))
+    size_t out = 1;
+    const char *in = path;
+    while (*in != '\0')
     {
-        if (strcmp(component, ".") == 0 || component[0] == '\0')
+        while (*in == '/')
         {
+            ++in;
+        }
+        const char *end = in;
+        while (*end != '\0' && *end != '/')
+        {
+            ++end;
+        }
+        const size_t length = (size_t)(end - in);
+        if (length == 0 || (length == 1 && in[0] == '.'))
+        {
+            in = end;
             continue;
         }
-        if (strcmp(component, "..") == 0)
+        if (length == 2 && in[0] == '.' && in[1] == '.')
         {
-            if (component_count != 0)
+            while (out > 1 && path[out - 1] != '/')
             {
-                output_length = component_starts[--component_count];
-                output[output_length] = '\0';
+                --out;
             }
+            if (out > 1)
+            {
+                --out; // the separator before the dropped component
+            }
+            in = end;
             continue;
         }
-
-        const size_t component_length = strlen(component);
-        const size_t separator = output_length > 1 ? 1 : 0;
-        if (output_length + separator + component_length >= capacity ||
-            component_count >= sizeof(component_starts) / sizeof(component_starts[0]))
+        if (out > 1)
         {
-            return -1;
+            path[out++] = '/';
         }
-        component_starts[component_count++] = output_length;
-        if (separator != 0)
-        {
-            output[output_length++] = '/';
-        }
-        memcpy(output + output_length, component, component_length);
-        output_length += component_length;
-        output[output_length] = '\0';
+        memmove(path + out, in, length);
+        out += length;
+        in = end;
     }
+    path[out] = '\0';
     return 0;
 }
 
-/// @brief Resolves a path relative to the current directory or a directory descriptor.
-/// @param path Requested path; NULL fails.
+/// @brief Resolves the path an ownership call changed, as the kernel did.
+///
+/// A followed path is resolved completely by realpath(). A no-follow path
+/// (lchown, AT_SYMLINK_NOFOLLOW) names the link itself: only its directory
+/// is resolved, so "link_dir/../file" means the parent of link_dir's target.
+/// Lexical cleanup is used only when realpath() fails.
+/// @param path Requested path.
 /// @param directory Directory descriptor, or AT_FDCWD.
-/// @param output Destination buffer.
-/// @param capacity Destination buffer size.
+/// @param follow Whether the last component is followed.
+/// @param output Destination buffer of PATH_MAX bytes.
 /// @return Zero on success, otherwise -1.
-static int resolve_at_path(const char *path, int directory, char *output, size_t capacity)
+static int resolve_changed_path(const char *path, int directory, int follow, char *output)
 {
-    if (path == NULL || capacity < 2)
-    {
-        return -1;
-    }
-    char joined[PATH_MAX * 2];
+    char joined[PATH_MAX];
     if (path[0] == '/')
     {
-        const int length = snprintf(joined, sizeof(joined), "%s", path);
-        if (length < 0 || (size_t)length >= sizeof(joined))
+        if (snprintf(joined, sizeof(joined), "%s", path) >= (int)sizeof(joined))
         {
             return -1;
         }
     }
     else
     {
-        char base[PATH_MAX];
-        if (directory == AT_FDCWD)
-        {
-            if (getcwd(base, sizeof(base)) == NULL)
-            {
-                return -1;
-            }
-        }
-        else if (descriptor_path(directory, base, sizeof(base)) != 0)
+        // output doubles as the base directory buffer.
+        if (directory == AT_FDCWD ? getcwd(output, PATH_MAX) == NULL
+                                  : descriptor_path(directory, output, PATH_MAX) != 0)
         {
             return -1;
         }
-        const int length = snprintf(joined, sizeof(joined), "%s/%s", base, path);
-        if (length < 0 || (size_t)length >= sizeof(joined))
+        if (snprintf(joined, sizeof(joined), "%s/%s", output, path) >= (int)sizeof(joined))
         {
             return -1;
         }
     }
-    return normalize_absolute_path(joined, output, capacity);
+
+    char *last = strrchr(joined, '/');
+    const char *name = last + 1;
+    const int name_is_dots =
+        name[0] == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0;
+    if (follow || name_is_dots)
+    {
+        if (realpath(joined, output) != NULL)
+        {
+            return 0;
+        }
+    }
+    else
+    {
+        // Resolve the directory part, then name the entry itself.
+        const char saved = last[1];
+        last[1] = '\0';
+        const int resolved = realpath(joined, output) != NULL;
+        last[1] = saved;
+        if (resolved)
+        {
+            const size_t base = strlen(output);
+            const size_t separator = base > 1 ? 1 : 0;
+            const size_t name_length = strlen(name);
+            if (base + separator + name_length >= PATH_MAX)
+            {
+                return -1;
+            }
+            if (separator != 0)
+            {
+                output[base] = '/';
+            }
+            memcpy(output + base + separator, name, name_length + 1);
+            return 0;
+        }
+    }
+    // The path cannot be resolved (it vanished, or a link dangles): clean it lexically.
+    if (snprintf(output, PATH_MAX, "%s", joined) >= PATH_MAX)
+    {
+        return -1;
+    }
+    return normalize_in_place(output);
 }
 
 /// @brief Merges unchanged ownership components with the latest map entry.
+///
+/// Reads the map with pread() into fixed buffers: no stdio, no heap, which
+/// an interposer loaded into arbitrary programs must not rely on.
 /// @param descriptor Locked ownership-map descriptor.
 /// @param path Normalized in-chroot path.
 /// @param owner UID requested by the intercepted call ((uid_t)-1 keeps the old one).
@@ -253,56 +299,76 @@ static int merge_previous_ownership(int descriptor, const char *path, uid_t owne
         return 0;
     }
 
-    const int duplicate = dup(descriptor);
-    if (duplicate < 0)
+    char chunk[1024];
+    char line[PATH_MAX + 64];
+    size_t line_length = 0;
+    int overlong = 0;
+    off_t offset = 0;
+    for (;;)
     {
-        return -1;
+        const ssize_t count = pread(descriptor, chunk, sizeof(chunk), offset);
+        if (count < 0 && errno == EINTR)
+        {
+            continue;
+        }
+        if (count < 0)
+        {
+            return -1;
+        }
+        if (count == 0)
+        {
+            return 0; // a last line without newline was cut by a failed write: ignore it
+        }
+        offset += count;
+        for (ssize_t index = 0; index < count; ++index)
+        {
+            const char character = chunk[index];
+            if (character != '\n')
+            {
+                if (line_length + 1 < sizeof(line))
+                {
+                    line[line_length++] = character;
+                }
+                else
+                {
+                    overlong = 1;
+                }
+                continue;
+            }
+            line[line_length] = '\0';
+            const int usable = !overlong;
+            line_length = 0;
+            overlong = 0;
+            char *uid_text = usable ? strchr(line, '\t') : NULL;
+            if (uid_text == NULL)
+            {
+                continue;
+            }
+            *uid_text++ = '\0';
+            char *gid_text = strchr(uid_text, '\t');
+            if (gid_text == NULL)
+            {
+                continue;
+            }
+            *gid_text++ = '\0';
+            unsigned long parsed_uid = 0;
+            unsigned long parsed_gid = 0;
+            if (strcmp(line, path) != 0 ||
+                parse_id(uid_text, "", (unsigned long)(uid_t)-1 - 1, &parsed_uid) != 0 ||
+                parse_id(gid_text, "", (unsigned long)(gid_t)-1 - 1, &parsed_gid) != 0)
+            {
+                continue;
+            }
+            if (owner == (uid_t)-1)
+            {
+                *resolved_owner = (uid_t)parsed_uid;
+            }
+            if (group == (gid_t)-1)
+            {
+                *resolved_group = (gid_t)parsed_gid;
+            }
+        }
     }
-    FILE *input = fdopen(duplicate, "r");
-    if (input == NULL)
-    {
-        close(duplicate);
-        return -1;
-    }
-
-    char line[PATH_MAX + 128];
-    while (fgets(line, sizeof(line), input) != NULL)
-    {
-        char *uid_text = strchr(line, '\t');
-        if (uid_text == NULL)
-        {
-            continue;
-        }
-        *uid_text++ = '\0';
-        char *gid_text = strchr(uid_text, '\t');
-        if (gid_text == NULL)
-        {
-            continue;
-        }
-        *gid_text++ = '\0';
-        if (strcmp(line, path) != 0)
-        {
-            continue;
-        }
-
-        unsigned long parsed_uid = 0;
-        unsigned long parsed_gid = 0;
-        if (parse_id(uid_text, "", &parsed_uid) != 0 || parse_id(gid_text, "\n", &parsed_gid) != 0)
-        {
-            continue;
-        }
-        if (owner == (uid_t)-1)
-        {
-            *resolved_owner = (uid_t)parsed_uid;
-        }
-        if (group == (gid_t)-1)
-        {
-            *resolved_group = (gid_t)parsed_gid;
-        }
-    }
-    const int read_error = ferror(input);
-    fclose(input);
-    return read_error ? -1 : 0;
 }
 
 /// @brief Appends a complete ownership update to the configured host-bound map.
@@ -328,7 +394,12 @@ static int record_ownership(const char *path, uid_t owner, gid_t group)
         return -1;
     }
     int status = -1;
-    if (flock(descriptor, LOCK_EX) != 0)
+    int locked = 0;
+    do
+    {
+        locked = flock(descriptor, LOCK_EX);
+    } while (locked != 0 && errno == EINTR);
+    if (locked != 0)
     {
         goto cleanup;
     }
@@ -366,6 +437,24 @@ static void record_resolved_path(const char *path, uid_t owner, gid_t group)
     }
 }
 
+/// @brief Tells whether an ownership call leaves something to record.
+///
+/// Path resolution costs syscalls and stack; it is skipped when no map is
+/// configured, nothing is changed, or the call failed for a reason the shim
+/// does not emulate.
+/// @param result Result returned by libc.
+/// @param call_errno errno right after the libc call.
+/// @param owner Requested UID.
+/// @param group Requested GID.
+/// @return Nonzero when the path should be resolved and recorded.
+static int wants_record(int result, int call_errno, uid_t owner, gid_t group)
+{
+    const char *log_path = getenv("ALFS_OWNERSHIP_LOG");
+    return log_path != NULL && log_path[0] != '\0' &&
+           (owner != (uid_t)-1 || group != (gid_t)-1) &&
+           (result == 0 || call_errno == EINVAL || call_errno == EPERM);
+}
+
 /// @brief Applies the rootless emulation to a libc result and records successful updates.
 /// @param result Result returned by libc.
 /// @param call_errno errno right after the libc call.
@@ -380,7 +469,10 @@ static int finish_ownership_call(int result, int call_errno, int entry_errno, co
 {
     if (result == 0 || call_errno == EINVAL || call_errno == EPERM)
     {
-        record_resolved_path(path, owner, group);
+        if (path != NULL)
+        {
+            record_resolved_path(path, owner, group);
+        }
         errno = entry_errno;
         return 0;
     }
@@ -410,18 +502,16 @@ ALFS_EXPORT int chown(const char *path, uid_t owner, gid_t group)
     const int result = symbol.function(path, owner, group);
     const int call_errno = errno;
 
-    char normalized[PATH_MAX];
+    if (!wants_record(result, call_errno, owner, group))
+    {
+        return finish_ownership_call(result, call_errno, entry_errno, NULL, owner, group);
+    }
     char resolved[PATH_MAX];
-    const char *record_path = path;
-    if (realpath(path, resolved) != NULL)
+    if (resolve_changed_path(path, AT_FDCWD, 1, resolved) != 0)
     {
-        record_path = resolved;
+        resolved[0] = '\0';
     }
-    if (resolve_at_path(record_path, AT_FDCWD, normalized, sizeof(normalized)) != 0)
-    {
-        normalized[0] = '\0';
-    }
-    return finish_ownership_call(result, call_errno, entry_errno, normalized, owner, group);
+    return finish_ownership_call(result, call_errno, entry_errno, resolved, owner, group);
 }
 
 /// @brief Intercepts descriptor-based ownership changes and resolves the descriptor path.
@@ -446,6 +536,10 @@ ALFS_EXPORT int fchown(int descriptor, uid_t owner, gid_t group)
     const int result = symbol.function(descriptor, owner, group);
     const int call_errno = errno;
 
+    if (!wants_record(result, call_errno, owner, group))
+    {
+        return finish_ownership_call(result, call_errno, entry_errno, NULL, owner, group);
+    }
     char path[PATH_MAX];
     if (descriptor_path(descriptor, path, sizeof(path)) != 0)
     {
@@ -476,8 +570,12 @@ ALFS_EXPORT int lchown(const char *path, uid_t owner, gid_t group)
     const int result = symbol.function(path, owner, group);
     const int call_errno = errno;
 
+    if (!wants_record(result, call_errno, owner, group))
+    {
+        return finish_ownership_call(result, call_errno, entry_errno, NULL, owner, group);
+    }
     char path_buffer[PATH_MAX];
-    if (resolve_at_path(path, AT_FDCWD, path_buffer, sizeof(path_buffer)) != 0)
+    if (resolve_changed_path(path, AT_FDCWD, 0, path_buffer) != 0)
     {
         path_buffer[0] = '\0';
     }
@@ -508,6 +606,10 @@ ALFS_EXPORT int fchownat(int directory, const char *path, uid_t owner, gid_t gro
     const int result = symbol.function(directory, path, owner, group, flags);
     const int call_errno = errno;
 
+    if (!wants_record(result, call_errno, owner, group))
+    {
+        return finish_ownership_call(result, call_errno, entry_errno, NULL, owner, group);
+    }
     char path_buffer[PATH_MAX];
     const int empty_path = path[0] == '\0' && (flags & AT_EMPTY_PATH) != 0;
     if (empty_path)
@@ -517,18 +619,10 @@ ALFS_EXPORT int fchownat(int directory, const char *path, uid_t owner, gid_t gro
             path_buffer[0] = '\0';
         }
     }
-    else if (resolve_at_path(path, directory, path_buffer, sizeof(path_buffer)) != 0)
+    else if (resolve_changed_path(path, directory, (flags & AT_SYMLINK_NOFOLLOW) == 0,
+                                  path_buffer) != 0)
     {
         path_buffer[0] = '\0';
-    }
-    else if ((flags & AT_SYMLINK_NOFOLLOW) == 0)
-    {
-        char real_path[PATH_MAX];
-        if (realpath(path_buffer, real_path) != NULL &&
-            normalize_absolute_path(real_path, path_buffer, sizeof(path_buffer)) != 0)
-        {
-            path_buffer[0] = '\0';
-        }
     }
     return finish_ownership_call(result, call_errno, entry_errno, path_buffer, owner, group);
 }

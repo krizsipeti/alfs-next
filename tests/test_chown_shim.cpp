@@ -144,6 +144,39 @@ void test_direct_calls(const fs::path &shim, const fs::path &root)
     require(read_lines(log).back() == record(file, 42, 43),
             "fchownat with AT_EMPTY_PATH must record the descriptor's path");
 
+    // ".." after a symbolic link is resolved after the link, as the kernel does:
+    // root/dirlink -> root/real/inner, so dirlink/../file is root/real/file.
+    const auto shim_lchown = reinterpret_cast<ChownFunction>(dlsym(handle, "lchown"));
+    require(shim_lchown != nullptr, "the shim must export lchown");
+    fs::create_directories(root / "real" / "inner");
+    std::ofstream(root / "real" / "file") << "y";
+    fs::create_symlink(root / "real" / "inner", root / "dirlink");
+    require(shim_fchownat(AT_FDCWD, (root / "dirlink" / ".." / "file").c_str(), 5, 6, 0) == 0,
+            "fchownat through link/.. must succeed");
+    require(read_lines(log).back() == record(root / "real" / "file", 5, 6),
+            "fchownat must record the file below the link's target parent");
+    require(shim_lchown((root / "dirlink" / ".." / "file").c_str(), 7, 8) == 0,
+            "lchown through link/.. must succeed");
+    require(read_lines(log).back() == record(root / "real" / "file", 7, 8),
+            "lchown must resolve the directory part through the link");
+    // No-follow on the link itself records the link, not its target.
+    require(shim_fchownat(AT_FDCWD, (root / "dirlink").c_str(), 9, 10, AT_SYMLINK_NOFOLLOW) == 0,
+            "fchownat AT_SYMLINK_NOFOLLOW must succeed");
+    require(read_lines(log).back() == record(root / "dirlink", 9, 10),
+            "AT_SYMLINK_NOFOLLOW must record the link itself");
+
+    // A recorded ID that does not fit uid_t, or an overlong line, is ignored
+    // when a partial update merges the previous entry.
+    {
+        std::ofstream append(log, std::ios::app);
+        append << (root / "real" / "file").string() << "\t99999999999\t11\n";
+        append << std::string(10000, 'x') << "\t1\t1\n";
+    }
+    require(shim_chown((root / "real" / "file").c_str(), static_cast<uid_t>(-1), 12) == 0,
+            "group-only chown after a bad entry must succeed");
+    require(read_lines(log).back() == record(root / "real" / "file", 7, 12),
+            "an out-of-range UID must not replace the recorded owner");
+
     // Without a log path nothing is written.
     unsetenv("ALFS_OWNERSHIP_LOG");
     const std::size_t final_size = read_lines(log).size();

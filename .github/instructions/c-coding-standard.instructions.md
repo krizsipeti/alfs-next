@@ -30,10 +30,11 @@ C code in this project is limited to small `LD_PRELOAD` libraries that run insid
 - **Resolve symbols safely:** Convert `void *` from `dlsym` to function pointers through a `union` (ISO C forbids the direct cast) and fail with `errno = ENOSYS` when the symbol is missing.
 
 ## 4. Memory, Strings, and I/O
-- **No dynamic allocation in interposed paths** when a bounded stack buffer suffices (`PATH_MAX`-sized buffers). Never use VLAs or `alloca`.
+- **No dynamic allocation in interposed paths:** no `malloc`, and no stdio streams (`fopen`/`fdopen` allocate); read files with `pread`/`read` into fixed buffers. Keep stack use small (a few `PATH_MAX` buffers, no `PATH_MAX`-sized index arrays): threads may have small stacks. Never use VLAs or `alloca`.
 - **Bounded string handling only:** `snprintf` with truncation checks, `memcpy` with explicit lengths. Never use `strcpy`, `strcat`, `sprintf`, `gets`, or `strtok` (use `strtok_r`).
-- **Numbers:** Parse with `strtoul`/`strtol` and check both the end pointer and the range; never use `atoi`.
-- **File descriptors:** Open with `O_CLOEXEC`; close every descriptor on every path (single cleanup label `goto cleanup;` is allowed for multi-resource functions). Retry `write` on `EINTR` and handle short writes.
+- **Numbers:** Parse digits by hand (see section 3: no `strtoul`/`strtol`), check the terminator, and bound the value by the target type (an ID must fit `uid_t`/`gid_t` and must not be `(uid_t)-1`); never use `atoi`.
+- **File descriptors:** Open with `O_CLOEXEC`; close every descriptor on every path (single cleanup label `goto cleanup;` is allowed for multi-resource functions). Retry `write`, `pread`, and `flock` on `EINTR` and handle short writes.
+- **Path resolution:** Record the path the kernel changed. A followed path is resolved with `realpath()`; a no-follow path (`lchown`, `AT_SYMLINK_NOFOLLOW`) resolves only its directory part and appends the last component. Never collapse `..` lexically before resolving: after a symbolic link, `..` is the parent of the link's target. Lexical cleanup is only the fallback when `realpath()` fails. Descriptor paths ending in ` (deleted)` are not recorded. Resolve nothing when no map is configured, nothing changes, or the call failed for a reason that is not emulated.
 - **Path handling:** Treat paths as untrusted: reject embedded tab/newline characters before writing to tab-separated logs, and check every `snprintf`/`readlink` result for truncation.
 - **Integer conversions:** Cast explicitly between signed and unsigned types (`(size_t)length`) only after checking for negative values.
 
@@ -42,4 +43,4 @@ C code in this project is limited to small `LD_PRELOAD` libraries that run insid
 - Start each file with a block comment describing what is interposed, why, and which environment variables it reads (e.g., `ALFS_OWNERSHIP_LOG`).
 
 ## 6. Testing
-- `tests/test_chown_shim.cpp` calls the built library through `dlopen` (exact `errno`, emulated `EPERM`, partial updates, `AT_EMPTY_PATH`, no recording without a log, hidden helpers) and through real `LD_PRELOAD` of coreutils `chown` (symlink following and `-h`). Extend it for every behavior change.
+- `tests/test_chown_shim.cpp` calls the built library through `dlopen` (exact `errno`, emulated `EPERM`, partial updates, `AT_EMPTY_PATH`, `..` after a symbolic link for `fchownat` and `lchown`, `AT_SYMLINK_NOFOLLOW` recording the link, out-of-range IDs and overlong lines ignored when merging, no recording without a log, hidden helpers) and through real `LD_PRELOAD` of coreutils `chown` (symlink following and `-h`). Extend it for every behavior change.
