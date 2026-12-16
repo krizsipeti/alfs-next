@@ -124,6 +124,8 @@ int main()
     require((staged_points == std::vector<std::string>{"/boot", "/boot/efi", "/opt/my apps"}),
             "system submounts get layers, parents first; home, var/tmp, sources, "
             "and pseudo filesystems do not");
+    require(overlay_submount_points("/mnt/lfs/", "/mnt/lfs/sources", mountinfo) == staged_points,
+            "a rootfs path with a trailing slash finds the same submounts");
     const std::vector<std::string> live_points =
         overlay_submount_points("/", "/var/tmp/alfs-sources", mountinfo);
     require(std::find(live_points.begin(), live_points.end(), "/proc") == live_points.end() &&
@@ -260,6 +262,62 @@ int main()
 
     staging.discard();
     require(!fs::exists(base), "discard removes layers and journal");
+
+    {
+        // Nested submounts: the /usr layer must not merge into /usr/local, which
+        // has a layer of its own, and an opaque directory must not delete
+        // skipped paths (alfs-next state, other layers' mount points).
+        const fs::path nested_rootfs = root / "nested-rootfs";
+        write_file(nested_rootfs / "usr/local/keep", "local\n");
+        write_file(nested_rootfs / "var/lib/alfs/installed.json", "{}\n");
+        write_file(nested_rootfs / "var/old", "old\n");
+        OverlayStaging nested(overlay_staging_directory(nested_rootfs, "blfs:nested"),
+                              nested_rootfs, {"/usr", "/usr/local"});
+        nested.reset_layers();
+        const std::vector<OverlayMount> layers = nested.mounts();
+        require(layers.size() == 3 && layers[1].destination == "/usr" &&
+                    layers[2].destination == "/usr/local",
+                "a layer per nested submount");
+        write_file(layers[1].upper / "bin/tool", "tool\n");
+        write_file(layers[1].upper / "local/stray", "belongs to the /usr/local layer\n");
+        write_file(layers[2].upper / "lib/library", "library\n");
+        write_file(layers[0].upper / "var/new", "new\n");
+        const bool opaque =
+            ::setxattr((layers[0].upper / "var").c_str(), "user.overlay.opaque", "y", 1, 0) == 0;
+        fs::create_directories(layers[0].upper / "opt/tagged");
+        const bool tagged = ::setxattr((layers[0].upper / "opt/tagged").c_str(), "user.alfs.tag",
+                                       "kept", 4, 0) == 0;
+
+        const std::vector<MergedEntry> nested_merged = nested.merge();
+        require(read_file(nested_rootfs / "usr/bin/tool") == "tool\n" &&
+                    read_file(nested_rootfs / "usr/local/lib/library") == "library\n",
+                "each layer merges into its own submount");
+        require(!fs::exists(nested_rootfs / "usr/local/stray") &&
+                    !find(nested_merged, "/usr/local/stray"),
+                "a parent submount layer skips nested submounts");
+        require(fs::exists(nested_rootfs / "usr/local/keep"), "nested submount content is kept");
+        if (opaque)
+        {
+            require(!fs::exists(nested_rootfs / "var/old") &&
+                        read_file(nested_rootfs / "var/new") == "new\n",
+                    "an opaque directory hides what it replaced");
+            require(fs::exists(nested_rootfs / "var/lib/alfs/installed.json"),
+                    "an opaque directory never deletes alfs-next state");
+        }
+        else
+        {
+            std::cout << "[SKIP] opaque-directory checks need user xattrs here\n";
+        }
+        if (tagged)
+        {
+            char value[8] = {};
+            require(::getxattr((nested_rootfs / "opt/tagged").c_str(), "user.alfs.tag", value,
+                               sizeof(value)) == 4 &&
+                        std::string(value, 4) == "kept",
+                    "a merged new directory keeps its extended attributes");
+        }
+        nested.discard();
+    }
 
     // Overlay work directories are created mode 000 by the kernel.
     fs::create_directories(root / "locked/work/work");

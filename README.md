@@ -1543,7 +1543,12 @@ temporary file renamed over the old one, hard links stay hard links, and the
 target file system is flushed (`syncfs`) before `deploy` ends, so the stick
 can be unmounted right away. The owners recorded while building
 (`logs/ownership-map.tsv`, `--logs`) are applied, everything else belongs to
-root, which is why `deploy` needs root unless `--dry-run` is given. It leaves
+root, which is why `deploy` needs root unless `--dry-run` is given. The mode
+is set again after every owner change, so set-user-ID programs (`sudo`,
+`passwd`) keep their bits, and extended attributes such as the file
+capabilities of `ping` are copied after it. A rootfs directory `deploy`
+cannot read stops it with an error rather than being treated as empty (which
+`--delete` would turn into deleting the target's copy). It leaves
 out `sources/`, the contents of `/tmp`, and alfs-next's lock and overlay
 journal; `/var/lib/alfs` comes along, so `add --live` works on the booted
 target. It refuses `/`, a target inside or around the rootfs, and a non-empty

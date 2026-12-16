@@ -151,4 +151,30 @@ private:
 /// @param path Tree to remove; a missing path is not an error.
 /// @throws std::runtime_error If the tree cannot be removed.
 void remove_tree_forcibly(const std::filesystem::path &path);
+
+/// @brief Copies the extended attributes of one entry to another (overlay bookkeeping excluded).
+///
+/// @details Symbolic links are not followed. Attributes the destination
+/// already has with the same value are left alone; ones the caller may not
+/// set (`security.capability` without CAP_SETFCAP) or the filesystem does
+/// not support are skipped. Call it after any chown: the kernel drops
+/// `security.capability` when an owner is set.
+///
+/// @param source Entry to read the attributes from.
+/// @param destination Entry to give them to.
+/// @throws None.
+void copy_extended_attributes(const std::filesystem::path &source,
+                              const std::filesystem::path &destination) noexcept;
+
+/// @brief Returns a temporary path next to @p destination for an atomic replace.
+///
+/// @details `<prefix><name>` in the same directory, or `<prefix>tmp-<pid>`
+/// when that name would exceed `NAME_MAX`.
+///
+/// @param destination Path to be replaced.
+/// @param prefix Hidden prefix such as `.alfs-merge-`.
+/// @return Temporary path in the same directory.
+/// @throws None.
+[[nodiscard]] std::filesystem::path sibling_temporary_path(const std::filesystem::path &destination,
+                                                           std::string_view prefix);
 } // namespace alfs::runner

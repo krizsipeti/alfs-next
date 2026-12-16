@@ -1,5 +1,6 @@
 #include "alfs/runner/RootfsDeploy.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -8,8 +9,10 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -185,6 +188,97 @@ void test_deploy(const fs::path &root)
     assert(retyped.removed == 1 &&
            read_file(target / "usr" / "bin" / "tool-link" / "inner") == "now a directory");
 }
+
+/// @brief Returns the permission bits of a path.
+/// @param path Path to inspect.
+/// @return `st_mode & 07777`.
+/// @throws None.
+unsigned mode_of(const fs::path &path)
+{
+    struct stat info{};
+    ::lstat(path.c_str(), &info);
+    return info.st_mode & 07777U;
+}
+
+/// @brief Checks set-user-ID bits, extended attributes, unreadable directories, and long names.
+/// @param root Scratch directory.
+/// @throws None.
+void test_deploy_metadata(const fs::path &root)
+{
+    const fs::path rootfs = root / "meta-rootfs";
+    const fs::path target = root / "meta-target";
+    write_file(rootfs / "etc" / "passwd", "root:x:0:0::/root:/bin/bash\n");
+    write_file(rootfs / "usr" / "bin" / "su-tool", "#!/bin/sh\n");
+    ::chmod((rootfs / "usr" / "bin" / "su-tool").c_str(), 04755);
+    const std::string long_name(250, 'n');
+    write_file(rootfs / "usr" / "share" / long_name, "long\n");
+    const bool tagged = ::setxattr((rootfs / "usr" / "bin" / "su-tool").c_str(), "user.alfs.tag",
+                                   "kept", 4, 0) == 0;
+    fs::create_directories(target);
+
+    alfs::runner::DeployOptions options;
+    options.rootfs = rootfs;
+    options.target = target;
+    options.log_dir = root / "meta-logs";
+    options.default_uid = ::getuid();
+    options.default_gid = ::getgid();
+    options.force = true;
+    (void)alfs::runner::deploy_rootfs(options);
+    const fs::path tool = target / "usr" / "bin" / "su-tool";
+    assert(mode_of(tool) == 04755);
+    assert(read_file(target / "usr" / "share" / long_name) == "long\n");
+    if (tagged)
+    {
+        char value[8] = {};
+        assert(::getxattr(tool.c_str(), "user.alfs.tag", value, sizeof(value)) == 4 &&
+               std::string(value, 4) == "kept");
+    }
+
+    // chown clears set-user-ID; a redeploy that fixes the owner of an unchanged
+    // file must restore the bit even though the modes looked equal before.
+    std::vector<gid_t> groups(static_cast<std::size_t>(std::max(::getgroups(0, nullptr), 0)));
+    groups.resize(static_cast<std::size_t>(
+        std::max(::getgroups(static_cast<int>(groups.size()), groups.data()), 0)));
+    const auto other = std::find_if(groups.begin(), groups.end(),
+                                    [](gid_t group) { return group != ::getgid(); });
+    if (other != groups.end() && ::lchown(tool.c_str(), ::getuid(), *other) == 0 &&
+        ::chmod(tool.c_str(), 04755) == 0 && mode_of(tool) == 04755)
+    {
+        const auto redeploy = alfs::runner::deploy_rootfs(options);
+        assert(redeploy.copied_files == 0);
+        struct stat info{};
+        ::lstat(tool.c_str(), &info);
+        assert(info.st_gid == ::getgid());
+        assert(mode_of(tool) == 04755);
+    }
+    else
+    {
+        std::cout << "[SKIP] set-user-ID redeploy check needs a supplementary group\n";
+    }
+
+    // An unreadable rootfs directory must fail the deployment, not empty the
+    // matching target directory under --delete.
+    write_file(rootfs / "opt" / "secret" / "data", "secret\n");
+    (void)alfs::runner::deploy_rootfs(options);
+    assert(fs::exists(target / "opt" / "secret" / "data"));
+    if (::geteuid() != 0)
+    {
+        ::chmod((rootfs / "opt" / "secret").c_str(), 0);
+        options.remove_extra = true;
+        bool failed = false;
+        try
+        {
+            (void)alfs::runner::deploy_rootfs(options);
+        }
+        catch (const std::runtime_error &)
+        {
+            failed = true;
+        }
+        ::chmod((rootfs / "opt" / "secret").c_str(), 0755);
+        assert(failed);
+        assert(fs::exists(target / "opt" / "secret" / "data"));
+    }
+}
 } // namespace
 
 /// @brief Verifies deploying a staged rootfs onto a mounted target.
@@ -201,6 +295,7 @@ int main()
     test_excludes();
     test_target_checks(root);
     test_deploy(root);
+    test_deploy_metadata(root);
     fs::remove_all(root);
     std::cout << "All rootfs deploy tests passed!\n";
     return 0;

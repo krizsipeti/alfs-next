@@ -1,5 +1,7 @@
 #include "alfs/runner/RootfsDeploy.hpp"
 
+#include "alfs/runner/OverlayTracking.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -26,9 +28,9 @@ namespace
 /// @param what What failed, with the path.
 /// @return Message such as `Unable to write /x: No space left on device`.
 /// @throws None.
-std::string system_error_text(const std::string &what)
+std::string system_error_text(const std::string &what, int error = 0)
 {
-    return what + ": " + std::generic_category().message(errno);
+    return what + ": " + std::generic_category().message(error != 0 ? error : errno);
 }
 
 /// @brief Reads the status of a path without following a final symbolic link.
@@ -54,33 +56,43 @@ bool same_time(const struct timespec &left, const struct timespec &right)
 /// @brief Copies the data of one open file to another.
 /// @param source Readable descriptor.
 /// @param destination Writable descriptor.
-/// @return True when everything was copied.
+/// @return 0 when everything was copied, else the `errno` of the failure.
 /// @throws None.
-bool copy_data(int source, int destination)
+int copy_data(int source, int destination)
 {
     std::vector<char> buffer(std::size_t{1} << 20U);
     while (true)
     {
         const ssize_t got = ::read(source, buffer.data(), buffer.size());
         if (got == 0)
-            return true;
+            return 0;
         if (got < 0)
-            return false;
+        {
+            if (errno == EINTR)
+                continue;
+            return errno;
+        }
         for (ssize_t written = 0; written < got;)
         {
             const ssize_t put = ::write(destination, buffer.data() + written,
                                         static_cast<std::size_t>(got - written));
+            if (put < 0 && errno == EINTR)
+                continue;
             if (put <= 0)
-                return false;
+                return put < 0 ? errno : EIO;
             written += put;
         }
     }
 }
 
 /// @brief Lists the names in a directory, sorted.
+///
+/// @details Fails instead of returning a partial list: with `--delete` an
+/// unreadable rootfs directory would otherwise empty its target directory.
+///
 /// @param directory Directory to read.
-/// @return Entry names; empty when the directory cannot be read.
-/// @throws None.
+/// @return Entry names.
+/// @throws std::runtime_error If the directory cannot be read.
 std::vector<std::string> sorted_names(const std::filesystem::path &directory)
 {
     std::vector<std::string> names;
@@ -88,6 +100,9 @@ std::vector<std::string> sorted_names(const std::filesystem::path &directory)
     for (std::filesystem::directory_iterator entries(directory, error), end;
          !error && entries != end; entries.increment(error))
         names.push_back(entries->path().filename().string());
+    if (error)
+        throw std::runtime_error("Unable to read the directory " + directory.string() + ": " +
+                                 error.message());
     std::ranges::sort(names);
     return names;
 }
@@ -158,15 +173,21 @@ private:
             return;
         const bool link = S_ISLNK(source.st_mode);
         const auto [uid, gid] = owner_of(relative);
-        // chown clears set-user-ID bits, so it comes before chmod.
-        if (options_.apply_owners && (current.st_uid != uid || current.st_gid != gid) &&
-            ::lchown(path.c_str(), uid, gid) != 0)
-            throw std::runtime_error(
-                system_error_text("Unable to set the owner of " + path.string()));
-        if (!link && (current.st_mode & 07777U) != (source.st_mode & 07777U) &&
+        // chown clears set-user-ID and set-group-ID bits and security.capability,
+        // so the mode and the extended attributes come after it.
+        bool chowned = false;
+        if (options_.apply_owners && (current.st_uid != uid || current.st_gid != gid))
+        {
+            if (::lchown(path.c_str(), uid, gid) != 0)
+                throw std::runtime_error(
+                    system_error_text("Unable to set the owner of " + path.string()));
+            chowned = true;
+        }
+        if (!link && (chowned || (current.st_mode & 07777U) != (source.st_mode & 07777U)) &&
             ::chmod(path.c_str(), source.st_mode & 07777U) != 0)
             throw std::runtime_error(
                 system_error_text("Unable to set the mode of " + path.string()));
+        copy_extended_attributes(options_.rootfs / relative, path);
         if (!same_time(current.st_mtim, source.st_mtim))
         {
             const std::array<struct timespec, 2> times{source.st_atim, source.st_mtim};
@@ -327,8 +348,7 @@ private:
     {
         const std::filesystem::path from = options_.rootfs / relative;
         const std::filesystem::path path = options_.target / relative;
-        const std::filesystem::path temporary =
-            path.parent_path() / (".alfs-deploy-" + path.filename().string());
+        const std::filesystem::path temporary = sibling_temporary_path(path, ".alfs-deploy-");
         const int input = ::open(from.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         if (input < 0)
             throw std::runtime_error(system_error_text("Unable to read " + from.string()));
@@ -336,20 +356,27 @@ private:
             ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
         if (output < 0)
         {
+            const int open_error = errno;
             ::close(input);
-            throw std::runtime_error(system_error_text("Unable to write " + temporary.string()));
+            throw std::runtime_error(
+                system_error_text("Unable to write " + temporary.string(), open_error));
         }
-        const bool copied = copy_data(input, output);
+        int copy_error = copy_data(input, output);
         ::close(input);
-        if (::close(output) != 0 || !copied)
+        if (::close(output) != 0 && copy_error == 0)
+            copy_error = errno;
+        if (copy_error != 0)
         {
             ::unlink(temporary.c_str());
-            throw std::runtime_error(system_error_text("Unable to write " + path.string()));
+            throw std::runtime_error(
+                system_error_text("Unable to write " + path.string(), copy_error));
         }
         if (::rename(temporary.c_str(), path.c_str()) != 0)
         {
+            const int rename_error = errno;
             ::unlink(temporary.c_str());
-            throw std::runtime_error(system_error_text("Unable to replace " + path.string()));
+            throw std::runtime_error(
+                system_error_text("Unable to replace " + path.string(), rename_error));
         }
         apply_metadata(relative, source);
     }
@@ -395,11 +422,11 @@ private:
         if (directory < 0)
             throw std::runtime_error(
                 system_error_text("Unable to open " + options_.target.string()));
-        const bool synced = ::syncfs(directory) == 0;
+        const int sync_error = ::syncfs(directory) == 0 ? 0 : errno;
         ::close(directory);
-        if (!synced)
+        if (sync_error != 0)
             throw std::runtime_error(
-                system_error_text("Unable to flush " + options_.target.string()));
+                system_error_text("Unable to flush " + options_.target.string(), sync_error));
     }
 
     DeployOptions options_;
