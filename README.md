@@ -936,7 +936,13 @@ usual path in the sandbox (`/sources/<name>`, a bind of the RAM or fast disk
 directory), so commands and resumed builds work unchanged; a tree in RAM also
 counts against the memory that `--adaptive-jobs` divides among jobs. Trees
 listed in `keep_build_trees` stay in the sources directory. A failed package
-leaves its tree in place for resuming; the next package removes it. The choice
+leaves its tree in place for resuming; the next package removes it. Each rootfs
+has a tree directory of its own (`/dev/shm/alfs-next-<uid>/rootfs-<hash>`,
+`<build_tree_dir>/alfs-next-trees/rootfs-<hash>`), so builds of different
+rootfs paths never remove each other's trees. These directories are private
+(mode 0700); one that is a symbolic link or belongs to another user stops the
+build, and an explicit `disk` placement whose directory does not exist (an
+unmounted disk) is an error. The choice
 and its reason go to the console (`[TREE]`) and the package log. In the menu it
 is the "Build tree placement" selector under Build Trees on Settings -> Build &
 Optimization:

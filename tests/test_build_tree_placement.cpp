@@ -8,6 +8,8 @@
 #include <iostream>
 #include <string>
 
+#include <unistd.h>
+
 namespace
 {
 using alfs::runner::BuildTreeLocation;
@@ -150,6 +152,20 @@ void test_measurements()
 /// @throws None.
 int main()
 {
+    {
+        // The tree directory key: stable, per rootfs path, trailing slash ignored.
+        const std::string key = alfs::runner::rootfs_tree_key("/mnt/lfs");
+        assert(key.starts_with("rootfs-") && key.size() == 23);
+        assert(key == alfs::runner::rootfs_tree_key("/mnt/lfs/"));
+        assert(key == alfs::runner::rootfs_tree_key("/mnt/./lfs"));
+        assert(key != alfs::runner::rootfs_tree_key("/mnt/lfs2"));
+        assert(alfs::runner::ram_build_tree_directory("/dev/shm", "/mnt/lfs") ==
+               std::filesystem::path("/dev/shm") /
+                   ("alfs-next-" + std::to_string(::geteuid())) / key);
+        assert(alfs::runner::disk_build_tree_directory("/fast", "/mnt/lfs") ==
+               std::filesystem::path("/fast/alfs-next-trees") / key);
+    }
+
     test_names();
     test_estimate();
     test_choice();

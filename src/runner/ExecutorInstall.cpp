@@ -235,8 +235,8 @@ std::vector<std::filesystem::path> subdirectories(const std::filesystem::path &d
 std::filesystem::path extract_into_own_directory(const std::filesystem::path &archive_path,
                                                  const std::filesystem::path &tree)
 {
+    remove_tree_forcibly(tree);
     std::error_code error;
-    std::filesystem::remove_all(tree, error);
     if (!std::filesystem::create_directory(tree, error) && error)
         throw std::runtime_error("Unable to create source tree " + tree.string() + ": " +
                                  error.message());
@@ -271,12 +271,15 @@ std::filesystem::path extract_fresh_source_tree(const std::filesystem::path &sou
 {
     for (const std::filesystem::path &stale_directory : subdirectories(sources_dir))
     {
-        std::error_code remove_error;
-        std::filesystem::remove_all(stale_directory, remove_error);
-        if (remove_error)
+        try
+        {
+            // Trees may hold read-only directories (Go module caches, test fixtures).
+            remove_tree_forcibly(stale_directory);
+        }
+        catch (const std::exception &remove_error)
         {
             throw std::runtime_error("Unable to remove stale source tree " +
-                                     stale_directory.string() + ": " + remove_error.message());
+                                     stale_directory.string() + ": " + remove_error.what());
         }
     }
 

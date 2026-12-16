@@ -392,6 +392,8 @@ private:
     std::optional<OptimizationPolicy> optimization_policy_;
     /// @brief Whether the sources directory and fast disk were benchmarked (auto placement).
     mutable bool tree_storage_measured_ = false;
+    /// @brief Whether the missing fast disk directory was already reported.
+    mutable bool fast_disk_missing_reported_ = false;
     mutable std::optional<StorageSpeed> sources_speed_;
     mutable std::optional<StorageSpeed> disk_speed_;
     std::string effective_test_level_;

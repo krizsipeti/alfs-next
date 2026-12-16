@@ -1,13 +1,17 @@
 #include "alfs/runner/BuildTreePlacement.hpp"
 
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <vector>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace alfs::runner
@@ -295,5 +299,57 @@ PlacementDecision choose_build_tree_location(const PlacementInputs &inputs)
         reason += (reason.empty() ? "" : "; ") + problem;
     }
     return {.location = BuildTreeLocation::Sources, .reason = reason + "; built in sources"};
+}
+std::string rootfs_tree_key(const std::filesystem::path &rootfs)
+{
+    std::error_code error;
+    std::filesystem::path absolute = std::filesystem::absolute(rootfs, error);
+    if (error)
+        absolute = rootfs;
+    std::string text = absolute.lexically_normal().string();
+    while (text.size() > 1 && text.back() == '/')
+        text.pop_back();
+    // FNV-1a: stable across runs and builds, unlike std::hash.
+    std::uint64_t hash = 0xcbf29ce484222325ULL;
+    for (const char character : text)
+    {
+        hash ^= static_cast<unsigned char>(character);
+        hash *= 0x100000001b3ULL;
+    }
+    std::array<char, 17> digits{};
+    std::snprintf(digits.data(), digits.size(), "%016llx", static_cast<unsigned long long>(hash));
+    return "rootfs-" + std::string(digits.data());
+}
+
+std::filesystem::path ram_build_tree_directory(const std::filesystem::path &ram_tree_dir,
+                                               const std::filesystem::path &rootfs)
+{
+    return ram_tree_dir / ("alfs-next-" + std::to_string(::geteuid())) / rootfs_tree_key(rootfs);
+}
+
+std::filesystem::path disk_build_tree_directory(const std::filesystem::path &build_tree_dir,
+                                                const std::filesystem::path &rootfs)
+{
+    return build_tree_dir / "alfs-next-trees" / rootfs_tree_key(rootfs);
+}
+
+void ensure_private_directory(const std::filesystem::path &directory)
+{
+    if (::mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST)
+        throw std::runtime_error("Unable to create build tree directory " + directory.string() +
+                                 ": " + std::strerror(errno));
+    struct stat info{};
+    if (::lstat(directory.c_str(), &info) != 0)
+        throw std::runtime_error("Unable to inspect build tree directory " + directory.string() +
+                                 ": " + std::strerror(errno));
+    if (!S_ISDIR(info.st_mode))
+        throw std::runtime_error("Build tree directory " + directory.string() +
+                                 " is not a directory (a symbolic link?); remove it first.");
+    if (info.st_uid != ::geteuid())
+        throw std::runtime_error("Build tree directory " + directory.string() +
+                                 " belongs to another user; remove it first.");
+    if ((info.st_mode & 077U) != 0 && ::chmod(directory.c_str(), 0700) != 0)
+        throw std::runtime_error("Unable to make build tree directory " + directory.string() +
+                                 " private: " + std::strerror(errno));
 }
 } // namespace alfs::runner

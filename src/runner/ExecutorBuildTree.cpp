@@ -1,6 +1,7 @@
 #include "alfs/runner/BuildTreePlacement.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/HostResources.hpp"
+#include "alfs/runner/OverlayTracking.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -22,23 +23,44 @@ namespace alfs::runner
 {
 namespace
 {
-/// @brief Directory of the trees built in RAM.
+/// @brief Directory of the trees built in RAM for this build's rootfs.
 /// @param options Build options.
-/// @return `<ram_tree_dir>/alfs-next-<uid>`.
+/// @return `<ram_tree_dir>/alfs-next-<uid>/rootfs-<key>`.
 /// @throws None.
 std::filesystem::path ram_tree_root(const BuildOptions &options)
 {
-    return options.ram_tree_dir / ("alfs-next-" + std::to_string(::getuid()));
+    return ram_build_tree_directory(options.ram_tree_dir, options.rootfs_dir);
 }
 
-/// @brief Directory of the trees built on the fast disk.
+/// @brief Directory of the trees built on the fast disk for this build's rootfs.
 /// @param options Build options.
-/// @return `<build_tree_dir>/alfs-next-trees`, or empty without a fast disk.
+/// @return `<build_tree_dir>/alfs-next-trees/rootfs-<key>`, or empty without a fast disk.
 /// @throws None.
 std::filesystem::path disk_tree_root(const BuildOptions &options)
 {
-    return options.build_tree_dir.empty() ? std::filesystem::path{}
-                                          : options.build_tree_dir / "alfs-next-trees";
+    return options.build_tree_dir.empty()
+               ? std::filesystem::path{}
+               : disk_build_tree_directory(options.build_tree_dir, options.rootfs_dir);
+}
+
+/// @brief Checks a tree directory and its shared parent before anything in them is used.
+/// @param root Tree directory of this rootfs; nothing happens for an empty path.
+/// @param create Creates both directories when they are missing.
+/// @return Whether @p root exists afterwards.
+/// @throws std::runtime_error If either directory is not private to the caller.
+bool secure_tree_root(const std::filesystem::path &root, bool create)
+{
+    if (root.empty())
+        return false;
+    std::error_code error;
+    const auto parent = root.parent_path();
+    if (!create && !std::filesystem::exists(std::filesystem::symlink_status(parent, error)))
+        return false;
+    ensure_private_directory(parent);
+    if (!create && !std::filesystem::exists(std::filesystem::symlink_status(root, error)))
+        return false;
+    ensure_private_directory(root);
+    return true;
 }
 
 /// @brief Free space of the filesystem holding a directory.
@@ -67,20 +89,31 @@ bool non_empty_directory(const std::filesystem::path &directory)
            !std::filesystem::is_empty(directory, error) && !error;
 }
 
-/// @brief Removes the trees an earlier package left in a tree directory.
-/// @param root RAM or fast disk tree directory; nothing happens when it is missing.
-/// @throws std::runtime_error If a tree cannot be removed.
-void remove_stale_trees(const std::filesystem::path &root)
+/// @brief Removes the trees an earlier package of this rootfs left in a tree directory.
+///
+/// @details Trees may hold read-only directories (Go module caches, test
+/// fixtures), so they are removed forcibly, and the empty mount point the
+/// tree had in the sources directory goes with them.
+///
+/// @param root RAM or fast disk tree directory of this rootfs.
+/// @param sources_dir Sources directory holding the mount points.
+/// @throws std::runtime_error If the directory is not private or a tree cannot be removed.
+void remove_stale_trees(const std::filesystem::path &root, const std::filesystem::path &sources_dir)
 {
-    std::error_code error;
-    if (root.empty() || !std::filesystem::is_directory(root, error))
+    if (!secure_tree_root(root, false))
         return;
-    for (const auto &entry : std::filesystem::directory_iterator(root))
+    std::error_code error;
+    std::filesystem::directory_iterator entries(root, error);
+    if (error)
+        throw std::runtime_error("Unable to read build tree directory " + root.string() + ": " +
+                                 error.message());
+    for (const auto &entry : entries)
     {
-        std::filesystem::remove_all(entry.path(), error);
-        if (error)
-            throw std::runtime_error("Unable to remove stale build tree " + entry.path().string() +
-                                     ": " + error.message());
+        remove_tree_forcibly(entry.path());
+        const auto mount_point = sources_dir / entry.path().filename();
+        if (std::filesystem::is_directory(std::filesystem::symlink_status(mount_point, error)) &&
+            std::filesystem::is_empty(mount_point, error))
+            std::filesystem::remove(mount_point, error);
     }
 }
 
@@ -115,6 +148,22 @@ BuildTreeLocation Executor::PlanRun::decide_build_tree(NodeRun &run) const
     run.ram_tree_kb = 0;
     if (opts_.build_tree_placement == BuildTreePlacement::Sources)
         return BuildTreeLocation::Sources;
+    std::error_code missing_error;
+    if (!opts_.build_tree_dir.empty() &&
+        !std::filesystem::is_directory(opts_.build_tree_dir, missing_error))
+    {
+        // A missing fast disk directory is usually an unmounted disk: say so
+        // instead of quietly treating it as "no fast disk configured".
+        if (opts_.build_tree_placement == BuildTreePlacement::Disk)
+            throw std::runtime_error("The fast disk directory " + opts_.build_tree_dir.string() +
+                                     " does not exist (is the disk mounted?)");
+        if (!fast_disk_missing_reported_)
+        {
+            fast_disk_missing_reported_ = true;
+            std::cout << "[TREE] Fast disk directory " << opts_.build_tree_dir.string()
+                      << " does not exist; trees use RAM or the sources directory.\n";
+        }
+    }
     const std::int64_t previous_peak_kb = run.previous_state.value("peak_rss_kb", std::int64_t{0});
     PlacementInputs inputs{
         .placement = opts_.build_tree_placement,
@@ -165,20 +214,15 @@ std::filesystem::path Executor::PlanRun::build_tree_root(BuildTreeLocation locat
 {
     if (opts_.build_tree_placement == BuildTreePlacement::Sources)
         return opts_.sources_dir;
-    // A failed package keeps its tree for resuming; the next fresh one removes it.
-    remove_stale_trees(ram_tree_root(opts_));
-    remove_stale_trees(disk_tree_root(opts_));
+    // A failed package keeps its tree for resuming; the next fresh one of the
+    // same rootfs removes it. Other rootfs paths have trees of their own.
+    remove_stale_trees(ram_tree_root(opts_), opts_.sources_dir);
+    remove_stale_trees(disk_tree_root(opts_), opts_.sources_dir);
     if (location == BuildTreeLocation::Sources)
         return opts_.sources_dir;
     const std::filesystem::path root =
         location == BuildTreeLocation::Ram ? ram_tree_root(opts_) : disk_tree_root(opts_);
-    std::error_code error;
-    std::filesystem::create_directories(root, error);
-    if (error)
-        throw std::runtime_error("Unable to create build tree directory " + root.string() + ": " +
-                                 error.message());
-    std::filesystem::permissions(root, std::filesystem::perms::owner_all,
-                                 std::filesystem::perm_options::replace, error);
+    (void)secure_tree_root(root, true);
     return root;
 }
 
@@ -204,11 +248,16 @@ void Executor::PlanRun::remove_source_tree(const NodeRun &run) const
     if (!run.extracted_source_dir)
         return;
     const std::filesystem::path &tree = *run.extracted_source_dir;
-    std::error_code error;
-    std::filesystem::remove_all(tree, error);
-    if (error)
+    try
+    {
+        remove_tree_forcibly(tree);
+    }
+    catch (const std::exception &error)
+    {
         throw std::runtime_error("Package succeeded, but source cleanup failed for " +
-                                 tree.string() + ": " + error.message());
+                                 tree.string() + ": " + error.what());
+    }
+    std::error_code error;
     if (outside_sources(tree, opts_.sources_dir))
         std::filesystem::remove(opts_.sources_dir / tree.filename(), error);
 }

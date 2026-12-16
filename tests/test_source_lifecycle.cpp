@@ -3,6 +3,7 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/runner/BuildTreePlacement.hpp"
 #include "alfs/runner/BuildTreeKeeper.hpp"
 #include "alfs/runner/DownloadContent.hpp"
 #include "alfs/runner/Executor.hpp"
@@ -891,27 +892,117 @@ void test_build_tree_placement(const fs::path &test_root)
         options.jobs = 1;
         options.memory_reserve_mb = 0;
         (ram ? options.ram_tree_dir : options.build_tree_dir) = fast;
+        const fs::path tree_root =
+            ram ? alfs::runner::ram_build_tree_directory(fast, root / "rootfs")
+                : alfs::runner::disk_build_tree_directory(fast, root / "rootfs");
+        // A tree another rootfs is still using (or will resume) stays.
+        const fs::path foreign_tree =
+            (ram ? alfs::runner::ram_build_tree_directory(fast, root / "other-rootfs")
+                 : alfs::runner::disk_build_tree_directory(fast, root / "other-rootfs")) /
+            "foreign-1.0";
+        fs::create_directories(foreign_tree);
+        std::ofstream(foreign_tree / "keep") << "another build";
+        // A stale tree of this rootfs goes, read-only parts and mount point included.
+        fs::create_directories(tree_root / "stale-1.0" / "readonly");
+        std::ofstream(tree_root / "stale-1.0" / "readonly" / "file") << "stale";
+        fs::permissions(tree_root / "stale-1.0" / "readonly",
+                        fs::perms::owner_read | fs::perms::owner_exec);
+        fs::create_directories(sources / "stale-1.0");
+        // An older alfs-next left the shared directory readable by others.
+        fs::permissions(tree_root.parent_path(), fs::perms::owner_all | fs::perms::group_read |
+                                                     fs::perms::group_exec |
+                                                     fs::perms::others_read |
+                                                     fs::perms::others_exec);
         std::string output;
         require(run_quiet(root, package, options, output), "A placed tree should build");
+        require(fs::exists(foreign_tree / "keep"), "Another rootfs's tree should be kept");
+        require(!fs::exists(tree_root / "stale-1.0") && !fs::exists(sources / "stale-1.0"),
+                "A stale tree and its empty mount point should be removed");
+        require((fs::status(tree_root.parent_path()).permissions() & fs::perms::all) ==
+                    fs::perms::owner_all,
+                "The shared tree directory should be private");
+        fs::remove_all(foreign_tree.parent_path());
         require(output.find(std::string("[TREE] test:placed: ") + (ram ? "RAM" : "fast disk")) !=
                     std::string::npos,
                 "The console should say where the tree is built");
         require(read_text(root / "rootfs" / "placed-pwd") ==
                     (sources / "placed-1.0").string() + "\n",
                 "The commands should run at the usual sources path");
-        const std::string tree_name =
-            ram ? "alfs-next-" + std::to_string(::getuid()) : std::string("alfs-next-trees");
-        require(read_text(root / "rootfs" / "placed-where").find(tree_name + "/placed-1.0 ") !=
-                    std::string::npos,
+        require(read_text(root / "rootfs" / "placed-where")
+                        .find(tree_root.parent_path().filename().string() + "/" +
+                              tree_root.filename().string() + "/placed-1.0 ") != std::string::npos,
                 "The sources path should be a bind of the tree in the chosen directory");
         require(!fs::exists(sources / "placed-1.0"), "The mount point should be removed");
-        const fs::path tree_root =
-            ram ? fast / ("alfs-next-" + std::to_string(::getuid())) : fast / "alfs-next-trees";
         require(fs::is_directory(tree_root) && fs::is_empty(tree_root),
                 "The tree should be removed after the build");
         const std::string checkpoint = read_text(root / "logs" / "build-state.json");
         require(checkpoint.find("\"build_tree_kb\"") != std::string::npos,
                 "The tree size should be recorded for the next decision");
+    }
+
+    // Another user's link in the shared RAM directory is refused, not followed.
+    {
+        const fs::path root = test_root / "tree-hijacked";
+        const fs::path sources = root / "rootfs" / "sources";
+        const fs::path fast = root / "fast";
+        fs::create_directories(sources);
+        fs::create_directories(root / "elsewhere");
+        create_source_archive(sources, "placed-1.0", "placed-1.0.tar.gz", "-czf");
+        fs::remove_all(sources / "placed-1.0");
+        const fs::path shared = alfs::runner::ram_build_tree_directory(fast, root / "rootfs")
+                                    .parent_path();
+        fs::create_directories(fast);
+        fs::create_directory_symlink(root / "elsewhere", shared);
+        auto package = make_host_package("test:hijacked");
+        package.artifacts.push_back({"", "placed-1.0.tar.gz", "", "", false});
+        package.estimated_disk_mb = 1.0;
+        package.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
+        alfs::runner::BuildOptions options;
+        options.build_tree_placement = alfs::runner::BuildTreePlacement::Ram;
+        options.jobs = 1;
+        options.memory_reserve_mb = 0;
+        options.ram_tree_dir = fast;
+        std::string output;
+        bool built = true;
+        try
+        {
+            built = run_quiet(root, package, options, output);
+        }
+        catch (const std::exception &)
+        {
+            built = false;
+        }
+        require(!built, "A symbolic link as the shared tree directory should stop the build");
+        require(fs::is_empty(root / "elsewhere"), "Nothing should be written through the link");
+    }
+
+    // An explicit fast disk that is missing (not mounted) is an error.
+    {
+        const fs::path root = test_root / "tree-missing-disk";
+        const fs::path sources = root / "rootfs" / "sources";
+        fs::create_directories(sources);
+        create_source_archive(sources, "placed-1.0", "placed-1.0.tar.gz", "-czf");
+        fs::remove_all(sources / "placed-1.0");
+        auto package = make_host_package("test:missing-disk");
+        package.artifacts.push_back({"", "placed-1.0.tar.gz", "", "", false});
+        package.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
+        alfs::runner::BuildOptions options;
+        options.build_tree_placement = alfs::runner::BuildTreePlacement::Disk;
+        options.build_tree_dir = root / "not-mounted";
+        std::string output;
+        bool built = true;
+        try
+        {
+            built = run_quiet(root, package, options, output);
+        }
+        catch (const std::exception &error)
+        {
+            built = false;
+            output += error.what();
+        }
+        require(!built && output.find("does not exist") != std::string::npos,
+                "A missing fast disk directory should be reported");
+        require(!fs::exists(root / "not-mounted"), "The missing directory should not be created");
     }
 }
 

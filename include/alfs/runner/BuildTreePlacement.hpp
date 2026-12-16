@@ -144,4 +144,41 @@ struct PlacementDecision
 /// @return Location and the reason it was chosen.
 /// @throws None.
 [[nodiscard]] PlacementDecision choose_build_tree_location(const PlacementInputs &inputs);
+
+/// @brief Names the tree directory of one rootfs below a shared tree directory.
+///
+/// @details Builds of different rootfs paths get different directories, so
+/// one never removes the trees of another (a running or a resumable build).
+///
+/// @param rootfs Target rootfs of the build.
+/// @return `rootfs-<16 hex digits>`, from the absolute, normalized path.
+/// @throws None.
+[[nodiscard]] std::string rootfs_tree_key(const std::filesystem::path &rootfs);
+
+/// @brief Directory of the trees built in RAM for one rootfs.
+/// @param ram_tree_dir RAM directory (`/dev/shm`).
+/// @param rootfs Target rootfs of the build.
+/// @return `<ram_tree_dir>/alfs-next-<uid>/<rootfs_tree_key>`.
+/// @throws None.
+[[nodiscard]] std::filesystem::path ram_build_tree_directory(const std::filesystem::path &ram_tree_dir,
+                                                             const std::filesystem::path &rootfs);
+
+/// @brief Directory of the trees built on the fast disk for one rootfs.
+/// @param build_tree_dir Fast disk directory.
+/// @param rootfs Target rootfs of the build.
+/// @return `<build_tree_dir>/alfs-next-trees/<rootfs_tree_key>`.
+/// @throws None.
+[[nodiscard]] std::filesystem::path disk_build_tree_directory(const std::filesystem::path &build_tree_dir,
+                                                              const std::filesystem::path &rootfs);
+
+/// @brief Creates a directory that only the caller can use, or checks an existing one.
+///
+/// @details The RAM directory (`/dev/shm`) is writable by every user, who
+/// could create the predictable `alfs-next-<uid>` first or put a symbolic link
+/// there. The directory is created with mode 0700; an existing one must be a
+/// real directory owned by the effective user without group or other access.
+///
+/// @param directory Directory whose parent exists.
+/// @throws std::runtime_error If it cannot be created or is not private.
+void ensure_private_directory(const std::filesystem::path &directory);
 } // namespace alfs::runner
