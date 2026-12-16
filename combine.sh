@@ -70,7 +70,6 @@ category_of() {
     esac
 }
 
-# Milyen stílusú kommentek vannak a fájlban?
 comment_style_of() {
     local f="$1" base ext
     base=$(basename "$f")
@@ -131,7 +130,7 @@ ensure_parent_dir() {
 }
 
 # ============================================================
-# Fájltörzs kibocsátása (komment szűréssel vagy anélkül)
+# Fájltörzs kibocsátása (komment + üres sor szűréssel)
 # ============================================================
 emit_file_body() {
     local f="$1"
@@ -156,20 +155,20 @@ emit_file_body() {
                     }
                     if ($0 ~ /^[ \t]*\/\*/) {
                         if (index($0, "*/") == 0) { block = 1; next }
-                        # Egysoros /* ... */: van-e kód utána?
                         rest = $0
                         sub(/^[ \t]*\/\*.*\*\//, "", rest)
                         if (rest ~ /[^ \t]/) { printed = 1; print line ": " $0 }
                         next
                     }
                     if ($0 ~ /^[ \t]*\/\//) next
+                    if ($0 ~ /^[ \t]*$/) next
                     printed = 1
                     print line ": " $0
                 }
                 END {
                     if (!printed) {
                         if (line == 0) print "[empty file]"
-                        else print "[all " line " line(s) are comments - stripped]"
+                        else print "[all " line " line(s) are comments or blank - stripped]"
                     }
                 }
             ' "$f"
@@ -181,13 +180,14 @@ emit_file_body() {
                     line++
                     if ($0 ~ /^#!/) { printed = 1; print line ": " $0; next }
                     if ($0 ~ /^[ \t]*#/) next
+                    if ($0 ~ /^[ \t]*$/) next
                     printed = 1
                     print line ": " $0
                 }
                 END {
                     if (!printed) {
                         if (line == 0) print "[empty file]"
-                        else print "[all " line " line(s) are comments - stripped]"
+                        else print "[all " line " line(s) are comments or blank - stripped]"
                     }
                 }
             ' "$f"
@@ -208,13 +208,14 @@ emit_file_body() {
                         if (rest ~ /[^ \t]/) { printed = 1; print line ": " $0 }
                         next
                     }
+                    if ($0 ~ /^[ \t]*$/) next
                     printed = 1
                     print line ": " $0
                 }
                 END {
                     if (!printed) {
                         if (line == 0) print "[empty file]"
-                        else print "[all " line " line(s) are comments - stripped]"
+                        else print "[all " line " line(s) are comments or blank - stripped]"
                     }
                 }
             ' "$f"
@@ -249,9 +250,9 @@ write_header() {
     printf '# Branch: %s\n' "$GITHUB_BRANCH"
     printf '# URLs:   %s (override with URL_FORMAT=raw)\n' "$URL_FORMAT"
     if [ "$STRIP_COMMENTS" = "1" ]; then
-        printf '# Comments: stripped (full-line comments removed; line numbers = original positions)\n'
+        printf '# Strip:  comments+blank (full-line comments and empty lines removed; line numbers = original positions)\n'
     else
-        printf '# Comments: kept\n'
+        printf '# Strip:  none (comments and blank lines kept)\n'
     fi
     printf '#\n'
     printf '# Files in this snapshot:\n'
@@ -278,7 +279,7 @@ write_summary() {
         printf '# Files included: %s\n' "$fc"
         printf '# Total lines:    %s\n' "$lc"
         printf '# Total bytes:    %s\n' "$bc"
-        printf '# Comments:       %s\n' "$([ "$STRIP_COMMENTS" = "1" ] && echo stripped || echo kept)"
+        printf '# Strip:          %s\n' "$([ "$STRIP_COMMENTS" = "1" ] && echo 'comments+blank' || echo 'none')"
         printf '# ============================================================\n'
     } >> "$outfile"
 }
@@ -404,7 +405,8 @@ Usage:
   $0 -h | --help                                       Ez a súgó
 
 Kapcsolók:
-  --no-comments        Teljes soros kommenteket kihagy (sorszámok = eredeti pozíciók)
+  --no-comments   Teljes soros kommentek ÉS üres sorok kihagyása
+                  (a sorszámok az eredeti pozíciókat mutatják)
 
 Kategóriák (--only):
   core, parser, runner, tui, cli,
