@@ -409,6 +409,18 @@ int main()
             }
         }
         assert(found_sudoers_write);
+
+        // Even when blfs:sudo is selected, blfs:xorg-env may run before it.
+        alfs::core::PackageNode sudo_node;
+        sudo_node.node_id = "blfs:sudo";
+        sudo_node.xml_id = "sudo";
+        sudo_node.book = alfs::core::BookSource::BLFS;
+        sudo_node.steps = {
+            alfs::core::BuildStep{alfs::core::CommandRole::Build, {"make install"}, false, ""}};
+        config.selected_packages.push_back("blfs:sudo");
+        const auto plan_with_sudo = resolver.resolve({base, xorg_env, libevdev, sudo_node}, config);
+        const auto &xorg_with_sudo = plan_with_sudo.nodes.at("blfs:xorg-env");
+        assert(xorg_with_sudo.steps.back().commands.front() == "mkdir -p /etc/sudoers.d");
     }
 
     {

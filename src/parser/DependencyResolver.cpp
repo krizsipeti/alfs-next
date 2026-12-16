@@ -489,8 +489,8 @@ std::pair<std::string, std::string> split_member_selection(const std::string &se
 
 /// @brief Adds `mkdir -p /etc/sudoers.d` to steps that write a sudoers drop-in.
 ///
-/// @details Without sudo in the plan nothing creates the directory that the
-/// Xorg environment page writes its drop-in to.
+/// @details `blfs:xorg-env` may run before `blfs:sudo` (or without it in the
+/// plan), so `/etc/sudoers.d` is not guaranteed to exist yet.
 ///
 /// @param node Package node to patch.
 /// @throws None.
@@ -1393,10 +1393,7 @@ void DependencyResolver::Resolution::schedule_xorg_environment()
             }
         }
     }
-    if (needed_.count("blfs:sudo") == 0)
-    {
-        ensure_sudoers_directory(plan_.nodes.at(kXorgEnvId));
-    }
+    ensure_sudoers_directory(plan_.nodes.at(kXorgEnvId));
 }
 
 /// @brief Schedules the BLFS shell startup files before every package past the base system.
