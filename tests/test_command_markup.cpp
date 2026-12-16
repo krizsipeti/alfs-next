@@ -52,6 +52,13 @@ void test_home_and_unit_commands()
     assert(writes_user_home("install -m644 demo.conf $HOME/.config/demo.conf"));
     assert(!writes_user_home("cat > /etc/skel/.bashrc << \"EOF\"\ncd ~/\nEOF"));
     assert(!writes_user_home("sed -i 's/~$//' /etc/demo.conf"));
+    // Here-documents end at delimiters with punctuation; a quoted or
+    // arithmetic `<<` opens none, so the lines after it are still seen.
+    assert(writes_user_home("cat > /etc/a << 'EOF-1'\ncd ~/\nEOF-1\nls ~/"));
+    assert(!writes_user_home("cat > /etc/a << 'EOF-1'\nls ~/\nEOF-1"));
+    assert(writes_user_home("echo \"a << b\"\nls ~/"));
+    assert(writes_user_home("x=$(( 1 << 2 ))\nls ~/"));
+    assert(!writes_user_home("cat <<-EOF\n\tls ~/\n\tEOF\necho done"));
     assert(installs_init_unit("make install-sshd"));
     assert(!installs_init_unit("make install"));
 }

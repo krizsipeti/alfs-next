@@ -217,3 +217,7 @@ add_test(NAME LogViewerTest COMMAND test_log_viewer)
 add_executable(test_subprocess test_subprocess.cpp)
 target_link_libraries(test_subprocess PRIVATE alfs_core)
 add_test(NAME SubprocessTest COMMAND test_subprocess)
+
+add_executable(test_shell_text test_shell_text.cpp)
+target_link_libraries(test_shell_text PRIVATE alfs_core)
+add_test(NAME ShellTextTest COMMAND test_shell_text)

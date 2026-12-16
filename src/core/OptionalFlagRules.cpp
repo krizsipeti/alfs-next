@@ -1,5 +1,7 @@
 #include "alfs/core/OptionalFlagRules.hpp"
 
+#include "alfs/core/ShellText.hpp"
+
 #include "alfs/core/BuildStep.hpp"
 
 #include <toml++/toml.hpp>
@@ -372,6 +374,8 @@ bool is_cmake_non_configure_mode(std::string_view token)
 bool is_cmake_configure_call(std::string_view command, std::size_t arguments_start)
 {
     constexpr std::string_view kCommandEnd = ";|&)`";
+    // A bare `cmake` (`cmake && ...`) configures nothing: it needs an argument.
+    bool has_argument = false;
     std::size_t index = arguments_start;
     while (index < command.size())
     {
@@ -383,7 +387,7 @@ bool is_cmake_configure_call(std::string_view command, std::size_t arguments_sta
             continue;
         }
         if (character == '\n' || kCommandEnd.find(character) != std::string_view::npos)
-            return true;
+            return has_argument;
         if (std::isspace(static_cast<unsigned char>(character)) != 0)
         {
             ++index;
@@ -396,8 +400,9 @@ bool is_cmake_configure_call(std::string_view command, std::size_t arguments_sta
             ++index;
         if (is_cmake_non_configure_mode(command.substr(start, index - start)))
             return false;
+        has_argument = true;
     }
-    return true;
+    return has_argument;
 }
 
 /// @brief Finds the next standalone CMake configure invocation.
@@ -408,6 +413,7 @@ bool is_cmake_configure_call(std::string_view command, std::size_t arguments_sta
 std::size_t find_cmake_configure_invocation(std::string_view command, std::size_t from)
 {
     constexpr std::string_view kWord = "cmake";
+    const std::vector<ShellTextKind> kinds = classify_shell_text(command);
     std::size_t position = from;
     while ((position = command.find(kWord, position)) != std::string_view::npos)
     {
@@ -417,7 +423,8 @@ std::size_t find_cmake_configure_invocation(std::string_view command, std::size_
             std::string_view(" \t\r\n;&|(`").find(command[position - 1]) != std::string_view::npos;
         const bool word_end =
             after < command.size() && std::isspace(static_cast<unsigned char>(command[after]));
-        if (word_start && word_end && is_cmake_configure_call(command, after))
+        if (word_start && word_end && is_command_position(command, kinds, position) &&
+            is_cmake_configure_call(command, after))
         {
             return position;
         }
@@ -515,15 +522,28 @@ void OptionalFlagRules::apply(BuildPlan &plan) const
                 {
                     if (primary_seen && rule.configure_target == "primary")
                         break;
-                    bool has_invocation = true;
-                    if (command.find("./configure") != std::string::npos)
+                    // Each tool on its own: a block may run ./configure for a
+                    // bundled library and cmake for the package. Only a tool
+                    // the rule has flags for makes this the primary command.
+                    bool has_invocation = false;
+                    if (!rule.configure_flags.empty() &&
+                        command.find("./configure") != std::string::npos)
+                    {
                         (void)inject(command, "./configure", rule.configure_flags);
-                    else if (command.find("meson setup") != std::string::npos)
+                        has_invocation = true;
+                    }
+                    if (!rule.meson_flags.empty() &&
+                        command.find("meson setup") != std::string::npos)
+                    {
                         (void)inject(command, "meson setup", rule.meson_flags);
-                    else if (find_cmake_configure_invocation(command) != std::string::npos)
+                        has_invocation = true;
+                    }
+                    if (!rule.cmake_flags.empty() &&
+                        find_cmake_configure_invocation(command) != std::string::npos)
+                    {
                         (void)inject(command, "cmake", rule.cmake_flags);
-                    else
-                        has_invocation = false;
+                        has_invocation = true;
+                    }
                     primary_seen = primary_seen || has_invocation;
                 }
                 if (primary_seen && rule.configure_target == "primary")

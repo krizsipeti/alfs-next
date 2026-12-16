@@ -58,6 +58,7 @@ target_link_libraries(alfs_chown_shim PRIVATE ${CMAKE_DL_LIBS})
 # --- 4. Core Engine Library ---
 add_library(alfs_core STATIC
     src/core/Config.cpp
+    src/core/ShellText.cpp
     src/core/Subprocess.cpp
     src/core/PackageNode.cpp
     src/core/BuildPlan.cpp

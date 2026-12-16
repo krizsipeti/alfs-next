@@ -252,7 +252,11 @@ int main()
         {"meson setup build --prefix=/usr", "meson setup already --wrap-mode=default",
          "meson configure -Dintrospection=enabled", "cmake -B build -G Ninja",
          "cmake --build build && cmake --install build", "echo cmake_minimum_required",
-         "cmake --preset release", "cmake -DMODE=x -P setup.cmake", "cmake --workflow --preset ci"},
+         "cmake --preset release", "cmake -DMODE=x -P setup.cmake", "cmake --workflow --preset ci",
+         "which cmake && echo has-cmake", "command -v cmake >/dev/null",
+         "# cmake -B commented\necho 'meson setup quoted' \"cmake -B quoted\"",
+         "cat > notes << 'EOF-1'\ncmake -B in-heredoc\nmeson setup in-heredoc\nEOF-1\n"
+         "CC=gcc cmake -B after-heredoc"},
         false,
         {}});
     PackageNode host_node;
@@ -290,6 +294,15 @@ int main()
     assert(output.find("cmake -DFETCHCONTENT_FULLY_DISCONNECTED=ON --preset release") !=
            std::string::npos);
     assert(output.find("-DFETCHCONTENT_FULLY_DISCONNECTED=ON -DMODE=x -P") == std::string::npos);
+    // Only commands run as commands get the flags: not `which cmake`, a bare
+    // `cmake`, comments, quotes, or here-document bodies.
+    assert(output.find("which cmake && echo has-cmake") != std::string::npos);
+    assert(output.find("command -v cmake >/dev/null") != std::string::npos);
+    assert(output.find("# cmake -B commented") != std::string::npos);
+    assert(output.find("'meson setup quoted' \"cmake -B quoted\"") != std::string::npos);
+    assert(output.find("cmake -B in-heredoc\nmeson setup in-heredoc\n") != std::string::npos);
+    assert(output.find("CC=gcc cmake -DFETCHCONTENT_FULLY_DISCONNECTED=ON -B after-heredoc") !=
+           std::string::npos);
     assert(output.find("-DFETCHCONTENT_FULLY_DISCONNECTED=ON --workflow") == std::string::npos);
 
     // The shared mode rule, as the optional-flag rules see it.
@@ -312,6 +325,38 @@ int main()
         assert(find_cmake_configure_invocation(call) == 0);
     }
     assert(find_cmake_configure_invocation("cmake --build b && cmake -B c") == 19);
+    for (const std::string_view call :
+         {"which cmake && echo ok", "command -v cmake", "cmake", "cmake && make",
+          "# cmake ..", "echo \"cmake ..\"", "cat << EOF\ncmake ..\nEOF"})
+    {
+        assert(find_cmake_configure_invocation(call) == std::string_view::npos);
+    }
+    assert(find_cmake_configure_invocation("CFLAGS=\"-O2 -g\" cmake ..") == 16);
+
+    // A rule with cmake flags only: a ./configure in the same block (a bundled
+    // library) neither blocks the cmake flags nor counts as the primary call.
+    {
+        const auto cmake_only_path = temporary.path / "cmake-only.toml";
+        {
+            std::ofstream out(cmake_only_path);
+            out << "[[rule]]\npackage='blfs:mixed'\nwhen_missing='blfs:absent'\n"
+                   "cmake_flags=['-DWITH_DOCS=OFF']\n";
+        }
+        BuildPlan mixed_plan;
+        PackageNode mixed;
+        mixed.node_id = "blfs:mixed";
+        mixed.steps.push_back(BuildStep{CommandRole::Configure,
+                                        {"(cd bundled && ./configure --prefix=/usr)\n"
+                                         "cmake -B build -DCMAKE_INSTALL_PREFIX=/usr"},
+                                        false,
+                                        {}});
+        mixed_plan.nodes.emplace(mixed.node_id, mixed);
+        mixed_plan.execution_order = {mixed.node_id};
+        OptionalFlagRules::load_from_file(cmake_only_path).apply(mixed_plan);
+        const std::string &mixed_command = mixed_plan.nodes.at("blfs:mixed").steps[0].commands[0];
+        assert(mixed_command.find("-DWITH_DOCS=OFF") != std::string::npos);
+        assert(mixed_command.find("./configure --prefix=/usr)") != std::string::npos);
+    }
 
     // Grouped pages: no single archive is unpacked for them, and their
     // network download step is replaced by offline staging of the

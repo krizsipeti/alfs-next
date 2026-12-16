@@ -20,7 +20,8 @@ namespace alfs::core
 /// `--find-package`, `--list-presets`, `--version`, `--help` (also as
 /// `--name=value`, and the `--help-*` variants), `-E`, or `-P`. Everything else,
 /// `cmake --preset NAME` included, configures. This is the one place both the
-/// optional-flag rules and the runner's offline flags decide it.
+/// optional-flag rules and the runner's offline flags decide it. A call
+/// without arguments (`cmake && ...`) does not configure.
 ///
 /// @param command Shell command text.
 /// @param arguments_start Offset just after the `cmake` word.
@@ -30,9 +31,9 @@ namespace alfs::core
 
 /// @brief Finds the next CMake *configure* invocation in a shell command.
 ///
-/// @details Matches `cmake` only as a standalone command word (start of the
-/// text or after whitespace, `;`, `&`, `|`, `(` or a backquote) that is
-/// followed by whitespace. Calls in a non-configure mode (see
+/// @details Matches `cmake` only as a standalone word in command position
+/// (see is_command_position(): not `which cmake`, not in comments, quotes,
+/// or here-document bodies) that is followed by whitespace. Calls in a non-configure mode (see
 /// is_cmake_configure_call()) are skipped, as are words such as
 /// `extra-cmake-modules` and paths such as `/usr/lib/cmake`.
 ///

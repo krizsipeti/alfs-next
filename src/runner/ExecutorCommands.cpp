@@ -2,6 +2,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/OptionalFlagRules.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/core/ShellText.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/Executor.hpp"
 
@@ -10,6 +11,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <filesystem>
+#include <ranges>
 #include <regex>
 #include <string>
 #include <string_view>
@@ -148,31 +150,48 @@ bool is_command_word(const std::string &command, std::size_t pos, std::size_t le
     return left_boundary && right_boundary;
 }
 
+/// @brief Finds a command word in shell code, not in comments, quotes, or here-documents.
+/// @param command Shell command text.
+/// @param kinds classify_shell_text() of @p command.
+/// @param word Command word (`meson setup`, `cmake`).
+/// @return Offsets of every occurrence in command position, in order.
+/// @throws std::bad_alloc If the result cannot be stored.
+std::vector<std::size_t> command_word_positions(const std::string &command,
+                                                const std::vector<core::ShellTextKind> &kinds,
+                                                std::string_view word)
+{
+    std::vector<std::size_t> positions;
+    for (std::size_t pos = command.find(word); pos != std::string::npos;
+         pos = command.find(word, pos + word.size()))
+    {
+        if (is_command_word(command, pos, word.size()) &&
+            core::is_command_position(command, kinds, pos))
+        {
+            positions.push_back(pos);
+        }
+    }
+    return positions;
+}
+
 /// @brief Adds `--wrap-mode=nodownload` to every `meson setup` without a wrap mode.
+/// @details Only real commands are changed: text in comments, quotes, and
+/// here-document bodies stays as written.
 /// @param command Shell command text.
 /// @return Command that never lets meson download subprojects.
 /// @throws None.
 std::string disable_meson_downloads(std::string command)
 {
-    std::size_t pos = 0;
-    while ((pos = command.find("meson setup", pos)) != std::string::npos)
+    const std::vector<core::ShellTextKind> kinds = core::classify_shell_text(command);
+    const std::vector<std::size_t> positions = command_word_positions(command, kinds, "meson setup");
+    // From the end, so earlier offsets stay valid.
+    for (const std::size_t pos : std::views::reverse(positions))
     {
-        if (!is_command_word(command, pos, 11))
-        {
-            pos += 11;
-            continue;
-        }
         const std::size_t limit = find_simple_command_end(command, pos);
         const std::string meson_segment = command.substr(pos, limit - pos);
         if (meson_segment.find("--wrap-mode") == std::string::npos &&
             meson_segment.find("wrap_mode=") == std::string::npos)
         {
             command.insert(pos + 11, " --wrap-mode=nodownload");
-            pos += 33;
-        }
-        else
-        {
-            pos = limit;
         }
     }
     return command;
@@ -181,30 +200,23 @@ std::string disable_meson_downloads(std::string command)
 /// @brief Adds `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` to every configuring `cmake` call.
 /// @details Whether a call configures is decided by `core::is_cmake_configure_call`, the
 /// same rule the optional-flag rules use (so `cmake --preset NAME` gets the flag too).
+/// Comments, quotes, here-document bodies, and words that are not run as a
+/// command (`which cmake`) stay as written.
 /// @param command Shell command text.
 /// @return Command that never lets CMake's FetchContent download.
 /// @throws None.
 std::string disable_cmake_downloads(std::string command)
 {
-    std::size_t pos = 0;
-    while ((pos = command.find("cmake", pos)) != std::string::npos)
+    const std::vector<core::ShellTextKind> kinds = core::classify_shell_text(command);
+    const std::vector<std::size_t> positions = command_word_positions(command, kinds, "cmake");
+    for (const std::size_t pos : std::views::reverse(positions))
     {
-        if (!is_command_word(command, pos, 5))
-        {
-            pos += 5;
-            continue;
-        }
         const std::size_t limit = find_simple_command_end(command, pos);
         const std::string segment = command.substr(pos, limit - pos);
         if (segment.find("-DFETCHCONTENT_FULLY_DISCONNECTED") == std::string::npos &&
             core::is_cmake_configure_call(command, pos + 5))
         {
             command.insert(pos + 5, " -DFETCHCONTENT_FULLY_DISCONNECTED=ON");
-            pos += 39;
-        }
-        else
-        {
-            pos = limit;
         }
     }
     return command;

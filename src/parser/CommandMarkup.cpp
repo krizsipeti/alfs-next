@@ -1,5 +1,6 @@
 #include "alfs/parser/CommandMarkup.hpp"
 
+#include "alfs/core/ShellText.hpp"
 #include "alfs/parser/BookArtifactHelpers.hpp"
 #include "alfs/parser/DocBookXml.hpp"
 
@@ -157,39 +158,19 @@ std::optional<std::string> known_placeholder_value(std::string_view name,
 /// @throws None.
 std::vector<std::string> command_lines(std::string_view command)
 {
+    // The shared scanner finds here-documents: quoted `<<` and `(( a << b ))`
+    // open none, and delimiters such as 'EOF-1' end them.
+    const std::vector<core::ShellTextKind> kinds = core::classify_shell_text(command);
     std::vector<std::string> lines;
-    std::string delimiter;
     std::size_t start = 0;
     while (start <= command.size())
     {
         const std::size_t end = std::min(command.find('\n', start), command.size());
+        const bool body = start < command.size() && kinds[start] == core::ShellTextKind::HeredocBody;
         const std::string line = trim_copy(command.substr(start, end - start));
         start = end + 1;
-        if (!delimiter.empty())
-        {
-            if (line == delimiter)
-                delimiter.clear();
-            continue;
-        }
-        if (line.empty())
-            continue;
-        // `<< "EOF"`, `<< EOF`, `<<-'EOF'`: the word after the operator ends the body.
-        if (const std::size_t heredoc = line.find("<<"); heredoc != std::string::npos)
-        {
-            std::size_t word = heredoc + 2;
-            if (word < line.size() && line[word] == '-')
-                ++word;
-            while (word < line.size() &&
-                   (line[word] == ' ' || line[word] == '"' || line[word] == '\''))
-                ++word;
-            std::size_t word_end = word;
-            while (word_end < line.size() &&
-                   (std::isalnum(static_cast<unsigned char>(line[word_end])) != 0 ||
-                    line[word_end] == '_'))
-                ++word_end;
-            delimiter = line.substr(word, word_end - word);
-        }
-        lines.push_back(line);
+        if (!body && !line.empty())
+            lines.push_back(line);
     }
     return lines;
 }
