@@ -362,6 +362,32 @@ void test_grouped_recipe_retries_failed_suffix()
             "Failed grouped subpackages must be retried");
     require(resumed.second.find("[SKIP]  test:group/package:three") == std::string::npos,
             "Subpackages after the failed one must be rebuilt");
+
+    // A cascade rebuild of a completed grouped recipe must re-run download/setup units too.
+    auto cascade_plan = make_plan({{"test:dep", "printf dep-v1 >> \"$LFS/build-log\""},
+                                   {"test:grouped-dep", "printf unused >> \"$LFS/build-log\""}});
+    auto &grouped_dep = cascade_plan.nodes.at("test:grouped-dep");
+    grouped_dep.resolved_dependencies = {"test:dep"};
+    grouped_dep.steps = {
+        {alfs::core::CommandRole::Build, {"printf dl: >> \"$LFS/build-log\""}, false, "download:0"},
+        {alfs::core::CommandRole::Build, {"printf su: >> \"$LFS/build-log\""}, false, "setup:0"},
+        {alfs::core::CommandRole::Build,
+         {"printf pkg >> \"$LFS/build-log\""},
+         false,
+         "package:one"}};
+
+    TemporaryDirectory cascade_temp;
+    auto cascade_opts = make_options(cascade_temp.path);
+    require(run_build(cascade_opts, cascade_plan).first,
+            "Initial grouped cascade plan should pass");
+    cascade_plan.nodes["test:dep"].steps.front().commands.front() =
+        "printf dep-v2 >> \"$LFS/build-log\"";
+    cascade_opts.resume = true;
+    const auto rebuilt = run_build(cascade_opts, cascade_plan);
+    require(rebuilt.first, "Cascade rebuild of grouped recipe should succeed");
+    require(rebuilt.second.find("[SKIP]  test:grouped-dep/download:0") == std::string::npos &&
+                rebuilt.second.find("[SKIP]  test:grouped-dep/setup:0") == std::string::npos,
+            "Cascade rebuild must re-run download and setup units of a grouped recipe");
 }
 
 /// @brief Stops before a selected node and resumes the remaining plan later.

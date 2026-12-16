@@ -933,19 +933,7 @@ void Executor::PlanRun::start_node_state(NodeRun &run) const
     }
     if (run.dependency_rebuilt || run.tests_newly_enabled || run.force_reinstall)
     {
-        const auto first_unit =
-            std::find_if(node.steps.begin(), node.steps.end(),
-                         [&](const core::BuildStep &step)
-                         {
-                             return run.has_package_units ? step.resume_unit.starts_with("package:")
-                                                          : !step.resume_unit.empty();
-                         });
-        if (first_unit != node.steps.end())
-        {
-            run.first_invalid_step =
-                std::min(run.first_invalid_step,
-                         static_cast<std::size_t>(std::distance(node.steps.begin(), first_unit)));
-        }
+        run.first_invalid_step = 0;
     }
 }
 
