@@ -1,12 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# --- Konfiguráció (környezeti változóból felülírható) ---
+# ============================================================
+# Konfiguráció (környezeti változóból felülírható)
+# ============================================================
 GITHUB_OWNER="${GITHUB_OWNER:-krizsipeti}"
 GITHUB_REPO="${GITHUB_REPO:-alfs-next}"
 GITHUB_BRANCH="${GITHUB_BRANCH:-main}"
-RAW_BASE="https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/refs/heads/${GITHUB_BRANCH}"
 
+# URL formátum: blob (github.com) vagy raw (raw.githubusercontent.com).
+# A blob a biztonságos alapérték webes AI eszközökhöz (Google, ChatGPT).
+# A raw-t scriptekhez/curl-hez érdemes használni: URL_FORMAT=raw ./combine.sh ...
+URL_FORMAT="${URL_FORMAT:-blob}"
+
+SCRIPT_NAME=$(basename "$0")
+
+# ============================================================
+# Segédfüggvények
+# ============================================================
+
+# Szöveges fájl eldöntése MIME-típus alapján
 is_text() {
     local mime
     mime=$(file -b --mime-type "$1" 2>/dev/null || echo 'application/octet-stream')
@@ -20,6 +33,7 @@ is_text() {
     esac
 }
 
+# Kategória besorolás (forrás modulok + teszt modulok)
 category_of() {
     case "$1" in
         .github/*|README.md)                                  echo "docs" ;;
@@ -32,16 +46,24 @@ category_of() {
 
         tests/test_config.cpp|tests/test_plan_inputs.cpp|\
         tests/test_value_setting.cpp|tests/test_accounts.cpp|\
-        tests/test_kernel_version.cpp)                        echo "tests-core" ;;
+        tests/test_kernel_version.cpp)
+            echo "tests-core" ;;
+
         tests/test_book_refs.cpp|tests/test_book_order.cpp|\
         tests/test_command_markup.cpp|tests/test_resolver.cpp|\
-        tests/test_blfs_overlay.cpp|tests/test_optional_flags.cpp) echo "tests-parser" ;;
+        tests/test_blfs_overlay.cpp|tests/test_optional_flags.cpp)
+            echo "tests-parser" ;;
+
         tests/test_command_spec.cpp|tests/test_package_commands.cpp|\
-        tests/test_output_commands.cpp)                       echo "tests-cli" ;;
+        tests/test_output_commands.cpp)
+            echo "tests-cli" ;;
+
         tests/test_tui_state.cpp|tests/test_report_views.cpp|\
         tests/test_log_viewer.cpp|tests/test_workflow.cpp|\
         tests/test_saved_defaults.cpp|tests/test_run_history.cpp|\
-        tests/test_menu_layout.cpp)                           echo "tests-tui" ;;
+        tests/test_menu_layout.cpp)
+            echo "tests-tui" ;;
+
         tests/test_host_resources.cpp|tests/test_build_tree_placement.cpp|\
         tests/test_rootfs_deploy.cpp|tests/test_host_requirements.cpp|\
         tests/test_bootstrap.cpp|tests/test_chroot_environment.hpp|\
@@ -55,12 +77,16 @@ category_of() {
         tests/test_installed_db.cpp|tests/test_kernel_firmware.cpp|\
         tests/test_overlay_tracking.cpp|tests/test_chown_shim.cpp|\
         tests/test_package_removal.cpp|tests/test_job_runner.cpp|\
-        tests/test_build_monitor.cpp)                         echo "tests-runner" ;;
-        tests/*)                                              echo "tests-other" ;;
-        *)                                                    echo "root" ;;
+        tests/test_build_monitor.cpp)
+            echo "tests-runner" ;;
+
+        tests/*) echo "tests-other" ;;
+        *)       echo "root" ;;
     esac
 }
 
+# A find kifejezés: rejtett mappák kizárva (.github kivétel),
+# plusz books, build, third_party, logs.
 run_find() {
     find . \
         \( -type d ! -path . \( -name '.*' ! -name '.github' \
@@ -69,6 +95,7 @@ run_find() {
         -o -type f ! -name "$OUTPUT_NAME" ! -name "$SCRIPT_NAME" -print0
 }
 
+# Fájllista begyűjtése egyszer (text + skipped)
 collect_files() {
     FILES=()
     SKIPPED=()
@@ -81,13 +108,34 @@ collect_files() {
     done < <(run_find | LC_ALL=C sort -z)
 }
 
-raw_url_for() {
+# GitHub URL generálás a kiválasztott formátumban
+url_for() {
     local rel="$1"
-    printf '%s/%s' "$RAW_BASE" "$rel"
+    case "$URL_FORMAT" in
+        raw)
+            printf 'https://raw.githubusercontent.com/%s/%s/refs/heads/%s/%s' \
+                "$GITHUB_OWNER" "$GITHUB_REPO" "$GITHUB_BRANCH" "$rel" ;;
+        blob|*)
+            printf 'https://github.com/%s/%s/blob/%s/%s' \
+                "$GITHUB_OWNER" "$GITHUB_REPO" "$GITHUB_BRANCH" "$rel" ;;
+    esac
 }
 
+# Szülő mappa létrehozása, ha kell
+ensure_parent_dir() {
+    local target="$1"
+    local dir
+    dir=$(dirname -- "$target")
+    [ "$dir" = "." ] || mkdir -p -- "$dir"
+}
+
+# ============================================================
+# Fejléc / lábléc / kibocsátás
+# ============================================================
+
 write_header() {
-    printf '# alfs-next — combined source snapshot (%s)\n' "${1:-full}"
+    local scope="${1:-full}"
+    printf '# alfs-next — combined source snapshot (%s)\n' "$scope"
     printf '# Generated: %s\n' "$(date -Iseconds)"
     printf '# Host: %s\n' "$(uname -srm)"
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -101,13 +149,18 @@ write_header() {
     else
         printf '# Git: not a repository\n'
     fi
-    printf '# Raw base: %s\n' "$RAW_BASE"
+    printf '# Repo:   https://github.com/%s/%s\n' "$GITHUB_OWNER" "$GITHUB_REPO"
+    printf '# Branch: %s\n' "$GITHUB_BRANCH"
+    printf '# URLs:   %s (override with URL_FORMAT=raw)\n' "$URL_FORMAT"
     printf '#\n'
-    printf '# Files in this snapshot (raw GitHub URLs):\n'
+    printf '# Files in this snapshot:\n'
+    local f rel
     for f in "${FILES[@]}"; do
-        local rel="${f#./}"
-        [ "$(category_of "$rel")" = "${1:-full}" ] || [ "${1:-full}" = "full" ] || continue
-        printf '#   %-60s %s\n' "$rel" "$(raw_url_for "$rel")"
+        rel="${f#./}"
+        if [ "$scope" != "full" ] && [ "$(category_of "$rel")" != "$scope" ]; then
+            continue
+        fi
+        printf '#   %-60s %s\n' "$rel" "$(url_for "$rel")"
     done
     printf '#\n'
 }
@@ -137,7 +190,7 @@ emit_category() {
             local rel="${f#./}"
             [ "$(category_of "$rel")" = "$category" ] || continue
             printf '\n=== FILE START: %s ===\n' "$rel"
-            printf '# RAW URL: %s\n' "$(raw_url_for "$rel")"
+            printf '# URL: %s\n' "$(url_for "$rel")"
             nl -ba -w1 -s': ' "$f"
             printf '\n=== FILE END: %s ===\n' "$rel"
         done
@@ -152,7 +205,7 @@ emit_full() {
         for f in "${FILES[@]}"; do
             local rel="${f#./}"
             printf '\n=== FILE START: %s ===\n' "$rel"
-            printf '# RAW URL: %s\n' "$(raw_url_for "$rel")"
+            printf '# URL: %s\n' "$(url_for "$rel")"
             nl -ba -w1 -s': ' "$f"
             printf '\n=== FILE END: %s ===\n' "$rel"
         done
@@ -160,100 +213,142 @@ emit_full() {
     write_summary "$outfile"
 }
 
-ensure_parent_dir() {
-    local target="$1"
-    local dir
-    dir=$(dirname -- "$target")
-    [ "$dir" = "." ] || mkdir -p -- "$dir"
+# ============================================================
+# Módok
+# ============================================================
+
+run_urls() {
+    local out="${1:-/dev/stdout}"
+    OUTPUT_NAME=""
+    collect_files
+    if [ "$out" != "/dev/stdout" ]; then
+        ensure_parent_dir "$out"
+    fi
+    {
+        for f in "${FILES[@]}"; do
+            local rel="${f#./}"
+            printf '%s\n' "$(url_for "$rel")"
+        done
+    } > "$out"
+    if [ "$out" != "/dev/stdout" ]; then
+        echo "Saved URLs to $out (${#FILES[@]} files)" >&2
+    fi
 }
 
-# ---- main ----
-SCRIPT_NAME=$(basename "$0")
-
-# Új mód: csak a linkek listázása
-if [ "${1:-}" = "--urls" ]; then
-    [ "$#" -eq 1 ] || [ "$#" -eq 2 ] || { echo "Usage: $0 --urls [output_file]" >&2; exit 1; }
+run_split() {
+    local prefix="$1"
     OUTPUT_NAME=""
-    collect_files
-    OUT="${2:-/dev/stdout}"
-    if [ "$OUT" != "/dev/stdout" ]; then ensure_parent_dir "$OUT"; fi
-    {
-        for f in "${FILES[@]}"; do
-            rel="${f#./}"
-            printf '%s\n' "$(raw_url_for "$rel")"
-        done
-    } > "$OUT"
-    if [ "$OUT" != "/dev/stdout" ]; then
-        echo "Saved URLs to $OUT (${#FILES[@]} files)" >&2
-    fi
-    exit 0
-fi
-
-# Mód: --split
-if [ "${1:-}" = "--split" ]; then
-    [ "$#" -eq 2 ] || { echo "Usage: $0 --split <prefix>" >&2; exit 1; }
-    PREFIX="$2"
-    OUTPUT_NAME=""
-    ensure_parent_dir "${PREFIX}-core.txt"
+    ensure_parent_dir "${prefix}-core.txt"
     collect_files
 
-    for cat in core parser runner tui cli tests-core tests-parser tests-runner \
-               tests-tui tests-cli tests-other tests docs build root; do
-        OUT="${PREFIX}-${cat}.txt"
-        emit_category "$cat" "$OUT"
-        fc=$(grep -c '^=== FILE START:' "$OUT" || true)
-        if [ "$fc" -eq 0 ]; then rm -f "$OUT"; continue; fi
-        lc=$(wc -l < "$OUT")
-        bc=$(wc -c < "$OUT")
-        printf '%-30s files=%-4s lines=%-6s bytes=%s\n' "$OUT" "$fc" "$lc" "$bc"
+    local cat out fc lc bc
+    for cat in core parser runner tui cli \
+               tests-core tests-parser tests-runner tests-tui tests-cli tests-other \
+               docs build root; do
+        out="${prefix}-${cat}.txt"
+        emit_category "$cat" "$out"
+        fc=$(grep -c '^=== FILE START:' "$out" || true)
+        if [ "$fc" -eq 0 ]; then rm -f "$out"; continue; fi
+        lc=$(wc -l < "$out")
+        bc=$(wc -c < "$out")
+        printf '%-30s files=%-4s lines=%-6s bytes=%s\n' "$out" "$fc" "$lc" "$bc"
     done
 
-    # Külön URL-lista is a split mellé
-    URL_OUT="${PREFIX}-urls.txt"
+    # Külön URL-lista a split mellé
+    local url_out="${prefix}-urls.txt"
     {
         for f in "${FILES[@]}"; do
-            rel="${f#./}"
-            printf '%s\n' "$(raw_url_for "$rel")"
+            local rel="${f#./}"
+            printf '%s\n' "$(url_for "$rel")"
         done
-    } > "$URL_OUT"
-    echo "URLs: $URL_OUT"
+    } > "$url_out"
+    echo "URLs: $url_out"
 
     if [ "${#SKIPPED[@]}" -gt 0 ]; then
         echo "Skipped (binary): ${#SKIPPED[@]} files" >&2
         for f in "${SKIPPED[@]}"; do echo "  ${f#./}" >&2; done
     fi
-    exit 0
-fi
+}
 
-# Mód: --only
-if [ "${1:-}" = "--only" ]; then
-    [ "$#" -eq 3 ] || { echo "Usage: $0 --only <category> <output_file>" >&2; exit 1; }
-    CATEGORY="$2"
-    OUTPUT_FILE="$3"
-    OUTPUT_NAME=$(basename "$OUTPUT_FILE")
-    ensure_parent_dir "$OUTPUT_FILE"
+run_only() {
+    local category="$1"
+    local output_file="$2"
+    OUTPUT_NAME=$(basename "$output_file")
+    ensure_parent_dir "$output_file"
     collect_files
-    emit_category "$CATEGORY" "$OUTPUT_FILE"
-    fc=$(grep -c '^=== FILE START:' "$OUTPUT_FILE" || true)
-    echo "Saved: $OUTPUT_FILE ($CATEGORY, files=$fc)"
-    exit 0
-fi
+    emit_category "$category" "$output_file"
+    local fc
+    fc=$(grep -c '^=== FILE START:' "$output_file" || true)
+    echo "Saved: $output_file ($category, files=$fc)"
+}
 
-# Egybefüggő mód
-[ "$#" -eq 1 ] || { echo "Usage: $0 <output_file>" >&2; echo "       $0 --split <prefix>" >&2; echo "       $0 --only <category> <output_file>" >&2; echo "       $0 --urls [output_file]" >&2; exit 1; }
+run_full() {
+    local output_file="$1"
+    OUTPUT_NAME=$(basename "$output_file")
+    ensure_parent_dir "$output_file"
+    collect_files
+    emit_full "$output_file"
 
-OUTPUT_FILE="$1"
-OUTPUT_NAME=$(basename "$OUTPUT_FILE")
-ensure_parent_dir "$OUTPUT_FILE"
-collect_files
-emit_full "$OUTPUT_FILE"
+    local fc lc bc
+    fc=$(grep -c '^=== FILE START:' "$output_file" || true)
+    lc=$(wc -l < "$output_file")
+    bc=$(wc -c < "$output_file")
+    echo "Saved: $output_file (files=$fc lines=$lc bytes=$bc)"
 
-fc=$(grep -c '^=== FILE START:' "$OUTPUT_FILE" || true)
-lc=$(wc -l < "$OUTPUT_FILE")
-bc=$(wc -c < "$OUTPUT_FILE")
-echo "Saved: $OUTPUT_FILE (files=$fc lines=$lc bytes=$bc)"
+    if [ "$bc" -gt 500000 ]; then
+        echo "WARNING: output is $((bc / 1024)) KB — likely exceeds web AI context limits." >&2
+        echo "         Use: $0 --split <prefix>   to get per-module files." >&2
+    fi
+}
 
-if [ "$bc" -gt 500000 ]; then
-    echo "WARNING: output is $((bc / 1024)) KB — likely exceeds web AI context limits." >&2
-    echo "         Use: $0 --split <prefix>   to get per-module files." >&2
-fi
+usage() {
+    cat >&2 <<EOF
+Usage:
+  $0 <output_file>                     Egybefüggő snapshot
+  $0 --split <prefix>                  Modulonkénti fájlok + <prefix>-urls.txt
+  $0 --only <category> <output_file>   Egy kategória kiírása
+  $0 --urls [output_file]              Csak a GitHub URL-ek listája
+
+Kategóriák (--only):
+  core, parser, runner, tui, cli,
+  tests-core, tests-parser, tests-runner, tests-tui, tests-cli, tests-other,
+  docs, build, root
+
+Környezeti változók:
+  GITHUB_OWNER   (alapérték: krizsipeti)
+  GITHUB_REPO    (alapérték: alfs-next)
+  GITHUB_BRANCH  (alapérték: main)
+  URL_FORMAT     blob (alapérték) | raw
+EOF
+}
+
+# ============================================================
+# main
+# ============================================================
+
+case "${1:-}" in
+    --urls)
+        [ "$#" -le 2 ] || { usage; exit 1; }
+        run_urls "${2:-/dev/stdout}"
+        ;;
+    --split)
+        [ "$#" -eq 2 ] || { usage; exit 1; }
+        run_split "$2"
+        ;;
+    --only)
+        [ "$#" -eq 3 ] || { usage; exit 1; }
+        run_only "$2" "$3"
+        ;;
+    -h|--help)
+        usage
+        exit 0
+        ;;
+    "")
+        usage
+        exit 1
+        ;;
+    *)
+        if [ "$#" -ne 1 ]; then usage; exit 1; fi
+        run_full "$1"
+        ;;
+esac
