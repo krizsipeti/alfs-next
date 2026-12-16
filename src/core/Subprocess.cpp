@@ -1,0 +1,264 @@
+#include "alfs/core/Subprocess.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <stdexcept>
+#include <string_view>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ; // NOLINT(readability-redundant-declaration): POSIX global
+
+namespace alfs::core
+{
+namespace
+{
+/// @brief Owns the spawn attributes and file actions for one child.
+class SpawnSetup
+{
+public:
+    /// @brief Initializes both objects.
+    /// @throws std::runtime_error If either cannot be initialized.
+    SpawnSetup()
+    {
+        if (::posix_spawn_file_actions_init(&actions_) != 0)
+            throw std::runtime_error("Unable to prepare a child process.");
+        if (::posix_spawnattr_init(&attributes_) != 0)
+        {
+            ::posix_spawn_file_actions_destroy(&actions_);
+            throw std::runtime_error("Unable to prepare a child process.");
+        }
+    }
+    SpawnSetup(const SpawnSetup &) = delete;
+    SpawnSetup &operator=(const SpawnSetup &) = delete;
+    SpawnSetup(SpawnSetup &&) = delete;
+    SpawnSetup &operator=(SpawnSetup &&) = delete;
+
+    /// @brief Releases both objects.
+    /// @throws None.
+    ~SpawnSetup()
+    {
+        ::posix_spawnattr_destroy(&attributes_);
+        ::posix_spawn_file_actions_destroy(&actions_);
+    }
+
+    /// @brief File actions (dup2, open, chdir) run in the child.
+    /// @return The actions.
+    /// @throws None.
+    posix_spawn_file_actions_t *actions() { return &actions_; }
+
+    /// @brief Signal and flag attributes of the child.
+    /// @return The attributes.
+    /// @throws None.
+    posix_spawnattr_t *attributes() { return &attributes_; }
+
+private:
+    posix_spawn_file_actions_t actions_{};
+    posix_spawnattr_t attributes_{};
+};
+
+/// @brief Closes a descriptor once and forgets it.
+/// @param descriptor Descriptor to close; set to -1.
+/// @throws None.
+void close_descriptor(int &descriptor)
+{
+    if (descriptor >= 0)
+        ::close(descriptor);
+    descriptor = -1;
+}
+
+/// @brief Builds the child's environment: the parent's with the overrides applied.
+/// @param overrides `NAME=value` entries.
+/// @return Entries in environ order, overrides replacing equal names.
+/// @throws None.
+std::vector<std::string> child_environment(const std::vector<std::string> &overrides)
+{
+    std::vector<std::string> entries;
+    const auto name_of = [](std::string_view entry) { return entry.substr(0, entry.find('=')); };
+    for (char **entry = environ; entry != nullptr && *entry != nullptr; ++entry)
+    {
+        const std::string_view current(*entry);
+        bool replaced = false;
+        for (const std::string &override_entry : overrides)
+            replaced = replaced || name_of(override_entry) == name_of(current);
+        if (!replaced)
+            entries.emplace_back(current);
+    }
+    entries.insert(entries.end(), overrides.begin(), overrides.end());
+    return entries;
+}
+} // namespace
+
+SubprocessResult run_subprocess(const SubprocessRequest &request)
+{
+    SubprocessResult result;
+    if (request.argv.empty())
+        throw std::runtime_error("No program to run.");
+
+    // Everything is prepared before the child exists.
+    std::vector<char *> argv;
+    argv.reserve(request.argv.size() + 1);
+    for (const std::string &argument : request.argv)
+        argv.push_back(const_cast<char *>(argument.c_str()));
+    argv.push_back(nullptr);
+    std::vector<std::string> environment_entries;
+    std::vector<char *> envp;
+    if (!request.environment.empty())
+    {
+        environment_entries = child_environment(request.environment);
+        envp.reserve(environment_entries.size() + 1);
+        for (std::string &entry : environment_entries)
+            envp.push_back(entry.data());
+        envp.push_back(nullptr);
+    }
+
+    SpawnSetup setup;
+    int pipe_fds[2] = {-1, -1};
+    const bool capture = request.output == SubprocessOutput::Capture;
+    if (capture && ::pipe2(pipe_fds, O_CLOEXEC) != 0)
+        throw std::runtime_error(std::string("Unable to create a pipe: ") + std::strerror(errno));
+    // posix_spawn's dup2 clears O_CLOEXEC on the target only.
+    bool prepared = true;
+    if (request.null_stdin)
+        prepared = prepared && ::posix_spawn_file_actions_addopen(setup.actions(), STDIN_FILENO,
+                                                                  "/dev/null", O_RDONLY, 0) == 0;
+    if (capture)
+        prepared = prepared &&
+                   ::posix_spawn_file_actions_adddup2(setup.actions(), pipe_fds[1],
+                                                      STDOUT_FILENO) == 0 &&
+                   ::posix_spawn_file_actions_adddup2(setup.actions(), pipe_fds[1],
+                                                      STDERR_FILENO) == 0;
+    else if (request.output == SubprocessOutput::Discard)
+        prepared = prepared &&
+                   ::posix_spawn_file_actions_addopen(setup.actions(), STDOUT_FILENO, "/dev/null",
+                                                      O_WRONLY, 0) == 0 &&
+                   ::posix_spawn_file_actions_adddup2(setup.actions(), STDOUT_FILENO,
+                                                      STDERR_FILENO) == 0;
+    // Descriptors the parent opened without O_CLOEXEC (libraries, a stray
+    // open()) are not inherited either, however high they are.
+    prepared = prepared && ::posix_spawn_file_actions_addclosefrom_np(setup.actions(), 3) == 0;
+    if (!request.working_directory.empty())
+        prepared = prepared && ::posix_spawn_file_actions_addchdir_np(
+                                   setup.actions(), request.working_directory.c_str()) == 0;
+    sigset_t all_signals;
+    sigset_t no_signals;
+    ::sigfillset(&all_signals);
+    ::sigemptyset(&no_signals);
+    prepared = prepared && ::posix_spawnattr_setsigdefault(setup.attributes(), &all_signals) == 0 &&
+               ::posix_spawnattr_setsigmask(setup.attributes(), &no_signals) == 0 &&
+               ::posix_spawnattr_setflags(setup.attributes(),
+                                          POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK) == 0;
+    if (!prepared)
+    {
+        close_descriptor(pipe_fds[0]);
+        close_descriptor(pipe_fds[1]);
+        throw std::runtime_error("Unable to prepare a child process.");
+    }
+
+    pid_t child = -1;
+    char **child_env = envp.empty() ? environ : envp.data();
+    const bool search = request.argv.front().find('/') == std::string::npos;
+    const int spawned =
+        search ? ::posix_spawnp(&child, argv.front(), setup.actions(), setup.attributes(),
+                                argv.data(), child_env)
+               : ::posix_spawn(&child, argv.front(), setup.actions(), setup.attributes(),
+                               argv.data(), child_env);
+    close_descriptor(pipe_fds[1]);
+    if (spawned != 0)
+    {
+        close_descriptor(pipe_fds[0]);
+        result.exit_code = 127;
+        result.start_error = request.argv.front() + ": " + std::strerror(spawned);
+        if (capture)
+            result.output = result.start_error + "\n";
+        return result;
+    }
+
+    const auto deadline = request.timeout
+                              ? std::optional(std::chrono::steady_clock::now() + *request.timeout)
+                              : std::nullopt;
+    if (capture)
+    {
+        std::array<char, 8192> buffer{};
+        for (;;)
+        {
+            int wait_ms = -1;
+            if (deadline)
+            {
+                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    *deadline - std::chrono::steady_clock::now());
+                if (remaining.count() <= 0)
+                {
+                    result.timed_out = true;
+                    break;
+                }
+                wait_ms = static_cast<int>(remaining.count());
+            }
+            pollfd descriptor{pipe_fds[0], POLLIN, 0};
+            const int ready = ::poll(&descriptor, 1, wait_ms);
+            if (ready < 0 && errno == EINTR)
+                continue;
+            if (ready < 0)
+                break;
+            if (ready == 0)
+            {
+                result.timed_out = true;
+                break;
+            }
+            const ssize_t count = ::read(pipe_fds[0], buffer.data(), buffer.size());
+            if (count < 0 && errno == EINTR)
+                continue;
+            if (count <= 0)
+                break;
+            const std::size_t room = request.output_limit > result.output.size()
+                                         ? request.output_limit - result.output.size()
+                                         : 0;
+            result.output.append(buffer.data(),
+                                 std::min(room, static_cast<std::size_t>(count)));
+        }
+        close_descriptor(pipe_fds[0]);
+    }
+
+    // A captured run that hit the deadline is killed before it is reaped.
+    if (result.timed_out)
+        ::kill(child, SIGKILL);
+    int status = 0;
+    for (;;)
+    {
+        const bool poll_child = deadline && !result.timed_out;
+        const pid_t waited = ::waitpid(child, &status, poll_child ? WNOHANG : 0);
+        if (waited == child)
+            break;
+        if (waited < 0 && errno == EINTR)
+            continue;
+        if (waited < 0)
+            throw std::runtime_error(std::string("Unable to wait for ") + request.argv.front() +
+                                     ": " + std::strerror(errno));
+        // Still running, with a timeout and no captured output to watch.
+        if (std::chrono::steady_clock::now() >= *deadline)
+        {
+            result.timed_out = true;
+            ::kill(child, SIGKILL);
+        }
+        else
+            ::usleep(10000);
+    }
+    if (result.timed_out)
+    {
+        result.exit_code = -1;
+        return result;
+    }
+    if (WIFEXITED(status))
+        result.exit_code = WEXITSTATUS(status);
+    else if (WIFSIGNALED(status))
+        result.exit_code = 128 + WTERMSIG(status);
+    return result;
+}
+} // namespace alfs::core

@@ -1,20 +1,19 @@
 #include "alfs/parser/HostRequirements.hpp"
 
+#include "alfs/core/Subprocess.hpp"
+
 #include "alfs/parser/EntityResolver.hpp"
 
 #include <pugixml.hpp>
 
 #include <array>
 #include <cerrno>
-#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <vector>
 
-#include <sys/wait.h>
-#include <unistd.h>
 
 namespace alfs::parser
 {
@@ -98,58 +97,13 @@ HostRequirementsResult execute_script(const std::string &script,
             throw std::runtime_error("Unable to finish writing version-check.sh.");
     }
 
-    int pipe_fds[2] = {-1, -1};
-    if (pipe(pipe_fds) != 0)
-        throw std::runtime_error("Unable to capture host requirements check output.");
-
-    const pid_t pid = fork();
-    if (pid < 0)
-    {
-        close(pipe_fds[0]);
-        close(pipe_fds[1]);
-        throw std::runtime_error("Unable to start the host requirements check.");
-    }
-    if (pid == 0)
-    {
-        close(pipe_fds[0]);
-        if (dup2(pipe_fds[1], STDOUT_FILENO) < 0 || dup2(pipe_fds[1], STDERR_FILENO) < 0)
-            _exit(126);
-        close(pipe_fds[1]);
-        if (chdir(working_directory.c_str()) != 0)
-            _exit(126);
-        const std::string script_arg = script_path.string();
-        execlp("bash", "bash", script_arg.c_str(), static_cast<char *>(nullptr));
-        std::perror("bash");
-        _exit(127);
-    }
-
-    close(pipe_fds[1]);
+    core::SubprocessRequest request;
+    request.argv = {"bash", script_path.string()};
+    request.working_directory = working_directory;
+    const core::SubprocessResult run = core::run_subprocess(request);
     HostRequirementsResult result;
-    std::array<char, 4096> buffer{};
-    while (true)
-    {
-        const ssize_t count = read(pipe_fds[0], buffer.data(), buffer.size());
-        if (count > 0)
-        {
-            result.output.append(buffer.data(), static_cast<size_t>(count));
-            continue;
-        }
-        if (count == 0)
-            break;
-        if (errno == EINTR)
-            continue;
-        close(pipe_fds[0]);
-        throw std::runtime_error("Unable to read host requirements check output.");
-    }
-    close(pipe_fds[0]);
-
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0)
-    {
-        if (errno != EINTR)
-            throw std::runtime_error("Unable to wait for the host requirements check.");
-    }
-    result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+    result.output = run.output;
+    result.exit_code = run.exit_code;
     result.passed = result.exit_code == 0 && result.output.find("ERROR:") == std::string::npos &&
                     result.output.find("FATAL:") == std::string::npos;
     return result;

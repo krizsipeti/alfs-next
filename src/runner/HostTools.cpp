@@ -1,5 +1,7 @@
 #include "alfs/runner/HostTools.hpp"
 
+#include "alfs/core/Subprocess.hpp"
+
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 
@@ -17,11 +19,9 @@
 #include <stdexcept>
 
 #include <fcntl.h>
-#include <poll.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 namespace alfs::runner
@@ -263,73 +263,15 @@ struct CommandOutput
 /// @throws None.
 CommandOutput capture(const std::vector<std::string> &arguments, const std::string &search_path)
 {
+    core::SubprocessRequest request;
+    request.argv = arguments;
+    request.environment = {"PATH=" + search_path, "LC_ALL=C"};
+    request.timeout = std::chrono::seconds(15);
+    request.output_limit = 65536;
+    const core::SubprocessResult run = core::run_subprocess(request);
     CommandOutput result;
-    int pipe_fds[2];
-    if (::pipe(pipe_fds) != 0)
-        return result;
-    const pid_t child = ::fork();
-    if (child < 0)
-    {
-        ::close(pipe_fds[0]);
-        ::close(pipe_fds[1]);
-        return result;
-    }
-    if (child == 0)
-    {
-        const int null_fd = ::open("/dev/null", O_RDONLY);
-        if (null_fd >= 0)
-            (void)::dup2(null_fd, STDIN_FILENO);
-        (void)::dup2(pipe_fds[1], STDOUT_FILENO);
-        (void)::dup2(pipe_fds[1], STDERR_FILENO);
-        ::close(pipe_fds[0]);
-        ::close(pipe_fds[1]);
-        ::setenv("PATH", search_path.c_str(), 1);
-        ::setenv("LC_ALL", "C", 1);
-        std::vector<char *> argv;
-        std::vector<std::string> copy = arguments;
-        for (std::string &argument : copy)
-            argv.push_back(argument.data());
-        argv.push_back(nullptr);
-        ::execv(argv.front(), argv.data());
-        _exit(127);
-    }
-    ::close(pipe_fds[1]);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-    std::array<char, 4096> buffer{};
-    bool timed_out = false;
-    for (;;)
-    {
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-            deadline - std::chrono::steady_clock::now());
-        if (remaining.count() <= 0)
-        {
-            timed_out = true;
-            break;
-        }
-        pollfd descriptor{pipe_fds[0], POLLIN, 0};
-        const int ready = ::poll(&descriptor, 1, static_cast<int>(remaining.count()));
-        if (ready < 0 && errno == EINTR)
-            continue;
-        if (ready <= 0)
-        {
-            timed_out = ready == 0;
-            break;
-        }
-        const ssize_t count = ::read(pipe_fds[0], buffer.data(), buffer.size());
-        if (count <= 0)
-            break;
-        if (result.text.size() < 65536)
-            result.text.append(buffer.data(), static_cast<std::size_t>(count));
-    }
-    ::close(pipe_fds[0]);
-    if (timed_out)
-        ::kill(child, SIGKILL);
-    int status = 0;
-    while (::waitpid(child, &status, 0) < 0 && errno == EINTR)
-    {
-    }
-    if (!timed_out && WIFEXITED(status))
-        result.exit_code = WEXITSTATUS(status);
+    result.text = run.output;
+    result.exit_code = run.timed_out || run.exit_code >= 128 ? -1 : run.exit_code;
     return result;
 }
 

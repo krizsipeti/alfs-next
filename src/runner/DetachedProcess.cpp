@@ -48,11 +48,19 @@ void report_value(int report, int value)
         report_value(report, error);
         ::_exit(127);
     }
-    for (int descriptor = 3; descriptor < 1024; ++descriptor)
+    // Every inherited descriptor above stderr closes at exec, however high it
+    // is (RLIMIT_NOFILE may be far above 1024); report is O_CLOEXEC already,
+    // so it stays open for a failed execvp and closes on success.
+    if (::close_range(3, ~0U, CLOSE_RANGE_CLOEXEC) != 0)
     {
-        if (descriptor != report)
+        const long limit = ::sysconf(_SC_OPEN_MAX);
+        const int last = limit > 0 && limit < (1L << 20) ? static_cast<int>(limit) : 1 << 20;
+        for (int descriptor = 3; descriptor < last; ++descriptor)
         {
-            ::close(descriptor);
+            if (descriptor != report)
+            {
+                ::close(descriptor);
+            }
         }
     }
     for (int signal_number = 1; signal_number < NSIG; ++signal_number)
@@ -124,10 +132,18 @@ pid_t start_detached(const std::vector<std::string> &argv, const std::filesystem
     if (first == 0)
     {
         ::close(report[0]);
-        if (::fork() == 0)
+        const pid_t second = ::fork();
+        if (second == 0)
         {
             ::setsid();
             exec_detached(pointers.data(), output_fd, report[1]);
+        }
+        if (second < 0)
+        {
+            // Pid 0 and the errno: the parent reports the real cause, not ECHILD.
+            const int error = errno;
+            report_value(report[1], 0);
+            report_value(report[1], error);
         }
         ::_exit(0);
     }

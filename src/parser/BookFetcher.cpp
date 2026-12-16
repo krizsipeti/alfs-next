@@ -1,10 +1,11 @@
 #include "alfs/parser/BookFetcher.hpp"
 
+#include "alfs/core/Subprocess.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cerrno>
-#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -14,7 +15,6 @@
 #include <stdexcept>
 #include <string_view>
 
-#include <sys/wait.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -31,57 +31,18 @@ struct ProcessResult
 
 ProcessResult run_process(const std::vector<std::string> &args, bool capture_output = false)
 {
-    int pipe_fds[2] = {-1, -1};
-    if (capture_output && pipe(pipe_fds) != 0)
-        throw std::runtime_error("Unable to create pipe for git command.");
-
-    pid_t pid = fork();
-    if (pid < 0)
-    {
-        if (capture_output)
-        {
-            close(pipe_fds[0]);
-            close(pipe_fds[1]);
-        }
-        throw std::runtime_error("Unable to start git command.");
-    }
-    if (pid == 0)
-    {
-        if (capture_output)
-        {
-            close(pipe_fds[0]);
-            dup2(pipe_fds[1], STDOUT_FILENO);
-            dup2(pipe_fds[1], STDERR_FILENO);
-            close(pipe_fds[1]);
-        }
-        std::vector<char *> argv;
-        argv.reserve(args.size() + 1);
-        for (const auto &arg : args)
-            argv.push_back(const_cast<char *>(arg.c_str()));
-        argv.push_back(nullptr);
-        execvp(argv.front(), argv.data());
-        std::perror("git");
-        _exit(127);
-    }
-
+    core::SubprocessRequest request;
+    request.argv = args;
+    request.output = capture_output ? core::SubprocessOutput::Capture
+                                    : core::SubprocessOutput::Inherit;
+    // Git may ask for credentials on the terminal; keep the parent's stdin.
+    request.null_stdin = false;
+    const core::SubprocessResult run = core::run_subprocess(request);
+    if (!capture_output && !run.start_error.empty())
+        throw std::runtime_error("Unable to start git: " + run.start_error);
     ProcessResult result;
-    if (capture_output)
-    {
-        close(pipe_fds[1]);
-        std::array<char, 4096> buffer{};
-        ssize_t count = 0;
-        while ((count = read(pipe_fds[0], buffer.data(), buffer.size())) > 0)
-            result.output.append(buffer.data(), static_cast<size_t>(count));
-        close(pipe_fds[0]);
-    }
-
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0)
-    {
-        if (errno != EINTR)
-            throw std::runtime_error("Unable to wait for git command.");
-    }
-    result.status = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+    result.status = run.exit_code;
+    result.output = run.output;
     return result;
 }
 

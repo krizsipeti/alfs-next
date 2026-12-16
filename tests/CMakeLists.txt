@@ -213,3 +213,7 @@ add_test(NAME BlfsOverlayTest COMMAND test_blfs_overlay)
 add_executable(test_log_viewer test_log_viewer.cpp)
 target_link_libraries(test_log_viewer PRIVATE alfs_tui)
 add_test(NAME LogViewerTest COMMAND test_log_viewer)
+
+add_executable(test_subprocess test_subprocess.cpp)
+target_link_libraries(test_subprocess PRIVATE alfs_core)
+add_test(NAME SubprocessTest COMMAND test_subprocess)
