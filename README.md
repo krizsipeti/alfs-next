@@ -219,7 +219,11 @@ the Profile & Books settings page of `menu`). `fetch` then clones that book
 with its full history and checks the revision out (detached), fetching tags,
 the rest of a shallow checkout, or the commit itself when the checkout does not
 have it yet; `fetch --update` fetches again, so a pinned branch moves to its
-remote tip. A pin takes precedence over `<book>_branch`. `plan`, `menu`, and
+remote tip. A revision the repository does not have is an error; the
+checkout stays where it was. A pin takes precedence over `<book>_branch`.
+Loading `distro.toml` rejects a `<book>_revision` or `<book>_branch` that is
+not a plain name and a `<book>_repo` that starts with `-`, since Git would read
+them as options. `plan`, `menu`, and
 `add` refuse a checkout that is not at its pinned commit, and every plan
 records the commit of each book in `book_revisions` (also written to
 `ALFS-BUILD.json`). The plan manifest also records `config_hash` (SHA-256 of

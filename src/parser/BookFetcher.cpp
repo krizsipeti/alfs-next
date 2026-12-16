@@ -110,8 +110,10 @@ std::string trim_line_end(std::string text)
 /// it. A commit that no branch or tag reaches is fetched by name as a last try.
 ///
 /// @param repo Pinned repository with an existing checkout.
+/// @return The commit the fetch by name brought (from its own FETCH_HEAD), or
+///         empty when that fetch was not needed or found nothing.
 /// @throws std::runtime_error If fetching fails.
-void fetch_for_revision(const BookRepoSpec &repo)
+std::string fetch_for_revision(const BookRepoSpec &repo)
 {
     std::cout << "[" << repo.name << "] Fetching revision " << repo.revision << "...\n";
     const auto shallow =
@@ -121,8 +123,17 @@ void fetch_for_revision(const BookRepoSpec &repo)
         args.emplace_back("--unshallow");
     args.emplace_back("origin");
     require_success(args, "Failed to fetch " + repo.name + " from origin");
-    if (BookFetcher::resolve_revision(repo).empty())
-        (void)run_process({"git", "-C", repo.target_dir, "fetch", "origin", repo.revision}, true);
+    if (!BookFetcher::resolve_revision(repo).empty())
+        return {};
+    // FETCH_HEAD is read only after this fetch succeeded: the fetch above
+    // also wrote it, and that commit is not the pinned revision.
+    if (run_process({"git", "-C", repo.target_dir, "fetch", "origin", repo.revision}, true)
+            .status != 0)
+        return {};
+    const auto fetched = run_process(
+        {"git", "-C", repo.target_dir, "rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}"},
+        true);
+    return fetched.status == 0 ? trim_line_end(fetched.output) : std::string{};
 }
 
 /// @brief Detaches a checkout at its pinned revision, fetching it when needed.
@@ -132,18 +143,15 @@ void fetch_for_revision(const BookRepoSpec &repo)
 /// @throws std::runtime_error If the revision cannot be found or checked out.
 void checkout_pinned_revision(const BookRepoSpec &repo, bool update_existing)
 {
+    std::string fetched;
     if (update_existing || BookFetcher::resolve_revision(repo).empty())
-        fetch_for_revision(repo);
+        fetched = fetch_for_revision(repo);
     std::string commit = BookFetcher::resolve_revision(repo);
     if (commit.empty())
-    {
-        const auto fetched = run_process(
-            {"git", "-C", repo.target_dir, "rev-parse", "--verify", "--quiet", "FETCH_HEAD"}, true);
-        if (fetched.status != 0)
-            throw std::runtime_error(repo.name + " has no commit, tag, or branch '" +
-                                     repo.revision + "' in " + repo.repo_url + ".");
-        commit = trim_line_end(fetched.output);
-    }
+        commit = fetched;
+    if (commit.empty())
+        throw std::runtime_error(repo.name + " has no commit, tag, or branch '" + repo.revision +
+                                 "' in " + repo.repo_url + ".");
     require_success({"git", "-C", repo.target_dir, "checkout", "--quiet", "--detach", commit},
                     "Failed to check out " + repo.name + " revision " + repo.revision);
     std::cout << "[" << repo.name << "] Pinned to " << repo.revision << " (" << commit << ")\n";
@@ -191,7 +199,8 @@ void clone_repo(const BookRepoSpec &repo)
         args.insert(args.end(), {"--depth", "1"});
     if (!repo.branch.empty())
         args.insert(args.end(), {"--branch", repo.branch});
-    args.insert(args.end(), {repo.repo_url, repo.target_dir});
+    // "--" keeps a repository or directory that starts with '-' from being read as an option.
+    args.insert(args.end(), {"--", repo.repo_url, repo.target_dir});
     if (run_process(args).status != 0)
         throw std::runtime_error("Failed to clone " + repo.name + " from " + repo.repo_url);
     if (!repo.revision.empty())
@@ -290,6 +299,12 @@ void BookFetcher::sync_repo(const BookRepoSpec &repo, bool update_existing)
         throw std::runtime_error(repo.name + " revision '" + repo.revision +
                                  "' is not a commit, tag, or branch name.");
     }
+    // Branches reach `git switch` and `git fetch` as positional arguments.
+    if (!core::is_valid_book_revision(repo.branch))
+        throw std::runtime_error(repo.name + " branch '" + repo.branch + "' is not a branch name.");
+    if (repo.repo_url.starts_with('-'))
+        throw std::runtime_error(repo.name + " repository '" + repo.repo_url +
+                                 "' is not a repository URL or path.");
     if (!fs::exists(fs::path(repo.target_dir) / ".git"))
     {
         clone_repo(repo);

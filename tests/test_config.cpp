@@ -95,6 +95,10 @@ void test_book_revisions()
     assert(config_rejected(path, "[books]\nlfs_revision = \"--upload-pack=touch\"\n"));
     assert(config_rejected(path, "[books]\nlfs_revision = \"a b\"\n"));
     assert(config_rejected(path, "[books]\nlfs_revision = \"main..x\"\n"));
+    // Repositories and branches reach Git as arguments, too.
+    assert(config_rejected(path, "[books]\nblfs_repo = \"--upload-pack=touch\"\n"));
+    assert(config_rejected(path, "[books]\nblfs_branch = \"--orphan=x\"\n"));
+    assert(config_rejected(path, "[books]\nlfs_branch = \"a b\"\n"));
     std::filesystem::remove(path);
 }
 
@@ -142,6 +146,23 @@ void test_pinned_checkout()
 
     config.blfs_revision = tagged;
     alfs::parser::BookFetcher::sync_repo(blfs());
+    assert(alfs::parser::BookFetcher::current_revision(blfs()) == tagged);
+
+    // A revision the origin does not have fails the fetch; the checkout must
+    // not move to whatever an earlier fetch left in FETCH_HEAD.
+    config.blfs_revision = "no-such-revision";
+    bool missing_rejected = false;
+    try
+    {
+        alfs::parser::BookFetcher::sync_repo(blfs(), true);
+    }
+    catch (const std::runtime_error &error)
+    {
+        missing_rejected = std::string(error.what()).find("no commit, tag, or branch") !=
+                           std::string::npos;
+    }
+    assert(missing_rejected);
+    config.blfs_revision = tagged;
     assert(alfs::parser::BookFetcher::current_revision(blfs()) == tagged);
     std::filesystem::remove_all(root);
 }

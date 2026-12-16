@@ -114,7 +114,8 @@ namespace
 /// @brief Reads the `[books]` table.
 /// @param books `[books]` table.
 /// @param cfg Configuration to fill.
-/// @throws std::runtime_error If a pinned revision is not a valid commit, tag, or branch name.
+/// @throws std::runtime_error If a pinned revision or branch is not a valid name, or a
+///         repository starts with `-`.
 void load_books(const toml::table &books, DistroConfig &cfg)
 {
     read_value(books, "lfs_dir", cfg.lfs_dir);
@@ -122,15 +123,26 @@ void load_books(const toml::table &books, DistroConfig &cfg)
     read_value(books, "blfs_dir", cfg.blfs_dir);
     read_value(books, "glfs_dir", cfg.glfs_dir);
     read_value(books, "slfs_dir", cfg.slfs_dir);
-    read_value(books, "lfs_repo", cfg.lfs_repo);
-    read_value(books, "mlfs_repo", cfg.mlfs_repo);
-    read_value(books, "blfs_repo", cfg.blfs_repo);
-    read_value(books, "glfs_repo", cfg.glfs_repo);
-    read_value(books, "slfs_repo", cfg.slfs_repo);
-    read_value(books, "lfs_branch", cfg.lfs_branch);
-    read_value(books, "blfs_branch", cfg.blfs_branch);
-    read_value(books, "glfs_branch", cfg.glfs_branch);
-    read_value(books, "slfs_branch", cfg.slfs_branch);
+    for (const auto &[key, repo] :
+         {std::pair{"lfs_repo", &cfg.lfs_repo}, std::pair{"mlfs_repo", &cfg.mlfs_repo},
+          std::pair{"blfs_repo", &cfg.blfs_repo}, std::pair{"glfs_repo", &cfg.glfs_repo},
+          std::pair{"slfs_repo", &cfg.slfs_repo}})
+    {
+        read_value(books, key, *repo);
+        // Git would read a leading '-' as an option (--upload-pack=...).
+        if (repo->starts_with('-'))
+            throw std::runtime_error(std::string("[books].") + key + " '" + *repo +
+                                     "' is not a repository URL or path.");
+    }
+    for (const auto &[key, branch] :
+         {std::pair{"lfs_branch", &cfg.lfs_branch}, std::pair{"blfs_branch", &cfg.blfs_branch},
+          std::pair{"glfs_branch", &cfg.glfs_branch}, std::pair{"slfs_branch", &cfg.slfs_branch}})
+    {
+        read_value(books, key, *branch);
+        if (!is_valid_book_revision(*branch))
+            throw std::runtime_error(std::string("[books].") + key + " '" + *branch +
+                                     "' is not a branch name.");
+    }
     read_value(books, "custom_file", cfg.custom_file);
     cfg.blfs_overlay = read_string_list(books, "blfs_overlay", "books");
     for (const auto &[key, revision] : {std::pair{"lfs_revision", &cfg.lfs_revision},
