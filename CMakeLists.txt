@@ -111,6 +111,9 @@ add_library(alfs_core STATIC
     src/runner/ExecutorBuildTree.cpp
     src/runner/RootfsDeploy.cpp
     src/runner/HttpDownload.cpp
+    src/runner/SourceFiles.cpp
+    src/runner/SourceFetch.cpp
+    src/runner/DownloadProgress.cpp
     src/runner/DownloadContent.cpp
     src/runner/ArchiveIO.cpp
     src/runner/DiskImage.cpp

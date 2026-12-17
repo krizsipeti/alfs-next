@@ -195,7 +195,7 @@ public:
 
     /// @brief Returns the request target observed by the server.
     ///
-    /// @return Request target such as `/mirror/sample.tar.xz`, empty before a request.
+    /// @return Request target such as `/mirror/sample.txt`, empty before a request.
     /// @throws None.
     [[nodiscard]] std::string request_target() const { return request_target_; }
 
@@ -636,8 +636,8 @@ void test_mirror_download(const fs::path &root)
 
     // The upstream host name never resolves; only the mirror can supply the file.
     alfs::core::SourceArtifact artifact;
-    artifact.url = "https://upstream.invalid/pub/sample.tar.xz";
-    artifact.filename = "sample.tar.xz";
+    artifact.url = "https://upstream.invalid/pub/sample.txt";
+    artifact.filename = "sample.txt";
     artifact.hash_algo = "sha256";
     artifact.checksum = kPayloadSha256;
 
@@ -646,6 +646,7 @@ void test_mirror_download(const fs::path &root)
     options.mirrors.emplace("https://upstream.invalid/pub/", mirror.base_url() + "/mirror/");
     options.parallel_jobs = 1;
     options.quiet = true;
+    options.download_retries = 0; // each fixture answers one request
 
     const alfs::runner::SourcePrefetcher prefetcher(options);
     const alfs::runner::PrefetchSummary summary = prefetcher.prefetch_plan(make_plan({artifact}));
@@ -654,9 +655,9 @@ void test_mirror_download(const fs::path &root)
     require(summary.downloaded == 1,
             "A mirror download must be counted as one downloaded artifact");
     require(summary.failed == 0, "A mirror that serves the valid payload must not fail");
-    require(mirror.request_target() == "/mirror/sample.tar.xz",
+    require(mirror.request_target() == "/mirror/sample.txt",
             "The prefetcher must request the mirrored path, not the upstream URL");
-    require(read_file(sources / "sample.tar.xz") == std::string(kPayload),
+    require(read_file(sources / "sample.txt") == std::string(kPayload),
             "The mirrored payload must be staged verbatim in sources_dir");
 }
 
@@ -701,8 +702,8 @@ void test_mirror_fallback(const fs::path &root)
         SingleResponseHttpServer upstream("HTTP/1.1 200 OK", std::string(kPayload));
 
         alfs::core::SourceArtifact artifact;
-        artifact.url = upstream.base_url() + "/pub/sample.tar.xz";
-        artifact.filename = "sample.tar.xz";
+        artifact.url = upstream.base_url() + "/pub/sample.txt";
+        artifact.filename = "sample.txt";
         if (scenario.with_checksum)
         {
             artifact.hash_algo = "sha256";
@@ -714,6 +715,7 @@ void test_mirror_fallback(const fs::path &root)
         options.mirrors.emplace(upstream.base_url() + "/pub/", mirror.base_url() + "/mirror/");
         options.parallel_jobs = 1;
         options.quiet = true;
+        options.download_retries = 0; // each fixture answers one request
 
         const alfs::runner::SourcePrefetcher prefetcher(options);
         const alfs::runner::PrefetchSummary summary =
@@ -722,16 +724,90 @@ void test_mirror_fallback(const fs::path &root)
         mirror.join_and_rethrow();
         upstream.join_and_rethrow();
 
-        require(mirror.request_target() == "/mirror/sample.tar.xz",
+        require(mirror.request_target() == "/mirror/sample.txt",
                 "The prefetcher must try the mirror candidate first");
-        require(upstream.request_target() == "/pub/sample.tar.xz",
+        require(upstream.request_target() == "/pub/sample.txt",
                 "The prefetcher must fall back to the upstream URL");
         require(summary.downloaded == 1,
                 "A successful upstream fallback must be counted as downloaded");
         require(summary.failed == 0, "An absorbed mirror failure must not fail the artifact");
-        require(read_file(sources / "sample.tar.xz") == std::string(kPayload),
+        require(read_file(sources / "sample.txt") == std::string(kPayload),
                 "The upstream payload must replace the rejected mirror copy");
     }
+}
+/// @brief Verifies that prefetch applies the build's content check to a download.
+///
+/// @details A server that answers an archive name with an HTML page (a
+/// challenge or landing page) must not leave that page in sources_dir, even
+/// for an artifact without a checksum.
+///
+/// @param root Isolated test directory for this scenario.
+/// @throws std::runtime_error If the HTML page is accepted.
+void test_reject_html_body(const fs::path &root)
+{
+    const fs::path sources = root / "sources";
+    fs::create_directories(sources);
+    SingleResponseHttpServer server("HTTP/1.1 200 OK",
+                                    "<!DOCTYPE html><html><body>Please wait</body></html>");
+
+    alfs::core::SourceArtifact artifact;
+    artifact.url = server.base_url() + "/pub/page.tar.gz";
+    artifact.filename = "page.tar.gz";
+
+    alfs::runner::PrefetchOptions options;
+    options.sources_dir = sources;
+    options.parallel_jobs = 1;
+    options.quiet = true;
+    options.download_retries = 0;
+    const alfs::runner::SourcePrefetcher prefetcher(options);
+    const alfs::runner::PrefetchSummary summary = prefetcher.prefetch_plan(make_plan({artifact}));
+    server.join_and_rethrow();
+
+    require(summary.failed == 1 && summary.downloaded == 0,
+            "An HTML page served for an archive name must fail the artifact");
+    require(!fs::exists(sources / "page.tar.gz"),
+            "A rejected HTML page must not be placed in sources_dir");
+}
+
+/// @brief Verifies that every artifact of a file name counts, not only the first.
+///
+/// @details Two nodes name the same file; only the second records its checksum.
+/// A download that does not match it must fail, as it would in a build.
+///
+/// @param root Isolated test directory for this scenario.
+/// @throws std::runtime_error If the checksum of the second node is ignored.
+void test_duplicate_names_keep_checksums(const fs::path &root)
+{
+    const fs::path sources = root / "sources";
+    fs::create_directories(sources);
+    SingleResponseHttpServer server("HTTP/1.1 200 OK", "not the payload");
+
+    alfs::core::SourceArtifact first;
+    first.url = server.base_url() + "/pub/shared.txt";
+    first.filename = "shared.txt";
+    alfs::core::SourceArtifact second = first;
+    second.hash_algo = "sha256";
+    second.checksum = kPayloadSha256;
+
+    alfs::core::BuildPlan plan = make_plan({first});
+    alfs::core::PackageNode other = plan.nodes.at("test:prefetch");
+    other.node_id = "test:prefetch-other";
+    other.artifacts = {second};
+    plan.execution_order.push_back(other.node_id);
+    plan.nodes.emplace(other.node_id, std::move(other));
+
+    alfs::runner::PrefetchOptions options;
+    options.sources_dir = sources;
+    options.parallel_jobs = 1;
+    options.quiet = true;
+    options.download_retries = 0;
+    const alfs::runner::SourcePrefetcher prefetcher(options);
+    const alfs::runner::PrefetchSummary summary = prefetcher.prefetch_plan(plan);
+    server.join_and_rethrow();
+
+    require(summary.total_unique == 1, "Both nodes name one file");
+    require(summary.failed == 1 && !fs::exists(sources / "shared.txt"),
+            "The checksum recorded by the second node must reject the wrong download");
 }
 } // namespace
 
@@ -751,6 +827,8 @@ int main()
     test_reject_unsafe_filename(root / "unsafe-name");
     test_mirror_download(root / "mirror-download");
     test_mirror_fallback(root / "mirror-fallback");
+    test_reject_html_body(root / "html-body");
+    test_duplicate_names_keep_checksums(root / "duplicate-names");
 
     std::cout << "Source prefetcher test passed!\n";
     return 0;

@@ -1100,6 +1100,7 @@ void Executor::PlanRun::stage_kernel_firmware(const NodeRun &run, bool dry_run) 
         HttpDownloadOptions download;
         download.connect_timeout_seconds = opts_.download_timeout;
         download.retries = opts_.download_retries;
+        download.should_stop = [] { return build_stop_requested(); };
         return http_download(url, part_path, download).ok;
     };
     ensure_kernel_firmware(firmware_config, firmware_options);

@@ -904,10 +904,13 @@ invalid entries are discarded and downloaded again:
 ./build/alfs-builder build --config distro.toml --cache-dir /var/cache/alfs/sources
 ```
 
-Downloads retry transient failures (timeouts, HTTP 408/429/5xx)
+Downloads retry transient failures (timeouts, connection errors, HTTP
+403/408/429/5xx, an empty body, and a page that is not the requested file)
 `[build].download_retries` times (default 4) and give up connecting to a
 server after `[build].download_timeout` seconds (default 30). Both settings
-apply to `build`, `add`, `prefetch`, and kernel firmware downloads. A transfer
+apply to `build`, `add`, `prefetch`, and kernel firmware downloads, which all
+use the same downloader: `prefetch` checks, retries, and falls back exactly
+like a build. A transfer
 has no overall time limit, so a large archive on a slow line can finish; one
 that stays below 1 KiB/s for 45 seconds is given up and retried. Sources and
 mirrors must be `http://`, `https://`, or `ftp://` URLs (a redirect cannot lead
@@ -1015,7 +1018,10 @@ of the plan are reported as warnings.
 `prefetch` stages every source archive and patch referenced by a build plan
 without running any package command. It verifies files already present in the
 sources directory, restores checksum-valid entries from an optional local
-source cache, and downloads the rest in parallel:
+source cache, and downloads the rest in parallel with the build's downloader
+(the same URL schemes, content check, retries, mirror fallback, and rounds).
+When several nodes name the same file, every checksum recorded for it must
+match:
 
 ```sh
 ./build/alfs-builder prefetch --plan build-plan \

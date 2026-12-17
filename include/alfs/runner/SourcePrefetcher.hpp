@@ -1,6 +1,7 @@
 #pragma once
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+#include "alfs/runner/SourceFetch.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -25,6 +26,9 @@ struct PrefetchOptions
     int download_retries = 4;
     /// @brief Seconds a download may spend connecting to a server.
     long download_timeout = 30;
+    /// @brief Seconds before trying every URL of a failed artifact again (the third
+    ///        round waits three times as long); see SourceFetchOptions::round_wait.
+    long download_round_wait = 30;
     /// @brief Number of concurrent workers, clamped to the range [1, 16].
     std::size_t parallel_jobs = 4;
     /// @brief Verifies local files and cache entries without network transfers.
@@ -45,7 +49,7 @@ struct PrefetchSummary
     std::size_t already_valid = 0;
     /// @brief Artifacts restored from the local source cache directory.
     std::size_t copied_from_cache = 0;
-    /// @brief Artifacts downloaded over HTTP(S) and checksum-verified.
+    /// @brief Artifacts downloaded and checksum-verified.
     std::size_t downloaded = 0;
     /// @brief Artifacts that could not be provided or verified.
     std::size_t failed = 0;
@@ -68,25 +72,7 @@ struct PrefetchSummary
 [[nodiscard]] bool artifact_checksum_matches(const core::SourceArtifact &artifact,
                                              const std::filesystem::path &path);
 
-/// @brief Expands an original artifact URL into mirror-first download candidates.
-///
-/// The longest matching key prefix in @p mirrors is replaced by its configured
-/// value. When the replacement produces a different URL, the mirrored URL is
-/// returned first and the untouched upstream URL second so a failed mirror can
-/// fall back to the canonical download location.
-///
-/// A URL of a redirector that sends each request to a random mirror
-/// (`ftpmirror.gnu.org`) also gets the redirector's master server
-/// (`ftp.gnu.org/gnu`) as the last candidate, for when every mirror it picks
-/// is broken.
-///
-/// @param original_url Canonical source URL recorded in the build plan.
-/// @param mirrors Original URL prefixes mapped to replacement mirror prefixes.
-/// @return One to three candidate URLs ordered by download priority.
-/// @throws None.
-[[nodiscard]] std::vector<std::string>
-resolve_artifact_urls(std::string_view original_url,
-                      const std::map<std::string, std::string> &mirrors);
+// resolve_artifact_urls() is declared in SourceFetch.hpp.
 
 /// @brief Prefetches every source artifact of a build plan in parallel.
 ///
@@ -106,8 +92,9 @@ public:
 
     /// @brief Prefetches and verifies every unique artifact referenced by a plan.
     ///
-    /// Collects plan artifacts in execution order, deduplicates them by filename,
-    /// and processes them across the configured worker count. Filenames containing
+    /// Collects plan artifacts in execution order and groups them by filename, so
+    /// every checksum and URL of a name counts, and processes the files across the
+    /// configured worker count. Filenames containing
     /// path separators or `..` segments are rejected and counted as failures before
     /// any path is built from them. Console output and summary counters are
     /// serialized through internal synchronization.
@@ -120,8 +107,9 @@ public:
     /// @brief Ensures one artifact is present, verified, and atomically placed.
     ///
     /// Checks the target file first, then the optional local cache, and finally
-    /// downloads through mirror-then-upstream URL candidates over HTTP(S). Every
-    /// failure path removes the `.part` file it created.
+    /// downloads with fetch_source_file() (mirrors first, http, https, or ftp,
+    /// the same retries and checks as a build). Every failure path removes the
+    /// `.part` file it created.
     ///
     /// @param artifact Source artifact to stage in the sources directory.
     /// @return True when a checksum-valid copy exists in the sources directory.
