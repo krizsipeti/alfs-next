@@ -1,0 +1,86 @@
+# Builds alfs-next with GCC and runs the CTest suite on every push to main and
+# every pull request. The tests start real sandboxes (the bundled bwrap in
+# unprivileged user namespaces) and build disk images, so the runner needs the
+# image tools and user namespaces allowed.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: GCC ${{ matrix.gcc }} ${{ matrix.build_type }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # GCC 13 is the documented baseline; GCC 14 in Debug catches what optimizations hide.
+          - gcc: 13
+            build_type: RelWithDebInfo
+          - gcc: 14
+            build_type: Debug
+
+    steps:
+      - name: Check out with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies and test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build gcc-${{ matrix.gcc }} g++-${{ matrix.gcc }} \
+            libssl-dev libcurl4-openssl-dev libcrypt-dev \
+            e2fsprogs dosfstools mtools fdisk qemu-utils file xz-utils git
+
+      - name: Allow unprivileged user namespaces
+        # Ubuntu 23.10 and newer restrict them with AppArmor; the bundled bwrap
+        # has no profile of its own (see README "Requirements").
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DCMAKE_C_COMPILER=gcc-${{ matrix.gcc }}
+          -DCMAKE_CXX_COMPILER=g++-${{ matrix.gcc }}
+
+      - name: Build
+        run: |
+          set -o pipefail
+          cmake --build build --parallel 2>&1 | tee build.log
+
+      - name: Fail on warnings in project code
+        # Bundled third-party code may warn; src/, include/, and tests/ must not.
+        run: |
+          # Compiler paths are absolute or relative to build/, depending on the generator.
+          if grep -E "^(${GITHUB_WORKSPACE}/|(\.\./)*)(src|include|tests)/[^:]+:[0-9]+:[0-9]+: warning:" build.log; then
+            echo "::error::The build has warnings in project code."
+            exit 1
+          fi
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 900
+
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-gcc${{ matrix.gcc }}-${{ matrix.build_type }}
+          path: |
+            build.log
+            build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore

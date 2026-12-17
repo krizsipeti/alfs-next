@@ -1,5 +1,7 @@
 # alfs-next
 
+[![CI](https://github.com/krizsipeti/alfs-next/actions/workflows/ci.yml/badge.svg)](https://github.com/krizsipeti/alfs-next/actions/workflows/ci.yml)
+
 ## Offline optional dependency handling
 
 Chroot package build commands automatically use Meson's `--wrap-mode=nodownload` for `meson setup` and CMake's `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` for configure invocations (every `cmake` call, `cmake --preset` included, except the `--build`, `--install`, `--open`, `--workflow`, `--find-package`, `--list-presets`, `--version`, `--help`, `-E`, and `-P` modes) unless the command already supplies the setting. Only commands the shell runs get the flags: text in comments, quotes, and here-document bodies, words that are not in command position (`which cmake`, `command -v cmake`), and a bare `cmake` without arguments stay as written. These defaults prevent configure steps from trying to fetch optional projects in the network-isolated build environment.
@@ -158,6 +160,10 @@ ctest --test-dir build --output-on-failure
 
 Without an explicit `-DCMAKE_BUILD_TYPE`, an optimized `RelWithDebInfo` build
 is configured, because unoptimized builds parse the books several times slower.
+GitHub Actions (`.github/workflows/ci.yml`) runs the same steps on every push to
+`main` and every pull request: GCC 13 RelWithDebInfo and GCC 14 Debug on Ubuntu
+24.04, with unprivileged user namespaces allowed for the sandbox tests. A
+warning in `src/`, `include/`, or `tests/` fails the run.
 The CLI executable is `build/alfs-builder`, with the ownership recorder
 `build/libalfs_chown_shim.so` and the bundled `build/libexec/alfs-next/bwrap`
 next to it. `cmake --install build` installs `bin/alfs-builder`,
