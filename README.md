@@ -167,8 +167,9 @@ warning in `src/`, `include/`, or `tests/` fails the run.
 The CLI executable is `build/alfs-builder`, with the ownership recorder
 `build/libalfs_chown_shim.so` and the bundled `build/libexec/alfs-next/bwrap`
 next to it. `cmake --install build` installs `bin/alfs-builder`,
-`libexec/alfs-next/libalfs_chown_shim.so`, `libexec/alfs-next/bwrap`, and the
-rule files as `share/alfs-next/rules/*.toml` under the install prefix (`--prefix`
+`libexec/alfs-next/libalfs_chown_shim.so`, `libexec/alfs-next/bwrap`, the
+rule files as `share/alfs-next/rules/*.toml`, and `LICENSE` and `README.md` in
+`share/doc/alfs-next/` under the install prefix (`--prefix`
 or `CMAKE_INSTALL_PREFIX`); keep them together when copying the program
 elsewhere. Display available commands and options
 with:
@@ -1693,3 +1694,22 @@ events.
 | `pack` | Export binary packages (`tar.zst`, `deb`, `pacman`) from saved manifests (`--plan`, `--rootfs`, `--logs`, `--format`, `--out`) |
 | `deploy` | Copy a staged rootfs onto its mounted target partition, writing only what changed (`--rootfs`, `--to`, `--delete`, `--dry-run`, `--logs`, `--force`; root unless `--dry-run`) |
 | `image` | Create a rootless bootable GPT disk image from a built rootfs (`--plan`, `--rootfs`, `--logs`, `--output`, `--format`, `--boot`, `--size`, `--esp-size`, `--cmdline`, `--no-initramfs`, `--dry-run`) |
+
+## License
+
+Copyright (C) 2026 Krizsán Péter
+
+alfs-next is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. It is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
+A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text.
+
+The bundled libraries in `third_party/` keep their own licenses, found in
+their directories: FTXUI, nlohmann/json, pugixml, toml++, zlib, bzip2, and xz
+(liblzma) under permissive licenses (MIT, zlib, BSD-style, 0BSD), CLI11,
+libarchive, and zstd under BSD licenses, and Bubblewrap under the LGPL-2.0 or
+later; Bubblewrap is built as the separate program `libexec/alfs-next/bwrap`,
+not linked into `alfs-builder`, and `cmake --install` puts its license in
+`share/doc/alfs-next/bubblewrap/COPYING`.

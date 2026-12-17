@@ -58,3 +58,6 @@ install(TARGETS alfs_bwrap
         RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
                     GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+# The installed bwrap is LGPL software: its license travels with it.
+install(FILES ${ALFS_BWRAP_SOURCE_DIR}/COPYING
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}/bubblewrap)
