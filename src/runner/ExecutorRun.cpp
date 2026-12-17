@@ -636,10 +636,10 @@ void Executor::PlanRun::evaluate_node(NodeRun &run) const
     run.inherited_env =
         node.context == core::ExecContext::HostCrossUser ? run.env_preamble : std::string{};
     run.node_hash = run.effective().compute_node_hash(run.inherited_env);
-    run.unchanged_completed =
-        run.has_saved_state && core::json_string(run.previous_state, "status") == "completed" &&
-        core::json_string(run.previous_state, "node_hash") == run.node_hash &&
-        core::json_bool(run.previous_state, "run_tests") == run.run_tests;
+    run.unchanged_completed = run.has_saved_state &&
+                              core::json_string(run.previous_state, "status") == "completed" &&
+                              core::json_string(run.previous_state, "node_hash") == run.node_hash &&
+                              core::json_bool(run.previous_state, "run_tests") == run.run_tests;
 
     run.has_package_units =
         std::any_of(node.steps.begin(), node.steps.end(), [](const core::BuildStep &step)
@@ -774,7 +774,8 @@ void Executor::PlanRun::print_dry_run_node(const NodeRun &run) const
         for (const auto &command : step.commands)
         {
             const std::string display_command = detail::effective_command(
-                step, node, command, detail::BuildTestSwitches{effective_test_level_ == "none", {}});
+                step, node, command,
+                detail::BuildTestSwitches{effective_test_level_ == "none", {}});
             const bool kernel_make = run.kernel_node && detail::is_make_command(display_command);
             const bool mrproper = display_command.find("mrproper") != std::string::npos;
             if (kernel_make && !mrproper)

@@ -4,7 +4,6 @@
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/EntityResolver.hpp"
 #include "alfs/runner/KernelRelease.hpp"
-#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -15,6 +14,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "TestTempDir.hpp"
 
 namespace
 {

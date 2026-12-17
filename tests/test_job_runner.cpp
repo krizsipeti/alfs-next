@@ -1,6 +1,5 @@
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/JobRunner.hpp"
-#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -16,6 +15,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -162,10 +163,10 @@ void test_long_lines()
     }
     assert(out.size() >= 4 && total == 200000 && out.back() == "next");
 
-    const auto events = run_script(
-        R"({ printf '{"event":"big","x":"'; head -c 2000000 /dev/zero | tr '\0' a; )"
-        R"(printf '"}\n'; echo '{"event":"after"}'; } >&3)",
-        3);
+    const auto events =
+        run_script(R"({ printf '{"event":"big","x":"'; head -c 2000000 /dev/zero | tr '\0' a; )"
+                   R"(printf '"}\n'; echo '{"event":"after"}'; } >&3)",
+                   3);
     assert(events->events().size() == 1 && events->last_event("after").has_value());
 }
 
@@ -228,8 +229,7 @@ void test_line_limit()
 /// @throws None.
 void test_event_stream()
 {
-    const std::filesystem::path path =
-        alfs::test::make_temp_file("alfs-test-events", ".jsonl");
+    const std::filesystem::path path = alfs::test::make_temp_file("alfs-test-events", ".jsonl");
     std::filesystem::remove(path);
     alfs::runner::EventStream stream;
     stream.step("dropped", "Not open", "ok", ""); // a closed stream drops events

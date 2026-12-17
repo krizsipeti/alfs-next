@@ -24,8 +24,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "test_chroot_environment.hpp"
 #include "TestTempDir.hpp"
+#include "test_chroot_environment.hpp"
 
 namespace
 {
@@ -202,11 +202,12 @@ int main()
     assert(find_entry(manifest, "/root/.bashrc") != nullptr);
     {
         // The overlay path list leaves them out too.
-        const PackageManifest listed = compute_manifest_for_paths(
-            "lfs:hello", "deadbeef", rootfs,
-            {{"/root/.cargo", false}, {"/root/.cargo/registry/crate.rs", false},
-             {"/root/.bashrc", false}},
-            {}, {});
+        const PackageManifest listed =
+            compute_manifest_for_paths("lfs:hello", "deadbeef", rootfs,
+                                       {{"/root/.cargo", false},
+                                        {"/root/.cargo/registry/crate.rs", false},
+                                        {"/root/.bashrc", false}},
+                                       {}, {});
         assert(listed.files.size() == 1 && listed.files.front().path == "/root/.bashrc");
 
         // A manifest written before the rule still lists them: loading drops them,
@@ -379,7 +380,8 @@ int main()
         PackageManifest slash_manifest;
         slash_manifest.node_id = "lfs:slash";
         slash_manifest.files = {TrackedFile{"/usr/bin/tool", "file", 4, 0644, 0, 0,
-                                            compute_file_sha256(slash_rootfs / "usr/bin/tool"), ""}};
+                                            compute_file_sha256(slash_rootfs / "usr/bin/tool"),
+                                            ""}};
         const fs::path with_slash = fs::path(slash_rootfs.string() + "/");
         assert(uninstall_package_manifest(slash_manifest, with_slash) == 1);
         assert(!fs::exists(slash_rootfs / "usr" / "bin" / "tool"));
@@ -464,11 +466,11 @@ int main()
 
     // A failed full rebuild keeps the previous install: its files stay in place
     // during the build (a rebuilt tool can still run) and after the failure.
-    pkg_a.steps = {alfs::core::BuildStep{
-        alfs::core::CommandRole::Install,
-        {"test -f /usr/bin/v2-only && echo v3 > /usr/bin/v3-only && false"},
-        false,
-        {}}};
+    pkg_a.steps = {
+        alfs::core::BuildStep{alfs::core::CommandRole::Install,
+                              {"test -f /usr/bin/v2-only && echo v3 > /usr/bin/v3-only && false"},
+                              false,
+                              {}}};
     alfs::core::BuildPlan plan_a3;
     init_test_plan(plan_a3);
     plan_a3.nodes[pkg_a.node_id] = pkg_a;

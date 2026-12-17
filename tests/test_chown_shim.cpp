@@ -1,5 +1,3 @@
-#include "TestTempDir.hpp"
-
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
@@ -15,6 +13,8 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
 

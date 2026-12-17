@@ -3,11 +3,10 @@
 /// @file
 /// @brief Internal declarations shared by the DependencyResolver*.cpp files; not installed.
 
-#include "alfs/parser/DependencyResolver.hpp"
-
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+#include "alfs/parser/DependencyResolver.hpp"
 
 #include <toml++/toml.hpp>
 

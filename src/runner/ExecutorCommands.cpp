@@ -183,7 +183,8 @@ std::vector<std::size_t> command_word_positions(const std::string &command,
 std::string disable_meson_downloads(std::string command)
 {
     const std::vector<core::ShellTextKind> kinds = core::classify_shell_text(command);
-    const std::vector<std::size_t> positions = command_word_positions(command, kinds, "meson setup");
+    const std::vector<std::size_t> positions =
+        command_word_positions(command, kinds, "meson setup");
     // From the end, so earlier offsets stay valid.
     for (const std::size_t pos : std::views::reverse(positions))
     {

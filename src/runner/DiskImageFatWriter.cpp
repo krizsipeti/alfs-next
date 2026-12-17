@@ -1,5 +1,4 @@
 #include "alfs/runner/DiskImage.hpp"
-#include "DiskImageDetail.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -14,6 +13,8 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include "DiskImageDetail.hpp"
 
 namespace alfs::runner
 {

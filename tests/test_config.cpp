@@ -3,7 +3,6 @@
 #include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/core/SystemConfig.hpp"
 #include "alfs/parser/BookFetcher.hpp"
-#include "TestTempDir.hpp"
 
 #include <array>
 #include <cassert>
@@ -20,6 +19,8 @@
 #include <vector>
 
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 #ifndef ALFS_SOURCE_DIR
 #define ALFS_SOURCE_DIR "."
@@ -159,8 +160,8 @@ void test_pinned_checkout()
     }
     catch (const std::runtime_error &error)
     {
-        missing_rejected = std::string(error.what()).find("no commit, tag, or branch") !=
-                           std::string::npos;
+        missing_rejected =
+            std::string(error.what()).find("no commit, tag, or branch") != std::string::npos;
     }
     assert(missing_rejected);
     config.blfs_revision = tagged;
@@ -272,14 +273,14 @@ void test_firmware_settings()
     const std::string digest(64, 'A');
     write_text(path, "[firmware]\nrevision = \"20250101\"\n"
                      "intel_microcode_revision = \"microcode-20250101\"\n"
-                     "[firmware.sha256]\n\"amd-ucode/microcode_amd.bin\" = \"" + digest + "\"\n");
+                     "[firmware.sha256]\n\"amd-ucode/microcode_amd.bin\" = \"" +
+                         digest + "\"\n");
     DistroConfig config = DistroConfig::load_from_file(path.string());
     assert(config.load_warnings.empty());
     assert(config.firmware.effective_revision() == "20250101");
     assert(config.firmware.effective_intel_microcode_revision() == "microcode-20250101");
-    assert((config.firmware.sha256 ==
-            std::map<std::string, std::string>{{"amd-ucode/microcode_amd.bin",
-                                                std::string(64, 'a')}}));
+    assert((config.firmware.sha256 == std::map<std::string, std::string>{
+                                          {"amd-ucode/microcode_amd.bin", std::string(64, 'a')}}));
     config.save_to_file(path.string());
     assert(DistroConfig::load_from_file(path.string()).firmware == config.firmware);
 
@@ -419,8 +420,7 @@ void test_save_atomically()
     // The link stays a link, its target gets the text, and no password hash
     // means the mode is kept.
     assert(fs::is_symlink(directory / "distro.toml"));
-    assert(alfs::core::DistroConfig::load_from_file(target.string()).name ==
-           "saved-atomically");
+    assert(alfs::core::DistroConfig::load_from_file(target.string()).name == "saved-atomically");
     assert((fs::status(target).permissions() & fs::perms::all) ==
            (fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read));
     // A directory that cannot take the temporary file leaves the old file whole.
@@ -511,8 +511,7 @@ int main()
     assert(!default_config.save_temp_system);
     assert(default_config.temp_system_output == "./alfs-temp-system.tar.zst");
 
-    const auto config_path =
-        alfs::test::make_temp_file("alfs-next-config", ".toml");
+    const auto config_path = alfs::test::make_temp_file("alfs-next-config", ".toml");
     {
         std::ofstream config_file(config_path);
         if (!config_file)

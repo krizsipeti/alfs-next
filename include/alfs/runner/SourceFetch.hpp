@@ -94,10 +94,8 @@ struct SourceFetchResult
 /// @param tag Message prefix such as `[FETCH]`.
 /// @return Whether it worked, where the file came from, and why each URL failed.
 /// @throws std::runtime_error If the temporary file cannot be written or read.
-[[nodiscard]] SourceFetchResult fetch_source_file(const std::string &filename,
-                                                  const ArtifactGroup &group,
-                                                  const std::filesystem::path &part_path,
-                                                  const SourceFetchOptions &options,
-                                                  const SourceFetchHooks &hooks,
-                                                  std::string_view tag);
+[[nodiscard]] SourceFetchResult
+fetch_source_file(const std::string &filename, const ArtifactGroup &group,
+                  const std::filesystem::path &part_path, const SourceFetchOptions &options,
+                  const SourceFetchHooks &hooks, std::string_view tag);
 } // namespace alfs::runner

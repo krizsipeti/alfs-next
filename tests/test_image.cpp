@@ -2,7 +2,6 @@
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/ImageBuilder.hpp"
-#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,6 +24,8 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -135,8 +136,13 @@ std::set<std::string> extract_newc(const std::string &archive,
     std::set<std::string> names;
     std::size_t offset = 0;
     const auto field = [&](std::size_t index)
-    { return std::stoul(archive.substr(offset + 6 + index * 8, 8), nullptr, 16); };
-    const auto align = [](std::size_t value) { return (value + 3) & ~std::size_t{3}; };
+    {
+        return std::stoul(archive.substr(offset + 6 + index * 8, 8), nullptr, 16);
+    };
+    const auto align = [](std::size_t value)
+    {
+        return (value + 3) & ~std::size_t{3};
+    };
     while (true)
     {
         if (archive.compare(offset, 6, "070701") != 0)
@@ -205,8 +211,7 @@ std::string inode_summary(const std::filesystem::path &partition, const std::str
 /// @throws std::filesystem::filesystem_error If the directory cannot be created.
 std::filesystem::path make_temp_dir()
 {
-    const auto path =
-        alfs::test::make_temp_dir("alfs-image-test");
+    const auto path = alfs::test::make_temp_dir("alfs-image-test");
     std::filesystem::create_directories(path);
     return path;
 }
@@ -603,8 +608,7 @@ int main()
             }
             assert(failed);
             std::ifstream kept_input(kept);
-            assert(std::string(std::istreambuf_iterator<char>(kept_input), {}) ==
-                   "previous image");
+            assert(std::string(std::istreambuf_iterator<char>(kept_input), {}) == "previous image");
             for (const auto &entry : std::filesystem::directory_iterator(temporary))
                 assert(!entry.path().filename().string().starts_with(".alfs-image-"));
             std::filesystem::remove(rootfs / "etc/line\nbreak");

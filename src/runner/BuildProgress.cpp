@@ -1,6 +1,6 @@
 #include "alfs/runner/BuildProgress.hpp"
-#include "alfs/core/JsonValues.hpp"
 
+#include "alfs/core/JsonValues.hpp"
 #include "alfs/runner/EventStream.hpp"
 
 #include <algorithm>

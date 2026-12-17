@@ -241,7 +241,7 @@ core::FirmwareSettings resolve_firmware_settings(const core::FirmwareSettings &f
         }
         revision = resolve_firmware_revision(repo, configured, refs);
         std::cout << "[FIRMWARE] " << name << ' '
-                  << (configured.empty() ? "newest release " + revision
+                  << (configured.empty()       ? "newest release " + revision
                       : configured == revision ? revision
                                                : configured + " at commit " + revision)
                   << '\n';

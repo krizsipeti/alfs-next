@@ -237,8 +237,7 @@ static int resolve_changed_path(const char *path, int directory, int follow, cha
 
     char *last = strrchr(joined, '/');
     const char *name = last + 1;
-    const int name_is_dots =
-        name[0] == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0;
+    const int name_is_dots = name[0] == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0;
     if (follow || name_is_dots)
     {
         if (realpath(joined, output) != NULL)
@@ -450,8 +449,7 @@ static void record_resolved_path(const char *path, uid_t owner, gid_t group)
 static int wants_record(int result, int call_errno, uid_t owner, gid_t group)
 {
     const char *log_path = getenv("ALFS_OWNERSHIP_LOG");
-    return log_path != NULL && log_path[0] != '\0' &&
-           (owner != (uid_t)-1 || group != (gid_t)-1) &&
+    return log_path != NULL && log_path[0] != '\0' && (owner != (uid_t)-1 || group != (gid_t)-1) &&
            (result == 0 || call_errno == EINVAL || call_errno == EPERM);
 }
 

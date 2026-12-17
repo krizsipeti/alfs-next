@@ -22,9 +22,9 @@ std::vector<FirmwarePickEntry> firmware_pick_entries(runner::FirmwareRepo repo,
     }
     entries.push_back({FirmwarePickAction::Store, "", newest});
     if (state.loading)
-        entries.push_back({FirmwarePickAction::None, "",
-                           "Listing releases from " +
-                               std::string(runner::firmware_repo_url(repo)) + "..."});
+        entries.push_back(
+            {FirmwarePickAction::None, "",
+             "Listing releases from " + std::string(runner::firmware_repo_url(repo)) + "..."});
     else if (!state.error.empty())
         entries.push_back({FirmwarePickAction::Retry, "", "List again (" + state.error + ")"});
     if (state.refs)
@@ -34,7 +34,9 @@ std::vector<FirmwarePickEntry> firmware_pick_entries(runner::FirmwareRepo repo,
         for (const runner::FirmwareRef &ref : *state.refs)
             width = std::max(width, ref.name.size());
         const auto padded = [width](const std::string &name)
-        { return name + std::string(width - name.size() + 2, ' '); };
+        {
+            return name + std::string(width - name.size() + 2, ' ');
+        };
         for (const runner::FirmwareRef &release : releases)
             entries.push_back(
                 {FirmwarePickAction::Store, release.name, padded(release.name) + "release"});

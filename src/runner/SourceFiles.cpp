@@ -105,8 +105,7 @@ std::string source_file_problem(const ArtifactGroup &group, const std::filesyste
     return {};
 }
 
-void add_artifact_groups(const std::vector<core::SourceArtifact> &artifacts,
-                         ArtifactGroups &groups)
+void add_artifact_groups(const std::vector<core::SourceArtifact> &artifacts, ArtifactGroups &groups)
 {
     for (const core::SourceArtifact &artifact : artifacts)
     {
@@ -117,8 +116,8 @@ void add_artifact_groups(const std::vector<core::SourceArtifact> &artifacts,
 
 std::string group_url(const ArtifactGroup &group)
 {
-    const auto source = std::ranges::find_if(
-        group, [](const core::SourceArtifact *artifact) { return !artifact->url.empty(); });
+    const auto source = std::ranges::find_if(group, [](const core::SourceArtifact *artifact)
+                                             { return !artifact->url.empty(); });
     return source == group.end() ? std::string() : (*source)->url;
 }
 
@@ -142,8 +141,8 @@ void copy_file_atomically(const std::filesystem::path &source,
         const std::string reason = error ? error.message() : "the copy did not complete";
         std::error_code ignored;
         std::filesystem::remove(temporary, ignored);
-        throw std::runtime_error("Unable to copy " + source.string() + " to " +
-                                 temporary.string() + ": " + reason);
+        throw std::runtime_error("Unable to copy " + source.string() + " to " + temporary.string() +
+                                 ": " + reason);
     }
     std::filesystem::rename(temporary, destination, error);
     if (error)

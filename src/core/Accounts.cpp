@@ -253,13 +253,9 @@ std::optional<std::string> missing_root_password(const BuildPlan &plan,
 {
     if (!accounts.root_password_hash.empty())
         return std::nullopt;
-    const bool creates_system =
-        std::ranges::any_of(plan.nodes,
-                            [](const auto &entry)
-                            {
-                                return entry.second.book == BookSource::LFS ||
-                                       entry.second.book == BookSource::MLFS;
-                            });
+    const bool creates_system = std::ranges::any_of(
+        plan.nodes, [](const auto &entry)
+        { return entry.second.book == BookSource::LFS || entry.second.book == BookSource::MLFS; });
     if (!creates_system)
         return std::nullopt;
     return std::string("The plan builds a new base system, but no root password is set: "

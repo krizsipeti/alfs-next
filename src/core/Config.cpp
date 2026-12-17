@@ -1,5 +1,4 @@
 #include "alfs/core/Config.hpp"
-#include "ConfigDetail.hpp"
 
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/KernelVersion.hpp"
@@ -10,8 +9,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
-#include <cstring>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -28,6 +27,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "ConfigDetail.hpp"
+
 namespace alfs::core
 {
 namespace
@@ -40,16 +41,15 @@ namespace
 /// @throws std::runtime_error If the key holds a value of another type (`jobs = "8"`,
 ///         `strip = "yes"`) or an integer out of the destination's range.
 template <typename T>
-void read_value(const toml::table &table, std::string_view section, const char *key,
-                T &destination)
+void read_value(const toml::table &table, std::string_view section, const char *key, T &destination)
 {
     const auto *node = table.get(key);
     if (node == nullptr)
         return;
     const auto invalid = [&](std::string_view expected)
     {
-        return std::runtime_error("Invalid [" + std::string(section) + "]." + key +
-                                  ": expected " + std::string(expected));
+        return std::runtime_error("Invalid [" + std::string(section) + "]." + key + ": expected " +
+                                  std::string(expected));
     };
     if constexpr (std::is_same_v<T, bool>)
     {
@@ -89,23 +89,60 @@ const std::map<std::string, std::set<std::string>, std::less<>> &known_config_ke
     static const std::map<std::string, std::set<std::string>, std::less<>> keys = {
         {"distro", {"name", "profile", "target_arch", "init_system", "jobs"}},
         {"books",
-         {"lfs_dir", "mlfs_dir", "blfs_dir", "glfs_dir", "slfs_dir", "lfs_repo", "mlfs_repo",
-          "blfs_repo", "glfs_repo", "slfs_repo", "lfs_branch", "blfs_branch", "glfs_branch",
-          "slfs_branch", "custom_file", "blfs_overlay", "lfs_revision", "mlfs_revision",
-          "blfs_revision", "glfs_revision", "slfs_revision"}},
+         {"lfs_dir",      "mlfs_dir",     "blfs_dir",      "glfs_dir",      "slfs_dir",
+          "lfs_repo",     "mlfs_repo",    "blfs_repo",     "glfs_repo",     "slfs_repo",
+          "lfs_branch",   "blfs_branch",  "glfs_branch",   "slfs_branch",   "custom_file",
+          "blfs_overlay", "lfs_revision", "mlfs_revision", "blfs_revision", "glfs_revision",
+          "slfs_revision"}},
         {"dependencies", {"include_recommended", "include_optional", "mta"}},
         {"build",
-         {"run_tests", "test_level", "cache_dir", "source_cache_dir", "download_retries",
-          "download_timeout", "adaptive_jobs", "memory_reserve_mb", "build_tree_placement",
-          "build_tree_dir", "keep_build_trees", "del_la_files", "strip", "save_temp_system",
-          "temp_system_output", "track_files", "track_method", "package_format", "package_dir",
-          "optimize_preset", "cflags", "cxxflags", "ldflags", "rustflags"}},
+         {"run_tests",
+          "test_level",
+          "cache_dir",
+          "source_cache_dir",
+          "download_retries",
+          "download_timeout",
+          "adaptive_jobs",
+          "memory_reserve_mb",
+          "build_tree_placement",
+          "build_tree_dir",
+          "keep_build_trees",
+          "del_la_files",
+          "strip",
+          "save_temp_system",
+          "temp_system_output",
+          "track_files",
+          "track_method",
+          "package_format",
+          "package_dir",
+          "optimize_preset",
+          "cflags",
+          "cxxflags",
+          "ldflags",
+          "rustflags"}},
         {"system",
-         {"hostname", "timezone", "locale", "keymap", "paper_size", "kernel_config",
+         {"hostname",
+          "timezone",
+          "locale",
+          "keymap",
+          "paper_size",
+          "kernel_config",
           "kernel_package_options",
-          "locale_set", "fstab_file", "root_device", "root_fstype", "kernel_version",
-          "kernel_headers", "console_font", "console_loglevel", "network_device", "ip_address",
-          "gateway", "dns_server", "secondary_dns_server", "domain_name", "network_mode",
+          "locale_set",
+          "fstab_file",
+          "root_device",
+          "root_fstype",
+          "kernel_version",
+          "kernel_headers",
+          "console_font",
+          "console_loglevel",
+          "network_device",
+          "ip_address",
+          "gateway",
+          "dns_server",
+          "secondary_dns_server",
+          "domain_name",
+          "network_mode",
           "root_password_hash"}},
         {"users", {"name", "groups", "password_hash", "shell", "sudo", "expire_password"}},
         {"image",
@@ -127,8 +164,8 @@ std::vector<std::string> unknown_config_keys(const toml::table &document)
 {
     std::vector<std::string> warnings;
     const auto &known = known_config_keys();
-    const auto check_table = [&](const toml::table &table, std::string_view name,
-                                 const std::set<std::string> &keys)
+    const auto check_table =
+        [&](const toml::table &table, std::string_view name, const std::set<std::string> &keys)
     {
         for (const auto &[key, node] : table)
         {
@@ -410,9 +447,9 @@ void load_firmware(const toml::table &firmware, DistroConfig &cfg)
     read_value(firmware, "firmware", "revision", cfg.firmware.revision);
     read_value(firmware, "firmware", "intel_microcode_revision",
                cfg.firmware.intel_microcode_revision);
-    for (const auto &[key, tag] : {std::pair{"revision", &cfg.firmware.revision},
-                                   std::pair{"intel_microcode_revision",
-                                             &cfg.firmware.intel_microcode_revision}})
+    for (const auto &[key, tag] :
+         {std::pair{"revision", &cfg.firmware.revision},
+          std::pair{"intel_microcode_revision", &cfg.firmware.intel_microcode_revision}})
     {
         if (!tag->empty() && !is_valid_firmware_revision(*tag))
             throw std::runtime_error(std::string("Invalid [firmware].") + key + " '" + *tag +
@@ -430,11 +467,10 @@ void load_firmware(const toml::table &firmware, DistroConfig &cfg)
         const auto digest = node.value<std::string>();
         if (!digest || !is_sha256_hex(*digest))
             throw std::runtime_error("Invalid [firmware.sha256] value for '" +
-                                     std::string(path.str()) +
-                                     "': expected 64 hexadecimal digits");
+                                     std::string(path.str()) + "': expected 64 hexadecimal digits");
         std::string lower = *digest;
-        std::ranges::transform(lower, lower.begin(),
-                               [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        std::ranges::transform(lower, lower.begin(), [](unsigned char ch)
+                               { return static_cast<char>(std::tolower(ch)); });
         cfg.firmware.sha256.insert_or_assign(std::string(path.str()), std::move(lower));
     }
 }

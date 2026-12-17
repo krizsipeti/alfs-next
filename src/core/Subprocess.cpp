@@ -81,7 +81,10 @@ void close_descriptor(int &descriptor)
 std::vector<std::string> child_environment(const std::vector<std::string> &overrides)
 {
     std::vector<std::string> entries;
-    const auto name_of = [](std::string_view entry) { return entry.substr(0, entry.find('=')); };
+    const auto name_of = [](std::string_view entry)
+    {
+        return entry.substr(0, entry.find('='));
+    };
     for (char **entry = environ; entry != nullptr && *entry != nullptr; ++entry)
     {
         const std::string_view current(*entry);
@@ -130,17 +133,16 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
         prepared = prepared && ::posix_spawn_file_actions_addopen(setup.actions(), STDIN_FILENO,
                                                                   "/dev/null", O_RDONLY, 0) == 0;
     if (capture)
-        prepared = prepared &&
-                   ::posix_spawn_file_actions_adddup2(setup.actions(), pipe_fds[1],
-                                                      STDOUT_FILENO) == 0 &&
-                   ::posix_spawn_file_actions_adddup2(setup.actions(), pipe_fds[1],
-                                                      STDERR_FILENO) == 0;
+        prepared =
+            prepared &&
+            ::posix_spawn_file_actions_adddup2(setup.actions(), pipe_fds[1], STDOUT_FILENO) == 0 &&
+            ::posix_spawn_file_actions_adddup2(setup.actions(), pipe_fds[1], STDERR_FILENO) == 0;
     else if (request.output == SubprocessOutput::Discard)
-        prepared = prepared &&
-                   ::posix_spawn_file_actions_addopen(setup.actions(), STDOUT_FILENO, "/dev/null",
-                                                      O_WRONLY, 0) == 0 &&
-                   ::posix_spawn_file_actions_adddup2(setup.actions(), STDOUT_FILENO,
-                                                      STDERR_FILENO) == 0;
+        prepared =
+            prepared &&
+            ::posix_spawn_file_actions_addopen(setup.actions(), STDOUT_FILENO, "/dev/null",
+                                               O_WRONLY, 0) == 0 &&
+            ::posix_spawn_file_actions_adddup2(setup.actions(), STDOUT_FILENO, STDERR_FILENO) == 0;
     // Descriptors the parent opened without O_CLOEXEC (libraries, a stray
     // open()) are not inherited either, however high they are.
     prepared = prepared && ::posix_spawn_file_actions_addclosefrom_np(setup.actions(), 3) == 0;
@@ -165,11 +167,10 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     pid_t child = -1;
     char **child_env = envp.empty() ? environ : envp.data();
     const bool search = request.argv.front().find('/') == std::string::npos;
-    const int spawned =
-        search ? ::posix_spawnp(&child, argv.front(), setup.actions(), setup.attributes(),
-                                argv.data(), child_env)
-               : ::posix_spawn(&child, argv.front(), setup.actions(), setup.attributes(),
-                               argv.data(), child_env);
+    const int spawned = search ? ::posix_spawnp(&child, argv.front(), setup.actions(),
+                                                setup.attributes(), argv.data(), child_env)
+                               : ::posix_spawn(&child, argv.front(), setup.actions(),
+                                               setup.attributes(), argv.data(), child_env);
     close_descriptor(pipe_fds[1]);
     if (spawned != 0)
     {
@@ -220,8 +221,7 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
             const std::size_t room = request.output_limit > result.output.size()
                                          ? request.output_limit - result.output.size()
                                          : 0;
-            result.output.append(buffer.data(),
-                                 std::min(room, static_cast<std::size_t>(count)));
+            result.output.append(buffer.data(), std::min(room, static_cast<std::size_t>(count)));
         }
         close_descriptor(pipe_fds[0]);
     }

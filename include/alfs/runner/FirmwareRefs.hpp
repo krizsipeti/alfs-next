@@ -103,9 +103,7 @@ using FirmwareRefLister = std::function<std::vector<FirmwareRef>(FirmwareRepo)>;
 /// @param lister Ref lister; list_firmware_refs() when empty.
 /// @return Settings with concrete revisions for @p repos.
 /// @throws std::runtime_error If a revision is not in the repository.
-[[nodiscard]] core::FirmwareSettings
-resolve_firmware_settings(const core::FirmwareSettings &firmware,
-                          const std::vector<FirmwareRepo> &repos,
-                          const std::filesystem::path &source_cache_dir,
-                          const FirmwareRefLister &lister = {});
+[[nodiscard]] core::FirmwareSettings resolve_firmware_settings(
+    const core::FirmwareSettings &firmware, const std::vector<FirmwareRepo> &repos,
+    const std::filesystem::path &source_cache_dir, const FirmwareRefLister &lister = {});
 } // namespace alfs::runner

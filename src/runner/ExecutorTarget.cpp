@@ -8,9 +8,9 @@
 #include "alfs/runner/AccountSetup.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/BuildStatus.hpp"
-#include "alfs/runner/FirmwareRefs.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/FirmwareRefs.hpp"
 #include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/KernelFirmware.hpp"
@@ -386,7 +386,10 @@ void Executor::PlanRun::stage_kernel_firmware(const NodeRun &run, bool dry_run) 
         HttpDownloadOptions download;
         download.connect_timeout_seconds = opts_.download_timeout;
         download.retries = opts_.download_retries;
-        download.should_stop = [] { return build_stop_requested(); };
+        download.should_stop = []
+        {
+            return build_stop_requested();
+        };
         return http_download(url, part_path, download).ok;
     };
     ensure_kernel_firmware(firmware_config, firmware_options);

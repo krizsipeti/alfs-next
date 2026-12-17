@@ -3,12 +3,11 @@
 /// @file
 /// @brief Internal declarations shared by the ImageBuilder*.cpp files; not installed.
 
-#include "alfs/runner/ImageBuilder.hpp"
-
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/EventStream.hpp"
+#include "alfs/runner/ImageBuilder.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/RootfsDeploy.hpp"
@@ -33,8 +32,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>

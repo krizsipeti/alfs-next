@@ -160,16 +160,18 @@ struct PlacementDecision
 /// @param rootfs Target rootfs of the build.
 /// @return `<ram_tree_dir>/alfs-next-<uid>/<rootfs_tree_key>`.
 /// @throws None.
-[[nodiscard]] std::filesystem::path ram_build_tree_directory(const std::filesystem::path &ram_tree_dir,
-                                                             const std::filesystem::path &rootfs);
+[[nodiscard]] std::filesystem::path
+ram_build_tree_directory(const std::filesystem::path &ram_tree_dir,
+                         const std::filesystem::path &rootfs);
 
 /// @brief Directory of the trees built on the fast disk for one rootfs.
 /// @param build_tree_dir Fast disk directory.
 /// @param rootfs Target rootfs of the build.
 /// @return `<build_tree_dir>/alfs-next-trees/<rootfs_tree_key>`.
 /// @throws None.
-[[nodiscard]] std::filesystem::path disk_build_tree_directory(const std::filesystem::path &build_tree_dir,
-                                                              const std::filesystem::path &rootfs);
+[[nodiscard]] std::filesystem::path
+disk_build_tree_directory(const std::filesystem::path &build_tree_dir,
+                          const std::filesystem::path &rootfs);
 
 /// @brief Creates a directory that only the caller can use, or checks an existing one.
 ///

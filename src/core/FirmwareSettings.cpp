@@ -21,9 +21,9 @@ bool is_valid_firmware_revision(std::string_view revision)
     if (revision.empty() || revision.size() > 100 || revision.front() == '.' ||
         revision.front() == '-')
         return false;
-    return std::ranges::all_of(revision,
-                               [](unsigned char ch)
-                               { return std::isalnum(ch) != 0 || ch == '.' || ch == '_' || ch == '-'; });
+    return std::ranges::all_of(
+        revision, [](unsigned char ch)
+        { return std::isalnum(ch) != 0 || ch == '.' || ch == '_' || ch == '-'; });
 }
 
 bool is_sha256_hex(std::string_view digest)

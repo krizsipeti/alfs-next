@@ -3,7 +3,6 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/SourcePrefetcher.hpp"
-#include "TestTempDir.hpp"
 
 #include <array>
 #include <cassert>
@@ -27,6 +26,8 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace
 {

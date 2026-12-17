@@ -126,7 +126,8 @@ void remove_stale_trees(const std::filesystem::path &root, const std::filesystem
 /// @throws None.
 bool outside_sources(const std::filesystem::path &tree, const std::filesystem::path &sources_dir)
 {
-    return core::normal_path(core::normal_path(tree).parent_path()) != core::normal_path(sources_dir);
+    return core::normal_path(core::normal_path(tree).parent_path()) !=
+           core::normal_path(sources_dir);
 }
 } // namespace
 
@@ -145,14 +146,15 @@ Executor::PlanRun::resumable_source_tree(const NodeRun &run) const
         const std::filesystem::path parent = recorded.parent_path();
         const bool owned_root =
             parent == core::normal_path(opts_.sources_dir) ||
-            (parent == core::normal_path(ram_tree_root(opts_)) && secure_tree_root(parent, false)) ||
+            (parent == core::normal_path(ram_tree_root(opts_)) &&
+             secure_tree_root(parent, false)) ||
             (parent == core::normal_path(disk_tree_root(opts_)) && secure_tree_root(parent, false));
         if (recorded.is_absolute() && recorded.filename() != ".." && owned_root &&
             non_empty_directory(recorded))
             return recorded;
         if (!recorded.empty() && !owned_root)
-            std::cerr << "[WARN] Ignoring the recorded build tree " << recorded.string()
-                      << " of " << run.node.node_id << ": it is not in a build-tree directory\n";
+            std::cerr << "[WARN] Ignoring the recorded build tree " << recorded.string() << " of "
+                      << run.node.node_id << ": it is not in a build-tree directory\n";
     }
     std::filesystem::path previous_tree =
         opts_.sources_dir / detail::archive_stem(run.primary_archive->filename);
@@ -185,8 +187,8 @@ BuildTreeLocation Executor::PlanRun::decide_build_tree(NodeRun &run) const
     const std::int64_t previous_peak_kb = core::json_int64(run.previous_state, "peak_rss_kb");
     PlacementInputs inputs{
         .placement = opts_.build_tree_placement,
-        .tree_kb = estimate_build_tree_kb(
-            core::json_int64(run.previous_state, "build_tree_kb"), run.node.estimated_disk_mb),
+        .tree_kb = estimate_build_tree_kb(core::json_int64(run.previous_state, "build_tree_kb"),
+                                          run.node.estimated_disk_mb),
         .reserve_kb = opts_.memory_reserve_mb * 1024,
         .ram_free_kb = free_kb(opts_.ram_tree_dir),
         .disk_free_kb = free_kb(opts_.build_tree_dir),

@@ -244,9 +244,8 @@ int package_job_count(const BuildOptions &options, std::int64_t previous_peak_kb
 void Executor::PlanRun::set_job_environment(NodeRun &run) const
 {
     std::string note;
-    const int jobs =
-        package_job_count(opts_, core::json_int64(run.previous_state, "peak_rss_kb"),
-                          run.node.estimated_disk_mb, run.ram_tree_kb, note);
+    const int jobs = package_job_count(opts_, core::json_int64(run.previous_state, "peak_rss_kb"),
+                                       run.node.estimated_disk_mb, run.ram_tree_kb, note);
     const std::string count = std::to_string(jobs);
     run.env["MAKEFLAGS"] = "-j" + count;
     for (const char *name : {"NINJAJOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "CARGO_BUILD_JOBS"})
@@ -366,7 +365,8 @@ std::string Executor::PlanRun::compose_step_script(NodeRun &run, const core::Bui
     std::string script;
     for (const std::string &original_command : step.commands)
     {
-        const std::string command = detail::effective_command(step, node, original_command, run.test_switches);
+        const std::string command =
+            detail::effective_command(step, node, original_command, run.test_switches);
         const bool make_command = run.kernel_node && detail::is_make_command(command);
         const bool mrproper_command = make_command && command.find("mrproper") != std::string::npos;
         if (make_command && !mrproper_command)

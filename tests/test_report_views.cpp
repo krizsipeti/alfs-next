@@ -8,7 +8,6 @@
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/ReportJson.hpp"
 #include "alfs/tui/ReportViews.hpp"
-#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -26,6 +25,8 @@
 #include <vector>
 
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace
 {

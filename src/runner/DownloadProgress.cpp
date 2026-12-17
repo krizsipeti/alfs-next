@@ -45,10 +45,22 @@ DownloadProgress::DownloadProgress(std::string label, std::string filename,
 SourceFetchHooks DownloadProgress::hooks()
 {
     SourceFetchHooks hooks;
-    hooks.attempt_started = [this](const std::string & /*url*/) { start(); };
-    hooks.progress = [this](long long total, long long now) { progress(total, now); };
-    hooks.attempt_finished = [this](bool usable, std::uintmax_t size) { finish(usable, size); };
-    hooks.log = [this](const std::string &line) { log(line); };
+    hooks.attempt_started = [this](const std::string & /*url*/)
+    {
+        start();
+    };
+    hooks.progress = [this](long long total, long long now)
+    {
+        progress(total, now);
+    };
+    hooks.attempt_finished = [this](bool usable, std::uintmax_t size)
+    {
+        finish(usable, size);
+    };
+    hooks.log = [this](const std::string &line)
+    {
+        log(line);
+    };
     return hooks;
 }
 

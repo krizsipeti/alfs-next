@@ -2,7 +2,6 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/tui/CommandForm.hpp"
 #include "alfs/tui/SavedDefaults.hpp"
-#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -15,6 +14,8 @@
 #include <vector>
 
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -78,8 +79,7 @@ void test_store_and_forms()
                 changes[1].config_key.empty() && changes[1].value == "true",
             "jobs goes to distro.toml, --resume to the menu's file");
 
-    const std::filesystem::path directory =
-        alfs::test::make_temp_dir("alfs-saved");
+    const std::filesystem::path directory = alfs::test::make_temp_dir("alfs-saved");
     std::filesystem::remove_all(directory);
     alfs::tui::SavedDefaults saved = alfs::tui::load_saved_defaults(directory);
     alfs::tui::merge_saved_defaults(saved, form, changes);
@@ -132,9 +132,9 @@ void test_build_settings_shown()
     require(form.default_value(index_of(form, "build-tree-dir")) == "/fast", "build tree dir");
     require(form.default_value(index_of(form, "cache-dir")) == "/var/cache/archives",
             "archive cache, not the source cache");
-    for (const std::string_view key : {alfs::core::kAdaptiveJobsKey, alfs::core::kMemoryReserveKey,
-                                       alfs::core::kBuildTreeKey, alfs::core::kBuildTreeDirKey,
-                                       alfs::core::kCacheDirKey})
+    for (const std::string_view key :
+         {alfs::core::kAdaptiveJobsKey, alfs::core::kMemoryReserveKey, alfs::core::kBuildTreeKey,
+          alfs::core::kBuildTreeDirKey, alfs::core::kCacheDirKey})
         require(!alfs::core::config_setting_label(key), std::string(key) + " is shown only");
 }
 

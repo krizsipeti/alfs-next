@@ -21,8 +21,7 @@ constexpr std::string_view kCommandSeparators = ";&|(`\n";
 /// @param end One past the last byte (clamped to the size).
 /// @param kind Kind to set.
 /// @throws None.
-void mark(std::vector<ShellTextKind> &kinds, std::size_t begin, std::size_t end,
-          ShellTextKind kind)
+void mark(std::vector<ShellTextKind> &kinds, std::size_t begin, std::size_t end, ShellTextKind kind)
 {
     end = std::min(end, kinds.size());
     for (std::size_t index = begin; index < end; ++index)
@@ -48,7 +47,8 @@ std::string read_delimiter(std::string_view text, std::vector<ShellTextKind> &ki
                            std::size_t &position)
 {
     std::string delimiter;
-    while (position < text.size() && std::isspace(static_cast<unsigned char>(text[position])) == 0 &&
+    while (position < text.size() &&
+           std::isspace(static_cast<unsigned char>(text[position])) == 0 &&
            kWordEnd.find(text[position]) == std::string_view::npos)
     {
         const char character = text[position];
@@ -112,13 +112,9 @@ bool is_assignment(std::string_view word)
         return false;
     if (std::isdigit(static_cast<unsigned char>(word[0])) != 0)
         return false;
-    return std::ranges::all_of(word.substr(0, equals),
-                               [](char character)
-                               {
-                                   return std::isalnum(static_cast<unsigned char>(character)) !=
-                                              0 ||
-                                          character == '_';
-                               });
+    return std::ranges::all_of(
+        word.substr(0, equals), [](char character)
+        { return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_'; });
 }
 
 /// @brief Tells whether a word runs the word after it as a command.
@@ -173,9 +169,9 @@ std::vector<ShellTextKind> classify_shell_text(std::string_view text)
             index = end;
             continue;
         }
-        const bool word_start =
-            index == 0 || std::isspace(static_cast<unsigned char>(text[index - 1])) != 0 ||
-            kWordEnd.find(text[index - 1]) != std::string_view::npos;
+        const bool word_start = index == 0 ||
+                                std::isspace(static_cast<unsigned char>(text[index - 1])) != 0 ||
+                                kWordEnd.find(text[index - 1]) != std::string_view::npos;
         if (character == '#' && word_start)
         {
             const std::size_t newline = text.find('\n', index);
@@ -229,7 +225,10 @@ bool is_command_position(std::string_view text, const std::vector<ShellTextKind>
     if (position >= text.size() || kinds.size() != text.size() ||
         kinds[position] != ShellTextKind::Code)
         return false;
-    const auto code_at = [&](std::size_t index) { return kinds[index] == ShellTextKind::Code; };
+    const auto code_at = [&](std::size_t index)
+    {
+        return kinds[index] == ShellTextKind::Code;
+    };
     std::size_t index = position;
     while (true)
     {
@@ -247,7 +246,8 @@ bool is_command_position(std::string_view text, const std::vector<ShellTextKind>
             return true;
         // A here-document body ends with a newline: the next line starts a command.
         if (kinds[index - 1] == ShellTextKind::HeredocBody ||
-            (code_at(index - 1) && kCommandSeparators.find(text[index - 1]) != std::string_view::npos))
+            (code_at(index - 1) &&
+             kCommandSeparators.find(text[index - 1]) != std::string_view::npos))
             return true;
         const std::size_t end = index;
         while (index > 0 && kinds[index - 1] != ShellTextKind::HeredocBody &&

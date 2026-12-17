@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alfs/core/FirmwareSettings.hpp"
+
 #include <filesystem>
 #include <functional>
 #include <string>

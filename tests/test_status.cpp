@@ -4,7 +4,6 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/BuildStatus.hpp"
-#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -18,6 +17,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "TestTempDir.hpp"
 
 namespace
 {

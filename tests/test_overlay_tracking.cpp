@@ -1,7 +1,6 @@
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PackageManifest.hpp"
-#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -16,6 +15,8 @@
 #include <sys/sysmacros.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
 using namespace alfs::runner;
@@ -88,8 +89,7 @@ const MergedEntry *find(const std::vector<MergedEntry> &entries, const std::stri
 /// @return Zero on success.
 int main()
 {
-    const fs::path root =
-        alfs::test::make_temp_dir("alfs-next-overlay");
+    const fs::path root = alfs::test::make_temp_dir("alfs-next-overlay");
     const fs::path rootfs = root / "rootfs";
 
     // Methods and mount detection.

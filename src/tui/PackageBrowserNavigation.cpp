@@ -1,13 +1,13 @@
-#include "alfs/tui/PackageBrowserState.hpp"
-#include "PackageBrowserStateDetail.hpp"
-
 #include "alfs/core/BookSource.hpp"
+#include "alfs/tui/PackageBrowserState.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <iterator>
 #include <stdexcept>
 #include <string_view>
+
+#include "PackageBrowserStateDetail.hpp"
 
 namespace alfs::tui
 {

@@ -1,5 +1,6 @@
-#include "alfs/core/Paths.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+
+#include "alfs/core/Paths.hpp"
 
 #include <openssl/evp.h>
 
@@ -310,10 +311,9 @@ bool is_build_cache_path(std::string_view in_root_path) noexcept
     return std::any_of(kCaches.begin(), kCaches.end(),
                        [&](std::string_view cache)
                        {
-                           return in_root_path == cache ||
-                                  (in_root_path.size() > cache.size() &&
-                                   in_root_path.starts_with(cache) &&
-                                   in_root_path[cache.size()] == '/');
+                           return in_root_path == cache || (in_root_path.size() > cache.size() &&
+                                                            in_root_path.starts_with(cache) &&
+                                                            in_root_path[cache.size()] == '/');
                        });
 }
 
@@ -422,61 +422,60 @@ RootfsSnapshot take_rootfs_snapshot(const std::filesystem::path &rootfs,
                                     const SnapshotScope &scope)
 {
     RootfsSnapshot snapshot;
-    walk_rootfs(rootfs, sources, scope,
-                [&](const std::filesystem::path &current, const std::string &in_chroot_path,
-                    const std::filesystem::file_status &st)
+    walk_rootfs(
+        rootfs, sources, scope,
+        [&](const std::filesystem::path &current, const std::string &in_chroot_path,
+            const std::filesystem::file_status &st)
+        {
+            std::error_code ec;
+            SnapshotEntry entry;
+            entry.mode =
+                static_cast<std::uint32_t>(st.permissions() & std::filesystem::perms::mask);
+
+            if (std::filesystem::is_symlink(st))
+            {
+                entry.type = "symlink";
+                entry.size = 0;
+                const std::filesystem::path target = std::filesystem::read_symlink(current, ec);
+                if (!ec)
+                    entry.symlink_target = target.string();
+                ec.clear();
+            }
+            else if (std::filesystem::is_directory(st))
+            {
+                entry.type = "dir";
+                entry.size = 0;
+            }
+            else if (std::filesystem::is_regular_file(st))
+            {
+                entry.type = "file";
+                entry.size = std::filesystem::file_size(current, ec);
+                if (ec)
                 {
-                    std::error_code ec;
-                    SnapshotEntry entry;
-                    entry.mode =
-                        static_cast<std::uint32_t>(st.permissions() & std::filesystem::perms::mask);
+                    entry.size = 0;
+                    ec.clear();
+                }
+            }
+            else
+            {
+                return;
+            }
 
-                    if (std::filesystem::is_symlink(st))
-                    {
-                        entry.type = "symlink";
-                        entry.size = 0;
-                        const std::filesystem::path target =
-                            std::filesystem::read_symlink(current, ec);
-                        if (!ec)
-                            entry.symlink_target = target.string();
-                        ec.clear();
-                    }
-                    else if (std::filesystem::is_directory(st))
-                    {
-                        entry.type = "dir";
-                        entry.size = 0;
-                    }
-                    else if (std::filesystem::is_regular_file(st))
-                    {
-                        entry.type = "file";
-                        entry.size = std::filesystem::file_size(current, ec);
-                        if (ec)
-                        {
-                            entry.size = 0;
-                            ec.clear();
-                        }
-                    }
-                    else
-                    {
-                        return;
-                    }
-
-                    const auto mtime = std::filesystem::last_write_time(current, ec);
-                    if (!ec)
-                    {
-                        entry.mtime_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                             mtime.time_since_epoch())
-                                             .count();
-                    }
-                    struct stat inode{};
-                    if (::lstat(current.c_str(), &inode) == 0)
-                    {
-                        entry.ctime_ns = static_cast<std::int64_t>(inode.st_ctim.tv_sec) *
-                                             1'000'000'000LL +
-                                         inode.st_ctim.tv_nsec;
-                    }
-                    snapshot.emplace(in_chroot_path, std::move(entry));
-                });
+            const auto mtime = std::filesystem::last_write_time(current, ec);
+            if (!ec)
+            {
+                entry.mtime_ns =
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch())
+                        .count();
+            }
+            struct stat inode{};
+            if (::lstat(current.c_str(), &inode) == 0)
+            {
+                entry.ctime_ns = static_cast<std::int64_t>(inode.st_ctim.tv_sec) * 1'000'000'000LL +
+                                 inode.st_ctim.tv_nsec;
+            }
+            snapshot.emplace(in_chroot_path, std::move(entry));
+        });
     return snapshot;
 }
 
@@ -665,10 +664,9 @@ namespace
 /// @param ownership_map Rootless ownership map (unused when real owners are used).
 /// @param ownership_log Ownership log path; empty means real owners.
 /// @throws std::runtime_error If a readable file cannot be hashed.
-void fill_owner_and_digest(
-    TrackedFile &tracked, const std::filesystem::path &norm_rootfs,
-    const std::map<std::string, ArchiveOwnership> &ownership_map,
-    const std::filesystem::path &ownership_log)
+void fill_owner_and_digest(TrackedFile &tracked, const std::filesystem::path &norm_rootfs,
+                           const std::map<std::string, ArchiveOwnership> &ownership_map,
+                           const std::filesystem::path &ownership_log)
 {
     const std::string &path = tracked.path;
     if (ownership_log.empty())
@@ -925,13 +923,12 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
         if (entry.type == "dir")
         {
             static const std::set<std::string> kProtectedSystemDirs = {
-                "/bin",       "/boot",          "/dev",          "/etc",       "/home",
-                "/lib",       "/lib32",         "/lib64",        "/mnt",       "/opt",
-                "/proc",      "/root",          "/run",          "/sbin",      "/srv",
-                "/sys",       "/usr",           "/usr/bin",      "/usr/include", "/usr/lib",
-                "/usr/lib32", "/usr/lib64",     "/usr/local",    "/usr/local/bin",
-                "/usr/local/lib", "/usr/sbin",  "/usr/share",    "/var",       "/var/lib",
-                "/var/log"};
+                "/bin",       "/boot",      "/dev",       "/etc",           "/home",
+                "/lib",       "/lib32",     "/lib64",     "/mnt",           "/opt",
+                "/proc",      "/root",      "/run",       "/sbin",          "/srv",
+                "/sys",       "/usr",       "/usr/bin",   "/usr/include",   "/usr/lib",
+                "/usr/lib32", "/usr/lib64", "/usr/local", "/usr/local/bin", "/usr/local/lib",
+                "/usr/sbin",  "/usr/share", "/var",       "/var/lib",       "/var/log"};
             if (kProtectedSystemDirs.contains(entry.path))
                 continue;
             if (!std::filesystem::is_directory(st))

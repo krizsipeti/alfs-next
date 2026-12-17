@@ -1,5 +1,4 @@
 #include "alfs/runner/BuildTreePlacement.hpp"
-#include "TestTempDir.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -10,6 +9,8 @@
 #include <string>
 
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -122,8 +123,7 @@ void test_choice()
 /// @throws None.
 void test_measurements()
 {
-    const std::filesystem::path directory =
-        alfs::test::make_temp_dir("alfs-test-build-tree");
+    const std::filesystem::path directory = alfs::test::make_temp_dir("alfs-test-build-tree");
     std::filesystem::create_directories(directory / "tree" / "sub");
     std::ofstream(directory / "tree" / "a") << std::string(4096, 'a');
     std::ofstream(directory / "tree" / "sub" / "b") << std::string(8192, 'b');
@@ -159,8 +159,8 @@ int main()
         assert(key == alfs::runner::rootfs_tree_key("/mnt/./lfs"));
         assert(key != alfs::runner::rootfs_tree_key("/mnt/lfs2"));
         assert(alfs::runner::ram_build_tree_directory("/dev/shm", "/mnt/lfs") ==
-               std::filesystem::path("/dev/shm") /
-                   ("alfs-next-" + std::to_string(::geteuid())) / key);
+               std::filesystem::path("/dev/shm") / ("alfs-next-" + std::to_string(::geteuid())) /
+                   key);
         assert(alfs::runner::disk_build_tree_directory("/fast", "/mnt/lfs") ==
                std::filesystem::path("/fast/alfs-next-trees") / key);
     }

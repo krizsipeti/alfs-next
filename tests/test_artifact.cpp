@@ -4,7 +4,6 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/Executor.hpp"
-#include "TestTempDir.hpp"
 
 #include <array>
 #include <cerrno>
@@ -17,6 +16,8 @@
 
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -60,8 +61,7 @@ std::string read_tar_listing(const std::filesystem::path &archive, bool numeric_
 int main()
 {
     namespace fs = std::filesystem;
-    const auto temp_root =
-        alfs::test::make_temp_dir("alfs-next-artifact");
+    const auto temp_root = alfs::test::make_temp_dir("alfs-next-artifact");
     const auto rootfs = temp_root / "rootfs";
     const auto output = temp_root / "rootfs.tar.zst";
     const auto host_check_marker = temp_root / "host-check-ran";

@@ -33,8 +33,8 @@ ProcessResult run_process(const std::vector<std::string> &args, bool capture_out
 {
     core::SubprocessRequest request;
     request.argv = args;
-    request.output = capture_output ? core::SubprocessOutput::Capture
-                                    : core::SubprocessOutput::Inherit;
+    request.output =
+        capture_output ? core::SubprocessOutput::Capture : core::SubprocessOutput::Inherit;
     // Git may ask for credentials on the terminal; keep the parent's stdin.
     request.null_stdin = false;
     const core::SubprocessResult run = core::run_subprocess(request);

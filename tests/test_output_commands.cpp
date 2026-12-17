@@ -9,7 +9,6 @@
 #include "alfs/runner/PackageManifest.hpp"
 #include "alfs/runner/SourcePrefetcher.hpp"
 #include "alfs/tui/CommandForm.hpp"
-#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -27,6 +26,8 @@
 #include <vector>
 
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -48,8 +49,7 @@ void require(bool condition, const std::string &message)
 /// @throws std::filesystem::filesystem_error If it cannot be created.
 std::filesystem::path scratch_directory(const std::string &name)
 {
-    const std::filesystem::path directory =
-        alfs::test::make_temp_dir(name);
+    const std::filesystem::path directory = alfs::test::make_temp_dir(name);
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
     return directory;
@@ -282,8 +282,8 @@ void test_command_events()
 {
     const std::filesystem::path directory = scratch_directory("alfs-output-commands");
     alfs::core::save_build_plan(make_plan(directory / "cache"), directory / "plan");
-    const std::vector<nlohmann::json> prefetch = run_events(
-        directory, "prefetch --plan plan --sources sources --cache-dir cache");
+    const std::vector<nlohmann::json> prefetch =
+        run_events(directory, "prefetch --plan plan --sources sources --cache-dir cache");
     require(count_of(prefetch, "progress") == 2 && summary_item(prefetch, "From the cache") == "2",
             "prefetch writes progress and a summary");
 
@@ -305,8 +305,8 @@ void test_command_events()
             "pack exports the package with a manifest");
 
     write_file(rootfs / "boot/vmlinuz-6.1", "kernel");
-    const std::vector<nlohmann::json> image = run_events(
-        directory, "image --plan plan --rootfs rootfs --dry-run -o disk.img");
+    const std::vector<nlohmann::json> image =
+        run_events(directory, "image --plan plan --rootfs rootfs --dry-run -o disk.img");
     require(summary_item(image, "Output") == "disk.img" && count_of(image, "step") == 0,
             "a dry run writes only the summary");
     require(!std::filesystem::exists(directory / "disk.img"), "and no image");
@@ -314,7 +314,8 @@ void test_command_events()
 }
 
 /// @brief Checks that `needs_network` leaves `meson setup` and `cmake` without offline flags.
-/// @throws std::runtime_error If offline download-disabling flags are injected when network is enabled.
+/// @throws std::runtime_error If offline download-disabling flags are injected when network is
+/// enabled.
 void test_needs_network_preserves_meson_and_cmake_downloads()
 {
     const std::filesystem::path directory = scratch_directory("alfs-needs-network-commands");
@@ -336,20 +337,18 @@ void test_needs_network_preserves_meson_and_cmake_downloads()
     online_node.name = "Mesa";
     online_node.context = alfs::core::ExecContext::ChrootRoot;
     online_node.needs_network = true;
-    online_node.steps.push_back(
-        {alfs::core::CommandRole::Build,
-         {"meson setup .. --prefix=/usr && cmake -B build -S ."},
-         false});
+    online_node.steps.push_back({alfs::core::CommandRole::Build,
+                                 {"meson setup .. --prefix=/usr && cmake -B build -S ."},
+                                 false});
     plan.execution_order.push_back(online_node.node_id);
     plan.nodes.emplace(online_node.node_id, std::move(online_node));
 
     const std::filesystem::path plan_path = directory / "plan.json";
     alfs::core::save_build_plan(plan, plan_path);
 
-    const std::string command =
-        "cd '" + directory.string() +
-        "' && '" ALFS_BUILDER_PATH
-        "' build --plan plan.json --rootfs rootfs --dry-run > out.txt 2>&1";
+    const std::string command = "cd '" + directory.string() +
+                                "' && '" ALFS_BUILDER_PATH
+                                "' build --plan plan.json --rootfs rootfs --dry-run > out.txt 2>&1";
     // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
     const int rc = std::system(command.c_str());
 

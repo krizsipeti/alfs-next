@@ -26,8 +26,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "test_chroot_environment.hpp"
 #include "TestTempDir.hpp"
+#include "test_chroot_environment.hpp"
 
 #ifndef ALFS_BUILDER_PATH
 #define ALFS_BUILDER_PATH "alfs-builder"
@@ -431,8 +431,7 @@ void test_installed_and_add_cli(const fs::path &test_root, const fs::path &confi
     require(reinstall.output.find("[ADD] blfs:missing-dep") == std::string::npos,
             "--reinstall should leave the installed dependencies alone.");
     const CommandResult unnamed = run_add_with({"--reinstall"});
-    require(unnamed.exit_code != 0 &&
-                unnamed.output.find("--reinstall-all") != std::string::npos,
+    require(unnamed.exit_code != 0 && unnamed.output.find("--reinstall-all") != std::string::npos,
             "--reinstall without a package should point to --reinstall-all: " + unnamed.output);
     // --reinstall-all rebuilds every installed add-on of the plan.
     const CommandResult reinstall_all = run_add_with({"blfs:addon", "--reinstall-all"});

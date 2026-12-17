@@ -45,7 +45,8 @@ std::int64_t json_int64(const nlohmann::json &object, std::string_view key,
     if (value->is_number_unsigned())
     {
         const auto unsigned_value = value->get<std::uint64_t>();
-        return unsigned_value <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())
+        return unsigned_value <=
+                       static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())
                    ? static_cast<std::int64_t>(unsigned_value)
                    : fallback;
     }

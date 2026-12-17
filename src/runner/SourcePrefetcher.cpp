@@ -141,8 +141,7 @@ bool restore_from_cache(const StageJob &job, const std::filesystem::path &destin
     }
     catch (const std::exception &error)
     {
-        job.say("[PREFETCH] Unable to copy cached source " + cached.string() + ": " +
-                    error.what(),
+        job.say("[PREFETCH] Unable to copy cached source " + cached.string() + ": " + error.what(),
                 true);
         return false;
     }
@@ -162,11 +161,19 @@ bool download(const StageJob &job, const std::filesystem::path &destination)
     fetch.retries = job.options.download_retries;
     fetch.connect_timeout = job.options.download_timeout;
     fetch.round_wait = job.options.download_round_wait;
-    fetch.should_stop = [] { return build_stop_requested(); };
+    fetch.should_stop = []
+    {
+        return build_stop_requested();
+    };
     SourceFetchHooks hooks;
     hooks.attempt_started = [&job](const std::string &url)
-    { job.say("[PREFETCH] Downloading " + job.filename + " from " + url); };
-    hooks.log = [&job](const std::string &line) { job.say(line); };
+    {
+        job.say("[PREFETCH] Downloading " + job.filename + " from " + url);
+    };
+    hooks.log = [&job](const std::string &line)
+    {
+        job.say(line);
+    };
 
     const std::filesystem::path part_path = unique_sibling_path(destination, "part");
     const SourceFetchResult result =
@@ -223,8 +230,7 @@ ArtifactOutcome stage_artifact(const StageJob &job)
     }
     catch (const std::exception &error)
     {
-        job.say("[PREFETCH] Unable to obtain source artifact " + job.filename + ": " +
-                    error.what(),
+        job.say("[PREFETCH] Unable to obtain source artifact " + job.filename + ": " + error.what(),
                 true);
         return ArtifactOutcome::Failed;
     }
@@ -305,8 +311,8 @@ PrefetchSummary SourcePrefetcher::prefetch_plan(const core::BuildPlan &plan) con
              index = next_index.fetch_add(1))
         {
             const std::string &filename = order[index];
-            const ArtifactOutcome outcome = stage_artifact(
-                {options_, filename, groups.at(filename), &console_mutex});
+            const ArtifactOutcome outcome =
+                stage_artifact({options_, filename, groups.at(filename), &console_mutex});
             const std::scoped_lock lock(summary_mutex);
             ++finished;
             if (options_.on_artifact)
@@ -329,7 +335,6 @@ PrefetchSummary SourcePrefetcher::prefetch_plan(const core::BuildPlan &plan) con
 bool SourcePrefetcher::fetch_single_artifact(const core::SourceArtifact &artifact) const
 {
     const ArtifactGroup group{&artifact};
-    return stage_artifact({options_, artifact.filename, group, nullptr}) !=
-           ArtifactOutcome::Failed;
+    return stage_artifact({options_, artifact.filename, group, nullptr}) != ArtifactOutcome::Failed;
 }
 } // namespace alfs::runner

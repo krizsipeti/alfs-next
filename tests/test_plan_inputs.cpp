@@ -1,7 +1,6 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/PlanInputs.hpp"
-#include "TestTempDir.hpp"
 
 #include <cassert>
 #include <filesystem>
@@ -12,6 +11,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "TestTempDir.hpp"
 
 namespace
 {

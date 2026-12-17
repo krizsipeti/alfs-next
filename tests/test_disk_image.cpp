@@ -1,18 +1,19 @@
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/HostTools.hpp"
-#include "TestTempDir.hpp"
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
 using namespace alfs::runner;
@@ -93,8 +94,7 @@ std::string run(const std::string &command)
 /// @return Zero on success.
 int main()
 {
-    const fs::path root =
-        alfs::test::make_temp_dir("alfs-next-disk");
+    const fs::path root = alfs::test::make_temp_dir("alfs-next-disk");
     fs::create_directories(root);
 
     require(crc32_ieee("123456789", 9) == 0xCBF43926U, "CRC-32 check value");
@@ -219,12 +219,12 @@ int main()
         patch.read(reinterpret_cast<char *>(boot.data()), boot.size());
         const std::uint64_t bytes_per_sector = boot[11] | (boot[12] << 8);
         const std::uint64_t reserved = boot[14] | (boot[15] << 8);
-        const std::uint32_t root_cluster =
-            boot[44] | (boot[45] << 8) | (boot[46] << 16) | (static_cast<std::uint32_t>(boot[47]) << 24);
-        const std::array<unsigned char, 4> self{
-            static_cast<unsigned char>(root_cluster), static_cast<unsigned char>(root_cluster >> 8),
-            static_cast<unsigned char>(root_cluster >> 16),
-            static_cast<unsigned char>(root_cluster >> 24)};
+        const std::uint32_t root_cluster = boot[44] | (boot[45] << 8) | (boot[46] << 16) |
+                                           (static_cast<std::uint32_t>(boot[47]) << 24);
+        const std::array<unsigned char, 4> self{static_cast<unsigned char>(root_cluster),
+                                                static_cast<unsigned char>(root_cluster >> 8),
+                                                static_cast<unsigned char>(root_cluster >> 16),
+                                                static_cast<unsigned char>(root_cluster >> 24)};
         patch.seekp(static_cast<std::streamoff>(esp_offset + reserved * bytes_per_sector +
                                                 root_cluster * 4ULL));
         patch.write(reinterpret_cast<const char *>(self.data()), self.size());

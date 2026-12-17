@@ -1,5 +1,6 @@
-#include "alfs/core/Paths.hpp"
 #include "alfs/runner/BuildTreePlacement.hpp"
+
+#include "alfs/core/Paths.hpp"
 
 #include <array>
 #include <cerrno>

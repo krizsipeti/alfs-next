@@ -761,8 +761,8 @@ std::vector<MergedEntry> OverlayStaging::merge()
         if (path.empty() || !seen.insert(path).second)
             continue;
         const auto existed = record.find("e");
-        entries.push_back({path, existed != record.end() && existed->is_boolean() &&
-                                     existed->get<bool>()});
+        entries.push_back(
+            {path, existed != record.end() && existed->is_boolean() && existed->get<bool>()});
     }
     return entries;
 }

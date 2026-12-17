@@ -94,7 +94,9 @@ bool replace_file_placeholders(const std::filesystem::path &path,
     // placeholder wins (192.168.0.2/24 before 192.168.0.2), and an address
     // placeholder does not match inside a longer number (192.168.0.10).
     const auto is_number_part = [](char character)
-    { return std::isdigit(static_cast<unsigned char>(character)) != 0 || character == '.'; };
+    {
+        return std::isdigit(static_cast<unsigned char>(character)) != 0 || character == '.';
+    };
     std::string result;
     result.reserve(contents.size());
     bool changed = false;
@@ -665,8 +667,9 @@ void validate_system_values(const EffectiveSystem &effective, const core::System
     // locale profile), so quotes, $ and backquotes must not reach them.
     const auto plain = [](std::string_view value, std::string_view extra)
     {
-        return std::ranges::all_of(value, [extra](unsigned char ch)
-                                   { return std::isalnum(ch) != 0 || extra.find(ch) != extra.npos; });
+        return std::ranges::all_of(
+            value, [extra](unsigned char ch)
+            { return std::isalnum(ch) != 0 || extra.find(ch) != extra.npos; });
     };
     if (!plain(effective.keymap, "._+-/"))
         throw std::runtime_error(
@@ -785,9 +788,8 @@ void link_localtime(const std::filesystem::path &rootfs, const std::string &time
     const std::filesystem::path localtime = etc / "localtime";
     // symlink_status: an absolute link in the rootfs must not be resolved on the host.
     std::error_code error;
-    if (has_path_entry(localtime) ||
-        !std::filesystem::exists(std::filesystem::symlink_status(
-            rootfs / "usr" / "share" / "zoneinfo" / timezone, error)))
+    if (has_path_entry(localtime) || !std::filesystem::exists(std::filesystem::symlink_status(
+                                         rootfs / "usr" / "share" / "zoneinfo" / timezone, error)))
         return;
     std::filesystem::create_directories(etc);
     std::filesystem::create_symlink(std::filesystem::path("/usr/share/zoneinfo") / timezone,

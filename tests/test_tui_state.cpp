@@ -4,11 +4,10 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
-#include "alfs/tui/PackageBrowserState.hpp"
 #include "alfs/tui/FirmwarePicker.hpp"
+#include "alfs/tui/PackageBrowserState.hpp"
 #include "alfs/tui/PlaceholderSettings.hpp"
 #include "alfs/tui/RevisionPicker.hpp"
-#include "TestTempDir.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -20,6 +19,8 @@
 #include <string>
 #include <vector>
 
+#include "TestTempDir.hpp"
+
 namespace
 {
 /// @brief Checks the Book Placeholders page list and how edited values are stored.
@@ -28,8 +29,7 @@ void test_placeholder_settings()
 {
     using namespace alfs::core;
     using namespace alfs::tui;
-    const auto rules_path =
-        alfs::test::make_temp_file("alfs-next-tui-placeholders", ".toml");
+    const auto rules_path = alfs::test::make_temp_file("alfs-next-tui-placeholders", ".toml");
     {
         std::ofstream rules_file(rules_path);
         rules_file << "[aliases]\n\"<LOGIN>\" = \"<username>\"\n"

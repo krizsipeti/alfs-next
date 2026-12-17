@@ -174,26 +174,28 @@ std::vector<OptionSpec> add_common_options()
     OptionSpec no_deps = flag_option(
         "no-deps", "With --register, record only the named packages, not their dependencies");
     no_deps.needs = {"register"};
-    OptionSpec reinstall_all = flag_option(
-        "reinstall-all", "Rebuild every installed add-on package of the plan, not only the named ones");
+    OptionSpec reinstall_all =
+        flag_option("reinstall-all",
+                    "Rebuild every installed add-on package of the plan, not only the named ones");
     reinstall_all.excludes = {"reinstall"};
     OptionSpec yes = flag_option("yes", "With --register, record without asking", true);
     yes.short_flag = 'y';
     yes.needs = {"register"};
-    return {packages,
-            target_rootfs_option(),
-            live_option("Install into the running system itself (/), as root"),
-            jobs,
-            configured_option("test-level", OptionType::Choice, {"none", "critical", "all"},
-                              kTestLevelKey, "Package tests to run: none, critical, or all"),
-            flag_option("reinstall", "Rebuild the named packages even if they are already installed"),
-            reinstall_all,
-            flag_option("dry-run", "Print planned package commands without executing"),
-            flag_option("register", "Only record the packages (and their dependencies) as "
-                                    "installed, without building them"),
-            base,
-            no_deps,
-            yes};
+    return {
+        packages,
+        target_rootfs_option(),
+        live_option("Install into the running system itself (/), as root"),
+        jobs,
+        configured_option("test-level", OptionType::Choice, {"none", "critical", "all"},
+                          kTestLevelKey, "Package tests to run: none, critical, or all"),
+        flag_option("reinstall", "Rebuild the named packages even if they are already installed"),
+        reinstall_all,
+        flag_option("dry-run", "Print planned package commands without executing"),
+        flag_option("register", "Only record the packages (and their dependencies) as "
+                                "installed, without building them"),
+        base,
+        no_deps,
+        yes};
 }
 
 /// @brief Describes the advanced options of `add`.

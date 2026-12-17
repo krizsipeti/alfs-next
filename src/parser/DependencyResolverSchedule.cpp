@@ -1,9 +1,7 @@
-#include "alfs/parser/DependencyResolver.hpp"
-#include "DependencyResolverDetail.hpp"
-
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+#include "alfs/parser/DependencyResolver.hpp"
 
 #include <toml++/toml.hpp>
 
@@ -22,6 +20,8 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include "DependencyResolverDetail.hpp"
 
 namespace alfs::parser
 {

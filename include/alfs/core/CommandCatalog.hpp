@@ -180,8 +180,8 @@ inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
                                                                const std::string &config_path);
 
 /// @brief Names the `distro.toml` setting an option's default can be saved to.
-/// @details Writable keys are `[distro] jobs` (`distro.jobs`), the `[build]` ones (`build.test_level`,
-/// `build.source_cache_dir`, `build.package_format`, `build.package_dir`,
+/// @details Writable keys are `[distro] jobs` (`distro.jobs`), the `[build]` ones
+/// (`build.test_level`, `build.source_cache_dir`, `build.package_format`, `build.package_dir`,
 /// `build.track_method`) and the
 /// `[image]` ones; `config_file` and the profile's base book are not.
 /// @param config_key `OptionSpec::config_key`.

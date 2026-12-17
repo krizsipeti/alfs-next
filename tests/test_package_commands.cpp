@@ -4,7 +4,6 @@
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 #include "alfs/tui/CommandForm.hpp"
-#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -22,6 +21,8 @@
 #include <vector>
 
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace
 {

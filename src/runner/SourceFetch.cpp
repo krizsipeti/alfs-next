@@ -98,7 +98,8 @@ CandidateOutcome download_candidate(const FetchContext &context, const std::stri
     }
     if (context.hooks.attempt_started)
         context.hooks.attempt_started(url);
-    const HttpDownloadResult result = http_download(url, context.part_path, transfer_options(context));
+    const HttpDownloadResult result =
+        http_download(url, context.part_path, transfer_options(context));
     if (!result.ok)
     {
         // A failed transfer keeps the candidate URL; its message names the mirror.
@@ -154,9 +155,8 @@ bool try_candidates(const FetchContext &context, const std::vector<std::string> 
             if (outcome.served_url == url || attempt >= context.options.retries ||
                 context.stopping())
                 break;
-            context.say(context.filename + " from mirror " + outcome.served_url +
-                        " is unusable (" + outcome.problem + "); asking " + url +
-                        " for another mirror");
+            context.say(context.filename + " from mirror " + outcome.served_url + " is unusable (" +
+                        outcome.problem + "); asking " + url + " for another mirror");
         }
         if (outcome.served_url != url)
             outcome.problem.append(" (served by ").append(outcome.served_url).append(")");
@@ -237,10 +237,9 @@ SourceFetchResult fetch_source_file(const std::string &filename, const ArtifactG
         return result;
     }
     const std::vector<std::string> urls = resolve_artifact_urls(url, options.mirrors);
-    const bool network =
-        std::ranges::any_of(urls, [](const std::string &candidate)
-                            { return candidate.starts_with("http://") ||
-                                     candidate.starts_with("https://"); });
+    const bool network = std::ranges::any_of(
+        urls, [](const std::string &candidate)
+        { return candidate.starts_with("http://") || candidate.starts_with("https://"); });
     const int rounds = network && options.retries > 0 ? 3 : 1;
     for (int round = 1;; ++round)
     {

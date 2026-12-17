@@ -192,7 +192,8 @@ BuildOptions normalize_build_options(BuildOptions opts)
 {
     opts.rootfs_dir = core::absolute_normal_path(opts.rootfs_dir);
     const std::filesystem::path default_sources("/mnt/lfs/sources");
-    if (core::normal_path(opts.sources_dir) == default_sources && opts.target_mode == TargetMode::Live)
+    if (core::normal_path(opts.sources_dir) == default_sources &&
+        opts.target_mode == TargetMode::Live)
     {
         // Keep build trees out of the live system's own /sources (it may
         // hold the user's LFS sources); the sandbox binds this to /sources.
@@ -209,8 +210,8 @@ BuildOptions normalize_build_options(BuildOptions opts)
     opts.opt_blacklist_path = core::absolute_normal_path(opts.opt_blacklist_path);
     opts.temp_system_output = core::absolute_normal_path(opts.temp_system_output);
     opts.package_dir = core::absolute_normal_path(opts.package_dir);
-    for (std::filesystem::path *optional : {&opts.cache_dir, &opts.source_cache_dir,
-                                            &opts.build_tree_dir, &opts.ram_tree_dir})
+    for (std::filesystem::path *optional :
+         {&opts.cache_dir, &opts.source_cache_dir, &opts.build_tree_dir, &opts.ram_tree_dir})
     {
         if (!optional->empty())
             *optional = core::absolute_normal_path(*optional);

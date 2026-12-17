@@ -78,8 +78,7 @@ int main()
                                    std::string::npos;
             ::close(descriptor);
         }
-        require(!leaked, "descriptors without O_CLOEXEC are not inherited: " +
-                             descriptors.output);
+        require(!leaked, "descriptors without O_CLOEXEC are not inherited: " + descriptors.output);
         require(descriptors.output.find("/dev/null") != std::string::npos,
                 "stdin comes from /dev/null");
 

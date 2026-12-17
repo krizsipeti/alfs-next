@@ -1,11 +1,9 @@
-#include "alfs/core/Paths.hpp"
-#include "alfs/runner/ImageBuilder.hpp"
-#include "ImageBuilderDetail.hpp"
-
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/EventStream.hpp"
+#include "alfs/runner/ImageBuilder.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/RootfsDeploy.hpp"
@@ -30,8 +28,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -41,6 +39,7 @@
 #include <unistd.h>
 
 #include "ExecutorDetail.hpp"
+#include "ImageBuilderDetail.hpp"
 
 namespace alfs::runner
 {
@@ -118,7 +117,8 @@ void apply_image_ownership(const std::filesystem::path &staged_rootfs,
         for (std::filesystem::recursive_directory_iterator it(staged_rootfs), end; it != end; ++it)
             add(it->path(), "/" + it->path().lexically_relative(staged_rootfs).generic_string());
         for (const auto &[inode, entry] : linked)
-            write(entry.path, entry.owner ? entry.owner->uid : 0, entry.owner ? entry.owner->gid : 0);
+            write(entry.path, entry.owner ? entry.owner->uid : 0,
+                  entry.owner ? entry.owner->gid : 0);
         script.close();
         if (!script)
             throw std::runtime_error("Unable to write " + script_path.string());

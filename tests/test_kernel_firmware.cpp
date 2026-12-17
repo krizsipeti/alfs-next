@@ -1,7 +1,6 @@
 #include "alfs/runner/FirmwareRefs.hpp"
 #include "alfs/runner/KernelFirmware.hpp"
 #include "alfs/runner/PackageManifest.hpp"
-#include "TestTempDir.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -14,6 +13,8 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -29,8 +30,7 @@ struct TemporaryDirectory
     /// @throws std::filesystem::filesystem_error If the directory cannot be created.
     TemporaryDirectory()
     {
-        path =
-            alfs::test::make_temp_dir("alfs-next-test-kernel-firmware");
+        path = alfs::test::make_temp_dir("alfs-next-test-kernel-firmware");
         fs::create_directories(path);
     }
 
@@ -286,8 +286,9 @@ void test_candidate_urls()
                                              "https://gitlab.com/kernel-firmware/linux-firmware/"
                                              "-/raw/20250101/i915/tgl_dmc_ver2_12.bin"},
             "A configured release tag must be used by every candidate.");
-    require(alfs::runner::candidate_firmware_urls("intel-ucode/06-3f-02", pinned).front().find(
-                "/microcode-20250101/") != std::string::npos,
+    require(alfs::runner::candidate_firmware_urls("intel-ucode/06-3f-02", pinned)
+                    .front()
+                    .find("/microcode-20250101/") != std::string::npos,
             "A configured Intel microcode tag must be used.");
 }
 
@@ -334,7 +335,8 @@ void test_cache_and_staging(const fs::path &root)
     require(downloader_calls == 2, "Fallback must try the first URL then the second URL.");
     require(is_non_empty_file(cache / "firmware" / "20261124" / "i915" / "tgl_dmc_ver2_12.bin"),
             "Fallback download must populate the firmware cache.");
-    require(read_file(cache / "firmware" / "20261124" / "i915" / "tgl_dmc_ver2_12.bin") == "fallback-payload",
+    require(read_file(cache / "firmware" / "20261124" / "i915" / "tgl_dmc_ver2_12.bin") ==
+                "fallback-payload",
             "Cache must contain the fallback payload.");
     require(is_non_empty_file(rootfs / "usr" / "lib" / "firmware" / "i915" / "tgl_dmc_ver2_12.bin"),
             "Blob must be staged into usr/lib/firmware.");
@@ -416,12 +418,10 @@ void test_dry_run_and_failures(const fs::path &root)
         const std::string message = error.what();
         require(message.find("intel-ucode/06-3f-02") != std::string::npos,
                 "Failure message must list the blob path.");
-        require(
-            message.find("https://raw.githubusercontent.com/intel/"
-                         "Intel-Linux-Processor-Microcode-Data-Files/microcode-20261110/"
-                         "intel-ucode/06-3f-02") !=
-                std::string::npos,
-            "Failure message must list attempted URLs.");
+        require(message.find("https://raw.githubusercontent.com/intel/"
+                             "Intel-Linux-Processor-Microcode-Data-Files/microcode-20261110/"
+                             "intel-ucode/06-3f-02") != std::string::npos,
+                "Failure message must list attempted URLs.");
         require(message.find("CONFIG_EXTRA_FIRMWARE") != std::string::npos,
                 "Failure message must hint at clearing CONFIG_EXTRA_FIRMWARE.");
     }
@@ -467,16 +467,17 @@ void test_firmware_revisions(const fs::path &root)
     const std::string c(40, 'c');
     const std::string d(40, 'd');
     const std::vector<FirmwareRef> refs = alfs::runner::parse_firmware_refs(
-        a + "\trefs/heads/main\n" + b + "\trefs/tags/20250101\n" + c +
-        "\trefs/tags/20250101^{}\n" + d + "\trefs/tags/20261124\n" + a +
-        "\trefs/tags/not-a-release\n" + b + "\trefs/pull/1/head\nwarning: noise\n");
+        a + "\trefs/heads/main\n" + b + "\trefs/tags/20250101\n" + c + "\trefs/tags/20250101^{}\n" +
+        d + "\trefs/tags/20261124\n" + a + "\trefs/tags/not-a-release\n" + b +
+        "\trefs/pull/1/head\nwarning: noise\n");
     require(refs == std::vector<FirmwareRef>{{"main", a, false},
                                              {"20250101", c, true},
                                              {"20261124", d, true},
                                              {"not-a-release", a, true}},
             "ls-remote output must give branches and peeled tags, each once.");
     const auto releases = alfs::runner::firmware_releases(FirmwareRepo::LinuxFirmware, refs);
-    require(releases.size() == 2 && releases[0].name == "20261124" && releases[1].name == "20250101",
+    require(releases.size() == 2 && releases[0].name == "20261124" &&
+                releases[1].name == "20250101",
             "Releases must be the date tags, newest first.");
     require(alfs::runner::is_firmware_release(FirmwareRepo::IntelMicrocode, "microcode-20261110") &&
                 !alfs::runner::is_firmware_release(FirmwareRepo::IntelMicrocode, "20261110") &&
@@ -521,7 +522,9 @@ void test_firmware_revisions(const fs::path &root)
 
     // Offline: the newest verified release in the cache, else the built-in fallback.
     const alfs::runner::FirmwareRefLister offline = [](FirmwareRepo) -> std::vector<FirmwareRef>
-    { throw std::runtime_error("network is down"); };
+    {
+        throw std::runtime_error("network is down");
+    };
     const auto fallback = alfs::runner::resolve_firmware_settings(
         {}, {FirmwareRepo::LinuxFirmware, FirmwareRepo::IntelMicrocode}, root / "empty", offline);
     require(fallback.revision == alfs::core::kFallbackFirmwareRevision &&
@@ -530,9 +533,8 @@ void test_firmware_revisions(const fs::path &root)
     fs::create_directories(root / "cache" / "firmware" / "20300101");
     write_file(root / "cache" / "firmware" / "20300101" / "SHA256SUMS", "");
     fs::create_directories(root / "cache" / "firmware" / "20400101"); // not verified
-    const auto cached =
-        alfs::runner::resolve_firmware_settings({}, {FirmwareRepo::LinuxFirmware}, root / "cache",
-                                                offline);
+    const auto cached = alfs::runner::resolve_firmware_settings({}, {FirmwareRepo::LinuxFirmware},
+                                                                root / "cache", offline);
     require(cached.revision == "20300101",
             "Offline must use the newest verified release in the cache.");
     alfs::core::FirmwareSettings pinned;
@@ -545,8 +547,9 @@ void test_firmware_revisions(const fs::path &root)
     // A resolved commit is requested from kernel.org with id=.
     alfs::core::FirmwareSettings commit;
     commit.revision = a;
-    require(alfs::runner::candidate_firmware_urls("i915/x.bin", commit).front().ends_with(
-                "/plain/i915/x.bin?id=" + a),
+    require(alfs::runner::candidate_firmware_urls("i915/x.bin", commit)
+                .front()
+                .ends_with("/plain/i915/x.bin?id=" + a),
             "A commit must be requested with id=.");
 }
 
@@ -673,12 +676,12 @@ void test_uncached_fallback(const fs::path &root)
     {
         ++calls;
         downloaded_path = part_path;
-        require(part_path.parent_path().parent_path() == fs::temp_directory_path() &&
-                    part_path.parent_path().filename().string().starts_with(
-                        "alfs-kernel-firmware-") &&
-                    (fs::status(part_path.parent_path()).permissions() & fs::perms::all) ==
-                        fs::perms::owner_all,
-                "Uncached transfers must go to a private directory outside the rootfs.");
+        require(
+            part_path.parent_path().parent_path() == fs::temp_directory_path() &&
+                part_path.parent_path().filename().string().starts_with("alfs-kernel-firmware-") &&
+                (fs::status(part_path.parent_path()).permissions() & fs::perms::all) ==
+                    fs::perms::owner_all,
+            "Uncached transfers must go to a private directory outside the rootfs.");
         require(part_path.filename().string().find(".part-") != std::string::npos,
                 "Uncached transfers must write a temporary sibling.");
         if (calls == 1)
@@ -726,12 +729,12 @@ void test_uncached_failure_leaves_rootfs_empty(const fs::path &root)
     {
         ++calls;
         download_paths.push_back(part_path);
-        require(part_path.parent_path().parent_path() == fs::temp_directory_path() &&
-                    part_path.parent_path().filename().string().starts_with(
-                        "alfs-kernel-firmware-") &&
-                    (fs::status(part_path.parent_path()).permissions() & fs::perms::all) ==
-                        fs::perms::owner_all,
-                "Failed uncached fetch must download to a private directory outside the rootfs.");
+        require(
+            part_path.parent_path().parent_path() == fs::temp_directory_path() &&
+                part_path.parent_path().filename().string().starts_with("alfs-kernel-firmware-") &&
+                (fs::status(part_path.parent_path()).permissions() & fs::perms::all) ==
+                    fs::perms::owner_all,
+            "Failed uncached fetch must download to a private directory outside the rootfs.");
         write_file(part_path, "partial-download");
         return false;
     };

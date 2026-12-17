@@ -3,12 +3,11 @@
 /// @file
 /// @brief Internal declarations shared by the BookLoader*.cpp files; not installed.
 
-#include "alfs/parser/BookLoader.hpp"
-
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/BookArtifactHelpers.hpp"
+#include "alfs/parser/BookLoader.hpp"
 #include "alfs/parser/BootstrapSetup.hpp"
 #include "alfs/parser/CommandMarkup.hpp"
 #include "alfs/parser/DocBookXml.hpp"
@@ -161,7 +160,7 @@ std::vector<std::string> extract_dependency_section_links(const pugi::xml_node &
 /// @return Download artifacts with their matching checksums when available.
 /// @throws std::regex_error If a checksum expression cannot be compiled.
 std::vector<core::SourceArtifact> extract_artifacts(const pugi::xml_node &pkg_sect,
-                                              std::string_view init_system);
+                                                    std::string_view init_system);
 
 /// @brief Extracts an estimated SBU from segmented lists, tables, or prose.
 ///

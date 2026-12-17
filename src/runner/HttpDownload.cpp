@@ -95,7 +95,8 @@ int transfer_progress(void *client, curl_off_t total, curl_off_t now, curl_off_t
 void restrict_protocols(CURL *curl, bool allow_file)
 {
 #if LIBCURL_VERSION_NUM >= 0x075500
-    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, allow_file ? "http,https,ftp,file" : "http,https,ftp");
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR,
+                     allow_file ? "http,https,ftp,file" : "http,https,ftp");
     curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https,ftp");
 #else
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS,

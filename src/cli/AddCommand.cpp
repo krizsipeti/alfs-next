@@ -263,15 +263,14 @@ bool is_fully_installed(const runner::InstalledDatabase &database, const std::st
 /// @throws None.
 bool is_named_package(const std::string &node_id, const std::vector<std::string> &named)
 {
-    return std::ranges::any_of(named,
-                               [&node_id](const std::string &package_id)
-                               {
-                                   return node_id == package_id ||
-                                          (node_id.size() > package_id.size() &&
-                                           node_id.starts_with(package_id) &&
-                                           node_id[package_id.size()] ==
-                                               core::kGroupMemberSeparator);
-                               });
+    return std::ranges::any_of(
+        named,
+        [&node_id](const std::string &package_id)
+        {
+            return node_id == package_id ||
+                   (node_id.size() > package_id.size() && node_id.starts_with(package_id) &&
+                    node_id[package_id.size()] == core::kGroupMemberSeparator);
+        });
 }
 
 /// @brief Picks the add-on nodes of the plan that need building.
@@ -302,9 +301,8 @@ AddSelection select_nodes_to_build(const core::BuildPlan &plan,
             continue;
         }
         const bool installed = is_fully_installed(database, node_id, node);
-        const bool rebuild =
-            options.reinstall_all ||
-            (options.reinstall && is_named_package(node_id, options.packages));
+        const bool rebuild = options.reinstall_all ||
+                             (options.reinstall && is_named_package(node_id, options.packages));
         if (installed && !rebuild)
         {
             continue;

@@ -162,7 +162,8 @@ std::vector<std::string> command_lines(std::string_view command)
     while (start <= command.size())
     {
         const std::size_t end = std::min(command.find('\n', start), command.size());
-        const bool body = start < command.size() && kinds[start] == core::ShellTextKind::HeredocBody;
+        const bool body =
+            start < command.size() && kinds[start] == core::ShellTextKind::HeredocBody;
         const std::string line = trim_copy(command.substr(start, end - start));
         start = end + 1;
         if (!body && !line.empty())

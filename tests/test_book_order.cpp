@@ -7,7 +7,6 @@
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/parser/EntityResolver.hpp"
-#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -22,6 +21,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -100,8 +101,7 @@ void test_configured_placeholders()
 int main()
 {
     namespace fs = std::filesystem;
-    const auto temp_root =
-        alfs::test::make_temp_dir("alfs-next-book-order");
+    const auto temp_root = alfs::test::make_temp_dir("alfs-next-book-order");
     fs::create_directories(temp_root);
 
     const auto entity_root = temp_root / "conditional-entities";
@@ -260,8 +260,7 @@ int main()
     std::ofstream(temp_root / "outside.ent") << "<!ENTITY secret \"leaked\">\n";
     const auto page_with = [](const std::string &system_id)
     {
-        return "<!DOCTYPE sect1 [\n  <!ENTITY % file SYSTEM \"" + system_id +
-               "\">\n]>\n<sect1/>";
+        return "<!DOCTYPE sect1 [\n  <!ENTITY % file SYSTEM \"" + system_id + "\">\n]>\n<sect1/>";
     };
     // A page with a pinned entity never makes a no-op memo that an unpinned page reuses.
     alfs::parser::EntityResolver pinned_page = layered_book;
@@ -283,8 +282,8 @@ int main()
     assert(escaping_page.expand("&secret;") == "&secret;");
     // Entities that multiply each other stop at the size limit instead of taking gigabytes.
     {
-        std::string doctype = "<!DOCTYPE sect1 [\n  <!ENTITY lol0 \"" + std::string(1000, 'x') +
-                              "\">\n";
+        std::string doctype =
+            "<!DOCTYPE sect1 [\n  <!ENTITY lol0 \"" + std::string(1000, 'x') + "\">\n";
         for (int level = 1; level <= 7; ++level)
         {
             std::string value;

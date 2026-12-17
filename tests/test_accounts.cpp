@@ -7,7 +7,6 @@
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/tui/UserSettings.hpp"
-#include "TestTempDir.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -22,6 +21,8 @@
 
 #include <crypt.h>
 #include <sys/stat.h>
+
+#include "TestTempDir.hpp"
 
 #ifndef ALFS_SOURCE_DIR
 #define ALFS_SOURCE_DIR "."

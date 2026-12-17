@@ -1,8 +1,7 @@
 #include "alfs/core/OptionalFlagRules.hpp"
 
-#include "alfs/core/ShellText.hpp"
-
 #include "alfs/core/BuildStep.hpp"
+#include "alfs/core/ShellText.hpp"
 
 #include <toml++/toml.hpp>
 

@@ -1,5 +1,4 @@
 #include "alfs/runner/RootfsDeploy.hpp"
-#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -15,6 +14,8 @@
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -265,8 +266,8 @@ void test_deploy_metadata(const fs::path &root)
     std::vector<gid_t> groups(static_cast<std::size_t>(std::max(::getgroups(0, nullptr), 0)));
     groups.resize(static_cast<std::size_t>(
         std::max(::getgroups(static_cast<int>(groups.size()), groups.data()), 0)));
-    const auto other = std::find_if(groups.begin(), groups.end(),
-                                    [](gid_t group) { return group != ::getgid(); });
+    const auto other =
+        std::find_if(groups.begin(), groups.end(), [](gid_t group) { return group != ::getgid(); });
     if (other != groups.end() && ::lchown(tool.c_str(), ::getuid(), *other) == 0 &&
         ::chmod(tool.c_str(), 04755) == 0 && mode_of(tool) == 04755)
     {
@@ -313,8 +314,7 @@ void test_deploy_metadata(const fs::path &root)
 /// @throws None.
 int main()
 {
-    const fs::path root =
-        alfs::test::make_temp_dir("alfs-test-deploy");
+    const fs::path root = alfs::test::make_temp_dir("alfs-test-deploy");
     make_rootfs(root / "rootfs");
     test_excludes();
     test_target_checks(root);

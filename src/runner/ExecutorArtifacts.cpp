@@ -149,13 +149,15 @@ SourceFetchOptions fetch_options_of(const BuildOptions &options)
     fetch.connect_timeout = options.download_timeout;
     fetch.round_wait = options.download_round_wait;
     fetch.allow_file_urls = options.allow_file_urls;
-    fetch.should_stop = [] { return build_stop_requested(); };
+    fetch.should_stop = []
+    {
+        return build_stop_requested();
+    };
     return fetch;
 }
 
-DownloadBatch::DownloadBatch(const core::PackageNode &batch_node,
-                             const BuildOptions &batch_options, const ArtifactGroups &batch_groups,
-                             std::size_t batch_total)
+DownloadBatch::DownloadBatch(const core::PackageNode &batch_node, const BuildOptions &batch_options,
+                             const ArtifactGroups &batch_groups, std::size_t batch_total)
     : node(batch_node)
     , options(batch_options)
     , groups(batch_groups)
@@ -243,8 +245,7 @@ bool use_prefetched_source(const std::string &filename, const ArtifactGroup &gro
     const std::string problem = source_file_problem(group, prefetched_path);
     if (!problem.empty())
     {
-        std::cout << "[CACHE] Ignoring unusable prefetched " << filename << " (" << problem
-                  << ")\n"
+        std::cout << "[CACHE] Ignoring unusable prefetched " << filename << " (" << problem << ")\n"
                   << std::flush;
         return false;
     }

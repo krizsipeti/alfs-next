@@ -1,10 +1,8 @@
-#include "alfs/runner/ImageBuilder.hpp"
-#include "ImageBuilderDetail.hpp"
-
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/EventStream.hpp"
+#include "alfs/runner/ImageBuilder.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/RootfsDeploy.hpp"
@@ -29,8 +27,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -40,6 +38,7 @@
 #include <unistd.h>
 
 #include "ExecutorDetail.hpp"
+#include "ImageBuilderDetail.hpp"
 
 namespace alfs::runner
 {
@@ -109,8 +108,7 @@ void write_newc(const std::filesystem::path &tree, const std::filesystem::path &
             std::ifstream file(path, std::ios::binary);
             data.assign(std::istreambuf_iterator<char>(file), {});
             if (!file && !file.eof())
-                throw std::runtime_error("Unable to read " + path.string() +
-                                         " for the initramfs.");
+                throw std::runtime_error("Unable to read " + path.string() + " for the initramfs.");
             if ((status.permissions() & std::filesystem::perms::owner_exec) !=
                 std::filesystem::perms::none)
                 mode = 0100755U;
@@ -252,7 +250,11 @@ ElfNeeds read_elf_needs(const std::filesystem::path &file)
     ElfNeeds needs;
     std::ifstream input(file, std::ios::binary);
     const std::string data((std::istreambuf_iterator<char>(input)), {});
-    if (data.size() < 64 || data.compare(0, 4, "\x7f" "ELF") != 0 || data[5] != 1)
+    if (data.size() < 64 ||
+        data.compare(0, 4,
+                     "\x7f"
+                     "ELF") != 0 ||
+        data[5] != 1)
         return needs;
     const bool wide = data[4] == 2;
     const auto read = [&](std::uint64_t offset, std::size_t size) -> std::optional<std::uint64_t>
@@ -309,8 +311,8 @@ ElfNeeds read_elf_needs(const std::filesystem::path &file)
             continue;
         std::vector<std::uint64_t> needed;
         std::optional<std::uint64_t> strtab;
-        for (std::uint64_t entry = segment.offset; entry + 2 * word <= segment.offset + segment.filesz;
-             entry += 2 * word)
+        for (std::uint64_t entry = segment.offset;
+             entry + 2 * word <= segment.offset + segment.filesz; entry += 2 * word)
         {
             const auto tag = read(entry, word);
             const auto value = read(entry + word, word);
@@ -339,11 +341,10 @@ void copy_into_tree(const std::filesystem::path &source, const std::filesystem::
     std::filesystem::create_directories(destination.parent_path());
     std::filesystem::copy_file(source, destination,
                                std::filesystem::copy_options::overwrite_existing);
-    std::filesystem::permissions(destination, std::filesystem::perms::owner_all |
-                                                  std::filesystem::perms::group_read |
-                                                  std::filesystem::perms::group_exec |
-                                                  std::filesystem::perms::others_read |
-                                                  std::filesystem::perms::others_exec);
+    std::filesystem::permissions(
+        destination, std::filesystem::perms::owner_all | std::filesystem::perms::group_read |
+                         std::filesystem::perms::group_exec | std::filesystem::perms::others_read |
+                         std::filesystem::perms::others_exec);
 }
 
 /// @brief Copies the shared libraries the initramfs programs need, and nothing else.
@@ -380,7 +381,8 @@ void copy_runtime_libraries(const std::filesystem::path &rootfs, const std::file
             if (!source || !std::filesystem::is_regular_file(rootfs / *source))
                 throw std::runtime_error("The initramfs needs the program interpreter " +
                                          needs.interpreter + ", which the rootfs lacks.");
-            const auto destination = tree / "lib" / std::filesystem::path(needs.interpreter).filename();
+            const auto destination =
+                tree / "lib" / std::filesystem::path(needs.interpreter).filename();
             copy_into_tree(rootfs / *source, destination);
         }
         for (const std::string &library : needs.libraries)
@@ -485,11 +487,10 @@ void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
             const auto relative = entry.path().lexically_relative(modules);
             // Every top-level index (modules.dep.bin, modules.alias.bin,
             // modules.builtin, ...): kmod's modprobe reads the binary ones.
-            const bool index = !relative.has_parent_path() &&
-                               relative.filename().string().starts_with("modules.");
+            const bool index =
+                !relative.has_parent_path() && relative.filename().string().starts_with("modules.");
             const bool wanted =
-                index ||
-                relative.generic_string().starts_with("kernel/drivers/ata/") ||
+                index || relative.generic_string().starts_with("kernel/drivers/ata/") ||
                 relative.generic_string().starts_with("kernel/drivers/nvme/") ||
                 relative.generic_string().starts_with("kernel/drivers/scsi/") ||
                 relative.generic_string().starts_with("kernel/drivers/virtio/") ||
@@ -516,30 +517,31 @@ void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
     }
     const auto init = tree / "init";
     std::ofstream script(init);
-    script << "#!/bin/sh\n"
-              "mount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount -t devtmpfs devtmpfs "
-              "/dev 2>/dev/null || true\n"
-              "modprobe ahci 2>/dev/null || true\nmodprobe ata_piix 2>/dev/null || true\n"
-              "modprobe sd_mod 2>/dev/null || true\nmodprobe nvme 2>/dev/null || true\n"
-              "modprobe virtio_pci 2>/dev/null || true\nmodprobe virtio_blk 2>/dev/null || true\n"
-              "modprobe virtio_scsi 2>/dev/null || true\nmodprobe xhci_pci 2>/dev/null || true\n"
-              "modprobe usb_storage 2>/dev/null || true\nmodprobe ext4 2>/dev/null || true\n"
-              "modprobe jbd2 2>/dev/null || true\nmodprobe mbcache 2>/dev/null || true\n"
-              "modprobe crc16 2>/dev/null || true\n"
-              "ROOT='"
-           << root_partuuid
-           << "'\n"
-              "# USB and NVMe disks may appear a few seconds after the modules load.\n"
-              "tries=0\n"
-              "while :; do\n"
-              "  DEV=$(blkid -t PARTUUID=$ROOT -o device 2>/dev/null)\n"
-              "  [ -n \"$DEV\" ] && break\n"
-              "  tries=$((tries + 1))\n"
-              "  [ $tries -lt 30 ] || { echo \"init: no partition with PARTUUID $ROOT\"; exec sh; }\n"
-              "  sleep 1\n"
-              "done\n"
-              "mount -o rw \"$DEV\" /newroot || exec sh\n"
-              "exec switch_root /newroot /sbin/init\n";
+    script
+        << "#!/bin/sh\n"
+           "mount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount -t devtmpfs devtmpfs "
+           "/dev 2>/dev/null || true\n"
+           "modprobe ahci 2>/dev/null || true\nmodprobe ata_piix 2>/dev/null || true\n"
+           "modprobe sd_mod 2>/dev/null || true\nmodprobe nvme 2>/dev/null || true\n"
+           "modprobe virtio_pci 2>/dev/null || true\nmodprobe virtio_blk 2>/dev/null || true\n"
+           "modprobe virtio_scsi 2>/dev/null || true\nmodprobe xhci_pci 2>/dev/null || true\n"
+           "modprobe usb_storage 2>/dev/null || true\nmodprobe ext4 2>/dev/null || true\n"
+           "modprobe jbd2 2>/dev/null || true\nmodprobe mbcache 2>/dev/null || true\n"
+           "modprobe crc16 2>/dev/null || true\n"
+           "ROOT='"
+        << root_partuuid
+        << "'\n"
+           "# USB and NVMe disks may appear a few seconds after the modules load.\n"
+           "tries=0\n"
+           "while :; do\n"
+           "  DEV=$(blkid -t PARTUUID=$ROOT -o device 2>/dev/null)\n"
+           "  [ -n \"$DEV\" ] && break\n"
+           "  tries=$((tries + 1))\n"
+           "  [ $tries -lt 30 ] || { echo \"init: no partition with PARTUUID $ROOT\"; exec sh; }\n"
+           "  sleep 1\n"
+           "done\n"
+           "mount -o rw \"$DEV\" /newroot || exec sh\n"
+           "exec switch_root /newroot /sbin/init\n";
     script.close();
     if (!script)
         throw std::runtime_error("Unable to write the initramfs init script.");

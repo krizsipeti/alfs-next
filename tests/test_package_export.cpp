@@ -13,9 +13,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <stdexcept>
 #include <iterator>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -23,8 +23,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "test_chroot_environment.hpp"
 #include "TestTempDir.hpp"
+#include "test_chroot_environment.hpp"
 
 namespace
 {
@@ -267,8 +267,7 @@ int main()
 
         // A manifest path with ".." is refused.
         PackageManifest escaping = manifest;
-        escaping.files.push_back(
-            TrackedFile{"/usr/../../outside", "file", 1, 0644, 0, 0, "", ""});
+        escaping.files.push_back(TrackedFile{"/usr/../../outside", "file", 1, 0644, 0, 0, "", ""});
         bool refused = false;
         try
         {

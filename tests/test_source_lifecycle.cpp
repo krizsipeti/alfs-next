@@ -3,8 +3,8 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
-#include "alfs/runner/BuildTreePlacement.hpp"
 #include "alfs/runner/BuildTreeKeeper.hpp"
+#include "alfs/runner/BuildTreePlacement.hpp"
 #include "alfs/runner/DownloadContent.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/PackageManifest.hpp"
@@ -35,8 +35,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "test_chroot_environment.hpp"
 #include "TestTempDir.hpp"
+#include "test_chroot_environment.hpp"
 
 namespace
 {
@@ -565,16 +565,14 @@ void test_strip_skips_linker_scripts_and_refreshes_manifests(const fs::path &tes
     alfs::runner::PackageManifest manifest;
     manifest.node_id = "lfs:tool";
     manifest.node_hash = "hash";
-    for (const std::string path :
-         {"/usr/bin/tool", "/usr/libx32/libz.so.1", "/usr/libx32/libm.a"})
+    for (const std::string path : {"/usr/bin/tool", "/usr/libx32/libz.so.1", "/usr/libx32/libm.a"})
     {
         alfs::runner::TrackedFile entry;
         entry.path = path;
         entry.type = "file";
         entry.size = read_file(path).size();
         entry.mode = 0755;
-        entry.sha256 =
-            alfs::runner::compute_file_sha256(rootfs / fs::path(path).relative_path());
+        entry.sha256 = alfs::runner::compute_file_sha256(rootfs / fs::path(path).relative_path());
         manifest.files.push_back(entry);
     }
     const fs::path manifest_path = alfs::runner::package_manifest_path(rootfs, manifest.node_id);
@@ -969,10 +967,9 @@ void test_build_tree_placement(const fs::path &test_root)
                         fs::perms::owner_read | fs::perms::owner_exec);
         fs::create_directories(sources / "stale-1.0");
         // An older alfs-next left the shared directory readable by others.
-        fs::permissions(tree_root.parent_path(), fs::perms::owner_all | fs::perms::group_read |
-                                                     fs::perms::group_exec |
-                                                     fs::perms::others_read |
-                                                     fs::perms::others_exec);
+        fs::permissions(tree_root.parent_path(),
+                        fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                            fs::perms::others_read | fs::perms::others_exec);
         std::string output;
         require(run_quiet(root, package, options, output), "A placed tree should build");
         require(fs::exists(foreign_tree / "keep"), "Another rootfs's tree should be kept");
@@ -1009,8 +1006,8 @@ void test_build_tree_placement(const fs::path &test_root)
         fs::create_directories(root / "elsewhere");
         create_source_archive(sources, "placed-1.0", "placed-1.0.tar.gz", "-czf");
         fs::remove_all(sources / "placed-1.0");
-        const fs::path shared = alfs::runner::ram_build_tree_directory(fast, root / "rootfs")
-                                    .parent_path();
+        const fs::path shared =
+            alfs::runner::ram_build_tree_directory(fast, root / "rootfs").parent_path();
         fs::create_directories(fast);
         fs::create_directory_symlink(root / "elsewhere", shared);
         auto package = make_host_package("test:hijacked");
@@ -1262,8 +1259,7 @@ void test_rejected_download_content(const fs::path &test_root)
 /// @throws std::runtime_error If a source lifecycle assertion fails.
 int main()
 {
-    const fs::path temp_root =
-        alfs::test::make_temp_dir("alfs-next-source-lifecycle");
+    const fs::path temp_root = alfs::test::make_temp_dir("alfs-next-source-lifecycle");
     const fs::path checksum_root = temp_root / "checksums";
     const fs::path sources = checksum_root / "rootfs" / "sources";
     fs::create_directories(sources);
@@ -1928,13 +1924,12 @@ int main()
         auto switch_package = make_host_package("test:test-switches");
         switch_package.context = alfs::core::ExecContext::ChrootRoot;
         switch_package.artifacts.push_back({"", "meson-tests.tar.gz", "", "", false});
-        switch_package.steps.push_back(
-            {alfs::core::CommandRole::Build,
-             {"meson() { printf '%s\\n' \"$*\" >> /meson-args; }\n"
-              "cmake() { printf '%s\\n' \"$*\" >> /cmake-args; }\n"
-              "meson setup .. -D installed_tests=enabled --prefix=/usr\n"
-              "cmake -B build -S ."},
-             false});
+        switch_package.steps.push_back({alfs::core::CommandRole::Build,
+                                        {"meson() { printf '%s\\n' \"$*\" >> /meson-args; }\n"
+                                         "cmake() { printf '%s\\n' \"$*\" >> /cmake-args; }\n"
+                                         "meson setup .. -D installed_tests=enabled --prefix=/usr\n"
+                                         "cmake -B build -S ."},
+                                        false});
         alfs::runner::BuildOptions switch_options;
         switch_options.allow_file_urls = true;
         switch_options.test_level = "none";
@@ -1950,7 +1945,8 @@ int main()
                 "a configuring cmake call gets BUILD_TESTING=OFF");
         require(read_text(switch_root / "logs" / "packages" / "test-test-switches.log")
                         .find("test suite not built (test_level = none): -Dtests=false "
-                              "-Dinstalled_tests=disabled -Dbuild-tests=false") != std::string::npos,
+                              "-Dinstalled_tests=disabled -Dbuild-tests=false") !=
+                    std::string::npos,
                 "the package log names the switched-off options");
 
         // With tests requested (the package is rebuilt), nothing is added.
@@ -1961,11 +1957,12 @@ int main()
         switch_options.resume = true;
         require(run_plan_with_options(switch_root, make_plan(switch_package), switch_options),
                 "The package builds again with tests requested");
-        require(read_text(switch_rootfs / "meson-args") ==
-                        "setup --wrap-mode=nodownload .. -D installed_tests=enabled --prefix=/usr\n" &&
-                    read_text(switch_rootfs / "cmake-args") ==
-                        "-DFETCHCONTENT_FULLY_DISCONNECTED=ON -B build -S .\n",
-                "with tests requested the commands stay as the book wrote them");
+        require(
+            read_text(switch_rootfs / "meson-args") ==
+                    "setup --wrap-mode=nodownload .. -D installed_tests=enabled --prefix=/usr\n" &&
+                read_text(switch_rootfs / "cmake-args") ==
+                    "-DFETCHCONTENT_FULLY_DISCONNECTED=ON -B build -S .\n",
+            "with tests requested the commands stay as the book wrote them");
     }
 
     const fs::path continuous_root = temp_root / "continuous-package-shell";
@@ -2448,8 +2445,7 @@ int main()
         require(run_plan(link_root, linked), "A build with an fstab link in the rootfs works");
         std::ifstream victim_input(victim);
         const std::string victim_text((std::istreambuf_iterator<char>(victim_input)), {});
-        require(victim_text == "host\n" &&
-                    !fs::is_symlink(link_root / "rootfs" / "etc" / "fstab"),
+        require(victim_text == "host\n" && !fs::is_symlink(link_root / "rootfs" / "etc" / "fstab"),
                 "The configured fstab replaces the link instead of the host file");
     }
 

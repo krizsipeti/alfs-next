@@ -1,5 +1,4 @@
 #include "alfs/runner/HostTools.hpp"
-#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -11,6 +10,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
 using namespace alfs::runner;
@@ -109,8 +110,7 @@ int main()
         require(std::find(programs.begin(), programs.end(), program) == programs.end(),
                 std::string("no longer required: ") + program);
 
-    const fs::path bin =
-        alfs::test::make_temp_dir("alfs-next-tools");
+    const fs::path bin = alfs::test::make_temp_dir("alfs-next-tools");
     fs::create_directories(bin);
     fake_program(bin, "bwrap", "bubblewrap 0.9.0");
     fake_program(bin, "tar", "BusyBox v1.36.1 (2024-01-01) multi-call binary.");

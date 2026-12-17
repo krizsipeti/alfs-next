@@ -70,7 +70,8 @@ public:
         std::filesystem::recursive_directory_iterator walk(
             root, std::filesystem::directory_options::skip_permission_denied, error);
         ::chmod(root.c_str(), 0700);
-        for (; !error && walk != std::filesystem::recursive_directory_iterator(); walk.increment(error))
+        for (; !error && walk != std::filesystem::recursive_directory_iterator();
+             walk.increment(error))
         {
             if (walk->is_directory(error) && !walk->is_symlink(error))
                 ::chmod(walk->path().c_str(), 0700);
@@ -117,5 +118,8 @@ inline std::filesystem::path make_temp_file(std::string_view stem, std::string_v
     return std::filesystem::path(buffer.data());
 }
 
-inline TempDir::TempDir(std::string_view stem) : path_(make_temp_dir(stem)) {}
+inline TempDir::TempDir(std::string_view stem)
+    : path_(make_temp_dir(stem))
+{
+}
 } // namespace alfs::test

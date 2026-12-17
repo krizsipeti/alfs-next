@@ -342,9 +342,9 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     std::optional<ScopedEnvStateFile> env_state_cleanup_guard;
     if (persist_environment)
     {
-        env_state_cleanup_guard.emplace(
-            opts_.sources_dir / (".alfs-env-" + package_file_id(node.node_id) + ".sh"),
-            run.first_invalid_step == 0);
+        env_state_cleanup_guard.emplace(opts_.sources_dir /
+                                            (".alfs-env-" + package_file_id(node.node_id) + ".sh"),
+                                        run.first_invalid_step == 0);
     }
     const bool succeeded = run.has_resume_units ? run_resume_units(run, persist_environment)
                                                 : run_package_session(run);
@@ -377,9 +377,8 @@ bool Executor::PlanRun::install_node(NodeRun &run)
         store_manifest(run, *manifest, previous_manifest_path);
         if (replaced_removed > 0)
         {
-            std::cout << "[CLEAN] Removed " << replaced_removed
-                      << " files the previous install of " << node.node_id
-                      << " had and this one does not\n";
+            std::cout << "[CLEAN] Removed " << replaced_removed << " files the previous install of "
+                      << node.node_id << " had and this one does not\n";
         }
         // The manifest is saved; the journal is no longer needed.
         if (run.overlay_staging)

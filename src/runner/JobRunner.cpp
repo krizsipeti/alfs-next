@@ -297,8 +297,8 @@ void JobRunner::spawn_child(std::array<int, 2> &out_pipe, std::array<int, 2> &er
         child = ::fork();
         if (child == 0)
         {
-            exec_child(argv, {null_fd, out_pipe[1], err_pipe[1]}, event_pipe[1],
-                       options_.events_fd, error_pipe[1]);
+            exec_child(argv, {null_fd, out_pipe[1], err_pipe[1]}, event_pipe[1], options_.events_fd,
+                       error_pipe[1]);
         }
         if (child < 0)
         {

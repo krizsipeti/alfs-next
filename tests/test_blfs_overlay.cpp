@@ -2,7 +2,6 @@
 #include "alfs/core/PlanInputs.hpp"
 #include "alfs/parser/BookArtifactHelpers.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
-#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -17,6 +16,8 @@
 #include <vector>
 
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace
 {

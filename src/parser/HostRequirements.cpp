@@ -1,7 +1,6 @@
 #include "alfs/parser/HostRequirements.hpp"
 
 #include "alfs/core/Subprocess.hpp"
-
 #include "alfs/parser/EntityResolver.hpp"
 
 #include <pugixml.hpp>
@@ -13,7 +12,6 @@
 #include <iterator>
 #include <stdexcept>
 #include <vector>
-
 
 namespace alfs::parser
 {

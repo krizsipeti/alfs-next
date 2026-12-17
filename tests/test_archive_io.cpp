@@ -1,5 +1,4 @@
 #include "alfs/runner/ArchiveIO.hpp"
-#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +14,8 @@
 
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
 using namespace alfs::runner;
@@ -91,8 +92,7 @@ bool throws(Action &&action)
 /// @return Zero on success.
 int main()
 {
-    const fs::path root =
-        alfs::test::make_temp_dir("alfs-next-archive");
+    const fs::path root = alfs::test::make_temp_dir("alfs-next-archive");
     const fs::path tree = root / "tree";
     write_file(tree / "usr/bin/tool", "#!/bin/sh\necho tool\n");
     fs::permissions(tree / "usr/bin/tool", static_cast<fs::perms>(0755));
@@ -195,8 +195,8 @@ int main()
     if (::access("/usr/bin/zip", X_OK) == 0)
     {
         const fs::path zip_file = root / "streamed.zip";
-        const std::string command = "printf 'streamed-data\\n' | /usr/bin/zip -q '" +
-                                    zip_file.string() + "' -";
+        const std::string command =
+            "printf 'streamed-data\\n' | /usr/bin/zip -q '" + zip_file.string() + "' -";
         require(std::system(command.c_str()) == 0, "zip creates a streamed member");
         const fs::path streamed = root / "streamed";
         fs::create_directories(streamed);

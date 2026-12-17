@@ -8,7 +8,6 @@
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/Optimization.hpp"
-#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -25,6 +24,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -339,8 +340,8 @@ int main()
     }
     assert(find_cmake_configure_invocation("cmake --build b && cmake -B c") == 19);
     for (const std::string_view call :
-         {"which cmake && echo ok", "command -v cmake", "cmake", "cmake && make",
-          "# cmake ..", "echo \"cmake ..\"", "cat << EOF\ncmake ..\nEOF"})
+         {"which cmake && echo ok", "command -v cmake", "cmake", "cmake && make", "# cmake ..",
+          "echo \"cmake ..\"", "cat << EOF\ncmake ..\nEOF"})
     {
         assert(find_cmake_configure_invocation(call) == std::string_view::npos);
     }

@@ -215,8 +215,7 @@ load_configured_packages(const core::DistroConfig &config,
                          std::vector<std::string> *warnings)
 {
     parser::BookFetcher::validate_repositories(config);
-    std::vector<core::PackageNode> packages =
-        load_base_book(config, placeholder_rules, warnings);
+    std::vector<core::PackageNode> packages = load_base_book(config, placeholder_rules, warnings);
     for (const auto &[directory, source] : {std::pair{config.blfs_dir, core::BookSource::BLFS},
                                             std::pair{config.glfs_dir, core::BookSource::GLFS},
                                             std::pair{config.slfs_dir, core::BookSource::SLFS}})

@@ -1,5 +1,4 @@
 #include "alfs/parser/HostRequirements.hpp"
-#include "TestTempDir.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -7,6 +6,8 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -55,8 +56,7 @@ int main()
     assert(nonzero.exit_code == 7);
     remove_book(nonzero_book);
 
-    const auto missing_book =
-        alfs::test::make_temp_dir("alfs-host-requirements-missing");
+    const auto missing_book = alfs::test::make_temp_dir("alfs-host-requirements-missing");
     std::filesystem::create_directories(missing_book);
     bool missing_script_rejected = false;
     try

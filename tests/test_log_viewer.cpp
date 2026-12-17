@@ -1,5 +1,4 @@
 #include "alfs/tui/LogViewer.hpp"
-#include "TestTempDir.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -11,6 +10,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -35,8 +36,7 @@ void require(bool condition, const std::string &message)
 /// @throws std::filesystem::filesystem_error If it cannot be created.
 fs::path scratch_directory()
 {
-    const fs::path directory =
-        alfs::test::make_temp_dir("alfs-log-viewer");
+    const fs::path directory = alfs::test::make_temp_dir("alfs-log-viewer");
     fs::create_directories(directory);
     return directory;
 }

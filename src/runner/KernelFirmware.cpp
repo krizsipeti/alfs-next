@@ -3,12 +3,12 @@
 #include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
-#include <cstdlib>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -545,8 +545,9 @@ std::vector<std::string> candidate_firmware_urls(std::string_view rel_path,
                 "/" + relative};
     const std::string revision = firmware.effective_revision();
     // cgit names a tag or branch with h=, a commit with id=.
-    const bool commit = revision.size() == 40 && std::ranges::all_of(revision, [](unsigned char ch)
-                                                                     { return std::isxdigit(ch) != 0; });
+    const bool commit =
+        revision.size() == 40 &&
+        std::ranges::all_of(revision, [](unsigned char ch) { return std::isxdigit(ch) != 0; });
     return {std::string(kKernelFirmwareRaw) + relative + (commit ? "?id=" : "?h=") + revision,
             std::string(kGitLabFirmwareRaw) + revision + "/" + relative};
 }
@@ -745,8 +746,8 @@ void stage_without_cache(const std::string &entry, const std::vector<std::string
         const std::string digest = compute_file_sha256(temporary_file.path);
         if (digest != configured->second)
             throw std::runtime_error(firmware_digest_mismatch(
-                entry, firmware_revision_for(entry, options.firmware), digest,
-                configured->second, "[firmware.sha256] in distro.toml"));
+                entry, firmware_revision_for(entry, options.firmware), digest, configured->second,
+                "[firmware.sha256] in distro.toml"));
     }
     stage_from_cache(temporary_file.path, destination, entry);
 }
@@ -842,12 +843,11 @@ void ensure_kernel_firmware(const ExtraFirmwareConfig &config,
         if (options.dry_run)
         {
             const std::string &configured = entry.starts_with("intel-ucode/")
-                                                 ? options.firmware.intel_microcode_revision
-                                                 : options.firmware.revision;
+                                                ? options.firmware.intel_microcode_revision
+                                                : options.firmware.revision;
             std::cout << "[DRY-RUN FIRMWARE] Would ensure " << entry << " ("
                       << (configured.empty() ? std::string("newest release") : configured)
-                      << ") -> "
-                      << destination.string() << '\n'
+                      << ") -> " << destination.string() << '\n'
                       << std::flush;
             continue;
         }

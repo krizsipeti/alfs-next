@@ -11,7 +11,6 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/TargetSystem.hpp"
 #include "alfs/tui/BuildPreflight.hpp"
-#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -32,6 +31,8 @@
 
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -58,8 +59,7 @@ void require(bool condition, const std::string &message)
 /// @throws std::filesystem::filesystem_error If it cannot be created.
 std::filesystem::path scratch_directory(const std::string &name)
 {
-    const std::filesystem::path directory =
-        alfs::test::make_temp_dir(name);
+    const std::filesystem::path directory = alfs::test::make_temp_dir(name);
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
     return directory;
@@ -260,18 +260,19 @@ void test_monitor_replaced_file_and_bad_fields()
     BuildMonitor monitor(events);
     require(monitor.update() && monitor.view().packages.size() == 1, "first build");
     const std::filesystem::path next = directory / "events.jsonl.new";
-    append(next, line({{"event", "started"},
-                       {"command", "build"},
-                       {"pid", ::getpid()},
-                       {"time_ms", 2000},
-                       {"argv", {"alfs-builder", "build", "--rootfs", "/mnt/a-much-longer-path"}}}) +
-                     line({{"event", "build_started"},
-                           {"nodes", {{{"id", "t:x"}, {"name", "X"}}, {{"id", "t:y"}, {"name", "Y"}}}},
-                           {"time_ms", 2000}}));
+    append(next,
+           line({{"event", "started"},
+                 {"command", "build"},
+                 {"pid", ::getpid()},
+                 {"time_ms", 2000},
+                 {"argv", {"alfs-builder", "build", "--rootfs", "/mnt/a-much-longer-path"}}}) +
+               line({{"event", "build_started"},
+                     {"nodes", {{{"id", "t:x"}, {"name", "X"}}, {{"id", "t:y"}, {"name", "Y"}}}},
+                     {"time_ms", 2000}}));
     std::filesystem::rename(next, events); // longer than what was read: size alone misses it
     require(monitor.update() && monitor.view().packages.size() == 2 &&
-                monitor.view().packages.front().id == "t:x" &&
-                monitor.view().started_ms == 2000 && monitor.view().argv.size() == 4,
+                monitor.view().packages.front().id == "t:x" && monitor.view().started_ms == 2000 &&
+                monitor.view().argv.size() == 4,
             "a file renamed in place starts over");
 
     BuildMonitor typed(directory / "unused.jsonl");
@@ -420,7 +421,8 @@ void test_preflight_levels()
             "--skip-tool-check turns it into a warning");
 
     inputs.root_password_problem = "no root password";
-    require(blocking_label(inputs) == "Root password", "a base system without root password blocks");
+    require(blocking_label(inputs) == "Root password",
+            "a base system without root password blocks");
     inputs.root_password_problem.clear();
 
     inputs.running_pid = 42;

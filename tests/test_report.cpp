@@ -5,7 +5,6 @@
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Executor.hpp"
-#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -21,6 +20,8 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#include "TestTempDir.hpp"
 
 namespace
 {

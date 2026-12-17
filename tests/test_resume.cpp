@@ -20,8 +20,8 @@
 #include <utility>
 #include <vector>
 
-#include "test_chroot_environment.hpp"
 #include "TestTempDir.hpp"
+#include "test_chroot_environment.hpp"
 
 namespace
 {
@@ -534,8 +534,8 @@ void test_unreadable_archive_fails_node()
     auto options = make_options(temporary.path);
     auto plan = make_plan({{"test:broken", "true"}});
     plan.nodes.at("test:broken")
-        .artifacts.push_back({"file:///nonexistent/broken-1.0.tar.gz", "broken-1.0.tar.gz", "", "",
-                              false});
+        .artifacts.push_back(
+            {"file:///nonexistent/broken-1.0.tar.gz", "broken-1.0.tar.gz", "", "", false});
     std::filesystem::create_directories(options.sources_dir);
     {
         // gzip magic followed by garbage: accepted as a download, unreadable as an archive.

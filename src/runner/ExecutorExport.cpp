@@ -157,7 +157,8 @@ std::optional<std::filesystem::path> resolve_in_rootfs(const std::filesystem::pa
 
 namespace detail
 {
-std::map<std::string, ArchiveOwnership> parse_ownership_log(const std::filesystem::path &ownership_log)
+std::map<std::string, ArchiveOwnership>
+parse_ownership_log(const std::filesystem::path &ownership_log)
 {
     std::map<std::string, ArchiveOwnership> ownership;
     if (ownership_log.empty())
@@ -200,8 +201,8 @@ std::map<std::string, ArchiveOwnership> parse_ownership_log(const std::filesyste
             !parse_decimal_id(std::string_view(line).substr(gid_separator + 1), entry.gid) ||
             entry.uid > 0xFFFFFFFEU || entry.gid > 0xFFFFFFFEU)
             throw std::runtime_error("Invalid numeric ID in ownership map row " +
-                                     std::to_string(line_number) + " in " +
-                                     ownership_log.string() + ".");
+                                     std::to_string(line_number) + " in " + ownership_log.string() +
+                                     ".");
 
         const std::string path =
             normalize_archive_path(std::string_view(line).substr(0, uid_separator));
@@ -277,8 +278,7 @@ void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &roo
 
     // A unique private directory: a stale one left by an earlier run with the
     // same PID (common in containers) no longer blocks the export.
-    std::string staging_template =
-        (output_file.parent_path() / ".alfs-output-XXXXXX").string();
+    std::string staging_template = (output_file.parent_path() / ".alfs-output-XXXXXX").string();
     if (::mkdtemp(staging_template.data()) == nullptr)
         throw std::runtime_error("Unable to create temporary output directory: " +
                                  std::string(std::strerror(errno)));

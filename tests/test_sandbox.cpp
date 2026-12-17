@@ -19,8 +19,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "test_chroot_environment.hpp"
 #include "TestTempDir.hpp"
+#include "test_chroot_environment.hpp"
 
 namespace
 {
@@ -72,8 +72,7 @@ bool compile_ownership_probe(const std::filesystem::path &source,
 int main()
 {
     namespace fs = std::filesystem;
-    const auto temp_root =
-        alfs::test::make_temp_dir("alfs-next-sandbox");
+    const auto temp_root = alfs::test::make_temp_dir("alfs-next-sandbox");
     const auto rootfs = temp_root / "rootfs";
     fs::create_directories(rootfs / "etc");
     fs::create_directories(rootfs / "sources");
@@ -153,20 +152,18 @@ int main()
         const auto started = std::chrono::steady_clock::now();
         // A chatty command prints without pause, so the output pipe never idles.
         const std::string command =
-            stop_case.chatty
-                ? "exec bash -c 'while :; do echo busy sleep " + marker + "; done'"
+            stop_case.chatty ? "exec bash -c 'while :; do echo busy sleep " + marker + "; done'"
                              : "sleep " + marker + "; exit 0";
         const int interrupted_status = sandbox.run_in_context(
-            alfs::core::ExecContext::HostCrossUser, command, {},
-            rootfs / "sources", "", temp_root / "interrupted-package.log", verbose);
+            alfs::core::ExecContext::HostCrossUser, command, {}, rootfs / "sources", "",
+            temp_root / "interrupted-package.log", verbose);
         const auto elapsed = std::chrono::steady_clock::now() - started;
         interrupter.join();
         std::signal(SIGINT, SIG_DFL);
         require(alfs::runner::build_stop_requested(), "SIGINT should request a build stop.");
         alfs::runner::reset_build_control();
         require(interrupted_status != 0, "An interrupted package must not report success.");
-        require(elapsed < std::chrono::seconds(10),
-                "A stop request must end the running sandbox.");
+        require(elapsed < std::chrono::seconds(10), "A stop request must end the running sandbox.");
         // bwrap's --die-with-parent takes the sandboxed commands down too.
         bool leftover = false;
         for (int attempt = 0; attempt < 50; ++attempt)

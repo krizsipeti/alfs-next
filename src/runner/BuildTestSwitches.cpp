@@ -1,5 +1,3 @@
-#include "ExecutorDetail.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -12,6 +10,8 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
+
+#include "ExecutorDetail.hpp"
 
 namespace alfs::runner::detail
 {
@@ -26,7 +26,10 @@ constexpr std::array<std::string_view, 9> kTestOptionNames = {
 class OptionsScanner
 {
 public:
-    explicit OptionsScanner(std::string_view text) : text_(text) {}
+    explicit OptionsScanner(std::string_view text)
+        : text_(text)
+    {
+    }
 
     /// @brief Skips white space and `#` comments.
     void skip_blank() noexcept

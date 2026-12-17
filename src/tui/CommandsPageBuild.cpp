@@ -131,11 +131,10 @@ PreflightInputs CommandsPage::gather_preflight() const
         }
         std::tie(inputs.sources_total, inputs.sources_missing) =
             count_missing_sources(plan, directories);
-        const nlohmann::json done = value("resume") == "true"
-                                        ? checkpoint_packages(
-                                              dashboard_->events_file().parent_path() /
-                                              "build-state.json")
-                                        : nlohmann::json(nullptr);
+        const nlohmann::json done =
+            value("resume") == "true"
+                ? checkpoint_packages(dashboard_->events_file().parent_path() / "build-state.json")
+                : nlohmann::json(nullptr);
         inputs.needed_mb = remaining_disk_mb(plan, done);
     }
     catch (const std::exception &)
@@ -198,7 +197,7 @@ void CommandsPage::collect_doctor_result()
         if (core::json_string(event, "event") == "step")
         {
             steps[core::json_string(event, "id")] = {core::json_string(event, "status"),
-                                                       core::json_string(event, "label")};
+                                                     core::json_string(event, "label")};
         }
     }
     DoctorResult result{.finished = true, .failed = 0, .warnings = 0, .failed_labels = {}};

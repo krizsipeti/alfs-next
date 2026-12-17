@@ -122,7 +122,10 @@ void ConfigMenu::Session::show_firmware_picker(bool keep_selection)
             ? std::clamp(selected_selection_modal_entry_, 0, last)
             : initial_firmware_pick(firmware_pick_entries_, firmware_revision_value(repo));
     selection_modal_trigger_ = firmware_trigger_;
-    selection_modal_apply_ = [this](int index) { apply_firmware_pick(index); };
+    selection_modal_apply_ = [this](int index)
+    {
+        apply_firmware_pick(index);
+    };
     show_selection_modal_ = true;
     firmware_picker_open_ = true;
     selection_modal_events_->TakeFocus();
@@ -180,11 +183,8 @@ void ConfigMenu::Session::open_firmware_custom()
                        ? std::string()
                        : std::string("Use letters, digits, '.', '_', and '-'.");
         },
-        .preview =
-            [this, repo](std::string_view value)
-        {
-            return firmware_revision_status(repo, firmware_refs_.at(repo_index(repo)), value);
-        }});
+        .preview = [this, repo](std::string_view value)
+        { return firmware_revision_status(repo, firmware_refs_.at(repo_index(repo)), value); }});
     open_text_modal(setting, firmware_trigger_);
 }
 

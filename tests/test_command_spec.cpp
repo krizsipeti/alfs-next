@@ -5,14 +5,13 @@
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/HostTools.hpp"
 #include "alfs/tui/CommandForm.hpp"
-#include "TestTempDir.hpp"
 
-#include <cstdio>
-#include <array>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cassert>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -25,6 +24,8 @@
 #include <vector>
 
 #include <sys/wait.h>
+
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -390,7 +391,8 @@ void test_root_password_required()
     std::string output;
     assert(run_captured(builder, output) != 0);
     assert(output.find("no root password is set") != std::string::npos);
-    assert(!std::filesystem::exists(directory.path() / "rootfs") && "a refused build touches nothing");
+    assert(!std::filesystem::exists(directory.path() / "rootfs") &&
+           "a refused build touches nothing");
     run_captured(builder + " --dry-run", output);
     assert(output.find("Warning: The plan builds a new base system") != std::string::npos);
 
@@ -406,8 +408,7 @@ void test_root_password_required()
 /// @throws None.
 void test_cli_events()
 {
-    const std::filesystem::path directory =
-        alfs::test::make_temp_dir("alfs-test-command-spec");
+    const std::filesystem::path directory = alfs::test::make_temp_dir("alfs-test-command-spec");
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
     const std::filesystem::path events = directory / "events.jsonl";

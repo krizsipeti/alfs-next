@@ -1,5 +1,4 @@
 #include "alfs/runner/ImageBuilder.hpp"
-#include "ImageBuilderDetail.hpp"
 
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
@@ -29,8 +28,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -40,6 +39,7 @@
 #include <unistd.h>
 
 #include "ExecutorDetail.hpp"
+#include "ImageBuilderDetail.hpp"
 
 namespace alfs::runner
 {
@@ -245,7 +245,8 @@ void write_at_offset(const std::filesystem::path &source, const std::filesystem:
         const auto count = input.gcount();
         if (count <= 0)
             break;
-        if (std::any_of(buffer.begin(), buffer.begin() + count, [](char byte) { return byte != 0; }))
+        if (std::any_of(buffer.begin(), buffer.begin() + count,
+                        [](char byte) { return byte != 0; }))
         {
             output.seekp(static_cast<std::streamoff>(position));
             output.write(buffer.data(), count);
@@ -270,8 +271,8 @@ void create_sparse_file(const std::filesystem::path &path, std::uint64_t size)
     file.put('\0');
     file.close();
     if (!file)
-        throw std::runtime_error("Unable to size " + path.string() + " to " +
-                                 std::to_string(size) + " bytes.");
+        throw std::runtime_error("Unable to size " + path.string() + " to " + std::to_string(size) +
+                                 " bytes.");
 }
 
 /// @brief Holds an output file under a temporary name until it is complete.
@@ -286,8 +287,8 @@ public:
     /// @param destination Final output path; its directory is created.
     /// @throws std::filesystem::filesystem_error If the directory cannot be created.
     explicit PendingOutput(std::filesystem::path destination)
-        : destination_(std::move(destination)),
-          path_(sibling_temporary_path(destination_, ".alfs-image-"))
+        : destination_(std::move(destination))
+        , path_(sibling_temporary_path(destination_, ".alfs-image-"))
     {
         if (!destination_.parent_path().empty())
             std::filesystem::create_directories(destination_.parent_path());
@@ -663,10 +664,9 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     if (run_process({"mkfs.ext4", "-F", "-L", "alfs-root", "-U", fs_uuid, "-d",
                      staged_rootfs.string(), root_partition.string()}) != 0)
         throw std::runtime_error("mkfs.ext4 failed to create the root partition image.");
-    apply_image_ownership(
-        staged_rootfs,
-        detail::load_rootfs_ownership(ownership_map, staged_rootfs),
-        root_partition, temporary.path());
+    apply_image_ownership(staged_rootfs,
+                          detail::load_rootfs_ownership(ownership_map, staged_rootfs),
+                          root_partition, temporary.path());
     write_at_offset(root_partition, raw_image, root_start * kSectorBytes);
     steps.next("bootloader", "Boot loaders");
     // BIOS boot: grub-mkimage builds core.img, and alfs-next embeds it and

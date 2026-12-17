@@ -3,9 +3,8 @@
 /// @file
 /// @brief Internal declarations shared by the PackageBrowserState*.cpp files; not installed.
 
-#include "alfs/tui/PackageBrowserState.hpp"
-
 #include "alfs/core/BookSource.hpp"
+#include "alfs/tui/PackageBrowserState.hpp"
 
 #include <array>
 #include <string>

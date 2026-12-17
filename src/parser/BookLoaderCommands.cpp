@@ -1,12 +1,9 @@
-#include "alfs/parser/BookLoader.hpp"
-
-#include "BookLoaderDetail.hpp"
-
 #include "alfs/core/BookSource.hpp"
-#include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/core/BuildStep.hpp"
+#include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/BookArtifactHelpers.hpp"
+#include "alfs/parser/BookLoader.hpp"
 #include "alfs/parser/BootstrapSetup.hpp"
 #include "alfs/parser/CommandMarkup.hpp"
 #include "alfs/parser/DocBookXml.hpp"
@@ -36,6 +33,8 @@
 #include <vector>
 
 #include <fnmatch.h>
+
+#include "BookLoaderDetail.hpp"
 
 namespace alfs::parser
 {

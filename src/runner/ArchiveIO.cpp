@@ -57,7 +57,6 @@ struct FileDescriptor
     }
 };
 
-
 /// @brief Copies extracted member data from the reader to the disk writer.
 void copy_member_data(struct archive *reader, struct archive *writer, const std::string &name)
 {

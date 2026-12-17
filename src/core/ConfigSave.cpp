@@ -1,7 +1,5 @@
-#include "alfs/core/Config.hpp"
-#include "ConfigDetail.hpp"
-
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/Config.hpp"
 #include "alfs/core/KernelVersion.hpp"
 #include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/core/SystemConfig.hpp"
@@ -11,8 +9,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
-#include <cstring>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -28,6 +26,8 @@
 
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include "ConfigDetail.hpp"
 
 namespace alfs::core
 {

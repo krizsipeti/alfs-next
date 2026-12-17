@@ -6,7 +6,8 @@
 
 namespace alfs::core
 {
-/// @brief linux-firmware release used when the newest one cannot be looked up or found in the cache.
+/// @brief linux-firmware release used when the newest one cannot be looked up or found in the
+/// cache.
 inline constexpr std::string_view kFallbackFirmwareRevision = "20261124";
 /// @brief Intel microcode release used when the newest one cannot be looked up or found in the
 ///        cache.

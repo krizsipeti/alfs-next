@@ -1,5 +1,3 @@
-#include "BookLoaderDetail.hpp"
-
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/SourceArtifact.hpp"
@@ -33,6 +31,8 @@
 #include <vector>
 
 #include <fnmatch.h>
+
+#include "BookLoaderDetail.hpp"
 
 namespace alfs::parser
 {
