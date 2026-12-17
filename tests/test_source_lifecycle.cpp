@@ -1000,6 +1000,10 @@ void test_build_tree_placement(const fs::path &test_root)
             built = false;
             output += error.what();
         }
+        // The node fails like a failed command; the reason is in its package log.
+        std::ifstream package_log(root / "logs" / "packages" / "test-missing-disk.log");
+        output += std::string(std::istreambuf_iterator<char>(package_log),
+                              std::istreambuf_iterator<char>());
         require(!built && output.find("does not exist") != std::string::npos,
                 "A missing fast disk directory should be reported");
         require(!fs::exists(root / "not-mounted"), "The missing directory should not be created");

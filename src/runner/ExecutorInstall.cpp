@@ -483,7 +483,26 @@ bool Executor::PlanRun::install_node(NodeRun &run)
             << "alfs-next: the build has network access (the book requires it)\n";
     }
     begin_file_tracking(run);
-    prepare_source_tree(run);
+    try
+    {
+        prepare_source_tree(run);
+    }
+    catch (const std::exception &error)
+    {
+        // Like a failed command: the checkpoint says failed (not "building")
+        // and the node gets a package_failed event, so resume and the
+        // dashboard see where the build stopped.
+        run.source_tree_error = error.what();
+        std::ofstream(run.package_log_path, std::ios::app)
+            << "[SOURCES] Failed preparing the source tree of " << node.node_id << ":\n"
+            << run.source_tree_error << '\n';
+        std::cerr << "[ERROR] Failed preparing the source tree of " << node.node_id << ": "
+                  << run.source_tree_error << '\n';
+        run.state["status"] = "failed";
+        record_package_metrics(run);
+        persist_node_state(run);
+        return false;
+    }
 
     const bool persist_environment = run.has_resume_units && node.steps.size() > 1;
     std::optional<ScopedEnvStateFile> env_state_cleanup_guard;

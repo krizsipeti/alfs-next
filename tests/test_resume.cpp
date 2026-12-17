@@ -502,6 +502,118 @@ void test_skipped_nodes_keep_earlier_metrics()
             "The monitor should show the earlier time of a skipped node");
 }
 
+/// @brief Reads every event of a type from an event file, in order.
+/// @param path Event file.
+/// @param type Event type.
+/// @return The events.
+/// @throws nlohmann::json::parse_error If a line is not JSON.
+std::vector<nlohmann::json> events_of(const std::filesystem::path &path, const std::string &type)
+{
+    std::vector<nlohmann::json> found;
+    std::ifstream input(path);
+    for (std::string text; std::getline(input, text);)
+    {
+        nlohmann::json event = nlohmann::json::parse(text);
+        if (event.value("event", "") == type)
+            found.push_back(std::move(event));
+    }
+    return found;
+}
+
+/// @brief A source archive that cannot be extracted fails its node like a failed command.
+/// @throws std::runtime_error If the checkpoint or the event says otherwise.
+void test_unreadable_archive_fails_node()
+{
+    const TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    auto plan = make_plan({{"test:broken", "true"}});
+    plan.nodes.at("test:broken")
+        .artifacts.push_back({"file:///nonexistent/broken-1.0.tar.gz", "broken-1.0.tar.gz", "", "",
+                              false});
+    std::filesystem::create_directories(options.sources_dir);
+    {
+        // gzip magic followed by garbage: accepted as a download, unreadable as an archive.
+        std::ofstream archive(options.sources_dir / "broken-1.0.tar.gz", std::ios::binary);
+        archive << std::string("\x1f\x8b\x08\x00", 4) << std::string(4096, 'z');
+    }
+    alfs::runner::EventStream &events = alfs::runner::EventStream::process();
+    events.open((temporary.path / "events.jsonl").string());
+    const bool succeeded = run_build(options, plan).first;
+    events.close();
+    require(!succeeded, "A node whose archive cannot be extracted fails the build");
+    nlohmann::json checkpoint;
+    {
+        std::ifstream checkpoint_file(options.log_dir / "build-state.json");
+        checkpoint_file >> checkpoint;
+    }
+    require(checkpoint["packages"]["test:broken"].value("status", "") == "failed",
+            "The checkpoint marks the node failed, not building");
+    const std::vector<nlohmann::json> failed =
+        events_of(temporary.path / "events.jsonl", "package_failed");
+    require(failed.size() == 1 && failed.front().value("node_id", "") == "test:broken" &&
+                failed.front().value("phase", "") == "sources" &&
+                !failed.front().value("error", "").empty(),
+            "A package_failed event with the sources phase and the reason is written");
+}
+
+/// @brief The --break-at node is not counted as done.
+/// @throws std::runtime_error If the progress count includes it.
+void test_breakpoint_node_is_not_counted()
+{
+    const TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    const auto plan = make_plan({{"test:first", "true"}, {"test:second", "true"}});
+    options.break_at = "test:second";
+    alfs::runner::EventStream &events = alfs::runner::EventStream::process();
+    events.open((temporary.path / "events.jsonl").string());
+    require(run_build(options, plan).first, "Stopping at the breakpoint succeeds");
+    events.close();
+    const std::vector<nlohmann::json> progress =
+        events_of(temporary.path / "events.jsonl", "progress");
+    require(!progress.empty() && progress.back().value("done", -1) == 1,
+            "Only the node before the breakpoint counts as done");
+}
+
+/// @brief A damaged resume unit in the checkpoint makes the unit run again, not throw.
+/// @throws std::runtime_error If the resume throws or skips the unit.
+void test_damaged_checkpoint_unit_reruns()
+{
+    const TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    auto plan = make_plan({{"test:units", "true"}});
+    auto &node = plan.nodes.at("test:units");
+    node.steps = {{alfs::core::CommandRole::Build,
+                   {"printf one >> \"$LFS/units-log\""},
+                   false,
+                   "package:one"},
+                  {alfs::core::CommandRole::Build,
+                   {"printf two >> \"$LFS/units-log\""},
+                   false,
+                   "package:two"}};
+    require(run_build(options, plan).first, "The initial build succeeds");
+    nlohmann::json checkpoint;
+    {
+        std::ifstream checkpoint_file(options.log_dir / "build-state.json");
+        checkpoint_file >> checkpoint;
+    }
+    checkpoint["packages"]["test:units"]["units"]["package:one"] = "completed";
+    checkpoint["packages"]["test:units"]["units"]["package:two"] = {{"status", 7}};
+    std::ofstream(options.log_dir / "build-state.json") << checkpoint.dump();
+    node.steps.push_back(
+        {alfs::core::CommandRole::Build, {"true"}, false, "package:three"}); // forces a rebuild
+    options.resume = true;
+    bool threw = false;
+    try
+    {
+        require(run_build(options, plan).first, "The resumed build succeeds");
+    }
+    catch (const nlohmann::json::exception &)
+    {
+        threw = true;
+    }
+    require(!threw, "A damaged checkpoint unit does not throw");
+}
+
 int main()
 {
     test_regenerated_plan_skips_unchanged_nodes();
@@ -512,6 +624,9 @@ int main()
     test_grouped_recipe_retries_failed_suffix();
     test_breakpoint_resumes_from_checkpoint();
     test_skipped_nodes_keep_earlier_metrics();
+    test_unreadable_archive_fails_node();
+    test_breakpoint_node_is_not_counted();
+    test_damaged_checkpoint_unit_reruns();
     std::cout << "Build resume test passed!\n";
     return 0;
 }

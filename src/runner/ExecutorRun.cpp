@@ -465,7 +465,8 @@ bool Executor::PlanRun::run_package_loop()
         }
         node_result_ = nullptr;
         const NodeOutcome outcome = build_node(node_id);
-        if (progress_display_)
+        // The --break-at node was not built: it does not count as done.
+        if (progress_display_ && outcome != NodeOutcome::Break)
         {
             progress_display_->finish_node();
         }
@@ -685,6 +686,11 @@ Executor::PlanRun::NodeOutcome Executor::PlanRun::build_node(const std::string &
     }
     const bool installed = install_node(run);
     record_node_result(run, installed ? "package_finished" : "package_failed");
+    if (!installed && !run.source_tree_error.empty())
+    {
+        node_result_["phase"] = "sources";
+        node_result_["error"] = run.source_tree_error;
+    }
     return installed ? NodeOutcome::Continue : NodeOutcome::Failed;
 }
 
@@ -976,10 +982,18 @@ void Executor::PlanRun::start_node_state(NodeRun &run) const
             continue;
         }
         const std::string step_hash = run.effective().compute_step_hash(step, run.inherited_env);
-        const bool unit_is_complete =
-            saved_units.contains(step.resume_unit) &&
-            saved_units.at(step.resume_unit).value("status", std::string{}) == "completed" &&
-            saved_units.at(step.resume_unit).value("node_hash", std::string{}) == step_hash;
+        // A hand-edited or damaged checkpoint (a unit that is not an object, a
+        // status that is not a string) only makes the unit run again.
+        const auto saved = saved_units.find(step.resume_unit);
+        const auto text_of = [&](const char *key)
+        {
+            const auto field = saved->find(key);
+            return field != saved->end() && field->is_string() ? field->get<std::string>()
+                                                               : std::string{};
+        };
+        const bool unit_is_complete = saved != saved_units.end() && saved->is_object() &&
+                                      text_of("status") == "completed" &&
+                                      text_of("node_hash") == step_hash;
         if (!unit_is_complete)
         {
             run.first_invalid_step = step_index;

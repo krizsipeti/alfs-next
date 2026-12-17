@@ -276,6 +276,9 @@ struct Executor::NodeRun
     /// @brief Largest peak RSS (KiB) of the node's sandbox runs so far.
     std::int64_t peak_rss_kb = 0;
     std::filesystem::path package_log_path;
+    /// @brief Why the source tree could not be prepared (extraction, kernel config); empty
+    ///        otherwise. Reported as a `sources` failure of the node.
+    std::string source_tree_error;
     std::filesystem::path workdir;
     std::map<std::string, std::string> env;
     std::optional<std::filesystem::path> extracted_source_dir;
