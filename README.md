@@ -1110,6 +1110,16 @@ Set `[build].test_level` to `"none"`, `"critical"`, or `"all"`; the same values
 are accepted by `--test-level`, while `--tests` remains shorthand for `all`.
 The `critical` level runs tests only for core LFS/MLFS toolchain packages
 (glibc, binutils, GCC, GMP, MPFR, and MPC), excluding pass-1/pass-2 cross-tools.
+With `"none"` a package's own test suite is not even built: `meson setup`
+gets the package's test options turned off (`tests`, `installed_tests`,
+`build-tests`, `install-tests`, `build-testsuite` and their `_` spellings, read
+from its `meson_options.txt` or `meson.options`; `-D<name>=false`, or
+`disabled` for a feature option), unless the book's command sets the option
+itself, and a configuring `cmake` call gets `-DBUILD_TESTING=OFF`. The package
+log lists the meson options it turned off. This saves build time, keeps
+installed tests out of `/usr/libexec/installed-tests`, and avoids failures in
+test code nobody runs. Other levels build exactly what the book's commands
+build.
 Build command output is captured in
 `logs/packages/<node-id>.log`; by default the terminal shows concise status
 lines and the final 40 log lines on failure. Pass `--verbose` to also stream

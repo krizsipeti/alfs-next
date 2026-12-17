@@ -223,6 +223,26 @@ std::string disable_cmake_downloads(std::string command)
     return command;
 }
 
+/// @brief Tells whether a command segment sets meson option @p name itself.
+/// @param segment One `meson setup` call.
+/// @param name Option name.
+/// @return True for `-D<name>=` and `-D <name>=`.
+/// @throws None.
+bool sets_meson_option(std::string_view segment, std::string_view name)
+{
+    const std::string assignment = std::string(name) + "=";
+    for (std::size_t pos = segment.find(assignment); pos != std::string_view::npos;
+         pos = segment.find(assignment, pos + 1))
+    {
+        std::size_t before = pos;
+        while (before > 0 && (segment[before - 1] == ' ' || segment[before - 1] == '\t'))
+            --before;
+        if (before >= 2 && segment.substr(before - 2, 2) == "-D")
+            return true;
+    }
+    return false;
+}
+
 /// @brief Applies offline-safe meson/cmake flags to a chroot build command.
 ///
 /// @param step Build step owning the command.
@@ -344,12 +364,45 @@ bool is_chroot_context(core::ExecContext context)
 /// @param command Original command text.
 /// @return Command text to execute or display.
 /// @throws std::runtime_error If a grouped download cannot be staged offline.
-std::string effective_command(const core::BuildStep &step, const core::PackageNode &node,
-                              const std::string &command)
+std::string disable_build_tests(std::string command, const std::vector<std::string> &meson_flags)
 {
-    return step.resume_unit.starts_with("download:")
-               ? stage_grouped_downloads_offline(command, node)
-               : apply_offline_build_wrapping(step, node, command);
+    std::vector<core::ShellTextKind> kinds = core::classify_shell_text(command);
+    for (const std::size_t pos :
+         std::views::reverse(command_word_positions(command, kinds, "meson setup")))
+    {
+        const std::size_t limit = find_simple_command_end(command, pos);
+        const std::string_view segment = std::string_view(command).substr(pos, limit - pos);
+        std::string added;
+        for (const std::string &flag : meson_flags)
+        {
+            const std::string_view name =
+                std::string_view(flag).substr(2, flag.find('=') - 2); // after "-D"
+            if (!sets_meson_option(segment, name))
+                added += " " + flag;
+        }
+        command.insert(pos + 11, added);
+    }
+    kinds = core::classify_shell_text(command);
+    for (const std::size_t pos :
+         std::views::reverse(command_word_positions(command, kinds, "cmake")))
+    {
+        const std::size_t limit = find_simple_command_end(command, pos);
+        if (command.substr(pos, limit - pos).find("BUILD_TESTING") == std::string::npos &&
+            core::is_cmake_configure_call(command, pos + 5))
+            command.insert(pos + 5, " -DBUILD_TESTING=OFF");
+    }
+    return command;
+}
+
+std::string effective_command(const core::BuildStep &step, const core::PackageNode &node,
+                              const std::string &command, const BuildTestSwitches &tests)
+{
+    if (step.resume_unit.starts_with("download:"))
+        return stage_grouped_downloads_offline(command, node);
+    std::string wrapped = apply_offline_build_wrapping(step, node, command);
+    if (tests.off && step.role == core::CommandRole::Build && is_chroot_context(node.context))
+        wrapped = disable_build_tests(std::move(wrapped), tests.meson_flags);
+    return wrapped;
 }
 
 /// @brief Appends a command to a script on its own line.

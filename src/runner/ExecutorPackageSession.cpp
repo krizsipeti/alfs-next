@@ -261,6 +261,29 @@ void Executor::PlanRun::set_job_environment(NodeRun &run) const
     }
 }
 
+/// @brief With `test_level = "none"`, switches off building the package's own test suite.
+/// @details The meson test options come from the extracted tree's options
+/// file; configuring `cmake` calls get `-DBUILD_TESTING=OFF`. The package log
+/// names the meson options it turned off.
+/// @param run Node state; receives the switches.
+/// @throws std::bad_alloc If the switches cannot be stored.
+void Executor::PlanRun::set_test_switches(NodeRun &run) const
+{
+    run.test_switches = {};
+    if (effective_test_level_ != "none")
+        return;
+    run.test_switches.off = true;
+    if (run.extracted_source_dir)
+        run.test_switches.meson_flags = detail::meson_test_switches(*run.extracted_source_dir);
+    if (run.test_switches.meson_flags.empty() || run.package_log_path.empty())
+        return;
+    std::ofstream log(run.package_log_path, std::ios::app);
+    log << "alfs-next: test suite not built (test_level = none):";
+    for (const std::string &flag : run.test_switches.meson_flags)
+        log << ' ' << flag;
+    log << '\n';
+}
+
 /// @brief Extracts (or reuses) the source tree, sets the environment, and stages the kernel config.
 /// @param run Node state; receives the source tree and environment.
 /// @throws std::runtime_error If extraction or kernel config staging fails.
@@ -278,6 +301,7 @@ void Executor::PlanRun::prepare_source_tree(NodeRun &run) const
 
     run.env = run.effective().env_overrides;
     set_job_environment(run);
+    set_test_switches(run);
     if (detail::is_chroot_context(node.context))
     {
         run.env["LFS"] = "/";
@@ -336,7 +360,7 @@ std::string Executor::PlanRun::compose_step_script(NodeRun &run, const core::Bui
     std::string script;
     for (const std::string &original_command : step.commands)
     {
-        const std::string command = detail::effective_command(step, node, original_command);
+        const std::string command = detail::effective_command(step, node, original_command, run.test_switches);
         const bool make_command = run.kernel_node && detail::is_make_command(command);
         const bool mrproper_command = make_command && command.find("mrproper") != std::string::npos;
         if (make_command && !mrproper_command)

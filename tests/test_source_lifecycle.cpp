@@ -1907,6 +1907,67 @@ int main()
     require(fs::is_regular_file(chroot_archive_rootfs / "configure-ran"),
             "Chroot package commands should resolve and run ../configure");
 
+    {
+        // test_level = "none": the package's own test suite is not even built.
+        const fs::path switch_root = temp_root / "test-switches";
+        const fs::path switch_rootfs = switch_root / "rootfs";
+        const fs::path switch_sources = switch_rootfs / "sources";
+        test_helpers::prepare_chroot_bash(switch_rootfs);
+        fs::create_directories(switch_sources / "meson-tests");
+        std::ofstream(switch_sources / "meson-tests" / "meson_options.txt")
+            << "# test options\n"
+               "option('docs', type: 'boolean', value: true)\n"
+               "option('tests',\n"
+               "       description: 'Build the test suite (tests)',\n"
+               "       type: 'boolean',\n"
+               "       value: true)\n"
+               "option('installed_tests', type : 'feature', value : 'auto')\n"
+               "option('test', type: 'feature', value: 'disabled') # a plugin\n"
+               "option('build-tests', type: 'combo', choices: ['true', 'unsafe', 'false'])\n";
+        create_source_archive(switch_sources, "meson-tests", "meson-tests.tar.gz", "-czf");
+        auto switch_package = make_host_package("test:test-switches");
+        switch_package.context = alfs::core::ExecContext::ChrootRoot;
+        switch_package.artifacts.push_back({"", "meson-tests.tar.gz", "", "", false});
+        switch_package.steps.push_back(
+            {alfs::core::CommandRole::Build,
+             {"meson() { printf '%s\\n' \"$*\" >> /meson-args; }\n"
+              "cmake() { printf '%s\\n' \"$*\" >> /cmake-args; }\n"
+              "meson setup .. -D installed_tests=enabled --prefix=/usr\n"
+              "cmake -B build -S ."},
+             false});
+        alfs::runner::BuildOptions switch_options;
+        switch_options.allow_file_urls = true;
+        switch_options.test_level = "none";
+        require(run_plan_with_options(switch_root, make_plan(switch_package), switch_options),
+                "A package with meson test options builds");
+        require(read_text(switch_rootfs / "meson-args") ==
+                    "setup -Dtests=false -Dbuild-tests=false --wrap-mode=nodownload .. "
+                    "-D installed_tests=enabled "
+                    "--prefix=/usr\n",
+                "meson setup gets the test options off, but not the one the book sets");
+        require(read_text(switch_rootfs / "cmake-args") ==
+                    "-DBUILD_TESTING=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON -B build -S .\n",
+                "a configuring cmake call gets BUILD_TESTING=OFF");
+        require(read_text(switch_root / "logs" / "packages" / "test-test-switches.log")
+                        .find("test suite not built (test_level = none): -Dtests=false "
+                              "-Dinstalled_tests=disabled -Dbuild-tests=false") != std::string::npos,
+                "the package log names the switched-off options");
+
+        // With tests requested (the package is rebuilt), nothing is added.
+        fs::remove(switch_rootfs / "meson-args");
+        fs::remove(switch_rootfs / "cmake-args");
+        switch_options.test_level = "all";
+        switch_options.run_tests = true;
+        switch_options.resume = true;
+        require(run_plan_with_options(switch_root, make_plan(switch_package), switch_options),
+                "The package builds again with tests requested");
+        require(read_text(switch_rootfs / "meson-args") ==
+                        "setup --wrap-mode=nodownload .. -D installed_tests=enabled --prefix=/usr\n" &&
+                    read_text(switch_rootfs / "cmake-args") ==
+                        "-DFETCHCONTENT_FULLY_DISCONNECTED=ON -B build -S .\n",
+                "with tests requested the commands stay as the book wrote them");
+    }
+
     const fs::path continuous_root = temp_root / "continuous-package-shell";
     const fs::path continuous_rootfs = continuous_root / "rootfs";
     const fs::path continuous_sources = continuous_rootfs / "sources";

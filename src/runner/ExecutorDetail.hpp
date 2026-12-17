@@ -97,15 +97,58 @@ bool is_make_command(std::string_view command);
 /// @throws None.
 bool is_chroot_context(core::ExecContext context);
 
-/// @brief Returns the command as it runs: downloads staged offline, builds offline-wrapped.
+/// @brief How a package's own test suite is switched off when no tests run.
+struct BuildTestSwitches
+{
+    /// @brief True with `test_level = "none"`: test suites are not even built.
+    bool off = false;
+    /// @brief `-D<name>=false|disabled` for the package's meson test options.
+    std::vector<std::string> meson_flags;
+};
+
+/// @brief Reads the meson options that build or install a package's test suite.
+///
+/// @details Looks at `meson.options`, else `meson_options.txt`, at the top of
+/// @p source_tree and picks the options named `tests`, `installed_tests`,
+/// `installed-tests`, `install-tests`, `install_tests`, `build-tests`,
+/// `build_tests`, `build-testsuite`, or `build_testsuite`: a boolean becomes
+/// `-D<name>=false`, a feature `-D<name>=disabled`, a combo
+/// `-D<name>=false` when `false` is one of its choices. Other names (such
+/// as pipewire's `test`, a test plugin) are left alone.
+/// @param source_tree Host path of the extracted source tree.
+/// @return Flags in file order; empty without an options file.
+/// @throws std::bad_alloc If the result cannot be stored.
+std::vector<std::string> meson_test_switches(const std::filesystem::path &source_tree);
+
+/// @brief Parses meson option declarations into test-switch flags.
+/// @param options_text Contents of a meson options file.
+/// @return Flags as meson_test_switches() describes.
+/// @throws std::bad_alloc If the result cannot be stored.
+std::vector<std::string> meson_test_switches_from_text(std::string_view options_text);
+
+/// @brief Adds test-suite switches to every `meson setup` and configuring `cmake` call.
+///
+/// @details A meson flag is added only when the command does not set the
+/// option itself (`-D<name>=` or `-D <name>=`); `cmake` gets
+/// `-DBUILD_TESTING=OFF` unless it mentions `BUILD_TESTING`. Comments,
+/// quotes, and here-documents stay as written.
+/// @param command Shell command text.
+/// @param meson_flags Flags from meson_test_switches().
+/// @return Command that does not build the test suite.
+/// @throws std::bad_alloc If the command cannot be grown.
+std::string disable_build_tests(std::string command, const std::vector<std::string> &meson_flags);
+
+/// @brief Returns the command as it runs: downloads staged offline, builds offline-wrapped,
+///        and without the package's test suite when @p tests says so.
 ///
 /// @param step Build step owning the command.
 /// @param node Package node owning the step.
 /// @param command Original command text.
+/// @param tests Test-suite switches of the node.
 /// @return Command text to execute or display.
 /// @throws std::runtime_error If a grouped download cannot be staged offline.
 std::string effective_command(const core::BuildStep &step, const core::PackageNode &node,
-                              const std::string &command);
+                              const std::string &command, const BuildTestSwitches &tests = {});
 
 /// @brief Appends a command to a script on its own line.
 /// @param script Script to extend.
@@ -282,6 +325,8 @@ struct Executor::NodeRun
     std::filesystem::path workdir;
     std::map<std::string, std::string> env;
     std::optional<std::filesystem::path> extracted_source_dir;
+    /// @brief Test-suite switches applied to the node's build commands.
+    detail::BuildTestSwitches test_switches;
     /// @brief Estimated size of a tree built in RAM, kept out of the jobs' memory; else 0.
     std::int64_t ram_tree_kb = 0;
     bool kernel_configuration_applied = false;
@@ -340,6 +385,7 @@ private:
     bool prepare_sources(NodeRun &run);
     void begin_file_tracking(NodeRun &run);
     void prepare_source_tree(NodeRun &run) const;
+    void set_test_switches(NodeRun &run) const;
     /// @brief Finds the tree an interrupted build of the node left, to resume in it.
     /// @param run Node state.
     /// @return The tree, or nothing when the node starts from its first step or none is left.

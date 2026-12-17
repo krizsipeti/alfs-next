@@ -180,6 +180,7 @@ add_library(alfs_runner STATIC
     src/runner/BuildTreeKeeper.cpp
     src/runner/Executor.cpp
     src/runner/ExecutorArtifacts.cpp
+    src/runner/BuildTestSwitches.cpp
     src/runner/ExecutorCommands.cpp
     src/runner/ExecutorEvents.cpp
     src/runner/ExecutorExport.cpp

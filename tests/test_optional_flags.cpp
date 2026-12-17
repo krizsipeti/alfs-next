@@ -286,6 +286,7 @@ int main()
     options.sources_dir = options.rootfs_dir / "sources";
     options.log_dir = temporary.path / "logs";
     options.output_file = temporary.path / "rootfs.tar.zst";
+    options.test_level = "all"; // only the offline flags here; test switches are tested elsewhere
     const std::string output = capture_dry_run(options, executor_plan);
     assert(output.find("meson setup --wrap-mode=nodownload build --prefix=/usr") !=
            std::string::npos);
