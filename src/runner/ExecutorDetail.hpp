@@ -195,7 +195,22 @@ void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &roo
                    const std::filesystem::path &output_file,
                    const std::filesystem::path &ownership_log);
 
+/// @brief Reads every row of an ownership map (last row of a path wins).
+///
+/// @param ownership_log TSV map emitted by the ownership shim; empty or missing gives an empty
+///        map.
+/// @return Owners keyed by normalized absolute in-chroot path; rows with `..` are dropped.
+/// @throws std::runtime_error If a row is malformed (not three fields, an ID that is not a
+///         whole decimal number or out of the uid_t/gid_t range) or the file cannot be read.
+[[nodiscard]] std::map<std::string, ArchiveOwnership>
+parse_ownership_log(const std::filesystem::path &ownership_log);
+
 /// @brief Loads the recorded owners of the rootfs paths that still exist.
+///
+/// @details Parent directories are resolved inside @p rootfs as the chroot
+/// sees them (an absolute link restarts at the rootfs root), and an entry is
+/// kept under that real path; paths that vanished or whose parent became a
+/// file are dropped.
 ///
 /// @param ownership_log TSV map emitted by root-context sandbox commands (may be missing).
 /// @param rootfs Target root filesystem used to drop stale entries.

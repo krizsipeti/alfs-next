@@ -93,7 +93,13 @@ int main()
         source << "excluded build cache\n";
         std::ofstream temporary(rootfs / "tmp" / "mapped-but-excluded");
         temporary << "temporary ownership is not exported\n";
+        std::ofstream linked(rootfs / "usr" / "lib" / "linked");
+        linked << "recorded through an absolute directory link\n";
     }
+    // lib64 -> /usr/lib is resolved inside the rootfs, never against the host's /usr/lib.
+    fs::create_directory_symlink("/usr/lib", rootfs / "usr" / "lib64");
+    // A run of the same PID (containers) left its staging directory behind.
+    fs::create_directories(temp_root / (".alfs-output-" + std::to_string(::getpid())));
 
     alfs::runner::BuildOptions options;
     options.rootfs_dir = rootfs;
@@ -107,7 +113,9 @@ int main()
                       << "/home/tester\t1000\t1000\n"
                       << "/usr/libexec/" << long_filename << "\t123\t456\n"
                       << "/tmp/mapped-but-excluded\t55\t66\n"
-                      << "/sources/cache\t55\t66\n";
+                      << "/sources/cache\t55\t66\n"
+                      << "/etc/release/was-a-directory\t77\t77\n" // parent is now a file
+                      << "/usr/lib64/linked\t321\t654\n";
         require(static_cast<bool>(ownership_map), "Unable to write the ownership-map fixture.");
     }
     alfs::core::BuildPlan plan;
@@ -166,6 +174,11 @@ int main()
     require(listing.find("123/456") != std::string::npos &&
                 listing.find("./usr/libexec/" + long_filename.substr(0, 50)) != std::string::npos,
             "PAX path entries should retain their recorded UID/GID values.");
+    require(listing.find("321/654") != std::string::npos &&
+                listing.find("./usr/lib/linked") != std::string::npos,
+            "An entry recorded through an absolute directory link keeps its owner.");
+    require(listing.find("77/77") == std::string::npos,
+            "An entry whose parent became a file is dropped, not an error.");
     const std::string named_listing = read_tar_listing(output, false);
     require(named_listing.find("root/messagebus") != std::string::npos &&
                 named_listing.find("./usr/libexec/dbus-daemon-launch-helper") != std::string::npos,

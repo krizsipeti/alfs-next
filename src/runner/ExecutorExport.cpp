@@ -10,13 +10,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -81,16 +84,84 @@ bool parse_decimal_id(std::string_view text, std::uint64_t &value)
     return result.ec == std::errc{} && result.ptr == text.data() + text.size();
 }
 
-/// @brief Loads the last valid UID/GID entry for each existing rootfs path.
+/// @brief Resolves a rootfs-relative path the way the chroot sees it.
 ///
-/// @param ownership_log TSV file emitted by the sandbox ownership shim.
-/// @param rootfs Target root filesystem used to filter stale entries.
-/// @return Ownership entries keyed by normalized in-chroot path.
-/// @throws std::runtime_error If a map row is malformed or cannot be read.
-std::map<std::string, ArchiveOwnership>
-load_ownership_map(const std::filesystem::path &ownership_log, const std::filesystem::path &rootfs)
+/// @details Symlinks are followed inside @p rootfs: an absolute target starts
+/// again at the rootfs root and `..` stops there, so a link such as
+/// `lib64 -> /usr/lib` is never resolved against the host.
+///
+/// @param rootfs Target root filesystem.
+/// @param relative Path relative to the rootfs root.
+/// @return The resolved rootfs-relative path, or nothing when a component is
+///         missing, not a directory, or the links loop.
+/// @throws std::runtime_error If a component cannot be inspected for another reason.
+std::optional<std::filesystem::path> resolve_in_rootfs(const std::filesystem::path &rootfs,
+                                                       const std::filesystem::path &relative)
+{
+    constexpr int kMaxLinks = 40;
+    std::vector<std::string> resolved;
+    std::deque<std::string> pending;
+    for (const std::filesystem::path &component : relative)
+        pending.push_back(component.string());
+    int links = 0;
+    while (!pending.empty())
+    {
+        const std::string component = std::move(pending.front());
+        pending.pop_front();
+        if (component.empty() || component == "." || component == "/")
+            continue;
+        if (component == "..")
+        {
+            if (!resolved.empty())
+                resolved.pop_back();
+            continue;
+        }
+        std::filesystem::path candidate = rootfs;
+        for (const std::string &part : resolved)
+            candidate /= part;
+        candidate /= component;
+        struct stat status{};
+        if (::lstat(candidate.c_str(), &status) != 0)
+        {
+            if (errno == ENOENT || errno == ENOTDIR)
+                return std::nullopt;
+            throw std::runtime_error("Unable to inspect ownership target " + candidate.string() +
+                                     ": " + std::strerror(errno));
+        }
+        if (!S_ISLNK(status.st_mode))
+        {
+            resolved.push_back(component);
+            continue;
+        }
+        if (++links > kMaxLinks)
+            return std::nullopt;
+        std::error_code error;
+        const std::filesystem::path target = std::filesystem::read_symlink(candidate, error);
+        if (error)
+            throw std::runtime_error("Unable to read link " + candidate.string() + ": " +
+                                     error.message());
+        if (target.is_absolute())
+            resolved.clear();
+        std::vector<std::string> target_components;
+        for (const std::filesystem::path &part : target.relative_path())
+            target_components.push_back(part.string());
+        pending.insert(pending.begin(), target_components.begin(), target_components.end());
+    }
+    std::filesystem::path result;
+    for (const std::string &part : resolved)
+        result /= part;
+    return result;
+}
+
+} // namespace
+
+namespace detail
+{
+std::map<std::string, ArchiveOwnership> parse_ownership_log(const std::filesystem::path &ownership_log)
 {
     std::map<std::string, ArchiveOwnership> ownership;
+    if (ownership_log.empty())
+        return ownership;
     std::error_code status_error;
     const std::filesystem::file_status log_status =
         std::filesystem::symlink_status(ownership_log, status_error);
@@ -106,12 +177,13 @@ load_ownership_map(const std::filesystem::path &ownership_log, const std::filesy
     std::ifstream input(ownership_log);
     if (!input)
         throw std::runtime_error("Unable to read ownership map " + ownership_log.string());
-    const std::filesystem::path canonical_rootfs = std::filesystem::weakly_canonical(rootfs);
     std::string line;
     std::size_t line_number = 0;
     while (std::getline(input, line))
     {
         ++line_number;
+        if (line.empty())
+            continue;
         const std::size_t uid_separator = line.find('\t');
         const std::size_t gid_separator = uid_separator == std::string::npos
                                               ? std::string::npos
@@ -119,42 +191,21 @@ load_ownership_map(const std::filesystem::path &ownership_log, const std::filesy
         if (uid_separator == std::string::npos || gid_separator == std::string::npos ||
             line.find('\t', gid_separator + 1) != std::string::npos)
             throw std::runtime_error("Malformed ownership map row " + std::to_string(line_number) +
-                                     ".");
+                                     " in " + ownership_log.string() + ".");
 
         ArchiveOwnership entry;
         if (!parse_decimal_id(
                 std::string_view(line).substr(uid_separator + 1, gid_separator - uid_separator - 1),
                 entry.uid) ||
-            !parse_decimal_id(std::string_view(line).substr(gid_separator + 1), entry.gid))
+            !parse_decimal_id(std::string_view(line).substr(gid_separator + 1), entry.gid) ||
+            entry.uid > 0xFFFFFFFEU || entry.gid > 0xFFFFFFFEU)
             throw std::runtime_error("Invalid numeric ID in ownership map row " +
-                                     std::to_string(line_number) + ".");
+                                     std::to_string(line_number) + " in " +
+                                     ownership_log.string() + ".");
 
         const std::string path =
             normalize_archive_path(std::string_view(line).substr(0, uid_separator));
-        if (path.empty() || is_excluded_ownership_path(path))
-            continue;
-        const std::filesystem::path relative_path = std::filesystem::path(path).relative_path();
-        const std::filesystem::path target = rootfs / relative_path;
-        std::error_code target_error;
-        const std::filesystem::file_status target_status =
-            std::filesystem::symlink_status(target, target_error);
-        if (target_error == std::errc::no_such_file_or_directory ||
-            target_status.type() == std::filesystem::file_type::not_found)
-            continue;
-        if (target_error)
-            throw std::runtime_error("Unable to inspect ownership target " + target.string() +
-                                     ": " + target_error.message());
-        if (!std::filesystem::exists(target_status) && !std::filesystem::is_symlink(target_status))
-            continue;
-
-        std::error_code parent_error;
-        const std::filesystem::path canonical_parent =
-            std::filesystem::weakly_canonical(target.parent_path(), parent_error);
-        if (parent_error)
-            continue;
-        const std::filesystem::path relative_parent =
-            canonical_parent.lexically_relative(canonical_rootfs);
-        if (relative_parent.empty() || *relative_parent.begin() == "..")
+        if (path.empty())
             continue;
         ownership.insert_or_assign(path, entry);
     }
@@ -162,15 +213,42 @@ load_ownership_map(const std::filesystem::path &ownership_log, const std::filesy
         throw std::runtime_error("Failed while reading ownership map " + ownership_log.string());
     return ownership;
 }
-} // namespace
 
-namespace detail
-{
 std::map<std::string, ArchiveOwnership>
 load_rootfs_ownership(const std::filesystem::path &ownership_log,
                       const std::filesystem::path &rootfs)
 {
-    return load_ownership_map(ownership_log, rootfs);
+    std::map<std::string, ArchiveOwnership> ownership;
+    for (const auto &[path, entry] : parse_ownership_log(ownership_log))
+    {
+        if (is_excluded_ownership_path(path))
+            continue;
+        const std::filesystem::path in_root(path);
+        // The parent is resolved as the chroot sees it; the entry is kept under
+        // that real path, which is the one a walk of the rootfs reaches.
+        const std::optional<std::filesystem::path> parent =
+            resolve_in_rootfs(rootfs, in_root.parent_path().relative_path());
+        if (!parent)
+            continue;
+        const std::filesystem::path relative =
+            path == "/" ? std::filesystem::path() : *parent / in_root.filename();
+        struct stat status{};
+        if (::lstat((rootfs / relative).c_str(), &status) != 0)
+        {
+            if (errno == ENOENT || errno == ENOTDIR)
+                continue;
+            throw std::runtime_error("Unable to inspect ownership target " +
+                                     (rootfs / relative).string() + ": " + std::strerror(errno));
+        }
+        const std::string key = normalize_archive_path(relative.generic_string());
+        if (key.empty() || is_excluded_ownership_path(key))
+            continue;
+        // A later row of the log wins; rows are visited by path, so an entry
+        // reached through a link only fills a path no direct row recorded.
+        if (key == path || !ownership.contains(key))
+            ownership.insert_or_assign(key, entry);
+    }
+    return ownership;
 }
 
 /// @brief Packages rootfs and rewrites archive owners from the rootless ownership map.
@@ -194,17 +272,17 @@ void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &roo
         throw std::runtime_error("Artifact output must be outside the target root filesystem.");
 
     const std::map<std::string, ArchiveOwnership> ownership =
-        load_ownership_map(ownership_log, rootfs);
+        load_rootfs_ownership(ownership_log, rootfs);
     const ArchiveAccountNames account_names = load_archive_account_names(rootfs);
 
-    const fs::path staging_dir =
-        output_file.parent_path() /
-        (".alfs-output-" + std::to_string(static_cast<long long>(getpid())));
-    if (fs::exists(staging_dir))
-        throw std::runtime_error("Temporary output path already exists: " + staging_dir.string());
-    if (mkdir(staging_dir.c_str(), S_IRWXU) != 0)
+    // A unique private directory: a stale one left by an earlier run with the
+    // same PID (common in containers) no longer blocks the export.
+    std::string staging_template =
+        (output_file.parent_path() / ".alfs-output-XXXXXX").string();
+    if (::mkdtemp(staging_template.data()) == nullptr)
         throw std::runtime_error("Unable to create temporary output directory: " +
                                  std::string(std::strerror(errno)));
+    const fs::path staging_dir = staging_template;
     const fs::path metadata_path = staging_dir / "ALFS-BUILD.json";
     const nlohmann::json metadata = {{"schema_version", plan.schema_version},
                                      {"distribution", plan.distro_name},

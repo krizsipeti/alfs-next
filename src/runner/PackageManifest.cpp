@@ -14,11 +14,11 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <system_error>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -26,6 +26,8 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+
+#include "ExecutorDetail.hpp"
 
 namespace alfs::runner
 {
@@ -213,51 +215,6 @@ private:
 open_with_temporary_owner_read(const std::filesystem::path &path)
 {
     return TemporaryOwnerReadFile(path);
-}
-
-/// @brief Loads ownership overrides from ownership-map.tsv (last entry wins).
-///
-/// @param ownership_log Path to the ownership-map.tsv file.
-/// @return Map from normalized in-chroot path to (uid, gid) pairs.
-/// @throws None.
-std::unordered_map<std::string, std::pair<std::uint64_t, std::uint64_t>>
-load_ownership_map(const std::filesystem::path &ownership_log)
-{
-    std::unordered_map<std::string, std::pair<std::uint64_t, std::uint64_t>> result;
-    std::error_code ec;
-    if (ownership_log.empty() || !std::filesystem::exists(ownership_log, ec))
-        return result;
-
-    std::ifstream stream(ownership_log);
-    if (!stream)
-        return result;
-
-    std::string line;
-    while (std::getline(stream, line))
-    {
-        if (line.empty())
-            continue;
-        const std::size_t first_tab = line.find('\t');
-        if (first_tab == std::string::npos)
-            continue;
-        const std::size_t second_tab = line.find('\t', first_tab + 1);
-        if (second_tab == std::string::npos)
-            continue;
-
-        const std::string path = line.substr(0, first_tab);
-        try
-        {
-            const std::uint64_t uid =
-                std::stoull(line.substr(first_tab + 1, second_tab - first_tab - 1));
-            const std::uint64_t gid = std::stoull(line.substr(second_tab + 1));
-            result[path] = {uid, gid};
-        }
-        catch (const std::exception &)
-        {
-            continue;
-        }
-    }
-    return result;
 }
 
 /// @brief Returns true if `candidate` equals `excluded` or is inside it.
@@ -707,7 +664,7 @@ namespace
 /// @throws std::runtime_error If a readable file cannot be hashed.
 void fill_owner_and_digest(
     TrackedFile &tracked, const std::filesystem::path &norm_rootfs,
-    const std::unordered_map<std::string, std::pair<std::uint64_t, std::uint64_t>> &ownership_map,
+    const std::map<std::string, ArchiveOwnership> &ownership_map,
     const std::filesystem::path &ownership_log)
 {
     const std::string &path = tracked.path;
@@ -724,8 +681,8 @@ void fill_owner_and_digest(
     }
     else if (const auto own_it = ownership_map.find(path); own_it != ownership_map.end())
     {
-        tracked.uid = own_it->second.first;
-        tracked.gid = own_it->second.second;
+        tracked.uid = own_it->second.uid;
+        tracked.gid = own_it->second.gid;
     }
 
     if (tracked.type == "file")
@@ -791,7 +748,7 @@ PackageManifest compute_package_manifest(std::string_view node_id, std::string_v
     manifest.node_id = std::string(node_id);
     manifest.node_hash = std::string(node_hash);
 
-    const auto ownership_map = load_ownership_map(ownership_log);
+    const auto ownership_map = detail::parse_ownership_log(ownership_log);
     const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
 
     for (const auto &[path, after_entry] : after)
@@ -836,7 +793,7 @@ PackageManifest compute_manifest_for_paths(std::string_view node_id, std::string
     PackageManifest manifest;
     manifest.node_id = std::string(node_id);
     manifest.node_hash = std::string(node_hash);
-    const auto ownership_map = load_ownership_map(ownership_log);
+    const auto ownership_map = detail::parse_ownership_log(ownership_log);
     const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
     std::set<std::string> seen;
     for (const auto &[path, preexisting] : paths)
@@ -960,12 +917,13 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
         if (entry.type == "dir")
         {
             static const std::set<std::string> kProtectedSystemDirs = {
-                "/bin",       "/boot",          "/dev",           "/etc",      "/home",
-                "/lib",       "/lib64",         "/mnt",           "/opt",      "/proc",
-                "/root",      "/run",           "/sbin",          "/srv",      "/sys",
-                "/usr",       "/usr/bin",       "/usr/include",   "/usr/lib",  "/usr/lib64",
-                "/usr/local", "/usr/local/bin", "/usr/local/lib", "/usr/sbin", "/usr/share",
-                "/var",       "/var/lib",       "/var/log"};
+                "/bin",       "/boot",          "/dev",          "/etc",       "/home",
+                "/lib",       "/lib32",         "/lib64",        "/mnt",       "/opt",
+                "/proc",      "/root",          "/run",          "/sbin",      "/srv",
+                "/sys",       "/usr",           "/usr/bin",      "/usr/include", "/usr/lib",
+                "/usr/lib32", "/usr/lib64",     "/usr/local",    "/usr/local/bin",
+                "/usr/local/lib", "/usr/sbin",  "/usr/share",    "/var",       "/var/lib",
+                "/var/log"};
             if (kProtectedSystemDirs.contains(entry.path))
                 continue;
             if (!std::filesystem::is_directory(st))
