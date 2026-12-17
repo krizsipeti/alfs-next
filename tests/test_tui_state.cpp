@@ -50,7 +50,8 @@ void test_placeholder_settings()
         package("blfs:cups", BookSource::BLFS, {"<username>"}),
         package("blfs:postfix", BookSource::BLFS, {"<LOGIN>", "<example.org>"}),
         package("blfs:qemu", BookSource::BLFS, {"<username>", "<vm>"}),
-        package("glfs:alsa-utils", BookSource::GLFS, {"<username>"})};
+        package("glfs:alsa-utils", BookSource::GLFS, {"<username>"}),
+        package("blfs:mariadb", BookSource::BLFS, {"<new-password>"})};
     DistroConfig config;
     config.domain_name = "example.hu";
     config.replaceables = {{"<LOGIN>", "old"}};
@@ -58,17 +59,20 @@ void test_placeholder_settings()
     const std::vector<PlaceholderSetting> settings = list_placeholder_settings(
         packages, [](const PackageNode &node) { return node.node_id != "blfs:qemu"; }, rules,
         config);
-    assert(settings.size() == 2);
+    assert(settings.size() == 3);
+    // A password a package asks for is listed with its default.
+    assert(settings[1].key == "<new-password>" && settings[1].default_value == "alfs-default");
+    assert((settings[1].packages == std::vector<std::string>{"blfs:mariadb"}));
     assert(settings[0].key == "<example.org>");
     assert(settings[0].default_value == "example.hu" && !settings[0].configured);
     assert(settings[0].effective_value() == "example.hu");
-    assert(settings[1].key == "<username>");
-    assert((settings[1].spellings == std::vector<std::string>{"<username>", "<LOGIN>"}));
-    assert((settings[1].packages ==
+    assert(settings[2].key == "<username>");
+    assert((settings[2].spellings == std::vector<std::string>{"<username>", "<LOGIN>"}));
+    assert((settings[2].packages ==
             std::vector<std::string>{"blfs:cups", "blfs:postfix", "glfs:alsa-utils"}));
-    assert(!settings[1].default_value && settings[1].configured == "old");
-    assert(settings[1].effective_value() == "old");
-    assert(settings[1].description == "Login name");
+    assert(!settings[2].default_value && settings[2].configured == "old");
+    assert(settings[2].effective_value() == "old");
+    assert(settings[2].description == "Login name");
 
     // A value is stored under the key and replaces the one written under an alias.
     store_placeholder_value(config, rules, "<username>", BookSource::BLFS, "pkr");
@@ -83,6 +87,12 @@ void test_placeholder_settings()
     // Without a default an empty value removes the entry.
     store_placeholder_value(config, rules, "<username>", BookSource::BLFS, "");
     assert(!config.replaceables.contains("<username>"));
+    // A password: the default and an empty value are not stored, another one is.
+    store_placeholder_value(config, rules, "<new-password>", BookSource::BLFS, "alfs-default");
+    store_placeholder_value(config, rules, "<new-password>", BookSource::BLFS, "");
+    assert(!config.replaceables.contains("<new-password>"));
+    store_placeholder_value(config, rules, "<new-password>", BookSource::BLFS, "s3cret");
+    assert(config.replaceables.at("<new-password>") == "s3cret");
 }
 /// @brief Checks the single base-book tab and its LFS <-> MLFS reload.
 ///

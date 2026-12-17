@@ -1,5 +1,6 @@
 #include "alfs/parser/CommandMarkup.hpp"
 
+#include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/core/ShellText.hpp"
 #include "alfs/parser/BookArtifactHelpers.hpp"
 #include "alfs/parser/DocBookXml.hpp"
@@ -118,10 +119,6 @@ std::string replaceable_placeholder_name(std::string_view raw_inner)
 std::optional<std::string> builtin_placeholder_value(std::string_view name,
                                                      const PlaceholderValues &values)
 {
-    std::string lower;
-    lower.reserve(name.size());
-    for (const unsigned char ch : name)
-        lower.push_back(static_cast<char>(std::tolower(ch)));
     if (name == "paper_size")
         return values.paper_size.empty() ? std::string("A4") : values.paper_size;
     if (auto part = locale_part(name, values.locale))
@@ -130,9 +127,8 @@ std::optional<std::string> builtin_placeholder_value(std::string_view name,
         return std::string("/usr");
     if (name == "N" || name == "4")
         return std::string("4");
-    if (lower.find("password") != std::string::npos || lower.find("secret") != std::string::npos ||
-        lower.find("passphrase") != std::string::npos)
-        return std::string("alfs-default");
+    if (core::is_password_placeholder(name))
+        return std::string(core::kDefaultPlaceholderPassword);
     return std::nullopt;
 }
 
@@ -317,7 +313,9 @@ std::vector<std::string> user_placeholders(const pugi::xml_node &userinput,
         std::string name = replaceable_placeholder_name(inner);
         if (name.empty() && configuration)
             name = trim_copy(inner);
-        if (name.empty() || builtin_placeholder_value(name, values))
+        // A password has a default but is still the reader's value, so it is listed.
+        if (name.empty() ||
+            (builtin_placeholder_value(name, values) && !core::is_password_placeholder(name)))
             continue;
         std::string placeholder = "<" + name + ">";
         if (std::ranges::find(names, placeholder) == names.end())
@@ -344,6 +342,8 @@ std::vector<std::string> unresolved_placeholders(const pugi::xml_node &userinput
     std::erase_if(names,
                   [&values](const std::string &name)
                   {
+                      if (core::is_password_placeholder(name))
+                          return true; // the default password fills it
                       const auto user = values.replaceables.find(name);
                       return user != values.replaceables.end() && !user->second.empty();
                   });

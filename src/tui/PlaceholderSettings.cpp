@@ -108,7 +108,9 @@ void store_placeholder_value(core::DistroConfig &config, const core::Placeholder
     std::erase_if(config.replaceables,
                   [&rules, key](const auto &entry) { return rules.canonical(entry.first) == key; });
     const std::optional<std::string> default_value = rules.default_value(key, book, config);
-    if (default_value ? *default_value == value : value.empty())
+    // An empty password falls back to the default, so it is not stored either.
+    const bool empty_password = value.empty() && core::is_password_placeholder(key);
+    if (default_value ? *default_value == value || empty_password : value.empty())
         return;
     config.replaceables.emplace(std::string(key), std::string(value));
 }

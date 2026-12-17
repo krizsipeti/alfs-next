@@ -113,4 +113,17 @@ private:
 [[nodiscard]] std::optional<std::string>
 missing_username_account_warning(const DistroConfig &config, const PlaceholderRules &rules);
 
+/// @brief Value of a password book placeholder that `[replaceables]` does not set.
+inline constexpr std::string_view kDefaultPlaceholderPassword = "alfs-default";
+
+/// @brief Tells whether a book placeholder asks for a password.
+/// @details True when the name contains `password`, `secret`, or `passphrase`
+/// in any case (`<password>`, `<new-password>`, `<site-password>`). Such a
+/// placeholder defaults to #kDefaultPlaceholderPassword, is still listed among
+/// the values a package asks for, and can be set in `[replaceables]`.
+/// @param placeholder Name with or without the angle brackets.
+/// @return True for a password placeholder.
+/// @throws None.
+[[nodiscard]] bool is_password_placeholder(std::string_view placeholder);
+
 } // namespace alfs::core

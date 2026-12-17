@@ -3,6 +3,7 @@
 #include "BookLoaderDetail.hpp"
 
 #include "alfs/core/BookSource.hpp"
+#include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/BookArtifactHelpers.hpp"
@@ -230,7 +231,13 @@ std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::
                 lower_prompt.push_back(static_cast<char>(std::tolower(ch)));
             if (lower_prompt.find("password") != std::string::npos ||
                 lower_prompt.find("passphrase") != std::string::npos)
-                resp = "alfs-default";
+            {
+                // The same value as a `<password>` placeholder.
+                const auto configured = values.replaceables.find("<password>");
+                resp = configured != values.replaceables.end() && !configured->second.empty()
+                           ? configured->second
+                           : std::string(core::kDefaultPlaceholderPassword);
+            }
         }
         out += resp + "\n";
     }

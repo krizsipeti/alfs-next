@@ -592,10 +592,13 @@ void ConfigMenu::Session::refresh_placeholder_settings()
         {
             placeholder_values_[key] = setting.effective_value();
         }
+        // A password always has a value: an empty one falls back to the default.
+        const bool password = core::is_password_placeholder(key);
         std::vector<ValueChoice> choices;
         if (setting.default_value)
         {
-            choices.push_back({*setting.default_value, "Default from [system]"});
+            choices.push_back(
+                {*setting.default_value, password ? "Default password" : "Default from [system]"});
         }
         const std::string description =
             setting.description.empty() ? "Value the book asks for." : setting.description + ".";
@@ -603,8 +606,12 @@ void ConfigMenu::Session::refresh_placeholder_settings()
             {.label = key,
              .title = "BOOK PLACEHOLDER " + key,
              .value = &placeholder_values_[key],
-             .empty_text = "commands left out",
-             .empty_description = "Leave the book commands that need it out of the build",
+             .empty_text = password ? std::string(core::kDefaultPlaceholderPassword) + " (default)"
+                                    : std::string("commands left out"),
+             .empty_description = password
+                                      ? std::string("Use the default password")
+                                      : std::string("Leave the book commands that need it out of "
+                                                    "the build"),
              .choices = std::move(choices),
              .hint = description + " Stored in [replaceables] of distro.toml.",
              .on_change = [this, key] { placeholder_edited_.insert(key); }});

@@ -141,6 +141,15 @@ void test_config_parsing()
     const DistroConfig reloaded = DistroConfig::load_from_file((temp.path / "saved.toml").string());
     assert(reloaded.accounts == config.accounts);
 
+    // So is one holding a package password in [replaceables].
+    DistroConfig package_password;
+    package_password.replaceables = {{"<new-password>", "s3cret"}};
+    fs::permissions(temp.path / "saved.toml", fs::perms::owner_read | fs::perms::owner_write |
+                                                  fs::perms::group_read | fs::perms::others_read);
+    package_password.save_to_file((temp.path / "saved.toml").string());
+    assert((fs::status(temp.path / "saved.toml").permissions() & fs::perms::all) ==
+           (fs::perms::owner_read | fs::perms::owner_write));
+
     const DistroConfig empty;
     assert(empty.to_toml().find("users") == std::string::npos);
     assert(empty.to_toml().find("root_password_hash") == std::string::npos);

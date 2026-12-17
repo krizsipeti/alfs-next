@@ -45,7 +45,9 @@ struct PlaceholderValues
 /// unbracketed default (an interface such as `wlan0`, a theme name) is the
 /// reader's choice for their machine, so it counts as well. Values the
 /// loader knows without the user (paper size, locale parts, `<PREFIX>`,
-/// job count, passwords) do not count; user values are not looked at.
+/// job count) do not count; a password does, although it defaults to
+/// `alfs-default`, so the menu can offer to change it. User values are not
+/// looked at.
 ///
 /// @param userinput `<userinput>` element of a command.
 /// @param init_system Active init system filter.
@@ -60,7 +62,8 @@ struct PlaceholderValues
 
 /// @brief Lists the placeholders of a command that still have no value.
 ///
-/// @details The user_placeholders() that `values.replaceables` does not fill.
+/// @details The user_placeholders() that `values.replaceables` does not fill,
+/// except passwords, which always have the `alfs-default` default.
 ///
 /// @param userinput `<userinput>` element of a command.
 /// @param init_system Active init system filter.

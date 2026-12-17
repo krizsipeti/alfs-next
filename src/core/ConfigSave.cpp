@@ -3,6 +3,7 @@
 
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/KernelVersion.hpp"
+#include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/core/SystemConfig.hpp"
 
 #include <toml++/toml.hpp>
@@ -256,7 +257,8 @@ using namespace detail;
 
 /// @brief Writes all current distribution settings and synchronizes the legacy test flag.
 ///
-/// @details Replaced atomically; mode 0600 when `accounts` holds a password hash.
+/// @details Replaced atomically; mode 0600 when `accounts` holds a password hash or
+/// `[replaceables]` a package password.
 ///
 /// @param path Destination path for the configuration file.
 /// @throws std::runtime_error If the test level is invalid or the file cannot be written.
@@ -264,7 +266,10 @@ void DistroConfig::save_to_file(const std::string &path)
 {
     const std::string text = to_toml();
     run_tests = test_level != "none";
+    // Password hashes and plain-text package passwords from [replaceables].
     bool secret = !accounts.root_password_hash.empty();
+    for (const auto &[placeholder, value] : replaceables)
+        secret = secret || (is_password_placeholder(placeholder) && !value.empty());
     for (const UserAccount &user : accounts.users)
         secret = secret || !user.password_hash.empty();
     write_config_file_atomically(path, text, secret);

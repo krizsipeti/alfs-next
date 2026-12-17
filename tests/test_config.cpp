@@ -258,6 +258,20 @@ void test_replaceables()
 
 /// @brief Checks placeholder aliases and per-book defaults.
 /// @throws std::runtime_error If a valid rules file cannot be loaded.
+void test_password_placeholders()
+{
+    using alfs::core::is_password_placeholder;
+    assert(is_password_placeholder("<password>") && is_password_placeholder("site-password"));
+    assert(is_password_placeholder("<Secret>") && is_password_placeholder("<passphrase>"));
+    assert(!is_password_placeholder("<username>") && !is_password_placeholder("<paper_size>"));
+    const alfs::core::PlaceholderRules rules;
+    const alfs::core::DistroConfig config;
+    assert(rules.default_value("<new-password>", alfs::core::BookSource::BLFS, config) ==
+           "alfs-default");
+    assert(!rules.default_value("<username>", alfs::core::BookSource::BLFS, config));
+    assert(rules.description("<password>").find("alfs-default") != std::string::npos);
+}
+
 void test_placeholder_rules()
 {
     using alfs::core::BookSource;
@@ -981,6 +995,7 @@ packages = ["glfs:mesa"]
     std::filesystem::remove(config_path);
     std::filesystem::remove(invalid_test_level_path);
     test_replaceables();
+    test_password_placeholders();
     test_placeholder_rules();
     test_placeholder_rule_files();
     test_book_revisions();

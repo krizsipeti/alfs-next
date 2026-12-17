@@ -112,6 +112,19 @@ void test_placeholders()
     assert(unresolved_placeholders(interface, "systemd", values, false).empty());
     assert(unresolved_placeholders(interface, "systemd", values, true) ==
            std::vector<std::string>{"<wlan0>"});
+
+    // A password is listed for the menu but never leaves its command out: it
+    // defaults to alfs-default, and [replaceables] can set another one.
+    const pugi::xml_node password = first_userinput(
+        document, "<screen><userinput>mysqladmin -u root password "
+                  "<replaceable>&lt;new-password&gt;</replaceable></userinput></screen>");
+    assert(user_placeholders(password, "systemd", values, false) ==
+           std::vector<std::string>{"<new-password>"});
+    assert(unresolved_placeholders(password, "systemd", values, false).empty());
+    assert(expand_replaceable_placeholder("<new-password>", values) == "alfs-default");
+    PlaceholderValues custom = values;
+    custom.replaceables = {{"<new-password>", "s3cret"}};
+    assert(expand_replaceable_placeholder("<new-password>", custom) == "s3cret");
 }
 
 /// @brief Checks that user values fill placeholders and leave only unknown ones.

@@ -777,7 +777,18 @@ Book Placeholders, which lists the placeholders of the selected packages):
 [replaceables]
 "<username>" = "pkr"   # usermod -a -G lpadmin <username>; root: <LOGIN> in /etc/aliases
 "<wlan0>" = "wlp2s0"   # systemctl enable wpa_supplicant@<wlan0>
+"<new-password>" = "s3cret" # mysqladmin -u root password <new-password>
 ```
+
+A password placeholder (a name with `password`, `secret`, or `passphrase`,
+such as `<password>`, `<new-password>`, or Tripwire's `<site-password>`) is
+`alfs-default` unless `[replaceables]` sets it, so its commands always run. The
+Book Placeholders page still lists each one with the packages that use it, so
+you can replace the default before you plan and build; an empty value goes back
+to `alfs-default`. An interactive password prompt the book leaves unanswered
+gets the `<password>` value. A `distro.toml` holding such a password is saved
+with mode 0600, like one holding password hashes. The value is plain text in
+`distro.toml` and in the commands of the plan.
 
 `rules/placeholders.toml` maps the other spellings of a value onto one key
 (`<LOGIN>`, `<loginname>`, and `<user>` are `<username>`; `<yourdomain>` is

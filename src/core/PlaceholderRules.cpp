@@ -251,7 +251,12 @@ std::vector<std::string> PlaceholderRules::aliases_of(std::string_view key) cons
 std::string PlaceholderRules::description(std::string_view key) const
 {
     const auto found = descriptions_.find(key);
-    return found == descriptions_.end() ? std::string() : found->second;
+    if (found != descriptions_.end())
+        return found->second;
+    if (is_password_placeholder(key))
+        return "Password the package's commands set or use; " +
+               std::string(kDefaultPlaceholderPassword) + " unless set here";
+    return std::string();
 }
 
 /// @brief Returns the default value of a key for one book.
@@ -276,7 +281,11 @@ std::optional<std::string> PlaceholderRules::default_value(std::string_view key,
             text = &found->second;
     }
     if (text == nullptr)
+    {
+        if (is_password_placeholder(key))
+            return std::string(kDefaultPlaceholderPassword);
         return std::nullopt;
+    }
     // Templates were checked while loading, so expanding them cannot throw.
     std::optional<std::string> value = expand_template(*text, &config);
     if (value && value->empty())
@@ -368,6 +377,19 @@ std::optional<std::string> missing_username_account_warning(const DistroConfig &
            "', which is not listed in [[users]]; packages that run usermod on it will fail "
            "unless you add [[users]] name = '" +
            found->second + "'";
+}
+
+bool is_password_placeholder(std::string_view placeholder)
+{
+    if (placeholder.size() >= 2 && placeholder.front() == '<' && placeholder.back() == '>')
+        placeholder = placeholder.substr(1, placeholder.size() - 2);
+    std::string lower;
+    lower.reserve(placeholder.size());
+    for (const unsigned char ch : placeholder)
+        lower.push_back(static_cast<char>(std::tolower(ch)));
+    return lower.find("password") != std::string::npos ||
+           lower.find("secret") != std::string::npos ||
+           lower.find("passphrase") != std::string::npos;
 }
 
 } // namespace alfs::core

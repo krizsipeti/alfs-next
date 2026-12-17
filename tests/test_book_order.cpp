@@ -1619,6 +1619,9 @@ EOF</userinput></screen>
     require(prompt_pkg->manual_placeholders ==
                 std::vector<std::string>{"<username>", "<CUSTOM_REALM>"},
             "Commands with placeholders only the user can fill in must be left out and reported");
+    require(std::ranges::find(prompt_pkg->user_placeholders, "<password>") !=
+                prompt_pkg->user_placeholders.end(),
+            "A password placeholder is listed for the menu, but its command is kept");
 
     bool unexpanded_entity_rejected = false;
     try
