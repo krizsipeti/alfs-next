@@ -1164,6 +1164,13 @@ symlink targets, and SHA-256 digests. Manifests from older releases in
 `logs/manifests/` are still read and are moved into the target the next time
 `build`, `add`, or `remove` changes it.
 
+Build tool caches in root's home (`/root/.cargo` with the crates `cargo`
+downloads, `/root/.cache` with g-ir-scanner's and pip's caches, `/root/.npm`,
+`/root/go`) are kept in the rootfs for later builds but belong to no package:
+manifests leave them out, and older manifests that still list them are read
+without them, so `remove` never deletes a shared cache and no file conflict is
+reported for it. Root's own startup files such as `/root/.bashrc` are tracked.
+
 `[build].track_method` (or `--track-method` for `build` and `add`) chooses how
 the installed files are found:
 

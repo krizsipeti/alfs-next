@@ -176,6 +176,11 @@ int main()
     write_text_file(rootfs / "etc" / "existing", "after-modified\n");
     write_text_file(sources / "ignored", "ignored\n");
     write_text_file(rootfs / "tmp" / "ignored", "ignored\n");
+    // Build tool caches in root's home belong to no package; root's own
+    // startup files do.
+    write_text_file(rootfs / "root" / ".cargo" / "registry" / "crate.rs", "cache\n");
+    write_text_file(rootfs / "root" / ".cache" / "g-ir-scanner" / "entry", "cache\n");
+    write_text_file(rootfs / "root" / ".bashrc", "alias ls='ls --color'\n");
 
     const RootfsSnapshot after = take_rootfs_snapshot(rootfs, sources);
 
@@ -191,6 +196,33 @@ int main()
     assert(find_entry(manifest, "/etc/untouched") == nullptr);
     assert(find_entry(manifest, "/sources/ignored") == nullptr);
     assert(find_entry(manifest, "/tmp/ignored") == nullptr);
+    assert(find_entry(manifest, "/root/.cargo") == nullptr);
+    assert(find_entry(manifest, "/root/.cargo/registry/crate.rs") == nullptr);
+    assert(find_entry(manifest, "/root/.cache/g-ir-scanner/entry") == nullptr);
+    assert(find_entry(manifest, "/root/.bashrc") != nullptr);
+    {
+        // The overlay path list leaves them out too.
+        const PackageManifest listed = compute_manifest_for_paths(
+            "lfs:hello", "deadbeef", rootfs,
+            {{"/root/.cargo", false}, {"/root/.cargo/registry/crate.rs", false},
+             {"/root/.bashrc", false}},
+            {}, {});
+        assert(listed.files.size() == 1 && listed.files.front().path == "/root/.bashrc");
+
+        // A manifest written before the rule still lists them: loading drops them,
+        // so remove never deletes the shared cache.
+        PackageManifest old_manifest = listed;
+        TrackedFile cached;
+        cached.path = "/root/.cargo/registry/crate.rs";
+        cached.type = "file";
+        old_manifest.files.insert(old_manifest.files.begin(), cached);
+        const fs::path old_path = temp_root / "old-manifest.json";
+        save_package_manifest(old_manifest, old_path);
+        const PackageManifest reloaded = load_package_manifest(old_path);
+        assert(reloaded.files.size() == 1 && reloaded.files.front().path == "/root/.bashrc");
+        assert(is_build_cache_path("/root/.npm") && is_build_cache_path("/root/go/pkg/mod") &&
+               !is_build_cache_path("/root/.cargo-notes") && !is_build_cache_path("/root"));
+    }
 
     const TrackedFile *existing = find_entry(manifest, "/etc/existing");
     assert(existing != nullptr);

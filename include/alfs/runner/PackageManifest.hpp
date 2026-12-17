@@ -229,6 +229,20 @@ compute_package_manifest(std::string_view node_id, std::string_view node_hash,
     const std::vector<std::pair<std::string, bool>> &paths,
     const std::filesystem::path &ownership_log, const std::vector<std::string> &excluded);
 
+/// @brief Whether an in-root path is a build tool's cache in root's home.
+///
+/// `/root/.cargo` (crates `cargo` downloads), `/root/.cache` (g-ir-scanner,
+/// pip, Go), `/root/.npm`, and `/root/go` are written as a side effect of
+/// building, are shared by every package that uses the tool, and belong to
+/// none of them: manifests never record them, and a loaded manifest drops
+/// them, so `remove` never deletes a shared cache and conflicts are not
+/// reported for it. Root's own startup files (`/root/.bashrc`) stay tracked.
+///
+/// @param in_root_path Absolute in-root path such as `/root/.cargo/registry`.
+/// @return True for the cache directories and everything below them.
+/// @throws None.
+[[nodiscard]] bool is_build_cache_path(std::string_view in_root_path) noexcept;
+
 /// @brief Atomically writes a PackageManifest as formatted JSON.
 ///
 /// @param manifest Manifest to serialize.

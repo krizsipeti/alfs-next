@@ -19,6 +19,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -300,6 +301,20 @@ bool copy_unreadable_file(const std::filesystem::path &source,
     if (!copied)
         remove_destination();
     return copied;
+}
+
+bool is_build_cache_path(std::string_view in_root_path) noexcept
+{
+    static constexpr std::array<std::string_view, 4> kCaches = {"/root/.cargo", "/root/.cache",
+                                                                "/root/.npm", "/root/go"};
+    return std::any_of(kCaches.begin(), kCaches.end(),
+                       [&](std::string_view cache)
+                       {
+                           return in_root_path == cache ||
+                                  (in_root_path.size() > cache.size() &&
+                                   in_root_path.starts_with(cache) &&
+                                   in_root_path[cache.size()] == '/');
+                       });
 }
 
 SnapshotScope snapshot_scope_for(bool live_system)
@@ -749,7 +764,7 @@ PackageManifest compute_package_manifest(std::string_view node_id, std::string_v
                              before_it->second.ctime_ns != after_entry.ctime_ns ||
                              before_it->second.mode != after_entry.mode ||
                              before_it->second.symlink_target != after_entry.symlink_target;
-        if (!changed)
+        if (!changed || is_build_cache_path(path))
             continue;
 
         TrackedFile tracked;
@@ -786,7 +801,8 @@ PackageManifest compute_manifest_for_paths(std::string_view node_id, std::string
     std::set<std::string> seen;
     for (const auto &[path, preexisting] : paths)
     {
-        if (path.empty() || path.front() != '/' || !seen.insert(path).second)
+        if (path.empty() || path.front() != '/' || !seen.insert(path).second ||
+            is_build_cache_path(path))
             continue;
         if (std::any_of(excluded.begin(), excluded.end(),
                         [&](const std::string &prefix)
@@ -860,7 +876,11 @@ PackageManifest load_package_manifest(const std::filesystem::path &manifest_path
         throw std::runtime_error("Failed to open manifest file: " + manifest_path.string());
     nlohmann::json json_doc;
     stream >> json_doc;
-    return json_doc.get<PackageManifest>();
+    PackageManifest manifest = json_doc.get<PackageManifest>();
+    // Manifests written before build caches were left out still list them.
+    std::erase_if(manifest.files,
+                  [](const TrackedFile &file) { return is_build_cache_path(file.path); });
+    return manifest;
 }
 
 std::size_t uninstall_package_manifest(const PackageManifest &manifest,
