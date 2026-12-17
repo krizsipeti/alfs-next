@@ -19,6 +19,11 @@ reason = "CMake requires lxqt2-build-tools 2.5.0 during configuration, but the B
 
 [[require]]
 package = "blfs:libfm-qt"
+dependency = "lxqt-menu-data"
+reason = "CMake requires lxqt-menu-data 2.5.0 during configuration, but the BLFS page does not declare this build dependency"
+
+[[require]]
+package = "blfs:libfm-qt"
 dependency = "lxqt-build-tools"
 reason = "CMake requires lxqt2-build-tools 2.5.0 during configuration, but the BLFS page does not declare this build dependency"
 
