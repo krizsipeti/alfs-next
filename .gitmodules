@@ -27,7 +27,7 @@
 	url = https://github.com/facebook/zstd.git
 [submodule "third_party/bzip2"]
 	path = third_party/bzip2
-	url = git://sourceware.org/git/bzip2.git
+	url = https://sourceware.org/git/bzip2.git
 [submodule "third_party/bubblewrap"]
 	path = third_party/bubblewrap
 	url = https://github.com/containers/bubblewrap.git
