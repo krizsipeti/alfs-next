@@ -4,6 +4,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -498,9 +499,7 @@ ninja install</userinput></screen>
           "meson setup build \\\r\n  --wrap-mode=nodownload \\\r\n  .. &&\nninja"},
          false});
     const auto rules_root =
-        std::filesystem::temp_directory_path() /
-        ("alfs-next-cycle-rule-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-next-cycle-rule");
     std::filesystem::create_directories(rules_root);
     const auto no_flags_path = rules_root / "no-flags.toml";
     const auto flags_path = rules_root / "flags.toml";
@@ -918,9 +917,7 @@ ninja install</userinput></screen>
                book_plan.execution_order.end());
 
         const auto rules_path =
-            std::filesystem::temp_directory_path() /
-            ("alfs-require-" +
-             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
+            alfs::test::make_temp_file("alfs-require", ".toml");
         {
             std::ofstream rules(rules_path);
             rules << "[[require]]\npackage = \"blfs:libass\"\ndependency = \"harfbuzz\"\n";
@@ -955,9 +952,7 @@ ninja install</userinput></screen>
         require_config.profile = "blfs-lfs";
         require_config.selected_packages = {"blfs:docbook-xsl", "blfs:libxml2"};
         const auto rules_path =
-            std::filesystem::temp_directory_path() /
-            ("alfs-require-runtime-" +
-             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
+            alfs::test::make_temp_file("alfs-require-runtime", ".toml");
         std::ofstream(rules_path) << "[[require]]\npackage = \"blfs:docbook-xsl\"\n"
                                      "dependency = \"libxml2\"\n";
         DependencyResolver corrected;

@@ -1,5 +1,6 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/parser/BookLoader.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -122,9 +123,7 @@ int main()
 {
     namespace fs = std::filesystem;
     const fs::path temp_root =
-        fs::temp_directory_path() /
-        ("alfs-next-bootstrap-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-next-bootstrap");
     const fs::path lfs_root = temp_root / "lfs";
     const fs::path mlfs_root = temp_root / "mlfs";
 

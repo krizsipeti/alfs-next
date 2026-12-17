@@ -1,5 +1,6 @@
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/JobRunner.hpp"
+#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -228,7 +229,7 @@ void test_line_limit()
 void test_event_stream()
 {
     const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / "alfs-test-events.jsonl";
+        alfs::test::make_temp_file("alfs-test-events", ".jsonl");
     std::filesystem::remove(path);
     alfs::runner::EventStream stream;
     stream.step("dropped", "Not open", "ok", ""); // a closed stream drops events

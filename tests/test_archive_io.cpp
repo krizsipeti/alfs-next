@@ -1,4 +1,5 @@
 #include "alfs/runner/ArchiveIO.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -91,9 +92,7 @@ bool throws(Action &&action)
 int main()
 {
     const fs::path root =
-        fs::temp_directory_path() /
-        ("alfs-next-archive-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-next-archive");
     const fs::path tree = root / "tree";
     write_file(tree / "usr/bin/tool", "#!/bin/sh\necho tool\n");
     fs::permissions(tree / "usr/bin/tool", static_cast<fs::perms>(0755));

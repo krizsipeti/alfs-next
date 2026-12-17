@@ -1,4 +1,5 @@
 #include "alfs/runner/RootfsDeploy.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -288,9 +289,7 @@ void test_deploy_metadata(const fs::path &root)
 int main()
 {
     const fs::path root =
-        fs::temp_directory_path() /
-        ("alfs-test-deploy-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-test-deploy");
     make_rootfs(root / "rootfs");
     test_excludes();
     test_target_checks(root);

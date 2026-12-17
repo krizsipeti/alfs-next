@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "test_chroot_environment.hpp"
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -43,9 +44,7 @@ struct TemporaryDirectory
     /// @brief Creates a unique temporary directory for the tests.
     TemporaryDirectory()
     {
-        path = std::filesystem::temp_directory_path() /
-               ("alfs-next-resume-" +
-                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        path = alfs::test::make_temp_dir("alfs-next-resume");
         std::filesystem::create_directories(path);
     }
 

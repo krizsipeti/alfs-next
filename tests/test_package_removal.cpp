@@ -4,6 +4,7 @@
 #include "alfs/runner/PackageManifest.hpp"
 #include "alfs/runner/PackageRemoval.hpp"
 #include "alfs/runner/TargetSystem.hpp"
+#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -80,9 +81,7 @@ bool throws(Action action)
 int main()
 {
     const fs::path root =
-        fs::temp_directory_path() /
-        ("alfs-next-removal-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-next-removal");
     const fs::path rootfs = root / "rootfs";
     const fs::path logs = root / "logs";
     fs::create_directories(rootfs / "etc");

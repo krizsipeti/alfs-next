@@ -2,6 +2,7 @@
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/ImageBuilder.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -204,9 +205,8 @@ std::string inode_summary(const std::filesystem::path &partition, const std::str
 /// @throws std::filesystem::filesystem_error If the directory cannot be created.
 std::filesystem::path make_temp_dir()
 {
-    const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto path =
-        std::filesystem::temp_directory_path() / ("alfs-image-test-" + std::to_string(now));
+        alfs::test::make_temp_dir("alfs-image-test");
     std::filesystem::create_directories(path);
     return path;
 }

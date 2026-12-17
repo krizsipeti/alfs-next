@@ -2,6 +2,7 @@
 #include "alfs/core/PlanInputs.hpp"
 #include "alfs/parser/BookArtifactHelpers.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -24,9 +25,7 @@ using alfs::core::PackageNode;
 /// @brief Scratch directory removed on destruction.
 struct TemporaryDirectory
 {
-    fs::path path = fs::temp_directory_path() /
-                    ("alfs-next-overlay-" +
-                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::path path = alfs::test::make_temp_dir("alfs-next-overlay");
     TemporaryDirectory() { fs::create_directories(path); }
     ~TemporaryDirectory()
     {

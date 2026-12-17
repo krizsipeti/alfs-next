@@ -36,6 +36,7 @@
 #include <unistd.h>
 
 #include "test_chroot_environment.hpp"
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -1198,9 +1199,7 @@ void test_rejected_download_content(const fs::path &test_root)
 int main()
 {
     const fs::path temp_root =
-        fs::temp_directory_path() /
-        ("alfs-next-source-lifecycle-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-next-source-lifecycle");
     const fs::path checksum_root = temp_root / "checksums";
     const fs::path sources = checksum_root / "rootfs" / "sources";
     fs::create_directories(sources);

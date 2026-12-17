@@ -1,4 +1,5 @@
 #include "alfs/runner/BuildTreePlacement.hpp"
+#include "TestTempDir.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -122,9 +123,7 @@ void test_choice()
 void test_measurements()
 {
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() /
-        ("alfs-test-build-tree-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-test-build-tree");
     std::filesystem::create_directories(directory / "tree" / "sub");
     std::ofstream(directory / "tree" / "a") << std::string(4096, 'a');
     std::ofstream(directory / "tree" / "sub" / "b") << std::string(8192, 'b');

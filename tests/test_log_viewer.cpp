@@ -1,4 +1,5 @@
 #include "alfs/tui/LogViewer.hpp"
+#include "TestTempDir.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -35,9 +36,7 @@ void require(bool condition, const std::string &message)
 fs::path scratch_directory()
 {
     const fs::path directory =
-        fs::temp_directory_path() /
-        ("alfs-log-viewer-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-log-viewer");
     fs::create_directories(directory);
     return directory;
 }

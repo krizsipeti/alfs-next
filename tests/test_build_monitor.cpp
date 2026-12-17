@@ -11,6 +11,7 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/TargetSystem.hpp"
 #include "alfs/tui/BuildPreflight.hpp"
+#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -58,7 +59,7 @@ void require(bool condition, const std::string &message)
 std::filesystem::path scratch_directory(const std::string &name)
 {
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / (name + "-" + std::to_string(::getpid()));
+        alfs::test::make_temp_dir(name);
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
     return directory;

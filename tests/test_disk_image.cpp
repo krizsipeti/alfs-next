@@ -1,5 +1,6 @@
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/HostTools.hpp"
+#include "TestTempDir.hpp"
 
 #include <array>
 #include <chrono>
@@ -92,9 +93,7 @@ std::string run(const std::string &command)
 int main()
 {
     const fs::path root =
-        fs::temp_directory_path() /
-        ("alfs-next-disk-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-next-disk");
     fs::create_directories(root);
 
     require(crc32_ieee("123456789", 9) == 0xCBF43926U, "CRC-32 check value");

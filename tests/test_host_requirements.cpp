@@ -1,4 +1,5 @@
 #include "alfs/parser/HostRequirements.hpp"
+#include "TestTempDir.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -11,9 +12,7 @@ namespace
 {
 std::filesystem::path make_book(const std::string &script)
 {
-    const auto root = std::filesystem::temp_directory_path() /
-                      ("alfs-host-requirements-" +
-                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto root = alfs::test::make_temp_dir("alfs-host-requirements");
     std::filesystem::create_directories(root / "chapter02");
     std::ofstream xml(root / "chapter02" / "hostreqs.xml");
     xml << "<!DOCTYPE sect1 [<!ENTITY min-kernel \"5.10\">]>"
@@ -57,9 +56,7 @@ int main()
     remove_book(nonzero_book);
 
     const auto missing_book =
-        std::filesystem::temp_directory_path() /
-        ("alfs-host-requirements-missing-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-host-requirements-missing");
     std::filesystem::create_directories(missing_book);
     bool missing_script_rejected = false;
     try

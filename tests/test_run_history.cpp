@@ -2,6 +2,7 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/tui/CommandForm.hpp"
 #include "alfs/tui/RunHistory.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -47,7 +48,7 @@ std::size_t index_of(const alfs::tui::CommandForm &form, const std::string &name
 void test_history_file()
 {
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / ("alfs-run-history-" + std::to_string(::getpid()));
+        alfs::test::make_temp_dir("alfs-run-history");
     std::filesystem::remove_all(directory);
     require(alfs::tui::load_run_history(directory).empty(), "no file, no runs");
     std::vector<std::string> logs;

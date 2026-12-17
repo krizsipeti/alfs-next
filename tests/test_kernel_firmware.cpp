@@ -1,4 +1,5 @@
 #include "alfs/runner/KernelFirmware.hpp"
+#include "TestTempDir.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -26,9 +27,8 @@ struct TemporaryDirectory
     /// @throws std::filesystem::filesystem_error If the directory cannot be created.
     TemporaryDirectory()
     {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         path =
-            fs::temp_directory_path() / ("alfs-next-test-kernel-firmware-" + std::to_string(stamp));
+            alfs::test::make_temp_dir("alfs-next-test-kernel-firmware");
         fs::create_directories(path);
     }
 

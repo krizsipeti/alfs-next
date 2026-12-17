@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "test_chroot_environment.hpp"
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -72,9 +73,7 @@ int main()
 {
     namespace fs = std::filesystem;
     const auto temp_root =
-        fs::temp_directory_path() /
-        ("alfs-next-sandbox-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-next-sandbox");
     const auto rootfs = temp_root / "rootfs";
     fs::create_directories(rootfs / "etc");
     fs::create_directories(rootfs / "sources");

@@ -7,6 +7,7 @@
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/tui/UserSettings.hpp"
+#include "TestTempDir.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -43,9 +44,7 @@ const std::string kHashB = "$6$rounds=5000$abc$" + std::string(86, 'x');
 /// @brief Scratch directory removed on destruction.
 struct TemporaryDirectory
 {
-    fs::path path = fs::temp_directory_path() /
-                    ("alfs-next-accounts-" +
-                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::path path = alfs::test::make_temp_dir("alfs-next-accounts");
     TemporaryDirectory() { fs::create_directories(path); }
     ~TemporaryDirectory()
     {

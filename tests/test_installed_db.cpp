@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include "test_chroot_environment.hpp"
+#include "TestTempDir.hpp"
 
 #ifndef ALFS_BUILDER_PATH
 #define ALFS_BUILDER_PATH "alfs-builder"
@@ -62,9 +63,7 @@ struct TemporaryDirectory
     /// @throws std::filesystem::filesystem_error If creation fails.
     TemporaryDirectory()
     {
-        path = fs::temp_directory_path() /
-               ("alfs-next-installed-db-" +
-                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        path = alfs::test::make_temp_dir("alfs-next-installed-db");
         fs::create_directories(path);
     }
 

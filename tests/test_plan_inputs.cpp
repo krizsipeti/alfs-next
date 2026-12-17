@@ -1,6 +1,7 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/PlanInputs.hpp"
+#include "TestTempDir.hpp"
 
 #include <cassert>
 #include <filesystem>
@@ -22,7 +23,7 @@ using alfs::core::PlanState;
 /// @throws std::filesystem::filesystem_error If it cannot be created.
 std::filesystem::path scratch_directory(const std::string &name)
 {
-    const std::filesystem::path directory = std::filesystem::temp_directory_path() / name;
+    const std::filesystem::path directory = alfs::test::make_temp_dir(name);
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
     return directory;

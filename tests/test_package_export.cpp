@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include "test_chroot_environment.hpp"
+#include "TestTempDir.hpp"
 
 namespace
 {
@@ -33,9 +34,7 @@ struct TemporaryDirectory
 
     TemporaryDirectory()
     {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        path = std::filesystem::temp_directory_path() /
-               ("alfs-next-test-pkg-export-" + std::to_string(stamp));
+        path = alfs::test::make_temp_dir("alfs-next-test-pkg-export");
         std::filesystem::create_directories(path);
     }
 

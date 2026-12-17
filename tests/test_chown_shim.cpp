@@ -1,9 +1,10 @@
+#include "TestTempDir.hpp"
+
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -42,8 +43,7 @@ public:
     /// @throws std::filesystem::filesystem_error If the directory cannot be created.
     TemporaryDirectory()
     {
-        std::random_device random;
-        path_ = fs::temp_directory_path() / ("alfs-chown-shim-" + std::to_string(random()));
+        path_ = alfs::test::make_temp_dir("alfs-chown-shim");
         fs::create_directories(path_);
         path_ = fs::canonical(path_);
     }

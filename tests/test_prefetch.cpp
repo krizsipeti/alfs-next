@@ -3,6 +3,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/SourcePrefetcher.hpp"
+#include "TestTempDir.hpp"
 
 #include <array>
 #include <cassert>
@@ -48,8 +49,7 @@ struct TemporaryDirectory
     /// @throws std::filesystem::filesystem_error If the directory cannot be created.
     TemporaryDirectory()
     {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        path = fs::temp_directory_path() / ("alfs-next-test-prefetch-" + std::to_string(stamp));
+        path = alfs::test::make_temp_dir("alfs-next-test-prefetch");
         fs::create_directories(path);
     }
 

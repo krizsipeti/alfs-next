@@ -4,6 +4,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/BuildStatus.hpp"
+#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -42,9 +43,7 @@ struct TemporaryDirectory
     /// @throws std::filesystem::filesystem_error If the temporary directory cannot be created.
     TemporaryDirectory()
     {
-        path = std::filesystem::temp_directory_path() /
-               ("alfs-next-status-" +
-                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        path = alfs::test::make_temp_dir("alfs-next-status");
         std::filesystem::create_directories(path);
     }
 

@@ -221,3 +221,13 @@ add_test(NAME SubprocessTest COMMAND test_subprocess)
 add_executable(test_shell_text test_shell_text.cpp)
 target_link_libraries(test_shell_text PRIVATE alfs_core)
 add_test(NAME ShellTextTest COMMAND test_shell_text)
+
+# A test that runs alfs-builder must never run a stale one: every target that
+# compiles in its path depends on it, including tests added later.
+get_property(alfs_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(alfs_test_target IN LISTS alfs_test_targets)
+    get_target_property(alfs_test_definitions ${alfs_test_target} COMPILE_DEFINITIONS)
+    if(alfs_test_definitions AND alfs_test_definitions MATCHES "ALFS_BUILDER_PATH=")
+        add_dependencies(${alfs_test_target} alfs-builder)
+    endif()
+endforeach()

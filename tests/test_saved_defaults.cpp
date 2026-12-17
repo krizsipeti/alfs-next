@@ -2,6 +2,7 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/tui/CommandForm.hpp"
 #include "alfs/tui/SavedDefaults.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -78,7 +79,7 @@ void test_store_and_forms()
             "jobs goes to distro.toml, --resume to the menu's file");
 
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / ("alfs-saved-" + std::to_string(::getpid()));
+        alfs::test::make_temp_dir("alfs-saved");
     std::filesystem::remove_all(directory);
     alfs::tui::SavedDefaults saved = alfs::tui::load_saved_defaults(directory);
     alfs::tui::merge_saved_defaults(saved, form, changes);

@@ -1,6 +1,7 @@
 #include "alfs/core/BookSource.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/BookRefs.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -215,9 +216,8 @@ void test_policies()
 /// @throws std::runtime_error If git cannot set up a repository.
 int main()
 {
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const std::filesystem::path root =
-        std::filesystem::temp_directory_path() / ("alfs-book-refs-" + std::to_string(stamp));
+        alfs::test::make_temp_dir("alfs-book-refs");
     const std::filesystem::path origin = root / "origin";
     const std::filesystem::path clone = root / "clone";
     create_origin(origin);

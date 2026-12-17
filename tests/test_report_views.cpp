@@ -8,6 +8,7 @@
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/ReportJson.hpp"
 #include "alfs/tui/ReportViews.hpp"
+#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -305,8 +306,7 @@ void test_specs()
 /// @throws std::filesystem::filesystem_error If it cannot be created.
 std::filesystem::path plan_directory()
 {
-    const std::filesystem::path directory = std::filesystem::temp_directory_path() /
-                                            ("alfs-report-views-" + std::to_string(::getpid()));
+    const std::filesystem::path directory = alfs::test::make_temp_dir("alfs-report-views");
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
     alfs::core::BuildPlan plan;

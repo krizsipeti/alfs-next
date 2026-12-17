@@ -5,6 +5,7 @@
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -46,9 +47,7 @@ struct TemporaryDirectory
     /// @throws std::filesystem::filesystem_error If creation fails.
     TemporaryDirectory()
     {
-        path = std::filesystem::temp_directory_path() /
-               ("alfs-next-report-" +
-                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        path = alfs::test::make_temp_dir("alfs-next-report");
         std::filesystem::create_directories(path);
     }
 

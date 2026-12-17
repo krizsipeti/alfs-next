@@ -3,6 +3,7 @@
 #include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/core/SystemConfig.hpp"
 #include "alfs/parser/BookFetcher.hpp"
+#include "TestTempDir.hpp"
 
 #include <array>
 #include <cassert>
@@ -26,15 +27,15 @@
 
 namespace
 {
-/// @brief Returns a fresh path in the temporary directory.
-/// @param stem File name prefix.
-/// @return Path that does not exist yet.
-/// @throws None.
-std::filesystem::path temporary_path(const std::string &stem)
+/// @brief Creates a fresh empty `.toml` file in the temporary directory.
+/// @param stem File name prefix; a trailing '-' is dropped.
+/// @return Path of the new file; the caller removes it.
+/// @throws std::runtime_error If it cannot be created.
+std::filesystem::path temporary_path(std::string stem)
 {
-    return std::filesystem::temp_directory_path() /
-           (stem + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
-            ".toml");
+    if (stem.ends_with('-'))
+        stem.pop_back();
+    return alfs::test::make_temp_file(stem, ".toml");
 }
 
 /// @brief Writes a text file.
@@ -106,7 +107,7 @@ void test_book_revisions()
 /// @throws std::runtime_error If git fails or a checkout is not where the pin says.
 void test_pinned_checkout()
 {
-    const std::filesystem::path root = temporary_path("alfs-pin-").replace_extension();
+    const std::filesystem::path root = alfs::test::make_temp_dir("alfs-pin");
     const std::filesystem::path origin = root / "origin";
     const std::string git =
         "git -c user.name=alfs -c user.email=alfs@example.invalid -C '" + origin.string() + "' ";
@@ -175,7 +176,7 @@ void test_pinned_checkout()
 /// @throws std::runtime_error If git cannot set up the repository.
 void test_base_book_flavour()
 {
-    const std::filesystem::path root = temporary_path("alfs-flavour-").replace_extension();
+    const std::filesystem::path root = alfs::test::make_temp_dir("alfs-flavour");
     const std::filesystem::path origin = root / "origin";
     const std::string git =
         "git -c user.name=alfs -c user.email=alfs@example.invalid -C '" + origin.string() + "' ";
@@ -357,7 +358,7 @@ void test_placeholder_rule_files()
 void test_save_atomically()
 {
     namespace fs = std::filesystem;
-    const fs::path directory = temporary_path("alfs-save-").replace_extension();
+    const fs::path directory = alfs::test::make_temp_dir("alfs-save");
     fs::create_directories(directory);
     const fs::path target = directory / "real.toml";
     write_text(target, "# old\n");
@@ -462,9 +463,7 @@ int main()
     assert(default_config.temp_system_output == "./alfs-temp-system.tar.zst");
 
     const auto config_path =
-        std::filesystem::temp_directory_path() /
-        ("alfs-next-config-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
+        alfs::test::make_temp_file("alfs-next-config", ".toml");
     {
         std::ofstream config_file(config_path);
         if (!config_file)

@@ -4,6 +4,7 @@
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/EntityResolver.hpp"
 #include "alfs/runner/KernelRelease.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -50,9 +51,7 @@ const std::string kSums = "-----BEGIN PGP SIGNED MESSAGE-----\n"
 /// @brief Scratch directory removed on destruction.
 struct TemporaryDirectory
 {
-    fs::path path = fs::temp_directory_path() /
-                    ("alfs-next-kernel-" +
-                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::path path = alfs::test::make_temp_dir("alfs-next-kernel");
     TemporaryDirectory() { fs::create_directories(path); }
     ~TemporaryDirectory()
     {

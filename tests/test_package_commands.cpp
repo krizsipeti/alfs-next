@@ -4,6 +4,7 @@
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 #include "alfs/tui/CommandForm.hpp"
+#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -159,8 +160,7 @@ void test_form_links()
 /// @throws std::filesystem::filesystem_error If it cannot be created.
 std::filesystem::path make_target()
 {
-    const std::filesystem::path directory = std::filesystem::temp_directory_path() /
-                                            ("alfs-package-commands-" + std::to_string(::getpid()));
+    const std::filesystem::path directory = alfs::test::make_temp_dir("alfs-package-commands");
     std::filesystem::remove_all(directory);
     const std::filesystem::path rootfs = directory / "rootfs";
     alfs::runner::InstalledDatabase database;

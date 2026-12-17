@@ -7,6 +7,7 @@
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/parser/EntityResolver.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -100,9 +101,7 @@ int main()
 {
     namespace fs = std::filesystem;
     const auto temp_root =
-        fs::temp_directory_path() /
-        ("alfs-next-book-order-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-next-book-order");
     fs::create_directories(temp_root);
 
     const auto entity_root = temp_root / "conditional-entities";
@@ -1708,7 +1707,6 @@ checksum = "0123456789abcdef"
                       "custom:my-tool") != custom_plan.execution_order.end(),
             "DependencyResolver should include selected custom:my-tool in execution_order");
 
-    fs::remove_all(temp_root);
     // Grouped pages: every supported loop style becomes one selectable unit
     // per member package with its own source artifact.
     {
@@ -2083,6 +2081,7 @@ localedef -i en_US -f UTF-8 en_US.UTF-8</userinput></screen>
     }
 
     test_configured_placeholders();
+    alfs::test::TempDir::remove_tree(temp_root);
     std::cout << "Book order test passed!\n";
     return 0;
 }

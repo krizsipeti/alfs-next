@@ -1,4 +1,5 @@
 #include "alfs/runner/HostTools.hpp"
+#include "TestTempDir.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -108,9 +109,7 @@ int main()
                 std::string("no longer required: ") + program);
 
     const fs::path bin =
-        fs::temp_directory_path() /
-        ("alfs-next-tools-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-next-tools");
     fs::create_directories(bin);
     fake_program(bin, "bwrap", "bubblewrap 0.9.0");
     fake_program(bin, "tar", "BusyBox v1.36.1 (2024-01-01) multi-call binary.");

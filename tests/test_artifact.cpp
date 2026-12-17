@@ -4,6 +4,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "TestTempDir.hpp"
 
 #include <array>
 #include <cerrno>
@@ -60,9 +61,7 @@ int main()
 {
     namespace fs = std::filesystem;
     const auto temp_root =
-        fs::temp_directory_path() /
-        ("alfs-next-artifact-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        alfs::test::make_temp_dir("alfs-next-artifact");
     const auto rootfs = temp_root / "rootfs";
     const auto output = temp_root / "rootfs.tar.zst";
     const auto host_check_marker = temp_root / "host-check-ran";

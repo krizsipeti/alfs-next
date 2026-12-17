@@ -4,6 +4,7 @@
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/HostTools.hpp"
 #include "alfs/tui/CommandForm.hpp"
+#include "TestTempDir.hpp"
 
 #include <cstdio>
 #include <array>
@@ -351,7 +352,7 @@ int run_captured(const std::string &command, std::string &output)
 void test_config_option()
 {
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / "alfs-test-command-spec-config";
+        alfs::test::make_temp_dir("alfs-test-command-spec-config");
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
     const std::string cd = "cd '" + directory.string() + "' && ";
@@ -376,7 +377,7 @@ void test_config_option()
 void test_cli_events()
 {
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / "alfs-test-command-spec";
+        alfs::test::make_temp_dir("alfs-test-command-spec");
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
     const std::filesystem::path events = directory / "events.jsonl";
@@ -415,7 +416,7 @@ void test_cli_events()
 void test_fetch_events()
 {
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / "alfs-test-command-spec-fetch";
+        alfs::test::make_temp_dir("alfs-test-command-spec-fetch");
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
     const std::filesystem::path origin = directory / "origin";

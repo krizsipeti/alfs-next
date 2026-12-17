@@ -7,6 +7,7 @@
 #include "alfs/tui/PackageBrowserState.hpp"
 #include "alfs/tui/PlaceholderSettings.hpp"
 #include "alfs/tui/RevisionPicker.hpp"
+#include "TestTempDir.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -27,9 +28,7 @@ void test_placeholder_settings()
     using namespace alfs::core;
     using namespace alfs::tui;
     const auto rules_path =
-        std::filesystem::temp_directory_path() /
-        ("alfs-next-tui-placeholders-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
+        alfs::test::make_temp_file("alfs-next-tui-placeholders", ".toml");
     {
         std::ofstream rules_file(rules_path);
         rules_file << "[aliases]\n\"<LOGIN>\" = \"<username>\"\n"

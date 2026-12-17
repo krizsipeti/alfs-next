@@ -8,6 +8,7 @@
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/Optimization.hpp"
+#include "TestTempDir.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -33,9 +34,7 @@ struct TemporaryDirectory
     /// @brief Creates a unique test directory beneath the system temporary directory.
     TemporaryDirectory()
     {
-        static unsigned int counter = 0;
-        path = std::filesystem::temp_directory_path() /
-               ("alfs-optional-flags-" + std::to_string(++counter));
+        path = alfs::test::make_temp_dir("alfs-optional-flags");
         std::filesystem::create_directories(path);
     }
 
