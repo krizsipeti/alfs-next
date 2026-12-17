@@ -12,6 +12,11 @@ package = "blfs:docbook-xsl"
 dependency = "libxml2"
 reason = "the book lists libxml2 only at run time, but the catalog step runs xmlcatalog; without it the stylesheets are not registered and xsltproc tries the network (polkit man pages)"
 
+[[require]]
+package = "blfs:libdbusmenu-lxqt"
+dependency = "lxqt-build-tools"
+reason = "CMake requires lxqt2-build-tools 2.5.0 during configuration, but the BLFS page does not declare this build dependency"
+
 # [[rule]]: configure flags to add when an optional dependency is not scheduled.
 [[rule]]
 package = "blfs:glib2"
