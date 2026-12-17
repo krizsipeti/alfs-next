@@ -7,6 +7,7 @@
 #include "alfs/parser/DependencyResolver.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/Optimization.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -90,6 +91,18 @@ int main()
     assert(std::ranges::any_of(
         shipped.required_dependencies(), [](const RequiredDependencyRule &rule)
         { return rule.package == "blfs:docbook-xsl" && rule.dependency == "libxml2"; }));
+
+    alfs::runner::BuildOptions optimization_options;
+    optimization_options.cflags = "-O3 -pipe -march=native";
+    optimization_options.opt_blacklist_path =
+        std::filesystem::path(ALFS_SOURCE_DIR) / "rules" / "opt_blacklist.toml";
+    const alfs::runner::OptimizationPolicy optimization_policy(optimization_options);
+    PackageNode openssl_node;
+    openssl_node.node_id = "mlfs:ch-system-openssl";
+    openssl_node.xml_id = "ch-system-openssl";
+    openssl_node.context = ExecContext::ChrootRoot;
+    assert(!optimization_policy.apply(openssl_node).has_value());
+
     {
         const auto incomplete_path = temporary.path / "incomplete-require.toml";
         std::ofstream(incomplete_path) << "[[require]]\npackage = \"blfs:libass\"\n";

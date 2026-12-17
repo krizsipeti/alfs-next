@@ -11,6 +11,8 @@ packages = [
     "ch-system-glibc",
     "ch-system-grub",
     "ch-system-perl",
+    # The MLFS linux-x86 pass must not inherit the host's native AVX2 flags.
+    "ch-system-openssl",
     "binutils",
     "gcc",
     "glibc",
