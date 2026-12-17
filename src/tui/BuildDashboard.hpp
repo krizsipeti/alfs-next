@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include <sys/types.h>
+
 namespace alfs::tui
 {
 
@@ -145,6 +147,8 @@ private:
     std::function<void()> request_redraw_;
     runner::BuildMonitor monitor_;
     bool following_ = false;
+    /// @brief Program started by start(), until its events report a state; 0 otherwise.
+    pid_t launched_pid_ = 0;
     /// @brief Number of Stop presses for the current run (the second one sends `SIGTERM`).
     int stop_presses_ = 0;
     bool stop_after_requested_ = false;

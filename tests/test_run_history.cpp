@@ -85,6 +85,36 @@ void test_history_file()
                 alfs::tui::format_run_duration(3'720'000) == "1h 02m",
             "durations");
     require(alfs::tui::format_run_time(0).size() == 19, "time format");
+
+    // Output that is not UTF-8 is stored, not thrown on.
+    alfs::tui::RunRecord binary;
+    binary.command = "plan";
+    binary.started_ms = 5000;
+    binary.command_line = "alfs-builder plan \xff\xfe";
+    binary.summary = {{"title", "bad \xc3"}};
+    alfs::tui::append_run_record(directory, binary, 3);
+    require(alfs::tui::load_run_history(directory).front().started_ms == 5000,
+            "a record with bytes that are not UTF-8 is kept");
+
+    // A history that cannot be written leaves the old one whole and keeps the logs it names.
+    const auto before = alfs::tui::load_run_history(directory);
+    std::filesystem::create_directory(directory / "history.jsonl.tmp"); // blocks the temporary
+    alfs::tui::RunRecord blocked;
+    blocked.command = "plan";
+    blocked.started_ms = 6000;
+    bool threw = false;
+    try
+    {
+        alfs::tui::append_run_record(directory, blocked, 1);
+    }
+    catch (const std::exception &)
+    {
+        threw = true;
+    }
+    const auto after = alfs::tui::load_run_history(directory);
+    require(threw && after.size() == before.size() &&
+                std::filesystem::exists(directory / before.back().log),
+            "a failed write keeps the old history and its logs");
     std::filesystem::remove_all(directory);
 }
 

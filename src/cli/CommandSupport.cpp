@@ -188,11 +188,14 @@ std::vector<core::PackageNode> load_book(const core::DistroConfig &config,
 } // namespace
 
 std::vector<core::PackageNode> load_base_book(const core::DistroConfig &config,
-                                              const core::PlaceholderRules &placeholder_rules)
+                                              const core::PlaceholderRules &placeholder_rules,
+                                              std::vector<std::string> *warnings)
 {
     return core::profile_uses_mlfs_base(config.profile)
-               ? load_book(config, placeholder_rules, config.mlfs_dir, core::BookSource::MLFS)
-               : load_book(config, placeholder_rules, config.lfs_dir, core::BookSource::LFS);
+               ? load_book(config, placeholder_rules, config.mlfs_dir, core::BookSource::MLFS,
+                           warnings)
+               : load_book(config, placeholder_rules, config.lfs_dir, core::BookSource::LFS,
+                           warnings);
 }
 
 std::vector<core::PackageNode>
@@ -201,7 +204,8 @@ load_configured_packages(const core::DistroConfig &config,
                          std::vector<std::string> *warnings)
 {
     parser::BookFetcher::validate_repositories(config);
-    std::vector<core::PackageNode> packages = load_base_book(config, placeholder_rules);
+    std::vector<core::PackageNode> packages =
+        load_base_book(config, placeholder_rules, warnings);
     for (const auto &[directory, source] : {std::pair{config.blfs_dir, core::BookSource::BLFS},
                                             std::pair{config.glfs_dir, core::BookSource::GLFS},
                                             std::pair{config.slfs_dir, core::BookSource::SLFS}})

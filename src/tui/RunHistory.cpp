@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <ctime>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -92,6 +93,11 @@ std::string write_run_log(const std::filesystem::path &directory, const RunRecor
     {
         output << line << '\n';
     }
+    output.close();
+    if (!output)
+    {
+        throw std::runtime_error("Cannot write " + (directory / name).string());
+    }
     return name;
 }
 
@@ -102,28 +108,43 @@ void append_run_record(const std::filesystem::path &directory, const RunRecord &
     const std::filesystem::path file = directory / kHistoryFile;
     std::vector<RunRecord> records = read_records(file);
     records.push_back(record);
+    std::vector<RunRecord> dropped_records;
     if (records.size() > keep)
     {
         const auto dropped = static_cast<std::ptrdiff_t>(records.size() - keep);
-        for (auto old = records.begin(); old != records.begin() + dropped; ++old)
-        {
-            std::error_code ignored;
-            if (!old->log.empty())
-            {
-                std::filesystem::remove(directory / old->log, ignored);
-            }
-        }
+        dropped_records.assign(records.begin(), records.begin() + dropped);
         records.erase(records.begin(), records.begin() + dropped);
     }
+    // The new history replaces the old one only when it was written whole: a
+    // full disk keeps the old file instead of truncating it.
     const std::filesystem::path temporary = directory / (std::string(kHistoryFile) + ".tmp");
     {
         std::ofstream output(temporary, std::ios::trunc);
         for (const RunRecord &entry : records)
         {
-            output << nlohmann::json(entry).dump() << '\n';
+            // Output of a command may hold bytes that are not UTF-8.
+            output << nlohmann::json(entry).dump(-1, ' ', false,
+                                                 nlohmann::json::error_handler_t::replace)
+                   << '\n';
+        }
+        output.close();
+        if (!output)
+        {
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+            throw std::runtime_error("Cannot write " + temporary.string());
         }
     }
     std::filesystem::rename(temporary, file);
+    // Logs of dropped runs go only once the history no longer names them.
+    for (const RunRecord &old : dropped_records)
+    {
+        std::error_code ignored;
+        if (!old.log.empty())
+        {
+            std::filesystem::remove(directory / old.log, ignored);
+        }
+    }
 }
 
 std::string format_run_time(std::int64_t unix_ms)

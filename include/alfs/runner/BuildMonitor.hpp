@@ -147,7 +147,8 @@ public:
 
     /// @brief Applies one event (used by `update`; public for tests).
     /// @param event Parsed event.
-    /// @throws None. Unknown events and fields are ignored.
+    /// @throws None. Unknown events and fields are ignored; a field of the wrong type
+    ///         ends the event there (what came before it stays applied).
     void apply(const nlohmann::json &event);
 
     /// @brief Returns the current view.
@@ -161,12 +162,16 @@ public:
     [[nodiscard]] const std::filesystem::path &events_file() const;
 
 private:
+    void apply_fields(const nlohmann::json &event);
     MonitoredPackage *find_package(const std::string &id);
     void apply_package_event(const std::string &type, const nlohmann::json &event);
     void apply_finished(const nlohmann::json &event);
 
     std::filesystem::path events_file_;
     std::uintmax_t offset_ = 0;
+    /// @brief Device and inode of the file read so far; a new file starts over.
+    dev_t device_ = 0;
+    ino_t inode_ = 0;
     std::string partial_;
     BuildView view_;
 };

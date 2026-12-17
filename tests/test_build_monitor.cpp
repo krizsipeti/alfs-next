@@ -245,6 +245,55 @@ void test_monitor_restarts_on_shorter_file()
     std::filesystem::remove_all(directory);
 }
 
+/// @brief A new event file renamed over the old one starts over even when it is longer,
+/// and events with fields of the wrong type do not throw or stop later events.
+/// @throws std::runtime_error If the view is wrong.
+void test_monitor_replaced_file_and_bad_fields()
+{
+    const std::filesystem::path directory = scratch_directory("alfs-monitor-replaced");
+    const std::filesystem::path events = directory / "events.jsonl";
+    append(events, line({{"event", "started"}, {"pid", ::getpid()}, {"time_ms", 1}}) +
+                       line({{"event", "build_started"},
+                             {"nodes", {{{"id", "t:a"}, {"name", "A"}}}},
+                             {"time_ms", 1}}));
+    BuildMonitor monitor(events);
+    require(monitor.update() && monitor.view().packages.size() == 1, "first build");
+    const std::filesystem::path next = directory / "events.jsonl.new";
+    append(next, line({{"event", "started"},
+                       {"command", "build"},
+                       {"pid", ::getpid()},
+                       {"time_ms", 2000},
+                       {"argv", {"alfs-builder", "build", "--rootfs", "/mnt/a-much-longer-path"}}}) +
+                     line({{"event", "build_started"},
+                           {"nodes", {{{"id", "t:x"}, {"name", "X"}}, {{"id", "t:y"}, {"name", "Y"}}}},
+                           {"time_ms", 2000}}));
+    std::filesystem::rename(next, events); // longer than what was read: size alone misses it
+    require(monitor.update() && monitor.view().packages.size() == 2 &&
+                monitor.view().packages.front().id == "t:x" &&
+                monitor.view().started_ms == 2000 && monitor.view().argv.size() == 4,
+            "a file renamed in place starts over");
+
+    BuildMonitor typed(directory / "unused.jsonl");
+    bool threw = false;
+    try
+    {
+        typed.apply({{"event", "started"}, {"pid", nullptr}, {"argv", {1, 2}}});
+        typed.apply({{"event", "build_started"},
+                     {"nodes", {42, {{"id", "t:ok"}, {"name", "OK"}}}},
+                     {"time_ms", "late"}});
+        typed.apply({{"event", "progress"}, {"done", "one"}});
+    }
+    catch (const std::exception &)
+    {
+        threw = true;
+    }
+    require(!threw, "fields of the wrong type do not throw");
+    typed.apply({{"event", "build_started"}, {"nodes", {42, {{"id", "t:ok"}, {"name", "OK"}}}}});
+    require(typed.view().packages.size() == 1 && typed.view().packages.front().id == "t:ok",
+            "a node that is not an object is skipped");
+    std::filesystem::remove_all(directory);
+}
+
 /// @brief Checks the end states: stopped, succeeded, and a process that died without `finished`.
 /// @throws std::runtime_error If a state is wrong.
 void test_monitor_end_states()
@@ -599,6 +648,7 @@ int main()
     {
         test_monitor_replays_event_file();
         test_monitor_restarts_on_shorter_file();
+        test_monitor_replaced_file_and_bad_fields();
         test_earlier_build_seconds();
         test_monitor_end_states();
         test_failure_description();

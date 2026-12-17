@@ -2,6 +2,7 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
+#include "alfs/core/Subprocess.hpp"
 #include "alfs/runner/BuildControl.hpp"
 
 #include <nlohmann/json.hpp>
@@ -129,7 +130,9 @@ PreflightInputs CommandsPage::gather_preflight() const
         std::tie(inputs.sources_total, inputs.sources_missing) =
             count_missing_sources(plan, directories);
         const nlohmann::json done = value("resume") == "true"
-                                        ? checkpoint_packages("logs/build-state.json")
+                                        ? checkpoint_packages(
+                                              dashboard_->events_file().parent_path() /
+                                              "build-state.json")
                                         : nlohmann::json(nullptr);
         inputs.needed_mb = remaining_disk_mb(plan, done);
     }
@@ -356,15 +359,29 @@ void CommandsPage::open_in_pager(const std::filesystem::path &path) const
         return;
     }
     const char *pager = std::getenv("PAGER"); // NOLINT(concurrency-mt-unsafe): UI thread only
-    const std::string command = std::string(pager == nullptr || *pager == '\0' ? "less" : pager) +
-                                " " + core::shell_quote(path.string());
+    // $PAGER may carry options ("less -R"), so the shell splits it, as Git does;
+    // the file is passed as "$1" and is absolute, so it can never be read as an option.
+    std::error_code error;
+    const std::filesystem::path absolute = std::filesystem::absolute(path, error);
+    core::SubprocessRequest request;
+    request.argv = {"/bin/sh", "-c",
+                    "exec " + std::string(pager == nullptr || *pager == '\0' ? "less" : pager) +
+                        " \"$1\"",
+                    "alfs-pager", (error ? path : absolute).string()};
+    request.output = core::SubprocessOutput::Inherit;
+    request.null_stdin = false;
     host_.with_terminal(
-        [command]
+        [request]
         {
             // The pager reports its own errors on the terminal.
-            const int status =
-                std::system(command.c_str()); // NOLINT(cert-env33-c,concurrency-mt-unsafe)
-            static_cast<void>(status);
+            try
+            {
+                static_cast<void>(core::run_subprocess(request));
+            }
+            catch (const std::exception &failure)
+            {
+                static_cast<void>(failure);
+            }
         });
 }
 

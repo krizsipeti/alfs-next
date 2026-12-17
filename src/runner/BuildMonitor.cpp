@@ -8,6 +8,8 @@
 #include <system_error>
 #include <utility>
 
+#include <sys/stat.h>
+
 namespace alfs::runner
 {
 
@@ -60,17 +62,26 @@ const std::filesystem::path &BuildMonitor::events_file() const
 bool BuildMonitor::update()
 {
     bool changed = false;
-    std::error_code error;
-    const std::uintmax_t size = std::filesystem::file_size(events_file_, error);
-    if (!error && size < offset_)
+    struct stat status{};
+    const bool exists = ::stat(events_file_.c_str(), &status) == 0;
+    const auto size = exists ? static_cast<std::uintmax_t>(status.st_size) : std::uintmax_t{0};
+    const bool replaced = exists && offset_ > 0 &&
+                          (status.st_dev != device_ || status.st_ino != inode_ || size < offset_);
+    if (replaced)
     {
-        // The file was replaced: start over.
+        // Another build wrote a new file (renamed in place, or truncated and
+        // rewritten, even to a larger size): start over.
         offset_ = 0;
         partial_.clear();
         view_ = BuildView{};
         changed = true;
     }
-    if (!error && size > offset_)
+    if (exists)
+    {
+        device_ = status.st_dev;
+        inode_ = status.st_ino;
+    }
+    if (exists && size > offset_)
     {
         std::ifstream input(events_file_, std::ios::binary);
         input.seekg(static_cast<std::streamoff>(offset_));
@@ -103,6 +114,22 @@ bool BuildMonitor::update()
 
 void BuildMonitor::apply(const nlohmann::json &event)
 {
+    try
+    {
+        apply_fields(event);
+    }
+    catch (const nlohmann::json::exception &)
+    {
+        // A field of the wrong type (a null pid, an argv of numbers): the rest
+        // of this event is lost, not the dashboard.
+    }
+}
+
+/// @brief Applies one event's fields to the view.
+/// @param event Event.
+/// @throws nlohmann::json::exception If a field has the wrong type (`apply` catches it).
+void BuildMonitor::apply_fields(const nlohmann::json &event)
+{
     const std::string type = event.value("event", std::string{});
     view_.last_event_ms = event.value("time_ms", view_.last_event_ms);
     if (type == "started")
@@ -124,6 +151,10 @@ void BuildMonitor::apply(const nlohmann::json &event)
         view_.packages.clear();
         for (const nlohmann::json &node : event.value("nodes", nlohmann::json::array()))
         {
+            if (!node.is_object())
+            {
+                continue;
+            }
             MonitoredPackage package;
             package.id = node.value("id", std::string{});
             package.name = node.value("name", std::string{});
@@ -165,7 +196,7 @@ void BuildMonitor::apply(const nlohmann::json &event)
 /// @brief Applies `package_started`, `package_finished`, `package_failed`, or `package_skipped`.
 /// @param type Event type.
 /// @param event Event.
-/// @throws None.
+/// @throws nlohmann::json::exception If a field has the wrong type (`apply` catches it).
 void BuildMonitor::apply_package_event(const std::string &type, const nlohmann::json &event)
 {
     const std::string id = event.value("node_id", std::string{});
@@ -219,7 +250,7 @@ void BuildMonitor::apply_package_event(const std::string &type, const nlohmann::
 
 /// @brief Applies `finished`: the outcome of the run.
 /// @param event Event.
-/// @throws None.
+/// @throws nlohmann::json::exception If a field has the wrong type (`apply` catches it).
 void BuildMonitor::apply_finished(const nlohmann::json &event)
 {
     view_.exit_code = event.value("exit_code", 1);

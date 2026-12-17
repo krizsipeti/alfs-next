@@ -107,7 +107,7 @@ std::optional<std::string> BuildDashboard::start(const std::string &program,
         std::filesystem::remove(events);
         const std::filesystem::path output = events.parent_path() / runner::kBuildOutputFile;
         std::filesystem::remove(output);
-        static_cast<void>(runner::start_detached(argv, output));
+        launched_pid_ = runner::start_detached(argv, output);
     }
     catch (const std::exception &error)
     {
@@ -128,6 +128,7 @@ void BuildDashboard::attach()
     monitor_ = runner::BuildMonitor(events_file());
     monitor_.update();
     following_ = running();
+    launched_pid_ = 0;
     stop_presses_ = 0;
     stop_after_requested_ = false;
     cursor_.reset();
@@ -141,7 +142,27 @@ void BuildDashboard::attach()
 bool BuildDashboard::poll()
 {
     const bool was_running = running();
+    // Whether the launched program is gone is read before the events, so a
+    // "started" written just before it exited is still seen below.
+    const bool launched_gone =
+        following_ && launched_pid_ > 0 && !runner::process_alive(launched_pid_);
     const bool changed = monitor_.update();
+    if (launched_gone && view().state == BuildRunState::None)
+    {
+        // It exited before reporting a start (a bad option, an unwritable event
+        // file): stop following instead of waiting for events that never come.
+        following_ = false;
+        launched_pid_ = 0;
+        timer_ = std::jthread();
+        stop_after_requested_ = false;
+        message_ = "The build exited before it started; see " +
+                   (events_file().parent_path() / runner::kBuildOutputFile).string() + ".";
+        return true;
+    }
+    if (view().state != BuildRunState::None)
+    {
+        launched_pid_ = 0; // from here the events say how the build goes
+    }
     // The second branch: the build ended before the first poll saw it running.
     if (following_ && !running() && (was_running || view().state != BuildRunState::None))
     {

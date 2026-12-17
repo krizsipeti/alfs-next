@@ -97,10 +97,12 @@ void require_kernel_lock(const core::DistroConfig &config);
 ///
 /// @param config Distribution settings naming the profile and the book checkouts.
 /// @param placeholder_rules Aliases and defaults of book placeholders.
+/// @param warnings Receives the loader's warnings when given, else they go to stderr.
 /// @return Parsed nodes of the base book; empty when its checkout is absent.
 /// @throws std::runtime_error If a book XML file is invalid.
 [[nodiscard]] std::vector<core::PackageNode>
-load_base_book(const core::DistroConfig &config, const core::PlaceholderRules &placeholder_rules);
+load_base_book(const core::DistroConfig &config, const core::PlaceholderRules &placeholder_rules,
+               std::vector<std::string> *warnings = nullptr);
 
 /// @brief Loads the profile's base book, the other configured books and the custom package file.
 ///
