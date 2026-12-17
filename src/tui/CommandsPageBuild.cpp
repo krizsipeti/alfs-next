@@ -30,8 +30,6 @@ namespace
 {
 /// @brief Descriptor on which `doctor` writes its events for the pre-flight.
 constexpr int kDoctorEventsFd = 3;
-/// @brief Rows the picker moves on PageUp and PageDown.
-constexpr std::size_t kPickerPage = 10;
 
 /// @brief Reads the `packages` object of a build checkpoint.
 /// @param path `logs/build-state.json`.
@@ -443,12 +441,12 @@ bool CommandsPage::handle_picker_key(const Event &event)
     }
     else if (event == Event::ArrowUp || event == Event::PageUp)
     {
-        const std::size_t step = event == Event::PageUp ? kPickerPage : 1;
+        const std::size_t step = event == Event::PageUp ? picker_rows() : 1;
         picker_cursor_ -= std::min(picker_cursor_, step);
     }
     else if ((event == Event::ArrowDown || event == Event::PageDown) && count > 0)
     {
-        const std::size_t step = event == Event::PageDown ? kPickerPage : 1;
+        const std::size_t step = event == Event::PageDown ? picker_rows() : 1;
         picker_cursor_ = std::min(picker_cursor_ + step, count - 1);
     }
     else if (event == Event::Backspace && !picker_query_.empty())

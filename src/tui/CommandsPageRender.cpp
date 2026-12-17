@@ -715,16 +715,28 @@ Elements CommandsPage::render_preflight() const
 /// @param base Page underneath.
 /// @return Page with the picker.
 /// @throws None.
+/// @brief Number of package rows the picker shows (and moves on PageUp and PageDown).
+/// @details The dialog takes the terminal's height less its border, title, filter, count, and
+/// key lines and a margin of three rows above and below.
+/// @return At least three rows.
+/// @throws None.
+std::size_t CommandsPage::picker_rows()
+{
+    return static_cast<std::size_t>(std::max(3, ftxui::Terminal::Size().dimy - 12));
+}
+
 Element CommandsPage::render_picker(Element base) const
 {
-    constexpr std::size_t kRows = 12;
+    const std::size_t visible_rows = picker_rows();
     const std::vector<PlanNodeChoice> matches = picker_matches();
     const std::size_t cursor = matches.empty() ? 0 : std::min(picker_cursor_, matches.size() - 1);
-    const std::size_t first = cursor >= kRows ? cursor - kRows + 1 : 0;
+    const std::size_t first = cursor >= visible_rows ? cursor - visible_rows + 1 : 0;
+    // The node ID column grows with the terminal: a third of it, 40 to 60 columns.
+    const int id_width = std::clamp(ftxui::Terminal::Size().dimx / 3, 40, 60);
     Elements rows;
-    for (std::size_t index = first; index < matches.size() && rows.size() < kRows; ++index)
+    for (std::size_t index = first; index < matches.size() && rows.size() < visible_rows; ++index)
     {
-        const Element row = hbox({text(" " + matches[index].id) | size(WIDTH, EQUAL, 40),
+        const Element row = hbox({text(" " + matches[index].id) | size(WIDTH, EQUAL, id_width),
                                   text(matches[index].name) | dim});
         rows.push_back(index == cursor ? row | bgcolor(kMcCyan) | color(Color::Black) : row);
     }

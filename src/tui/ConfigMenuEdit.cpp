@@ -338,9 +338,9 @@ Element ConfigMenu::Session::render_text_dialog(Element base_ui)
         keys += "  |  empty = " + setting->empty_text;
     }
     rows.push_back(text(keys + " ") | color(Color::Yellow));
-    const Element dialog = vbox(std::move(rows)) | borderStyled(LIGHT, kMcBorder) |
-                           bgcolor(kMcBlue) |
-                           size(WIDTH, EQUAL, std::clamp(terminal_size.dimx - 10, 30, 76)) | center;
+    const Element dialog =
+        vbox(std::move(rows)) | borderStyled(LIGHT, kMcBorder) | bgcolor(kMcBlue) |
+        size(WIDTH, EQUAL, std::clamp(terminal_size.dimx - 10, 30, 120)) | center;
     return dbox({std::move(base_ui), dialog | clear_under}) | flex;
 }
 } // namespace alfs::tui

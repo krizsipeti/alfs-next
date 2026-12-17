@@ -229,9 +229,9 @@ Element ConfigMenu::Session::render_package_list(std::size_t book_index,
 /// @throws None.
 Element ConfigMenu::Session::render_inspector(std::size_t book_index)
 {
-    // Inspector width: ~40% of the terminal, 36-72 columns; text
+    // Inspector width: ~40% of the terminal, 36-100 columns; text
     // rows exclude the border (2) and the scroll bar (1).
-    const int inspector_width = std::clamp(Terminal::Size().dimx * 2 / 5, 36, 72);
+    const int inspector_width = std::clamp(Terminal::Size().dimx * 2 / 5, 36, 100);
     Elements lines = inspector_lines(book_index, inspector_width - 3);
 
     // Vertical scrolling (J/K, [ ]): the frame centres the focus

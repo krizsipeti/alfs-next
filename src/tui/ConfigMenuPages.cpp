@@ -35,6 +35,19 @@ Element note(std::string_view line)
 {
     return paragraph("  " + std::string(line)) | dim;
 }
+
+/// @brief Terminal height from which a page made with `fill_height` lays out its rows in the
+/// screen's height; below it such a page scrolls as a whole, like every other settings page, so
+/// its list does not shrink away.
+constexpr int kMinFillHeight = 30;
+
+/// @brief Tells whether a page made with `fill_height` fills the screen now.
+/// @return True when the terminal is at least kMinFillHeight rows high.
+/// @throws None.
+bool fills_screen()
+{
+    return Terminal::Size().dimy >= kMinFillHeight;
+}
 } // namespace
 
 /// @brief Creates a settings page: its Back entry, its rows, and its breadcrumb frame.
@@ -43,24 +56,35 @@ Element note(std::string_view line)
 /// @param title Page title shown in the breadcrumb.
 /// @param rows Focusable rows in navigation order, after the Back entry.
 /// @param render_rows Renders the rows, headings, and notes.
+/// @param fill_height When true, and the terminal is at least kMinFillHeight rows high, the rows
+/// are laid out in the page's height instead of scrolling as a whole: a row that may shrink (such
+/// as a framed list with `yflex_shrink`) takes what the other rows leave, so a long list fills a
+/// tall terminal and scrolls on its own.
 /// @return Scrollable page.
 /// @throws None.
 Component ConfigMenu::Session::make_settings_page(int page, std::string title, Components rows,
-                                                  std::function<Elements()> render_rows)
+                                                  std::function<Elements()> render_rows,
+                                                  bool fill_height)
 {
     const Component back = settings_back_menus_[static_cast<std::size_t>(page - 1)];
     rows.insert(rows.begin(), back);
     return Renderer(
         Container::Vertical(std::move(rows)),
-        [back, title = std::move(title), render_rows = std::move(render_rows)]
+        [back, title = std::move(title), render_rows = std::move(render_rows), fill_height]
         {
             Elements lines = {back->Render()};
             for (Element &line : render_rows())
             {
                 lines.push_back(std::move(line));
             }
-            const Element body =
-                vbox(std::move(lines)) | vscroll_indicator | frame | flex | kMcPanelBackground;
+            const bool fill = fill_height && fills_screen();
+            if (fill)
+            {
+                lines.push_back(filler());
+            }
+            const Element body = fill ? vbox(std::move(lines)) | flex | kMcPanelBackground
+                                      : vbox(std::move(lines)) | vscroll_indicator | frame | flex |
+                                            kMcPanelBackground;
             return vbox({text("(Top) -> Settings -> " + title) | color(Color::Yellow) | bold,
                          separator() | color(kMcBorder) | bgcolor(kMcBlue), body}) |
                    flex | kMcPanelBackground | kMcFrame;
@@ -514,8 +538,11 @@ Component ConfigMenu::Session::make_kernel_options_page()
             }
             rows.push_back(
                 heading("Requested Options (" + std::to_string(kernel_requirements_.size()) + ")"));
-            rows.push_back(kernel_option_menu_->Render() | vscroll_indicator | frame |
-                           size(HEIGHT, LESS_THAN, 16));
+            // On a tall terminal the list takes every row the others leave (the page does not
+            // scroll as a whole); on a short one the page scrolls and the list keeps 15 rows.
+            Element list = kernel_option_menu_->Render() | vscroll_indicator | frame;
+            rows.push_back(fills_screen() ? std::move(list) | yflex_shrink
+                                          : std::move(list) | size(HEIGHT, LESS_THAN, 16));
             const auto index = static_cast<std::size_t>(kernel_option_index_);
             if (index < kernel_requirements_.size())
             {
@@ -526,6 +553,7 @@ Component ConfigMenu::Session::make_kernel_options_page()
                 }
             }
             return rows;
-        });
+        },
+        true);
 }
 } // namespace alfs::tui

@@ -205,6 +205,7 @@ private:
     [[nodiscard]] std::string picker_title() const;
     bool handle_picker_key(const ftxui::Event &event);
     [[nodiscard]] std::vector<PlanNodeChoice> picker_matches() const;
+    [[nodiscard]] static std::size_t picker_rows();
     [[nodiscard]] std::optional<std::size_t> find_form(const std::string &name) const;
     [[nodiscard]] std::optional<std::size_t> option_index(const std::string &name) const;
     [[nodiscard]] bool build_selected() const;

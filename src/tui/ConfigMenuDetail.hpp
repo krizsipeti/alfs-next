@@ -359,7 +359,8 @@ private:
     void apply_account_settings();
     ftxui::Component make_users_page();
     ftxui::Component make_settings_page(int page, std::string title, ftxui::Components rows,
-                                        std::function<ftxui::Elements()> render_rows);
+                                        std::function<ftxui::Elements()> render_rows,
+                                        bool fill_height = false);
 
     // Value rows and their dialogs (ConfigMenuEdit.cpp).
     ftxui::Component make_value_setting(ValueSetting setting);
