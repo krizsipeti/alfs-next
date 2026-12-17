@@ -58,6 +58,7 @@ target_link_libraries(alfs_chown_shim PRIVATE ${CMAKE_DL_LIBS})
 # --- 4. Core Engine Library ---
 add_library(alfs_core STATIC
     src/core/Config.cpp
+    src/core/ConfigSave.cpp
     src/core/ShellText.cpp
     src/core/Subprocess.cpp
     src/core/PackageNode.cpp
@@ -75,6 +76,12 @@ add_library(alfs_core STATIC
     src/parser/BookRefs.cpp
     src/parser/HostRequirements.cpp
     src/parser/BookLoader.cpp
+    src/parser/BookLoaderCommands.cpp
+    src/parser/BookLoaderCustom.cpp
+    src/parser/BookLoaderDependencies.cpp
+    src/parser/BookLoaderFiles.cpp
+    src/parser/BookLoaderMaterials.cpp
+    src/parser/BookLoaderPackageInfo.cpp
     src/parser/BookLoaderFactory.cpp
     src/parser/LfsPolicy.cpp
     src/parser/MlfsPolicy.cpp
@@ -83,6 +90,9 @@ add_library(alfs_core STATIC
     src/parser/SlfsPolicy.cpp
     src/parser/CustomPolicy.cpp
     src/parser/DependencyResolver.cpp
+    src/parser/DependencyResolverCycles.cpp
+    src/parser/DependencyResolverOrder.cpp
+    src/parser/DependencyResolverSchedule.cpp
     src/parser/DocBookXml.cpp
     src/parser/CommandMarkup.cpp
     src/parser/BookArtifactHelpers.cpp
@@ -117,9 +127,13 @@ add_library(alfs_core STATIC
     src/runner/DownloadContent.cpp
     src/runner/ArchiveIO.cpp
     src/runner/DiskImage.cpp
+    src/runner/DiskImageFatReader.cpp
+    src/runner/DiskImageFatWriter.cpp
     src/runner/PackageExporter.cpp
     src/runner/SourcePrefetcher.cpp
     src/runner/ImageBuilder.cpp
+    src/runner/ImageBuilderInitramfs.cpp
+    src/runner/ImageBuilderRootfs.cpp
     src/runner/KernelFirmware.cpp
     src/runner/BuildTreeKeeper.cpp
     src/runner/Executor.cpp
@@ -128,8 +142,10 @@ add_library(alfs_core STATIC
     src/runner/ExecutorEvents.cpp
     src/runner/ExecutorExport.cpp
     src/runner/ExecutorInstall.cpp
+    src/runner/ExecutorPackageSession.cpp
     src/runner/ExecutorRun.cpp
     src/runner/ExecutorSystemConfig.cpp
+    src/runner/ExecutorTarget.cpp
     src/runner/AccountSetup.cpp
     src/runner/KernelRelease.cpp
 )
@@ -203,6 +219,7 @@ add_library(alfs_tui STATIC
     src/tui/CommandsPageHome.cpp
     src/tui/CommandsPagePackages.cpp
     src/tui/CommandsPageRender.cpp
+    src/tui/PackageBrowserNavigation.cpp
     src/tui/PackageBrowserState.cpp
     src/tui/ReportViews.cpp
     src/tui/CommandsPageReport.cpp

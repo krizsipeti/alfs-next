@@ -30,7 +30,7 @@ Use this workflow when `./build/alfs-builder plan` fails with a hard dependency 
    - Always use explicit book-prefixed node IDs (e.g., `blfs:`, `glfs:`, `slfs:`).
    - For a longer cycle (for example the soft cycle reported as `Dependency cycle relaxed`), add `via = ["blfs:<middle>", ...]` listing the packages from `before` to `target` in order; each link must be an enabled edge, and only `target` is redirected to the pass-1 node (see the `blfs:gdk-pixbuf` rule).
 
-3. **Verify Graph & Hash Integration (`src/parser/DependencyResolver.cpp`):**
+3. **Verify Graph & Hash Integration (`src/parser/DependencyResolverCycles.cpp`):**
    - The rule is applied in `DependencyResolver::Resolution::apply_cycle_breaker`; ensure it splits `before` into `pass1_id` (`pass = 1`), strips the cyclic edge to `target`, clears recommended/optional dependencies on the pass-1 node, and records `resolved_dependencies` accurately so content-addressed node hashes remain deterministic.
 
 4. **Add Regression Test and Run CTest:**

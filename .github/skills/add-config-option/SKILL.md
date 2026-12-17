@@ -8,9 +8,9 @@ Use this workflow when introducing a new setting to any section of `distro.toml`
 
 ## Steps
 
-1. **Update the Data Model (`include/alfs/core/Config.hpp`, `src/core/Config.cpp`):**
+1. **Update the Data Model (`include/alfs/core/Config.hpp`, `src/core/Config.cpp`, `src/core/ConfigSave.cpp`):**
    - Add the new field to `core::DistroConfig` with a sensible default value and an English Doxygen (`///`) comment.
-   - Read the key in `DistroConfig::load_from_file` using `read_value(...)` and serialize it in `DistroConfig::save_to_file`.
+   - Read the key in `DistroConfig::load_from_file` using `read_value(...)` and serialize it in `DistroConfig::to_toml` (`ConfigSave.cpp`).
 
 2. **Update the Configuration Template (`distro.example.toml`):**
    - Add the new key with its default value and an explanatory comment under the matching TOML section.
