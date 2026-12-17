@@ -17,6 +17,11 @@ package = "blfs:libdbusmenu-lxqt"
 dependency = "lxqt-build-tools"
 reason = "CMake requires lxqt2-build-tools 2.5.0 during configuration, but the BLFS page does not declare this build dependency"
 
+[[require]]
+package = "blfs:libfm-qt"
+dependency = "lxqt-build-tools"
+reason = "CMake requires lxqt2-build-tools 2.5.0 during configuration, but the BLFS page does not declare this build dependency"
+
 # [[rule]]: configure flags to add when an optional dependency is not scheduled.
 [[rule]]
 package = "blfs:glib2"
