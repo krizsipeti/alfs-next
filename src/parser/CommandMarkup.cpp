@@ -217,7 +217,7 @@ std::string_view program_name(std::string_view word)
 /// @brief Tells whether one command line only works on the running system.
 ///
 /// @param line Command line outside here-document bodies.
-/// @return True for service control, kProbes, database clients, and background daemons.
+/// @return True for service control, network probes, database clients, and background daemons.
 /// @throws None.
 bool line_needs_running_system(std::string_view line)
 {

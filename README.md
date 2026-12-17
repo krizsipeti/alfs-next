@@ -1012,9 +1012,14 @@ source cache, and downloads the rest in parallel:
 
 `-p,--plan` selects the build-plan directory, `-s,--sources` the directory that
 receives the artifacts (default `/mnt/lfs/sources`), and `-j,--jobs` the worker
-count, which is clamped to `1`–`16`. Pass `--verify-only` to check the sources
+count, which is clamped to `1`–`16`. `prefetch --cache-dir` names the
+prefetched source cache (`[build].source_cache_dir`), which `build` and `add`
+call `--source-cache-dir`; their `--cache-dir` is the separate download cache
+`[build].cache_dir`. Pass `--verify-only` to check the sources
 directory and cache offline; no network transfer is attempted and any missing
-or checksum-invalid artifact fails the run. The final line summarizes the run:
+or checksum-invalid artifact fails the run. It still repairs the sources
+directory: a checksum-invalid artifact there is deleted, and restored when the
+cache holds a valid copy. The final line summarizes the run:
 
 ```
 [PREFETCH] Total: 412, Valid: 390, Cache: 6, Downloaded: 16, Failed: 0
@@ -1407,7 +1412,10 @@ and records newly requested packages as explicit while recording their
 dependencies as implicit. By default it does not regenerate the full rootfs
 archive; pass `--output` to export one, or `--no-export` to suppress export
 even when an output path is supplied. `--reinstall` rebuilds already-recorded
-packages in the resolved add-on plan.
+packages in the resolved add-on plan. That plan holds every package recorded as
+explicitly installed, not only the ones named, together with their BLFS/GLFS/SLFS
+dependencies, so `add --reinstall blfs:ffmpeg` on a system with many add-ons
+rebuilds all of them (the LFS/MLFS base system is never rebuilt).
 
 ```sh
 ./build/alfs-builder add blfs:ffmpeg --config distro.toml --rootfs /mnt/lfs
