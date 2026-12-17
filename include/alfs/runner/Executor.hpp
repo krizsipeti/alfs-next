@@ -35,6 +35,11 @@ struct BuildOptions
     int download_retries = 4;
     /// @brief Seconds a download may spend connecting to a server.
     long download_timeout = 30;
+    /// @brief Also accepts `file://` source and mirror URLs, which tests use for local fixtures.
+    ///
+    /// Otherwise only `http://`, `https://`, and `ftp://` are downloaded, like
+    /// `prefetch`; a redirect never leads to another scheme either way.
+    bool allow_file_urls = false;
     /// @brief Seconds to wait before trying every URL of a source again after all failed.
     ///
     /// The third and last round waits three times as long. Rounds need

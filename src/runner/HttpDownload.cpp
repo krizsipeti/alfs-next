@@ -138,6 +138,10 @@ long long http_content_length(const std::string &url, const HttpDownloadOptions 
 #if LIBCURL_VERSION_NUM >= 0x075500
     curl_easy_setopt(curl.get(), CURLOPT_PROTOCOLS_STR, "http,https,ftp");
     curl_easy_setopt(curl.get(), CURLOPT_REDIR_PROTOCOLS_STR, "http,https,ftp");
+#else
+    curl_easy_setopt(curl.get(), CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS | CURLPROTO_FTP);
+    curl_easy_setopt(curl.get(), CURLOPT_REDIR_PROTOCOLS,
+                     CURLPROTO_HTTP | CURLPROTO_HTTPS | CURLPROTO_FTP);
 #endif
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, options.connect_timeout_seconds);
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, options.connect_timeout_seconds * 2);

@@ -85,6 +85,7 @@ alfs::core::BuildPlan make_plan(const std::vector<std::pair<std::string, std::st
 alfs::runner::BuildOptions make_options(const std::filesystem::path &directory)
 {
     alfs::runner::BuildOptions options;
+    options.allow_file_urls = true; // local fixtures
     options.rootfs_dir = directory / "rootfs";
     options.sources_dir = options.rootfs_dir / "sources";
     options.log_dir = directory / "logs";

@@ -1,5 +1,6 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+#include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/DownloadContent.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/HttpDownload.hpp"
@@ -390,15 +391,47 @@ size_t curl_write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
 /// @param dlnow Bytes received so far.
 /// @param ultotal Upload size, unused for source downloads.
 /// @param ulnow Bytes uploaded, unused for source downloads.
-/// @return Zero to continue the transfer.
+/// @return Zero to continue the transfer, non-zero to abort it once a stop was requested.
 /// @throws None.
 int curl_progress_callback(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
                            curl_off_t /*ultotal*/, curl_off_t /*ulnow*/)
 {
     auto *state = static_cast<DownloadProgressState *>(clientp);
+    if (build_stop_requested())
+        return 1; // aborts the transfer (CURLE_ABORTED_BY_CALLBACK), which is never retried
     log_download_progress(*state, dltotal, dlnow);
     render_download_progress(*state, dltotal, dlnow);
     return 0;
+}
+
+/// @brief Waits between download attempts, waking early when a stop is requested.
+/// @param seconds Wait.
+/// @return False when a stop was requested, so the caller gives up instead of retrying.
+/// @throws None.
+bool sleep_unless_stopped(long long seconds)
+{
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (std::chrono::steady_clock::now() < until)
+    {
+        if (build_stop_requested())
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+    return !build_stop_requested();
+}
+
+/// @brief Tells whether a source URL uses a scheme the build downloads.
+/// @param url Candidate URL.
+/// @param allow_file Whether `file://` is accepted too (tests).
+/// @return True for `http://`, `https://`, `ftp://`, and with `allow_file` `file://`.
+/// @throws None.
+bool is_downloadable_url(std::string_view url, bool allow_file)
+{
+    std::string lower(url.substr(0, std::min<std::size_t>(url.size(), 8)));
+    std::ranges::transform(lower, lower.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return lower.starts_with("http://") || lower.starts_with("https://") ||
+           lower.starts_with("ftp://") || (allow_file && lower.starts_with("file://"));
 }
 
 /// @brief Determines whether a curl or HTTP failure is safe to retry.
@@ -537,10 +570,23 @@ void configure_transfer(CURL *curl, const std::string &url, const BuildOptions &
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    // Only the schemes a source can use; a redirect never leaves the network schemes.
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR,
+                     options.allow_file_urls ? "http,https,ftp,file" : "http,https,ftp");
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https,ftp");
+#else
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS,
+                     CURLPROTO_HTTP | CURLPROTO_HTTPS | CURLPROTO_FTP |
+                         (options.allow_file_urls ? CURLPROTO_FILE : 0L));
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS,
+                     CURLPROTO_HTTP | CURLPROTO_HTTPS | CURLPROTO_FTP);
+#endif
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, options.download_timeout);
+    // No limit on the whole transfer: a large archive on a slow line may take
+    // hours. A transfer slower than 1 KiB/s for 45 seconds is given up instead.
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 45L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 900L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, user_agent);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_callback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &output);
@@ -701,7 +747,11 @@ std::string download_artifact(const core::PackageNode &node, const core::SourceA
                        "(attempt " + std::to_string(attempt) + "/" + std::to_string(max_attempts) +
                            "), using " + std::string(user_agent_profile(user_agent_index)) +
                            " User-Agent");
-        std::this_thread::sleep_for(std::chrono::seconds(delay));
+        if (!sleep_unless_stopped(delay))
+        {
+            result.error = "stopped by request";
+            break;
+        }
     }
 
     end_progress_line(progress);
@@ -981,6 +1031,11 @@ CandidateOutcome download_candidate(DownloadBatch &batch,
     const core::SourceArtifact &source = **std::ranges::find_if(
         references, [](const core::SourceArtifact *artifact) { return !artifact->url.empty(); });
     CandidateOutcome outcome{.served_url = url, .problem = {}};
+    if (!is_downloadable_url(url, batch.options.allow_file_urls))
+    {
+        outcome.problem = "not an http://, https://, or ftp:// URL";
+        return outcome;
+    }
     try
     {
         outcome.served_url =
@@ -1115,7 +1170,8 @@ void fetch_missing_artifact(DownloadBatch &batch, const std::string &filename)
                       << rounds << ")\n"
                       << std::flush;
         }
-        std::this_thread::sleep_for(std::chrono::seconds(wait));
+        if (!sleep_unless_stopped(wait))
+            break;
     }
     throw std::runtime_error("No usable download for " + filename + " (" + failures + ").");
 }

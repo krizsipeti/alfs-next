@@ -900,7 +900,12 @@ invalid entries are discarded and downloaded again:
 Downloads retry transient failures (timeouts, HTTP 408/429/5xx)
 `[build].download_retries` times (default 4) and give up connecting to a
 server after `[build].download_timeout` seconds (default 30). Both settings
-apply to `build`, `add`, `prefetch`, and kernel firmware downloads.
+apply to `build`, `add`, `prefetch`, and kernel firmware downloads. A transfer
+has no overall time limit, so a large archive on a slow line can finish; one
+that stays below 1 KiB/s for 45 seconds is given up and retried. Sources and
+mirrors must be `http://`, `https://`, or `ftp://` URLs (a redirect cannot lead
+anywhere else), and Ctrl+C or a stop from the menu ends a running download
+and its retry waits at once.
 
 `build` and `add` also survive a broken mirror behind a redirector such as
 `ftpmirror.gnu.org`, `download.gnome.org`, or `downloads.sourceforge.net`,

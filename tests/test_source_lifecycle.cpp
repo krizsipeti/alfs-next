@@ -377,6 +377,7 @@ bool run_plan(const fs::path &temp_root, const alfs::core::BuildPlan &plan, bool
     const fs::path rootfs = temp_root / "rootfs";
     fs::create_directories(rootfs / "sources");
     alfs::runner::BuildOptions options;
+    options.allow_file_urls = true; // local fixtures
     options.rootfs_dir = rootfs;
     options.sources_dir = rootfs / "sources";
     options.log_dir = temp_root / "logs";
@@ -434,6 +435,7 @@ void test_optional_debug_symbol_stripping(const fs::path &test_root)
 
     const fs::path dry_run_directory = test_root / "strip-dry-run";
     alfs::runner::BuildOptions dry_run_options;
+    dry_run_options.allow_file_urls = true; // local fixtures
     dry_run_options.rootfs_dir = dry_run_directory / "rootfs";
     dry_run_options.sources_dir = dry_run_options.rootfs_dir / "sources";
     dry_run_options.log_dir = dry_run_directory / "logs";
@@ -464,6 +466,7 @@ void test_optional_debug_symbol_stripping(const fs::path &test_root)
 
     const fs::path chroot_directory = test_root / "strip-unavailable";
     alfs::runner::BuildOptions chroot_options;
+    chroot_options.allow_file_urls = true; // local fixtures
     chroot_options.rootfs_dir = chroot_directory / "rootfs";
     chroot_options.sources_dir = chroot_options.rootfs_dir / "sources";
     chroot_options.log_dir = chroot_directory / "logs";
@@ -513,6 +516,7 @@ void test_strip_skips_linker_scripts_and_refreshes_manifests(const fs::path &tes
 
     const fs::path directory = test_root / "strip-manifests";
     alfs::runner::BuildOptions options;
+    options.allow_file_urls = true; // local fixtures
     options.rootfs_dir = directory / "rootfs";
     options.sources_dir = options.rootfs_dir / "sources";
     options.log_dir = directory / "logs";
@@ -643,6 +647,7 @@ void test_temp_system_snapshot_after_chroot_setup(const fs::path &test_root)
     plan.nodes.emplace(package.node_id, package);
 
     alfs::runner::BuildOptions options;
+    options.allow_file_urls = true; // local fixtures
     options.rootfs_dir = snapshot_directory / "rootfs";
     options.sources_dir = options.rootfs_dir / "sources";
     options.log_dir = snapshot_directory / "logs";
@@ -699,6 +704,7 @@ bool run_quiet(const fs::path &root, const alfs::core::PackageNode &node,
                alfs::runner::BuildOptions options, std::string &output)
 {
     options.download_retries = 0;
+    options.allow_file_urls = true; // local fixtures
     const std::ostringstream captured;
     std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
     bool succeeded = false;
@@ -734,6 +740,7 @@ bool fetch_from_script(const fs::path &root, ScriptedHttpServer &server, long ro
     package.steps.push_back(
         {alfs::core::CommandRole::Build, {"test -s \"$LFS/sources/mirror-source.txt\""}, false});
     alfs::runner::BuildOptions options;
+    options.allow_file_urls = true; // local fixtures
     options.download_retries = 1;
     options.download_round_wait = round_wait;
     const std::ostringstream captured;
@@ -800,6 +807,55 @@ void test_mirror_redirect_retries(const fs::path &test_root)
             "The output should announce the next round");
 }
 
+/// @brief Checks that the build downloads only http://, https://, and ftp:// sources.
+///
+/// @details A file:// source is refused before any transfer unless
+/// `allow_file_urls` is set, and a redirect never leads to file://, not even then.
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If a local file is read through a source URL.
+void test_download_schemes(const fs::path &test_root)
+{
+    const fs::path secret = test_root / "secret.txt";
+    std::ofstream(secret) << "local file\n";
+
+    auto local = make_host_package("test:file-scheme");
+    local.artifacts.push_back({"file://" + secret.string(), "secret.txt", "", "", false});
+    alfs::runner::BuildOptions strict;
+    strict.download_retries = 0;
+    const std::ostringstream captured;
+    std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
+    bool succeeded = true;
+    try
+    {
+        succeeded = run_plan_with_options(test_root / "file-scheme", make_plan(local), strict);
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(original);
+        throw;
+    }
+    std::cout.rdbuf(original);
+    require(!succeeded, "A file:// source must not be downloaded by default");
+    require(read_text(test_root / "file-scheme" / "logs" / "packages" / "test-file-scheme.log")
+                    .find("not an http://, https://, or ftp:// URL") != std::string::npos,
+            "The package log should say why the file:// source was refused");
+    require(!fs::exists(test_root / "file-scheme" / "rootfs" / "sources" / "secret.txt"),
+            "The refused file must not reach the sources directory");
+
+    ScriptedHttpServer server(
+        {{.status = "302 Found", .headers = "Location: file://" + secret.string() + "\r\n"}});
+    auto redirected = make_host_package("test:file-redirect");
+    redirected.artifacts.push_back(
+        {server.url("/redirect/secret.txt"), "secret.txt", "", "", false});
+    std::string output;
+    require(!run_quiet(test_root / "file-redirect", redirected, {}, output),
+            "A redirect to file:// must fail even when file:// sources are allowed");
+    server.join_and_rethrow();
+    require(!fs::exists(test_root / "file-redirect" / "rootfs" / "sources" / "secret.txt"),
+            "A redirect must not copy a local file into the sources directory");
+}
+
 /// @brief Checks the job variables of a package and the memory-limited choice.
 ///
 /// @param test_root Test scratch directory.
@@ -821,6 +877,7 @@ void test_package_job_environment(const fs::path &test_root)
     };
 
     alfs::runner::BuildOptions fixed;
+    fixed.allow_file_urls = true; // local fixtures
     fixed.jobs = 3;
     require(run_plan_with_options(test_root / "jobs-fixed", make_plan(package), fixed),
             "The fixed-jobs package should build");
@@ -828,6 +885,7 @@ void test_package_job_environment(const fs::path &test_root)
             "make, ninja, CMake, and Cargo should all get the configured job count");
 
     alfs::runner::BuildOptions adaptive;
+    adaptive.allow_file_urls = true; // local fixtures
     adaptive.jobs = 3;
     adaptive.adaptive_jobs = true;
     // More reserve than any host has: memory allows a single job.
@@ -888,6 +946,7 @@ void test_build_tree_placement(const fs::path &test_root)
               "&& grep -F \" $(pwd) \" /proc/self/mountinfo > \"$LFS/placed-where\""},
              false});
         alfs::runner::BuildOptions options;
+        options.allow_file_urls = true; // local fixtures
         options.build_tree_placement = placement;
         // One job (~512 MiB) and no reserve: RAM fits on any test host.
         options.jobs = 1;
@@ -959,6 +1018,7 @@ void test_build_tree_placement(const fs::path &test_root)
         package.estimated_disk_mb = 1.0;
         package.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
         alfs::runner::BuildOptions options;
+        options.allow_file_urls = true; // local fixtures
         options.build_tree_placement = alfs::runner::BuildTreePlacement::Ram;
         options.jobs = 1;
         options.memory_reserve_mb = 0;
@@ -988,6 +1048,7 @@ void test_build_tree_placement(const fs::path &test_root)
         package.artifacts.push_back({"", "placed-1.0.tar.gz", "", "", false});
         package.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
         alfs::runner::BuildOptions options;
+        options.allow_file_urls = true; // local fixtures
         options.build_tree_placement = alfs::runner::BuildTreePlacement::Disk;
         options.build_tree_dir = root / "not-mounted";
         std::string output;
@@ -1078,6 +1139,7 @@ void test_zero_byte_sources(const fs::path &test_root)
     std::ofstream(stale_root / "rootfs" / "sources" / "zero.txt").close();
     std::ofstream(stale_root / "cache" / "zero.txt").close();
     alfs::runner::BuildOptions cached;
+    cached.allow_file_urls = true; // local fixtures
     cached.cache_dir = stale_root / "cache";
     std::string output;
     require(run_quiet(stale_root, package, cached, output),
@@ -1091,6 +1153,7 @@ void test_zero_byte_sources(const fs::path &test_root)
             "The fresh download should replace the empty cache entry");
 
     alfs::runner::BuildOptions mirrored;
+    mirrored.allow_file_urls = true; // local fixtures
     mirrored.mirrors.emplace("file://" + (fixtures / "upstream").string() + "/",
                              "file://" + (fixtures / "mirror").string() + "/");
     require(run_quiet(test_root / "zero-byte-mirror", package, mirrored, output),
@@ -1180,6 +1243,7 @@ void test_rejected_download_content(const fs::path &test_root)
                              {"test -f README && grep -q '+++ b' \"$LFS/sources/fix.patch\""},
                              false});
     alfs::runner::BuildOptions mirrored;
+    mirrored.allow_file_urls = true; // local fixtures
     mirrored.mirrors.emplace(upstream, "file://" + (fixtures / "mirror").string() + "/");
     std::string output;
     require(run_quiet(test_root / "content-mirror", package, mirrored, output),
@@ -1572,6 +1636,7 @@ int main()
     lfs_environment_package.steps.push_back(
         {alfs::core::CommandRole::Build, {"printf '%s\\n' \"$LFS\" > \"$LFS/lfs-value\""}, false});
     alfs::runner::BuildOptions trailing_lfs_options;
+    trailing_lfs_options.allow_file_urls = true; // local fixtures
     trailing_lfs_options.rootfs_dir = fs::path(trailing_lfs_rootfs.string() + "/");
     trailing_lfs_options.sources_dir = trailing_lfs_rootfs / "sources";
     trailing_lfs_options.log_dir = trailing_lfs_root / "logs";
@@ -1595,6 +1660,7 @@ int main()
     auto chroot_plan = make_plan(chroot_package);
     chroot_plan.chroot_setup_commands = {"printf setup >> /chroot-order"};
     alfs::runner::BuildOptions chroot_options;
+    chroot_options.allow_file_urls = true; // local fixtures
     chroot_options.rootfs_dir = chroot_rootfs;
     chroot_options.sources_dir = chroot_rootfs / "sources";
     chroot_options.log_dir = chroot_root / "logs";
@@ -1635,6 +1701,7 @@ int main()
     la_cleanup_package.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
     const auto la_cleanup_plan = make_plan(la_cleanup_package);
     alfs::runner::BuildOptions la_cleanup_options;
+    la_cleanup_options.allow_file_urls = true; // local fixtures
     la_cleanup_options.rootfs_dir = la_cleanup_rootfs;
     la_cleanup_options.sources_dir = la_cleanup_rootfs / "sources";
     la_cleanup_options.log_dir = la_cleanup_root / "logs";
@@ -1702,6 +1769,7 @@ int main()
                              unprivileged_profile_consumer})
         profile_plan.nodes.emplace(node.node_id, node);
     alfs::runner::BuildOptions profile_options;
+    profile_options.allow_file_urls = true; // local fixtures
     profile_options.rootfs_dir = profile_rootfs;
     profile_options.sources_dir = profile_rootfs / "sources";
     profile_options.log_dir = profile_root / "logs";
@@ -1728,6 +1796,7 @@ int main()
     dry_run_plan.bootstrap_layout_commands = {"mkdir -pv $LFS/tools"};
     dry_run_plan.chroot_setup_commands = {"mkdir -pv /etc"};
     alfs::runner::BuildOptions dry_run_options;
+    dry_run_options.allow_file_urls = true; // local fixtures
     dry_run_options.rootfs_dir = dry_run_root / "rootfs";
     dry_run_options.sources_dir = dry_run_options.rootfs_dir / "sources";
     dry_run_options.log_dir = dry_run_root / "logs";
@@ -1882,6 +1951,7 @@ int main()
 
     const auto continuous_plan = make_plan(continuous_package);
     alfs::runner::BuildOptions continuous_options;
+    continuous_options.allow_file_urls = true; // local fixtures
     continuous_options.rootfs_dir = continuous_rootfs;
     continuous_options.sources_dir = continuous_sources;
     continuous_options.log_dir = continuous_root / "logs";
@@ -2386,6 +2456,7 @@ int main()
     kept_package.steps.push_back(
         {alfs::core::CommandRole::Build, {"printf 'built\\n' > built.o"}, false});
     alfs::runner::BuildOptions keep_options;
+    keep_options.allow_file_urls = true; // local fixtures
     keep_options.keep_build_trees = {"LINUX", "missing-package"};
     std::ostringstream keep_errors;
     std::streambuf *original_errors = std::cerr.rdbuf(keep_errors.rdbuf());
@@ -2404,6 +2475,7 @@ int main()
             "Unrelated module links should stay unchanged");
 
     alfs::runner::BuildOptions kernel_dry_run_options;
+    kernel_dry_run_options.allow_file_urls = true; // local fixtures
     kernel_dry_run_options.rootfs_dir = temp_root / "kernel-dry-run" / "rootfs";
     kernel_dry_run_options.sources_dir = kernel_dry_run_options.rootfs_dir / "sources";
     kernel_dry_run_options.log_dir = temp_root / "kernel-dry-run" / "logs";
@@ -2536,6 +2608,7 @@ int main()
     optimization_plan.nodes.emplace(optimized_package.node_id, optimized_package);
 
     alfs::runner::BuildOptions optimization_options;
+    optimization_options.allow_file_urls = true; // local fixtures
     optimization_options.cflags = "-O3 -pipe -march=native";
     optimization_options.cxxflags = "-O3 -pipe -march=native";
     optimization_options.ldflags = "-Wl,-O1,--as-needed";
@@ -2555,6 +2628,7 @@ int main()
     test_package_job_environment(temp_root);
     test_build_tree_placement(temp_root);
     test_mirror_redirect_retries(temp_root);
+    test_download_schemes(temp_root);
     test_rejected_download_content(temp_root);
 
     fs::remove_all(temp_root);
