@@ -5,60 +5,60 @@ add_compile_options(-UNDEBUG)
 add_compile_options(-Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
 add_executable(test_resolver test_resolver.cpp)
-target_link_libraries(test_resolver PRIVATE alfs_core)
+target_link_libraries(test_resolver PRIVATE alfs_runner)
 add_test(NAME DependencyResolverTest COMMAND test_resolver)
 
 add_executable(test_config test_config.cpp)
-target_link_libraries(test_config PRIVATE alfs_core)
+target_link_libraries(test_config PRIVATE alfs_runner)
 target_compile_definitions(test_config PRIVATE ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME ConfigTest COMMAND test_config)
 
 add_executable(test_book_refs test_book_refs.cpp)
-target_link_libraries(test_book_refs PRIVATE alfs_core)
+target_link_libraries(test_book_refs PRIVATE alfs_runner)
 add_test(NAME BookRefsTest COMMAND test_book_refs)
 
 add_executable(test_book_order test_book_order.cpp)
-target_link_libraries(test_book_order PRIVATE alfs_core)
+target_link_libraries(test_book_order PRIVATE alfs_runner)
 add_test(NAME BookOrderTest COMMAND test_book_order)
 
 add_executable(test_command_markup test_command_markup.cpp)
-target_link_libraries(test_command_markup PRIVATE alfs_core)
+target_link_libraries(test_command_markup PRIVATE alfs_runner)
 add_test(NAME CommandMarkupTest COMMAND test_command_markup)
 
 add_executable(test_host_requirements test_host_requirements.cpp)
-target_link_libraries(test_host_requirements PRIVATE alfs_core)
+target_link_libraries(test_host_requirements PRIVATE alfs_runner)
 add_test(NAME HostRequirementsTest COMMAND test_host_requirements)
 
 add_executable(test_bootstrap test_bootstrap.cpp)
-target_link_libraries(test_bootstrap PRIVATE alfs_core)
+target_link_libraries(test_bootstrap PRIVATE alfs_runner)
 add_test(NAME BookBootstrapTest COMMAND test_bootstrap)
 
 add_executable(test_source_lifecycle test_source_lifecycle.cpp)
-target_link_libraries(test_source_lifecycle PRIVATE alfs_core)
+target_link_libraries(test_source_lifecycle PRIVATE alfs_runner)
 add_test(NAME SourceArtifactLifecycleTest COMMAND test_source_lifecycle)
 
 add_executable(test_artifact test_artifact.cpp)
-target_link_libraries(test_artifact PRIVATE alfs_core)
+target_link_libraries(test_artifact PRIVATE alfs_runner)
 add_test(NAME ArtifactExportTest COMMAND test_artifact)
 
 add_executable(test_resume test_resume.cpp)
-target_link_libraries(test_resume PRIVATE alfs_core)
+target_link_libraries(test_resume PRIVATE alfs_runner)
 add_test(NAME BuildResumeTest COMMAND test_resume)
 
 add_executable(test_status test_status.cpp)
-target_link_libraries(test_status PRIVATE alfs_core)
+target_link_libraries(test_status PRIVATE alfs_runner)
 add_test(NAME BuildStatusTest COMMAND test_status)
 
 add_executable(test_report test_report.cpp)
-target_link_libraries(test_report PRIVATE alfs_core)
+target_link_libraries(test_report PRIVATE alfs_runner)
 add_test(NAME BuildReportTest COMMAND test_report)
 
 add_executable(test_progress test_progress.cpp)
-target_link_libraries(test_progress PRIVATE alfs_core)
+target_link_libraries(test_progress PRIVATE alfs_runner)
 add_test(NAME BuildProgressTest COMMAND test_progress)
 
 add_executable(test_sandbox test_sandbox.cpp)
-target_link_libraries(test_sandbox PRIVATE alfs_core)
+target_link_libraries(test_sandbox PRIVATE alfs_runner)
 add_test(NAME SandboxContainmentTest COMMAND test_sandbox)
 
 add_executable(test_tui_state test_tui_state.cpp)
@@ -70,26 +70,26 @@ target_link_libraries(test_value_setting PRIVATE alfs_tui)
 add_test(NAME TuiValueSettingTest COMMAND test_value_setting)
 
 add_executable(test_manifest test_manifest.cpp)
-target_link_libraries(test_manifest PRIVATE alfs_core)
+target_link_libraries(test_manifest PRIVATE alfs_runner)
 target_compile_definitions(test_manifest PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_test(NAME PackageManifestTest COMMAND test_manifest)
 
 add_executable(test_package_export test_package_export.cpp)
-target_link_libraries(test_package_export PRIVATE alfs_core)
+target_link_libraries(test_package_export PRIVATE alfs_runner)
 target_compile_definitions(test_package_export PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_test(NAME PackageExportTest COMMAND test_package_export)
 
 add_executable(test_prefetch test_prefetch.cpp)
-target_link_libraries(test_prefetch PRIVATE alfs_core)
+target_link_libraries(test_prefetch PRIVATE alfs_runner)
 target_compile_definitions(test_prefetch PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_test(NAME SourcePrefetcherTest COMMAND test_prefetch)
 
 add_executable(test_package_removal test_package_removal.cpp)
-target_link_libraries(test_package_removal PRIVATE alfs_core)
+target_link_libraries(test_package_removal PRIVATE alfs_runner)
 add_test(NAME PackageRemovalTest COMMAND test_package_removal)
 
 add_executable(test_installed_db test_installed_db.cpp)
-target_link_libraries(test_installed_db PRIVATE alfs_core)
+target_link_libraries(test_installed_db PRIVATE alfs_runner)
 target_compile_definitions(test_installed_db PRIVATE
     ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>"
     ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -97,46 +97,46 @@ add_dependencies(test_installed_db alfs-builder)
 add_test(NAME InstalledDatabaseTest COMMAND test_installed_db)
 
 add_executable(test_image test_image.cpp)
-target_link_libraries(test_image PRIVATE alfs_core)
+target_link_libraries(test_image PRIVATE alfs_runner)
 target_compile_definitions(test_image PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_dependencies(test_image alfs-builder)
 add_test(NAME ImageBuilderTest COMMAND test_image)
 
 add_executable(test_optional_flags test_optional_flags.cpp)
-target_link_libraries(test_optional_flags PRIVATE alfs_core)
+target_link_libraries(test_optional_flags PRIVATE alfs_runner)
 target_compile_definitions(test_optional_flags PRIVATE ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME OptionalFlagsTest COMMAND test_optional_flags)
 
 add_executable(test_kernel_firmware test_kernel_firmware.cpp)
-target_link_libraries(test_kernel_firmware PRIVATE alfs_core)
+target_link_libraries(test_kernel_firmware PRIVATE alfs_runner)
 add_test(NAME KernelFirmwareTest COMMAND test_kernel_firmware)
 
 add_executable(test_overlay_tracking test_overlay_tracking.cpp)
-target_link_libraries(test_overlay_tracking PRIVATE alfs_core)
+target_link_libraries(test_overlay_tracking PRIVATE alfs_runner)
 add_test(NAME OverlayTrackingTest COMMAND test_overlay_tracking)
 
 add_executable(test_host_tools test_host_tools.cpp)
-target_link_libraries(test_host_tools PRIVATE alfs_core)
+target_link_libraries(test_host_tools PRIVATE alfs_runner)
 add_test(NAME HostToolsTest COMMAND test_host_tools)
 
 add_executable(test_host_resources test_host_resources.cpp)
-target_link_libraries(test_host_resources PRIVATE alfs_core)
+target_link_libraries(test_host_resources PRIVATE alfs_runner)
 add_test(NAME HostResourcesTest COMMAND test_host_resources)
 
 add_executable(test_build_tree_placement test_build_tree_placement.cpp)
-target_link_libraries(test_build_tree_placement PRIVATE alfs_core)
+target_link_libraries(test_build_tree_placement PRIVATE alfs_runner)
 add_test(NAME BuildTreePlacementTest COMMAND test_build_tree_placement)
 
 add_executable(test_rootfs_deploy test_rootfs_deploy.cpp)
-target_link_libraries(test_rootfs_deploy PRIVATE alfs_core)
+target_link_libraries(test_rootfs_deploy PRIVATE alfs_runner)
 add_test(NAME RootfsDeployTest COMMAND test_rootfs_deploy)
 
 add_executable(test_archive_io test_archive_io.cpp)
-target_link_libraries(test_archive_io PRIVATE alfs_core)
+target_link_libraries(test_archive_io PRIVATE alfs_runner)
 add_test(NAME ArchiveIOTest COMMAND test_archive_io)
 
 add_executable(test_disk_image test_disk_image.cpp)
-target_link_libraries(test_disk_image PRIVATE alfs_core)
+target_link_libraries(test_disk_image PRIVATE alfs_runner)
 add_test(NAME DiskImageTest COMMAND test_disk_image)
 
 add_executable(test_chown_shim test_chown_shim.cpp)
@@ -152,12 +152,12 @@ target_compile_definitions(test_command_spec PRIVATE ALFS_BUILDER_PATH="$<TARGET
 add_test(NAME CommandSpecTest COMMAND test_command_spec)
 
 add_executable(test_job_runner test_job_runner.cpp)
-target_link_libraries(test_job_runner PRIVATE alfs_core)
+target_link_libraries(test_job_runner PRIVATE alfs_runner)
 target_compile_definitions(test_job_runner PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_test(NAME JobRunnerTest COMMAND test_job_runner)
 
 add_executable(test_plan_inputs test_plan_inputs.cpp)
-target_link_libraries(test_plan_inputs PRIVATE alfs_core)
+target_link_libraries(test_plan_inputs PRIVATE alfs_runner)
 add_test(NAME PlanInputsTest COMMAND test_plan_inputs)
 
 add_executable(test_build_monitor test_build_monitor.cpp)
@@ -201,16 +201,16 @@ target_link_libraries(test_workflow PRIVATE alfs_tui)
 add_test(NAME WorkflowTest COMMAND test_workflow)
 
 add_executable(test_accounts test_accounts.cpp)
-target_link_libraries(test_accounts PRIVATE alfs_core alfs_tui ${ALFS_CRYPT_LIBRARY})
+target_link_libraries(test_accounts PRIVATE alfs_runner alfs_tui ${ALFS_CRYPT_LIBRARY})
 target_compile_definitions(test_accounts PRIVATE ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME AccountsTest COMMAND test_accounts)
 
 add_executable(test_kernel_version test_kernel_version.cpp)
-target_link_libraries(test_kernel_version PRIVATE alfs_core)
+target_link_libraries(test_kernel_version PRIVATE alfs_runner)
 add_test(NAME KernelVersionTest COMMAND test_kernel_version)
 
 add_executable(test_blfs_overlay test_blfs_overlay.cpp)
-target_link_libraries(test_blfs_overlay PRIVATE alfs_core)
+target_link_libraries(test_blfs_overlay PRIVATE alfs_runner)
 add_test(NAME BlfsOverlayTest COMMAND test_blfs_overlay)
 
 add_executable(test_log_viewer test_log_viewer.cpp)
@@ -218,11 +218,11 @@ target_link_libraries(test_log_viewer PRIVATE alfs_tui)
 add_test(NAME LogViewerTest COMMAND test_log_viewer)
 
 add_executable(test_subprocess test_subprocess.cpp)
-target_link_libraries(test_subprocess PRIVATE alfs_core)
+target_link_libraries(test_subprocess PRIVATE alfs_runner)
 add_test(NAME SubprocessTest COMMAND test_subprocess)
 
 add_executable(test_shell_text test_shell_text.cpp)
-target_link_libraries(test_shell_text PRIVATE alfs_core)
+target_link_libraries(test_shell_text PRIVATE alfs_runner)
 add_test(NAME ShellTextTest COMMAND test_shell_text)
 
 # A test that runs alfs-builder must never run a stale one: every target that

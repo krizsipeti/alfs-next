@@ -55,7 +55,9 @@ set_target_properties(alfs_chown_shim PROPERTIES
 target_compile_options(alfs_chown_shim PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(alfs_chown_shim PRIVATE ${CMAKE_DL_LIBS})
 
-# --- 4. Core Engine Library ---
+# --- 4. Engine Libraries ---
+# One static library per layer, so the documented direction
+# core <- parser <- runner <- tui/cli is enforced by the linker.
 add_library(alfs_core STATIC
     src/core/Config.cpp
     src/core/ConfigSave.cpp
@@ -71,6 +73,27 @@ add_library(alfs_core STATIC
     src/core/PlanInputs.cpp
     src/core/Accounts.cpp
     src/core/KernelVersion.cpp
+)
+target_include_directories(alfs_core PUBLIC include)
+# crypt.h may live outside the default include path (libxcrypt in its own prefix);
+# PUBLIC because the tests include it too.
+target_include_directories(alfs_core PUBLIC ${ALFS_CRYPT_INCLUDE_DIR})
+target_link_libraries(alfs_core
+    PUBLIC
+        nlohmann_json
+        Threads::Threads
+    PRIVATE
+        tomlplusplus
+        OpenSSL::Crypto
+        ${ALFS_CRYPT_LIBRARY}
+)
+target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_definitions(alfs_core PRIVATE
+    # Where locate_rules_file() looks for rules/*.toml outside the working directory.
+    ALFS_DATA_DIR="${CMAKE_INSTALL_FULL_DATADIR}/alfs-next"
+    ALFS_SOURCE_TREE_DIR="${CMAKE_SOURCE_DIR}")
+
+add_library(alfs_parser STATIC
     src/parser/EntityResolver.cpp
     src/parser/BookFetcher.cpp
     src/parser/BookRefs.cpp
@@ -97,6 +120,21 @@ add_library(alfs_core STATIC
     src/parser/CommandMarkup.cpp
     src/parser/BookArtifactHelpers.cpp
     src/parser/BootstrapSetup.cpp
+)
+target_link_libraries(alfs_parser
+    PUBLIC
+        alfs_core
+        pugixml::pugixml
+    PRIVATE
+        tomlplusplus
+)
+target_compile_options(alfs_parser PRIVATE -Wall -Wextra -Wpedantic)
+# The fallback end of a book's copyright years. string(TIMESTAMP) honors
+# SOURCE_DATE_EPOCH, so a reproducible build gets a fixed year (not __DATE__).
+string(TIMESTAMP ALFS_BUILD_YEAR "%Y" UTC)
+target_compile_definitions(alfs_parser PRIVATE ALFS_BUILD_YEAR="${ALFS_BUILD_YEAR}")
+
+add_library(alfs_runner STATIC
     src/runner/NamespaceJail.cpp
     src/runner/Optimization.cpp
     src/runner/BuildStatus.cpp
@@ -149,43 +187,25 @@ add_library(alfs_core STATIC
     src/runner/AccountSetup.cpp
     src/runner/KernelRelease.cpp
 )
-
-target_include_directories(alfs_core PUBLIC include)
-
-target_link_libraries(alfs_core
+target_link_libraries(alfs_runner
     PUBLIC
-        pugixml::pugixml
-        nlohmann_json
+        alfs_parser
+    PRIVATE
         tomlplusplus
-        CLI11
         OpenSSL::Crypto
         CURL::libcurl
-        Threads::Threads
-    PRIVATE
         alfs_archive
-        ${ALFS_CRYPT_LIBRARY}
 )
-
-# crypt.h may live outside the default include path (libxcrypt in its own prefix);
-# PUBLIC because the tests include it too.
-target_include_directories(alfs_core PUBLIC ${ALFS_CRYPT_INCLUDE_DIR})
-target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
-# The fallback end of a book's copyright years. string(TIMESTAMP) honors
-# SOURCE_DATE_EPOCH, so a reproducible build gets a fixed year (not __DATE__).
-string(TIMESTAMP ALFS_BUILD_YEAR "%Y" UTC)
-target_compile_definitions(alfs_core PRIVATE
-    ALFS_BUILD_YEAR="${ALFS_BUILD_YEAR}"
+target_compile_options(alfs_runner PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_definitions(alfs_runner PRIVATE
     ALFS_CHOWN_SHIM_BUILD_PATH="$<TARGET_FILE:alfs_chown_shim>"
-    ALFS_CHOWN_SHIM_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/libalfs_chown_shim.so"
-    # Where locate_rules_file() looks for rules/*.toml outside the working directory.
-    ALFS_DATA_DIR="${CMAKE_INSTALL_FULL_DATADIR}/alfs-next"
-    ALFS_SOURCE_TREE_DIR="${CMAKE_SOURCE_DIR}")
-add_dependencies(alfs_core alfs_chown_shim)
+    ALFS_CHOWN_SHIM_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/libalfs_chown_shim.so")
+add_dependencies(alfs_runner alfs_chown_shim)
 if(TARGET alfs_bwrap)
-    target_compile_definitions(alfs_core PRIVATE
+    target_compile_definitions(alfs_runner PRIVATE
         ALFS_BWRAP_BUILD_PATH="$<TARGET_FILE:alfs_bwrap>"
         ALFS_BWRAP_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/bwrap")
-    add_dependencies(alfs_core alfs_bwrap)
+    add_dependencies(alfs_runner alfs_bwrap)
 endif()
 
 # --- 5. Terminal User Interface Library ---
@@ -229,7 +249,7 @@ add_library(alfs_tui STATIC
 )
 target_include_directories(alfs_tui PUBLIC include)
 target_link_libraries(alfs_tui
-    PUBLIC alfs_core
+    PUBLIC alfs_runner
     PRIVATE ftxui::screen ftxui::dom ftxui::component
 )
 target_compile_options(alfs_tui PRIVATE -Wall -Wextra -Wpedantic)
@@ -258,7 +278,7 @@ add_executable(alfs-builder
     src/cli/SpecOptions.cpp
     src/cli/StatusCommand.cpp
 )
-target_link_libraries(alfs-builder PRIVATE alfs_core alfs_tui)
+target_link_libraries(alfs-builder PRIVATE alfs_runner alfs_tui CLI11)
 target_compile_options(alfs-builder PRIVATE -Wall -Wextra -Wpedantic)
 
 install(TARGETS alfs-builder RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
