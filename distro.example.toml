@@ -155,6 +155,19 @@ esp_size_mb = 256
 generate_initramfs = true
 kernel_cmdline = "rw quiet"
 
+# Kernel firmware (CONFIG_EXTRA_FIRMWARE) comes from one revision of
+# linux-firmware and of Intel's microcode repository. Leave the revisions out
+# to use the newest release, looked up at each build; a tag pins a release, a
+# branch follows its newest commit. `alfs-builder menu` lists them under
+# Kernel & Storage. [firmware.sha256] gives the SHA-256 a file must have;
+# otherwise the digest recorded at its first download in
+# <source_cache_dir>/firmware/<revision>/SHA256SUMS is checked.
+# [firmware]
+# revision = "20261124"
+# intel_microcode_revision = "microcode-20261110"
+# [firmware.sha256]
+# "amd-ucode/microcode_amd_fam19h.bin" = "<64 hexadecimal digits>"
+
 # Optional URL prefix rewrites applied before a source artifact is downloaded.
 # Keys are canonical URL prefixes from the book, values are replacement prefixes.
 # Mirrors are tried first and the original upstream URL is used automatically

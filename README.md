@@ -1337,21 +1337,51 @@ When a kernel `.config` is configured (or present in the build), the build
 automatically detects `CONFIG_EXTRA_FIRMWARE` and
 `CONFIG_EXTRA_FIRMWARE_DIR` before `ch-bootable-kernel` and stages the declared
 blobs into the rootfs on the host (never inside the network-isolated sandbox).
-Missing blobs are fetched from official upstream repositories —
-`intel-ucode/...` blobs prefer Intel’s raw microcode repository at
-`https://raw.githubusercontent.com/intel/Intel-Linux-Processor-Microcode-Data-Files/main/<rel_path>`
-and fall back to
-`https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/<rel_path>`;
-all other blobs prefer the same kernel.org linux-firmware raw endpoint and fall
-back to `https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/<rel_path>`.
-Downloads are cached under `<source_cache_dir>/firmware/<rel_path>` with
-atomic temp-file plus rename writes, refusing zero-byte downloads. Cached blobs are copied into the target
-rootfs with mode `0644` (mapping `/lib/firmware` to `usr/lib/firmware` when
-`lib -> usr/lib`), and dry runs log `[DRY-RUN FIRMWARE] Would ensure ...`
-without downloading or writing files. If a blob cannot be fetched from any
-upstream, the build fails with the attempted URLs; clear
-`CONFIG_EXTRA_FIRMWARE` in the kernel `.config` when the blob is not
-redistributable.
+Blobs come from one revision of the official upstream repositories:
+`intel-ucode/...` blobs from Intel’s microcode repository at
+`https://raw.githubusercontent.com/intel/Intel-Linux-Processor-Microcode-Data-Files/<revision>/<rel_path>`,
+all other blobs from
+`https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/<rel_path>?h=<tag>`
+(`?id=<commit>` for a commit), falling back to
+`https://gitlab.com/kernel-firmware/linux-firmware/-/raw/<revision>/<rel_path>`.
+By default each build uses the newest release, which it looks up with
+`git ls-remote` (linux-firmware tags are `YYYYMMDD`, Intel's
+`microcode-YYYYMMDD`) and prints, for example
+`[FIRMWARE] linux-firmware newest release 20261124`. `[firmware]` in
+`distro.toml` picks another revision: a tag pins that release, a branch such as
+`main` is resolved to its newest commit at each build (and its files are
+cached and checked per commit), and a full commit hash is used as written.
+`alfs-builder menu` sets both under Settings -> Kernel & Storage -> Kernel
+Firmware, where Enter lists the releases and branches of the repository, like
+the book revision picker. Offline, the build uses the newest release already
+in the cache, or the built-in `20261124` / `microcode-20261110`, and a
+configured revision as written. `[firmware.sha256]` can give the SHA-256 a
+file must have:
+
+```toml
+[firmware]
+revision = "20250101"                        # pin a linux-firmware release
+intel_microcode_revision = "main"            # follow Intel's main branch
+
+[firmware.sha256]
+"amd-ucode/microcode_amd_fam19h.bin" = "<64 hexadecimal digits>"
+```
+
+With a source cache, downloads are kept under
+`<source_cache_dir>/firmware/<tag or commit>/<rel_path>` (atomic temp-file plus rename
+writes, refusing zero-byte downloads), and the SHA-256 of each file is
+recorded in the `SHA256SUMS` file of that directory at its first download.
+Later a cached copy that differs from that digest (or from
+`[firmware.sha256]`, which wins) is fetched again, and a download that
+differs stops the build: a release tag or commit does not change, so the file
+is not the one it should be. Without a source cache only `[firmware.sha256]` can be
+checked. Verified blobs are copied into the target rootfs with mode `0644`
+(mapping `/lib/firmware` to `usr/lib/firmware` when `lib -> usr/lib`), a
+staged copy that differs from the verified file is replaced, and dry runs log
+`[DRY-RUN FIRMWARE] Would ensure ...` without downloading or writing files. If
+a blob cannot be fetched from any upstream, the build fails with the attempted
+URLs; clear `CONFIG_EXTRA_FIRMWARE` in the kernel `.config` when the blob is
+not redistributable.
 
 Use `--resume` to checkpoint a successful host requirements check, completed
 Chapter 4 setup, Chapter 7 chroot setup, Chapters 9–10 system configuration,

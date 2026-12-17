@@ -1,15 +1,20 @@
 #include "alfs/runner/KernelFirmware.hpp"
 
 #include "alfs/runner/HttpDownload.hpp"
+#include "alfs/runner/PackageManifest.hpp"
 
 #include <cstdlib>
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cerrno>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -29,15 +34,15 @@ namespace
 constexpr std::string_view kDefaultFirmwareDir = "/lib/firmware";
 /// @brief Number of seconds a download may spend establishing a connection.
 constexpr long kConnectTimeoutSeconds = 30;
-/// @brief Intel's official microcode release repository (raw file endpoint).
+/// @brief Intel's official microcode repository (raw file endpoint; the release tag follows).
 constexpr std::string_view kIntelMicrocodeRaw =
-    "https://raw.githubusercontent.com/intel/Intel-Linux-Processor-Microcode-Data-Files/main/";
+    "https://raw.githubusercontent.com/intel/Intel-Linux-Processor-Microcode-Data-Files/";
 /// @brief Official linux-firmware git raw file endpoint.
 constexpr std::string_view kKernelFirmwareRaw =
     "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/";
-/// @brief Official linux-firmware GitLab raw file endpoint.
+/// @brief Official linux-firmware GitLab raw file endpoint (the release tag follows).
 constexpr std::string_view kGitLabFirmwareRaw =
-    "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/";
+    "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/";
 
 /// @brief Validates one firmware blob path strictly against traversal and malformed input.
 ///
@@ -523,16 +528,27 @@ ExtraFirmwareConfig parse_extra_firmware_config(const std::filesystem::path &con
 
 /// @brief Resolves official upstream download candidates for one firmware blob.
 ///
+/// @details Every URL names the release tag of @p firmware, so all of them
+/// serve the same file: `intel-ucode/` files come from Intel's microcode
+/// repository, the others from kernel.org and then its GitLab mirror.
+///
 /// @param rel_path Firmware blob path relative to the firmware directory.
-/// @return Two candidate URLs ordered by download priority.
-/// @throws None.
-std::vector<std::string> candidate_firmware_urls(std::string_view rel_path)
+/// @param firmware Release tags to fetch from.
+/// @return Candidate URLs ordered by download priority.
+/// @throws std::bad_alloc If the strings cannot be allocated.
+std::vector<std::string> candidate_firmware_urls(std::string_view rel_path,
+                                                 const core::FirmwareSettings &firmware)
 {
     const std::string relative(rel_path);
     if (rel_path.starts_with("intel-ucode/"))
-        return {std::string(kIntelMicrocodeRaw) + relative,
-                std::string(kKernelFirmwareRaw) + relative};
-    return {std::string(kKernelFirmwareRaw) + relative, std::string(kGitLabFirmwareRaw) + relative};
+        return {std::string(kIntelMicrocodeRaw) + firmware.effective_intel_microcode_revision() +
+                "/" + relative};
+    const std::string revision = firmware.effective_revision();
+    // cgit names a tag or branch with h=, a commit with id=.
+    const bool commit = revision.size() == 40 && std::ranges::all_of(revision, [](unsigned char ch)
+                                                                     { return std::isxdigit(ch) != 0; });
+    return {std::string(kKernelFirmwareRaw) + relative + (commit ? "?id=" : "?h=") + revision,
+            std::string(kGitLabFirmwareRaw) + revision + "/" + relative};
 }
 
 /// @brief Resolves the host destination path for one firmware blob under the rootfs.
@@ -607,12 +623,213 @@ std::filesystem::path resolve_firmware_destination(const std::filesystem::path &
     return destination;
 }
 
-/// @brief Ensures every configured firmware blob is cached and staged into the rootfs.
+namespace
+{
+/// @brief Name of the digest list kept in each revision directory of the firmware cache.
+constexpr std::string_view kFirmwareDigestFile = "SHA256SUMS";
+
+/// @brief Tells whether a path is a regular file with content.
+/// @param path Candidate file.
+/// @return True for a non-empty regular file.
+/// @throws None.
+bool is_non_empty_file(const std::filesystem::path &path)
+{
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error) || error)
+        return false;
+    const auto size = std::filesystem::file_size(path, error);
+    return !error && size > 0;
+}
+
+/// @brief Returns the release tag a firmware file is fetched from.
+/// @param entry Firmware path relative to the firmware directory.
+/// @param firmware `[firmware]` settings.
+/// @return The Intel microcode tag for `intel-ucode/`, otherwise the linux-firmware tag.
+/// @throws std::bad_alloc If the string cannot be allocated.
+std::string firmware_revision_for(std::string_view entry, const core::FirmwareSettings &firmware)
+{
+    return entry.starts_with("intel-ucode/") ? firmware.effective_intel_microcode_revision()
+                                             : firmware.effective_revision();
+}
+
+/// @brief Reads a `SHA256SUMS` list (`<digest>  <path>` lines); malformed lines are skipped.
+/// @param path List file; a missing file is an empty list.
+/// @return Recorded digests by firmware path.
+/// @throws std::bad_alloc If memory runs out.
+std::map<std::string, std::string> load_firmware_digests(const std::filesystem::path &path)
+{
+    std::map<std::string, std::string> digests;
+    std::ifstream input(path);
+    std::string line;
+    while (std::getline(input, line))
+    {
+        if (line.size() > 66 && line.compare(64, 2, "  ") == 0 &&
+            core::is_sha256_hex(std::string_view(line).substr(0, 64)))
+            digests.insert_or_assign(line.substr(66), line.substr(0, 64));
+    }
+    return digests;
+}
+
+/// @brief Replaces a `SHA256SUMS` list atomically.
+/// @param path List file.
+/// @param digests Digests by firmware path.
+/// @throws std::runtime_error If the list cannot be written or renamed into place.
+void save_firmware_digests(const std::filesystem::path &path,
+                           const std::map<std::string, std::string> &digests)
+{
+    const std::filesystem::path temporary_path = unique_temporary_path(path);
+    {
+        std::ofstream output(temporary_path, std::ios::trunc);
+        for (const auto &[entry, digest] : digests)
+            output << digest << "  " << entry << '\n';
+        output.close();
+        if (!output)
+        {
+            remove_if_present(temporary_path);
+            throw std::runtime_error("Unable to write firmware digests to " + path.string());
+        }
+    }
+    std::error_code error;
+    std::filesystem::rename(temporary_path, path, error);
+    if (error)
+    {
+        remove_if_present(temporary_path);
+        throw std::runtime_error("Unable to save firmware digests to " + path.string() + ": " +
+                                 error.message());
+    }
+}
+
+/// @brief Describes a firmware file whose SHA-256 differs from the expected one.
+/// @param entry Firmware path.
+/// @param revision Release tag it was fetched from.
+/// @param actual Digest of the downloaded file.
+/// @param expected Expected digest.
+/// @param origin Where the expected digest comes from.
+/// @return Error message with the way out.
+/// @throws std::bad_alloc If the string cannot be allocated.
+std::string firmware_digest_mismatch(std::string_view entry, std::string_view revision,
+                                     std::string_view actual, std::string_view expected,
+                                     std::string_view origin)
+{
+    return "Firmware '" + std::string(entry) + "' of release " + std::string(revision) +
+           " has SHA-256 " + std::string(actual) + ", but " + std::string(expected) +
+           " was expected (" + std::string(origin) +
+           "). A release tag does not change, so the download is not the file it should be; "
+           "check the network or the mirror, or pick another release in [firmware].";
+}
+
+/// @brief Fetches a firmware file into a temporary file, checks it, and stages it.
+/// @details Used without a source cache: only a `[firmware.sha256]` digest can be checked.
+/// @param entry Firmware path.
+/// @param urls Candidate URLs.
+/// @param destination Rootfs destination.
+/// @param options Staging options.
+/// @throws std::runtime_error If no URL works, the digest differs, or staging fails.
+void stage_without_cache(const std::string &entry, const std::vector<std::string> &urls,
+                         const std::filesystem::path &destination,
+                         const FirmwareStagingOptions &options)
+{
+    const auto configured = options.firmware.sha256.find(entry);
+    const bool has_configured = configured != options.firmware.sha256.end();
+    if (is_non_empty_file(destination) &&
+        (!has_configured || compute_file_sha256(destination) == configured->second))
+        return;
+    // A private mkdtemp directory: a predictable name in /tmp could be a
+    // link another user planted.
+    const PrivateTemporaryDirectory temporary_directory;
+    const TemporaryFirmwareFile temporary_file(temporary_directory.path / "firmware");
+    if (!fetch_firmware_candidates(urls, temporary_file.path, options.downloader))
+        throw std::runtime_error(firmware_fetch_failure_message(entry, urls));
+    if (has_configured)
+    {
+        const std::string digest = compute_file_sha256(temporary_file.path);
+        if (digest != configured->second)
+            throw std::runtime_error(firmware_digest_mismatch(
+                entry, firmware_revision_for(entry, options.firmware), digest,
+                configured->second, "[firmware.sha256] in distro.toml"));
+    }
+    stage_from_cache(temporary_file.path, destination, entry);
+}
+
+/// @brief Makes sure the cache holds a verified copy of one firmware file.
+/// @details The file lives in `<cache>/firmware/<release>/`, next to a
+/// `SHA256SUMS` list. A `[firmware.sha256]` digest is checked first; otherwise
+/// the digest recorded at the first download is. A cached copy that does not
+/// match is fetched again; a download that does not match stops the build.
+/// @param entry Firmware path.
+/// @param urls Candidate URLs.
+/// @param options Staging options with a source cache.
+/// @return Cached file and its digest.
+/// @throws std::runtime_error If no URL works, the digest differs, or the list cannot be saved.
+std::pair<std::filesystem::path, std::string>
+verified_cache_entry(const std::string &entry, const std::vector<std::string> &urls,
+                     const FirmwareStagingOptions &options)
+{
+    const std::string revision = firmware_revision_for(entry, options.firmware);
+    const std::filesystem::path revision_dir = options.source_cache_dir / "firmware" / revision;
+    const std::filesystem::path cache_path = revision_dir / std::filesystem::path(entry);
+    const std::filesystem::path digest_path = revision_dir / kFirmwareDigestFile;
+
+    std::map<std::string, std::string> digests = load_firmware_digests(digest_path);
+    const auto recorded = digests.find(entry);
+    const auto configured = options.firmware.sha256.find(entry);
+    std::optional<std::string> expected;
+    std::string origin;
+    if (configured != options.firmware.sha256.end())
+    {
+        expected = configured->second;
+        origin = "[firmware.sha256] in distro.toml";
+    }
+    else if (recorded != digests.end())
+    {
+        expected = recorded->second;
+        origin = "recorded at its first download in " + digest_path.string();
+    }
+
+    std::string digest;
+    if (is_non_empty_file(cache_path))
+    {
+        digest = compute_file_sha256(cache_path);
+        if (expected && digest != *expected)
+        {
+            std::cerr << "[FIRMWARE] Cached " << entry
+                      << " does not match its SHA-256; downloading it again\n";
+            remove_if_present(cache_path);
+            digest.clear();
+        }
+    }
+    if (digest.empty())
+    {
+        if (!fetch_firmware_candidates(urls, cache_path, options.downloader))
+            throw std::runtime_error(firmware_fetch_failure_message(entry, urls));
+        digest = compute_file_sha256(cache_path);
+        if (expected && digest != *expected)
+        {
+            remove_if_present(cache_path);
+            throw std::runtime_error(
+                firmware_digest_mismatch(entry, revision, digest, *expected, origin));
+        }
+    }
+    if (recorded == digests.end() || recorded->second != digest)
+    {
+        digests.insert_or_assign(entry, digest);
+        save_firmware_digests(digest_path, digests);
+    }
+    return {cache_path, digest};
+}
+} // namespace
+
+/// @brief Ensures every configured firmware blob is cached, verified, and staged into the rootfs.
+///
+/// @details Each file comes from the release tag of `[firmware]`. With a
+/// source cache it is checked against `[firmware.sha256]` or the digest
+/// recorded at its first download, and a staged copy that differs from it is
+/// replaced; without a cache only `[firmware.sha256]` can be checked.
 ///
 /// @param config Parsed firmware directory and blob entries.
-/// @param options Rootfs, cache, dry-run, and downloader settings.
+/// @param options Rootfs, cache, release, dry-run, and downloader settings.
 /// @return None.
-/// @throws std::runtime_error If a blob cannot be fetched, staged, or safely resolved.
+/// @throws std::runtime_error If a blob cannot be fetched, verified, staged, or safely resolved.
 void ensure_kernel_firmware(const ExtraFirmwareConfig &config,
                             const FirmwareStagingOptions &options)
 {
@@ -624,59 +841,26 @@ void ensure_kernel_firmware(const ExtraFirmwareConfig &config,
 
         if (options.dry_run)
         {
-            std::cout << "[DRY-RUN FIRMWARE] Would ensure " << entry << " -> "
+            const std::string &configured = entry.starts_with("intel-ucode/")
+                                                 ? options.firmware.intel_microcode_revision
+                                                 : options.firmware.revision;
+            std::cout << "[DRY-RUN FIRMWARE] Would ensure " << entry << " ("
+                      << (configured.empty() ? std::string("newest release") : configured)
+                      << ") -> "
                       << destination.string() << '\n'
                       << std::flush;
             continue;
         }
 
-        std::error_code status_error;
-        if (std::filesystem::is_regular_file(destination, status_error) && !status_error)
+        const std::vector<std::string> urls = candidate_firmware_urls(entry, options.firmware);
+        if (options.source_cache_dir.empty())
         {
-            std::error_code size_error;
-            const auto existing_size = std::filesystem::file_size(destination, size_error);
-            if (!size_error && existing_size > 0)
-                continue;
+            stage_without_cache(entry, urls, destination, options);
+            continue;
         }
-
-        const bool has_cache = !options.source_cache_dir.empty();
-        std::filesystem::path cache_path;
-        if (has_cache)
-            cache_path = options.source_cache_dir / "firmware" / std::filesystem::path(entry);
-
-        bool cache_hit = false;
-        if (has_cache)
-        {
-            std::error_code cache_error;
-            if (std::filesystem::is_regular_file(cache_path, cache_error) && !cache_error)
-            {
-                std::error_code size_error;
-                const auto cached_size = std::filesystem::file_size(cache_path, size_error);
-                if (!size_error && cached_size > 0)
-                    cache_hit = true;
-            }
-        }
-
-        if (!cache_hit)
-        {
-            const std::vector<std::string> urls = candidate_firmware_urls(entry);
-            if (!has_cache)
-            {
-                // A private mkdtemp directory: a predictable name in /tmp
-                // could be a link another user planted.
-                const PrivateTemporaryDirectory temporary_directory;
-                const TemporaryFirmwareFile temporary_file(temporary_directory.path / "firmware");
-                if (!fetch_firmware_candidates(urls, temporary_file.path, options.downloader))
-                    throw std::runtime_error(firmware_fetch_failure_message(entry, urls));
-
-                stage_from_cache(temporary_file.path, destination, entry);
-                continue;
-            }
-
-            if (!fetch_firmware_candidates(urls, cache_path, options.downloader))
-                throw std::runtime_error(firmware_fetch_failure_message(entry, urls));
-        }
-
+        const auto [cache_path, digest] = verified_cache_entry(entry, urls, options);
+        if (is_non_empty_file(destination) && compute_file_sha256(destination) == digest)
+            continue;
         stage_from_cache(cache_path, destination, entry);
     }
 }

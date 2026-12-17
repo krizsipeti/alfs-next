@@ -1,6 +1,7 @@
 #pragma once
 #include "alfs/core/Accounts.hpp"
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/FirmwareSettings.hpp"
 #include "alfs/runner/BuildTreePlacement.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
@@ -31,6 +32,8 @@ struct BuildOptions
     std::filesystem::path source_cache_dir;
     /// @brief Original URL prefixes mapped to replacement mirror prefixes.
     std::map<std::string, std::string> mirrors;
+    /// @brief Release tags and expected digests of the kernel's built-in firmware (`[firmware]`).
+    core::FirmwareSettings firmware;
     /// @brief Extra download attempts after a transient failure.
     int download_retries = 4;
     /// @brief Seconds a download may spend connecting to a server.

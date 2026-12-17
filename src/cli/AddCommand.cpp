@@ -354,6 +354,7 @@ void configure_build(AddOptions &options, const core::DistroConfig &config,
         build.source_cache_dir = config.source_cache_dir;
     }
     build.mirrors = config.mirrors;
+    build.firmware = config.firmware;
     build.download_retries = config.download_retries;
     build.download_timeout = config.download_timeout;
     // Command-line --keep-build-tree entries add to the configured ones.

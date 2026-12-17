@@ -151,6 +151,7 @@ void ConfigMenu::Session::close_selection_modal()
 {
     show_selection_modal_ = false;
     revision_types_open_ = false;
+    firmware_picker_open_ = false;
     selection_modal_apply_ = {};
     const Component trigger = selection_modal_trigger_;
     selection_modal_trigger_ = nullptr;

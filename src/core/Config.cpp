@@ -111,6 +111,7 @@ const std::map<std::string, std::set<std::string>, std::less<>> &known_config_ke
          {"boot_mode", "esp_size_mb", "format", "generate_initramfs", "kernel_cmdline", "output",
           "size"}},
         {"selection", {"packages"}},
+        {"firmware", {"revision", "intel_microcode_revision", "sha256"}},
     };
     return keys;
 }
@@ -399,6 +400,44 @@ void load_replaceables(const toml::table &replaceables, DistroConfig &cfg)
     }
 }
 
+/// @brief Reads the `[firmware]` table: release tags and expected digests.
+/// @param firmware `[firmware]` table.
+/// @param cfg Configuration to fill.
+/// @throws std::runtime_error If a tag or digest is malformed.
+void load_firmware(const toml::table &firmware, DistroConfig &cfg)
+{
+    read_value(firmware, "firmware", "revision", cfg.firmware.revision);
+    read_value(firmware, "firmware", "intel_microcode_revision",
+               cfg.firmware.intel_microcode_revision);
+    for (const auto &[key, tag] : {std::pair{"revision", &cfg.firmware.revision},
+                                   std::pair{"intel_microcode_revision",
+                                             &cfg.firmware.intel_microcode_revision}})
+    {
+        if (!tag->empty() && !is_valid_firmware_revision(*tag))
+            throw std::runtime_error(std::string("Invalid [firmware].") + key + " '" + *tag +
+                                     "': use a release tag of letters, digits, '.', '_', and '-'");
+    }
+    cfg.firmware.sha256.clear();
+    const toml::node *digests = firmware.get("sha256");
+    if (digests == nullptr)
+        return;
+    const auto *table = digests->as_table();
+    if (table == nullptr)
+        throw std::runtime_error("Invalid [firmware].sha256: expected a table");
+    for (const auto &[path, node] : *table)
+    {
+        const auto digest = node.value<std::string>();
+        if (!digest || !is_sha256_hex(*digest))
+            throw std::runtime_error("Invalid [firmware.sha256] value for '" +
+                                     std::string(path.str()) +
+                                     "': expected 64 hexadecimal digits");
+        std::string lower = *digest;
+        std::ranges::transform(lower, lower.begin(),
+                               [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        cfg.firmware.sha256.insert_or_assign(std::string(path.str()), std::move(lower));
+    }
+}
+
 /// @brief Reads the identity, locale, kernel, and root filesystem keys of `[system]`.
 /// @param system `[system]` table.
 /// @param cfg Configuration to fill, including the `_configured` flags.
@@ -621,6 +660,8 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         load_mirrors(*mirrors, cfg);
     if (const auto *replaceables = tbl["replaceables"].as_table())
         load_replaceables(*replaceables, cfg);
+    if (const auto *firmware = tbl["firmware"].as_table())
+        load_firmware(*firmware, cfg);
     if (const auto *system = tbl["system"].as_table())
     {
         load_system_identity(*system, cfg);

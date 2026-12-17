@@ -1,5 +1,6 @@
 #pragma once
 #include "alfs/core/Accounts.hpp"
+#include "alfs/core/FirmwareSettings.hpp"
 
 #include <cstdint>
 #include <map>
@@ -121,6 +122,9 @@ struct DistroConfig
     /// one key. A value fills every command that uses the placeholder; an
     /// empty value overrides a rules default and keeps those commands out.
     std::map<std::string, std::string> replaceables;
+
+    /// @brief `[firmware]`: release tags and expected digests of the kernel's built-in firmware.
+    FirmwareSettings firmware;
 
     // Local directories
     std::string lfs_dir = "./books/lfs";

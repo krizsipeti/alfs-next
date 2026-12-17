@@ -3,6 +3,7 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/tui/ConfigMenu.hpp"
+#include "alfs/tui/FirmwarePicker.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
 #include "alfs/tui/PlaceholderSettings.hpp"
 #include "alfs/tui/RevisionPicker.hpp"
@@ -366,6 +367,16 @@ private:
     ftxui::Element render_revision_list(ftxui::Element base_ui);
     void start_revision_fetch();
     void finish_revision_fetch(std::size_t book, const std::string &error);
+    ftxui::Component make_firmware_row(runner::FirmwareRepo repo);
+    void open_firmware_picker(runner::FirmwareRepo repo, const ftxui::Component &trigger);
+    void show_firmware_picker(bool keep_selection);
+    void apply_firmware_pick(int index);
+    void open_firmware_custom();
+    void start_firmware_listing(runner::FirmwareRepo repo);
+    void finish_firmware_listing(runner::FirmwareRepo repo,
+                                 std::optional<std::vector<runner::FirmwareRef>> refs,
+                                 const std::string &error);
+    std::string &firmware_revision_value(runner::FirmwareRepo repo);
 
     // Package browser rendering (ConfigMenuBrowser.cpp).
     ftxui::Element render_package_page(std::size_t book_index,
@@ -454,6 +465,8 @@ private:
     bool saved_ = false;
     /// @brief Runs "Fetch now"; declared after screen_ so it is joined first.
     std::jthread revision_fetch_thread_;
+    /// @brief List the branches and tags of linux-firmware and Intel microcode; joined first too.
+    std::array<std::jthread, 2> firmware_listing_threads_;
 
     // Screen state.
     /// @brief The inspector follows the terminal width (shown from 100 columns)
@@ -512,6 +525,16 @@ private:
     std::string kernel_config_ = config_.kernel_config;
     std::string kernel_version_ = config_.kernel_version;
     std::string kernel_headers_ = config_.kernel_headers;
+    /// @brief `[firmware].revision` and `intel_microcode_revision`; empty for the newest release.
+    std::string firmware_revision_ = config_.firmware.revision;
+    std::string intel_microcode_revision_ = config_.firmware.intel_microcode_revision;
+    /// @brief Listing state of linux-firmware (0) and Intel microcode (1).
+    std::array<FirmwareRefState, 2> firmware_refs_{};
+    /// @brief Repository whose revision list is open, its rows, and the row to refocus.
+    runner::FirmwareRepo firmware_picker_repo_ = runner::FirmwareRepo::LinuxFirmware;
+    std::vector<FirmwarePickEntry> firmware_pick_entries_;
+    bool firmware_picker_open_ = false;
+    ftxui::Component firmware_trigger_;
     /// @brief Book directory whose kernel version is cached in book_kernel_version_.
     std::string book_kernel_directory_;
     /// @brief `linux-version` of the base book; empty when unknown.
@@ -715,6 +738,8 @@ private:
     ftxui::Component kernel_config_row_;
     ftxui::Component kernel_version_row_;
     ftxui::Component kernel_headers_row_;
+    ftxui::Component firmware_revision_row_;
+    ftxui::Component intel_microcode_row_;
     ftxui::Component root_device_row_;
     ftxui::Component root_fstype_row_;
     ftxui::Component toggle_rec_;

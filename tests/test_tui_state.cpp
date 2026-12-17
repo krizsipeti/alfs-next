@@ -5,6 +5,7 @@
 #include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
+#include "alfs/tui/FirmwarePicker.hpp"
 #include "alfs/tui/PlaceholderSettings.hpp"
 #include "alfs/tui/RevisionPicker.hpp"
 #include "TestTempDir.hpp"
@@ -94,6 +95,50 @@ void test_placeholder_settings()
     store_placeholder_value(config, rules, "<new-password>", BookSource::BLFS, "s3cret");
     assert(config.replaceables.at("<new-password>") == "s3cret");
 }
+/// @brief Checks the firmware revision list: default, progress, releases, branches, and status.
+void test_firmware_picker()
+{
+    using alfs::runner::FirmwareRef;
+    using alfs::runner::FirmwareRepo;
+    using namespace alfs::tui;
+    FirmwareRefState state;
+    state.loading = true;
+    auto entries = firmware_pick_entries(FirmwareRepo::LinuxFirmware, state);
+    assert(entries.size() == 3);
+    assert(entries[0].action == FirmwarePickAction::Store && entries[0].value.empty());
+    assert(entries[1].action == FirmwarePickAction::None);
+    assert(entries[2].action == FirmwarePickAction::Custom);
+    assert(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "").empty());
+
+    state.loading = false;
+    state.error = "offline";
+    entries = firmware_pick_entries(FirmwareRepo::LinuxFirmware, state);
+    assert(entries[1].action == FirmwarePickAction::Retry &&
+           entries[1].row.find("offline") != std::string::npos);
+
+    state.error.clear();
+    const std::string hash(40, 'a');
+    state.refs = std::vector<FirmwareRef>{{"main", hash, false},
+                                          {"20250101", hash, true},
+                                          {"20261124", hash, true},
+                                          {"other-tag", hash, true}};
+    entries = firmware_pick_entries(FirmwareRepo::LinuxFirmware, state);
+    // Newest release, the releases newest first, the branch, Custom value.
+    assert(entries.size() == 5);
+    assert(entries[0].row.find("now 20261124") != std::string::npos);
+    assert(entries[1].value == "20261124" && entries[2].value == "20250101");
+    assert(entries[3].value == "main" && entries[3].row.find("branch") != std::string::npos);
+    assert(entries[4].action == FirmwarePickAction::Custom);
+    assert(initial_firmware_pick(entries, "") == 0);
+    assert(initial_firmware_pick(entries, "20250101") == 2);
+    assert(initial_firmware_pick(entries, "other-tag") == 4);
+    assert(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "") == "→ 20261124");
+    assert(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "main") == "branch");
+    assert(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, std::string(40, 'b')) ==
+           "commit");
+    assert(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "nope").starts_with("⚠"));
+}
+
 /// @brief Checks the single base-book tab and its LFS <-> MLFS reload.
 ///
 /// @details The first tab lists whichever base book the package list holds;
@@ -545,6 +590,8 @@ int main()
     }
 
     test_placeholder_settings();
+
+    test_firmware_picker();
     std::cout << "All package browser state tests passed!\n";
     return 0;
 }

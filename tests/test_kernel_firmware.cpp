@@ -1,4 +1,6 @@
+#include "alfs/runner/FirmwareRefs.hpp"
 #include "alfs/runner/KernelFirmware.hpp"
+#include "alfs/runner/PackageManifest.hpp"
 #include "TestTempDir.hpp"
 
 #include <chrono>
@@ -258,34 +260,35 @@ void test_candidate_urls()
 {
     const std::vector<std::string> intel =
         alfs::runner::candidate_firmware_urls("intel-ucode/06-3f-02");
-    require(intel.size() == 2, "Intel firmware must expose two candidates.");
-    require(intel[0] == "https://raw.githubusercontent.com/intel/"
-                        "Intel-Linux-Processor-Microcode-Data-Files/main/intel-ucode/06-3f-02",
-            "Intel firmware must prefer the GitHub raw mirror.");
-    require(intel[1] == "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/"
-                        "linux-firmware.git/plain/intel-ucode/06-3f-02",
-            "Intel firmware must fall back to kernel.org.");
+    require(intel == std::vector<std::string>{"https://raw.githubusercontent.com/intel/"
+                                              "Intel-Linux-Processor-Microcode-Data-Files/"
+                                              "microcode-20261110/intel-ucode/06-3f-02"},
+            "Intel firmware must come from Intel's repository at the default microcode tag.");
 
     const std::vector<std::string> amd =
         alfs::runner::candidate_firmware_urls("amd-ucode/microcode_amd_fam19h.bin");
     require(amd.size() == 2, "AMD firmware must expose two candidates.");
     require(amd[0] == "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/"
-                      "plain/amd-ucode/microcode_amd_fam19h.bin",
-            "AMD firmware must prefer kernel.org.");
-    require(amd[1] == "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/amd-ucode/"
+                      "plain/amd-ucode/microcode_amd_fam19h.bin?h=20261124",
+            "AMD firmware must prefer kernel.org at the default release tag.");
+    require(amd[1] == "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261124/amd-ucode/"
                       "microcode_amd_fam19h.bin",
-            "AMD firmware must fall back to GitLab.");
+            "AMD firmware must fall back to GitLab at the same tag.");
 
+    alfs::core::FirmwareSettings pinned;
+    pinned.revision = "20250101";
+    pinned.intel_microcode_revision = "microcode-20250101";
     const std::vector<std::string> i915 =
-        alfs::runner::candidate_firmware_urls("i915/tgl_dmc_ver2_12.bin");
-    require(i915.size() == 2, "i915 firmware must expose two candidates.");
-    require(i915[0] == "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/"
-                       "linux-firmware.git/plain/i915/tgl_dmc_ver2_12.bin",
-            "i915 firmware must prefer kernel.org.");
-    require(
-        i915[1] ==
-            "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/i915/tgl_dmc_ver2_12.bin",
-        "i915 firmware must fall back to GitLab.");
+        alfs::runner::candidate_firmware_urls("i915/tgl_dmc_ver2_12.bin", pinned);
+    require(i915 == std::vector<std::string>{"https://git.kernel.org/pub/scm/linux/kernel/git/"
+                                             "firmware/linux-firmware.git/plain/i915/"
+                                             "tgl_dmc_ver2_12.bin?h=20250101",
+                                             "https://gitlab.com/kernel-firmware/linux-firmware/"
+                                             "-/raw/20250101/i915/tgl_dmc_ver2_12.bin"},
+            "A configured release tag must be used by every candidate.");
+    require(alfs::runner::candidate_firmware_urls("intel-ucode/06-3f-02", pinned).front().find(
+                "/microcode-20250101/") != std::string::npos,
+            "A configured Intel microcode tag must be used.");
 }
 
 /// @brief Verifies cache hits, URL fallback, atomic writes, and `lib -> usr/lib` staging.
@@ -321,7 +324,7 @@ void test_cache_and_staging(const fs::path &root)
             return false;
         require(part_path.filename().string().find(".part-") != std::string::npos,
                 "Downloader must write to a temporary cache path.");
-        require(!fs::exists(cache / "firmware" / "i915" / "tgl_dmc_ver2_12.bin"),
+        require(!fs::exists(cache / "firmware" / "20261124" / "i915" / "tgl_dmc_ver2_12.bin"),
                 "Cache destination must not appear before atomic rename.");
         write_file(part_path, "fallback-payload");
         return true;
@@ -329,9 +332,9 @@ void test_cache_and_staging(const fs::path &root)
 
     alfs::runner::ensure_kernel_firmware(config, options);
     require(downloader_calls == 2, "Fallback must try the first URL then the second URL.");
-    require(is_non_empty_file(cache / "firmware" / "i915" / "tgl_dmc_ver2_12.bin"),
+    require(is_non_empty_file(cache / "firmware" / "20261124" / "i915" / "tgl_dmc_ver2_12.bin"),
             "Fallback download must populate the firmware cache.");
-    require(read_file(cache / "firmware" / "i915" / "tgl_dmc_ver2_12.bin") == "fallback-payload",
+    require(read_file(cache / "firmware" / "20261124" / "i915" / "tgl_dmc_ver2_12.bin") == "fallback-payload",
             "Cache must contain the fallback payload.");
     require(is_non_empty_file(rootfs / "usr" / "lib" / "firmware" / "i915" / "tgl_dmc_ver2_12.bin"),
             "Blob must be staged into usr/lib/firmware.");
@@ -389,7 +392,7 @@ void test_dry_run_and_failures(const fs::path &root)
     };
     alfs::runner::ensure_kernel_firmware(config, dry_options);
     require(downloader_calls == 0, "Dry runs must not download firmware.");
-    require(!fs::exists(cache / "firmware" / "intel-ucode" / "06-3f-02"),
+    require(!fs::exists(cache / "firmware" / "microcode-20261110" / "intel-ucode" / "06-3f-02"),
             "Dry runs must not write cache entries.");
     require(!fs::exists(rootfs / "lib" / "firmware" / "intel-ucode" / "06-3f-02"),
             "Dry runs must not stage firmware blobs.");
@@ -415,14 +418,15 @@ void test_dry_run_and_failures(const fs::path &root)
                 "Failure message must list the blob path.");
         require(
             message.find("https://raw.githubusercontent.com/intel/"
-                         "Intel-Linux-Processor-Microcode-Data-Files/main/intel-ucode/06-3f-02") !=
+                         "Intel-Linux-Processor-Microcode-Data-Files/microcode-20261110/"
+                         "intel-ucode/06-3f-02") !=
                 std::string::npos,
             "Failure message must list attempted URLs.");
         require(message.find("CONFIG_EXTRA_FIRMWARE") != std::string::npos,
                 "Failure message must hint at clearing CONFIG_EXTRA_FIRMWARE.");
     }
     require(zero_rejected, "Zero-byte downloads must be refused.");
-    require(!fs::exists(cache / "firmware" / "intel-ucode" / "06-3f-02"),
+    require(!fs::exists(cache / "firmware" / "microcode-20261110" / "intel-ucode" / "06-3f-02"),
             "Zero-byte downloads must not populate the cache.");
 
     alfs::runner::FirmwareStagingOptions failing_options;
@@ -443,11 +447,210 @@ void test_dry_run_and_failures(const fs::path &root)
         const std::string message = error.what();
         require(message.find("intel-ucode/06-3f-02") != std::string::npos,
                 "Failure message must list the blob path.");
-        require(message.find("https://git.kernel.org/pub/scm/linux/kernel/git/firmware/"
-                             "linux-firmware.git/plain/intel-ucode/06-3f-02") != std::string::npos,
+        require(message.find("/microcode-20261110/intel-ucode/06-3f-02") != std::string::npos,
                 "Failure message must list attempted URLs.");
     }
     require(failed, "Total download failure must throw.");
+}
+
+/// @brief Verifies listing, sorting, and resolving firmware revisions, online and offline.
+///
+/// @param root Temporary directory for the cache fixture.
+/// @return None.
+/// @throws std::runtime_error If a revision resolves differently than documented.
+void test_firmware_revisions(const fs::path &root)
+{
+    using alfs::runner::FirmwareRef;
+    using alfs::runner::FirmwareRepo;
+    const std::string a(40, 'a');
+    const std::string b(40, 'b');
+    const std::string c(40, 'c');
+    const std::string d(40, 'd');
+    const std::vector<FirmwareRef> refs = alfs::runner::parse_firmware_refs(
+        a + "\trefs/heads/main\n" + b + "\trefs/tags/20250101\n" + c +
+        "\trefs/tags/20250101^{}\n" + d + "\trefs/tags/20261124\n" + a +
+        "\trefs/tags/not-a-release\n" + b + "\trefs/pull/1/head\nwarning: noise\n");
+    require(refs == std::vector<FirmwareRef>{{"main", a, false},
+                                             {"20250101", c, true},
+                                             {"20261124", d, true},
+                                             {"not-a-release", a, true}},
+            "ls-remote output must give branches and peeled tags, each once.");
+    const auto releases = alfs::runner::firmware_releases(FirmwareRepo::LinuxFirmware, refs);
+    require(releases.size() == 2 && releases[0].name == "20261124" && releases[1].name == "20250101",
+            "Releases must be the date tags, newest first.");
+    require(alfs::runner::is_firmware_release(FirmwareRepo::IntelMicrocode, "microcode-20261110") &&
+                !alfs::runner::is_firmware_release(FirmwareRepo::IntelMicrocode, "20261110") &&
+                !alfs::runner::is_firmware_release(FirmwareRepo::LinuxFirmware, "2026111"),
+            "Release tag names must follow each repository's pattern.");
+
+    using alfs::runner::resolve_firmware_revision;
+    require(resolve_firmware_revision(FirmwareRepo::LinuxFirmware, "", refs) == "20261124",
+            "An empty revision must be the newest release.");
+    require(resolve_firmware_revision(FirmwareRepo::LinuxFirmware, "20250101", refs) == "20250101",
+            "A tag must stay a tag.");
+    require(resolve_firmware_revision(FirmwareRepo::LinuxFirmware, "main", refs) == a,
+            "A branch must become its commit.");
+    require(resolve_firmware_revision(FirmwareRepo::LinuxFirmware, d, refs) == d,
+            "A full commit hash must stay itself.");
+    bool unknown_refused = false;
+    try
+    {
+        (void)resolve_firmware_revision(FirmwareRepo::LinuxFirmware, "no-such", refs);
+    }
+    catch (const std::runtime_error &error)
+    {
+        unknown_refused = std::string(error.what()).find("no-such") != std::string::npos;
+    }
+    require(unknown_refused, "An unknown revision must be refused.");
+
+    // Online: only the listed repositories are looked up.
+    std::vector<FirmwareRepo> asked;
+    const alfs::runner::FirmwareRefLister online = [&](FirmwareRepo repo)
+    {
+        asked.push_back(repo);
+        return refs;
+    };
+    alfs::core::FirmwareSettings configured;
+    configured.intel_microcode_revision = "kept";
+    const auto online_result = alfs::runner::resolve_firmware_settings(
+        configured, {FirmwareRepo::LinuxFirmware}, root, online);
+    require(asked == std::vector<FirmwareRepo>{FirmwareRepo::LinuxFirmware} &&
+                online_result.revision == "20261124" &&
+                online_result.intel_microcode_revision == "kept",
+            "Only the needed repositories must be resolved.");
+
+    // Offline: the newest verified release in the cache, else the built-in fallback.
+    const alfs::runner::FirmwareRefLister offline = [](FirmwareRepo) -> std::vector<FirmwareRef>
+    { throw std::runtime_error("network is down"); };
+    const auto fallback = alfs::runner::resolve_firmware_settings(
+        {}, {FirmwareRepo::LinuxFirmware, FirmwareRepo::IntelMicrocode}, root / "empty", offline);
+    require(fallback.revision == alfs::core::kFallbackFirmwareRevision &&
+                fallback.intel_microcode_revision == alfs::core::kFallbackIntelMicrocodeRevision,
+            "Offline without a cache must use the built-in fallback releases.");
+    fs::create_directories(root / "cache" / "firmware" / "20300101");
+    write_file(root / "cache" / "firmware" / "20300101" / "SHA256SUMS", "");
+    fs::create_directories(root / "cache" / "firmware" / "20400101"); // not verified
+    const auto cached =
+        alfs::runner::resolve_firmware_settings({}, {FirmwareRepo::LinuxFirmware}, root / "cache",
+                                                offline);
+    require(cached.revision == "20300101",
+            "Offline must use the newest verified release in the cache.");
+    alfs::core::FirmwareSettings pinned;
+    pinned.revision = "20250101";
+    require(alfs::runner::resolve_firmware_settings(pinned, {FirmwareRepo::LinuxFirmware},
+                                                    root / "cache", offline)
+                    .revision == "20250101",
+            "Offline a configured revision must be used as written.");
+
+    // A resolved commit is requested from kernel.org with id=.
+    alfs::core::FirmwareSettings commit;
+    commit.revision = a;
+    require(alfs::runner::candidate_firmware_urls("i915/x.bin", commit).front().ends_with(
+                "/plain/i915/x.bin?id=" + a),
+            "A commit must be requested with id=.");
+}
+
+/// @brief Verifies the SHA-256 recorded at the first download and in `[firmware.sha256]`.
+///
+/// @param root Temporary directory for the fixtures.
+/// @return None.
+/// @throws std::runtime_error If a digest check does not behave as documented.
+void test_firmware_digests(const fs::path &root)
+{
+    const fs::path rootfs = root / "rootfs";
+    const fs::path cache = root / "cache";
+    fs::create_directories(rootfs);
+    const std::string entry = "amd-ucode/microcode_amd_fam19h.bin";
+    alfs::runner::ExtraFirmwareConfig config;
+    config.entries = {entry};
+    const fs::path staged = rootfs / "lib" / "firmware" / entry;
+    const fs::path revision_dir = cache / "firmware" / "20261124";
+    const fs::path cached = revision_dir / entry;
+
+    std::string payload = "release-payload";
+    int calls = 0;
+    alfs::runner::FirmwareStagingOptions options;
+    options.rootfs_dir = rootfs;
+    options.source_cache_dir = cache;
+    options.downloader = [&](const std::string &, const fs::path &part_path) -> bool
+    {
+        ++calls;
+        write_file(part_path, payload);
+        return true;
+    };
+    const auto expect_failure = [&](const std::string &needle, const std::string &what)
+    {
+        bool thrown = false;
+        try
+        {
+            alfs::runner::ensure_kernel_firmware(config, options);
+        }
+        catch (const std::runtime_error &error)
+        {
+            thrown = std::string(error.what()).find(needle) != std::string::npos;
+        }
+        require(thrown, what.c_str());
+    };
+
+    // The first download records its digest next to the cached file.
+    alfs::runner::ensure_kernel_firmware(config, options);
+    const std::string digest = alfs::runner::compute_file_sha256(cached);
+    require(read_file(revision_dir / "SHA256SUMS") == digest + "  " + entry + "\n",
+            "The first download must record its SHA-256 in SHA256SUMS.");
+    require(read_file(staged) == "release-payload", "The verified file must be staged.");
+
+    // A damaged cached copy is fetched again and checked against the record.
+    write_file(cached, "damaged");
+    calls = 0;
+    alfs::runner::ensure_kernel_firmware(config, options);
+    require(calls == 1 && read_file(cached) == "release-payload",
+            "A cached copy that differs from the record must be downloaded again.");
+
+    // A download that differs from the record stops the build and is not kept.
+    write_file(cached, "damaged");
+    payload = "tampered-payload";
+    expect_failure("recorded at its first download",
+                   "A download that differs from the recorded SHA-256 must be refused.");
+    require(!fs::exists(cached), "A refused download must not stay in the cache.");
+    require(read_file(staged) == "release-payload", "A refused download must not be staged.");
+
+    // A staged copy that differs from the verified file is replaced.
+    payload = "release-payload";
+    alfs::runner::ensure_kernel_firmware(config, options);
+    write_file(staged, "old-release");
+    calls = 0;
+    alfs::runner::ensure_kernel_firmware(config, options);
+    require(calls == 0 && read_file(staged) == "release-payload",
+            "A staged copy that differs from the verified file must be restaged from the cache.");
+
+    // A [firmware.sha256] digest wins over the record, even on a fresh release.
+    options.firmware.revision = "20250101";
+    options.firmware.sha256 = {{entry, std::string(64, '0')}};
+    expect_failure("[firmware.sha256]", "A configured SHA-256 must be enforced.");
+    require(!fs::exists(cache / "firmware" / "20250101" / entry),
+            "A file that differs from the configured SHA-256 must not be cached.");
+    options.firmware.sha256 = {{entry, digest}};
+    calls = 0;
+    alfs::runner::ensure_kernel_firmware(config, options);
+    require(calls == 1 && fs::exists(cache / "firmware" / "20250101" / "SHA256SUMS"),
+            "Another release must use its own cache directory and digest list.");
+
+    // Without a cache only [firmware.sha256] can be checked.
+    alfs::runner::FirmwareStagingOptions uncached = options;
+    uncached.source_cache_dir.clear();
+    uncached.firmware.sha256 = {{entry, std::string(64, 'f')}};
+    fs::remove(staged);
+    bool uncached_refused = false;
+    try
+    {
+        alfs::runner::ensure_kernel_firmware(config, uncached);
+    }
+    catch (const std::runtime_error &error)
+    {
+        uncached_refused = std::string(error.what()).find("[firmware.sha256]") != std::string::npos;
+    }
+    require(uncached_refused && !fs::exists(staged),
+            "Without a cache a configured SHA-256 must still be enforced.");
 }
 
 /// @brief Verifies the shared download fallback also works without a persistent cache.
@@ -610,6 +813,8 @@ int main()
     test_candidate_urls();
     test_cache_and_staging(root / "staging");
     test_dry_run_and_failures(root / "failures");
+    test_firmware_revisions(root / "revisions");
+    test_firmware_digests(root / "digests");
     test_uncached_fallback(root / "uncached");
     test_uncached_failure_leaves_rootfs_empty(root / "uncached-failure");
     test_symlink_escape(root / "escape");

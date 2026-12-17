@@ -475,6 +475,8 @@ void ConfigMenu::Session::apply_system_settings(const detail::ParsedNumbers &num
     config_.kernel_config = kernel_config_;
     config_.kernel_version = kernel_version_;
     config_.kernel_headers = kernel_headers_;
+    config_.firmware.revision = firmware_revision_;
+    config_.firmware.intel_microcode_revision = intel_microcode_revision_;
     config_.root_device = root_device_;
     config_.root_fstype = root_fstype_;
     config_.network_mode = network_modes_[static_cast<std::size_t>(selected_network_mode_)];

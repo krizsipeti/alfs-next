@@ -256,6 +256,41 @@ void test_replaceables()
     std::filesystem::remove(path);
 }
 
+/// @brief Checks `[firmware]`: defaults, release tags, digests, validation, and round trip.
+/// @throws std::runtime_error If a valid file cannot be loaded or saved.
+void test_firmware_settings()
+{
+    using alfs::core::DistroConfig;
+    const DistroConfig defaults;
+    assert(defaults.firmware.effective_revision() == alfs::core::kFallbackFirmwareRevision);
+    assert(defaults.firmware.effective_intel_microcode_revision() ==
+           alfs::core::kFallbackIntelMicrocodeRevision);
+    // The defaults are not written, so a saved file follows a newer alfs-next.
+    assert(defaults.to_toml().find("[firmware]") == std::string::npos);
+
+    const auto path = temporary_path("alfs-next-firmware-");
+    const std::string digest(64, 'A');
+    write_text(path, "[firmware]\nrevision = \"20250101\"\n"
+                     "intel_microcode_revision = \"microcode-20250101\"\n"
+                     "[firmware.sha256]\n\"amd-ucode/microcode_amd.bin\" = \"" + digest + "\"\n");
+    DistroConfig config = DistroConfig::load_from_file(path.string());
+    assert(config.load_warnings.empty());
+    assert(config.firmware.effective_revision() == "20250101");
+    assert(config.firmware.effective_intel_microcode_revision() == "microcode-20250101");
+    assert((config.firmware.sha256 ==
+            std::map<std::string, std::string>{{"amd-ucode/microcode_amd.bin",
+                                                std::string(64, 'a')}}));
+    config.save_to_file(path.string());
+    assert(DistroConfig::load_from_file(path.string()).firmware == config.firmware);
+
+    assert(config_rejected(path, "[firmware]\nrevision = \"../main\"\n"));
+    assert(config_rejected(path, "[firmware]\nrevision = \"main?x=1\"\n"));
+    assert(config_rejected(path, "[firmware]\nintel_microcode_revision = 5\n"));
+    assert(config_rejected(path, "[firmware.sha256]\n\"a.bin\" = \"1234\"\n"));
+    assert(config_rejected(path, "[firmware]\nsha256 = \"x\"\n"));
+    std::filesystem::remove(path);
+}
+
 /// @brief Checks placeholder aliases and per-book defaults.
 /// @throws std::runtime_error If a valid rules file cannot be loaded.
 void test_password_placeholders()
@@ -996,6 +1031,7 @@ packages = ["glfs:mesa"]
     std::filesystem::remove(invalid_test_level_path);
     test_replaceables();
     test_password_placeholders();
+    test_firmware_settings();
     test_placeholder_rules();
     test_placeholder_rule_files();
     test_book_revisions();

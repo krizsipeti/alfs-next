@@ -321,6 +321,23 @@ std::string DistroConfig::to_toml() const
             replaceable_table.insert(placeholder, value);
         root.insert("replaceables", std::move(replaceable_table));
     }
+    // Only what differs from the alfs-next defaults, so a saved file follows newer defaults.
+    if (firmware != FirmwareSettings{})
+    {
+        toml::table firmware_table;
+        if (!firmware.revision.empty())
+            firmware_table.insert("revision", firmware.revision);
+        if (!firmware.intel_microcode_revision.empty())
+            firmware_table.insert("intel_microcode_revision", firmware.intel_microcode_revision);
+        if (!firmware.sha256.empty())
+        {
+            toml::table digest_table;
+            for (const auto &[path, digest] : firmware.sha256)
+                digest_table.insert(path, digest);
+            firmware_table.insert("sha256", std::move(digest_table));
+        }
+        root.insert("firmware", std::move(firmware_table));
+    }
     std::ostringstream out;
     out << root << "\n";
     return out.str();

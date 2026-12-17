@@ -228,6 +228,8 @@ void ConfigMenu::Session::build_kernel_controls()
          .value = &kernel_headers_,
          .choices = {{"same", "Same version as the kernel"}, {"book", "The book's version"}},
          .allow_custom = false});
+    firmware_revision_row_ = make_firmware_row(runner::FirmwareRepo::LinuxFirmware);
+    intel_microcode_row_ = make_firmware_row(runner::FirmwareRepo::IntelMicrocode);
     root_device_row_ = make_value_setting(
         {.label = "Root device",
          .title = "SELECT ROOT DEVICE",

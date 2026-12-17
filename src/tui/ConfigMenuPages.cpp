@@ -262,8 +262,8 @@ Component ConfigMenu::Session::make_kernel_page()
 {
     return make_settings_page(
         6, "Kernel & Storage",
-        {kernel_version_row_, kernel_headers_row_, kernel_config_row_, root_device_row_,
-         root_fstype_row_, fstab_file_row_},
+        {kernel_version_row_, kernel_headers_row_, kernel_config_row_, firmware_revision_row_,
+         intel_microcode_row_, root_device_row_, root_fstype_row_, fstab_file_row_},
         [this]
         {
             const std::string &book_version = book_kernel_version();
@@ -282,6 +282,12 @@ Component ConfigMenu::Session::make_kernel_page()
                                            : "  Warning: the kernel .config file does not exist.") |
                                color(exists ? Color::Green : Color::Red));
             }
+            rows.push_back(heading("Kernel Firmware"));
+            rows.push_back(firmware_revision_row_->Render());
+            rows.push_back(intel_microcode_row_->Render());
+            rows.push_back(note("Files the kernel .config builds in (CONFIG_EXTRA_FIRMWARE) come "
+                                "from these revisions and are checked by SHA-256. The newest "
+                                "release is looked up at each build."));
             rows.push_back(heading("Root Filesystem"));
             rows.push_back(root_device_row_->Render());
             rows.push_back(root_fstype_row_->Render());

@@ -60,6 +60,7 @@ target_link_libraries(alfs_chown_shim PRIVATE ${CMAKE_DL_LIBS})
 # core <- parser <- runner <- tui/cli is enforced by the linker.
 add_library(alfs_core STATIC
     src/core/Config.cpp
+    src/core/FirmwareSettings.cpp
     src/core/ConfigSave.cpp
     src/core/ShellText.cpp
     src/core/Subprocess.cpp
@@ -172,6 +173,7 @@ add_library(alfs_runner STATIC
     src/runner/ImageBuilder.cpp
     src/runner/ImageBuilderInitramfs.cpp
     src/runner/ImageBuilderRootfs.cpp
+    src/runner/FirmwareRefs.cpp
     src/runner/KernelFirmware.cpp
     src/runner/BuildTreeKeeper.cpp
     src/runner/Executor.cpp
@@ -245,6 +247,8 @@ add_library(alfs_tui STATIC
     src/tui/CommandsPageReport.cpp
     src/tui/PlaceholderSettings.cpp
     src/tui/RevisionPicker.cpp
+    src/tui/FirmwarePicker.cpp
+    src/tui/ConfigMenuFirmware.cpp
     src/tui/ValueSetting.cpp
 )
 target_include_directories(alfs_tui PUBLIC include)
