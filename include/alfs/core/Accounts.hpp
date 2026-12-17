@@ -1,5 +1,7 @@
 #pragma once
 
+#include "alfs/core/BuildPlan.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -46,7 +48,8 @@ struct UserAccount
 /// @brief The target's login accounts: the root password and the `[[users]]` entries.
 struct AccountSettings
 {
-    /// @brief `[system].root_password_hash`; empty keeps root's password as the build left it.
+    /// @brief `[system].root_password_hash`; required by a base-system build
+    ///        (`missing_root_password`), empty keeps an existing system's root password.
     std::string root_password_hash;
     /// @brief `[[users]]` entries in file order.
     std::vector<UserAccount> users;
@@ -115,5 +118,16 @@ void validate_account_settings(const AccountSettings &accounts);
 /// @return `$6$...` hash.
 /// @throws std::runtime_error If the password is empty or libxcrypt fails.
 [[nodiscard]] std::string hash_password(std::string_view password);
+
+/// @brief Tells why a build may not start without a root password.
+/// @details A plan with base-system (LFS or MLFS) packages creates a new system,
+/// whose root account otherwise has no usable password: the book leaves
+/// `passwd root` to the reader. Such a build needs `[system].root_password_hash`.
+/// @param plan Plan about to be built.
+/// @param accounts Configured accounts.
+/// @return The error text, or nothing when the build may start.
+/// @throws None.
+[[nodiscard]] std::optional<std::string> missing_root_password(const BuildPlan &plan,
+                                                               const AccountSettings &accounts);
 
 } // namespace alfs::core

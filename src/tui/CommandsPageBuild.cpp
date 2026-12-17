@@ -1,4 +1,5 @@
 // The `build` parts of the Commands tab: pre-flight, dashboard, and the --break-at picker.
+#include "alfs/core/Accounts.hpp"
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
@@ -118,6 +119,8 @@ PreflightInputs CommandsPage::gather_preflight() const
         const core::BuildPlan plan = core::load_build_plan(value("plan"));
         std::string config_error;
         const core::DistroConfig config = file_config(config_error);
+        inputs.root_password_problem =
+            core::missing_root_password(plan, config.accounts).value_or(std::string{});
         std::vector<std::filesystem::path> directories = {rootfs / "sources", config.cache_dir,
                                                           config.source_cache_dir};
         for (const char *option : {"cache-dir", "source-cache-dir"})

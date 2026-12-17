@@ -466,13 +466,14 @@ again):
 | --- | --- | --- |
 | Build plan | the plan directory is missing or unreadable | the plan is stale or has no input hashes |
 | Other build | another build holds the rootfs lock, or the menu's build is running | |
+| Root password | the plan builds a base system and `[system].root_password_hash` is empty | (a dry run only warns) |
 | Host tools | `doctor` (run in the background) reports a missing tool | `doctor` warns, or it failed and `--skip-tool-check` is set |
 | Disk space | | the rootfs filesystem has less free space than the packages still to build need (estimate) |
 | Sources | | source files are in neither the rootfs `sources`, `--cache-dir`, nor the configured caches (run `prefetch`, or let the build download them) |
 
 A blocking problem disables `r` and says what to do first. Warnings (or a
 `doctor` that is still running) ask once more: `y` starts anyway. A dry run
-only checks the plan and the lock.
+only checks the plan, the lock, and the root password.
 
 `r` starts the build detached, as its own session and process group, with
 `--events logs/events.jsonl`, and its standard output and error in
@@ -840,8 +841,12 @@ fetch".
 ### Users, passwords, and sudo
 
 The LFS book leaves the root password to the reader (`passwd root` is not run),
-and the BLFS book creates no regular user. `distro.toml` can set both; only
-crypt(3) hashes are stored, never a plain-text password:
+and the BLFS book creates no regular user. `distro.toml` sets both; only
+crypt(3) hashes are stored, never a plain-text password. The root password is
+required: `build` refuses a plan with base-system (LFS or MLFS) packages while
+`[system].root_password_hash` is empty, because the new system's root account
+would otherwise have no usable password (`build --dry-run` only warns, and
+`add` needs none, since it builds into an existing system):
 
 ```toml
 [system]

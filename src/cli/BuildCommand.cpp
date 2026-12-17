@@ -1,3 +1,4 @@
+#include "alfs/core/Accounts.hpp"
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
 #include "alfs/core/PlanInputs.hpp"
@@ -8,8 +9,10 @@
 #include "alfs/runner/TargetSystem.hpp"
 
 #include <filesystem>
+#include <iostream>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 
 #include "CommandSupport.hpp"
@@ -187,6 +190,16 @@ int run_build(BuildCommandOptions &options)
     build.run_tests = build.test_level != "none";
     // A full build always creates a staged tree, never the running system.
     build.target_mode = runner::resolve_target_mode(build.rootfs_dir, false);
+    // Checked before the host tools and the lock, so a refused build touches nothing.
+    core::BuildPlan plan = core::load_build_plan(options.values.text("plan"));
+    config.apply_system_overrides(plan.system);
+    if (const auto problem = core::missing_root_password(plan, build.accounts))
+    {
+        // A dry run builds nothing, so it only warns.
+        if (!build.dry_run)
+            throw std::runtime_error(*problem);
+        std::cerr << "Warning: " << *problem << "\n";
+    }
     if (!build.dry_run && !options.values.flag("skip-tool-check"))
     {
         require_host_tools(false);
@@ -196,8 +209,6 @@ int run_build(BuildCommandOptions &options)
     {
         target_lock.emplace(build.rootfs_dir);
     }
-    core::BuildPlan plan = core::load_build_plan(options.values.text("plan"));
-    config.apply_system_overrides(plan.system);
     runner::install_build_signal_handlers();
     runner::Executor executor(build);
     return executor.execute_plan(plan) ? 0 : 1;

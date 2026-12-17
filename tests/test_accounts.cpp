@@ -274,6 +274,24 @@ void test_plan_hash()
     assert(alfs::core::plan_config_hash(changed) != base);
 }
 
+/// @brief Checks when a build needs a root password.
+/// @throws None.
+void test_missing_root_password()
+{
+    alfs::core::BuildPlan plan;
+    plan.nodes["blfs:wget"].book = alfs::core::BookSource::BLFS;
+    AccountSettings accounts;
+    assert(!alfs::core::missing_root_password(plan, accounts) && "add-on packages need none");
+    plan.nodes["lfs:shadow"].book = alfs::core::BookSource::LFS;
+    const std::optional<std::string> problem = alfs::core::missing_root_password(plan, accounts);
+    assert(problem && problem->find("root_password_hash") != std::string::npos);
+    plan.nodes.erase("lfs:shadow");
+    plan.nodes["mlfs:shadow"].book = alfs::core::BookSource::MLFS;
+    assert(alfs::core::missing_root_password(plan, accounts) && "MLFS is a base system too");
+    accounts.root_password_hash = kHashA;
+    assert(!alfs::core::missing_root_password(plan, accounts));
+}
+
 /// @brief Settings used by the script tests: an existing and a new user.
 /// @return Accounts with a root hash, sudo levels, groups, and an expiry.
 /// @throws None.
@@ -519,6 +537,7 @@ int main()
     test_hash_password();
     test_username_default();
     test_plan_hash();
+    test_missing_root_password();
     test_password_lines_and_hash();
     test_script_with_stubs();
     test_executor_step();

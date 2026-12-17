@@ -1,3 +1,4 @@
+#include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
 #include "alfs/core/Config.hpp"
@@ -372,6 +373,35 @@ void test_config_option()
     std::filesystem::remove_all(directory);
 }
 
+/// @brief Checks that `build` refuses a base-system plan without a root password.
+/// @throws std::runtime_error If a file cannot be written.
+void test_root_password_required()
+{
+    const alfs::test::TempDir directory("alfs-test-command-spec-root");
+    alfs::core::BuildPlan plan;
+    plan.nodes["lfs:shadow"].node_id = "lfs:shadow";
+    plan.nodes["lfs:shadow"].book = alfs::core::BookSource::LFS;
+    plan.execution_order = {"lfs:shadow"};
+    alfs::core::save_build_plan(plan, directory.path() / "plan.json");
+    std::ofstream(directory.path() / "distro.toml") << "[distro]\nprofile = \"lfs\"\n";
+    const std::string builder = "cd '" + directory.path().string() + "' && " +
+                                std::string(ALFS_BUILDER_PATH) +
+                                " build --skip-tool-check --plan plan.json --rootfs rootfs";
+    std::string output;
+    assert(run_captured(builder, output) != 0);
+    assert(output.find("no root password is set") != std::string::npos);
+    assert(!std::filesystem::exists(directory.path() / "rootfs") && "a refused build touches nothing");
+    run_captured(builder + " --dry-run", output);
+    assert(output.find("Warning: The plan builds a new base system") != std::string::npos);
+
+    std::ofstream(directory.path() / "distro.toml")
+        << "[distro]\nprofile = \"lfs\"\n[system]\nroot_password_hash = \"$6$saltsalt$"
+        << std::string(86, 'a') << "\"\n";
+    run_captured(builder + " --dry-run", output);
+    assert(output.find("no root password is set") == std::string::npos);
+    assert(output.find("Invalid") == std::string::npos && "the configured hash is accepted");
+}
+
 /// @brief Runs `alfs-builder --events <file> doctor` and checks the event file.
 /// @throws None.
 void test_cli_events()
@@ -466,6 +496,7 @@ void test_fetch_events()
 int main()
 {
     test_config_option();
+    test_root_password_required();
     test_build_arguments();
     test_shell_quoting();
     test_values();

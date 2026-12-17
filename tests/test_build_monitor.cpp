@@ -419,6 +419,10 @@ void test_preflight_levels()
     require(!alfs::tui::first_blocking_check(alfs::tui::evaluate_preflight(inputs)),
             "--skip-tool-check turns it into a warning");
 
+    inputs.root_password_problem = "no root password";
+    require(blocking_label(inputs) == "Root password", "a base system without root password blocks");
+    inputs.root_password_problem.clear();
+
     inputs.running_pid = 42;
     require(blocking_label(inputs) == "Other build", "a running build blocks");
     inputs.running_pid.reset();
@@ -428,7 +432,9 @@ void test_preflight_levels()
     alfs::tui::PreflightInputs dry;
     dry.plan.state = alfs::core::PlanState::Fresh;
     dry.dry_run = true;
+    dry.root_password_problem = "no root password";
     checks = alfs::tui::evaluate_preflight(dry);
+    require(alfs::tui::warning_count(checks) == 1, "a dry run only warns about the root password");
     require(
         std::ranges::none_of(
             checks, [](const alfs::tui::PreflightCheck &check)

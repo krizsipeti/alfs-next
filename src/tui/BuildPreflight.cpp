@@ -167,6 +167,19 @@ std::vector<PreflightCheck> evaluate_preflight(const PreflightInputs &inputs)
         other.fix = "Wait for it, stop it, or attach to it (a).";
     }
     checks.push_back(other);
+    PreflightCheck root{.label = "Root password", .level = CheckLevel::Ok, .detail = "", .fix = ""};
+    if (inputs.root_password_problem.empty())
+    {
+        root.detail = "set, or not needed for this plan";
+    }
+    else
+    {
+        // A dry run builds nothing, so it only warns.
+        root.level = inputs.dry_run ? CheckLevel::Warning : CheckLevel::Blocking;
+        root.detail = "not set; the new system's root account would have no usable password";
+        root.fix = "Set it under Settings -> Users & Passwords.";
+    }
+    checks.push_back(root);
     if (inputs.dry_run)
     {
         checks.push_back({.label = "Host tools",

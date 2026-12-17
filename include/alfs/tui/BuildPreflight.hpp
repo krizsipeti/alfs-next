@@ -70,6 +70,9 @@ struct PreflightInputs
     std::optional<pid_t> running_pid;
     /// @brief `doctor` result.
     DoctorResult doctor;
+    /// @brief Why the plan may not be built without a root password
+    ///        (`core::missing_root_password`); empty when the build may start.
+    std::string root_password_problem;
     /// @brief The form asks for `--dry-run` (nothing is built, so only the plan matters).
     bool dry_run = false;
     /// @brief The form asks for `--skip-tool-check`.
@@ -79,13 +82,15 @@ struct PreflightInputs
 /// @brief Evaluates the pre-flight checks of `build`.
 ///
 /// @details Blocking: a missing or unreadable plan, another build on the
-/// rootfs, and host tools that `doctor` reports as failed (unless the tool
-/// check is skipped). Warnings: a stale or untracked plan, less free space
-/// than the remaining estimate, sources that still have to be downloaded,
-/// and `doctor` warnings. A dry run only needs a readable plan.
+/// rootfs, a base-system plan without a root password, and host tools that
+/// `doctor` reports as failed (unless the tool check is skipped). Warnings: a
+/// stale or untracked plan, less free space than the remaining estimate,
+/// sources that still have to be downloaded, and `doctor` warnings. A dry run
+/// only needs a readable plan; a missing root password is then a warning.
 ///
 /// @param inputs Findings.
-/// @return Checks in display order: plan, other build, host tools, disk space, sources.
+/// @return Checks in display order: plan, other build, root password, host tools, disk
+///         space, sources.
 /// @throws None.
 [[nodiscard]] std::vector<PreflightCheck> evaluate_preflight(const PreflightInputs &inputs);
 

@@ -106,7 +106,8 @@ secondary_dns_server = "" # Optional second DNS server, e.g. "9.9.9.9"
 domain_name = "" # Optional DNS domain, e.g. "localdomain"
 # crypt(3) hash (SHA-512 "$6$..." or yescrypt "$y$...") set as root's password by
 # `build`; never a plain-text password. Create one with `openssl passwd -6` or
-# set it in `alfs-builder menu` (Settings -> Users & Passwords). Empty: unchanged.
+# set it in `alfs-builder menu` (Settings -> Users & Passwords). Required by a
+# `build` whose plan has base-system (LFS/MLFS) packages; `add` needs none.
 # root_password_hash = "$6$..."
 
 # Login accounts `build` creates (useradd -m) or updates (usermod) after the

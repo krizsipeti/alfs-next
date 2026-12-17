@@ -248,4 +248,24 @@ std::string hash_password(std::string_view password)
     return result;
 }
 
+std::optional<std::string> missing_root_password(const BuildPlan &plan,
+                                                 const AccountSettings &accounts)
+{
+    if (!accounts.root_password_hash.empty())
+        return std::nullopt;
+    const bool creates_system =
+        std::ranges::any_of(plan.nodes,
+                            [](const auto &entry)
+                            {
+                                return entry.second.book == BookSource::LFS ||
+                                       entry.second.book == BookSource::MLFS;
+                            });
+    if (!creates_system)
+        return std::nullopt;
+    return std::string("The plan builds a new base system, but no root password is set: "
+                       "set [system].root_password_hash in distro.toml (a hash from "
+                       "`openssl passwd -6`, or Settings -> Users & Passwords in "
+                       "`alfs-builder menu`).");
+}
+
 } // namespace alfs::core
