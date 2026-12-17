@@ -242,7 +242,7 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
             throw std::runtime_error(std::string("Unable to wait for ") + request.argv.front() +
                                      ": " + std::strerror(errno));
         // Still running, with a timeout and no captured output to watch.
-        if (std::chrono::steady_clock::now() >= *deadline)
+        if (deadline && std::chrono::steady_clock::now() >= *deadline)
         {
             result.timed_out = true;
             ::kill(child, SIGKILL);

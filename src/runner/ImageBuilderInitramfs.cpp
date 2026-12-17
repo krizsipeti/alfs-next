@@ -80,7 +80,7 @@ void write_newc(const std::filesystem::path &tree, const std::filesystem::path &
     auto field = [&](std::uint32_t value)
     {
         std::array<char, 9> digits{};
-        std::snprintf(digits.data(), digits.size(), "%08x", value);
+        static_cast<void>(std::snprintf(digits.data(), digits.size(), "%08x", value));
         put(std::string_view(digits.data(), 8));
     };
     /// @brief Serializes a tree entry with newc metadata and aligned contents.

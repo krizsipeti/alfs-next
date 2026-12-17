@@ -208,7 +208,6 @@ bool replace_meson_configure_definitions(
         }
         else
         {
-            value_end = value_start;
             while (value_end < end && !std::isspace(static_cast<unsigned char>(command[value_end])))
             {
                 ++value_end;

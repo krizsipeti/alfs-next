@@ -256,8 +256,8 @@ int main()
         std::ifstream file(image, std::ios::binary);
         std::string mbr(512, '\0');
         file.read(mbr.data(), 512);
-        std::string first(512 * 4, '\0');
-        file.seekg(2048 * 512);
+        std::string first(std::size_t{512} * 4, '\0');
+        file.seekg(std::streamoff{2048} * 512);
         file.read(first.data(), static_cast<std::streamsize>(first.size()));
         const auto byte = [](const std::string &text, std::size_t at)
         {

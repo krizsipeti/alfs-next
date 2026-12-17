@@ -95,6 +95,7 @@ bool Executor::overlay_tracking_available(const std::vector<std::string> &submou
     }
     catch (const std::exception &)
     {
+        // Ignored: a probe left behind does not change the result.
     }
     if (!supported && opts_.tracking_method == TrackingMethod::Overlay)
         throw std::runtime_error("Overlay file tracking is unavailable: " + reason);

@@ -230,9 +230,10 @@ std::optional<double> parse_sbu_value(std::string_view text)
         R"((?:less\s+than|about|approx(?:imately)?\.?|approximately)?\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:\s*(?:-|to)\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+))?\s*SBU)",
         std::regex::icase);
     // The expression needs a literal "SBU" (any case); skip the regex otherwise.
+    // One object for both ends: two "SBU" literals need not be the same array.
+    constexpr std::string_view kSbu = "SBU";
     const auto sbu =
-        std::search(text.begin(), text.end(), std::begin("SBU"), std::prev(std::end("SBU")),
-                    [](char left, char right)
+        std::search(text.begin(), text.end(), kSbu.begin(), kSbu.end(), [](char left, char right)
                     { return std::toupper(static_cast<unsigned char>(left)) == right; });
     if (sbu == text.end())
     {

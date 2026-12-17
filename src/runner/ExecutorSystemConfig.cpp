@@ -669,7 +669,7 @@ void validate_system_values(const EffectiveSystem &effective, const core::System
     {
         return std::ranges::all_of(
             value, [extra](unsigned char ch)
-            { return std::isalnum(ch) != 0 || extra.find(ch) != extra.npos; });
+            { return std::isalnum(ch) != 0 || extra.find(static_cast<char>(ch)) != extra.npos; });
     };
     if (!plain(effective.keymap, "._+-/"))
         throw std::runtime_error(

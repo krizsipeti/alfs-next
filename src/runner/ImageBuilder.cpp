@@ -237,7 +237,7 @@ void write_at_offset(const std::filesystem::path &source, const std::filesystem:
         throw std::runtime_error("Unable to open image partition files for copying.");
     // The disk image is a fresh sparse file, so runs of zeros are skipped
     // instead of written: the copy stays sparse and fast.
-    std::array<char, 1024 * 1024> buffer{};
+    std::array<char, std::size_t{1024} * 1024> buffer{};
     std::uint64_t position = offset;
     while (input)
     {

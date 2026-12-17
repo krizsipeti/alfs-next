@@ -8,6 +8,12 @@ Checks: >
   cert-*,
   -cert-err58-cpp,
   clang-analyzer-*,
+  # Opt-in by LLVM's own definition (struct padding, bitmask enum casts, ...).
+  -clang-analyzer-optin.*,
+  # Asks for the C11 Annex K *_s functions, which glibc does not have.
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  # False positives in CLI11's option ownership; LeakSanitizer (CI) checks leaks.
+  -clang-analyzer-cplusplus.NewDeleteLeaks,
   concurrency-*,
   cppcoreguidelines-*,
   -cppcoreguidelines-avoid-magic-numbers,
@@ -33,6 +39,8 @@ WarningsAsErrors: ''
 HeaderFilterRegex: '(include/alfs|src|tests)/'
 FormatStyle: file
 CheckOptions:
+  # A deliberately empty catch says why in a comment starting with "Ignored:".
+  - { key: bugprone-empty-catch.IgnoreCatchWithKeywords,     value: '@TODO;@FIXME;Ignored:' }
   # Size limits from the C++ coding standard (~60 lines aimed, 100 reviewed).
   - { key: readability-function-size.LineThreshold,       value: 100 }
   - { key: readability-function-size.StatementThreshold,  value: 200 }

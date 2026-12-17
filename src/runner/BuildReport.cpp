@@ -218,7 +218,7 @@ BuildReport generate_build_report(const core::BuildPlan &plan, const BuildOption
             {
                 entry.actual_sbu =
                     static_cast<double>(*entry.elapsed_seconds) / report.measured_sbu_seconds;
-                *report.total_actual_sbu += *entry.actual_sbu;
+                report.total_actual_sbu = report.total_actual_sbu.value_or(0.0) + *entry.actual_sbu;
             }
         }
         if (entry.peak_rss_kb && *entry.peak_rss_kb > report.max_peak_rss_kb.value_or(0))

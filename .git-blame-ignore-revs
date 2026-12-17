@@ -7,3 +7,6 @@
 
 # Apply clang-format to all C and C++ sources
 084f5f4d9e16ff9f437596f1e8f6a3482e4f4889
+
+# Apply clang-format 21 to all C and C++ sources
+b2fc9342a82ca5ad754f3f4eded3cdd1c2bf733e

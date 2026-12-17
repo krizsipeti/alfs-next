@@ -295,7 +295,7 @@ int main()
         alfs::parser::EntityResolver bomb = layered_book;
         bomb.load_inline_doctype(doctype, layered_root / "chapter");
         const std::string expanded = bomb.expand("&lol7;");
-        assert(expanded.size() <= 128U * 1024U * 1024U);
+        assert(expanded.size() <= std::size_t{128} * 1024 * 1024);
         assert(bomb.expand("&lol1;").size() == 10'000U);
     }
 
@@ -1459,6 +1459,8 @@ EOF</userinput></screen>
     const auto slfs_loader = alfs::parser::make_book_loader(alfs::core::BookSource::SLFS);
     const auto companion = slfs_loader->parse_package_xml(companion_markup);
     require(companion.has_value(), "Companion markup page must parse");
+    // The heredoc command is one literal split over two lines, not a missing comma.
+    // NOLINTBEGIN(bugprone-suspicious-missing-comma)
     require(commands_of(*companion) ==
                 std::vector<std::string>{
                     "export QT6PREFIX=/opt/qt6", "make", "make check", "ninja test", "make install",
@@ -1466,6 +1468,7 @@ EOF</userinput></screen>
                     "# keep ~/notes and $HOME out of the check\nEOF",
                     "systemctl enable demo"},
             "Companion pages must keep the prefix, tests, and offline configuration only");
+    // NOLINTEND(bugprone-suspicious-missing-comma)
     require(companion->steps[2].role == alfs::core::CommandRole::Test &&
                 companion->steps[2].allow_failure &&
                 companion->steps[3].role == alfs::core::CommandRole::Test,

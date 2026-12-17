@@ -260,6 +260,8 @@ int main()
     PackageNode chroot_node;
     chroot_node.node_id = "blfs:meson-cmake-demo";
     chroot_node.context = ExecContext::ChrootRoot;
+    // The heredoc command is one literal split over two lines, not a missing comma.
+    // NOLINTBEGIN(bugprone-suspicious-missing-comma)
     chroot_node.steps.push_back(BuildStep{
         CommandRole::Build,
         {"meson setup build --prefix=/usr", "meson setup already --wrap-mode=default",
@@ -272,6 +274,7 @@ int main()
          "CC=gcc cmake -B after-heredoc"},
         false,
         {}});
+    // NOLINTEND(bugprone-suspicious-missing-comma)
     PackageNode host_node;
     host_node.node_id = "lfs:host-meson";
     host_node.context = ExecContext::HostCrossUser;

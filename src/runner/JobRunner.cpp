@@ -33,9 +33,9 @@ constexpr std::size_t kReadChunk = 65536;
 /// @brief Most events kept per job.
 constexpr std::size_t kMaxEvents = 100000;
 /// @brief Longest output line kept whole; a longer one is split.
-constexpr std::size_t kMaxLineBytes = 64U * 1024U;
+constexpr std::size_t kMaxLineBytes = std::size_t{64} * 1024;
 /// @brief Longest event line; a longer one is dropped (a cut JSON line is useless).
-constexpr std::size_t kMaxEventBytes = 1024U * 1024U;
+constexpr std::size_t kMaxEventBytes = std::size_t{1024} * 1024;
 
 /// @brief Closes a descriptor if it is open and marks it closed.
 /// @param fd Descriptor; set to -1.

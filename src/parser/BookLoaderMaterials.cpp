@@ -482,9 +482,8 @@ std::string find_download_base_url(const std::string &commands)
     static const std::regex url_variable(R"((?:^|[\s;&])url=['"]?([^\s'"\\]+))");
     std::smatch match;
     std::string url;
-    if (std::regex_search(commands, match, base_option))
-        url = match[1].str();
-    else if (std::regex_search(commands, match, url_variable))
+    if (std::regex_search(commands, match, base_option) ||
+        std::regex_search(commands, match, url_variable))
         url = match[1].str();
     if (!url.empty() && url.find("://") != std::string::npos && !url.ends_with('/'))
         url += '/';

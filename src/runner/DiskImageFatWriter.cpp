@@ -412,7 +412,8 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
     }
     if (next_cluster - 2 > cluster_count)
         throw std::runtime_error("The ESP content does not fit into " +
-                                 std::to_string(size_bytes / (1024 * 1024)) + " MiB.");
+                                 std::to_string(size_bytes / (std::uint64_t{1024} * 1024)) +
+                                 " MiB.");
 
     File file = open_image(image, true);
     const auto cluster_offset = [&](std::uint64_t cluster)
@@ -426,7 +427,7 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
     boot[0] = 0xEB;
     boot[1] = 0x58;
     boot[2] = 0x90;
-    std::memcpy(boot + 3, "ALFSNEXT", 8);
+    std::copy_n("ALFSNEXT", 8, boot + 3);
     put16(boot + 11, static_cast<std::uint16_t>(sector));
     boot[13] = static_cast<std::uint8_t>(sectors_per_cluster);
     put16(boot + 14, static_cast<std::uint16_t>(kFatReservedSectors));
@@ -446,7 +447,7 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
     std::string volume_label = upper(label).substr(0, 11);
     volume_label.resize(11, ' ');
     std::memcpy(boot + 71, volume_label.data(), 11);
-    std::memcpy(boot + 82, "FAT32   ", 8);
+    std::copy_n("FAT32   ", 8, boot + 82);
     boot[510] = 0x55;
     boot[511] = 0xAA;
     std::uint8_t *info = reserved.data() + sector;

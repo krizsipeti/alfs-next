@@ -317,7 +317,8 @@ std::string rootfs_tree_key(const std::filesystem::path &rootfs)
         hash *= 0x100000001b3ULL;
     }
     std::array<char, 17> digits{};
-    std::snprintf(digits.data(), digits.size(), "%016llx", static_cast<unsigned long long>(hash));
+    static_cast<void>(std::snprintf(digits.data(), digits.size(), "%016llx",
+                                    static_cast<unsigned long long>(hash)));
     return "rootfs-" + std::string(digits.data());
 }
 

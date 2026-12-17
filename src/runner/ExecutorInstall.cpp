@@ -429,6 +429,8 @@ bool Executor::PlanRun::keeps_build_tree(const NodeRun &run) const
 void Executor::PlanRun::keep_source_tree(const NodeRun &run,
                                          std::optional<PackageManifest> &manifest) const
 {
+    if (!run.extracted_source_dir)
+        return; // Nothing was extracted (the caller checks this too).
     const KeptBuildTree kept =
         keep_build_tree(opts_.rootfs_dir, opts_.sources_dir, *run.extracted_source_dir);
     std::cout << "[KEEP]  " << run.node.node_id << " build tree kept as " << kept.target_path
@@ -632,9 +634,10 @@ std::int64_t Executor::PlanRun::record_package_metrics(NodeRun &run) const
     const std::uintmax_t rootfs_bytes_after =
         rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope_);
     run.rootfs_bytes_after = rootfs_bytes_after;
-    const double disk_delta_mb = (static_cast<long double>(rootfs_bytes_after) -
-                                  static_cast<long double>(run.rootfs_bytes_before)) /
-                                 (1024.0L * 1024.0L);
+    const auto disk_delta_mb =
+        static_cast<double>((static_cast<long double>(rootfs_bytes_after) -
+                             static_cast<long double>(run.rootfs_bytes_before)) /
+                            (1024.0L * 1024.0L));
     run.state["elapsed_seconds"] = static_cast<std::int64_t>(elapsed_seconds);
     run.state["disk_delta_mb"] = disk_delta_mb;
     record_peak_memory(run);

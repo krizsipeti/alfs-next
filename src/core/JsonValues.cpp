@@ -11,6 +11,8 @@ namespace
 /// @param key Member name.
 /// @return The member, or null when @p object is not an object or lacks it.
 /// @throws None.
+// The lookup of a string_view key does not throw; nlohmann's find() is just not noexcept.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 const nlohmann::json *member(const nlohmann::json &object, std::string_view key) noexcept
 {
     if (!object.is_object())
@@ -28,12 +30,16 @@ std::string json_string(const nlohmann::json &object, std::string_view key,
                                                   : std::string(fallback);
 }
 
+// get<>() is called only after the type check, so it does not throw.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 bool json_bool(const nlohmann::json &object, std::string_view key, bool fallback) noexcept
 {
     const nlohmann::json *value = member(object, key);
     return value != nullptr && value->is_boolean() ? value->get<bool>() : fallback;
 }
 
+// get<>() is called only after the type checks, so it does not throw.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 std::int64_t json_int64(const nlohmann::json &object, std::string_view key,
                         std::int64_t fallback) noexcept
 {

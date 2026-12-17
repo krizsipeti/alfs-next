@@ -401,12 +401,13 @@ std::vector<core::KernelOption> parse_kernel_option_screen(std::string_view text
         }
         if (menu || is_option)
         {
-            ancestors.push_back({.indent = indent,
-                                 .prompt_column = prompt_column,
-                                 .menu = menu,
-                                 .prompt = std::string(prompt),
-                                 .symbol = is_option ? symbol : std::string(),
-                                 .allowed = is_option ? marker->allowed : std::uint8_t{0}});
+            ancestors.push_back(
+                {.indent = indent,
+                 .prompt_column = prompt_column,
+                 .menu = menu,
+                 .prompt = std::string(prompt),
+                 .symbol = is_option ? symbol : std::string(),
+                 .allowed = is_option && marker ? marker->allowed : std::uint8_t{0}});
         }
     }
     return options;

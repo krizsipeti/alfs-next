@@ -1,0 +1,11 @@
+# Tests: the root profile, less the checks that flag what a test does on purpose:
+# main() ends with an exception on a failure, fixtures run shell commands and
+# ignore signal() results, optionals are dereferenced after a require(), and
+# permission bits are cast to std::filesystem::perms.
+---
+InheritParentConfig: true
+Checks: >
+  -bugprone-exception-escape,
+  -bugprone-unchecked-optional-access,
+  -cert-env33-c,
+  -cert-err33-c

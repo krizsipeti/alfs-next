@@ -120,8 +120,8 @@ void BuildMonitor::apply(const nlohmann::json &event)
     }
     catch (const nlohmann::json::exception &)
     {
-        // A field of the wrong type (a null pid, an argv of numbers): the rest
-        // of this event is lost, not the dashboard.
+        // Ignored: a field of the wrong type (a null pid, an argv of numbers):
+        // the rest of this event is lost, not the dashboard.
     }
 }
 

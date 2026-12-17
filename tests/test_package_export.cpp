@@ -76,7 +76,7 @@ std::string list_numeric(const std::filesystem::path &archive)
         for (int bit = 0; bit < 9; ++bit)
         {
             if ((member.mode & (0400U >> bit)) == 0)
-                mode[static_cast<std::size_t>(1 + bit)] = '-';
+                mode[1 + static_cast<std::size_t>(bit)] = '-';
         }
         if (member.mode & 04000U)
             mode[3] = mode[3] == 'x' ? 's' : 'S';

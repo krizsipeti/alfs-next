@@ -478,9 +478,8 @@ ResolverBind resolver_bind(const std::filesystem::path &rootfs)
         // A file below /run; a link to /run itself would cover the whole directory.
         if (!relative.empty() && relative != "." && *relative.begin() != "..")
             destination = resolved;
-        else if (relative == ".")
-            return {};
-        else if (!std::filesystem::exists(rootfs / resolved.relative_path(), error))
+        else if (relative == "." ||
+                 !std::filesystem::exists(rootfs / resolved.relative_path(), error))
             return {};
     }
     else if (!std::filesystem::exists(status))

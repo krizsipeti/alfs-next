@@ -36,7 +36,7 @@ struct SubprocessRequest
     /// @brief Kills the child (SIGKILL) when it runs longer.
     std::optional<std::chrono::milliseconds> timeout;
     /// @brief Most bytes of captured output kept; the rest is read and dropped.
-    std::size_t output_limit = 16U * 1024U * 1024U;
+    std::size_t output_limit = std::size_t{16} * 1024 * 1024;
 };
 
 /// @brief How a child ended.

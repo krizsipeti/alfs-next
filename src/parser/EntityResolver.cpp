@@ -31,7 +31,7 @@ constexpr std::string_view kBuildYear = "2026";
 constexpr std::size_t kMaxEntityFileDepth = 32;
 
 /// @brief Largest text expand() produces; past it the remaining references stay unexpanded.
-constexpr std::size_t kMaxExpandedBytes = 64U * 1024U * 1024U;
+constexpr std::size_t kMaxExpandedBytes = std::size_t{64} * 1024 * 1024;
 
 /// @brief Tells whether a path lies inside a directory, by its normalized components.
 /// @param path Absolute, normalized path.

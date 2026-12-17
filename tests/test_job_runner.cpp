@@ -143,6 +143,7 @@ void test_start_failure()
         }
         catch (const std::runtime_error &)
         {
+            // Ignored: the start is expected to fail; only the descriptors matter.
         }
         assert(open_descriptors() == before);
     }
@@ -158,7 +159,7 @@ void test_long_lines()
     std::size_t total = 0;
     for (std::size_t index = 0; index + 1 < out.size(); ++index)
     {
-        assert(out[index].size() <= 64U * 1024U);
+        assert(out[index].size() <= std::size_t{64} * 1024);
         total += out[index].size();
     }
     assert(out.size() >= 4 && total == 200000 && out.back() == "next");

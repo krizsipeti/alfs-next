@@ -17,7 +17,7 @@
  * Path arguments follow the glibc contract (declared nonnull): callers must
  * not pass NULL, so the shim does not test for it.
  */
-#define _GNU_SOURCE
+#define _GNU_SOURCE // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>

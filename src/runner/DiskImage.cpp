@@ -122,7 +122,8 @@ constexpr std::uint32_t kGptEntries = 128;
 
 constexpr std::uint32_t kGptEntrySize = 128;
 
-constexpr std::uint64_t kGptEntrySectors = kGptEntries * kGptEntrySize / kDiskSectorBytes;
+constexpr std::uint64_t kGptEntrySectors =
+    std::uint64_t{kGptEntries} * kGptEntrySize / kDiskSectorBytes;
 
 /// @brief Builds a GPT header sector with its CRC.
 /// @param current LBA of this header.
@@ -256,7 +257,7 @@ void write_gpt(const std::filesystem::path &image, std::uint64_t total_sectors,
     if (partitions.size() > kGptEntries)
         throw std::runtime_error("Too many GPT partitions.");
 
-    std::vector<std::uint8_t> entries(kGptEntries * kGptEntrySize, 0);
+    std::vector<std::uint8_t> entries(std::size_t{kGptEntries} * kGptEntrySize, 0);
     std::vector<std::pair<std::uint64_t, std::uint64_t>> ranges;
     for (std::size_t index = 0; index < partitions.size(); ++index)
     {

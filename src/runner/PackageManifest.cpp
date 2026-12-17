@@ -183,6 +183,7 @@ public:
                 }
                 catch (...)
                 {
+                    // Ignored: a destructor must not throw.
                 }
             }
         }

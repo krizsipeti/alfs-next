@@ -615,6 +615,8 @@ bool Executor::PlanRun::prepare_sources(NodeRun &run)
 void Executor::PlanRun::evaluate_node(NodeRun &run) const
 {
     const core::PackageNode &node = run.node;
+    if (!optimization_policy_)
+        throw std::logic_error("A node is evaluated before the plan run has started.");
     run.optimized = optimization_policy_->apply(node);
     run.run_tests = should_run_tests_for_node(run.effective(), effective_test_level_);
     run.kernel_node = detail::is_kernel_node(node);
