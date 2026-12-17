@@ -9,6 +9,7 @@
 #include "alfs/parser/CommandMarkup.hpp"
 #include "alfs/parser/DocBookXml.hpp"
 #include "alfs/parser/EntityResolver.hpp"
+#include "alfs/parser/KernelOptionScreen.hpp"
 
 #include <pugixml.hpp>
 #include <toml++/toml.hpp>
@@ -182,6 +183,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     node.estimated_sbu = extract_estimated_sbu(dependency_sect, init_system_);
     node.estimated_disk_mb = extract_estimated_disk_mb(dependency_sect, init_system_);
     node.needs_network = needs_internet_for_build(dependency_sect, init_system_);
+    extract_kernel_options(section, init_system_, node.kernel_options, node.kernel_option_refs);
     const bool include_external_links =
         policy_->include_external_dependency_links(static_cast<bool>(pkg_sect));
     node.dependencies.required =
@@ -936,6 +938,7 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
         }
         node.dependency_sections.clear();
     }
+    resolve_kernel_option_references(results);
     return results;
 }
 

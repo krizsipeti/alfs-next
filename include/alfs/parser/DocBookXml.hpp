@@ -40,7 +40,8 @@ namespace alfs::parser::DocBookXml
 void collect_text_recursive(const pugi::xml_node &node, std::string_view init_system,
                             std::string &out, bool skip_admonitions = false);
 
-/// @brief Expands installation-role xi:include nodes.
+/// @brief Expands installation-role xi:include nodes and the generated kernel
+///        configuration screens (`*-kernel.xml`, wherever they are).
 /// @param xml XML document text to expand.
 /// @param source_path Path of the source XML document.
 /// @param entities Entity resolver used for included XML.

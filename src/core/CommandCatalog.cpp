@@ -112,11 +112,10 @@ std::vector<OptionSpec> build_tree_options()
     placement.value_name = "MODE";
     placement.advanced = true;
     placement.config_key = std::string(kBuildTreeKey);
-    OptionSpec directory =
-        path_option("build-tree-dir", '\0', "",
-                    "Fast disk directory for --build-tree disk/auto (overrides "
-                    "[build].build_tree_dir)",
-                    true);
+    OptionSpec directory = path_option("build-tree-dir", '\0', "",
+                                       "Fast disk directory for --build-tree disk/auto (overrides "
+                                       "[build].build_tree_dir)",
+                                       true);
     directory.config_key = std::string(kBuildTreeDirKey);
     return {placement, directory};
 }
@@ -436,6 +435,24 @@ CommandSpec make_report_spec()
             .options = std::move(options)};
 }
 
+/// @brief Builds the description of `kernel-options`.
+/// @return Options of `kernel-options`.
+/// @throws None.
+CommandSpec make_kernel_options_spec()
+{
+    OptionSpec fragment =
+        path_option("fragment", 'f', "",
+                    "Also write the options as a Kconfig fragment (CONFIG_X=y) to this file, "
+                    "for scripts/kconfig/merge_config.sh",
+                    false);
+    fragment.overwrites = true;
+    return {.name = "kernel-options",
+            .summary = "List the kernel options the planned packages ask for, one per symbol",
+            .options = {path_option("plan", 'p', std::string(kDefaultPlanDirectory),
+                                    "Input build-plan directory", false),
+                        std::move(fragment)}};
+}
+
 /// @brief Builds the description of `prefetch`.
 /// @return Options of `prefetch`.
 /// @throws None.
@@ -623,6 +640,12 @@ const CommandSpec &report_command_spec()
     return spec;
 }
 
+const CommandSpec &kernel_options_command_spec()
+{
+    static const CommandSpec spec = make_kernel_options_spec();
+    return spec;
+}
+
 const CommandSpec &plan_command_spec()
 {
     static const CommandSpec spec = make_plan_spec();
@@ -649,12 +672,12 @@ const CommandSpec &check_command_spec()
 
 std::vector<const CommandSpec *> command_catalog()
 {
-    return {&fetch_command_spec(),  &check_command_spec(),    &doctor_command_spec(),
-            &plan_command_spec(),   &prefetch_command_spec(), &build_command_spec(),
-            &status_command_spec(), &report_command_spec(),   &image_command_spec(),
-            &pack_command_spec(),   &deploy_command_spec(),   &installed_command_spec(),
-            &files_command_spec(),  &owner_command_spec(),    &add_command_spec(),
-            &remove_command_spec()};
+    return {&fetch_command_spec(),     &check_command_spec(),    &doctor_command_spec(),
+            &plan_command_spec(),      &prefetch_command_spec(), &build_command_spec(),
+            &status_command_spec(),    &report_command_spec(),   &kernel_options_command_spec(),
+            &image_command_spec(),     &pack_command_spec(),     &deploy_command_spec(),
+            &installed_command_spec(), &files_command_spec(),    &owner_command_spec(),
+            &add_command_spec(),       &remove_command_spec()};
 }
 
 const CommandSpec *find_command_spec(std::string_view name)

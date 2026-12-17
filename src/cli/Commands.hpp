@@ -109,6 +109,11 @@ struct Command
 /// @return The registered subcommand.
 [[nodiscard]] Command register_report_command(CLI::App &app);
 
+/// @brief Registers `kernel-options`: the kernel options the planned packages ask for.
+/// @param app Root CLI application.
+/// @return The registered subcommand.
+[[nodiscard]] Command register_kernel_options_command(CLI::App &app);
+
 /// @brief Registers `files`: list a package's tracked files.
 /// @param app Root CLI application.
 /// @return The registered subcommand.

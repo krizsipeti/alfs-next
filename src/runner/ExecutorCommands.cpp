@@ -333,8 +333,7 @@ std::string command_in_source_tree(std::string_view command,
 
 bool is_kernel_node(const core::PackageNode &node)
 {
-    return node.xml_id == "ch-bootable-kernel" || node.node_id == "ch-bootable-kernel" ||
-           node.node_id.ends_with(":ch-bootable-kernel");
+    return core::is_kernel_node(node);
 }
 
 bool is_make_command(std::string_view command)

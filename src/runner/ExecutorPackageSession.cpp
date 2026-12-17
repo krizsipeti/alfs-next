@@ -329,7 +329,8 @@ void Executor::PlanRun::prepare_source_tree(NodeRun &run) const
 /// @brief Joins a step's commands into one script.
 ///
 /// @details Kernel nodes get their configuration command (`make defconfig`,
-/// or the staged `.config` plus `make olddefconfig`) once: after
+/// or the staged `.config` plus `make olddefconfig`, then the kernel options
+/// of the planned packages from `kernel_settings`) once: after
 /// `make mrproper`, or before the first other `make`. Chroot scripts source
 /// `/etc/profile.d` first.
 ///
@@ -355,6 +356,11 @@ std::string Executor::PlanRun::compose_step_script(NodeRun &run, const core::Bui
         detail::append_script(script, configured_kernel_
                                           ? "cp .alfs-kernel-config .config && make olddefconfig"
                                           : "make defconfig");
+        const std::string package_options = core::kernel_options_script(node.kernel_settings);
+        if (!package_options.empty())
+        {
+            detail::append_script(script, package_options);
+        }
     };
 
     std::string script;

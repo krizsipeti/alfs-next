@@ -158,6 +158,9 @@ toml::table system_table(const DistroConfig &cfg)
                       {"dns_server", cfg.dns_server},
                       {"secondary_dns_server", cfg.secondary_dns_server},
                       {"domain_name", cfg.domain_name}};
+    // Written only when on, so the plan input hash of older files stays the same.
+    if (cfg.kernel_package_options)
+        table.insert("kernel_package_options", true);
     if (!cfg.accounts.root_password_hash.empty())
         table.insert("root_password_hash", cfg.accounts.root_password_hash);
     return table;

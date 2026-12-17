@@ -652,6 +652,7 @@ preserved. The same setting can be enabled for a build with `--del-la-files`.
 
 The `[system]` section in `distro.toml` configures `hostname`, `timezone`,
 `locale`, `keymap`, `paper_size` (`A4` or `letter`), `kernel_config`,
+`kernel_package_options` (see "Kernel options the packages ask for"),
 `root_device`, `root_fstype`, and the network: `network_mode` chooses
 `none` (the default: no network files), `dhcp`, or `static`. With `dhcp` the
 DHCP server provides the address, gateway, DNS servers, and domain: systemd
@@ -850,6 +851,75 @@ newer kernel may need its own `kernel_config`.
 The menu sets both under Settings -> Kernel & Storage. The page shows the
 book's version and, for a keyword, the locked release or "resolved by the next
 fetch".
+
+### Kernel options the packages ask for
+
+Many BLFS, GLFS, and SLFS pages have a "Kernel Configuration" section
+(`role="kernel"`) with an `mconf`-style screen of the options the package
+needs, for example qemu:
+
+```text
+[*] Virtualization --->                                [VIRTUALIZATION]
+  <*/M>   Kernel-based Virtual Machine (KVM) support            [KVM]
+  < /*/M> KVM for Intel (and compatible) processors support [KVM_INTEL]
+```
+
+Every page's screens are read while the books load: the generated ones
+(`*-kernel.xml`, written by the books' `kernel-config.py`) and hand-written
+ones (`[CONFIG_INPUT_EVDEV]`). A page that only points to another page's
+section (`wpa_supplicant` -> "Configuring the Linux Kernel for Wireless")
+gets that page's options. The marker says which states the book accepts:
+
+| Marker | Meaning | The build |
+|---|---|---|
+| `[*]`, `<*>`, `-*-`, `(X)` | built in | sets `y` |
+| `<*/M>` | built in or module | sets `y` unless it is already `y` or `m` |
+| `<M>` | module | sets `m` |
+| `[ ]`, `< >` | off | sets `n` |
+| `< /M>` | off or module, never built in | turns a `y` into `m` |
+| `< /*/M>`, `[ /*]` | optional (hardware, or "for your CPU") | nothing |
+| `(value)` | a string or number, such as `LSM` | nothing: listed as a value to choose |
+
+An option whose prompt is indented under an optional one (Mesa's
+`DRM_AMDGPU_SI` under `< /*/M> AMD GPU`) is set only when that option is on.
+When several planned packages ask for the same symbol, the states they accept
+are intersected (`<*/M>` and `[*]` give `y`); packages that exclude each other
+(`y` against `n`, two different values) are a conflict: the option is left as
+configured and `plan` warns.
+
+`[system].kernel_package_options = true` makes `plan` give the kernel node the
+merged settings of the planned packages (they are part of the kernel's node
+hash, so selecting another package rebuilds the kernel on `--resume`). After
+the configured `kernel_config` (or `make defconfig`), the kernel build sets
+them with `scripts/config`, runs `make olddefconfig`, and writes
+`[KERNEL-OPTIONS] CONFIG_X is n, wanted y` to the package log for every setting
+the result does not hold (a symbol this kernel version lacks, or a dependency
+nobody asked for); the build goes on. The default is `false`: the kernel is
+built from the `.config` alone.
+
+`alfs-builder kernel-options` lists the merged options of a plan, one per
+symbol, grouped by what the build does, with the asking packages in
+parentheses; `--fragment FILE` also writes them as a Kconfig fragment for your
+own kernel tree (`scripts/kconfig/merge_config.sh .config FILE`):
+
+```text
+Built in or module:
+  CONFIG_KVM                       <*/M>    (blfs:qemu)
+      Virtualization > Kernel-based Virtual Machine (KVM) support
+  CONFIG_TUN                       <*/M>    (blfs:qemu)
+      Device Drivers > Network device support > Universal TUN/TAP device driver support
+
+Optional:
+  CONFIG_KVM_INTEL                 < /*/M>  (blfs:qemu)
+      Virtualization > KVM for Intel (and compatible) processors support
+      # Enable the option for your CPU:
+
+Kernel build: 42 applied by the kernel build
+```
+
+In the menu, Settings -> Kernel & Storage has the switch, and Settings ->
+Kernel Options of Packages lists the options of the selected and pulled-in
+packages the same way (no plan needed), with the details of the focused row.
 
 ### Users, passwords, and sudo
 
@@ -1353,7 +1423,9 @@ configuration files: `/etc/hostname`, `/etc/hosts`, `/etc/locale.conf`,
 `/etc/shells`, `/etc/inputrc`, `/etc/fstab`, and `/etc/localtime` (when the
 configured zoneinfo file exists). After `make mrproper`, it copies a configured
 `kernel_config` to the kernel tree's `.config` and runs `make olddefconfig`;
-without a configured file, it runs `make defconfig`.
+without a configured file, it runs `make defconfig`. With
+`[system].kernel_package_options` it then applies the kernel options of the
+planned packages (see "Kernel options the packages ask for").
 
 When a kernel `.config` is configured (or present in the build), the build
 automatically detects `CONFIG_EXTRA_FIRMWARE` and
@@ -1766,6 +1838,7 @@ events.
 | `prefetch` | Download and checksum-verify every plan source artifact (`--plan`, `--sources`, `--cache-dir`, `-j`, `--verify-only`) |
 | `status` | Inspect progress, preview `--resume` actions, and report total/remaining SBU and disk space (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |
 | `report` | Compare estimated and measured package time/SBU and rootfs disk deltas (`--plan`, `--rootfs`, `--logs`, `--all`) |
+| `kernel-options` | List the kernel options the planned packages ask for, merged per symbol with the packages that ask (`--plan`, `--fragment`) |
 | `files` | List installed files recorded for a package (`<node_id>`, `--rootfs`, `--logs`, `--json`) |
 | `remove` | Uninstall packages using their manifests (`<node_id>...`, `--rootfs`, `--live`, `--logs`, `--recursive`, `--autoremove`, `--force`, `--dry-run`) |
 | `owner` | Find which package manifest owns a rootfs path (`<path>`, `--rootfs`, `--logs`) |

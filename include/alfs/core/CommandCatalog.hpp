@@ -101,6 +101,11 @@ inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
 /// @throws None.
 [[nodiscard]] const CommandSpec &report_command_spec();
 
+/// @brief Describes `alfs-builder kernel-options`.
+/// @return Static description; common options: plan, fragment.
+/// @throws None.
+[[nodiscard]] const CommandSpec &kernel_options_command_spec();
+
 /// @brief Describes `alfs-builder prefetch`.
 /// @return Static description; common options: plan, sources, cache-dir, jobs.
 /// @throws None.

@@ -4,6 +4,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/tui/FirmwarePicker.hpp"
+#include "alfs/tui/KernelOptionList.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
 #include "alfs/tui/PlaceholderSettings.hpp"
 #include "alfs/tui/RevisionPicker.hpp"
@@ -61,8 +62,10 @@ inline const ftxui::Decorator kMcFrame = ftxui::borderStyled(ftxui::LIGHT, kMcBo
 inline constexpr int kPlaceholderSettingsPage = 11;
 /// @brief One-based settings page number of the Users & Passwords page.
 inline constexpr int kUsersSettingsPage = 12;
+/// @brief One-based settings page number of the Kernel Options page.
+inline constexpr int kKernelOptionsSettingsPage = 13;
 /// @brief Number of settings pages (without the Settings Main Menu).
-inline constexpr std::size_t kSettingsPageCount = 12;
+inline constexpr std::size_t kSettingsPageCount = 13;
 /// @brief Top navigation index of the Settings tab, right after the book tabs.
 inline constexpr int kSettingsTab = static_cast<int>(kBookTabCount);
 /// @brief Top navigation index of the Commands tab, after Settings.
@@ -317,6 +320,11 @@ private:
     ftxui::Component make_outputs_page();
     ftxui::Component make_image_page();
     ftxui::Component make_placeholders_page();
+
+    // Kernel Options page (ConfigMenuKernelOptions.cpp).
+    void build_kernel_option_controls();
+    void refresh_kernel_options();
+    ftxui::Component make_kernel_options_page();
 
     // Users & Passwords page (ConfigMenuUsers.cpp).
     void build_user_controls();
@@ -759,6 +767,20 @@ private:
     ftxui::Component image_esp_size_row_;
     ftxui::Component image_cmdline_row_;
     ftxui::Component image_initramfs_checkbox_;
+
+    // Kernel options of the wanted packages (Kernel Options page).
+    /// @brief `[system].kernel_package_options` checkbox on the Kernel & Storage page.
+    ftxui::Component kernel_package_options_checkbox_;
+    /// @brief The same checkbox on the Kernel Options page.
+    ftxui::Component kernel_options_page_checkbox_;
+    /// @brief Requirements listed when the page was last opened.
+    std::vector<core::KernelRequirement> kernel_requirements_;
+    /// @brief One row per requirement; the list menu points into it.
+    std::vector<std::string> kernel_option_rows_;
+    /// @brief Focused row of the list.
+    int kernel_option_index_ = 0;
+    /// @brief Scrollable list of kernel_option_rows_.
+    ftxui::Component kernel_option_menu_;
 
     // Book placeholders of the wanted packages (Book Placeholders page).
     /// @brief Placeholders listed when the page was last opened, sorted by key.

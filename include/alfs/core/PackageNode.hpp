@@ -4,6 +4,7 @@
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/DependencySet.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/KernelOptions.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 
 #include <nlohmann/json.hpp>
@@ -63,6 +64,18 @@ struct PackageNode
     /// @brief The book says building needs an Internet connection
     ///        (`&build-use-internet;`): the sandbox keeps the network for its steps.
     bool needs_network = false;
+    /// @brief Kernel options the page's "Kernel Configuration" section asks for.
+    ///        Serialized in the plan but not part of the node hash: the
+    ///        package itself builds the same either way.
+    std::vector<KernelOption> kernel_options;
+    /// @brief Parse-time only: IDs of other pages' kernel sections the page's
+    ///        kernel section points to (such as `wireless-kernel`); the loader
+    ///        copies their options into @ref kernel_options.
+    std::vector<std::string> kernel_option_refs;
+    /// @brief Kernel node only: the `SYMBOL action` settings of the planned
+    ///        packages (core::kernel_option_settings()) applied after the
+    ///        kernel is configured. Part of the node hash when not empty.
+    std::vector<std::string> kernel_settings;
 
     /// @brief Computes a deterministic SHA-256 hash from a package's build inputs.
     ///
@@ -85,7 +98,7 @@ struct PackageNode
         auto_schedule, context, artifacts, dependencies, dependency_sections, env_overrides,
         resolved_dependencies, resolved_runtime_dependencies, selected_subpackages, steps,
         env_preamble, manual_placeholders, estimated_disk_mb, estimated_sbu, create_snapshot_after,
-        needs_network)
+        needs_network, kernel_options, kernel_settings)
 };
 
 /// @brief One member of a grouped package page (Xorg Libraries, XCB

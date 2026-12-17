@@ -209,6 +209,11 @@ add_executable(test_kernel_version test_kernel_version.cpp)
 target_link_libraries(test_kernel_version PRIVATE alfs_runner)
 add_test(NAME KernelVersionTest COMMAND test_kernel_version)
 
+add_executable(test_kernel_options test_kernel_options.cpp)
+target_link_libraries(test_kernel_options PRIVATE alfs_tui)
+target_compile_definitions(test_kernel_options PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
+add_test(NAME KernelOptionsTest COMMAND test_kernel_options)
+
 add_executable(test_blfs_overlay test_blfs_overlay.cpp)
 target_link_libraries(test_blfs_overlay PRIVATE alfs_runner)
 add_test(NAME BlfsOverlayTest COMMAND test_blfs_overlay)

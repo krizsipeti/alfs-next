@@ -76,6 +76,7 @@ add_library(alfs_core STATIC
     src/core/PlanInputs.cpp
     src/core/Accounts.cpp
     src/core/KernelVersion.cpp
+    src/core/KernelOptions.cpp
 )
 target_include_directories(alfs_core PUBLIC include)
 # crypt.h may live outside the default include path (libxcrypt in its own prefix);
@@ -120,6 +121,7 @@ add_library(alfs_parser STATIC
     src/parser/DependencyResolverOrder.cpp
     src/parser/DependencyResolverSchedule.cpp
     src/parser/DocBookXml.cpp
+    src/parser/KernelOptionScreen.cpp
     src/parser/CommandMarkup.cpp
     src/parser/BookArtifactHelpers.cpp
     src/parser/BootstrapSetup.cpp
@@ -252,6 +254,8 @@ add_library(alfs_tui STATIC
     src/tui/RevisionPicker.cpp
     src/tui/FirmwarePicker.cpp
     src/tui/ConfigMenuFirmware.cpp
+    src/tui/ConfigMenuKernelOptions.cpp
+    src/tui/KernelOptionList.cpp
     src/tui/ValueSetting.cpp
 )
 target_include_directories(alfs_tui PUBLIC include)
@@ -274,6 +278,7 @@ add_executable(alfs-builder
     src/cli/FilesCommand.cpp
     src/cli/ImageCommand.cpp
     src/cli/InstalledCommand.cpp
+    src/cli/KernelOptionsCommand.cpp
     src/cli/MenuCommand.cpp
     src/cli/OwnerCommand.cpp
     src/cli/PackCommand.cpp

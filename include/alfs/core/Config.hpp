@@ -219,6 +219,9 @@ struct DistroConfig
     std::string keymap = "us";
     std::string paper_size = "A4";
     std::string kernel_config;
+    /// @brief Whether `plan` makes the kernel build turn on the kernel options
+    ///        the planned packages' "Kernel Configuration" sections ask for.
+    bool kernel_package_options = false;
     /// @brief Kernel version: `book` (default), `latest`, `latest-lts`, or an explicit `X.Y[.Z]`.
     ///
     /// Anything but `book` is resolved by `fetch` (kernel.org) into the version

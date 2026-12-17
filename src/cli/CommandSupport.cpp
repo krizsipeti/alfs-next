@@ -2,6 +2,7 @@
 
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/KernelOptions.hpp"
 #include "alfs/core/KernelVersion.hpp"
 #include "alfs/parser/BookFetcher.hpp"
 #include "alfs/parser/BookLoader.hpp"
@@ -242,7 +243,12 @@ core::BuildPlan resolve_plan(const std::vector<core::PackageNode> &packages,
             ? std::filesystem::path(rules_path).parent_path() / "optional_flags.toml"
             : std::filesystem::path(optional_flags_path);
     resolver.load_optional_flag_rules(effective_optional_flags);
-    return resolver.resolve(packages, config);
+    core::BuildPlan plan = resolver.resolve(packages, config);
+    if (config.kernel_package_options)
+    {
+        core::apply_kernel_package_options(plan);
+    }
+    return plan;
 }
 
 void attach_host_setup(core::BuildPlan &plan, const std::string &host_book, bool uses_mlfs_base,

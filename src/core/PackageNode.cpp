@@ -63,13 +63,21 @@ nlohmann::json common_build_inputs(const PackageNode &node, std::string_view inh
     std::vector<std::string> dependencies = node.resolved_dependencies;
     std::sort(dependencies.begin(), dependencies.end());
     dependencies.erase(std::unique(dependencies.begin(), dependencies.end()), dependencies.end());
-    return {{"node_id", node.node_id},
-            {"context", node.context},
-            {"env", node.env_overrides},
-            {"env_preamble",
-             node.env_preamble.empty() ? std::string(inherited_env_preamble) : node.env_preamble},
-            {"artifacts", std::move(artifacts)},
-            {"dependencies", std::move(dependencies)}};
+    nlohmann::json inputs = {
+        {"node_id", node.node_id},
+        {"context", node.context},
+        {"env", node.env_overrides},
+        {"env_preamble",
+         node.env_preamble.empty() ? std::string(inherited_env_preamble) : node.env_preamble},
+        {"artifacts", std::move(artifacts)},
+        {"dependencies", std::move(dependencies)}};
+    // Only a kernel node with package settings has the key, so every other
+    // node keeps the hash it had before the setting existed.
+    if (!node.kernel_settings.empty())
+    {
+        inputs["kernel_settings"] = node.kernel_settings;
+    }
+    return inputs;
 }
 
 /// @brief Describes a build step independently of resume identifiers.

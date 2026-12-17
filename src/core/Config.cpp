@@ -102,6 +102,7 @@ const std::map<std::string, std::set<std::string>, std::less<>> &known_config_ke
           "optimize_preset", "cflags", "cxxflags", "ldflags", "rustflags"}},
         {"system",
          {"hostname", "timezone", "locale", "keymap", "paper_size", "kernel_config",
+          "kernel_package_options",
           "locale_set", "fstab_file", "root_device", "root_fstype", "kernel_version",
           "kernel_headers", "console_font", "console_loglevel", "network_device", "ip_address",
           "gateway", "dns_server", "secondary_dns_server", "domain_name", "network_mode",
@@ -459,6 +460,7 @@ void load_system_identity(const toml::table &system, DistroConfig &cfg)
     read_value(system, "system", "keymap", cfg.keymap);
     read_value(system, "system", "paper_size", cfg.paper_size);
     read_value(system, "system", "kernel_config", cfg.kernel_config);
+    read_value(system, "system", "kernel_package_options", cfg.kernel_package_options);
     read_value(system, "system", "locale_set", cfg.locale_set);
     require_one_of(cfg.locale_set, {"full", "minimal"},
                    "Invalid [system].locale_set '" + cfg.locale_set +

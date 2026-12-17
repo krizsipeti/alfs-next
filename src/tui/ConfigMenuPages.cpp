@@ -89,16 +89,17 @@ Component ConfigMenu::Session::make_settings_main_page()
                                    button(3),
                                    button(4),
                                    button(5),
-                                   heading("Build Process"),
                                    button(6),
+                                   heading("Build Process"),
                                    button(7),
                                    button(8),
-                                   heading("Disk Image"),
                                    button(9),
-                                   heading("Book Commands"),
+                                   heading("Disk Image"),
                                    button(10),
+                                   heading("Book Commands"),
+                                   button(11),
                                    heading("Accounts"),
-                                   button(11)};
+                                   button(12)};
             const Element body =
                 vbox(std::move(categories)) | vscroll_indicator | frame | flex | kMcPanelBackground;
             return vbox({text("(Top) -> Settings") | color(Color::Yellow) | bold,
@@ -262,8 +263,9 @@ Component ConfigMenu::Session::make_kernel_page()
 {
     return make_settings_page(
         6, "Kernel & Storage",
-        {kernel_version_row_, kernel_headers_row_, kernel_config_row_, firmware_revision_row_,
-         intel_microcode_row_, root_device_row_, root_fstype_row_, fstab_file_row_},
+        {kernel_version_row_, kernel_headers_row_, kernel_config_row_,
+         kernel_package_options_checkbox_, firmware_revision_row_, intel_microcode_row_,
+         root_device_row_, root_fstype_row_, fstab_file_row_},
         [this]
         {
             const std::string &book_version = book_kernel_version();
@@ -282,6 +284,11 @@ Component ConfigMenu::Session::make_kernel_page()
                                            : "  Warning: the kernel .config file does not exist.") |
                                color(exists ? Color::Green : Color::Red));
             }
+            rows.push_back(kernel_package_options_checkbox_->Render());
+            rows.push_back(note("The options the selected packages' \"Kernel Configuration\" "
+                                "sections ask for are set after the .config above (Settings -> "
+                                "Kernel Options of Packages lists them). Plan again after a "
+                                "change."));
             rows.push_back(heading("Kernel Firmware"));
             rows.push_back(firmware_revision_row_->Render());
             rows.push_back(intel_microcode_row_->Render());
@@ -470,6 +477,54 @@ Component ConfigMenu::Session::make_placeholders_page()
             rows.push_back(note("Commands with a placeholder that has no value stay out of the "
                                 "build. Generate the plan again after changing values.") |
                            color(Color::Yellow));
+            return rows;
+        });
+}
+
+/// @brief Creates the Kernel Options of Packages page: the switch, the merged list, and details.
+///
+/// @details The list (refreshed by refresh_kernel_options() when the page
+/// opens) has one row per symbol with the asking packages; the lines below it
+/// describe the focused row.
+///
+/// @return Kernel Options of Packages page.
+/// @throws None.
+Component ConfigMenu::Session::make_kernel_options_page()
+{
+    return make_settings_page(
+        kKernelOptionsSettingsPage, "Kernel Options of Packages",
+        {kernel_options_page_checkbox_, kernel_option_menu_},
+        [this]
+        {
+            Elements rows = {heading("Kernel Build"), kernel_options_page_checkbox_->Render()};
+            rows.push_back(
+                note(config_.kernel_package_options
+                         ? "plan gives the kernel build these settings: it sets them with "
+                           "scripts/config after the .config and runs make olddefconfig. "
+                           "Optional ones and values are left to you."
+                         : "Off: the kernel is built from the .config (or defconfig) alone. "
+                           "`alfs-builder kernel-options --fragment` writes the list as a "
+                           "Kconfig fragment.") |
+                color(config_.kernel_package_options ? Color::Green : Color::Yellow));
+            if (kernel_requirements_.empty())
+            {
+                rows.push_back(heading("Requested Options"));
+                rows.push_back(note("The selected packages ask for no kernel options."));
+                return rows;
+            }
+            rows.push_back(
+                heading("Requested Options (" + std::to_string(kernel_requirements_.size()) + ")"));
+            rows.push_back(kernel_option_menu_->Render() | vscroll_indicator | frame |
+                           size(HEIGHT, LESS_THAN, 16));
+            const auto index = static_cast<std::size_t>(kernel_option_index_);
+            if (index < kernel_requirements_.size())
+            {
+                rows.push_back(heading("CONFIG_" + kernel_requirements_[index].symbol));
+                for (const std::string &line : kernel_option_details(kernel_requirements_[index]))
+                {
+                    rows.push_back(note(line));
+                }
+            }
             return rows;
         });
 }

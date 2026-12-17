@@ -88,6 +88,10 @@ console_font = "" # Optional console font, e.g. "Lat2-Terminus16"
 console_loglevel = 0 # Kernel console log level 1-8; 0 keeps the kernel default
 paper_size = "A4" # "A4" or "letter"
 kernel_config = "" # Optional path to a host kernel .config; empty uses make defconfig
+# Turn on the kernel options the planned packages ask for in their "Kernel
+# Configuration" sections (on top of kernel_config or defconfig, then
+# olddefconfig). `alfs-builder kernel-options` lists them.
+kernel_package_options = false
 # Kernel to build: "book" (the book's version), "latest" (newest stable),
 # "latest-lts" (newest supported longterm), or "X.Y[.Z]". `alfs-builder fetch`
 # resolves it from kernel.org into alfs-versions.lock next to this file; `plan`

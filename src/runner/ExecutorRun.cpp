@@ -748,6 +748,18 @@ void Executor::PlanRun::print_dry_run_node(const NodeRun &run) const
         {
             std::cout << "[DRY-RUN KERNEL-CONFIG] Run make defconfig in " << source_tree << "\n";
         }
+        if (!node.kernel_settings.empty())
+        {
+            std::cout << "[DRY-RUN KERNEL-OPTIONS] Apply " << node.kernel_settings.size()
+                      << " kernel options of the planned packages:";
+            const char *separator = " ";
+            for (const std::string &setting : node.kernel_settings)
+            {
+                std::cout << separator << setting;
+                separator = ", ";
+            }
+            std::cout << "\n";
+        }
         kernel_config_logged = true;
     };
     for (std::size_t step_index = 0; step_index < node.steps.size(); ++step_index)

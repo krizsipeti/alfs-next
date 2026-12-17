@@ -80,6 +80,7 @@ ConfigMenu::Session::Session(core::DistroConfig &config,
     build_settings_back_menus();
     build_image_controls();
     build_placeholder_controls();
+    build_kernel_option_controls();
     build_user_controls();
     build_settings_pages();
     build_layout();
@@ -374,30 +375,38 @@ void ConfigMenu::Session::activate_top_tab()
 /// @throws None.
 void ConfigMenu::Session::build_settings_menu()
 {
-    const std::vector<std::string> settings_category_labels = {"  Profile & Books  --->",
-                                                               "  Dependencies  --->",
-                                                               "  System Identity & Locale  --->",
-                                                               "  Console  --->",
-                                                               "  Network  --->",
-                                                               "  Kernel & Storage  --->",
-                                                               "  Build & Optimization  --->",
-                                                               "  Sources & Downloads  --->",
-                                                               "  Outputs & Packaging  --->",
-                                                               "  Disk Image  --->",
-                                                               "  Book Placeholders  --->",
-                                                               "  Users & Passwords  --->"};
-    for (std::size_t category = 0; category < settings_category_labels.size(); ++category)
+    // Display order; the Kernel Options page (added last) is listed after Kernel & Storage.
+    const std::vector<std::pair<std::string, int>> settings_categories = {
+        {"  Profile & Books  --->", 1},
+        {"  Dependencies  --->", 2},
+        {"  System Identity & Locale  --->", 3},
+        {"  Console  --->", 4},
+        {"  Network  --->", 5},
+        {"  Kernel & Storage  --->", 6},
+        {"  Kernel Options of Packages  --->", kKernelOptionsSettingsPage},
+        {"  Build & Optimization  --->", 7},
+        {"  Sources & Downloads  --->", 8},
+        {"  Outputs & Packaging  --->", 9},
+        {"  Disk Image  --->", 10},
+        {"  Book Placeholders  --->", kPlaceholderSettingsPage},
+        {"  Users & Passwords  --->", kUsersSettingsPage}};
+    for (std::size_t category = 0; category < settings_categories.size(); ++category)
     {
         // A category button selects and focuses its one-based settings page.
-        const int page = static_cast<int>(category + 1);
+        const int page = settings_categories[category].second;
+        const int index = static_cast<int>(category);
         ButtonOption option = mc_selector_option();
-        option.on_click = [this, page]
+        option.on_click = [this, page, index]
         {
             if (page == kPlaceholderSettingsPage)
             {
                 refresh_placeholder_settings();
             }
-            last_settings_category_ = page - 1;
+            if (page == kKernelOptionsSettingsPage)
+            {
+                refresh_kernel_options();
+            }
+            last_settings_category_ = index;
             active_settings_page_ = page;
             active_main_page_ = 1;
             if (settings_pages_)
@@ -406,7 +415,7 @@ void ConfigMenu::Session::build_settings_menu()
             }
         };
         settings_category_buttons_.push_back(
-            Button(settings_category_labels[category], option.on_click, option));
+            Button(settings_categories[category].first, option.on_click, option));
     }
     settings_main_menu_ = Container::Vertical(settings_category_buttons_);
 }
@@ -459,11 +468,12 @@ void ConfigMenu::Session::build_settings_back_menus()
 void ConfigMenu::Session::build_settings_pages()
 {
     // Every page is created before the container, in tab order.
-    Components pages = {make_settings_main_page(), make_profile_page(), make_dependencies_page(),
-                        make_identity_page(),      make_console_page(), make_network_page(),
-                        make_kernel_page(),        make_build_page(),   make_sources_page(),
-                        make_outputs_page(),       make_image_page(),   make_placeholders_page(),
-                        make_users_page()};
+    Components pages = {
+        make_settings_main_page(), make_profile_page(),       make_dependencies_page(),
+        make_identity_page(),      make_console_page(),       make_network_page(),
+        make_kernel_page(),        make_build_page(),         make_sources_page(),
+        make_outputs_page(),       make_image_page(),         make_placeholders_page(),
+        make_users_page(),         make_kernel_options_page()};
     settings_pages_ = Container::Tab(std::move(pages), &active_settings_page_);
 }
 
