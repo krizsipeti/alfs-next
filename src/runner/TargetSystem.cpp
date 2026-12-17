@@ -65,15 +65,30 @@ bool require_existing_system(const std::filesystem::path &rootfs)
         "the running system).");
 }
 
-TargetLock::TargetLock(const std::filesystem::path &rootfs)
+TargetLock::TargetLock(const std::filesystem::path &rootfs, TargetLockMode mode)
     : path_(alfs_state_directory(rootfs) / "lock")
 {
-    std::filesystem::create_directories(path_.parent_path());
-    descriptor_ = ::open(path_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+    const bool shared = mode == TargetLockMode::Shared;
+    if (shared)
+    {
+        descriptor_ = ::open(path_.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (descriptor_ < 0 && errno == ENOENT)
+            return; // no build ever ran here: nothing to wait for
+    }
+    else
+    {
+        std::filesystem::create_directories(path_.parent_path());
+        descriptor_ = ::open(path_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+    }
     if (descriptor_ < 0)
         throw std::runtime_error("Unable to open target lock " + path_.string() + ": " +
                                  std::strerror(errno));
-    if (::flock(descriptor_, LOCK_EX | LOCK_NB) != 0)
+    int result = 0;
+    do
+    {
+        result = ::flock(descriptor_, (shared ? LOCK_SH : LOCK_EX) | LOCK_NB);
+    } while (result != 0 && errno == EINTR);
+    if (result != 0)
     {
         const int lock_error = errno;
         ::close(descriptor_);
@@ -85,6 +100,8 @@ TargetLock::TargetLock(const std::filesystem::path &rootfs)
         throw std::runtime_error("Unable to lock " + path_.string() + ": " +
                                  std::strerror(lock_error));
     }
+    if (shared)
+        return; // the holder's PID in the file belongs to the last writer
     // Record the holder for diagnostics; the flock itself is the lock.
     if (::ftruncate(descriptor_, 0) == 0)
     {

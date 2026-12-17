@@ -380,7 +380,7 @@ AddContext resolve_add_plan(const AddOptions &options)
 {
     const runner::BuildOptions &build = options.build;
     AddContext context;
-    context.config = core::DistroConfig::load_from_file(options.config_path);
+    context.config = load_distro_config(options.config_path);
     context.database = runner::load_installed_database(build.rootfs_dir);
     core::DistroConfig &config = context.config;
     const std::string target_profile =

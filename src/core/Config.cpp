@@ -14,10 +14,13 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -28,16 +31,131 @@ namespace alfs::core
 {
 namespace
 {
-/// @brief Reads an optional key, keeping the current value when it is missing or of another type.
+/// @brief Reads an optional key, keeping the current value when it is missing.
 /// @param table Table holding the key.
+/// @param section Name of the table (`build`, `users`), for the error message.
 /// @param key Key name.
 /// @param destination Value to update.
-/// @throws None.
+/// @throws std::runtime_error If the key holds a value of another type (`jobs = "8"`,
+///         `strip = "yes"`) or an integer out of the destination's range.
 template <typename T>
-void read_value(const toml::table &table, const char *key, T &destination)
+void read_value(const toml::table &table, std::string_view section, const char *key,
+                T &destination)
 {
-    if (const auto *node = table.get(key))
-        destination = node->value_or(destination);
+    const auto *node = table.get(key);
+    if (node == nullptr)
+        return;
+    const auto invalid = [&](std::string_view expected)
+    {
+        return std::runtime_error("Invalid [" + std::string(section) + "]." + key +
+                                  ": expected " + std::string(expected));
+    };
+    if constexpr (std::is_same_v<T, bool>)
+    {
+        const auto value = node->value_exact<bool>();
+        if (!value)
+            throw invalid("true or false");
+        destination = *value;
+    }
+    else if constexpr (std::is_integral_v<T>)
+    {
+        const auto value = node->value_exact<std::int64_t>();
+        if (!value || !std::in_range<T>(*value))
+            throw invalid("an integer");
+        destination = static_cast<T>(*value);
+    }
+    else if constexpr (std::is_floating_point_v<T>)
+    {
+        const auto value = node->value<double>();
+        if (!value)
+            throw invalid("a number");
+        destination = static_cast<T>(*value);
+    }
+    else
+    {
+        const auto value = node->value_exact<std::string>();
+        if (!value)
+            throw invalid("a string");
+        destination = *value;
+    }
+}
+
+/// @brief Keys each table of distro.toml knows; anything else draws a warning.
+/// @return Table name to its keys (`users` for the `[[users]]` entries).
+/// @throws None.
+const std::map<std::string, std::set<std::string>, std::less<>> &known_config_keys()
+{
+    static const std::map<std::string, std::set<std::string>, std::less<>> keys = {
+        {"distro", {"name", "profile", "target_arch", "init_system", "jobs"}},
+        {"books",
+         {"lfs_dir", "mlfs_dir", "blfs_dir", "glfs_dir", "slfs_dir", "lfs_repo", "mlfs_repo",
+          "blfs_repo", "glfs_repo", "slfs_repo", "lfs_branch", "blfs_branch", "glfs_branch",
+          "slfs_branch", "custom_file", "blfs_overlay", "lfs_revision", "mlfs_revision",
+          "blfs_revision", "glfs_revision", "slfs_revision"}},
+        {"dependencies", {"include_recommended", "include_optional", "mta"}},
+        {"build",
+         {"run_tests", "test_level", "cache_dir", "source_cache_dir", "download_retries",
+          "download_timeout", "adaptive_jobs", "memory_reserve_mb", "build_tree_placement",
+          "build_tree_dir", "keep_build_trees", "del_la_files", "strip", "save_temp_system",
+          "temp_system_output", "track_files", "track_method", "package_format", "package_dir",
+          "optimize_preset", "cflags", "cxxflags", "ldflags", "rustflags"}},
+        {"system",
+         {"hostname", "timezone", "locale", "keymap", "paper_size", "kernel_config",
+          "locale_set", "fstab_file", "root_device", "root_fstype", "kernel_version",
+          "kernel_headers", "console_font", "console_loglevel", "network_device", "ip_address",
+          "gateway", "dns_server", "secondary_dns_server", "domain_name", "network_mode",
+          "root_password_hash"}},
+        {"users", {"name", "groups", "password_hash", "shell", "sudo", "expire_password"}},
+        {"image",
+         {"boot_mode", "esp_size_mb", "format", "generate_initramfs", "kernel_cmdline", "output",
+          "size"}},
+        {"selection", {"packages"}},
+    };
+    return keys;
+}
+
+/// @brief Lists the keys and tables of distro.toml this version does not read.
+/// @details An unknown key is usually a typo (`strip_binaries` for `strip`) or a
+/// setting of another version, so it is reported but does not stop the load.
+/// @param document Parsed file.
+/// @return One warning per unknown table or key.
+/// @throws None.
+std::vector<std::string> unknown_config_keys(const toml::table &document)
+{
+    std::vector<std::string> warnings;
+    const auto &known = known_config_keys();
+    const auto check_table = [&](const toml::table &table, std::string_view name,
+                                 const std::set<std::string> &keys)
+    {
+        for (const auto &[key, node] : table)
+        {
+            static_cast<void>(node);
+            if (!keys.contains(std::string(key.str())))
+                warnings.push_back("Unknown key [" + std::string(name) + "]." +
+                                   std::string(key.str()) + " in distro.toml is ignored");
+        }
+    };
+    for (const auto &[key, node] : document)
+    {
+        const std::string name(key.str());
+        if (name == "mirrors" || name == "replaceables")
+            continue; // free-form tables
+        const auto found = known.find(name);
+        if (found == known.end())
+        {
+            warnings.push_back("Unknown table [" + name + "] in distro.toml is ignored");
+            continue;
+        }
+        if (const auto *table = node.as_table())
+            check_table(*table, name, found->second);
+        else if (const auto *array = node.as_array(); array != nullptr && name == "users")
+        {
+            for (const auto &entry : *array)
+                if (const auto *user = entry.as_table())
+                    check_table(*user, "[users]", found->second);
+        }
+    }
+    return warnings;
 }
 
 /// @brief Reads an optional array of strings, skipping empty and non-string entries.
@@ -83,11 +201,14 @@ void require_one_of(const std::string &value, std::initializer_list<std::string_
 /// @throws None.
 bool load_distro(const toml::table &distro, DistroConfig &cfg)
 {
-    read_value(distro, "name", cfg.name);
-    read_value(distro, "profile", cfg.profile);
-    read_value(distro, "target_arch", cfg.target_arch);
-    read_value(distro, "init_system", cfg.init_system);
-    read_value(distro, "jobs", cfg.jobs);
+    read_value(distro, "distro", "name", cfg.name);
+    read_value(distro, "distro", "profile", cfg.profile);
+    read_value(distro, "distro", "target_arch", cfg.target_arch);
+    read_value(distro, "distro", "init_system", cfg.init_system);
+    read_value(distro, "distro", "jobs", cfg.jobs);
+    if (cfg.jobs < 1 || cfg.jobs > 4096)
+        throw std::runtime_error("Invalid [distro].jobs " + std::to_string(cfg.jobs) +
+                                 ": expected 1 to 4096");
     return distro.get("profile") != nullptr;
 }
 
@@ -118,17 +239,17 @@ namespace
 ///         repository starts with `-`.
 void load_books(const toml::table &books, DistroConfig &cfg)
 {
-    read_value(books, "lfs_dir", cfg.lfs_dir);
-    read_value(books, "mlfs_dir", cfg.mlfs_dir);
-    read_value(books, "blfs_dir", cfg.blfs_dir);
-    read_value(books, "glfs_dir", cfg.glfs_dir);
-    read_value(books, "slfs_dir", cfg.slfs_dir);
+    read_value(books, "books", "lfs_dir", cfg.lfs_dir);
+    read_value(books, "books", "mlfs_dir", cfg.mlfs_dir);
+    read_value(books, "books", "blfs_dir", cfg.blfs_dir);
+    read_value(books, "books", "glfs_dir", cfg.glfs_dir);
+    read_value(books, "books", "slfs_dir", cfg.slfs_dir);
     for (const auto &[key, repo] :
          {std::pair{"lfs_repo", &cfg.lfs_repo}, std::pair{"mlfs_repo", &cfg.mlfs_repo},
           std::pair{"blfs_repo", &cfg.blfs_repo}, std::pair{"glfs_repo", &cfg.glfs_repo},
           std::pair{"slfs_repo", &cfg.slfs_repo}})
     {
-        read_value(books, key, *repo);
+        read_value(books, "books", key, *repo);
         // Git would read a leading '-' as an option (--upload-pack=...).
         if (repo->starts_with('-'))
             throw std::runtime_error(std::string("[books].") + key + " '" + *repo +
@@ -138,12 +259,12 @@ void load_books(const toml::table &books, DistroConfig &cfg)
          {std::pair{"lfs_branch", &cfg.lfs_branch}, std::pair{"blfs_branch", &cfg.blfs_branch},
           std::pair{"glfs_branch", &cfg.glfs_branch}, std::pair{"slfs_branch", &cfg.slfs_branch}})
     {
-        read_value(books, key, *branch);
+        read_value(books, "books", key, *branch);
         if (!is_valid_book_revision(*branch))
             throw std::runtime_error(std::string("[books].") + key + " '" + *branch +
                                      "' is not a branch name.");
     }
-    read_value(books, "custom_file", cfg.custom_file);
+    read_value(books, "books", "custom_file", cfg.custom_file);
     cfg.blfs_overlay = read_string_list(books, "blfs_overlay", "books");
     for (const auto &[key, revision] : {std::pair{"lfs_revision", &cfg.lfs_revision},
                                         std::pair{"mlfs_revision", &cfg.mlfs_revision},
@@ -151,7 +272,7 @@ void load_books(const toml::table &books, DistroConfig &cfg)
                                         std::pair{"glfs_revision", &cfg.glfs_revision},
                                         std::pair{"slfs_revision", &cfg.slfs_revision}})
     {
-        read_value(books, key, *revision);
+        read_value(books, "books", key, *revision);
         if (!is_valid_book_revision(*revision))
         {
             throw std::runtime_error(std::string("[books].") + key + " '" + *revision +
@@ -166,7 +287,7 @@ void load_books(const toml::table &books, DistroConfig &cfg)
 /// @throws std::runtime_error If the test level is not a string or not none/critical/all.
 void load_test_level(const toml::table &build, DistroConfig &cfg)
 {
-    read_value(build, "run_tests", cfg.run_tests);
+    read_value(build, "build", "run_tests", cfg.run_tests);
     if (const auto *node = build.get("test_level"))
     {
         const auto test_level = node->value<std::string>();
@@ -191,50 +312,50 @@ void load_test_level(const toml::table &build, DistroConfig &cfg)
 void load_build(const toml::table &build, DistroConfig &cfg)
 {
     load_test_level(build, cfg);
-    read_value(build, "cache_dir", cfg.cache_dir);
-    read_value(build, "source_cache_dir", cfg.source_cache_dir);
-    read_value(build, "download_retries", cfg.download_retries);
+    read_value(build, "build", "cache_dir", cfg.cache_dir);
+    read_value(build, "build", "source_cache_dir", cfg.source_cache_dir);
+    read_value(build, "build", "download_retries", cfg.download_retries);
     if (cfg.download_retries < 0 || cfg.download_retries > 20)
         throw std::runtime_error("Invalid [build].download_retries " +
                                  std::to_string(cfg.download_retries) + ": expected 0 to 20");
-    read_value(build, "download_timeout", cfg.download_timeout);
+    read_value(build, "build", "download_timeout", cfg.download_timeout);
     if (cfg.download_timeout < 1 || cfg.download_timeout > 600)
         throw std::runtime_error("Invalid [build].download_timeout " +
                                  std::to_string(cfg.download_timeout) +
                                  ": expected 1 to 600 seconds");
-    read_value(build, "adaptive_jobs", cfg.adaptive_jobs);
-    read_value(build, "memory_reserve_mb", cfg.memory_reserve_mb);
+    read_value(build, "build", "adaptive_jobs", cfg.adaptive_jobs);
+    read_value(build, "build", "memory_reserve_mb", cfg.memory_reserve_mb);
     if (cfg.memory_reserve_mb < 0 || cfg.memory_reserve_mb > 1048576)
         throw std::runtime_error("Invalid [build].memory_reserve_mb " +
                                  std::to_string(cfg.memory_reserve_mb) +
                                  ": expected 0 to 1048576 MiB");
-    read_value(build, "build_tree_placement", cfg.build_tree_placement);
+    read_value(build, "build", "build_tree_placement", cfg.build_tree_placement);
     if (cfg.build_tree_placement != "sources" && cfg.build_tree_placement != "auto" &&
         cfg.build_tree_placement != "ram" && cfg.build_tree_placement != "disk")
         throw std::runtime_error("Invalid [build].build_tree_placement '" +
                                  cfg.build_tree_placement +
                                  "': expected sources, auto, ram, or disk");
-    read_value(build, "build_tree_dir", cfg.build_tree_dir);
+    read_value(build, "build", "build_tree_dir", cfg.build_tree_dir);
     cfg.keep_build_trees = read_string_list(build, "keep_build_trees");
-    read_value(build, "del_la_files", cfg.del_la_files);
-    read_value(build, "strip", cfg.strip_binaries);
-    read_value(build, "save_temp_system", cfg.save_temp_system);
-    read_value(build, "temp_system_output", cfg.temp_system_output);
-    read_value(build, "track_files", cfg.track_files);
-    read_value(build, "track_method", cfg.track_method);
+    read_value(build, "build", "del_la_files", cfg.del_la_files);
+    read_value(build, "build", "strip", cfg.strip_binaries);
+    read_value(build, "build", "save_temp_system", cfg.save_temp_system);
+    read_value(build, "build", "temp_system_output", cfg.temp_system_output);
+    read_value(build, "build", "track_files", cfg.track_files);
+    read_value(build, "build", "track_method", cfg.track_method);
     require_one_of(cfg.track_method, {"auto", "overlay", "snapshot"},
                    "Invalid [build].track_method '" + cfg.track_method +
                        "'; expected auto, overlay, or snapshot.");
-    read_value(build, "package_format", cfg.package_format);
-    read_value(build, "package_dir", cfg.package_dir);
+    read_value(build, "build", "package_format", cfg.package_format);
+    read_value(build, "build", "package_dir", cfg.package_dir);
     require_one_of(cfg.package_format, {"none", "tar.zst", "deb", "pacman"},
                    "Invalid [build].package_format '" + cfg.package_format +
                        "': expected none, tar.zst, deb, or pacman");
-    read_value(build, "optimize_preset", cfg.optimize_preset);
-    read_value(build, "cflags", cfg.cflags);
-    read_value(build, "cxxflags", cfg.cxxflags);
-    read_value(build, "ldflags", cfg.ldflags);
-    read_value(build, "rustflags", cfg.rustflags);
+    read_value(build, "build", "optimize_preset", cfg.optimize_preset);
+    read_value(build, "build", "cflags", cfg.cflags);
+    read_value(build, "build", "cxxflags", cfg.cxxflags);
+    read_value(build, "build", "ldflags", cfg.ldflags);
+    read_value(build, "build", "rustflags", cfg.rustflags);
 }
 
 /// @brief Reads the `[mirrors]` table, skipping empty prefixes and non-string values.
@@ -291,25 +412,25 @@ void load_system_identity(const toml::table &system, DistroConfig &cfg)
     cfg.fstab_file_configured = system.get("fstab_file") != nullptr;
     cfg.root_device_configured = system.get("root_device") != nullptr;
     cfg.root_fstype_configured = system.get("root_fstype") != nullptr;
-    read_value(system, "hostname", cfg.hostname);
-    read_value(system, "timezone", cfg.timezone);
-    read_value(system, "locale", cfg.locale);
-    read_value(system, "keymap", cfg.keymap);
-    read_value(system, "paper_size", cfg.paper_size);
-    read_value(system, "kernel_config", cfg.kernel_config);
-    read_value(system, "locale_set", cfg.locale_set);
+    read_value(system, "system", "hostname", cfg.hostname);
+    read_value(system, "system", "timezone", cfg.timezone);
+    read_value(system, "system", "locale", cfg.locale);
+    read_value(system, "system", "keymap", cfg.keymap);
+    read_value(system, "system", "paper_size", cfg.paper_size);
+    read_value(system, "system", "kernel_config", cfg.kernel_config);
+    read_value(system, "system", "locale_set", cfg.locale_set);
     require_one_of(cfg.locale_set, {"full", "minimal"},
                    "Invalid [system].locale_set '" + cfg.locale_set +
                        "': expected full or minimal");
-    read_value(system, "fstab_file", cfg.fstab_file);
-    read_value(system, "root_device", cfg.root_device);
-    read_value(system, "root_fstype", cfg.root_fstype);
-    read_value(system, "kernel_version", cfg.kernel_version);
+    read_value(system, "system", "fstab_file", cfg.fstab_file);
+    read_value(system, "system", "root_device", cfg.root_device);
+    read_value(system, "system", "root_fstype", cfg.root_fstype);
+    read_value(system, "system", "kernel_version", cfg.kernel_version);
     if (!is_valid_kernel_request(cfg.kernel_version))
         throw std::runtime_error("Invalid [system].kernel_version '" + cfg.kernel_version +
                                  "': expected book, latest, latest-lts, or a version such as "
                                  "6.18 or 6.18.2");
-    read_value(system, "kernel_headers", cfg.kernel_headers);
+    read_value(system, "system", "kernel_headers", cfg.kernel_headers);
     require_one_of(cfg.kernel_headers, {"same", "book"},
                    "Invalid [system].kernel_headers '" + cfg.kernel_headers +
                        "': expected same or book");
@@ -323,7 +444,7 @@ void load_system_console(const toml::table &system, DistroConfig &cfg)
 {
     cfg.console_font_configured = system.get("console_font") != nullptr;
     cfg.console_loglevel_configured = system.get("console_loglevel") != nullptr;
-    read_value(system, "console_font", cfg.console_font);
+    read_value(system, "system", "console_font", cfg.console_font);
     if (std::ranges::any_of(cfg.console_font,
                             [](unsigned char ch)
                             {
@@ -332,7 +453,7 @@ void load_system_console(const toml::table &system, DistroConfig &cfg)
                             }))
         throw std::runtime_error("Invalid [system].console_font '" + cfg.console_font +
                                  "': use only letters, digits, and . _ - + /");
-    read_value(system, "console_loglevel", cfg.console_loglevel);
+    read_value(system, "system", "console_loglevel", cfg.console_loglevel);
     if (cfg.console_loglevel < 0 || cfg.console_loglevel > 8)
         throw std::runtime_error("Invalid [system].console_loglevel " +
                                  std::to_string(cfg.console_loglevel) +
@@ -355,15 +476,15 @@ void load_system_network(const toml::table &system, DistroConfig &cfg)
     cfg.dns_server_configured = system.get("dns_server") != nullptr;
     cfg.secondary_dns_server_configured = system.get("secondary_dns_server") != nullptr;
     cfg.domain_name_configured = system.get("domain_name") != nullptr;
-    read_value(system, "network_device", cfg.network_device);
-    read_value(system, "ip_address", cfg.ip_address);
-    read_value(system, "gateway", cfg.gateway);
-    read_value(system, "dns_server", cfg.dns_server);
-    read_value(system, "secondary_dns_server", cfg.secondary_dns_server);
-    read_value(system, "domain_name", cfg.domain_name);
+    read_value(system, "system", "network_device", cfg.network_device);
+    read_value(system, "system", "ip_address", cfg.ip_address);
+    read_value(system, "system", "gateway", cfg.gateway);
+    read_value(system, "system", "dns_server", cfg.dns_server);
+    read_value(system, "system", "secondary_dns_server", cfg.secondary_dns_server);
+    read_value(system, "system", "domain_name", cfg.domain_name);
     if (system.get("network_mode") != nullptr)
     {
-        read_value(system, "network_mode", cfg.network_mode);
+        read_value(system, "system", "network_mode", cfg.network_mode);
         cfg.network_mode_configured = true;
     }
     else if (!cfg.ip_address.empty())
@@ -415,15 +536,15 @@ void load_users(const toml::array &users, DistroConfig &cfg)
         if (entry == nullptr)
             throw std::runtime_error("Invalid [[users]] entry: expected a table");
         UserAccount user;
-        read_value(*entry, "name", user.name);
+        read_value(*entry, "users", "name", user.name);
         if (user.name.empty())
             throw std::runtime_error("A [[users]] entry has no name");
         load_user_groups(*entry, user);
-        read_value(*entry, "shell", user.shell);
-        read_value(*entry, "password_hash", user.password_hash);
-        read_value(*entry, "expire_password", user.expire_password);
+        read_value(*entry, "users", "shell", user.shell);
+        read_value(*entry, "users", "password_hash", user.password_hash);
+        read_value(*entry, "users", "expire_password", user.expire_password);
         std::string sudo(sudo_access_name(user.sudo));
-        read_value(*entry, "sudo", sudo);
+        read_value(*entry, "users", "sudo", sudo);
         const std::optional<SudoAccess> access = parse_sudo_access(sudo);
         if (!access)
             throw std::runtime_error("Invalid [[users]] sudo '" + sudo + "' of '" + user.name +
@@ -439,13 +560,13 @@ void load_users(const toml::array &users, DistroConfig &cfg)
 /// @throws std::runtime_error If the format or the boot mode is unknown.
 void load_image(const toml::table &image, DistroConfig &cfg)
 {
-    read_value(image, "output", cfg.image_output);
-    read_value(image, "format", cfg.image_format);
-    read_value(image, "boot_mode", cfg.image_boot_mode);
-    read_value(image, "size", cfg.image_size);
-    read_value(image, "esp_size_mb", cfg.image_esp_size_mb);
-    read_value(image, "generate_initramfs", cfg.image_generate_initramfs);
-    read_value(image, "kernel_cmdline", cfg.image_kernel_cmdline);
+    read_value(image, "image", "output", cfg.image_output);
+    read_value(image, "image", "format", cfg.image_format);
+    read_value(image, "image", "boot_mode", cfg.image_boot_mode);
+    read_value(image, "image", "size", cfg.image_size);
+    read_value(image, "image", "esp_size_mb", cfg.image_esp_size_mb);
+    read_value(image, "image", "generate_initramfs", cfg.image_generate_initramfs);
+    read_value(image, "image", "kernel_cmdline", cfg.image_kernel_cmdline);
     require_one_of(cfg.image_format, {"raw", "qcow2"}, "Image format must be raw or qcow2.");
     require_one_of(cfg.image_boot_mode, {"hybrid", "uefi", "bios"},
                    "Image boot mode must be hybrid, uefi, or bios.");
@@ -622,6 +743,7 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
 {
     DistroConfig cfg;
     const auto tbl = toml::parse_file(path);
+    cfg.load_warnings = unknown_config_keys(tbl);
     cfg.config_dir = std::filesystem::path(path).parent_path().string();
     bool profile_configured = false;
     if (const auto *distro = tbl["distro"].as_table())
@@ -630,9 +752,9 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         load_books(*books, cfg);
     if (const auto *deps = tbl["dependencies"].as_table())
     {
-        read_value(*deps, "include_recommended", cfg.include_recommended);
-        read_value(*deps, "include_optional", cfg.include_optional);
-        read_value(*deps, "mta", cfg.mta);
+        read_value(*deps, "dependencies", "include_recommended", cfg.include_recommended);
+        read_value(*deps, "dependencies", "include_optional", cfg.include_optional);
+        read_value(*deps, "dependencies", "mta", cfg.mta);
     }
     if (const auto *build = tbl["build"].as_table())
         load_build(*build, cfg);
@@ -645,7 +767,7 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         load_system_identity(*system, cfg);
         load_system_console(*system, cfg);
         load_system_network(*system, cfg);
-        read_value(*system, "root_password_hash", cfg.accounts.root_password_hash);
+        read_value(*system, "system", "root_password_hash", cfg.accounts.root_password_hash);
     }
     if (const auto *users = tbl["users"].as_array())
         load_users(*users, cfg);

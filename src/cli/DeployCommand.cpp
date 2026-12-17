@@ -3,6 +3,7 @@
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/RootfsDeploy.hpp"
+#include "alfs/runner/TargetSystem.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -61,6 +62,8 @@ int run_deploy(const core::OptionValues &values)
     if (!options.dry_run && ::geteuid() != 0)
         throw std::runtime_error("deploy sets the owners recorded while building, which needs "
                                  "root: run it with sudo, or use --dry-run");
+    // A build changing the rootfs meanwhile would deploy a half-installed package.
+    const runner::TargetLock target_lock(options.rootfs, runner::TargetLockMode::Shared);
     runner::EventStream &events = runner::EventStream::process();
     events.step("deploy", "Deploy " + options.rootfs.string() + " to " + options.target.string(),
                 "running", "");

@@ -6,6 +6,7 @@
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+#include "alfs/runner/TargetSystem.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -68,6 +69,7 @@ int run_pack(const core::OptionValues &values)
     }
     const auto plan = core::load_build_plan(values.text("plan"));
     const std::filesystem::path rootfs = values.text("rootfs");
+    const runner::TargetLock target_lock(rootfs, runner::TargetLockMode::Shared);
     runner::PackageExportOptions export_options;
     export_options.format = format;
     export_options.output_dir = values.text("out");

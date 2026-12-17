@@ -111,7 +111,7 @@ std::vector<core::PackageNode> load_version_source(const InstalledOptions &optio
         }
         return nodes;
     }
-    const core::DistroConfig config = core::DistroConfig::load_from_file(options.config_path);
+    const core::DistroConfig config = load_distro_config(options.config_path);
     nodes = load_configured_packages(config, load_placeholder_rules(options.rules_path));
     if (options.selected_only)
     {

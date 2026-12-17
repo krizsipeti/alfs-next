@@ -33,11 +33,21 @@ CLI::IsMember track_method_validator()
     return CLI::IsMember(std::vector<std::string>{"auto", "overlay", "snapshot"});
 }
 
+core::DistroConfig load_distro_config(const std::string &path)
+{
+    core::DistroConfig config = core::DistroConfig::load_from_file(path);
+    for (const std::string &warning : config.load_warnings)
+    {
+        std::cerr << "[WARN] " << warning << '\n';
+    }
+    return config;
+}
+
 core::DistroConfig load_config_if_present(const std::string &path)
 {
     if (std::filesystem::exists(path))
     {
-        return core::DistroConfig::load_from_file(path);
+        return load_distro_config(path);
     }
     return {};
 }
@@ -56,7 +66,7 @@ bool config_file_present(const core::OptionValues &values)
 
 core::DistroConfig load_config_option(const core::OptionValues &values)
 {
-    return config_file_present(values) ? core::DistroConfig::load_from_file(values.text("config"))
+    return config_file_present(values) ? load_distro_config(values.text("config"))
                                        : core::DistroConfig{};
 }
 

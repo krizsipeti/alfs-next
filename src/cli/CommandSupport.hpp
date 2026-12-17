@@ -49,6 +49,12 @@ void apply_build_tree_placement(const std::string &placement, const std::string 
 /// @throws std::runtime_error If an existing file cannot be parsed.
 [[nodiscard]] core::DistroConfig load_config_if_present(const std::string &path);
 
+/// @brief Loads distro.toml and prints its load warnings (unknown keys) to stderr.
+/// @param path Configuration file.
+/// @return Parsed settings.
+/// @throws std::runtime_error If the file cannot be parsed or a value is invalid.
+[[nodiscard]] core::DistroConfig load_distro_config(const std::string &path);
+
 /// @brief Tells whether the `--config` file of a command should be read.
 ///
 /// @details The default `distro.toml` may be missing (the command then uses

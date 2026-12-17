@@ -297,6 +297,10 @@ struct DistroConfig
     /// in-memory configuration, which then uses the working directory.
     std::string config_dir;
 
+    /// @brief What load_from_file() noticed but did not stop on: unknown tables and keys
+    ///        (usually typos). Not saved; commands print them to stderr.
+    std::vector<std::string> load_warnings;
+
     /// @brief Loads distribution settings from a TOML file.
     ///
     /// @param path Path to the TOML configuration file.

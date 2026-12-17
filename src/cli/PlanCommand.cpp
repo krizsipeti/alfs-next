@@ -178,7 +178,7 @@ void report_plan(const core::BuildPlan &plan, const std::string &out_dir)
 /// @throws std::runtime_error If loading, resolving, or saving fails.
 int run_plan(const core::OptionValues &options)
 {
-    const core::DistroConfig config = core::DistroConfig::load_from_file(options.text("config"));
+    const core::DistroConfig config = load_distro_config(options.text("config"));
     if (options.flag("fetch-books"))
     {
         run_phase("fetch", "Fetch books",

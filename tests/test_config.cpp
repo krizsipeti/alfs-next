@@ -403,9 +403,55 @@ void test_save_atomically()
 ///
 /// @return Zero when all configuration checks pass.
 /// @throws std::runtime_error If loading, saving, or repository validation fails.
+/// @brief Values of the wrong type and jobs below 1 are errors; unknown keys only warn,
+/// and the shipped example and a saved file have none.
+/// @throws None. Failures abort through assert.
+void test_strict_values()
+{
+    const std::filesystem::path path = temporary_path("alfs-next-strict-");
+    assert(config_rejected(path, "[distro]\njobs = \"8\"\n"));
+    assert(config_rejected(path, "[distro]\njobs = 0\n"));
+    assert(config_rejected(path, "[build]\nstrip = \"yes\"\n"));
+    assert(config_rejected(path, "[system]\nhostname = 42\n"));
+    assert(config_rejected(path, "[[users]]\nname = \"pkr\"\nsudo = \"yes\"\n"));
+    try
+    {
+        write_text(path, "[distro]\njobs = \"8\"\n");
+        (void)alfs::core::DistroConfig::load_from_file(path.string());
+    }
+    catch (const std::runtime_error &error)
+    {
+        assert(std::string(error.what()) == "Invalid [distro].jobs: expected an integer");
+    }
+
+    write_text(path, "[build]\nstrip_binaries = true\n[later]\nx = 1\n"
+                     "[[users]]\nname = \"pkr\"\nhome = \"/home/pkr\"\n"
+                     "[mirrors]\n\"https://a/\" = \"https://b/\"\n");
+    const alfs::core::DistroConfig typo = alfs::core::DistroConfig::load_from_file(path.string());
+    assert(!typo.strip_binaries);
+    const std::vector<std::string> expected = {
+        "Unknown key [build].strip_binaries in distro.toml is ignored",
+        "Unknown table [later] in distro.toml is ignored",
+        "Unknown key [[users]].home in distro.toml is ignored"};
+    assert(typo.load_warnings == expected);
+
+    const alfs::core::DistroConfig example = alfs::core::DistroConfig::load_from_file(
+        (std::filesystem::path(ALFS_SOURCE_DIR) / "distro.example.toml").string());
+    for (const std::string &warning : example.load_warnings)
+        std::cerr << "distro.example.toml: " << warning << '\n';
+    assert(example.load_warnings.empty());
+    alfs::core::DistroConfig saved = example;
+    saved.accounts.users.push_back({.name = "pkr"});
+    saved.save_to_file(path.string());
+    assert(alfs::core::DistroConfig::load_from_file(path.string()).load_warnings.empty());
+    std::filesystem::remove(path);
+}
+
 int main()
 {
     using namespace alfs::core;
+
+    test_strict_values();
 
     test_save_atomically();
     const DistroConfig default_config;

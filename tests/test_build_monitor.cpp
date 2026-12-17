@@ -505,6 +505,43 @@ void test_lock_holder()
     std::filesystem::remove_all(rootfs);
 }
 
+/// @brief Readers share the target lock with each other but never with a writer, and a
+/// shared lock creates no lock file.
+/// @throws std::runtime_error If a conflicting lock is granted.
+void test_shared_lock()
+{
+    using alfs::runner::TargetLock;
+    using alfs::runner::TargetLockMode;
+    const std::filesystem::path rootfs = scratch_directory("alfs-shared-lock");
+    const auto refused = [&](TargetLockMode mode)
+    {
+        try
+        {
+            const TargetLock lock(rootfs, mode);
+        }
+        catch (const std::runtime_error &)
+        {
+            return true;
+        }
+        return false;
+    };
+    {
+        const TargetLock reader(rootfs, TargetLockMode::Shared);
+        require(!std::filesystem::exists(rootfs / "var"),
+                "a shared lock creates no state directory");
+    }
+    {
+        const TargetLock writer(rootfs); // flock conflicts between open files, in one process too
+        require(refused(TargetLockMode::Shared), "a reader waits for a running build");
+    }
+    {
+        const TargetLock reader(rootfs, TargetLockMode::Shared);
+        require(!refused(TargetLockMode::Shared), "readers share the lock");
+        require(refused(TargetLockMode::Exclusive), "a build waits for a reader");
+    }
+    std::filesystem::remove_all(rootfs);
+}
+
 /// @brief Checks that a detached process outlives nothing it should not and writes its output.
 /// @throws std::runtime_error If the process does not run as expected.
 void test_detached_process()
@@ -656,6 +693,7 @@ int main()
         test_plan_helpers();
         test_resume_arguments();
         test_lock_holder();
+        test_shared_lock();
         test_detached_process();
         test_build_event_schema();
         test_stop_after_package();

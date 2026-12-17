@@ -110,6 +110,7 @@ int run_image(const core::OptionValues &values)
     const core::DistroConfig config = load_config_option(values);
     const auto plan = core::load_build_plan(values.text("plan"));
     (void)runner::resolve_target_mode(values.text("rootfs"), false);
+    const runner::TargetLock target_lock(values.text("rootfs"), runner::TargetLockMode::Shared);
     const runner::ImageBuildOptions image = make_image_options(values, config, plan);
     runner::ImageBuilder{}.build(plan, image);
     emit_image_summary(image);

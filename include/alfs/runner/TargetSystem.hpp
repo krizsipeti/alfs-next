@@ -69,20 +69,36 @@ void require_live_privileges(unsigned effective_uid);
 /// @throws std::runtime_error When the target is not an installed system.
 bool require_existing_system(const std::filesystem::path &rootfs);
 
-/// @brief Exclusive advisory lock on a target's state directory.
+/// @brief How a TargetLock shares the target.
+enum class TargetLockMode
+{
+    /// @brief build/add/remove: the only process working on the target.
+    Exclusive,
+    /// @brief deploy/image/pack: readers that may run together, but never during a writer.
+    Shared,
+};
+
+/// @brief Advisory lock on a target's state directory.
 ///
 /// @details Serializes build/add/remove runs on the same target so the
-/// installed database and manifests are never written concurrently. The
-/// lock is released when the object is destroyed (or the process exits).
+/// installed database and manifests are never written concurrently, and keeps
+/// readers (deploy, image, pack) from copying a rootfs a build is changing.
+/// The lock is released when the object is destroyed (or the process exits).
 class TargetLock
 {
 public:
     /// @brief Acquires the lock without blocking.
     ///
-    /// @param rootfs Target root filesystem; the state directory is created.
-    /// @throws std::runtime_error When another process holds the lock or
-    ///         the lock file cannot be created.
-    explicit TargetLock(const std::filesystem::path &rootfs);
+    /// @details A shared lock never creates the lock file (deploy runs as root
+    /// and must not leave a root-owned file in a user's rootfs): without one no
+    /// build has run there, and nothing is locked.
+    ///
+    /// @param rootfs Target root filesystem; an exclusive lock creates the state directory.
+    /// @param mode Exclusive for writers, Shared for readers.
+    /// @throws std::runtime_error When a conflicting process holds the lock or
+    ///         the lock file cannot be created or opened.
+    explicit TargetLock(const std::filesystem::path &rootfs,
+                        TargetLockMode mode = TargetLockMode::Exclusive);
     ~TargetLock();
     TargetLock(const TargetLock &) = delete;
     TargetLock &operator=(const TargetLock &) = delete;

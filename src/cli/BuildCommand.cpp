@@ -173,7 +173,7 @@ int run_build(BuildCommandOptions &options)
     core::DistroConfig config;
     if (config_file_present(options.values))
     {
-        config = core::DistroConfig::load_from_file(config_path);
+        config = load_distro_config(config_path);
         apply_config_defaults(options, config);
     }
     else

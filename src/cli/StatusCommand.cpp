@@ -38,7 +38,7 @@ runner::BuildOptions status_build_options(const core::OptionValues &values)
     const std::string config_path = values.text("config");
     if (config_file_present(values))
     {
-        const auto config = core::DistroConfig::load_from_file(config_path);
+        const auto config = load_distro_config(config_path);
         if (!values.given("test-level") && !values.flag("tests"))
         {
             build.test_level = config.test_level;

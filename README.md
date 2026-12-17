@@ -184,7 +184,10 @@ repository's `multilib` branch:
 cp distro.example.toml distro.toml
 ```
 
-`distro.toml` is local configuration and is ignored by Git. The default book
+`distro.toml` is local configuration and is ignored by Git. A value of the
+wrong type (`jobs = "8"`, `strip = "yes"`) or `jobs` below 1 is an error;
+a key or table this version does not know (often a typo, such as
+`strip_binaries` for `strip`) is ignored with a warning on stderr. The default book
 directories are `books/lfs`, `books/mlfs`, `books/blfs`, `books/glfs`, and
 `books/slfs`. MLFS is cloned separately to `books/mlfs` with
 `--branch multilib`; the normal LFS checkout remains independent.
@@ -525,6 +528,8 @@ running, stopped, failed, or was interrupted (its process is gone without a
 `a` replays the event file and follows the build live. A build holds an
 exclusive lock on the rootfs (`<rootfs>/var/lib/alfs/lock`, holding its pid),
 so two builds never write the same rootfs; the pre-flight reports the holder.
+`deploy`, `image`, and `pack` take the same lock shared: they run together,
+but not while a build, `add`, or `remove` changes the rootfs.
 
 The menu also edits the base profile, distribution name, target architecture,
 init system, parallel job count, and whether to run package test suites. The
