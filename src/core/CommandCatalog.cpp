@@ -91,11 +91,13 @@ std::vector<OptionSpec> adaptive_jobs_options()
                    "[build].memory_reserve_mb, default 2048)";
     reserve.value_name = "MB";
     reserve.advanced = true;
-    return {flag_option("adaptive-jobs",
-                        "Lower each package's job count so its compiler jobs fit in memory "
-                        "(--jobs is the upper limit)",
-                        true),
-            reserve};
+    reserve.config_key = std::string(kMemoryReserveKey);
+    OptionSpec adaptive = flag_option("adaptive-jobs",
+                                      "Lower each package's job count so its compiler jobs fit "
+                                      "in memory (--jobs is the upper limit)",
+                                      true);
+    adaptive.config_key = std::string(kAdaptiveJobsKey);
+    return {adaptive, reserve};
 }
 
 std::vector<OptionSpec> build_tree_options()
@@ -109,12 +111,21 @@ std::vector<OptionSpec> build_tree_options()
         "fast disk when faster), ram, or disk (overrides [build].build_tree_placement)";
     placement.value_name = "MODE";
     placement.advanced = true;
-    const OptionSpec directory =
+    placement.config_key = std::string(kBuildTreeKey);
+    OptionSpec directory =
         path_option("build-tree-dir", '\0', "",
                     "Fast disk directory for --build-tree disk/auto (overrides "
                     "[build].build_tree_dir)",
                     true);
+    directory.config_key = std::string(kBuildTreeDirKey);
     return {placement, directory};
+}
+
+OptionSpec cache_dir_option(std::string help)
+{
+    OptionSpec option = path_option("cache-dir", '\0', "", std::move(help), true);
+    option.config_key = std::string(kCacheDirKey);
+    return option;
 }
 } // namespace catalog_detail
 
@@ -179,6 +190,26 @@ std::optional<std::string> build_setting(const std::string &key, const DistroCon
     if (key == kTrackMethodKey)
     {
         return config.track_method;
+    }
+    if (key == kCacheDirKey && !config.cache_dir.empty())
+    {
+        return config.cache_dir;
+    }
+    if (key == kAdaptiveJobsKey && config.adaptive_jobs)
+    {
+        return std::string("true");
+    }
+    if (key == kMemoryReserveKey)
+    {
+        return std::to_string(config.memory_reserve_mb);
+    }
+    if (key == kBuildTreeKey)
+    {
+        return config.build_tree_placement;
+    }
+    if (key == kBuildTreeDirKey && !config.build_tree_dir.empty())
+    {
+        return config.build_tree_dir;
     }
     return std::nullopt;
 }
@@ -314,8 +345,8 @@ CommandSpec make_build_spec()
         kPackageFormatKey, "Binary package format (none, tar.zst, deb, pacman)");
     std::vector<OptionSpec> advanced = {
         config_option("Optional build configuration for default options"),
-        path_option("cache-dir", '\0', "",
-                    "Optional directory for caching downloaded source archives", true),
+        cache_dir_option("Directory caching downloaded source archives (overrides "
+                         "[build].cache_dir)"),
         source_cache_dir_option(),
         path_option("opt-blacklist", '\0', "rules/opt_blacklist.toml",
                     "TOML package list that disables optimization flags", true),
@@ -413,8 +444,10 @@ CommandSpec make_prefetch_spec()
     const OptionSpec sources = path_option(
         "sources", 's', "",
         "Directory that receives the source artifacts (default: /mnt/lfs/sources)", false);
-    OptionSpec cache = configured_option("cache-dir", OptionType::Path, {}, kSourceCacheKey,
-                                         "Optional local source cache checked before downloading");
+    OptionSpec cache =
+        configured_option("cache-dir", OptionType::Path, {}, kSourceCacheKey,
+                          "Prefetched source cache checked before downloading; unlike build's "
+                          "--cache-dir this is [build].source_cache_dir");
     cache.value_name = "PATH";
     OptionSpec jobs = configured_option("jobs", OptionType::Integer, {}, "",
                                         "Parallel prefetch workers (1-16, default 4)");
@@ -640,7 +673,11 @@ std::optional<std::string> config_setting_label(std::string_view config_key)
 {
     static const std::vector<std::string_view> image_settings = {
         "output", "format", "boot_mode", "size", "esp_size_mb", "kernel_cmdline"};
-    if (config_key == kJobsKey || config_key == kTestLevelKey || config_key == kSourceCacheKey ||
+    if (config_key == kJobsKey)
+    {
+        return std::string("[distro] jobs");
+    }
+    if (config_key == kTestLevelKey || config_key == kSourceCacheKey ||
         config_key == kPackageFormatKey || config_key == kPackageDirKey ||
         config_key == kTrackMethodKey)
     {

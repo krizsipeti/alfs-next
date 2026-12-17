@@ -206,7 +206,8 @@ std::vector<OptionSpec> add_advanced_options()
         path_option("rules", 'r', "rules/cycle_breakers.toml", "Cycle breaker TOML rules", true),
         path_option("optional-flags", '\0', "", "Optional dependency flags TOML", true),
         path_option("logs", '\0', "./logs", "Build logs and resume checkpoint directory", true),
-        path_option("cache-dir", '\0', "", "Optional persistent source archive cache", true),
+        cache_dir_option("Directory caching downloaded source archives (overrides "
+                         "[build].cache_dir)"),
         source_cache_dir_option(),
         path_option("opt-blacklist", '\0', "rules/opt_blacklist.toml",
                     "TOML package list that disables optimization flags", true),

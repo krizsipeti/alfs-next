@@ -47,7 +47,7 @@ std::size_t index_of(const alfs::tui::CommandForm &form, const std::string &name
 /// @throws std::runtime_error If a key is mapped wrongly.
 void test_setting_labels()
 {
-    require(alfs::core::config_setting_label("build.jobs") == "[build] jobs", "jobs");
+    require(alfs::core::config_setting_label(alfs::core::kJobsKey) == "[distro] jobs", "jobs");
     require(alfs::core::config_setting_label("build.package_dir") == "[build] package_dir",
             "package_dir");
     require(alfs::core::config_setting_label(alfs::core::kTrackMethodKey) == "[build] track_method",
@@ -74,7 +74,7 @@ void test_store_and_forms()
     form.toggle_flag(index_of(form, "resume"));
     const std::vector<alfs::tui::DefaultChange> changes = alfs::tui::plan_default_changes(form);
     require(changes.size() == 2 && changes[0].option == "jobs" &&
-                changes[0].setting == "[build] jobs" && changes[1].option == "resume" &&
+                changes[0].setting == "[distro] jobs" && changes[1].option == "resume" &&
                 changes[1].config_key.empty() && changes[1].value == "true",
             "jobs goes to distro.toml, --resume to the menu's file");
 
@@ -112,12 +112,39 @@ void test_store_and_forms()
 
 /// @brief Runs the "Save as default" tests.
 /// @return Zero on success, one on failure.
+/// @brief The build form shows the distro.toml values of the build-tree, adaptive-jobs, and
+/// archive cache options; none of them can be saved back from the form.
+/// @throws std::runtime_error If a configured value is not the form's default.
+void test_build_settings_shown()
+{
+    alfs::core::DistroConfig config;
+    config.jobs = 6;
+    config.adaptive_jobs = true;
+    config.memory_reserve_mb = 1024;
+    config.build_tree_placement = "ram";
+    config.build_tree_dir = "/fast";
+    config.cache_dir = "/var/cache/archives";
+    const alfs::tui::CommandForm form(alfs::core::build_command_spec(), config, "distro.toml");
+    require(form.default_value(index_of(form, "jobs")) == "6", "jobs from [distro]");
+    require(form.default_value(index_of(form, "adaptive-jobs")) == "true", "adaptive jobs");
+    require(form.default_value(index_of(form, "memory-reserve")) == "1024", "memory reserve");
+    require(form.default_value(index_of(form, "build-tree")) == "ram", "build tree");
+    require(form.default_value(index_of(form, "build-tree-dir")) == "/fast", "build tree dir");
+    require(form.default_value(index_of(form, "cache-dir")) == "/var/cache/archives",
+            "archive cache, not the source cache");
+    for (const std::string_view key : {alfs::core::kAdaptiveJobsKey, alfs::core::kMemoryReserveKey,
+                                       alfs::core::kBuildTreeKey, alfs::core::kBuildTreeDirKey,
+                                       alfs::core::kCacheDirKey})
+        require(!alfs::core::config_setting_label(key), std::string(key) + " is shown only");
+}
+
 int main()
 {
     try
     {
         test_setting_labels();
         test_store_and_forms();
+        test_build_settings_shown();
     }
     catch (const std::exception &error)
     {

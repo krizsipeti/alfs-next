@@ -67,6 +67,12 @@ namespace alfs::core::catalog_detail
 /// @throws None.
 [[nodiscard]] std::vector<OptionSpec> adaptive_jobs_options();
 
+/// @brief Describes build and add `--cache-dir`, defaulting to `[build].cache_dir`.
+/// @param help Help text.
+/// @return The option.
+/// @throws None.
+[[nodiscard]] OptionSpec cache_dir_option(std::string help);
+
 /// @brief Describes the advanced `--build-tree` and `--build-tree-dir` options of `build` and
 ///        `add`.
 /// @return The placement choice and the fast disk path; both fall back to

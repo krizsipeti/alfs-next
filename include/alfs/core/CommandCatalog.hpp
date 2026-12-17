@@ -20,8 +20,23 @@ inline constexpr std::string_view kDefaultPlanDirectory = "build-plan";
 /// @brief `OptionSpec::config_key` of an option whose default is the profile's base book.
 inline constexpr std::string_view kBaseBookKey = "distro.profile:base";
 
-/// @brief `OptionSpec::config_key` of `[build] jobs`.
-inline constexpr std::string_view kJobsKey = "build.jobs";
+/// @brief `OptionSpec::config_key` of `[distro] jobs`.
+inline constexpr std::string_view kJobsKey = "distro.jobs";
+
+/// @brief `OptionSpec::config_key` of `[build] cache_dir` (build and add `--cache-dir`).
+inline constexpr std::string_view kCacheDirKey = "build.cache_dir";
+
+/// @brief `OptionSpec::config_key` of `[build] adaptive_jobs` (shown only when enabled).
+inline constexpr std::string_view kAdaptiveJobsKey = "build.adaptive_jobs";
+
+/// @brief `OptionSpec::config_key` of `[build] memory_reserve_mb`.
+inline constexpr std::string_view kMemoryReserveKey = "build.memory_reserve_mb";
+
+/// @brief `OptionSpec::config_key` of `[build] build_tree_placement`.
+inline constexpr std::string_view kBuildTreeKey = "build.build_tree_placement";
+
+/// @brief `OptionSpec::config_key` of `[build] build_tree_dir`.
+inline constexpr std::string_view kBuildTreeDirKey = "build.build_tree_dir";
 
 /// @brief `OptionSpec::config_key` of `[build] test_level`.
 inline constexpr std::string_view kTestLevelKey = "build.test_level";
@@ -160,12 +175,13 @@ inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
                                                                const std::string &config_path);
 
 /// @brief Names the `distro.toml` setting an option's default can be saved to.
-/// @details Writable keys are the `[build]` ones (`build.jobs`, `build.test_level`,
+/// @details Writable keys are `[distro] jobs` (`distro.jobs`), the `[build]` ones (`build.test_level`,
 /// `build.source_cache_dir`, `build.package_format`, `build.package_dir`,
 /// `build.track_method`) and the
 /// `[image]` ones; `config_file` and the profile's base book are not.
 /// @param config_key `OptionSpec::config_key`.
-/// @return `[build] jobs` and so on, or nothing for a key that cannot be written.
+/// @return `[distro] jobs`, `[build] test_level`, and so on, or nothing for a key that cannot
+///         be written (the other `[build]` keys show their value but are not saved back).
 /// @throws None.
 [[nodiscard]] std::optional<std::string> config_setting_label(std::string_view config_key);
 

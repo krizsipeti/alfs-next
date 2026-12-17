@@ -30,7 +30,7 @@ struct DefaultChange
     std::string value;
     /// @brief `OptionSpec::config_key` when it goes to `distro.toml`, otherwise empty.
     std::string config_key;
-    /// @brief `[build] jobs`, or empty for the menu's defaults file.
+    /// @brief `[distro] jobs`, or empty for the menu's defaults file.
     std::string setting;
 };
 
