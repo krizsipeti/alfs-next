@@ -40,20 +40,43 @@ class CommandsPage;
 
 namespace detail
 {
+/// @brief Picks a theme colour for the terminal's colour depth.
+///
+/// On terminals with fewer than 256 colours (such as the Linux console, `TERM=linux`) FTXUI would
+/// map the RGB value to the nearest of 16 colours on its own, which turns every blue of the theme
+/// into the same cyan; there the hand-picked 16-colour @p fallback is used instead.
+/// @param red Red component of the 256-colour and true-colour theme.
+/// @param green Green component of the 256-colour and true-colour theme.
+/// @param blue Blue component of the 256-colour and true-colour theme.
+/// @param fallback Colour of the 16-colour theme.
+/// @return The RGB colour, or @p fallback on a 16-colour (or monochrome) terminal.
+/// @throws None.
+inline ftxui::Color mc_theme_color(std::uint8_t red, std::uint8_t green, std::uint8_t blue,
+                                   ftxui::Color::Palette16 fallback)
+{
+    if (ftxui::Terminal::ColorSupport() < ftxui::Terminal::Color::Palette256)
+    {
+        return ftxui::Color(fallback);
+    }
+    return ftxui::Color::RGB(red, green, blue);
+}
+
 /// @brief Midnight Commander style panel blue.
-inline const ftxui::Color kMcBlue = ftxui::Color::RGB(24, 68, 156);
+inline const ftxui::Color kMcBlue = mc_theme_color(24, 68, 156, ftxui::Color::Blue);
 /// @brief Highlight cyan of focused rows and the top bar.
-inline const ftxui::Color kMcCyan = ftxui::Color::RGB(0, 170, 170);
-/// @brief Background of the active book tab and the filter banner.
-inline const ftxui::Color kMcActiveTab = ftxui::Color::RGB(0, 115, 115);
+inline const ftxui::Color kMcCyan = mc_theme_color(0, 170, 170, ftxui::Color::Cyan);
+/// @brief Background of the active book tab and the filter banner (black on 16 colours, so it
+/// stands out from the cyan top bar).
+inline const ftxui::Color kMcActiveTab = mc_theme_color(0, 115, 115, ftxui::Color::Black);
 /// @brief Frame and separator colour.
-inline const ftxui::Color kMcBorder = ftxui::Color::RGB(135, 215, 255);
-/// @brief Background of buttons and editable fields.
-inline const ftxui::Color kMcInput = ftxui::Color::RGB(16, 48, 116);
-/// @brief Background of unfocused text inputs.
-inline const ftxui::Color kMcInputRecessed = ftxui::Color::RGB(14, 42, 102);
+inline const ftxui::Color kMcBorder = mc_theme_color(135, 215, 255, ftxui::Color::CyanLight);
+/// @brief Background of buttons and editable fields (black on 16 colours, so it stands out from
+/// the blue panel and the cyan focus).
+inline const ftxui::Color kMcInput = mc_theme_color(16, 48, 116, ftxui::Color::Black);
+/// @brief Background of unfocused text inputs (black on 16 colours: the focused one turns blue).
+inline const ftxui::Color kMcInputRecessed = mc_theme_color(14, 42, 102, ftxui::Color::Black);
 /// @brief Light cyan used for secondary text.
-inline const ftxui::Color kMcLightCyan = ftxui::Color::RGB(175, 238, 255);
+inline const ftxui::Color kMcLightCyan = mc_theme_color(175, 238, 255, ftxui::Color::CyanLight);
 /// @brief Panel background decorator.
 inline const ftxui::Decorator kMcPanelBackground = ftxui::bgcolor(kMcBlue);
 /// @brief Light frame decorator of the pages.
