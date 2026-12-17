@@ -19,9 +19,38 @@ namespace alfs::parser
 {
 namespace
 {
-/// @brief Year this program was compiled (from `__DATE__`, "Mmm dd yyyy"), the end of the
-///        default `copyrightdate` entity when the book's generated one is missing.
-constexpr std::string_view kBuildYear = std::string_view(__DATE__).substr(7, 4);
+/// @brief Year this program was configured (CMake, honoring SOURCE_DATE_EPOCH), the end of
+///        the default `copyrightdate` entity when the book's generated one is missing.
+#ifdef ALFS_BUILD_YEAR
+constexpr std::string_view kBuildYear = ALFS_BUILD_YEAR;
+#else
+constexpr std::string_view kBuildYear = "2026";
+#endif
+
+/// @brief Deepest chain of entity files including each other.
+constexpr std::size_t kMaxEntityFileDepth = 32;
+
+/// @brief Largest text expand() produces; past it the remaining references stay unexpanded.
+constexpr std::size_t kMaxExpandedBytes = 64U * 1024U * 1024U;
+
+/// @brief Tells whether a path lies inside a directory, by its normalized components.
+/// @param path Absolute, normalized path.
+/// @param root Absolute, normalized directory.
+/// @return True when @p path is @p root or below it.
+/// @throws None.
+bool is_within(const fs::path &path, const fs::path &root)
+{
+    auto component = path.begin();
+    for (const fs::path &root_component : root)
+    {
+        if (root_component.empty())
+            continue; // a trailing separator
+        if (component == path.end() || *component != root_component)
+            return false;
+        ++component;
+    }
+    return true;
+}
 
 /// @brief Trims ASCII whitespace from both ends of a string.
 ///
@@ -449,13 +478,15 @@ std::vector<EntityResolver::Statement> EntityResolver::Statement::parse(std::str
             {
                 const char quote = declaration[path_quote];
                 const std::size_t path_end = declaration.find(quote, path_quote + 1);
-                if (path_end != std::string_view::npos)
+                const fs::path system_id(
+                    std::string(declaration.substr(path_quote + 1, path_end - path_quote - 1)));
+                // A book names its entity files relative to itself; an absolute
+                // SYSTEM path would read any file of the host.
+                if (path_end != std::string_view::npos && !system_id.is_absolute())
                 {
                     Statement external;
                     external.kind = Kind::ExternalFile;
-                    external.path =
-                        base_dir /
-                        std::string(declaration.substr(path_quote + 1, path_end - path_quote - 1));
+                    external.path = base_dir / system_id;
                     statements.push_back(std::move(external));
                 }
             }
@@ -699,19 +730,49 @@ void EntityResolver::load_ent_file(const std::filesystem::path &ent_path, ParseM
     {
         statement_cache_ = std::make_shared<StatementCache>();
     }
+    // A SYSTEM path ("../../general.ent") may leave the page's directory but
+    // never the book; once the book root is known, files outside it are ignored.
+    std::error_code error;
+    const fs::path normalized = fs::absolute(ent_path, error).lexically_normal();
+    if (error || (!entity_root_.empty() && !is_within(normalized, entity_root_)))
+    {
+        return;
+    }
+    // A file that includes itself (directly or through others) is read once per chain.
+    if (std::ranges::find(loading_files_, normalized.native()) != loading_files_.end() ||
+        loading_files_.size() >= kMaxEntityFileDepth)
+    {
+        return;
+    }
     const std::vector<Statement> *statements = statement_cache_->statements_for(ent_path);
     if (statements == nullptr)
     {
         return;
     }
     // Pages re-include the book's shared entity files from their DOCTYPE;
-    // on an unchanged state that replay is a proven no-op.
-    const bool memoizable = entities_.empty() && frozen_entities_ != nullptr;
+    // on an unchanged state that replay is a proven no-op. Pinned entities are
+    // not part of that state, so a resolver with pins never uses or adds memos.
+    const bool memoizable =
+        entities_.empty() && frozen_entities_ != nullptr && pinned_entities_.empty();
     if (memoizable &&
         statement_cache_->is_known_no_op(ent_path, mode, frozen_entities_, init_system_pinned_))
     {
         return;
     }
+    loading_files_.push_back(normalized.native());
+    struct PopOnExit
+    {
+        std::vector<std::string> &files;
+        PopOnExit(const PopOnExit &) = delete;
+        PopOnExit &operator=(const PopOnExit &) = delete;
+        PopOnExit(PopOnExit &&) = delete;
+        PopOnExit &operator=(PopOnExit &&) = delete;
+        explicit PopOnExit(std::vector<std::string> &stack)
+            : files(stack)
+        {
+        }
+        ~PopOnExit() { files.pop_back(); }
+    } pop_on_exit(loading_files_);
     execute_statements(*statements, mode);
     if (memoizable && entities_.empty())
     {
@@ -780,6 +841,7 @@ void EntityResolver::load_book_entities(const std::filesystem::path &book_root)
     {
         return;
     }
+    entity_root_ = fs::absolute(book_root).lexically_normal();
 
     std::vector<fs::path> entity_paths;
     for (const auto &entry : fs::recursive_directory_iterator(book_root))
@@ -837,8 +899,14 @@ std::string EntityResolver::expand(const std::string &raw_xml) const
         std::string next;
         next.reserve(result.size());
         std::size_t position = 0;
+        bool too_large = false;
         while (position < result.size())
         {
+            if (next.size() > kMaxExpandedBytes)
+            {
+                too_large = true; // entities that expand to each other many times over
+                break;
+            }
             const std::size_t marker = result.find_first_of("&%", position);
             if (marker == std::string::npos)
             {
@@ -870,6 +938,8 @@ std::string EntityResolver::expand(const std::string &raw_xml) const
             }
             position = name_end + 1;
         }
+        if (too_large)
+            break; // keep the last pass that stayed within the limit
         result = std::move(next);
         if (!replaced)
             break;

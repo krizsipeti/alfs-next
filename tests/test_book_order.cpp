@@ -254,6 +254,53 @@ int main()
     assert(late_override_page.expand("&shared;") == "late");
     assert(layered_book.expand("&shared;|&local;") == "book|&local;");
 
+    // Entity files written after the book was loaded, so only pages read them.
+    std::ofstream(layered_root / "chapter" / "page.ent") << "<!ENTITY shared \"other\">\n";
+    std::ofstream(layered_root / "chapter" / "loop.ent")
+        << "<!ENTITY % again SYSTEM \"loop.ent\">\n<!ENTITY looped \"yes\">\n";
+    std::ofstream(temp_root / "outside.ent") << "<!ENTITY secret \"leaked\">\n";
+    const auto page_with = [](const std::string &system_id)
+    {
+        return "<!DOCTYPE sect1 [\n  <!ENTITY % file SYSTEM \"" + system_id +
+               "\">\n]>\n<sect1/>";
+    };
+    // A page with a pinned entity never makes a no-op memo that an unpinned page reuses.
+    alfs::parser::EntityResolver pinned_page = layered_book;
+    pinned_page.pin_entity("shared", "book"); // the frozen value: the local layer stays empty
+    pinned_page.load_inline_doctype(page_with("page.ent"), layered_root / "chapter");
+    assert(pinned_page.expand("&shared;") == "book");
+    alfs::parser::EntityResolver unpinned_page = layered_book;
+    unpinned_page.load_inline_doctype(page_with("page.ent"), layered_root / "chapter");
+    assert(unpinned_page.expand("&shared;") == "other");
+    // A file that includes itself is read once instead of recursing forever.
+    alfs::parser::EntityResolver looping_page = layered_book;
+    looping_page.load_inline_doctype(page_with("loop.ent"), layered_root / "chapter");
+    assert(looping_page.expand("&looped;") == "yes");
+    // SYSTEM paths stay inside the book: neither "../.." out of it nor absolute.
+    alfs::parser::EntityResolver escaping_page = layered_book;
+    escaping_page.load_inline_doctype(page_with("../../outside.ent"), layered_root / "chapter");
+    escaping_page.load_inline_doctype(page_with((temp_root / "outside.ent").string()),
+                                      layered_root / "chapter");
+    assert(escaping_page.expand("&secret;") == "&secret;");
+    // Entities that multiply each other stop at the size limit instead of taking gigabytes.
+    {
+        std::string doctype = "<!DOCTYPE sect1 [\n  <!ENTITY lol0 \"" + std::string(1000, 'x') +
+                              "\">\n";
+        for (int level = 1; level <= 7; ++level)
+        {
+            std::string value;
+            for (int copy = 0; copy < 10; ++copy)
+                value += "&lol" + std::to_string(level - 1) + ";";
+            doctype += "  <!ENTITY lol" + std::to_string(level) + " \"" + value + "\">\n";
+        }
+        doctype += "]>\n<sect1/>";
+        alfs::parser::EntityResolver bomb = layered_book;
+        bomb.load_inline_doctype(doctype, layered_root / "chapter");
+        const std::string expanded = bomb.expand("&lol7;");
+        assert(expanded.size() <= 128U * 1024U * 1024U);
+        assert(bomb.expand("&lol1;").size() == 10'000U);
+    }
+
     {
         std::ofstream index(temp_root / "index.xml");
         index << R"(<book xmlns:xi="http://www.w3.org/2001/XInclude">

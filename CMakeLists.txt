@@ -148,7 +148,11 @@ target_link_libraries(alfs_core
 )
 
 target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
+# The fallback end of a book's copyright years. string(TIMESTAMP) honors
+# SOURCE_DATE_EPOCH, so a reproducible build gets a fixed year (not __DATE__).
+string(TIMESTAMP ALFS_BUILD_YEAR "%Y" UTC)
 target_compile_definitions(alfs_core PRIVATE
+    ALFS_BUILD_YEAR="${ALFS_BUILD_YEAR}"
     ALFS_CHOWN_SHIM_BUILD_PATH="$<TARGET_FILE:alfs_chown_shim>"
     ALFS_CHOWN_SHIM_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/libalfs_chown_shim.so"
     # Where locate_rules_file() looks for rules/*.toml outside the working directory.

@@ -134,6 +134,12 @@ private:
     /// @throws std::bad_alloc If the merged layer cannot be allocated.
     void freeze();
 
+    /// @brief Book root from load_book_entities(); entity files outside it are ignored.
+    std::filesystem::path entity_root_;
+
+    /// @brief Entity files being read, outermost first, to stop include cycles.
+    std::vector<std::string> loading_files_;
+
     /// @brief Whether set_init_system() pinned the init revision switches.
     bool init_system_pinned_ = false;
 
