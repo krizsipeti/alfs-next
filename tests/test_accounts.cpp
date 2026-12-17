@@ -210,6 +210,17 @@ void test_hash_password()
         threw = true;
     }
     assert(threw);
+    // crypt_r() would stop at the NUL and hash only "correct".
+    bool refused_nul = false;
+    try
+    {
+        (void)alfs::core::hash_password(std::string_view("correct\0horse", 13));
+    }
+    catch (const std::runtime_error &error)
+    {
+        refused_nul = std::string(error.what()).find("NUL") != std::string::npos;
+    }
+    assert(refused_nul);
 }
 
 /// @brief The first user's name is the `<username>` default; `[replaceables]` wins.

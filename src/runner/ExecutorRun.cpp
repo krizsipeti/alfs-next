@@ -864,13 +864,14 @@ bool Executor::PlanRun::run_account_script(const std::string &script)
     const std::filesystem::path host_file = opts_.rootfs_dir / kAccountPasswordFile;
     const std::filesystem::path log_file = opts_.log_dir / "accounts.log";
     const std::string lines = account_password_lines(opts_.accounts);
-    if (!lines.empty())
-    {
-        write_account_password_file(host_file, lines);
-    }
     int rc = -1;
     try
     {
+        // Inside the try: whatever fails, the file with the hashes is removed.
+        if (!lines.empty())
+        {
+            write_account_password_file(host_file, lines);
+        }
         // Verbose: the script's output goes to the terminal directly.
         const BuildProgress::Pause pause(progress_display_ ? &*progress_display_ : nullptr);
         rc = jail_.run_in_context(core::ExecContext::ChrootRoot, script, {},

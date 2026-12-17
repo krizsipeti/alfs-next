@@ -195,8 +195,12 @@ void write_account_password_file(const std::filesystem::path &path, std::string_
         written += static_cast<std::size_t>(result);
     }
     if (::close(descriptor) != 0)
-        throw std::runtime_error("Cannot write " + path.string() + ": " +
-                                 std::generic_category().message(errno));
+    {
+        // The file holds password hashes: never leave a possibly incomplete one behind.
+        const std::string error = std::generic_category().message(errno);
+        std::filesystem::remove(path, ignored);
+        throw std::runtime_error("Cannot write " + path.string() + ": " + error);
+    }
 }
 
 } // namespace alfs::runner

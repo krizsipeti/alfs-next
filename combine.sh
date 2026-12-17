@@ -91,18 +91,59 @@ comment_style_of() {
     esac
 }
 
+# Fájlok listája. Git repóban a követett és a nem ignorált új fájlok, így a
+# .gitignore-ban szereplő kimenetek (distro.toml, build-plan*, rootfs, ...)
+# kimaradnak. Git nélkül find, a build kimenetek kihagyásával.
 run_find() {
+    if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        git ls-files -z --cached --others --exclude-standard \
+            | while IFS= read -r -d '' f; do
+                  case "$f" in
+                      .*|*/.*) case "$f" in .github/*) ;; *) continue ;; esac ;;
+                  esac
+                  case "$f" in
+                      books/*|build/*|third_party/*|logs/*) continue ;;
+                  esac
+                  [ -f "$f" ] && [ ! -L "$f" ] || continue
+                  printf './%s\0' "$f"
+              done
+        return
+    fi
     find . \
         \( -type d ! -path . \( -name '.*' ! -name '.github' \
-                              -o -name books -o -name build \
-                              -o -name third_party -o -name logs \) \) -prune \
-        -o -type f ! -name "$OUTPUT_NAME" ! -name "$SCRIPT_NAME" -print0
+                              -o -name books -o -name build -o -name 'cmake-build-*' \
+                              -o -name third_party -o -name logs \
+                              -o -name rootfs -o -name packages -o -name 'build-plan' \) \) -prune \
+        -o -type f ! -name 'build-plan*.json' ! -name '*.lock' -print0
+}
+
+# Soha be nem gyűjtendő fájlok: a distro.toml jelszó-hash-eket tárolhat, a
+# kimenet és a szkript önmaga, valamint korábbi snapshotok és URL-listák.
+is_excluded() {
+    local f="$1" base first
+    base=$(basename -- "$f")
+    case "$base" in
+        distro.toml|"$SCRIPT_NAME") return 0 ;;
+    esac
+    [ -n "$OUTPUT_NAME" ] && [ "$base" = "$OUTPUT_NAME" ] && return 0
+    IFS= read -r first < "$f" 2>/dev/null || first=""
+    case "$first" in
+        "# alfs-next — combined source snapshot"*) return 0 ;;
+    esac
+    case "$base" in
+        *-urls.txt)
+            case "$first" in
+                https://github.com/*|https://raw.githubusercontent.com/*) return 0 ;;
+            esac ;;
+    esac
+    return 1
 }
 
 collect_files() {
     FILES=()
     SKIPPED=()
     while IFS= read -r -d '' f; do
+        is_excluded "$f" && continue
         if is_text "$f"; then
             FILES+=("$f")
         else

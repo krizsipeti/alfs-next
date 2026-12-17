@@ -5,6 +5,8 @@
 /books/
 /logs/
 /.alfs-menu/
+/packages/
+/alfs-rootfs.tar.zst
 
 # CMake build directories and generated files
 /build/

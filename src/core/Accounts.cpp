@@ -205,19 +205,44 @@ std::string hash_password(std::string_view password)
 {
     if (password.empty())
         throw std::runtime_error("The password is empty");
+    // crypt_r() reads a C string: everything after a NUL would be ignored silently.
+    if (password.find('\0') != std::string_view::npos)
+        throw std::runtime_error("The password contains a NUL character");
     std::array<char, CRYPT_GENSALT_OUTPUT_SIZE> setting{};
     // A null random-bytes pointer makes libxcrypt read the salt from the OS.
     if (crypt_gensalt_rn("$6$", 0, nullptr, 0, setting.data(), static_cast<int>(setting.size())) ==
         nullptr)
         throw std::runtime_error("Cannot create a password salt: " +
                                  std::generic_category().message(errno));
-    std::string plain(password);
-    auto data = std::make_unique<crypt_data>();
-    const char *hashed = crypt_r(plain.c_str(), setting.data(), data.get());
+    // Both copies of the secret are wiped on every exit, an exception included.
+    struct WipedString
+    {
+        std::string text;
+        WipedString(const WipedString &) = delete;
+        WipedString &operator=(const WipedString &) = delete;
+        WipedString(WipedString &&) = delete;
+        WipedString &operator=(WipedString &&) = delete;
+        explicit WipedString(std::string_view value)
+            : text(value)
+        {
+        }
+        ~WipedString() { explicit_bzero(text.data(), text.size()); }
+    };
+    struct WipedCryptData
+    {
+        std::unique_ptr<crypt_data> data = std::make_unique<crypt_data>();
+        WipedCryptData() = default;
+        WipedCryptData(const WipedCryptData &) = delete;
+        WipedCryptData &operator=(const WipedCryptData &) = delete;
+        WipedCryptData(WipedCryptData &&) = delete;
+        WipedCryptData &operator=(WipedCryptData &&) = delete;
+        ~WipedCryptData() { explicit_bzero(data.get(), sizeof(crypt_data)); }
+    };
+    const WipedString plain(password);
+    const WipedCryptData data;
+    const char *hashed = crypt_r(plain.text.c_str(), setting.data(), data.data.get());
     std::string result =
         hashed != nullptr && hashed[0] == '$' ? std::string(hashed) : std::string();
-    explicit_bzero(data.get(), sizeof(crypt_data));
-    explicit_bzero(plain.data(), plain.size());
     if (!is_valid_password_hash(result))
         throw std::runtime_error("libxcrypt could not hash the password");
     return result;
