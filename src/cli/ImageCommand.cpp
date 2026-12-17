@@ -1,6 +1,7 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/ImageBuilder.hpp"
@@ -41,7 +42,7 @@ runner::ImageBuildOptions make_image_options(const core::OptionValues &values,
         return values.given(name) ? values.text(name) : fallback;
     };
     runner::ImageBuildOptions image;
-    image.rootfs_dir = values.text("rootfs");
+    image.rootfs_dir = core::normal_path(values.text("rootfs"));
     image.sources_dir = image.rootfs_dir / "sources";
     image.log_dir = values.text("logs");
     image.output_file = text_or("output", config.image_output);

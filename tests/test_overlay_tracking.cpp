@@ -318,6 +318,46 @@ int main()
         nested.discard();
     }
 
+    {
+        // A whiteout of /var, or a file replacing /var, must not delete
+        // /var/lib/alfs (installed.json, manifests, the merge journal).
+        const fs::path state_rootfs = root / "state-rootfs";
+        write_file(state_rootfs / "var/lib/alfs/installed.json", "{}\n");
+        write_file(state_rootfs / "var/old", "old\n");
+        OverlayStaging whiteout(overlay_staging_directory(state_rootfs, "blfs:wo"), state_rootfs,
+                                {});
+        whiteout.reset_layers();
+        if (make_whiteout(whiteout.mounts()[0].upper / "var"))
+        {
+            (void)whiteout.merge();
+            require(fs::exists(state_rootfs / "var/lib/alfs/installed.json") &&
+                        !fs::exists(state_rootfs / "var/old"),
+                    "a whiteout keeps alfs-next state below the deleted directory");
+        }
+        else
+        {
+            std::cout << "[SKIP] whiteout check needs user xattrs or mknod here\n";
+        }
+        whiteout.discard();
+
+        OverlayStaging replace(overlay_staging_directory(state_rootfs, "blfs:replace"),
+                               state_rootfs, {});
+        replace.reset_layers();
+        write_file(replace.mounts()[0].upper / "var", "a file now\n");
+        bool refused = false;
+        try
+        {
+            (void)replace.merge();
+        }
+        catch (const std::runtime_error &)
+        {
+            refused = true;
+        }
+        require(refused && fs::exists(state_rootfs / "var/lib/alfs/installed.json"),
+                "a file never replaces a directory that holds alfs-next state");
+        replace.discard();
+    }
+
     // Overlay work directories are created mode 000 by the kernel.
     fs::create_directories(root / "locked/work/work");
     ::chmod((root / "locked/work/work").c_str(), 0);

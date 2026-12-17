@@ -1,5 +1,6 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/core/PlanInputs.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
@@ -46,7 +47,7 @@ struct InstalledOptions
 InstalledOptions installed_options_of(const core::OptionValues &values)
 {
     InstalledOptions options;
-    options.rootfs = values.text("rootfs");
+    options.rootfs = core::normal_path(values.text("rootfs"));
     options.json = values.flag("json");
     options.explicit_only = values.flag("explicit-only");
     options.upgradable = values.flag("upgradable");

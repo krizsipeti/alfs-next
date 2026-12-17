@@ -188,6 +188,31 @@ void test_deploy(const fs::path &root)
     const auto retyped = alfs::runner::deploy_rootfs(options);
     assert(retyped.removed == 1 &&
            read_file(target / "usr" / "bin" / "tool-link" / "inner") == "now a directory");
+
+    // A rootless deploy (as image stages one) reads its own 0000 files, and
+    // without owners it never reads ./ownership-map.tsv of the working directory.
+    write_file(rootfs / "etc" / "shadow", "root:*:1::::::\n");
+    fs::permissions(rootfs / "etc" / "shadow", fs::perms::none, fs::perm_options::replace);
+    const fs::path cwd = fs::current_path();
+    const fs::path stray = root / "stray-cwd";
+    write_file(stray / "ownership-map.tsv", "not\ta valid line\n");
+    fs::current_path(stray);
+    alfs::runner::DeployOptions plain = options;
+    plain.target = root / "plain-target";
+    plain.log_dir.clear();
+    plain.apply_owners = false;
+    fs::create_directories(plain.target);
+    const auto copied = alfs::runner::deploy_rootfs(plain);
+    fs::current_path(cwd);
+    assert(copied.copied_files > 0);
+    // The copy keeps mode 0000 too.
+    assert(fs::file_size(plain.target / "etc" / "shadow") == 15 &&
+           (fs::status(plain.target / "etc" / "shadow").permissions() & fs::perms::all) ==
+               fs::perms::none);
+    assert((fs::status(rootfs / "etc" / "shadow").permissions() & fs::perms::all) ==
+           fs::perms::none);
+    fs::permissions(rootfs / "etc" / "shadow", fs::perms::owner_read | fs::perms::owner_write,
+                    fs::perm_options::replace);
 }
 
 /// @brief Returns the permission bits of a path.

@@ -283,6 +283,33 @@ int main()
         assert(archive.starts_with("070701"));
         assert(archive.find("TRAILER!!!") != std::string::npos);
         assert(archive.find("exec switch_root /newroot /sbin/init") != std::string::npos);
+        if (std::filesystem::exists("/dev/full"))
+        {
+            // A full disk is an error, not an endless padding loop.
+            bool full_failed = false;
+            try
+            {
+                ImageBuilder::write_newc_archive(cpio_tree, "/dev/full");
+            }
+            catch (const std::runtime_error &)
+            {
+                full_failed = true;
+            }
+            assert(full_failed);
+        }
+        const auto fifo_tree = temporary / "fifo-tree";
+        std::filesystem::create_directories(fifo_tree);
+        assert(::mkfifo((fifo_tree / "pipe").c_str(), 0600) == 0);
+        bool fifo_refused = false;
+        try
+        {
+            ImageBuilder::write_newc_archive(fifo_tree, temporary / "fifo.cpio");
+        }
+        catch (const std::runtime_error &)
+        {
+            fifo_refused = true;
+        }
+        assert(fifo_refused);
 
         const auto rootfs = temporary / "rootfs";
         std::filesystem::create_directories(rootfs / "boot");

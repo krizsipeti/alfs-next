@@ -1,3 +1,4 @@
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/BuildTreePlacement.hpp"
 
 #include <array>
@@ -306,9 +307,7 @@ std::string rootfs_tree_key(const std::filesystem::path &rootfs)
     std::filesystem::path absolute = std::filesystem::absolute(rootfs, error);
     if (error)
         absolute = rootfs;
-    std::string text = absolute.lexically_normal().string();
-    while (text.size() > 1 && text.back() == '/')
-        text.pop_back();
+    const std::string text = core::normal_path(absolute).string();
     // FNV-1a: stable across runs and builds, unlike std::hash.
     std::uint64_t hash = 0xcbf29ce484222325ULL;
     for (const char character : text)

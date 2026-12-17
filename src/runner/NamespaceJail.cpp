@@ -923,6 +923,9 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         std::array<char, 4096> buffer{};
         while (true)
         {
+            // Checked on every pass: a command that prints without pause
+            // keeps poll() ready and must still see a stop request.
+            terminate_sandbox_on_stop(pid, stop_sent);
             // poll() is never restarted by SA_RESTART, so a stop request is seen here.
             pollfd readable{output_pipe[0], POLLIN, 0};
             const int ready = ::poll(&readable, 1, 200);
@@ -934,7 +937,6 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
                         std::runtime_error("Unable to capture build command output."));
                     break;
                 }
-                terminate_sandbox_on_stop(pid, stop_sent);
                 continue;
             }
             const ssize_t count = ::read(output_pipe[0], buffer.data(), buffer.size());

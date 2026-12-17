@@ -57,8 +57,27 @@ struct FileDescriptor
     }
 };
 
-/// @brief Opens a file for reading, granting owner-read temporarily when needed.
-int open_readable(const std::filesystem::path &path)
+
+/// @brief Copies extracted member data from the reader to the disk writer.
+void copy_member_data(struct archive *reader, struct archive *writer, const std::string &name)
+{
+    const void *block = nullptr;
+    size_t size = 0;
+    la_int64_t offset = 0;
+    for (;;)
+    {
+        const int status = archive_read_data_block(reader, &block, &size, &offset);
+        if (status == ARCHIVE_EOF)
+            return;
+        if (status < ARCHIVE_WARN)
+            throw std::runtime_error(archive_error(reader, "Unable to read " + name));
+        if (archive_write_data_block(writer, block, size, offset) < ARCHIVE_WARN)
+            throw std::runtime_error(archive_error(writer, "Unable to write " + name));
+    }
+}
+} // namespace
+
+int open_owned_file_for_reading(const std::filesystem::path &path)
 {
     int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd >= 0)
@@ -86,25 +105,6 @@ int open_readable(const std::filesystem::path &path)
     }
     return fd;
 }
-
-/// @brief Copies extracted member data from the reader to the disk writer.
-void copy_member_data(struct archive *reader, struct archive *writer, const std::string &name)
-{
-    const void *block = nullptr;
-    size_t size = 0;
-    la_int64_t offset = 0;
-    for (;;)
-    {
-        const int status = archive_read_data_block(reader, &block, &size, &offset);
-        if (status == ARCHIVE_EOF)
-            return;
-        if (status < ARCHIVE_WARN)
-            throw std::runtime_error(archive_error(reader, "Unable to read " + name));
-        if (archive_write_data_block(writer, block, size, offset) < ARCHIVE_WARN)
-            throw std::runtime_error(archive_error(writer, "Unable to write " + name));
-    }
-}
-} // namespace
 
 void extract_archive(const std::filesystem::path &archive, const std::filesystem::path &destination)
 {
@@ -160,7 +160,7 @@ void extract_archive(const std::filesystem::path &archive, const std::filesystem
 void read_file_chunks(const std::filesystem::path &path,
                       const std::function<void(const char *, std::size_t)> &consume)
 {
-    FileDescriptor file{open_readable(path)};
+    FileDescriptor file{open_owned_file_for_reading(path)};
     std::vector<char> buffer(1 << 16);
     for (;;)
     {
@@ -332,7 +332,7 @@ void TarWriter::add_path(const std::filesystem::path &source, const std::string 
     FileDescriptor file;
     if (S_ISREG(info.st_mode))
     {
-        file.fd = open_readable(source);
+        file.fd = open_owned_file_for_reading(source);
         if (::fstat(file.fd, &info) != 0)
             throw std::runtime_error("Unable to inspect " + source.string() + ": " +
                                      std::generic_category().message(errno));

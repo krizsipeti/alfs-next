@@ -678,7 +678,9 @@ The console uses `keymap`, the optional `console_font` (for example
 `Lat2-Terminus16`), and `console_loglevel` (1-8; 0 keeps the kernel default).
 systemd targets get them in `/etc/vconsole.conf` and, for the log level,
 `/etc/sysctl.d/50-alfs-console-loglevel.conf`; SysV targets get
-`/etc/sysconfig/console`. `fstab_file` names a host file that is installed as
+`/etc/sysconfig/console`. Because that file is read by the shell, `keymap` may
+hold only letters, digits, and `. _ + - /`, `locale` only letters, digits, and
+`. _ @ -`. `fstab_file` names a host file that is installed as
 `/etc/fstab` instead of the one generated from `root_device` and
 `root_fstype`. `locale_set` chooses the glibc locales: `full` (the default)
 runs `make localedata/install-locales`, `minimal` installs only the book's
@@ -931,7 +933,10 @@ has no overall time limit, so a large archive on a slow line can finish; one
 that stays below 1 KiB/s for 45 seconds is given up and retried. Sources and
 mirrors must be `http://`, `https://`, or `ftp://` URLs (a redirect cannot lead
 anywhere else), and Ctrl+C or a stop from the menu ends a running download
-and its retry waits at once.
+and its retry waits at once, in `build`, `add`, and `prefetch` alike. `add`
+also stops like `build`: Ctrl+C ends the running package and leaves a
+checkpoint, and it uses `distro.toml`'s optimization flags, so a later
+`build --resume` does not rebuild what `add` built.
 
 `build` and `add` also survive a broken mirror behind a redirector such as
 `ftpmirror.gnu.org`, `download.gnome.org`, or `downloads.sourceforge.net`,

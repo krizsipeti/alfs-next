@@ -125,6 +125,7 @@ constexpr std::string_view kEnvStateTrap =
     "case \"$_alfs_line\" in "
     "\"declare -\"*BASHOPTS=*|\"declare -\"*EUID=*|\"declare -\"*PPID=*|"
     "\"declare -\"*SHELLOPTS=*|\"declare -\"*UID=*|"
+    "\"declare -\"*\" PWD=\"*|\"declare -\"*\" OLDPWD=\"*|\"declare -\"*\" SHLVL=\"*|"
     "\"export BASHOPTS=\"*|\"export EUID=\"*|\"export PPID=\"*|"
     "\"export SHELLOPTS=\"*|\"export UID=\"*) ;; "
     "*) printf \"%s\\n\" \"$_alfs_line\" ;; "

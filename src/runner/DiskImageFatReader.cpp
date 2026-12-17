@@ -10,6 +10,8 @@
 #include <memory>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -31,6 +33,8 @@ struct FatReader
     std::uint64_t fat_start = 0;
     std::uint64_t data_start = 0;
     std::uint32_t root_cluster = 0;
+    /// @brief Number of data clusters; valid cluster numbers are 2 .. cluster_count + 1.
+    std::uint64_t cluster_count = 0;
 
     /// @brief Opens the image and parses the FAT32 boot sector.
     /// @param image Image file.
@@ -49,10 +53,17 @@ struct FatReader
         const std::uint64_t reserved = get16(&boot[14]);
         const std::uint64_t fats = boot[16];
         const std::uint64_t fat_size = get32(&boot[36]);
-        if (bytes_per_sector == 0 || sectors_per_cluster == 0 || fats == 0)
+        const std::uint64_t total_sectors =
+            get16(&boot[19]) != 0 ? get16(&boot[19]) : get32(&boot[32]);
+        if (bytes_per_sector < 512 || bytes_per_sector > 4096 || sectors_per_cluster == 0 ||
+            fats == 0 || fat_size == 0)
             throw std::runtime_error("Corrupt FAT32 boot sector.");
         fat_start = reserved;
         data_start = reserved + fats * fat_size;
+        if (total_sectors <= data_start)
+            throw std::runtime_error("Corrupt FAT32 boot sector.");
+        cluster_count = std::min<std::uint64_t>((total_sectors - data_start) / sectors_per_cluster,
+                                                fat_size * bytes_per_sector / 4 - 2);
         root_cluster = get32(&boot[44]);
     }
 
@@ -76,9 +87,15 @@ struct FatReader
     {
         const std::uint64_t cluster_bytes = bytes_per_sector * sectors_per_cluster;
         std::string data;
-        for (std::size_t guard = 0; cluster >= 2 && cluster < 0x0FFFFFF7U && guard < (1U << 24);
-             ++guard)
+        // A chain visits each cluster at most once: a loop in a corrupt FAT
+        // would otherwise grow the result until memory runs out.
+        std::vector<bool> visited(static_cast<std::size_t>(cluster_count + 2), false);
+        while (cluster >= 2 && cluster < 0x0FFFFFF7U)
         {
+            if (cluster >= cluster_count + 2 || visited[cluster])
+                throw std::runtime_error("Corrupt FAT32 cluster chain at cluster " +
+                                         std::to_string(cluster) + ".");
+            visited[cluster] = true;
             std::string chunk(cluster_bytes, '\0');
             read_at(file,
                     offset +
@@ -107,7 +124,8 @@ struct FatReader
     /// @throws std::runtime_error On read errors.
     std::vector<Entry> list(std::uint32_t cluster)
     {
-        const std::string data = read_chain(cluster, UINT64_MAX >> 1);
+        // FAT32 directories hold at most 65536 entries of 32 bytes.
+        const std::string data = read_chain(cluster, 65536ULL * 32ULL);
         std::vector<Entry> entries;
         std::string long_name;
         for (std::size_t position = 0; position + 32 <= data.size(); position += 32)

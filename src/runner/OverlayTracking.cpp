@@ -1,5 +1,6 @@
 #include "alfs/runner/OverlayTracking.hpp"
 
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
 #include <nlohmann/json.hpp>
@@ -223,13 +224,18 @@ void make_directory_accessible(const std::filesystem::path &path)
 /// @param path Rootfs path.
 /// @param info lstat() result of the upper entry.
 /// @throws None; ownership changes the caller may not make are skipped.
-void apply_metadata(const std::filesystem::path &path, const struct stat &info)
+void apply_metadata(const std::filesystem::path &path, const struct stat &info,
+                    const std::filesystem::path *attributes_from = nullptr)
 {
     if (::lchown(path.c_str(), info.st_uid, info.st_gid) != 0)
     {
         // Rootless merges cannot hand files to other users; the
         // ownership map records the intended owner instead.
     }
+    // After lchown(), which drops security.capability, and before chmod(),
+    // since a rootless owner cannot set user.* attributes on a 0444 file.
+    if (attributes_from != nullptr)
+        copy_attributes(*attributes_from, path);
     if (!S_ISLNK(info.st_mode))
         (void)::chmod(path.c_str(), info.st_mode & 07777);
     const struct timespec times[2] = {info.st_atim, info.st_mtim};
@@ -340,8 +346,7 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
     }
     // Owner and mode first: chown clears set-user-ID bits and
     // security.capability, so attributes and the restored mode come after it.
-    apply_metadata(temporary, info);
-    copy_attributes(source, temporary);
+    apply_metadata(temporary, info, &source);
     if (::rename(temporary.c_str(), destination.c_str()) != 0)
         fail("install");
     if (info.st_nlink > 1)
@@ -393,11 +398,10 @@ public:
 
             if (is_whiteout(up, up_info))
             {
+                // Never through a skipped path: /var/lib/alfs below a
+                // deleted /var survives.
                 if (low_exists)
-                {
-                    remove_tree_forcibly(low);
-                    ++removed_;
-                }
+                    remove_hidden(low, path);
                 (void)::unlink(up.c_str());
                 continue;
             }
@@ -414,8 +418,7 @@ public:
                 if (preexisting && is_opaque_directory(up))
                     drop_hidden_children(up, low, path);
                 merge_directory(up, low, path);
-                apply_metadata(low, up_info);
-                copy_attributes(up, low);
+                apply_metadata(low, up_info, &up);
                 (void)::rmdir(up.c_str());
                 continue;
             }
@@ -425,7 +428,13 @@ public:
                                (S_ISLNK(low_info.st_mode) && S_ISLNK(up_info.st_mode)));
             record(path, preexisting);
             if (low_exists && S_ISDIR(low_info.st_mode))
+            {
+                if (contains_skipped(path))
+                    throw std::runtime_error("Refusing to replace the directory " + path +
+                                             " with a file: it holds alfs-next state or a "
+                                             "mount point");
                 remove_tree_forcibly(low);
+            }
             if (::rename(up.c_str(), low.c_str()) == 0)
             {
                 if (!S_ISLNK(up_info.st_mode))
@@ -446,7 +455,9 @@ private:
     /// @brief Journals a path before it is merged.
     void record(const std::string &path, bool preexisting)
     {
-        journal_ << nlohmann::json{{"p", path}, {"e", preexisting}}.dump() << '\n';
+        journal_ << nlohmann::json{{"p", path}, {"e", preexisting}}.dump(
+                        -1, ' ', false, nlohmann::json::error_handler_t::replace)
+                 << '\n';
         journal_.flush();
         if (!journal_)
             throw std::runtime_error("Unable to write the overlay merge journal.");
@@ -559,12 +570,9 @@ std::vector<std::string> overlay_submount_points(const std::filesystem::path &ro
     static const std::array<std::string_view, 12> kLayeredTrees = {
         "/usr", "/opt",  "/etc", "/var",   "/boot",  "/srv",
         "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"};
-    std::string root = rootfs.lexically_normal().string();
-    // lexically_normal() keeps a trailing separator ("/mnt/lfs/").
-    while (root.size() > 1 && root.back() == '/')
-        root.pop_back();
+    const std::string root = core::normal_path(rootfs).string();
     const std::string sources_path =
-        sources.empty() ? std::string() : sources.lexically_normal().string();
+        sources.empty() ? std::string() : core::normal_path(sources).string();
     std::set<std::string> points;
     std::size_t line_start = 0;
     while (line_start < mountinfo.size())
@@ -747,10 +755,14 @@ std::vector<MergedEntry> OverlayStaging::merge()
         {
             continue; // a torn last line of an interrupted merge
         }
-        const std::string path = record.value("p", std::string());
+        if (!record.is_object() || !record.contains("p") || !record["p"].is_string())
+            continue;
+        const std::string path = record["p"].get<std::string>();
         if (path.empty() || !seen.insert(path).second)
             continue;
-        entries.push_back({path, record.value("e", false)});
+        const auto existed = record.find("e");
+        entries.push_back({path, existed != record.end() && existed->is_boolean() &&
+                                     existed->get<bool>()});
     }
     return entries;
 }

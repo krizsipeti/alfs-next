@@ -337,6 +337,26 @@ int main()
     assert(fs::exists(uninstall_rootfs / "usr" / "bin" / "shared-bin"));
     assert(fs::exists(uninstall_rootfs / "usr" / "share" / "shared-dir"));
 
+    // A rootfs given with a trailing slash ("--rootfs /mnt/lfs/") removes the same files.
+    {
+        const fs::path slash_rootfs = temp_root / "slash-rootfs";
+        fs::create_directories(slash_rootfs / "usr" / "bin");
+        fs::create_directories(slash_rootfs / "sources");
+        write_text_file(slash_rootfs / "usr" / "bin" / "tool", "abc\n");
+        write_text_file(slash_rootfs / "sources" / "pkg.tar", "tar\n");
+        PackageManifest slash_manifest;
+        slash_manifest.node_id = "lfs:slash";
+        slash_manifest.files = {TrackedFile{"/usr/bin/tool", "file", 4, 0644, 0, 0,
+                                            compute_file_sha256(slash_rootfs / "usr/bin/tool"), ""}};
+        const fs::path with_slash = fs::path(slash_rootfs.string() + "/");
+        assert(uninstall_package_manifest(slash_manifest, with_slash) == 1);
+        assert(!fs::exists(slash_rootfs / "usr" / "bin" / "tool"));
+        // The snapshot skips sources/ also when both paths end in a slash.
+        const RootfsSnapshot slash_snapshot =
+            take_rootfs_snapshot(with_slash, fs::path((slash_rootfs / "sources").string() + "/"));
+        assert(!slash_snapshot.contains("/sources/pkg.tar"));
+    }
+
     // Executor clean rebuild & conflict warning
     const fs::path rebuild_root = temp_root / "rebuild";
     const fs::path rebuild_rootfs = rebuild_root / "rootfs";

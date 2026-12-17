@@ -1,6 +1,8 @@
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/core/PlanInputs.hpp"
+#include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
@@ -88,7 +90,7 @@ AddOptions add_options_of(const core::OptionValues &values)
     options.config_path = values.text("config");
     options.rules_path = core::require_rules_file(values.text("rules"));
     options.optional_flags_path = values.text("optional-flags");
-    build.rootfs_dir = values.text("rootfs");
+    build.rootfs_dir = core::normal_path(values.text("rootfs"));
     options.live = values.flag("live");
     options.log_dir = values.text("logs");
     build.cache_dir = values.text("cache-dir");
@@ -355,6 +357,13 @@ void configure_build(AddOptions &options, const core::DistroConfig &config,
     }
     build.mirrors = config.mirrors;
     build.firmware = config.firmware;
+    // Like build: [build] optimize_preset and its flags are part of every
+    // node hash, so a later build --resume does not rebuild these packages.
+    const auto optimization = config.effective_optimization_flags();
+    build.cflags = optimization.cflags;
+    build.cxxflags = optimization.cxxflags;
+    build.ldflags = optimization.ldflags;
+    build.rustflags = optimization.rustflags;
     build.download_retries = config.download_retries;
     build.download_timeout = config.download_timeout;
     // Command-line --keep-build-tree entries add to the configured ones.
@@ -644,6 +653,12 @@ int run_add(AddOptions &options)
     }
 
     configure_build(options, context.config, std::move(selection.to_reinstall));
+    if (!build.dry_run)
+    {
+        // Ctrl+C and SIGUSR1 stop add as they stop build: between or inside
+        // packages, with a checkpoint.
+        runner::install_build_signal_handlers();
+    }
     runner::Executor executor(build);
     const bool succeeded = executor.execute_plan(plan);
     emit_add_summary(plan, build, succeeded);

@@ -180,4 +180,14 @@ single_top_directory(const std::vector<ArchiveMemberInfo> &members);
 /// @param output Compressed file (replaced).
 /// @throws std::runtime_error If reading or writing fails.
 void compress_file_zstd(const std::filesystem::path &input, const std::filesystem::path &output);
+/// @brief Opens a regular file for reading, even a 0000 or 0111 one the caller owns.
+/// @details A rootless build owns every staged file, but cannot read
+/// `/etc/shadow` (0000) or a 4111 `sudo`. Owner read is then granted, the
+/// file opened, and the exact mode (set-user-ID and set-group-ID included)
+/// restored. Symbolic links are never followed.
+/// @param path File to open.
+/// @return Open read-only descriptor with close-on-exec; the caller closes it.
+/// @throws std::runtime_error If the file cannot be opened.
+[[nodiscard]] int open_owned_file_for_reading(const std::filesystem::path &path);
+
 } // namespace alfs::runner

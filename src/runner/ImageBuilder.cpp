@@ -582,6 +582,18 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     const auto staged_rootfs = temporary.path() / "rootfs";
     copy_staged_rootfs(opts.rootfs_dir, staged_rootfs, opts.sources_dir);
     rewrite_fstab(staged_rootfs, root_uuid, esp_uuid, has_esp);
+    // The image works on a copy of the build's ownership map: an in-root
+    // initramfs generator may record owners, and image only holds a shared
+    // lock on the build's logs.
+    const auto ownership_map = temporary.path() / "ownership-map.tsv";
+    {
+        std::error_code copy_error;
+        std::filesystem::copy_file(opts.log_dir / "ownership-map.tsv", ownership_map, copy_error);
+        if (copy_error && copy_error != std::errc::no_such_file_or_directory)
+            throw std::runtime_error("Unable to copy " +
+                                     (opts.log_dir / "ownership-map.tsv").string() + ": " +
+                                     copy_error.message());
+    }
     steps.next("initramfs", "Initramfs");
     if (initramfs_path.empty() && opts.generate_initramfs)
     {
@@ -590,7 +602,7 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         const auto mkinitfs = find_rootfs_executable(staged_rootfs, "mkinitfs");
         if (!dracut.empty() || !mkinitfs.empty())
         {
-            NamespaceJail jail(staged_rootfs, opts.log_dir / "ownership-map.tsv");
+            NamespaceJail jail(staged_rootfs, ownership_map);
             const std::string command =
                 !dracut.empty()
                     ? "dracut --force " + shell_quote("/boot/" + generated.filename().string()) +
@@ -653,7 +665,7 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         throw std::runtime_error("mkfs.ext4 failed to create the root partition image.");
     apply_image_ownership(
         staged_rootfs,
-        detail::load_rootfs_ownership(opts.log_dir / "ownership-map.tsv", opts.rootfs_dir),
+        detail::load_rootfs_ownership(ownership_map, staged_rootfs),
         root_partition, temporary.path());
     write_at_offset(root_partition, raw_image, root_start * kSectorBytes);
     steps.next("bootloader", "Boot loaders");

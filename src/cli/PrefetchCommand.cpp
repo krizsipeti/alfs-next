@@ -1,6 +1,8 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
+#include "alfs/core/Paths.hpp"
+#include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/BuildProgress.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/SourcePrefetcher.hpp"
@@ -63,7 +65,7 @@ runner::PrefetchOptions prefetch_options_of(const core::OptionValues &values)
     runner::PrefetchOptions options;
     if (values.given("sources"))
     {
-        options.sources_dir = values.text("sources");
+        options.sources_dir = core::normal_path(values.text("sources"));
     }
     options.source_cache_dir = values.given("cache-dir")
                                    ? std::filesystem::path(values.text("cache-dir"))
@@ -104,6 +106,8 @@ int run_prefetch(const core::OptionValues &values)
     const runner::PrefetchOptions options = prefetch_options_of(values);
     const auto plan = core::load_build_plan(values.text("plan"));
     const runner::SourcePrefetcher prefetcher(options);
+    // Ctrl+C ends running downloads and removes their partial files.
+    runner::install_build_signal_handlers();
     const runner::PrefetchSummary summary = prefetcher.prefetch_plan(plan);
     print_prefetch_summary(summary, options);
     if (summary.failed > 0)

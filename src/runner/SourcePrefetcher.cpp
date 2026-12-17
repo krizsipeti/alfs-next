@@ -1,6 +1,7 @@
 #include "alfs/runner/SourcePrefetcher.hpp"
 
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/SourceFetch.hpp"
 #include "alfs/runner/SourceFiles.hpp"
 
@@ -161,6 +162,7 @@ bool download(const StageJob &job, const std::filesystem::path &destination)
     fetch.retries = job.options.download_retries;
     fetch.connect_timeout = job.options.download_timeout;
     fetch.round_wait = job.options.download_round_wait;
+    fetch.should_stop = [] { return build_stop_requested(); };
     SourceFetchHooks hooks;
     hooks.attempt_started = [&job](const std::string &url)
     { job.say("[PREFETCH] Downloading " + job.filename + " from " + url); };

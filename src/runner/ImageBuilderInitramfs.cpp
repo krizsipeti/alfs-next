@@ -47,16 +47,6 @@ using namespace detail;
 
 namespace
 {
-/// @brief Formats a numeric field in the newc CPIO header as eight hex digits.
-/// @param output Destination archive stream.
-/// @param value Unsigned header value.
-/// @return None.
-/// @throws None.
-void write_hex32(std::ostream &output, std::uint32_t value)
-{
-    output << std::hex << std::setw(8) << std::setfill('0') << value << std::dec;
-}
-
 /// @brief Writes a newc archive of every file in a directory tree.
 /// @param tree Root tree to archive.
 /// @param output_file Destination CPIO file.
@@ -67,6 +57,33 @@ void write_newc(const std::filesystem::path &tree, const std::filesystem::path &
     if (!output)
         throw std::runtime_error("Unable to create CPIO initramfs archive.");
     std::uint32_t inode = 1;
+    std::uint64_t written = 0;
+    /// @brief Writes bytes and counts them; the stream state is checked at the end.
+    /// @param bytes Bytes to append.
+    /// @throws None.
+    auto put = [&](std::string_view bytes)
+    {
+        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        written += bytes.size();
+    };
+    /// @brief Pads with NUL bytes to the next four-byte boundary.
+    /// @details Counted rather than read from tellp(), which is -1 once a
+    /// write failed (a full disk) and would loop forever.
+    /// @throws None.
+    auto pad = [&]
+    {
+        static constexpr std::string_view kZeros("\0\0\0", 3);
+        put(kZeros.substr(0, (4 - written % 4) % 4));
+    };
+    /// @brief Writes one header field as eight hexadecimal digits.
+    /// @param value Field value.
+    /// @throws None.
+    auto field = [&](std::uint32_t value)
+    {
+        std::array<char, 9> digits{};
+        std::snprintf(digits.data(), digits.size(), "%08x", value);
+        put(std::string_view(digits.data(), 8));
+    };
     /// @brief Serializes a tree entry with newc metadata and aligned contents.
     /// @param path Filesystem entry whose metadata and data are written.
     /// @param name Relative archive pathname without a leading slash.
@@ -86,49 +103,55 @@ void write_newc(const std::filesystem::path &tree, const std::filesystem::path &
         }
         else if (!directory)
         {
+            if (!std::filesystem::is_regular_file(status))
+                throw std::runtime_error("The initramfs tree holds a special file: " +
+                                         path.string());
             std::ifstream file(path, std::ios::binary);
             data.assign(std::istreambuf_iterator<char>(file), {});
+            if (!file && !file.eof())
+                throw std::runtime_error("Unable to read " + path.string() +
+                                         " for the initramfs.");
             if ((status.permissions() & std::filesystem::perms::owner_exec) !=
                 std::filesystem::perms::none)
                 mode = 0100755U;
         }
         const std::uint32_t namesize = static_cast<std::uint32_t>(name.size() + 1);
-        output << "070701";
-        write_hex32(output, inode++);
-        write_hex32(output, mode);
-        write_hex32(output, 0);
-        write_hex32(output, 0);
-        write_hex32(output, 1);
-        write_hex32(output, 0);
-        write_hex32(output, static_cast<std::uint32_t>(data.size()));
-        write_hex32(output, 0);
-        write_hex32(output, 0);
-        write_hex32(output, 0);
-        write_hex32(output, 0);
-        write_hex32(output, namesize);
-        write_hex32(output, 0);
-        output.write(name.data(), static_cast<std::streamsize>(name.size()));
-        output.put('\0');
-        while (static_cast<std::streamoff>(output.tellp()) % 4 != 0)
-            output.put('\0');
-        output.write(data.data(), static_cast<std::streamsize>(data.size()));
-        while (static_cast<std::streamoff>(output.tellp()) % 4 != 0)
-            output.put('\0');
+        put("070701");
+        field(inode++);
+        field(mode);
+        field(0);
+        field(0);
+        field(1);
+        field(0);
+        field(static_cast<std::uint32_t>(data.size()));
+        field(0);
+        field(0);
+        field(0);
+        field(0);
+        field(namesize);
+        field(0);
+        put(name);
+        put(std::string_view("\0", 1));
+        pad();
+        put(data);
+        pad();
+        if (!output)
+            throw std::runtime_error("Unable to write the CPIO initramfs archive.");
     };
     for (std::filesystem::recursive_directory_iterator it(tree), end; it != end; ++it)
         write_entry(it->path(), it->path().lexically_relative(tree).generic_string());
     write_entry(tree, ".");
     const std::string_view trailer = "TRAILER!!!";
-    output << "070701";
-    write_hex32(output, inode);
-    for (int field = 0; field < 10; ++field)
-        write_hex32(output, 0);
-    write_hex32(output, static_cast<std::uint32_t>(trailer.size() + 1));
-    write_hex32(output, 0);
-    output.write(trailer.data(), static_cast<std::streamsize>(trailer.size()));
-    output.put('\0');
-    while (static_cast<std::streamoff>(output.tellp()) % 4 != 0)
-        output.put('\0');
+    put("070701");
+    field(inode);
+    for (int index = 0; index < 10; ++index)
+        field(0);
+    field(static_cast<std::uint32_t>(trailer.size() + 1));
+    field(0);
+    put(trailer);
+    put(std::string_view("\0", 1));
+    pad();
+    output.close();
     if (!output)
         throw std::runtime_error("Unable to finish CPIO initramfs archive.");
 }
@@ -460,14 +483,22 @@ void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
         for (const auto &entry : std::filesystem::recursive_directory_iterator(modules))
         {
             const auto relative = entry.path().lexically_relative(modules);
+            // Every top-level index (modules.dep.bin, modules.alias.bin,
+            // modules.builtin, ...): kmod's modprobe reads the binary ones.
+            const bool index = !relative.has_parent_path() &&
+                               relative.filename().string().starts_with("modules.");
             const bool wanted =
-                relative == "modules.dep" || relative == "modules.order" ||
+                index ||
                 relative.generic_string().starts_with("kernel/drivers/ata/") ||
                 relative.generic_string().starts_with("kernel/drivers/nvme/") ||
                 relative.generic_string().starts_with("kernel/drivers/scsi/") ||
                 relative.generic_string().starts_with("kernel/drivers/virtio/") ||
                 relative.generic_string().starts_with("kernel/drivers/block/") ||
                 relative.generic_string().starts_with("kernel/drivers/usb/storage/") ||
+                relative.generic_string().starts_with("kernel/drivers/usb/host/") ||
+                relative.generic_string().starts_with("kernel/drivers/usb/core/") ||
+                relative.generic_string().starts_with("kernel/lib/") ||
+                relative.generic_string().starts_with("kernel/crypto/") ||
                 relative.generic_string().starts_with("kernel/fs/ext4/") ||
                 relative.generic_string().starts_with("kernel/fs/btrfs/") ||
                 relative.generic_string().starts_with("kernel/fs/xfs/") ||

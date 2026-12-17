@@ -328,12 +328,12 @@ void test_grouped_recipe_retries_failed_suffix()
     auto &group = plan.nodes.at("test:group");
     group.steps.clear();
     group.steps.push_back({alfs::core::CommandRole::Build,
-                           {"printf one >> \"$LFS/build-log\""},
+                           {"export ALFS_FROM_ONE=kept; printf one >> \"$LFS/build-log\""},
                            false,
                            "package:one"});
     group.steps.push_back({alfs::core::CommandRole::Build,
                            {"if [ -e \"$LFS/fail-once\" ]; then rm \"$LFS/fail-once\"; exit 1; fi; "
-                            "printf two >> \"$LFS/build-log\""},
+                            "printf \"two:$ALFS_FROM_ONE\" >> \"$LFS/build-log\""},
                            false,
                            "package:two"});
     group.steps.push_back({alfs::core::CommandRole::Build,
@@ -362,6 +362,12 @@ void test_grouped_recipe_retries_failed_suffix()
             "Failed grouped subpackages must be retried");
     require(resumed.second.find("[SKIP]  test:group/package:three") == std::string::npos,
             "Subpackages after the failed one must be rebuilt");
+    {
+        std::ifstream log(options.rootfs_dir / "build-log");
+        const std::string text((std::istreambuf_iterator<char>(log)), {});
+        require(text.find("two:kept") != std::string::npos,
+                "A resumed unit still sees what a skipped earlier unit exported");
+    }
 
     // A cascade rebuild of a completed grouped recipe must re-run download/setup units too.
     auto cascade_plan = make_plan({{"test:dep", "printf dep-v1 >> \"$LFS/build-log\""},
@@ -614,6 +620,42 @@ void test_damaged_checkpoint_unit_reruns()
     require(!threw, "A damaged checkpoint unit does not throw");
 }
 
+/// @brief Mistyped package fields in the checkpoint rebuild the package instead of throwing.
+/// @throws std::runtime_error If the resume throws or keeps the package.
+void test_mistyped_checkpoint_fields_rebuild()
+{
+    const TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    auto plan = make_plan({{"test:typed", "printf built >> \"$LFS/typed-log\""}});
+    require(run_build(options, plan).first, "The initial build succeeds");
+    nlohmann::json checkpoint;
+    {
+        std::ifstream checkpoint_file(options.log_dir / "build-state.json");
+        checkpoint_file >> checkpoint;
+    }
+    nlohmann::json &state = checkpoint["packages"]["test:typed"];
+    state["status"] = 123;
+    state["run_tests"] = "yes";
+    state["peak_rss_kb"] = "a lot";
+    state["build_tree_path"] = 5;
+    checkpoint["temp_system_saved"] = "no";
+    std::ofstream(options.log_dir / "build-state.json") << checkpoint.dump();
+    options.resume = true;
+    bool threw = false;
+    try
+    {
+        require(run_build(options, plan).first, "The resumed build succeeds");
+    }
+    catch (const nlohmann::json::exception &)
+    {
+        threw = true;
+    }
+    require(!threw, "Mistyped checkpoint fields do not throw");
+    std::ifstream log(options.rootfs_dir / "typed-log");
+    const std::string text((std::istreambuf_iterator<char>(log)), {});
+    require(text == "builtbuilt", "A package with a mistyped status is built again");
+}
+
 int main()
 {
     test_regenerated_plan_skips_unchanged_nodes();
@@ -627,6 +669,7 @@ int main()
     test_unreadable_archive_fails_node();
     test_breakpoint_node_is_not_counted();
     test_damaged_checkpoint_unit_reruns();
+    test_mistyped_checkpoint_fields_rebuild();
     std::cout << "Build resume test passed!\n";
     return 0;
 }

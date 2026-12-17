@@ -3,6 +3,7 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
+#include "alfs/core/JsonValues.hpp"
 #include "alfs/core/Subprocess.hpp"
 #include "alfs/runner/BuildControl.hpp"
 
@@ -196,10 +197,10 @@ void CommandsPage::collect_doctor_result()
     std::map<std::string, std::pair<std::string, std::string>> steps;
     for (const nlohmann::json &event : doctor_job_->events())
     {
-        if (event.value("event", std::string{}) == "step")
+        if (core::json_string(event, "event") == "step")
         {
-            steps[event.value("id", std::string{})] = {event.value("status", std::string{}),
-                                                       event.value("label", std::string{})};
+            steps[core::json_string(event, "id")] = {core::json_string(event, "status"),
+                                                       core::json_string(event, "label")};
         }
     }
     DoctorResult result{.finished = true, .failed = 0, .warnings = 0, .failed_labels = {}};

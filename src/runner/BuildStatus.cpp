@@ -3,6 +3,8 @@
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/JsonValues.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/Optimization.hpp"
 
 #include <algorithm>
@@ -61,9 +63,9 @@ std::string format_disk_estimate(double estimate_mb)
 bool is_unchanged_completed(const nlohmann::json &state, const std::string &node_hash,
                             bool run_tests)
 {
-    return state.value("status", std::string{}) == "completed" &&
-           state.value("node_hash", std::string{}) == node_hash &&
-           state.value("run_tests", false) == run_tests;
+    return core::json_string(state, "status") == "completed" &&
+           core::json_string(state, "node_hash") == node_hash &&
+           core::json_bool(state, "run_tests") == run_tests;
 }
 
 /// @brief Counts the valid completed prefix of a node's resume units.
@@ -90,8 +92,8 @@ std::size_t completed_unit_prefix(const core::PackageNode &node, const nlohmann:
         }
 
         const auto &unit_state = units->at(step.resume_unit);
-        if (unit_state.value("status", std::string{}) != "completed" ||
-            unit_state.value("node_hash", std::string{}) !=
+        if (core::json_string(unit_state, "status") != "completed" ||
+            core::json_string(unit_state, "node_hash") !=
                 node.compute_step_hash(step, inherited_env))
         {
             break;
@@ -188,31 +190,30 @@ bool should_run_tests_for_node(const core::PackageNode &node, std::string_view t
 /// @throws std::filesystem::filesystem_error If path normalization fails.
 BuildOptions normalize_build_options(BuildOptions opts)
 {
-    opts.rootfs_dir = std::filesystem::absolute(opts.rootfs_dir).lexically_normal();
-    if (opts.sources_dir == std::filesystem::path("/mnt/lfs/sources") &&
-        opts.target_mode == TargetMode::Live)
+    opts.rootfs_dir = core::absolute_normal_path(opts.rootfs_dir);
+    const std::filesystem::path default_sources("/mnt/lfs/sources");
+    if (core::normal_path(opts.sources_dir) == default_sources && opts.target_mode == TargetMode::Live)
     {
         // Keep build trees out of the live system's own /sources (it may
         // hold the user's LFS sources); the sandbox binds this to /sources.
         opts.sources_dir = opts.rootfs_dir / "var" / "tmp" / "alfs-sources";
     }
-    else if (opts.sources_dir == std::filesystem::path("/mnt/lfs/sources") &&
+    else if (core::normal_path(opts.sources_dir) == default_sources &&
              opts.rootfs_dir != std::filesystem::path("/mnt/lfs"))
     {
         opts.sources_dir = opts.rootfs_dir / "sources";
     }
-    opts.sources_dir = std::filesystem::absolute(opts.sources_dir).lexically_normal();
-    opts.output_file = std::filesystem::absolute(opts.output_file).lexically_normal();
-    opts.log_dir = std::filesystem::absolute(opts.log_dir).lexically_normal();
-    opts.opt_blacklist_path = std::filesystem::absolute(opts.opt_blacklist_path).lexically_normal();
-    opts.temp_system_output = std::filesystem::absolute(opts.temp_system_output).lexically_normal();
-    if (!opts.cache_dir.empty())
+    opts.sources_dir = core::absolute_normal_path(opts.sources_dir);
+    opts.output_file = core::absolute_normal_path(opts.output_file);
+    opts.log_dir = core::absolute_normal_path(opts.log_dir);
+    opts.opt_blacklist_path = core::absolute_normal_path(opts.opt_blacklist_path);
+    opts.temp_system_output = core::absolute_normal_path(opts.temp_system_output);
+    opts.package_dir = core::absolute_normal_path(opts.package_dir);
+    for (std::filesystem::path *optional : {&opts.cache_dir, &opts.source_cache_dir,
+                                            &opts.build_tree_dir, &opts.ram_tree_dir})
     {
-        opts.cache_dir = std::filesystem::absolute(opts.cache_dir).lexically_normal();
-    }
-    if (!opts.source_cache_dir.empty())
-    {
-        opts.source_cache_dir = std::filesystem::absolute(opts.source_cache_dir).lexically_normal();
+        if (!optional->empty())
+            *optional = core::absolute_normal_path(*optional);
     }
     return opts;
 }
@@ -243,41 +244,51 @@ BuildCheckpoint load_build_checkpoint(const std::filesystem::path &checkpoint_pa
     }
 
     nlohmann::json checkpoint;
-    input >> checkpoint;
-    const int version = checkpoint.at("version").get<int>();
-    if (version < kOldestBuildCheckpointVersion || version > kBuildCheckpointVersion)
+    try
     {
-        throw std::runtime_error("Unsupported build checkpoint version in " +
-                                 checkpoint_path.string());
-    }
-    if (checkpoint.at("rootfs").get<std::string>() != rootfs.string())
-    {
-        throw std::runtime_error("Build checkpoint belongs to a different root filesystem.");
-    }
-    if (checkpoint.at("sources").get<std::string>() != sources.string())
-    {
-        throw std::runtime_error("Build checkpoint belongs to a different sources directory.");
-    }
-    if (checkpoint.at("profile").get<std::string>() != plan.profile ||
-        checkpoint.at("target_arch").get<std::string>() != plan.target_arch ||
-        checkpoint.at("init_system").get<std::string>() != plan.init_system)
-    {
-        throw std::runtime_error("Build checkpoint belongs to a different build environment.");
-    }
-    if (!checkpoint.at("packages").is_object())
-    {
-        throw std::runtime_error("Build checkpoint package state must be a JSON object.");
-    }
+        input >> checkpoint;
+        const int version = checkpoint.at("version").get<int>();
+        if (version < kOldestBuildCheckpointVersion || version > kBuildCheckpointVersion)
+        {
+            throw std::runtime_error("Unsupported build checkpoint version in " +
+                                     checkpoint_path.string());
+        }
+        if (core::normal_path(checkpoint.at("rootfs").get<std::string>()) !=
+            core::normal_path(rootfs))
+        {
+            throw std::runtime_error("Build checkpoint belongs to a different root filesystem.");
+        }
+        if (core::normal_path(checkpoint.at("sources").get<std::string>()) !=
+            core::normal_path(sources))
+        {
+            throw std::runtime_error("Build checkpoint belongs to a different sources directory.");
+        }
+        if (checkpoint.at("profile").get<std::string>() != plan.profile ||
+            checkpoint.at("target_arch").get<std::string>() != plan.target_arch ||
+            checkpoint.at("init_system").get<std::string>() != plan.init_system)
+        {
+            throw std::runtime_error("Build checkpoint belongs to a different build environment.");
+        }
+        if (!checkpoint.at("packages").is_object())
+        {
+            throw std::runtime_error("Build checkpoint package state must be a JSON object.");
+        }
 
-    progress.exists = true;
-    progress.host_requirements_passed = checkpoint.at("host_requirements_passed").get<bool>();
-    progress.bootstrap_completed = checkpoint.at("bootstrap_completed").get<bool>();
-    progress.chroot_setup_completed = checkpoint.at("chroot_setup_completed").get<bool>();
-    progress.system_config_completed = checkpoint.at("system_config_completed").get<bool>();
-    progress.temp_system_saved = checkpoint.value("temp_system_saved", false);
-    progress.accounts_hash = checkpoint.value("accounts_hash", std::string());
-    progress.accounts_users_hash = checkpoint.value("accounts_users_hash", std::string());
-    progress.packages = checkpoint.at("packages");
+        progress.exists = true;
+        progress.host_requirements_passed = checkpoint.at("host_requirements_passed").get<bool>();
+        progress.bootstrap_completed = checkpoint.at("bootstrap_completed").get<bool>();
+        progress.chroot_setup_completed = checkpoint.at("chroot_setup_completed").get<bool>();
+        progress.system_config_completed = checkpoint.at("system_config_completed").get<bool>();
+        progress.temp_system_saved = core::json_bool(checkpoint, "temp_system_saved");
+        progress.accounts_hash = core::json_string(checkpoint, "accounts_hash");
+        progress.accounts_users_hash = core::json_string(checkpoint, "accounts_users_hash");
+        progress.packages = checkpoint.at("packages");
+    }
+    catch (const nlohmann::json::exception &error)
+    {
+        throw std::runtime_error("Invalid build checkpoint " + checkpoint_path.string() + ": " +
+                                 error.what());
+    }
     return progress;
 }
 
@@ -336,7 +347,7 @@ BuildStatusReport inspect_build_status(const core::BuildPlan &plan, const BuildO
                                              dependency) != rebuilt_nodes.end();
                         });
         const bool run_tests_enabled =
-            has_saved_node && !previous_state.value("run_tests", false) && run_tests_for_node;
+            has_saved_node && !core::json_bool(previous_state, "run_tests") && run_tests_for_node;
         const bool unchanged_completed =
             has_saved_node && is_unchanged_completed(previous_state, node_hash, run_tests_for_node);
 
@@ -372,7 +383,7 @@ BuildStatusReport inspect_build_status(const core::BuildPlan &plan, const BuildO
         else
         {
             node_status.action = BuildNodeAction::Rebuild;
-            if (previous_state.value("node_hash", std::string{}) != node_hash)
+            if (core::json_string(previous_state, "node_hash") != node_hash)
             {
                 node_status.reasons.emplace_back("build inputs changed");
             }
@@ -380,11 +391,11 @@ BuildStatusReport inspect_build_status(const core::BuildPlan &plan, const BuildO
             {
                 node_status.reasons.emplace_back("tests enabled");
             }
-            else if (previous_state.value("run_tests", false) != run_tests_for_node)
+            else if (core::json_bool(previous_state, "run_tests") != run_tests_for_node)
             {
                 node_status.reasons.emplace_back("test setting changed");
             }
-            if (previous_state.value("status", std::string{}) != "completed")
+            if (core::json_string(previous_state, "status") != "completed")
             {
                 node_status.reasons.emplace_back("previous build incomplete/failed");
             }

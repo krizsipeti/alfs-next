@@ -1,5 +1,6 @@
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/RootfsDeploy.hpp"
@@ -52,7 +53,7 @@ std::vector<std::pair<std::string, std::string>> deploy_items(const runner::Depl
 int run_deploy(const core::OptionValues &values)
 {
     runner::DeployOptions options;
-    options.rootfs = values.text("rootfs");
+    options.rootfs = core::normal_path(values.text("rootfs"));
     options.target = values.text("to");
     options.log_dir = values.text("logs");
     options.sources_dir = options.rootfs / "sources";

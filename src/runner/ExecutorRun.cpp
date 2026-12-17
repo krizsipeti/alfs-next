@@ -2,6 +2,7 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/JsonValues.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/HostRequirements.hpp"
@@ -627,7 +628,7 @@ void Executor::PlanRun::evaluate_node(NodeRun &run) const
                     [&](const std::string &dependency)
                     { return rebuilt_nodes_.contains(dependency); });
     run.tests_newly_enabled =
-        run.has_saved_state && !run.previous_state.value("run_tests", false) && run.run_tests;
+        run.has_saved_state && !core::json_bool(run.previous_state, "run_tests") && run.run_tests;
     run.force_reinstall =
         std::find(opts_.reinstall_packages.begin(), opts_.reinstall_packages.end(), run.node_id) !=
         opts_.reinstall_packages.end();
@@ -636,9 +637,9 @@ void Executor::PlanRun::evaluate_node(NodeRun &run) const
         node.context == core::ExecContext::HostCrossUser ? run.env_preamble : std::string{};
     run.node_hash = run.effective().compute_node_hash(run.inherited_env);
     run.unchanged_completed =
-        run.has_saved_state && run.previous_state.value("status", std::string{}) == "completed" &&
-        run.previous_state.value("node_hash", std::string{}) == run.node_hash &&
-        run.previous_state.value("run_tests", false) == run.run_tests;
+        run.has_saved_state && core::json_string(run.previous_state, "status") == "completed" &&
+        core::json_string(run.previous_state, "node_hash") == run.node_hash &&
+        core::json_bool(run.previous_state, "run_tests") == run.run_tests;
 
     run.has_package_units =
         std::any_of(node.steps.begin(), node.steps.end(), [](const core::BuildStep &step)

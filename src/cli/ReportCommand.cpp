@@ -1,6 +1,7 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
@@ -25,7 +26,7 @@ namespace
 int run_report(const core::OptionValues &values)
 {
     runner::BuildOptions build;
-    build.rootfs_dir = values.text("rootfs");
+    build.rootfs_dir = core::normal_path(values.text("rootfs"));
     build.log_dir = values.text("logs");
     const auto plan = core::load_build_plan(values.text("plan"));
     const auto report = runner::generate_build_report(plan, build);

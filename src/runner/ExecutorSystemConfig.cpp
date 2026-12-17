@@ -559,6 +559,12 @@ void install_fstab_file(const std::filesystem::path &etc, const std::string &fst
         throw std::runtime_error("Configured fstab file " + source.string() +
                                  " is not a regular file.");
     std::filesystem::create_directories(etc, error);
+    // copy_file() writes through a symbolic link: an etc/fstab link to an
+    // absolute path would overwrite a host file.
+    std::error_code link_error;
+    if (!error &&
+        std::filesystem::is_symlink(std::filesystem::symlink_status(etc / "fstab", link_error)))
+        std::filesystem::remove(etc / "fstab", error);
     if (!error)
         std::filesystem::copy_file(source, etc / "fstab",
                                    std::filesystem::copy_options::overwrite_existing, error);
@@ -652,9 +658,25 @@ void validate_system_values(const EffectiveSystem &effective, const core::System
           {system.secondary_dns_server, "secondary DNS server"},
           {system.domain_name, "domain name"}})
     {
-        if (value.find_first_of("\r\n") != std::string_view::npos)
+        if (value.find_first_of(std::string_view("\r\n\0", 3)) != std::string_view::npos)
             throw std::runtime_error("Configured " + std::string(name) + " must be single-line.");
     }
+    // These go into shell-sourced files (/etc/sysconfig/console, the
+    // locale profile), so quotes, $ and backquotes must not reach them.
+    const auto plain = [](std::string_view value, std::string_view extra)
+    {
+        return std::ranges::all_of(value, [extra](unsigned char ch)
+                                   { return std::isalnum(ch) != 0 || extra.find(ch) != extra.npos; });
+    };
+    if (!plain(effective.keymap, "._+-/"))
+        throw std::runtime_error(
+            "Configured keymap must contain only letters, digits, and . _ + - / characters.");
+    if (!plain(effective.locale, "._@-"))
+        throw std::runtime_error(
+            "Configured locale must contain only letters, digits, and . _ @ - characters.");
+    if (!plain(system.domain_name, ".-"))
+        throw std::runtime_error(
+            "Configured domain name must contain only letters, digits, dots, and hyphens.");
 }
 
 /// @brief Writes /etc/hosts, or rewrites it while it is still a generated default.
@@ -761,8 +783,11 @@ void link_localtime(const std::filesystem::path &rootfs, const std::string &time
 {
     const std::filesystem::path etc = rootfs / "etc";
     const std::filesystem::path localtime = etc / "localtime";
+    // symlink_status: an absolute link in the rootfs must not be resolved on the host.
+    std::error_code error;
     if (has_path_entry(localtime) ||
-        !std::filesystem::exists(rootfs / "usr" / "share" / "zoneinfo" / timezone))
+        !std::filesystem::exists(std::filesystem::symlink_status(
+            rootfs / "usr" / "share" / "zoneinfo" / timezone, error)))
         return;
     std::filesystem::create_directories(etc);
     std::filesystem::create_symlink(std::filesystem::path("/usr/share/zoneinfo") / timezone,

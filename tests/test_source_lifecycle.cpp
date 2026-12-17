@@ -2359,6 +2359,39 @@ int main()
                 "SysV targets should not get systemd drop-ins");
     }
 
+    {
+        // A keymap is sourced by the SysV console script: no shell syntax.
+        auto injected = sysv_plan;
+        injected.system.keymap = "us\"; touch /pwned; \"";
+        bool refused = false;
+        try
+        {
+            refused = !run_plan(temp_root / "bad-keymap", injected);
+        }
+        catch (const std::runtime_error &)
+        {
+            refused = true;
+        }
+        require(refused && !fs::exists(temp_root / "bad-keymap" / "rootfs" / "etc" / "sysconfig" /
+                                       "console"),
+                "A keymap with shell syntax is refused");
+
+        // An etc/fstab symbolic link is replaced, never written through.
+        const fs::path link_root = temp_root / "fstab-link";
+        const fs::path victim = temp_root / "host-fstab";
+        std::ofstream(victim) << "host\n";
+        fs::create_directories(link_root / "rootfs" / "etc");
+        fs::create_symlink(victim, link_root / "rootfs" / "etc" / "fstab");
+        auto linked = sysv_plan;
+        linked.system.fstab_file = network_fstab.string();
+        require(run_plan(link_root, linked), "A build with an fstab link in the rootfs works");
+        std::ifstream victim_input(victim);
+        const std::string victim_text((std::istreambuf_iterator<char>(victim_input)), {});
+        require(victim_text == "host\n" &&
+                    !fs::is_symlink(link_root / "rootfs" / "etc" / "fstab"),
+                "The configured fstab replaces the link instead of the host file");
+    }
+
     // Network modes: DHCP and static files for both init systems.
     const auto run_network_mode =
         [&](const std::string &label, const std::string &init_system, const std::string &mode)

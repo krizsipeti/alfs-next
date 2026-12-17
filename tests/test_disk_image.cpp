@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -206,6 +207,31 @@ int main()
                     "set timeout=5\n",
             "directories spanning several clusters work");
     require(read_gpt(image).partitions.size() == 3, "the ESP stays inside its partition");
+
+    {
+        // A FAT entry that points back to its own cluster is reported, not
+        // followed until memory runs out.
+        const fs::path looped = root / "looped.img";
+        fs::copy_file(image, looped);
+        std::fstream patch(looped, std::ios::in | std::ios::out | std::ios::binary);
+        std::array<unsigned char, 512> boot{};
+        patch.seekg(static_cast<std::streamoff>(esp_offset));
+        patch.read(reinterpret_cast<char *>(boot.data()), boot.size());
+        const std::uint64_t bytes_per_sector = boot[11] | (boot[12] << 8);
+        const std::uint64_t reserved = boot[14] | (boot[15] << 8);
+        const std::uint32_t root_cluster =
+            boot[44] | (boot[45] << 8) | (boot[46] << 16) | (static_cast<std::uint32_t>(boot[47]) << 24);
+        const std::array<unsigned char, 4> self{
+            static_cast<unsigned char>(root_cluster), static_cast<unsigned char>(root_cluster >> 8),
+            static_cast<unsigned char>(root_cluster >> 16),
+            static_cast<unsigned char>(root_cluster >> 24)};
+        patch.seekp(static_cast<std::streamoff>(esp_offset + reserved * bytes_per_sector +
+                                                root_cluster * 4ULL));
+        patch.write(reinterpret_cast<const char *>(self.data()), self.size());
+        patch.close();
+        require(throws([&] { (void)list_fat_directory(looped, esp_offset, ""); }),
+                "a looping FAT chain is refused");
+    }
 
     require(throws([&] { fat.write(image, esp_offset, 32ULL * 1024 * 1024, "SMALL", 1); }),
             "a 32 MiB volume is too small for FAT32");

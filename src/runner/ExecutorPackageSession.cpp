@@ -1,5 +1,6 @@
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/JsonValues.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
@@ -244,7 +245,7 @@ void Executor::PlanRun::set_job_environment(NodeRun &run) const
 {
     std::string note;
     const int jobs =
-        package_job_count(opts_, run.previous_state.value("peak_rss_kb", std::int64_t{0}),
+        package_job_count(opts_, core::json_int64(run.previous_state, "peak_rss_kb"),
                           run.node.estimated_disk_mb, run.ram_tree_kb, note);
     const std::string count = std::to_string(jobs);
     run.env["MAKEFLAGS"] = "-j" + count;

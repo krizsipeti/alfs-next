@@ -1,6 +1,7 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/BuildProgress.hpp"
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/EventStream.hpp"
@@ -68,7 +69,7 @@ int run_pack(const core::OptionValues &values)
         throw std::runtime_error("pack --format must be tar.zst, deb, or pacman");
     }
     const auto plan = core::load_build_plan(values.text("plan"));
-    const std::filesystem::path rootfs = values.text("rootfs");
+    const std::filesystem::path rootfs = core::normal_path(values.text("rootfs"));
     const runner::TargetLock target_lock(rootfs, runner::TargetLockMode::Shared);
     runner::PackageExportOptions export_options;
     export_options.format = format;

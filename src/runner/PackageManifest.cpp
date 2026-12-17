@@ -1,3 +1,4 @@
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
 #include <openssl/evp.h>
@@ -225,20 +226,7 @@ open_with_temporary_owner_read(const std::filesystem::path &path)
 /// @throws None.
 bool is_same_or_under(const std::filesystem::path &candidate, const std::filesystem::path &excluded)
 {
-    if (excluded.empty())
-        return false;
-    const std::filesystem::path norm_cand = candidate.lexically_normal();
-    const std::filesystem::path norm_excl = excluded.lexically_normal();
-    auto cand_it = norm_cand.begin();
-    auto excl_it = norm_excl.begin();
-    while (excl_it != norm_excl.end())
-    {
-        if (cand_it == norm_cand.end() || *cand_it != *excl_it)
-            return false;
-        ++cand_it;
-        ++excl_it;
-    }
-    return true;
+    return core::is_same_or_below(candidate, excluded);
 }
 } // namespace
 

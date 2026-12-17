@@ -1,4 +1,5 @@
 #include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/PackageRemoval.hpp"
@@ -40,7 +41,7 @@ RemoveOptions remove_options_of(const core::OptionValues &values)
 {
     RemoveOptions options;
     options.packages = values.list("packages");
-    options.rootfs = values.text("rootfs");
+    options.rootfs = core::normal_path(values.text("rootfs"));
     options.log_dir = values.text("logs");
     options.live = values.flag("live");
     options.removal.recursive = values.flag("recursive");

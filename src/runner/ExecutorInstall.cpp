@@ -1,5 +1,6 @@
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/JsonValues.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
@@ -101,26 +102,41 @@ std::size_t remove_obsolete_libtool_archives(const std::filesystem::path &rootfs
     return removed_count;
 }
 
-/// @brief Removes temporary step-environment state files on scope exit.
+/// @brief Removes the step-environment state file of a package on scope exit.
+///
+/// @details The file carries exported variables and functions from one
+/// resume unit to the next. A failed package keeps it, so `--resume`, which
+/// skips the units that already completed, still sees what they exported.
 class ScopedEnvStateFile
 {
 public:
-    /// @brief Stores and clears any stale temporary step-environment state files.
+    /// @brief Takes charge of a package's environment state file.
     ///
-    /// @param path Host-side path of the temporary environment state file.
+    /// @param path Host-side path of the environment state file.
+    /// @param fresh True when no unit is skipped: a file left by an earlier
+    /// run is stale and removed. On a resume it is kept.
     /// @throws None.
-    explicit ScopedEnvStateFile(std::filesystem::path path)
+    ScopedEnvStateFile(std::filesystem::path path, bool fresh)
         : path_(std::move(path))
     {
-        std::error_code error;
-        std::filesystem::remove(path_, error);
+        if (fresh)
+        {
+            std::error_code error;
+            std::filesystem::remove(path_, error);
+        }
     }
 
-    /// @brief Removes temporary environment state files if they exist.
+    /// @brief Keeps the file for a later `--resume`.
+    /// @throws None.
+    void keep() noexcept { keep_ = true; }
+
+    /// @brief Removes the environment state file unless keep() was called.
     ///
     /// @throws None.
     ~ScopedEnvStateFile()
     {
+        if (keep_)
+            return;
         std::error_code error;
         std::filesystem::remove(path_, error);
     }
@@ -132,6 +148,7 @@ public:
 
 private:
     std::filesystem::path path_;
+    bool keep_ = false;
 };
 
 /// @brief Removes what a rebuilt package's previous install had but the new one lacks.
@@ -325,13 +342,16 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     std::optional<ScopedEnvStateFile> env_state_cleanup_guard;
     if (persist_environment)
     {
-        env_state_cleanup_guard.emplace(opts_.sources_dir /
-                                        (".alfs-env-" + package_file_id(node.node_id) + ".sh"));
+        env_state_cleanup_guard.emplace(
+            opts_.sources_dir / (".alfs-env-" + package_file_id(node.node_id) + ".sh"),
+            run.first_invalid_step == 0);
     }
     const bool succeeded = run.has_resume_units ? run_resume_units(run, persist_environment)
                                                 : run_package_session(run);
     if (!succeeded)
     {
+        if (env_state_cleanup_guard)
+            env_state_cleanup_guard->keep();
         return false;
     }
 
@@ -587,7 +607,7 @@ void Executor::PlanRun::store_manifest(const NodeRun &run, const PackageManifest
 /// @throws None.
 void Executor::PlanRun::record_peak_memory(NodeRun &run)
 {
-    const std::int64_t previous = run.state.value("peak_rss_kb", std::int64_t{0});
+    const std::int64_t previous = core::json_int64(run.state, "peak_rss_kb");
     const std::int64_t peak = std::max(previous, run.peak_rss_kb);
     if (peak <= 0)
     {

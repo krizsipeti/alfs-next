@@ -1,5 +1,6 @@
 #include "alfs/runner/RootfsDeploy.hpp"
 
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 
 #include <algorithm>
@@ -116,8 +117,10 @@ public:
     /// @throws std::runtime_error If the ownership map cannot be read.
     explicit DeployRun(const DeployOptions &options)
         : options_(options)
-        , owners_(
-              detail::load_rootfs_ownership(options.log_dir / "ownership-map.tsv", options.rootfs))
+        , owners_(options.apply_owners && !options.log_dir.empty()
+                      ? detail::load_rootfs_ownership(options.log_dir / "ownership-map.tsv",
+                                                      options.rootfs)
+                      : decltype(owners_){})
     {
         if (options.sources_dir.empty())
             return;
@@ -349,11 +352,12 @@ private:
         const std::filesystem::path from = options_.rootfs / relative;
         const std::filesystem::path path = options_.target / relative;
         const std::filesystem::path temporary = sibling_temporary_path(path, ".alfs-deploy-");
-        const int input = ::open(from.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (input < 0)
-            throw std::runtime_error(system_error_text("Unable to read " + from.string()));
+        const int input = open_owned_file_for_reading(from);
+        // A copy left by an interrupted deploy; O_EXCL then refuses anything
+        // that appears in its place.
+        (void)::unlink(temporary.c_str());
         const int output =
-            ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+            ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
         if (output < 0)
         {
             const int open_error = errno;

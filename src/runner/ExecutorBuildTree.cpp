@@ -1,3 +1,5 @@
+#include "alfs/core/JsonValues.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/BuildTreePlacement.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/HostResources.hpp"
@@ -124,7 +126,7 @@ void remove_stale_trees(const std::filesystem::path &root, const std::filesystem
 /// @throws None.
 bool outside_sources(const std::filesystem::path &tree, const std::filesystem::path &sources_dir)
 {
-    return tree.parent_path().lexically_normal() != sources_dir.lexically_normal();
+    return core::normal_path(core::normal_path(tree).parent_path()) != core::normal_path(sources_dir);
 }
 } // namespace
 
@@ -133,9 +135,25 @@ Executor::PlanRun::resumable_source_tree(const NodeRun &run) const
 {
     if (!run.has_resume_units || run.first_invalid_step == 0)
         return std::nullopt;
-    std::filesystem::path recorded = run.previous_state.value("build_tree_path", "");
-    if (!recorded.empty() && non_empty_directory(recorded))
-        return recorded;
+    const auto recorded_field = run.previous_state.find("build_tree_path");
+    if (recorded_field != run.previous_state.end() && recorded_field->is_string())
+    {
+        // The checkpoint is a plain file: reuse (and later delete) a recorded
+        // tree only as a direct child of this rootfs's own tree roots.
+        const std::filesystem::path recorded =
+            core::normal_path(recorded_field->get<std::string>());
+        const std::filesystem::path parent = recorded.parent_path();
+        const bool owned_root =
+            parent == core::normal_path(opts_.sources_dir) ||
+            (parent == core::normal_path(ram_tree_root(opts_)) && secure_tree_root(parent, false)) ||
+            (parent == core::normal_path(disk_tree_root(opts_)) && secure_tree_root(parent, false));
+        if (recorded.is_absolute() && recorded.filename() != ".." && owned_root &&
+            non_empty_directory(recorded))
+            return recorded;
+        if (!recorded.empty() && !owned_root)
+            std::cerr << "[WARN] Ignoring the recorded build tree " << recorded.string()
+                      << " of " << run.node.node_id << ": it is not in a build-tree directory\n";
+    }
     std::filesystem::path previous_tree =
         opts_.sources_dir / detail::archive_stem(run.primary_archive->filename);
     if (non_empty_directory(previous_tree))
@@ -164,11 +182,11 @@ BuildTreeLocation Executor::PlanRun::decide_build_tree(NodeRun &run) const
                       << " does not exist; trees use RAM or the sources directory.\n";
         }
     }
-    const std::int64_t previous_peak_kb = run.previous_state.value("peak_rss_kb", std::int64_t{0});
+    const std::int64_t previous_peak_kb = core::json_int64(run.previous_state, "peak_rss_kb");
     PlacementInputs inputs{
         .placement = opts_.build_tree_placement,
         .tree_kb = estimate_build_tree_kb(
-            run.previous_state.value("build_tree_kb", std::int64_t{0}), run.node.estimated_disk_mb),
+            core::json_int64(run.previous_state, "build_tree_kb"), run.node.estimated_disk_mb),
         .reserve_kb = opts_.memory_reserve_mb * 1024,
         .ram_free_kb = free_kb(opts_.ram_tree_dir),
         .disk_free_kb = free_kb(opts_.build_tree_dir),

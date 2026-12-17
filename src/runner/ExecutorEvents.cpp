@@ -1,4 +1,5 @@
 // Build events of `Executor::PlanRun` (see README "Machine-readable events").
+#include "alfs/core/JsonValues.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/EventStream.hpp"
@@ -127,7 +128,7 @@ void Executor::PlanRun::record_node_result(const NodeRun &run, std::string_view 
     }
     else
     {
-        result["seconds"] = run.state.value("elapsed_seconds", std::int64_t{0});
+        result["seconds"] = core::json_int64(run.state, "elapsed_seconds");
         result["log"] = run.package_log_path.string();
         for (const char *key : {"peak_rss_kb", "disk_delta_mb"})
         {
@@ -158,7 +159,7 @@ void Executor::PlanRun::emit_node_result()
         return;
     }
     const std::optional<double> seconds_per_sbu = progress_display_->seconds_per_sbu();
-    const std::int64_t seconds = node_result_.value("seconds", std::int64_t{0});
+    const std::int64_t seconds = core::json_int64(node_result_, "seconds");
     if (seconds_per_sbu && *seconds_per_sbu > 0.0 && seconds > 0)
     {
         node_result_["sbu"] = static_cast<double>(seconds) / *seconds_per_sbu;

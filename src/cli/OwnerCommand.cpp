@@ -1,4 +1,5 @@
 #include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
@@ -81,7 +82,7 @@ Command register_owner_command(CLI::App &app)
             .run = [values]
             {
                 return run_owner({.path = values->text("path"),
-                                  .rootfs = values->text("rootfs"),
+                                  .rootfs = core::normal_path(values->text("rootfs")),
                                   .log_dir = values->text("logs")});
             }};
 }

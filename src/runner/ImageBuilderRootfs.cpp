@@ -1,3 +1,4 @@
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/ImageBuilder.hpp"
 #include "ImageBuilderDetail.hpp"
 
@@ -81,18 +82,43 @@ void apply_image_ownership(const std::filesystem::path &staged_rootfs,
     const std::filesystem::path script_path = work_dir / "ownership.debugfs";
     {
         std::ofstream script(script_path, std::ios::trunc);
-        const auto add = [&](const std::string &path)
+        const auto write = [&](const std::string &path, std::uint64_t uid, std::uint64_t gid)
         {
-            const auto found = owners.find(path);
-            const std::uint64_t uid = found == owners.end() ? 0 : found->second.uid;
-            const std::uint64_t gid = found == owners.end() ? 0 : found->second.gid;
             const std::string quoted = debugfs_quote(path);
             script << "set_inode_field " << quoted << " uid " << uid << '\n'
                    << "set_inode_field " << quoted << " gid " << gid << '\n';
         };
-        add("/");
+        // Hard links share one inode: it gets the owner recorded for any of
+        // its names (else root), set once, so an unrecorded second name does
+        // not hand a recorded file back to root.
+        struct LinkedInode
+        {
+            std::string path;
+            std::optional<ArchiveOwnership> owner;
+        };
+        std::map<std::pair<dev_t, ino_t>, LinkedInode> linked;
+        const auto add = [&](const std::filesystem::path &host_path, const std::string &path)
+        {
+            const auto found = owners.find(path);
+            struct stat info{};
+            if (::lstat(host_path.c_str(), &info) == 0 && !S_ISDIR(info.st_mode) &&
+                info.st_nlink > 1)
+            {
+                LinkedInode &inode = linked[{info.st_dev, info.st_ino}];
+                if (inode.path.empty())
+                    inode.path = path;
+                if (!inode.owner && found != owners.end())
+                    inode.owner = found->second;
+                return;
+            }
+            write(path, found == owners.end() ? 0 : found->second.uid,
+                  found == owners.end() ? 0 : found->second.gid);
+        };
+        add(staged_rootfs, "/");
         for (std::filesystem::recursive_directory_iterator it(staged_rootfs), end; it != end; ++it)
-            add("/" + it->path().lexically_relative(staged_rootfs).generic_string());
+            add(it->path(), "/" + it->path().lexically_relative(staged_rootfs).generic_string());
+        for (const auto &[inode, entry] : linked)
+            write(entry.path, entry.owner ? entry.owner->uid : 0, entry.owner ? entry.owner->gid : 0);
         script.close();
         if (!script)
             throw std::runtime_error("Unable to write " + script_path.string());
@@ -121,16 +147,7 @@ namespace
 /// @throws None.
 bool is_path_within(const std::filesystem::path &path, const std::filesystem::path &prefix)
 {
-    if (prefix.empty())
-        return false;
-    auto path_part = path.begin();
-    auto prefix_part = prefix.begin();
-    for (; prefix_part != prefix.end(); ++prefix_part, ++path_part)
-    {
-        if (path_part == path.end() || *path_part != *prefix_part)
-            return false;
-    }
-    return true;
+    return core::is_same_or_below(path, prefix);
 }
 } // namespace
 

@@ -843,8 +843,8 @@ int main()
             assert(package.at("units").at("stop:1").at("status") == "failed");
         }
 
-        // 2d: a failed plan also leaves no temporary env state files behind.
-        // Resumable mode.
+        // 2d: a failed resumable package keeps its env state file, so --resume
+        // still sees what the completed units exported. Resumable mode.
         setenv("ALFS_TEST_SHIM_EXEC", "1", 1);
         {
             BuildPlan exec_plan;
@@ -874,10 +874,18 @@ int main()
             const bool success = executor.execute_plan(exec_plan);
             assert(!success);
 
+            bool kept = false;
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
+                if (entry.path().filename().string().find(".alfs-env-") != std::string::npos)
+                {
+                    std::ifstream state(entry.path());
+                    const std::string text((std::istreambuf_iterator<char>(state)), {});
+                    kept = text.find("LEAKED=\"yes\"") != std::string::npos;
+                    std::filesystem::remove(entry.path());
+                }
             }
+            assert(kept);
         }
 
         // 2d (single-session): a failed continuous package script also leaves no

@@ -131,10 +131,11 @@ int main()
         bool verbose;
         int delay_ms;
         const char *marker;
+        bool chatty = false;
     };
     for (const StopCase stop_case :
          {StopCase{false, 500, "20.5171"}, StopCase{true, 500, "20.5172"},
-          StopCase{false, 0, "20.5173"}})
+          StopCase{false, 0, "20.5173"}, StopCase{true, 500, "20.5174", true}})
     {
         // A SIGINT sent only to alfs-builder (not its process group) must still end
         // the running package instead of waiting for it to finish. A delay of 0 sends
@@ -150,8 +151,13 @@ int main()
                 ::kill(::getpid(), SIGINT);
             });
         const auto started = std::chrono::steady_clock::now();
+        // A chatty command prints without pause, so the output pipe never idles.
+        const std::string command =
+            stop_case.chatty
+                ? "exec bash -c 'while :; do echo busy sleep " + marker + "; done'"
+                             : "sleep " + marker + "; exit 0";
         const int interrupted_status = sandbox.run_in_context(
-            alfs::core::ExecContext::HostCrossUser, "sleep " + marker + "; exit 0", {},
+            alfs::core::ExecContext::HostCrossUser, command, {},
             rootfs / "sources", "", temp_root / "interrupted-package.log", verbose);
         const auto elapsed = std::chrono::steady_clock::now() - started;
         interrupter.join();

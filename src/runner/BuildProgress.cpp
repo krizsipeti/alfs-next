@@ -1,4 +1,5 @@
 #include "alfs/runner/BuildProgress.hpp"
+#include "alfs/core/JsonValues.hpp"
 
 #include "alfs/runner/EventStream.hpp"
 
@@ -197,7 +198,7 @@ BuildProgress::BuildProgress(const core::BuildPlan &plan, const nlohmann::json &
         estimated_sbu_[node_id] = sbu;
         const auto state = checkpoint_packages.find(node_id);
         const bool completed = state != checkpoint_packages.end() && state->is_object() &&
-                               state->value("status", std::string()) == "completed";
+                               core::json_string(*state, "status") == "completed";
         if (!completed)
         {
             pending_nodes_.insert(node_id);
