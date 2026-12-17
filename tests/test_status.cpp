@@ -15,6 +15,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -150,7 +151,7 @@ void write_checkpoint(const alfs::runner::BuildOptions &options, const alfs::cor
 /// @return Matching status entry.
 /// @throws std::runtime_error If the node is not present in the report.
 const alfs::runner::BuildNodeStatus &find_node(const alfs::runner::BuildStatusReport &report,
-                                               const std::string &node_id)
+                                               std::string_view node_id)
 {
     for (const auto &node : report.nodes)
     {
@@ -159,7 +160,7 @@ const alfs::runner::BuildNodeStatus &find_node(const alfs::runner::BuildStatusRe
             return node;
         }
     }
-    throw std::runtime_error("Missing status entry for " + node_id);
+    throw std::runtime_error("Missing status entry for " + std::string(node_id));
 }
 
 /// @brief Checks fresh plans, setup phases, and default terminal formatting.

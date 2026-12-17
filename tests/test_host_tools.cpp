@@ -9,6 +9,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -51,13 +52,13 @@ void fake_program(const fs::path &directory, const std::string &name, const std:
 /// @return Matching result.
 /// @throws std::runtime_error If missing.
 const HostCheckResult &result_for(const std::vector<HostCheckResult> &results,
-                                  const std::string &label, ToolFeature feature)
+                                  std::string_view label, ToolFeature feature)
 {
     const auto found =
         std::find_if(results.begin(), results.end(), [&](const HostCheckResult &result)
                      { return result.label == label && result.feature == feature; });
     if (found == results.end())
-        throw std::runtime_error("no result for " + label);
+        throw std::runtime_error("no result for " + std::string(label));
     return *found;
 }
 } // namespace

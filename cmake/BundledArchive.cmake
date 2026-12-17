@@ -1,4 +1,4 @@
-# Archive support for alfs-next: libarchive with zlib, liblzma, and zstd.
+# Archive support for alfs-next: libarchive with zlib, bzip2, liblzma, and zstd.
 #
 # ALFS_BUNDLED_ARCHIVE=ON (default) builds the pinned git submodules
 #   third_party/zlib, third_party/bzip2, third_party/xz, third_party/zstd,

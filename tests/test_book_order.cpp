@@ -1030,7 +1030,7 @@ exit</userinput></screen>
                      "glfs:xorg-input-drivers") == driver_plan.execution_order.end());
 
     const auto mlfs_material_root = temp_root / "mlfs-materials";
-    for (const std::string &chapter : {"chapter03", "chapter05", "chapter06", "chapter08"})
+    for (const std::string_view chapter : {"chapter03", "chapter05", "chapter06", "chapter08"})
         fs::create_directories(mlfs_material_root / chapter);
     {
         std::ofstream packages(mlfs_material_root / "chapter03" / "packages.xml");
@@ -1187,7 +1187,7 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
                             [](const auto &artifact)
                             { return artifact.filename == "elfutils-0.197.tar.xz"; }),
             "Libelf should inherit the Elfutils source artifact");
-    for (const std::string &xz_id : {"mlfs:ch-tools-xz", "mlfs:ch-system-xz"})
+    for (const char *xz_id : {"mlfs:ch-tools-xz", "mlfs:ch-system-xz"})
     {
         const auto xz_node = find_mlfs_node(xz_id);
         require(xz_node != mlfs_material_nodes.end() &&
@@ -1196,7 +1196,7 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
                                 { return artifact.filename == "xz-5.8.4.tar.xz"; }),
                 "Both Xz nodes should match the Xz Utils source artifact");
     }
-    for (const std::string &patch_id : {"mlfs:ch-tools-patch", "mlfs:ch-system-patch"})
+    for (const char *patch_id : {"mlfs:ch-tools-patch", "mlfs:ch-system-patch"})
     {
         const auto patch_node = find_mlfs_node(patch_id);
         require(patch_node != mlfs_material_nodes.end() &&

@@ -1,5 +1,8 @@
 # Tests rely on assert(); keep it active in optimized (NDEBUG) builds.
 add_compile_options(-UNDEBUG)
+# The same warnings as the code under test. Tests build fixtures with partial
+# designated initializers ({.name = "pkr"}), so missing fields are intended.
+add_compile_options(-Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
 add_executable(test_resolver test_resolver.cpp)
 target_link_libraries(test_resolver PRIVATE alfs_core)

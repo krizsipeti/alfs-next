@@ -63,7 +63,7 @@ inline void copy_runtime_dependencies(const std::filesystem::path &rootfs,
 inline void copy_host_program(const std::filesystem::path &rootfs, const std::string &name)
 {
     namespace fs = std::filesystem;
-    for (const fs::path directory : {fs::path("/usr/bin"), fs::path("/bin")})
+    for (const fs::path &directory : {fs::path("/usr/bin"), fs::path("/bin")})
     {
         std::error_code ec;
         const fs::path program = fs::canonical(directory / name, ec);

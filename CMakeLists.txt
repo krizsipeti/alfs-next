@@ -147,6 +147,9 @@ target_link_libraries(alfs_core
         ${ALFS_CRYPT_LIBRARY}
 )
 
+# crypt.h may live outside the default include path (libxcrypt in its own prefix);
+# PUBLIC because the tests include it too.
+target_include_directories(alfs_core PUBLIC ${ALFS_CRYPT_INCLUDE_DIR})
 target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
 # The fallback end of a book's copyright years. string(TIMESTAMP) honors
 # SOURCE_DATE_EPOCH, so a reproducible build gets a fixed year (not __DATE__).

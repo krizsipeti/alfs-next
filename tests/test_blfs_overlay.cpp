@@ -12,6 +12,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -148,7 +149,7 @@ Loaded load(const fs::path &book, const std::vector<fs::path> &overlays)
 }
 
 /// @brief Returns the node with xml id @p id; asserts that exactly one exists.
-const PackageNode &node(const std::vector<PackageNode> &nodes, const std::string &id)
+const PackageNode &node(const std::vector<PackageNode> &nodes, std::string_view id)
 {
     assert(std::ranges::count(nodes, id, &PackageNode::xml_id) == 1);
     return *std::ranges::find(nodes, id, &PackageNode::xml_id);
