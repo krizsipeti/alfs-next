@@ -1,5 +1,30 @@
-# alfs-next static analysis profile (clang-tidy 17 or newer).
+# alfs-next static analysis profile (clang-tidy 19 or newer).
 # Run: clang-tidy -p build <files>   (needs CMAKE_EXPORT_COMPILE_COMMANDS=ON)
+#
+# Checks turned off, and why (YAML comments cannot go inside the list below:
+# they would become part of the check globs):
+#   clang-analyzer-optin.*            opt-in by LLVM's own definition (struct
+#                                     padding, bitmask enum casts, ...)
+#   ...insecureAPI.DeprecatedOrUnsafeBufferHandling
+#                                     asks for the C11 Annex K *_s functions,
+#                                     which glibc does not have
+#   clang-analyzer-cplusplus.NewDeleteLeaks
+#                                     false positives in CLI11's option
+#                                     ownership; LeakSanitizer (CI) checks leaks
+#   cppcoreguidelines-pro-bounds-constant-array-index
+#                                     asks for gsl::at(); no GSL here
+#   cppcoreguidelines-pro-bounds-array-to-pointer-decay
+#                                     syscall buffers and literals decay by design
+#   cppcoreguidelines-avoid-const-or-ref-data-members
+#                                     phase-context classes (Executor::PlanRun,
+#                                     ConfigMenu::Session) hold references
+#   cppcoreguidelines-non-private-member-variables-in-classes
+#                                     same as the misc- check, also off
+#   cppcoreguidelines-pro-type-const-cast
+#                                     argv/envp for posix_spawn and execve
+#   portability-avoid-pragma-once     the coding standard mandates #pragma once
+#   performance-enum-size, readability-math-missing-parentheses,
+#   cppcoreguidelines-avoid-do-while  style the project does not follow
 ---
 Checks: >
   -*,
@@ -8,11 +33,8 @@ Checks: >
   cert-*,
   -cert-err58-cpp,
   clang-analyzer-*,
-  # Opt-in by LLVM's own definition (struct padding, bitmask enum casts, ...).
   -clang-analyzer-optin.*,
-  # Asks for the C11 Annex K *_s functions, which glibc does not have.
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
-  # False positives in CLI11's option ownership; LeakSanitizer (CI) checks leaks.
   -clang-analyzer-cplusplus.NewDeleteLeaks,
   concurrency-*,
   cppcoreguidelines-*,
@@ -21,6 +43,12 @@ Checks: >
   -cppcoreguidelines-pro-type-reinterpret-cast,
   -cppcoreguidelines-pro-type-vararg,
   -cppcoreguidelines-avoid-non-const-global-variables,
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-avoid-const-or-ref-data-members,
+  -cppcoreguidelines-non-private-member-variables-in-classes,
+  -cppcoreguidelines-pro-type-const-cast,
+  -cppcoreguidelines-avoid-do-while,
   misc-*,
   -misc-include-cleaner,
   -misc-non-private-member-variables-in-classes,
@@ -29,18 +57,25 @@ Checks: >
   -modernize-use-trailing-return-type,
   -modernize-use-nodiscard,
   performance-*,
+  -performance-enum-size,
   portability-*,
+  -portability-avoid-pragma-once,
   readability-*,
   -readability-braces-around-statements,
   -readability-identifier-length,
   -readability-magic-numbers,
-  -readability-function-cognitive-complexity
+  -readability-function-cognitive-complexity,
+  -readability-math-missing-parentheses
 WarningsAsErrors: ''
 HeaderFilterRegex: '(include/alfs|src|tests)/'
+# Bundled libraries are not ours to change (pugixml's headers live in a src/).
+ExcludeHeaderFilterRegex: 'third_party/'
 FormatStyle: file
 CheckOptions:
   # A deliberately empty catch says why in a comment starting with "Ignored:".
   - { key: bugprone-empty-catch.IgnoreCatchWithKeywords,     value: '@TODO;@FIXME;Ignored:' }
+  # `if (pointer)` is idiomatic; integers and sizes still compare explicitly.
+  - { key: readability-implicit-bool-conversion.AllowPointerConditions, value: true }
   # Size limits from the C++ coding standard (~60 lines aimed, 100 reviewed).
   - { key: readability-function-size.LineThreshold,       value: 100 }
   - { key: readability-function-size.StatementThreshold,  value: 200 }

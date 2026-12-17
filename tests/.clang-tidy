@@ -1,11 +1,14 @@
 # Tests: the root profile, less the checks that flag what a test does on purpose:
 # main() ends with an exception on a failure, fixtures run shell commands and
 # ignore signal() results, optionals are dereferenced after a require(), and
-# permission bits are cast to std::filesystem::perms.
+# permission bits are cast to std::filesystem::perms. A test's main() lists its
+# cases and may run long, and single-threaded fixtures call setenv().
 ---
 InheritParentConfig: true
 Checks: >
   -bugprone-exception-escape,
   -bugprone-unchecked-optional-access,
   -cert-env33-c,
-  -cert-err33-c
+  -cert-err33-c,
+  -concurrency-mt-unsafe,
+  -readability-function-size
