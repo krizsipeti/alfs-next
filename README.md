@@ -24,7 +24,7 @@ dependencies into a build plan, and executing that plan.
 
 ## Requirements
 
-Building alfs-next needs Linux, a C11 and C++20 compiler (tested with GCC 13),
+Building alfs-next needs Linux, a C11 and C++20 compiler (tested with GCC 15 and 16 and Clang 21),
 CMake 3.20 or newer, and the OpenSSL (libcrypto), libcurl, and libxcrypt
 (`crypt.h`, `libcrypt`; the menu hashes passwords with it) development files. FTXUI, pugixml, nlohmann/json, toml++, and CLI11 are bundled in
 `third_party/`, and so are libarchive 3.8.11, zlib 1.3.1, bzip2 1.0.8,
@@ -161,9 +161,17 @@ ctest --test-dir build --output-on-failure
 Without an explicit `-DCMAKE_BUILD_TYPE`, an optimized `RelWithDebInfo` build
 is configured, because unoptimized builds parse the books several times slower.
 GitHub Actions (`.github/workflows/ci.yml`) runs the same steps on every push to
-`main` and every pull request: GCC 13 RelWithDebInfo and GCC 14 Debug on Ubuntu
-24.04, with unprivileged user namespaces allowed for the sandbox tests. A
-warning in `src/`, `include/`, or `tests/` fails the run.
+`main` and every pull request on Ubuntu 26.04: GCC 15 RelWithDebInfo, GCC 15
+Debug with AddressSanitizer and UndefinedBehaviorSanitizer, GCC 16
+RelWithDebInfo, and Clang 21 RelWithDebInfo, with unprivileged user namespaces
+allowed for the sandbox tests. A warning in `src/`, `include/`, or `tests/`
+fails the run, and so do a file that `clang-format` 21 would change and a
+finding of the enforced clang-tidy checks (`bugprone-*`, `cert-*`,
+`clang-analyzer-*`) in a changed source; every source is checked weekly. Run
+the same clang-tidy checks locally with
+`.github/scripts/clang-tidy.sh <build-dir> [<base-ref>]` on a build configured
+with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`; the other groups of `.clang-tidy`
+are advisory.
 The CLI executable is `build/alfs-builder`, with the ownership recorder
 `build/libalfs_chown_shim.so` and the bundled `build/libexec/alfs-next/bwrap`
 next to it. `cmake --install build` installs `bin/alfs-builder`,
