@@ -45,7 +45,10 @@ struct AddOptions
     bool no_track_files = false;
     bool skip_tool_check = false;
     bool no_export = false;
+    /// @brief `--reinstall`: rebuild the named packages even when they are installed.
     bool reinstall = false;
+    /// @brief `--reinstall-all`: rebuild every installed add-on package of the plan.
+    bool reinstall_all = false;
     bool register_only = false;
     bool register_base = false;
     bool no_deps = false;
@@ -117,6 +120,7 @@ AddOptions add_options_of(const core::OptionValues &values)
     build.verbose = values.flag("verbose");
     options.no_export = values.flag("no-export");
     options.reinstall = values.flag("reinstall");
+    options.reinstall_all = values.flag("reinstall-all");
     options.register_only = values.flag("register");
     options.register_base = values.flag("base");
     options.no_deps = values.flag("no-deps");
@@ -249,18 +253,42 @@ bool is_fully_installed(const runner::InstalledDatabase &database, const std::st
                        { return std::find(have.begin(), have.end(), member) != have.end(); });
 }
 
+/// @brief Tells whether a plan node is one of the packages named on the command line.
+///
+/// @param node_id Plan node, possibly a group member (`blfs:group/member`).
+/// @param named Package IDs given to `add`.
+/// @return True for a named package or a member of a named group.
+/// @throws None.
+bool is_named_package(const std::string &node_id, const std::vector<std::string> &named)
+{
+    return std::ranges::any_of(named,
+                               [&node_id](const std::string &package_id)
+                               {
+                                   return node_id == package_id ||
+                                          (node_id.size() > package_id.size() &&
+                                           node_id.starts_with(package_id) &&
+                                           node_id[package_id.size()] ==
+                                               core::kGroupMemberSeparator);
+                               });
+}
+
 /// @brief Picks the add-on nodes of the plan that need building.
+///
+/// @details A node that is not installed yet is always picked. An installed
+/// one is picked with `--reinstall-all`, and with `--reinstall` only when it
+/// is one of the named packages: their installed dependencies and the other
+/// add-ons of the target are left as they are.
 ///
 /// @param plan Resolved plan for the target.
 /// @param database Target's installed-package database.
-/// @param reinstall Whether installed nodes are rebuilt too.
+/// @param options Parsed options (`--reinstall`, `--reinstall-all`, the named packages).
 /// @param include_base Whether LFS/MLFS base-system nodes are selected too
 ///        (only `add --register --base` records them).
 /// @return Nodes to build and the installed subset among them.
 /// @throws std::out_of_range If the execution order names an unknown node.
 AddSelection select_nodes_to_build(const core::BuildPlan &plan,
-                                   const runner::InstalledDatabase &database, bool reinstall,
-                                   bool include_base = false)
+                                   const runner::InstalledDatabase &database,
+                                   const AddOptions &options, bool include_base = false)
 {
     AddSelection selection;
     for (const std::string &node_id : plan.execution_order)
@@ -272,7 +300,10 @@ AddSelection select_nodes_to_build(const core::BuildPlan &plan,
             continue;
         }
         const bool installed = is_fully_installed(database, node_id, node);
-        if (installed && !reinstall)
+        const bool rebuild =
+            options.reinstall_all ||
+            (options.reinstall && is_named_package(node_id, options.packages));
+        if (installed && !rebuild)
         {
             continue;
         }
@@ -406,7 +437,7 @@ AddContext resolve_add_plan(const AddOptions &options)
 
 /// @brief Picks the plan nodes that `add --register` records.
 ///
-/// @param options Parsed options (`--no-deps`, `--base`, `--reinstall`).
+/// @param options Parsed options (`--no-deps`, `--base`, `--reinstall`, `--reinstall-all`).
 /// @param context Resolved plan and target database.
 /// @return Node IDs to record, in plan order.
 /// @throws std::out_of_range If the execution order names an unknown node.
@@ -414,8 +445,7 @@ std::vector<std::string> select_nodes_to_register(const AddOptions &options,
                                                   const AddContext &context)
 {
     std::vector<std::string> node_ids =
-        select_nodes_to_build(context.plan, context.database, options.reinstall,
-                              options.register_base)
+        select_nodes_to_build(context.plan, context.database, options, options.register_base)
             .to_build;
     if (!options.no_deps)
     {
@@ -586,6 +616,11 @@ void emit_add_summary(const core::BuildPlan &plan, const runner::BuildOptions &b
 /// @throws std::runtime_error If the target, configuration, or plan is unusable.
 int run_add(AddOptions &options)
 {
+    if (options.reinstall && options.packages.empty())
+    {
+        throw std::runtime_error("--reinstall rebuilds the packages named on the command line; "
+                                 "name them, or use --reinstall-all to rebuild every add-on");
+    }
     prepare_add_target(options);
     std::optional<runner::TargetLock> target_lock;
     if (!options.build.dry_run)
@@ -599,7 +634,7 @@ int run_add(AddOptions &options)
     }
     const runner::BuildOptions &build = options.build;
     core::BuildPlan &plan = context.plan;
-    AddSelection selection = select_nodes_to_build(plan, context.database, options.reinstall);
+    AddSelection selection = select_nodes_to_build(plan, context.database, options);
     plan.execution_order = std::move(selection.to_build);
     for (const std::string &node_id : plan.execution_order)
     {

@@ -1445,11 +1445,15 @@ dependency roots, skips packages already present in the installed database,
 and records newly requested packages as explicit while recording their
 dependencies as implicit. By default it does not regenerate the full rootfs
 archive; pass `--output` to export one, or `--no-export` to suppress export
-even when an output path is supplied. `--reinstall` rebuilds already-recorded
-packages in the resolved add-on plan. That plan holds every package recorded as
-explicitly installed, not only the ones named, together with their BLFS/GLFS/SLFS
-dependencies, so `add --reinstall blfs:ffmpeg` on a system with many add-ons
-rebuilds all of them (the LFS/MLFS base system is never rebuilt).
+even when an output path is supplied. `--reinstall` rebuilds the named packages
+even when they are already installed (a named group rebuilds its members); their
+installed dependencies and the other add-ons stay as they are, and missing
+dependencies are installed as usual. `--reinstall-all` rebuilds every installed
+package of the resolved add-on plan instead: that plan holds every package
+recorded as explicitly installed, not only the ones named, together with their
+BLFS/GLFS/SLFS dependencies, so `add --reinstall-all blfs:ffmpeg` on a system
+with many add-ons rebuilds all of them (the LFS/MLFS base system is never
+rebuilt). The two flags exclude each other.
 
 ```sh
 ./build/alfs-builder add blfs:ffmpeg --config distro.toml --rootfs /mnt/lfs
@@ -1706,7 +1710,7 @@ events.
 | `plan` | Resolve selected packages and dependencies into a build plan and report total SBU and disk space |
 | `build` | Execute a build plan in a staged target root filesystem |
 | `installed` | List the target's installed-package database (`--rootfs`, `--json`, `--explicit-only`), or the packages the current books have newer versions of (`--upgradable`, `--config`, `--selected`, `--plan`) |
-| `add` | Install add-on packages into an existing staged target or, with `--live` as root, the running system (`<node_id>...`, `--rootfs`, `--live`, `--logs`, `--reinstall`, `--dry-run`), or record packages a hand-built system already has (`--register`, `--base`, `--no-deps`, `--yes`) |
+| `add` | Install add-on packages into an existing staged target or, with `--live` as root, the running system (`<node_id>...`, `--rootfs`, `--live`, `--logs`, `--reinstall`, `--reinstall-all`, `--dry-run`), or record packages a hand-built system already has (`--register`, `--base`, `--no-deps`, `--yes`) |
 | `prefetch` | Download and checksum-verify every plan source artifact (`--plan`, `--sources`, `--cache-dir`, `-j`, `--verify-only`) |
 | `status` | Inspect progress, preview `--resume` actions, and report total/remaining SBU and disk space (`--plan`, `--rootfs`, `--logs`, `--tests`, `--no-cascade`, `--verbose`) |
 | `report` | Compare estimated and measured package time/SBU and rootfs disk deltas (`--plan`, `--rootfs`, `--logs`, `--all`) |

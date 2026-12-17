@@ -410,6 +410,40 @@ void test_installed_and_add_cli(const fs::path &test_root, const fs::path &confi
                 installed_after_add.packages.at("blfs:addon").explicit_install,
             "New dependency and requested package records should retain versions and intent.");
 
+    // --reinstall rebuilds only the named package, not its installed dependencies.
+    const auto read_install_log = [&rootfs]
+    {
+        std::ifstream input(rootfs / "install-log");
+        return std::string((std::istreambuf_iterator<char>(input)),
+                           std::istreambuf_iterator<char>());
+    };
+    const auto run_add_with = [&](const std::vector<std::string> &extra)
+    {
+        std::vector<std::string> arguments = add_arguments;
+        arguments.erase(arguments.begin() + 2); // the package named above
+        arguments.insert(arguments.begin() + 2, extra.begin(), extra.end());
+        return run_command(arguments);
+    };
+    const CommandResult reinstall = run_add_with({"blfs:addon", "--reinstall"});
+    require(reinstall.exit_code == 0, "add --reinstall should succeed: " + reinstall.output);
+    require(read_install_log() == "installed-dep\nmissing-dep\naddon\naddon\n",
+            "--reinstall should rebuild only the named package: " + read_install_log());
+    require(reinstall.output.find("[ADD] blfs:missing-dep") == std::string::npos,
+            "--reinstall should leave the installed dependencies alone.");
+    const CommandResult unnamed = run_add_with({"--reinstall"});
+    require(unnamed.exit_code != 0 &&
+                unnamed.output.find("--reinstall-all") != std::string::npos,
+            "--reinstall without a package should point to --reinstall-all: " + unnamed.output);
+    // --reinstall-all rebuilds every installed add-on of the plan.
+    const CommandResult reinstall_all = run_add_with({"blfs:addon", "--reinstall-all"});
+    require(reinstall_all.exit_code == 0,
+            "add --reinstall-all should succeed: " + reinstall_all.output);
+    require(read_install_log() ==
+                "installed-dep\nmissing-dep\naddon\naddon\ninstalled-dep\nmissing-dep\naddon\n",
+            "--reinstall-all should rebuild every add-on of the plan: " + read_install_log());
+    const CommandResult both = run_add_with({"blfs:addon", "--reinstall", "--reinstall-all"});
+    require(both.exit_code != 0, "--reinstall and --reinstall-all exclude each other.");
+
     const CommandResult installed_json =
         run_command({ALFS_BUILDER_PATH, "installed", "--rootfs", rootfs.string(), "--json"});
     require(installed_json.exit_code == 0 &&
