@@ -209,13 +209,13 @@ private:
                     const std::size_t path_start = request.find(' ') + 1;
                     paths_.push_back(
                         request.substr(path_start, request.find(' ', path_start) - path_start));
-                    constexpr std::string_view user_agent_header = "User-Agent: ";
-                    const std::size_t user_agent_start = request.find(user_agent_header);
+                    constexpr std::string_view kUserAgentHeader = "User-Agent: ";
+                    const std::size_t user_agent_start = request.find(kUserAgentHeader);
                     if (user_agent_start == std::string::npos)
                     {
                         throw std::runtime_error("Test HTTP request omitted its User-Agent.");
                     }
-                    const std::size_t value_start = user_agent_start + user_agent_header.size();
+                    const std::size_t value_start = user_agent_start + kUserAgentHeader.size();
                     const std::size_t value_end = request.find("\r\n", value_start);
                     user_agents_.push_back(request.substr(value_start, value_end - value_start));
 

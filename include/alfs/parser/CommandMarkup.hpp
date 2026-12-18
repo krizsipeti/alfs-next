@@ -11,7 +11,7 @@
 
 /// @brief Reads the DocBook markup around a book command: placeholders,
 ///        screen roles, and what a configuration command needs to run.
-namespace alfs::parser::CommandMarkup
+namespace alfs::parser::command_markup
 {
 /// @brief Configuration values the loader substitutes for book placeholders.
 struct PlaceholderValues
@@ -130,4 +130,4 @@ struct PlaceholderValues
 /// @throws None.
 [[nodiscard]] core::CommandRole screen_command_role(const pugi::xml_node &userinput);
 
-} // namespace alfs::parser::CommandMarkup
+} // namespace alfs::parser::command_markup

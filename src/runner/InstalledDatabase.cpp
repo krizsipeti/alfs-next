@@ -59,10 +59,10 @@ std::string find_version_token(std::string_view text)
 std::string archive_stem(std::string_view filename)
 {
     std::string stem(filename);
-    constexpr std::array<std::string_view, 9> suffixes = {".tar.gz",  ".tar.xz", ".tar.bz2",
-                                                          ".tar.zst", ".tar.lz", ".tar.lzma",
-                                                          ".tgz",     ".zip",    ".tar"};
-    for (const std::string_view suffix : suffixes)
+    constexpr std::array<std::string_view, 9> kSuffixes = {".tar.gz",  ".tar.xz", ".tar.bz2",
+                                                           ".tar.zst", ".tar.lz", ".tar.lzma",
+                                                           ".tgz",     ".zip",    ".tar"};
+    for (const std::string_view suffix : kSuffixes)
     {
         if (stem.ends_with(suffix))
         {

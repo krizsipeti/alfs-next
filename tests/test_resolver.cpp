@@ -564,13 +564,13 @@ ninja install</userinput></screen>
                                       "'-Dfeature=enabled' .. &&\nninja") != std::string::npos);
     const auto count_feature_flag = [](const std::string &command)
     {
-        constexpr std::string_view flag = "'-Dfeature=enabled'";
+        constexpr std::string_view kFlag = "'-Dfeature=enabled'";
         std::size_t count = 0;
         std::size_t position = 0;
-        while ((position = command.find(flag, position)) != std::string::npos)
+        while ((position = command.find(kFlag, position)) != std::string::npos)
         {
             ++count;
-            position += flag.size();
+            position += kFlag.size();
         }
         return count;
     };

@@ -334,10 +334,10 @@ void read_kernel_section(const pugi::xml_node &kernel_section, std::string_view 
 {
     for (const pugi::xpath_node &found : kernel_section.select_nodes(".//screen"))
     {
-        if (!DocBookXml::matches_revision(found.node(), init_system))
+        if (!docbook_xml::matches_revision(found.node(), init_system))
             continue;
         std::string text;
-        DocBookXml::collect_text_recursive(found.node(), init_system, text);
+        docbook_xml::collect_text_recursive(found.node(), init_system, text);
         append_unique(options, parse_kernel_option_screen(text));
     }
     for (const pugi::xpath_node &found : kernel_section.select_nodes(".//xref[@linkend]"))
@@ -345,7 +345,7 @@ void read_kernel_section(const pugi::xml_node &kernel_section, std::string_view 
         const pugi::xml_node xref = found.node();
         const std::string linkend = xref.attribute("linkend").as_string();
         if (!linkend.ends_with("-kernel") || is_in_screen(xref, kernel_section) ||
-            !DocBookXml::matches_revision(xref, init_system) ||
+            !docbook_xml::matches_revision(xref, init_system) ||
             std::ranges::find(references, linkend) != references.end())
             continue;
         references.push_back(linkend);
@@ -437,7 +437,8 @@ void extract_kernel_options(const pugi::xml_node &section, std::string_view init
     {
         const pugi::xml_node kernel_section = found.node();
         const std::string_view name = kernel_section.name();
-        if (!name.starts_with("sect") || !DocBookXml::matches_revision(kernel_section, init_system))
+        if (!name.starts_with("sect") ||
+            !docbook_xml::matches_revision(kernel_section, init_system))
             continue;
         read_kernel_section(kernel_section, init_system, options, references);
     }

@@ -9,7 +9,7 @@
 
 namespace
 {
-using namespace alfs::parser::CommandMarkup;
+using namespace alfs::parser::command_markup;
 
 /// @brief Parses an XML fragment and returns its first `<userinput>` element.
 /// @param document Document that owns the parsed nodes.

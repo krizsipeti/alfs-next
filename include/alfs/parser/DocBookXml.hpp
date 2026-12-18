@@ -12,7 +12,7 @@ namespace alfs::parser
 class EntityResolver;
 }
 
-namespace alfs::parser::DocBookXml
+namespace alfs::parser::docbook_xml
 {
 /// @brief Checks whether an XML node is active for the configured init system.
 /// @param node XML node to inspect.
@@ -51,4 +51,4 @@ std::string expand_installation_xincludes(const std::string &xml,
                                           const std::filesystem::path &source_path,
                                           const EntityResolver &entities);
 
-} // namespace alfs::parser::DocBookXml
+} // namespace alfs::parser::docbook_xml

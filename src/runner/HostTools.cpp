@@ -28,14 +28,14 @@ namespace alfs::runner
 {
 ToolFeature parse_tool_feature(std::string_view name)
 {
-    static const std::map<std::string_view, ToolFeature> kFeatures = {
+    static const std::map<std::string_view, ToolFeature> features = {
         {"core", ToolFeature::Core},
         {"overlay", ToolFeature::Overlay},
         {"fetch", ToolFeature::Fetch},
         {"image", ToolFeature::Image},
         {"live", ToolFeature::Live}};
-    const auto found = kFeatures.find(name);
-    if (found == kFeatures.end())
+    const auto found = features.find(name);
+    if (found == features.end())
         throw std::runtime_error("Unknown tool feature '" + std::string(name) +
                                  "'; expected core, overlay, fetch, image, or live.");
     return found->second;
@@ -61,7 +61,7 @@ std::string_view tool_feature_name(ToolFeature feature)
 
 const std::vector<ToolRequirement> &host_tool_requirements()
 {
-    static const std::vector<ToolRequirement> kRequirements = {
+    static const std::vector<ToolRequirement> requirements = {
         // Core: build, add, remove.
         {"Bubblewrap",
          {"bwrap"},
@@ -150,7 +150,7 @@ const std::vector<ToolRequirement> &host_tool_requirements()
          true,
          "unprivileged build steps without a user namespace"},
     };
-    return kRequirements;
+    return requirements;
 }
 
 std::optional<std::string> extract_version(std::string_view text)

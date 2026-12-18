@@ -40,7 +40,7 @@ using namespace alfs::core;
 
 namespace
 {
-using DocBookXml::collect_text_recursive;
+using docbook_xml::collect_text_recursive;
 } // namespace
 using namespace detail;
 

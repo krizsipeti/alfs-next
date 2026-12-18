@@ -176,9 +176,9 @@ bool should_run_tests_for_node(const core::PackageNode &node, std::string_view t
         return false;
     }
 
-    constexpr std::array<std::string_view, 6> critical_packages = {"glibc", "binutils", "gcc",
+    constexpr std::array<std::string_view, 6> kCriticalPackages = {"glibc", "binutils", "gcc",
                                                                    "gmp",   "mpfr",     "mpc"};
-    return std::ranges::any_of(critical_packages, [xml_id](std::string_view package)
+    return std::ranges::any_of(kCriticalPackages, [xml_id](std::string_view package)
                                { return xml_id == package || xml_id.ends_with(package); });
 }
 

@@ -179,8 +179,8 @@ name_entries(const std::string &name, const std::array<char, 11> &short_name, bo
             entry[0] = static_cast<std::uint8_t>(order | (order == count ? 0x40 : 0));
             entry[11] = kAttrLongName;
             entry[13] = checksum;
-            static constexpr std::array<int, 13> offsets = {1,  3,  5,  7,  9,  14, 16,
-                                                            18, 20, 22, 24, 28, 30};
+            static constexpr std::array<int, 13> kOffsets = {1,  3,  5,  7,  9,  14, 16,
+                                                             18, 20, 22, 24, 28, 30};
             for (std::size_t slot = 0; slot < 13; ++slot)
             {
                 const std::size_t position = (order - 1) * 13 + slot;
@@ -189,7 +189,7 @@ name_entries(const std::string &name, const std::array<char, 11> &short_name, bo
                     value = static_cast<unsigned char>(name[position]);
                 else if (position == name.size())
                     value = 0x0000;
-                put16(&entry[static_cast<std::size_t>(offsets[slot])], value);
+                put16(&entry[static_cast<std::size_t>(kOffsets[slot])], value);
             }
             entries.push_back(entry);
         }
@@ -321,8 +321,8 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
                             std::uint64_t size_bytes, const std::string &label,
                             std::uint32_t volume_id) const
 {
-    constexpr std::uint64_t sector = kDiskSectorBytes;
-    const std::uint64_t total_sectors = size_bytes / sector;
+    constexpr std::uint64_t kSector = kDiskSectorBytes;
+    const std::uint64_t total_sectors = size_bytes / kSector;
     if (total_sectors > 0xFFFFFFFFULL)
         throw std::runtime_error("FAT32 volume too large.");
     const std::uint32_t sectors_per_cluster = size_bytes <= 260ULL * 1024 * 1024         ? 1
@@ -341,7 +341,7 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
         throw std::runtime_error("A FAT32 volume needs at least 65525 clusters (about 33 MiB); "
                                  "this one has " +
                                  std::to_string(cluster_count) + ".");
-    const std::uint64_t cluster_bytes = sector * sectors_per_cluster;
+    const std::uint64_t cluster_bytes = kSector * sectors_per_cluster;
 
     // Short names and entry counts per directory, then contiguous clusters.
     struct Placed
@@ -428,24 +428,24 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
     const File file = open_image(image, true);
     const auto cluster_offset = [&](std::uint64_t cluster)
     {
-        return offset_bytes + (data_start + (cluster - 2) * sectors_per_cluster) * sector;
+        return offset_bytes + (data_start + (cluster - 2) * sectors_per_cluster) * kSector;
     };
 
     // Boot sector, FSInfo, and their backups (sectors 6 and 7).
-    std::vector<std::uint8_t> reserved(kFatReservedSectors * sector, 0);
+    std::vector<std::uint8_t> reserved(kFatReservedSectors * kSector, 0);
     std::uint8_t *boot = reserved.data();
     boot[0] = 0xEB;
     boot[1] = 0x58;
     boot[2] = 0x90;
     std::copy_n("ALFSNEXT", 8, boot + 3);
-    put16(boot + 11, static_cast<std::uint16_t>(sector));
+    put16(boot + 11, static_cast<std::uint16_t>(kSector));
     boot[13] = static_cast<std::uint8_t>(sectors_per_cluster);
     put16(boot + 14, static_cast<std::uint16_t>(kFatReservedSectors));
     boot[16] = 2;
     boot[21] = 0xF8;
     put16(boot + 24, 63);
     put16(boot + 26, 255);
-    put32(boot + 28, static_cast<std::uint32_t>(offset_bytes / sector));
+    put32(boot + 28, static_cast<std::uint32_t>(offset_bytes / kSector));
     put32(boot + 32, static_cast<std::uint32_t>(total_sectors));
     put32(boot + 36, static_cast<std::uint32_t>(fat_sectors));
     put32(boot + 44, 2);
@@ -460,17 +460,17 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
     std::copy_n("FAT32   ", 8, boot + 82);
     boot[510] = 0x55;
     boot[511] = 0xAA;
-    std::uint8_t *info = reserved.data() + sector;
+    std::uint8_t *info = reserved.data() + kSector;
     put32(info, 0x41615252U);
     put32(info + 484, 0x61417272U);
     put32(info + 488, static_cast<std::uint32_t>(cluster_count - (next_cluster - 2)));
     put32(info + 492, static_cast<std::uint32_t>(next_cluster));
     put32(info + 508, 0xAA550000U);
-    std::memcpy(reserved.data() + 6 * sector, reserved.data(), 2 * sector);
+    std::memcpy(reserved.data() + 6 * kSector, reserved.data(), 2 * kSector);
     write_at(file, offset_bytes, reserved.data(), reserved.size());
 
     // Both FATs, fully written so stale data in the image cannot survive.
-    std::vector<std::uint8_t> fat(fat_sectors * sector, 0);
+    std::vector<std::uint8_t> fat(fat_sectors * kSector, 0);
     put32(fat.data(), 0x0FFFFFF8U);
     put32(&fat[4], kFatEnd);
     for (const Placed &item : placed)
@@ -483,7 +483,7 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
         }
     }
     for (std::uint64_t copy = 0; copy < 2; ++copy)
-        write_at(file, offset_bytes + (kFatReservedSectors + copy * fat_sectors) * sector,
+        write_at(file, offset_bytes + (kFatReservedSectors + copy * fat_sectors) * kSector,
                  fat.data(), fat.size());
 
     // Directories and file data.

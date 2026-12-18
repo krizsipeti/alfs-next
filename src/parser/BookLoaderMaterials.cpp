@@ -40,11 +40,11 @@ using namespace alfs::core;
 
 namespace
 {
-using BookArtifactHelpers::normalize_name;
-using BookArtifactHelpers::trim_text;
-using DocBookXml::collect_text_recursive;
-using DocBookXml::is_in_admonition;
-using DocBookXml::matches_revision;
+using book_artifact_helpers::normalize_name;
+using book_artifact_helpers::trim_text;
+using docbook_xml::collect_text_recursive;
+using docbook_xml::is_in_admonition;
+using docbook_xml::matches_revision;
 } // namespace
 using namespace detail;
 
@@ -65,10 +65,10 @@ bool is_source_archive(std::string_view filename)
 
 bool looks_like_downloadable_file(std::string_view filename)
 {
-    static constexpr std::string_view extensions[] = {
+    static constexpr std::string_view kExtensions[] = {
         ".tar.xz", ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz",  ".tar", ".zip",
         ".xz",     ".gz",     ".bz2",     ".patch",   ".diff", ".pdf"};
-    return std::ranges::any_of(extensions, [filename](std::string_view extension)
+    return std::ranges::any_of(kExtensions, [filename](std::string_view extension)
                                { return filename.ends_with(extension); });
 }
 

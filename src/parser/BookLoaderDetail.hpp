@@ -367,6 +367,6 @@ overlay_menu_path(const OverlayPage &page,
 /// @return Rendered shell command block; empty when prompts have no command before them.
 /// @throws None.
 std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::string &init_system,
-                                      const CommandMarkup::PlaceholderValues &values);
+                                      const command_markup::PlaceholderValues &values);
 
 } // namespace alfs::parser::detail

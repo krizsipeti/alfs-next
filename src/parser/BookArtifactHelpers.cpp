@@ -5,7 +5,7 @@
 #include <regex>
 #include <string>
 
-namespace alfs::parser::BookArtifactHelpers
+namespace alfs::parser::book_artifact_helpers
 {
 std::string normalize_name(std::string_view text)
 {
@@ -52,4 +52,4 @@ bool stage_make_ca_certdata(core::PackageNode &node)
     return rewritten;
 }
 
-} // namespace alfs::parser::BookArtifactHelpers
+} // namespace alfs::parser::book_artifact_helpers

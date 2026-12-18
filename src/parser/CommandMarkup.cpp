@@ -13,13 +13,13 @@
 #include <string_view>
 #include <vector>
 
-namespace alfs::parser::CommandMarkup
+namespace alfs::parser::command_markup
 {
 namespace
 {
 using core::CommandRole;
-using DocBookXml::collect_text_recursive;
-using DocBookXml::matches_revision;
+using docbook_xml::collect_text_recursive;
+using docbook_xml::matches_revision;
 
 /// @brief Trims leading and trailing ASCII whitespace.
 ///
@@ -28,7 +28,7 @@ using DocBookXml::matches_revision;
 /// @throws None.
 std::string trim_copy(std::string_view text)
 {
-    return BookArtifactHelpers::trim_text(text);
+    return book_artifact_helpers::trim_text(text);
 }
 
 /// @brief Maps a userinput `remap` value to a build-step role.
@@ -484,4 +484,4 @@ CommandRole screen_command_role(const pugi::xml_node &userinput)
     return CommandRole::Build;
 }
 
-} // namespace alfs::parser::CommandMarkup
+} // namespace alfs::parser::command_markup

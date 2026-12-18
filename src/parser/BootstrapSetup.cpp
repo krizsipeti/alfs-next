@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-namespace alfs::parser::BootstrapSetup
+namespace alfs::parser::bootstrap_setup
 {
 namespace
 {
@@ -296,24 +296,24 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
         {
             const pugi::xml_node screen = screen_node.node();
             if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
-                !DocBookXml::matches_revision(screen, init_system))
+                !docbook_xml::matches_revision(screen, init_system))
                 continue;
             for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
             {
                 const pugi::xml_node userinput = input_node.node();
                 if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
-                    !DocBookXml::matches_revision(userinput, init_system))
+                    !docbook_xml::matches_revision(userinput, init_system))
                     continue;
                 std::string command;
-                DocBookXml::collect_text_recursive(userinput, init_system, command);
-                command = BookArtifactHelpers::trim_text(command);
+                docbook_xml::collect_text_recursive(userinput, init_system, command);
+                command = book_artifact_helpers::trim_text(command);
                 std::istringstream command_lines(command);
                 std::ostringstream filtered_command;
                 std::string line;
                 bool has_filtered_line = false;
                 while (std::getline(command_lines, line))
                 {
-                    const std::string trimmed_line = BookArtifactHelpers::trim_text(line);
+                    const std::string trimmed_line = book_artifact_helpers::trim_text(line);
                     if (trimmed_line.starts_with("chown") ||
                         line.find("chown -R root:root") != std::string::npos)
                         continue;
@@ -322,7 +322,7 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                     filtered_command << line;
                     has_filtered_line = true;
                 }
-                command = BookArtifactHelpers::trim_text(filtered_command.str());
+                command = book_artifact_helpers::trim_text(filtered_command.str());
                 if (!command.empty())
                     plan.bootstrap_layout_commands.push_back(std::move(command));
             }
@@ -340,16 +340,16 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                 break;
             const pugi::xml_node screen = screen_node.node();
             if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
-                !DocBookXml::matches_revision(screen, init_system))
+                !docbook_xml::matches_revision(screen, init_system))
                 continue;
             for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
             {
                 const pugi::xml_node userinput = input_node.node();
                 if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
-                    !DocBookXml::matches_revision(userinput, init_system))
+                    !docbook_xml::matches_revision(userinput, init_system))
                     continue;
                 std::string command;
-                DocBookXml::collect_text_recursive(userinput, init_system, command);
+                docbook_xml::collect_text_recursive(userinput, init_system, command);
                 const std::size_t bashrc = command.find("cat > ~/.bashrc");
                 if (bashrc == std::string::npos)
                     continue;
@@ -369,7 +369,7 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                 std::string normalized_script;
                 while (std::getline(lines, line))
                 {
-                    const std::string trimmed = BookArtifactHelpers::trim_text(line);
+                    const std::string trimmed = book_artifact_helpers::trim_text(line);
                     if (trimmed.starts_with("LFS=") && !trimmed.starts_with("LFS_TGT"))
                         line = "LFS=$LFS";
                     else if (trimmed == "PATH=/usr/bin")
@@ -378,7 +378,7 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                         normalized_script.push_back('\n');
                     normalized_script += line;
                 }
-                plan.host_cross_env_script = BookArtifactHelpers::trim_text(normalized_script);
+                plan.host_cross_env_script = book_artifact_helpers::trim_text(normalized_script);
                 environment_found = true;
                 break;
             }
@@ -394,16 +394,16 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
         {
             const pugi::xml_node screen = screen_node.node();
             if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
-                !DocBookXml::matches_revision(screen, init_system))
+                !docbook_xml::matches_revision(screen, init_system))
                 continue;
             for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
             {
                 const pugi::xml_node userinput = input_node.node();
                 if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
-                    !DocBookXml::matches_revision(userinput, init_system))
+                    !docbook_xml::matches_revision(userinput, init_system))
                     continue;
                 std::string command;
-                DocBookXml::collect_text_recursive(userinput, init_system, command);
+                docbook_xml::collect_text_recursive(userinput, init_system, command);
                 replace_all(command, "ln -sv ", "ln -snfv ");
                 if (command.find("/etc/hosts") != std::string::npos)
                 {
@@ -418,13 +418,13 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                     }
                     replace_all(command, "$(hostname)", hostname);
                 }
-                std::istringstream lines(BookArtifactHelpers::trim_text(command));
+                std::istringstream lines(book_artifact_helpers::trim_text(command));
                 std::ostringstream filtered_command;
                 std::string line;
                 bool has_command = false;
                 while (std::getline(lines, line))
                 {
-                    const std::string trimmed_line = BookArtifactHelpers::trim_text(line);
+                    const std::string trimmed_line = book_artifact_helpers::trim_text(line);
                     const std::size_t command_end = trimmed_line.find_first_of(" \t");
                     const std::string_view trimmed_view(trimmed_line);
                     const std::string_view command_name = trimmed_view.substr(0, command_end);
@@ -449,7 +449,7 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                     filtered_command << normalize_install_directory_command(line);
                     has_command = true;
                 }
-                std::string filtered = BookArtifactHelpers::trim_text(filtered_command.str());
+                std::string filtered = book_artifact_helpers::trim_text(filtered_command.str());
                 if (!filtered.empty())
                     plan.chroot_setup_commands.push_back(std::move(filtered));
             }
@@ -460,4 +460,4 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
     append_chroot_setup(book_root / "chapter07" / "createfiles.xml");
 }
 
-} // namespace alfs::parser::BootstrapSetup
+} // namespace alfs::parser::bootstrap_setup

@@ -925,14 +925,14 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
 
         if (entry.type == "dir")
         {
-            static const std::set<std::string> kProtectedSystemDirs = {
+            static const std::set<std::string> protected_system_dirs = {
                 "/bin",       "/boot",      "/dev",       "/etc",           "/home",
                 "/lib",       "/lib32",     "/lib64",     "/mnt",           "/opt",
                 "/proc",      "/root",      "/run",       "/sbin",          "/srv",
                 "/sys",       "/usr",       "/usr/bin",   "/usr/include",   "/usr/lib",
                 "/usr/lib32", "/usr/lib64", "/usr/local", "/usr/local/bin", "/usr/local/lib",
                 "/usr/sbin",  "/usr/share", "/var",       "/var/lib",       "/var/log"};
-            if (kProtectedSystemDirs.contains(entry.path))
+            if (protected_system_dirs.contains(entry.path))
                 continue;
             if (!std::filesystem::is_directory(st))
                 continue;

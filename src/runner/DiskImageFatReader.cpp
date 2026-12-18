@@ -141,10 +141,10 @@ struct FatReader
             }
             if (entry[11] == kAttrLongName)
             {
-                static constexpr std::array<int, 13> offsets = {1,  3,  5,  7,  9,  14, 16,
-                                                                18, 20, 22, 24, 28, 30};
+                static constexpr std::array<int, 13> kOffsets = {1,  3,  5,  7,  9,  14, 16,
+                                                                 18, 20, 22, 24, 28, 30};
                 std::string part;
-                for (const int slot : offsets)
+                for (const int slot : kOffsets)
                 {
                     const std::uint16_t value = get16(entry + slot);
                     if (value == 0 || value == 0xFFFF)

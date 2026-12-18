@@ -40,9 +40,9 @@ using namespace alfs::core;
 
 namespace
 {
-using DocBookXml::collect_text_recursive;
-using DocBookXml::is_in_admonition;
-using DocBookXml::matches_revision;
+using docbook_xml::collect_text_recursive;
+using docbook_xml::is_in_admonition;
+using docbook_xml::matches_revision;
 } // namespace
 using namespace detail;
 

@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace alfs::parser::DocBookXml
+namespace alfs::parser::docbook_xml
 {
 bool matches_revision(const pugi::xml_node &node, std::string_view init_system)
 {
@@ -207,4 +207,4 @@ std::string expand_installation_xincludes(const std::string &xml,
     return expanded_xml.str();
 }
 
-} // namespace alfs::parser::DocBookXml
+} // namespace alfs::parser::docbook_xml

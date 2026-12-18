@@ -42,18 +42,18 @@ using namespace alfs::core;
 
 namespace
 {
-using CommandMarkup::expand_replaceable_placeholder;
-using CommandMarkup::installs_init_unit;
-using CommandMarkup::needs_running_system;
-using CommandMarkup::PlaceholderValues;
-using CommandMarkup::prompts_for_password;
-using CommandMarkup::screen_command_role;
-using CommandMarkup::skips_screen;
-using CommandMarkup::unresolved_placeholders;
-using CommandMarkup::user_placeholders;
-using CommandMarkup::writes_user_home;
-using DocBookXml::collect_text_recursive;
-using DocBookXml::matches_revision;
+using command_markup::expand_replaceable_placeholder;
+using command_markup::installs_init_unit;
+using command_markup::needs_running_system;
+using command_markup::PlaceholderValues;
+using command_markup::prompts_for_password;
+using command_markup::screen_command_role;
+using command_markup::skips_screen;
+using command_markup::unresolved_placeholders;
+using command_markup::user_placeholders;
+using command_markup::writes_user_home;
+using docbook_xml::collect_text_recursive;
+using docbook_xml::matches_revision;
 } // namespace
 using namespace detail;
 
@@ -121,7 +121,7 @@ void collect_userinput_text(const pugi::xml_node &node, const std::string &init_
         if (!matches_revision(child, init_system))
             continue;
         const std::string_view name = child.name();
-        if (DocBookXml::is_admonition_element(name))
+        if (docbook_xml::is_admonition_element(name))
             continue;
         if (name == "replaceable")
         {
@@ -144,7 +144,7 @@ std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::
     for (const pugi::xpath_node &p : ui_node.select_nodes(".//prompt"))
     {
         if (matches_revision(p.node(), init_system) &&
-            !DocBookXml::is_in_admonition(p.node(), ui_node))
+            !docbook_xml::is_in_admonition(p.node(), ui_node))
         {
             has_prompt = true;
             break;
@@ -172,7 +172,7 @@ std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::
             continue;
         }
         if (child.type() != pugi::node_element || !matches_revision(child, init_system) ||
-            DocBookXml::is_in_admonition(child, ui_node))
+            docbook_xml::is_in_admonition(child, ui_node))
             continue;
 
         const std::string_view name = child.name();

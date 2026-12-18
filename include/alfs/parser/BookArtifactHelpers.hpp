@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-namespace alfs::parser::BookArtifactHelpers
+namespace alfs::parser::book_artifact_helpers
 {
 /// @brief Normalizes a source/package label for artifact matching.
 /// @param text Label to normalize.
@@ -34,4 +34,4 @@ inline constexpr std::string_view kCertdataUrl =
 /// @throws None.
 bool stage_make_ca_certdata(core::PackageNode &node);
 
-} // namespace alfs::parser::BookArtifactHelpers
+} // namespace alfs::parser::book_artifact_helpers

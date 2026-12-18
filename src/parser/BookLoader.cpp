@@ -43,11 +43,11 @@ using namespace alfs::core;
 
 namespace
 {
-using BookArtifactHelpers::trim_text;
-using DocBookXml::collect_text_recursive;
-using DocBookXml::expand_installation_xincludes;
-using DocBookXml::is_in_admonition;
-using DocBookXml::matches_revision;
+using book_artifact_helpers::trim_text;
+using docbook_xml::collect_text_recursive;
+using docbook_xml::expand_installation_xincludes;
+using docbook_xml::is_in_admonition;
+using docbook_xml::matches_revision;
 
 } // namespace
 
@@ -95,7 +95,7 @@ std::optional<PackageNode> BookLoader::parse_package_xml(const std::string &reso
 void BookLoader::extract_bootstrap_setup(const std::filesystem::path &book_root,
                                          std::string_view init_system, BuildPlan &plan)
 {
-    BootstrapSetup::extract_bootstrap_setup(book_root, init_system, plan);
+    bootstrap_setup::extract_bootstrap_setup(book_root, init_system, plan);
 }
 
 /// @brief Parses package information and installation commands from DocBook XML.
@@ -878,7 +878,7 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
     apply_artifact_overrides(results, overrides_.artifacts, overrides_.book_value_pages);
     for (PackageNode &node : results)
         if (node.xml_id == "make-ca")
-            static_cast<void>(BookArtifactHelpers::stage_make_ca_certdata(node));
+            static_cast<void>(book_artifact_helpers::stage_make_ca_certdata(node));
 
     std::unordered_map<std::string, const PackageNode *> nodes_by_id;
     for (const auto &node : results)

@@ -568,7 +568,7 @@ std::vector<std::string> overlay_submount_points(const std::filesystem::path &ro
                                                  const std::filesystem::path &sources,
                                                  std::string_view mountinfo)
 {
-    static const std::array<std::string_view, 12> kLayeredTrees = {
+    static constexpr std::array<std::string_view, 12> kLayeredTrees = {
         "/usr", "/opt",  "/etc", "/var",   "/boot",  "/srv",
         "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"};
     const std::string root = core::normal_path(rootfs).string();

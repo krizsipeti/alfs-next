@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <string_view>
 
-namespace alfs::parser::BootstrapSetup
+namespace alfs::parser::bootstrap_setup
 {
 /// @brief Extracts Chapter 4 and Chapter 7 setup into a build plan.
 /// @param book_root Root directory of the selected base book.
@@ -15,4 +15,4 @@ namespace alfs::parser::BootstrapSetup
 void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string_view init_system,
                              core::BuildPlan &plan);
 
-} // namespace alfs::parser::BootstrapSetup
+} // namespace alfs::parser::bootstrap_setup

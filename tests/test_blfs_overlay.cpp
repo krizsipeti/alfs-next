@@ -334,7 +334,7 @@ void test_make_ca_offline(const fs::path &book, const fs::path &scratch)
            commands_of(make_ca).find("make-ca -g") == std::string::npos);
     assert(std::ranges::count(make_ca.artifacts, std::string("certdata.txt"),
                               &alfs::core::SourceArtifact::filename) == 1);
-    assert(make_ca.artifacts.back().url == alfs::parser::BookArtifactHelpers::kCertdataUrl &&
+    assert(make_ca.artifacts.back().url == alfs::parser::book_artifact_helpers::kCertdataUrl &&
            make_ca.artifacts.back().checksum.empty());
     assert(commands_of(node(loaded.nodes, "libfoo")).find("certdata") == std::string::npos);
 }

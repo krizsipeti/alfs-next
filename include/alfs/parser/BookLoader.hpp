@@ -159,7 +159,7 @@ private:
     /// @brief Returns the values the loader substitutes for book placeholders.
     /// @return Paper size, locale, and the user values of the loader.
     /// @throws None.
-    [[nodiscard]] CommandMarkup::PlaceholderValues placeholder_values() const;
+    [[nodiscard]] command_markup::PlaceholderValues placeholder_values() const;
 
     /// @brief Records the placeholders of a command that ask the user for a value.
     /// @param userinput `<userinput>` element of the command.
