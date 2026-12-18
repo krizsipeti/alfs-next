@@ -23,6 +23,9 @@
 #   cppcoreguidelines-pro-type-const-cast
 #                                     argv/envp for posix_spawn and execve
 #   portability-avoid-pragma-once     the coding standard mandates #pragma once
+#   readability-avoid-nested-conditional-operator
+#                                     chained ternaries are laid out as lookup
+#                                     tables by clang-format
 #   performance-enum-size, readability-math-missing-parentheses,
 #   cppcoreguidelines-avoid-do-while  style the project does not follow
 ---
@@ -65,7 +68,8 @@ Checks: >
   -readability-identifier-length,
   -readability-magic-numbers,
   -readability-function-cognitive-complexity,
-  -readability-math-missing-parentheses
+  -readability-math-missing-parentheses,
+  -readability-avoid-nested-conditional-operator
 WarningsAsErrors: ''
 HeaderFilterRegex: '(include/alfs|src|tests)/'
 # Bundled libraries are not ours to change (pugixml's headers live in a src/).
