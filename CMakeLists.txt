@@ -63,6 +63,7 @@ add_library(alfs_core STATIC
     src/core/FirmwareSettings.cpp
     src/core/JsonValues.cpp
     src/core/Paths.cpp
+    src/core/SafeFile.cpp
     src/core/ConfigSave.cpp
     src/core/ShellText.cpp
     src/core/Subprocess.cpp

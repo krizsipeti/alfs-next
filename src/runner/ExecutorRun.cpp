@@ -4,6 +4,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/JsonValues.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/HostRequirements.hpp"
 #include "alfs/runner/AccountSetup.hpp"
@@ -64,12 +65,6 @@ void save_build_progress(const std::filesystem::path &checkpoint_path,
                          const std::filesystem::path &rootfs, const std::filesystem::path &sources,
                          const core::BuildPlan &plan, const BuildCheckpoint &progress)
 {
-    const auto temporary_path =
-        checkpoint_path.string() + ".tmp-" + std::to_string(static_cast<long long>(getpid()));
-    std::ofstream output(temporary_path, std::ios::trunc);
-    if (!output)
-        throw std::runtime_error("Cannot write build checkpoint: " + temporary_path);
-
     const nlohmann::json checkpoint = {
         {"version", kBuildCheckpointVersion},
         {"rootfs", rootfs.string()},
@@ -85,23 +80,7 @@ void save_build_progress(const std::filesystem::path &checkpoint_path,
         {"accounts_hash", progress.accounts_hash},
         {"accounts_users_hash", progress.accounts_users_hash},
         {"packages", progress.packages}};
-    output << checkpoint.dump(2) << '\n';
-    output.close();
-    if (!output)
-    {
-        std::error_code ec;
-        std::filesystem::remove(temporary_path, ec);
-        throw std::runtime_error("Failed while writing build checkpoint: " + temporary_path);
-    }
-
-    std::error_code ec;
-    std::filesystem::rename(temporary_path, checkpoint_path, ec);
-    if (ec)
-    {
-        std::error_code cleanup_error;
-        std::filesystem::remove(temporary_path, cleanup_error);
-        throw std::runtime_error("Unable to update build checkpoint: " + ec.message());
-    }
+    core::write_file_atomically(checkpoint_path, checkpoint.dump(2) + '\n');
 }
 
 /// @brief In-chroot path of the list of files the final strip pass changed.
@@ -825,12 +804,8 @@ bool Executor::PlanRun::finish()
             std::cout << "[STRIP] Stripping debug symbols from libraries and binaries...\n";
             const std::filesystem::path stripped_list =
                 opts_.rootfs_dir / std::filesystem::path(kStrippedFilesList).relative_path();
-            std::filesystem::create_directories(stripped_list.parent_path());
-            {
-                const std::ofstream reset(stripped_list, std::ios::trunc);
-                if (!reset)
-                    throw std::runtime_error("Unable to create " + stripped_list.string());
-            }
+            // Written from the host into the target: never through a planted link.
+            core::write_file_atomically(stripped_list, "", opts_.rootfs_dir);
             const int strip_result = jail_.run_in_context(core::ExecContext::ChrootRoot,
                                                           make_debug_symbol_strip_script(), {},
                                                           std::filesystem::path("/"));

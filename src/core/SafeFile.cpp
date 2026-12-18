@@ -1,0 +1,468 @@
+#include "alfs/core/SafeFile.hpp"
+
+#include "alfs/core/ErrnoText.hpp"
+
+#include <array>
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <fcntl.h>
+#include <linux/openat2.h>
+#include <sys/random.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+namespace alfs::core
+{
+
+FileDescriptor &FileDescriptor::operator=(FileDescriptor &&other) noexcept
+{
+    if (this != &other)
+    {
+        if (fd_ >= 0)
+            ::close(fd_);
+        fd_ = other.fd_;
+        other.fd_ = -1;
+    }
+    return *this;
+}
+
+FileDescriptor::~FileDescriptor()
+{
+    if (fd_ >= 0)
+        ::close(fd_);
+}
+
+namespace
+{
+/// @brief Set once openat2() turned out to be unavailable.
+std::atomic<bool> openat2_unavailable{false};
+
+/// @brief Normalizes a path and drops a trailing separator.
+/// @param path Path to normalize.
+/// @return Lexically normal path without a trailing `/` (except `/` itself).
+/// @throws std::bad_alloc If memory runs out.
+std::filesystem::path trimmed(const std::filesystem::path &path)
+{
+    std::filesystem::path normal = path.lexically_normal();
+    if (!normal.has_filename() && normal.has_relative_path())
+        normal = normal.parent_path();
+    return normal;
+}
+
+/// @brief Splits a relative path into its names.
+/// @param relative Path below a root; `/` and `.` parts are skipped.
+/// @return The names, outermost first.
+/// @throws std::runtime_error If a part is `..`.
+std::vector<std::string> names_of(const std::filesystem::path &relative)
+{
+    std::vector<std::string> names;
+    for (const std::filesystem::path &part : relative)
+    {
+        const std::string text = part.string();
+        if (text.empty() || text == "/" || text == ".")
+            continue;
+        if (text == "..")
+            throw std::runtime_error("Path must not leave its root directory: " +
+                                     relative.string());
+        names.push_back(text);
+    }
+    return names;
+}
+
+/// @brief Joins names with `/`.
+/// @param names Path names.
+/// @param count How many leading names to join.
+/// @return Relative path text, empty for none.
+/// @throws std::bad_alloc If memory runs out.
+std::string joined(const std::vector<std::string> &names, std::size_t count)
+{
+    std::string text;
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        if (!text.empty())
+            text += '/';
+        text += names[index];
+    }
+    return text;
+}
+
+/// @brief Opens a directory below an open root as if the root were `/`.
+///
+/// @details Uses openat2() with RESOLVE_IN_ROOT; without it, walks the names
+/// one by one and follows no symbolic link.
+///
+/// @param root_fd Open root directory.
+/// @param names Directory names below the root.
+/// @return New descriptor, or -1 with errno set.
+/// @throws None.
+int open_directory_beneath(int root_fd, const std::vector<std::string> &names) noexcept
+{
+    if (names.empty())
+        return ::fcntl(root_fd, F_DUPFD_CLOEXEC, 0); // NOLINT(cppcoreguidelines-pro-type-vararg)
+    std::string relative;
+    try
+    {
+        relative = joined(names, names.size());
+    }
+    catch (...)
+    {
+        errno = ENOMEM;
+        return -1;
+    }
+    if (!openat2_unavailable.load(std::memory_order_relaxed))
+    {
+        open_how how{};
+        how.flags = static_cast<std::uint64_t>(O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        how.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS;
+        for (int attempt = 0; attempt < 64; ++attempt)
+        {
+            const long result = ::syscall(SYS_openat2, root_fd, relative.c_str(), &how, sizeof how);
+            if (result >= 0)
+                return static_cast<int>(result);
+            // EAGAIN: a concurrent rename made the kernel give up; try again.
+            if (errno == EAGAIN || errno == EINTR)
+                continue;
+            if (errno != ENOSYS)
+                return -1;
+            openat2_unavailable.store(true, std::memory_order_relaxed);
+            break;
+        }
+        if (!openat2_unavailable.load(std::memory_order_relaxed))
+        {
+            errno = EAGAIN;
+            return -1;
+        }
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX fcntl.
+    int current = ::fcntl(root_fd, F_DUPFD_CLOEXEC, 0);
+    for (const std::string &name : names)
+    {
+        if (current < 0)
+            return -1;
+        const int next =
+            ::openat(current, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        const int error = errno;
+        ::close(current);
+        errno = error;
+        current = next;
+    }
+    return current;
+}
+
+/// @brief Builds an error for a failed system call.
+/// @param what What failed, such as "Cannot write".
+/// @param path Path it failed on.
+/// @param error Saved errno.
+/// @return Exception to throw.
+/// @throws std::bad_alloc If memory runs out.
+std::runtime_error failure(const std::string &what, const std::filesystem::path &path, int error)
+{
+    return std::runtime_error(what + " " + path.string() + ": " + errno_text(error));
+}
+
+/// @brief Returns six random characters for a temporary file name.
+/// @return Letters and digits.
+/// @throws None.
+std::string random_suffix() noexcept
+{
+    static constexpr std::string_view kAlphabet =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    std::array<unsigned char, 6> bytes{};
+    if (::getrandom(bytes.data(), bytes.size(), GRND_NONBLOCK) !=
+        static_cast<ssize_t>(bytes.size()))
+    {
+        // Uniqueness, not secrecy, matters here: O_EXCL retries on a clash.
+        auto seed =
+            static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+        seed ^= static_cast<std::uint64_t>(::getpid()) << 32U;
+        for (unsigned char &byte : bytes)
+        {
+            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+            byte = static_cast<unsigned char>(seed >> 56U);
+        }
+    }
+    std::string suffix;
+    for (const unsigned char byte : bytes)
+        suffix += kAlphabet[byte % kAlphabet.size()];
+    return suffix;
+}
+
+/// @brief A file's directory, opened, and its name in it.
+struct Location
+{
+    FileDescriptor directory; ///< Open parent directory; empty when it does not exist.
+    std::string name;         ///< File name within the directory.
+};
+
+/// @brief Opens the directory a file lives in.
+/// @param path File path.
+/// @param root Confining root, or empty for none.
+/// @param create Whether missing directories are created.
+/// @return The directory (empty when missing and @p create is false) and the file name.
+/// @throws std::runtime_error If the path is invalid or the directory cannot be opened.
+Location locate(const std::filesystem::path &path, const std::filesystem::path &root, bool create)
+{
+    Location location;
+    if (root.empty())
+    {
+        const std::filesystem::path file = trimmed(path);
+        location.name = file.filename().string();
+        if (location.name.empty() || location.name == "." || location.name == "..")
+            throw std::runtime_error("Not a file path: " + path.string());
+        const std::filesystem::path parent =
+            file.has_parent_path() ? file.parent_path() : std::filesystem::path(".");
+        if (create)
+            std::filesystem::create_directories(parent);
+        const int fd = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (fd < 0)
+        {
+            const int error = errno;
+            if (error == ENOENT && !create)
+                return location;
+            throw failure("Cannot open directory", parent, error);
+        }
+        location.directory = FileDescriptor(fd);
+        return location;
+    }
+    const std::filesystem::path base = trimmed(root);
+    const std::filesystem::path relative = trimmed(path).lexically_relative(base);
+    if (relative.empty() || relative == "." || *relative.begin() == "..")
+        throw std::runtime_error("Path " + path.string() + " is not below " + root.string());
+    std::vector<std::string> names = names_of(relative);
+    if (names.empty())
+        throw std::runtime_error("Not a file path: " + path.string());
+    location.name = names.back();
+    names.pop_back();
+    location.directory = open_directory_in_root(base, joined(names, names.size()), create);
+    return location;
+}
+
+/// @brief Writes all bytes to a descriptor.
+/// @param fd Descriptor.
+/// @param contents Bytes to write.
+/// @return 0, or the errno of the failure.
+/// @throws None.
+int write_all(int fd, std::string_view contents) noexcept
+{
+    std::size_t written = 0;
+    while (written < contents.size())
+    {
+        const ssize_t count = ::write(fd, contents.data() + written, contents.size() - written);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            return count < 0 ? errno : EIO;
+        written += static_cast<std::size_t>(count);
+    }
+    return 0;
+}
+
+/// @brief Flushes a directory, so a rename in it survives a crash.
+/// @param fd Open directory.
+/// @param path Directory path for the message.
+/// @throws std::runtime_error If the flush fails.
+void flush_directory(int fd, const std::filesystem::path &path)
+{
+    // Some file systems cannot flush a directory (EINVAL); nothing to wait for there.
+    if (::fsync(fd) != 0 && errno != EINVAL && errno != EROFS)
+        throw failure("Cannot flush directory of", path, errno);
+}
+
+/// @brief Writes a complete file under a random name, then gives it its final name.
+/// @param location Directory and final name.
+/// @param path Full path, for messages.
+/// @param contents File contents.
+/// @param replace Whether an existing entry is replaced (else kept, returning false).
+/// @return True when the file got its name.
+/// @throws std::runtime_error If a step fails; the temporary file is removed then.
+bool publish(const Location &location, const std::filesystem::path &path, std::string_view contents,
+             bool replace)
+{
+    const int directory = location.directory.get();
+    std::optional<mode_t> keep_mode;
+    if (replace)
+    {
+        struct stat existing{};
+        if (::fstatat(directory, location.name.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISREG(existing.st_mode))
+            keep_mode = existing.st_mode & 07777U;
+    }
+    else
+    {
+        struct stat existing{};
+        if (::fstatat(directory, location.name.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0)
+            return false;
+    }
+
+    // Leave room for the prefix and suffix within NAME_MAX.
+    const std::string stem = location.name.substr(0, 240);
+    std::string temporary;
+    FileDescriptor file;
+    for (int attempt = 0; attempt < 100 && !file; ++attempt)
+    {
+        temporary = "." + stem + "." + random_suffix();
+        // 0666 less the umask, as for any new file; O_EXCL and O_NOFOLLOW
+        // refuse whatever someone may have put at the name.
+        const int fd = ::openat(directory, temporary.c_str(),
+                                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+        if (fd >= 0)
+            file = FileDescriptor(fd);
+        else if (errno != EEXIST)
+            throw failure("Cannot create a temporary file for", path, errno);
+    }
+    if (!file)
+        throw failure("Cannot create a temporary file for", path, EEXIST);
+
+    const auto fail = [&](const std::string &what, int error) -> std::runtime_error
+    {
+        (void)::unlinkat(directory, temporary.c_str(), 0);
+        return failure(what, path, error);
+    };
+    if (keep_mode && ::fchmod(file.get(), *keep_mode) != 0)
+        throw fail("Cannot set the mode of", errno);
+    if (const int error = write_all(file.get(), contents); error != 0)
+        throw fail("Cannot write", error);
+    if (::fsync(file.get()) != 0)
+        throw fail("Cannot flush", errno);
+    file = FileDescriptor();
+
+    if (replace)
+    {
+        if (::renameat(directory, temporary.c_str(), directory, location.name.c_str()) != 0)
+            throw fail("Cannot replace", errno);
+    }
+    else if (::renameat2(directory, temporary.c_str(), directory, location.name.c_str(),
+                         RENAME_NOREPLACE) != 0)
+    {
+        int error = errno;
+        if (error == EINVAL || error == ENOSYS)
+        {
+            // No RENAME_NOREPLACE on this file system: link() refuses an existing name too.
+            error = ::linkat(directory, temporary.c_str(), directory, location.name.c_str(), 0) == 0
+                        ? 0
+                        : errno;
+            (void)::unlinkat(directory, temporary.c_str(), 0);
+        }
+        else
+        {
+            (void)::unlinkat(directory, temporary.c_str(), 0);
+        }
+        if (error == EEXIST)
+            return false;
+        if (error != 0)
+            throw failure("Cannot create", path, error);
+    }
+    flush_directory(directory, path);
+    return true;
+}
+} // namespace
+
+FileDescriptor open_directory_in_root(const std::filesystem::path &root,
+                                      const std::filesystem::path &relative, bool create)
+{
+    const std::vector<std::string> names = names_of(relative);
+    int root_fd = ::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (root_fd < 0 && errno == ENOENT)
+    {
+        if (!create)
+            return {};
+        // The root itself is the caller's own path, not something inside the target.
+        std::filesystem::create_directories(root);
+        root_fd = ::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    }
+    if (root_fd < 0)
+        throw failure("Cannot open root directory", root, errno);
+    const FileDescriptor root_directory(root_fd);
+
+    const int fd = open_directory_beneath(root_fd, names);
+    if (fd >= 0)
+        return FileDescriptor(fd);
+    if (errno != ENOENT)
+        throw failure("Cannot open directory", root / relative, errno);
+    if (!create)
+        return {};
+
+    // Create the missing directories one by one, each in its resolved parent.
+    FileDescriptor current(open_directory_beneath(root_fd, {}));
+    for (std::size_t count = 1; count <= names.size(); ++count)
+    {
+        const std::vector<std::string> prefix(names.begin(),
+                                              names.begin() + static_cast<std::ptrdiff_t>(count));
+        int next = open_directory_beneath(root_fd, prefix);
+        if (next < 0 && errno == ENOENT)
+        {
+            if (::mkdirat(current.get(), names[count - 1].c_str(), 0777) != 0 && errno != EEXIST)
+                throw failure("Cannot create directory", root / joined(names, count), errno);
+            next = open_directory_beneath(root_fd, prefix);
+        }
+        if (next < 0)
+            throw failure("Cannot open directory", root / joined(names, count), errno);
+        current = FileDescriptor(next);
+    }
+    return current;
+}
+
+void write_file_atomically(const std::filesystem::path &path, std::string_view contents,
+                           const std::filesystem::path &root)
+{
+    const Location location = locate(path, root, true);
+    (void)publish(location, path, contents, true);
+}
+
+bool create_file_exclusively(const std::filesystem::path &path, std::string_view contents,
+                             const std::filesystem::path &root)
+{
+    const Location location = locate(path, root, true);
+    return publish(location, path, contents, false);
+}
+
+std::optional<std::string> read_regular_file(const std::filesystem::path &path,
+                                             const std::filesystem::path &root)
+{
+    const Location location = locate(path, root, false);
+    if (!location.directory)
+        return std::nullopt;
+    // O_NONBLOCK: a FIFO at the name must not block the open.
+    const int fd = ::openat(location.directory.get(), location.name.c_str(),
+                            O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+    {
+        const int error = errno;
+        // ELOOP: a symbolic link, which is no regular file.
+        if (error == ENOENT || error == ELOOP || error == ENOTDIR || error == ENXIO)
+            return std::nullopt;
+        throw failure("Cannot read", path, error);
+    }
+    const FileDescriptor file(fd);
+    struct stat info{};
+    if (::fstat(fd, &info) != 0)
+        throw failure("Cannot inspect", path, errno);
+    if (!S_ISREG(info.st_mode))
+        return std::nullopt;
+    std::string contents;
+    std::array<char, 65536> buffer{};
+    while (true)
+    {
+        const ssize_t count = ::read(fd, buffer.data(), buffer.size());
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count < 0)
+            throw failure("Cannot read", path, errno);
+        if (count == 0)
+            break;
+        contents.append(buffer.data(), static_cast<std::size_t>(count));
+    }
+    return contents;
+}
+} // namespace alfs::core

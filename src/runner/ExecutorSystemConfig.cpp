@@ -1,4 +1,5 @@
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/core/SystemConfig.hpp"
 #include "alfs/runner/Executor.hpp"
 
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -41,52 +43,37 @@ bool has_path_entry(const std::filesystem::path &path)
 }
 
 /// @brief Creates a file with the given contents unless an entry already exists there.
-/// @param path File to create; missing parent directories are created.
+///
+/// @details Resolved inside the target, as the chroot would: a symbolic link a
+/// package installed on the way (even an absolute one) never leads the write
+/// onto the host. The file appears complete or not at all.
+///
+/// @param etc Target /etc directory; its parent is the target root.
+/// @param path File to create below the target; missing parent directories are created.
 /// @param contents File contents.
 /// @throws std::runtime_error If the file cannot be inspected or written.
-void write_file_if_missing(const std::filesystem::path &path, const std::string &contents)
+void write_file_if_missing(const std::filesystem::path &etc, const std::filesystem::path &path,
+                           const std::string &contents)
 {
-    if (has_path_entry(path))
-        return;
-    std::filesystem::create_directories(path.parent_path());
-    std::ofstream output(path, std::ios::binary | std::ios::trunc);
-    if (!output)
-        throw std::runtime_error("Unable to create system configuration file " + path.string() +
-                                 ".");
-    output << contents;
-    output.close();
-    if (!output)
-        throw std::runtime_error("Failed while writing system configuration file " + path.string() +
-                                 ".");
+    (void)core::create_file_exclusively(path, contents, etc.parent_path());
 }
 
 /// @brief Replaces known template tokens in an existing regular configuration file.
 ///
+/// @param rootfs Target root; @p path is resolved inside it.
 /// @param path File to inspect; symlinks and missing paths are left untouched.
 /// @param replacements Ordered token and replacement string pairs.
 /// @return True when the file contents were changed.
 /// @throws std::runtime_error If the file cannot be read or rewritten.
-bool replace_file_placeholders(const std::filesystem::path &path,
+bool replace_file_placeholders(const std::filesystem::path &rootfs,
+                               const std::filesystem::path &path,
                                const std::vector<std::pair<std::string, std::string>> &replacements)
 {
-    std::error_code status_error;
-    const std::filesystem::file_status status = std::filesystem::symlink_status(path, status_error);
-    if (status_error == std::errc::no_such_file_or_directory)
+    // Read and written inside the target: never through a planted link.
+    std::optional<std::string> original = core::read_regular_file(path, rootfs);
+    if (!original)
         return false;
-    if (status_error)
-        throw std::runtime_error("Unable to inspect network configuration file " + path.string() +
-                                 ": " + status_error.message());
-    if (!std::filesystem::is_regular_file(status))
-        return false;
-
-    std::ifstream input(path, std::ios::binary);
-    if (!input)
-        throw std::runtime_error("Unable to read network configuration file " + path.string() +
-                                 ".");
-    std::string contents{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-    if (input.bad())
-        throw std::runtime_error("Failed while reading network configuration file " +
-                                 path.string() + ".");
+    std::string contents = std::move(*original);
 
     // One pass over the original text: replaced text is never scanned again,
     // so a value that contains another placeholder (192.168.0.20 contains
@@ -131,17 +118,7 @@ bool replace_file_placeholders(const std::filesystem::path &path,
     }
     if (!changed)
         return false;
-    contents = std::move(result);
-
-    std::ofstream output(path, std::ios::binary | std::ios::trunc);
-    if (!output)
-        throw std::runtime_error("Unable to update network configuration file " + path.string() +
-                                 ".");
-    output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
-    output.close();
-    if (!output)
-        throw std::runtime_error("Failed while writing network configuration file " +
-                                 path.string() + ".");
+    core::write_file_atomically(path, result, rootfs);
     return true;
 }
 
@@ -218,7 +195,7 @@ void replace_network_file_placeholders(
     while (current != end)
     {
         if (current->path().extension() == ".network")
-            (void)replace_file_placeholders(current->path(), replacements);
+            (void)replace_file_placeholders(rootfs, current->path(), replacements);
         current.increment(directory_error);
         if (directory_error)
             throw std::runtime_error("Unable to continue listing systemd network directory " +
@@ -245,7 +222,7 @@ void replace_resolver_placeholders(const std::filesystem::path &rootfs,
     if (!system.domain_name.empty())
         replacements.emplace_back("<Your Domain Name>", system.domain_name);
     if (!replacements.empty())
-        (void)replace_file_placeholders(rootfs / "etc" / "resolv.conf", replacements);
+        (void)replace_file_placeholders(rootfs, rootfs / "etc" / "resolv.conf", replacements);
 }
 
 /// @brief Applies configured systemd network values to standard book placeholders.
@@ -374,7 +351,8 @@ void write_resolver_configuration(const std::filesystem::path &etc, const core::
         contents += "\n";
         if (!system.domain_name.empty())
             contents += "Domains=" + system.domain_name + "\n";
-        write_file_if_missing(etc / "systemd" / "resolved.conf.d" / "50-alfs-dns.conf", contents);
+        write_file_if_missing(etc, etc / "systemd" / "resolved.conf.d" / "50-alfs-dns.conf",
+                              contents);
         return;
     }
     std::string contents;
@@ -383,7 +361,7 @@ void write_resolver_configuration(const std::filesystem::path &etc, const core::
     contents += "nameserver " + system.dns_server + "\n";
     if (!system.secondary_dns_server.empty())
         contents += "nameserver " + system.secondary_dns_server + "\n";
-    write_file_if_missing(etc / "resolv.conf", contents);
+    write_file_if_missing(etc, etc / "resolv.conf", contents);
 }
 
 /// @brief Checks the network values that end up in file names and config files.
@@ -426,7 +404,7 @@ void write_networkd_configuration(const std::filesystem::path &etc,
         "\n\n";
     if (system.network_mode == "dhcp")
     {
-        write_file_if_missing(directory / "10-eth-dhcp.network",
+        write_file_if_missing(etc, directory / "10-eth-dhcp.network",
                               match + "[Network]\nDHCP=ipv4\n\n[DHCPv4]\nUseDomains=true\n");
         return;
     }
@@ -441,7 +419,7 @@ void write_networkd_configuration(const std::filesystem::path &etc,
     }
     if (!system.domain_name.empty())
         contents += "Domains=" + system.domain_name + "\n";
-    write_file_if_missing(directory / "10-eth-static.network", contents);
+    write_file_if_missing(etc, directory / "10-eth-static.network", contents);
 }
 
 /// @brief Writes a SysV bootscript interface file for a DHCP or static network.
@@ -477,7 +455,7 @@ void write_sysv_network_configuration(const std::filesystem::path &etc, const co
             (slash == std::string::npos ? std::string("24") : system.ip_address.substr(slash + 1)) +
             "\n";
     }
-    write_file_if_missing(etc / "sysconfig" / ("ifconfig." + device), contents);
+    write_file_if_missing(etc, etc / "sysconfig" / ("ifconfig." + device), contents);
 }
 
 /// @brief Writes the network configuration for the configured network mode.
@@ -526,12 +504,12 @@ void write_console_configuration(const std::filesystem::path &etc, const core::B
         throw std::runtime_error("Configured console log level must be 1 to 8, or 0.");
     const std::string loglevel = std::to_string(system.console_loglevel);
 
-    write_file_if_missing(etc / "vconsole.conf",
+    write_file_if_missing(etc, etc / "vconsole.conf",
                           "KEYMAP=" + keymap + "\n" + (font.empty() ? "" : "FONT=" + font + "\n"));
     if (plan.init_system == "systemd")
     {
         if (system.console_loglevel > 0)
-            write_file_if_missing(etc / "sysctl.d" / "50-alfs-console-loglevel.conf",
+            write_file_if_missing(etc, etc / "sysctl.d" / "50-alfs-console-loglevel.conf",
                                   "kernel.printk = " + loglevel + " 4 1 7\n");
         return;
     }
@@ -546,7 +524,7 @@ void write_console_configuration(const std::filesystem::path &etc, const core::B
         contents += "FONT=\"" + font + "\"\n";
     if (system.console_loglevel > 0)
         contents += "LOGLEVEL=\"" + loglevel + "\"\n";
-    write_file_if_missing(etc / "sysconfig" / "console", contents);
+    write_file_if_missing(etc, etc / "sysconfig" / "console", contents);
 }
 
 /// @brief Installs the configured fstab file as the target's /etc/fstab.
@@ -700,7 +678,7 @@ void write_hosts_file(const std::filesystem::path &etc, const std::string &hostn
                                  "::1 localhost\n";
     if (!has_path_entry(hosts))
     {
-        write_file_if_missing(hosts, contents);
+        write_file_if_missing(etc, hosts, contents);
         return;
     }
     std::error_code status_error;
@@ -711,13 +689,7 @@ void write_hosts_file(const std::filesystem::path &etc, const std::string &hostn
     if (status.type() != std::filesystem::file_type::regular ||
         !is_default_hosts_file(hosts, hostname))
         return;
-    std::ofstream output(hosts, std::ios::binary | std::ios::trunc);
-    if (!output)
-        throw std::runtime_error("Unable to update default " + hosts.string() + ".");
-    output << contents;
-    output.close();
-    if (!output)
-        throw std::runtime_error("Failed while writing " + hosts.string() + ".");
+    core::write_file_atomically(hosts, contents, etc.parent_path());
 }
 
 /// @brief Writes /etc/os-release and /etc/lsb-release when missing.
@@ -727,10 +699,11 @@ void write_hosts_file(const std::filesystem::path &etc, const std::string &hostn
 void write_release_files(const std::filesystem::path &etc, const core::BuildPlan &plan)
 {
     const std::string description = os_release_quoted(plan.distro_name + " (" + plan.profile + ")");
-    write_file_if_missing(etc / "os-release", "NAME=" + os_release_quoted(plan.distro_name) + "\n" +
-                                                  "ID=" + release_id(plan.distro_name) + "\n" +
-                                                  "PRETTY_NAME=" + description + "\n");
-    write_file_if_missing(etc / "lsb-release",
+    write_file_if_missing(etc, etc / "os-release",
+                          "NAME=" + os_release_quoted(plan.distro_name) + "\n" +
+                              "ID=" + release_id(plan.distro_name) + "\n" +
+                              "PRETTY_NAME=" + description + "\n");
+    write_file_if_missing(etc, etc / "lsb-release",
                           "DISTRIB_ID=" + os_release_quoted(plan.distro_name) + "\n" +
                               "DISTRIB_RELEASE=\"rolling\"\n" +
                               "DISTRIB_CODENAME=" + os_release_quoted(plan.profile) + "\n" +
@@ -742,22 +715,25 @@ void write_release_files(const std::filesystem::path &etc, const core::BuildPlan
 /// @throws std::runtime_error If a file cannot be written.
 void write_shell_files(const std::filesystem::path &etc)
 {
-    write_file_if_missing(etc / "profile", "if [ -d /etc/profile.d ]; then\n"
-                                           "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
-                                           "    if [ -r \"$_alfs_profile\" ]; then\n"
-                                           "      . \"$_alfs_profile\" || true\n"
-                                           "    fi\n"
-                                           "  done\n"
-                                           "  unset _alfs_profile\n"
-                                           "fi\n");
-    write_file_if_missing(etc / "shells", "/bin/sh\n"
-                                          "/bin/bash\n");
-    write_file_if_missing(etc / "inputrc", "set bell-style none\n"
-                                           "set meta-flag on\n"
-                                           "set input-meta on\n"
-                                           "set convert-meta off\n"
-                                           "set output-meta on\n"
-                                           "set completion-ignore-case on\n");
+    write_file_if_missing(etc, etc / "profile",
+                          "if [ -d /etc/profile.d ]; then\n"
+                          "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
+                          "    if [ -r \"$_alfs_profile\" ]; then\n"
+                          "      . \"$_alfs_profile\" || true\n"
+                          "    fi\n"
+                          "  done\n"
+                          "  unset _alfs_profile\n"
+                          "fi\n");
+    write_file_if_missing(etc, etc / "shells",
+                          "/bin/sh\n"
+                          "/bin/bash\n");
+    write_file_if_missing(etc, etc / "inputrc",
+                          "set bell-style none\n"
+                          "set meta-flag on\n"
+                          "set input-meta on\n"
+                          "set convert-meta off\n"
+                          "set output-meta on\n"
+                          "set completion-ignore-case on\n");
 }
 
 /// @brief Installs the configured fstab file, or generates /etc/fstab when missing.
@@ -771,7 +747,7 @@ void write_fstab(const std::filesystem::path &etc, const core::SystemConfig &sys
     if (!system.fstab_file.empty())
         install_fstab_file(etc, system.fstab_file);
     write_file_if_missing(
-        etc / "fstab",
+        etc, etc / "fstab",
         "# file system  mount-point  type     options                 dump fsck\n" +
             fstab_field(effective.root_device) + "  /         " +
             fstab_field(effective.root_fstype) + "  defaults                1    1\n" +
@@ -820,9 +796,9 @@ void write_system_configuration(const std::filesystem::path &rootfs, const core:
     validate_system_values(effective, system);
 
     const std::filesystem::path etc = rootfs / "etc";
-    write_file_if_missing(etc / "hostname", effective.hostname + "\n");
+    write_file_if_missing(etc, etc / "hostname", effective.hostname + "\n");
     write_hosts_file(etc, effective.hostname);
-    write_file_if_missing(etc / "locale.conf", "LANG=" + effective.locale + "\n");
+    write_file_if_missing(etc, etc / "locale.conf", "LANG=" + effective.locale + "\n");
     write_console_configuration(etc, plan, effective.keymap, effective.locale);
     write_resolver_configuration(etc, plan);
     write_network_configuration(etc, plan);

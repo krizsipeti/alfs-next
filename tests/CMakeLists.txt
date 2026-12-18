@@ -230,6 +230,10 @@ add_executable(test_shell_text test_shell_text.cpp)
 target_link_libraries(test_shell_text PRIVATE alfs_runner)
 add_test(NAME ShellTextTest COMMAND test_shell_text)
 
+add_executable(test_safe_file test_safe_file.cpp)
+target_link_libraries(test_safe_file PRIVATE alfs_runner)
+add_test(NAME SafeFileTest COMMAND test_safe_file)
+
 # A test that runs alfs-builder must never run a stale one: every target that
 # compiles in its path depends on it, including tests added later.
 get_property(alfs_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)

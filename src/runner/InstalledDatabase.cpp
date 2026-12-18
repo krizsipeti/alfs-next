@@ -1,5 +1,6 @@
 #include "alfs/runner/InstalledDatabase.hpp"
 
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 
 #include <algorithm>
@@ -114,34 +115,9 @@ InstalledDatabase load_installed_database(const std::filesystem::path &rootfs_di
 /// @throws std::runtime_error If the database cannot be written or replaced.
 void save_installed_database(const std::filesystem::path &rootfs_dir, const InstalledDatabase &db)
 {
-    const std::filesystem::path path = installed_db_path(rootfs_dir);
-    std::filesystem::create_directories(path.parent_path());
-    const std::filesystem::path temporary_path =
-        path.string() + ".tmp-" + std::to_string(static_cast<long long>(getpid()));
-
-    std::ofstream output(temporary_path, std::ios::trunc);
-    if (!output)
-        throw std::runtime_error("Cannot write installed package database: " +
-                                 temporary_path.string());
-    output << nlohmann::json(db).dump(2) << '\n';
-    output.close();
-    if (!output)
-    {
-        std::error_code cleanup_error;
-        std::filesystem::remove(temporary_path, cleanup_error);
-        throw std::runtime_error("Failed while writing installed package database: " +
-                                 temporary_path.string());
-    }
-
-    std::error_code rename_error;
-    std::filesystem::rename(temporary_path, path, rename_error);
-    if (rename_error)
-    {
-        std::error_code cleanup_error;
-        std::filesystem::remove(temporary_path, cleanup_error);
-        throw std::runtime_error("Unable to update installed package database: " +
-                                 rename_error.message());
-    }
+    // The target may hold links planted by its build commands: resolve inside it.
+    core::write_file_atomically(installed_db_path(rootfs_dir), nlohmann::json(db).dump(2) + '\n',
+                                rootfs_dir);
 }
 
 /// @brief Resolves a package version from explicit metadata or package naming.

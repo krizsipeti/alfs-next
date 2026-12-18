@@ -1,5 +1,6 @@
 #include "alfs/runner/JobRunner.hpp"
 
+#include "alfs/core/ChildDescriptors.hpp"
 #include "alfs/runner/EventStream.hpp"
 
 #include <algorithm>
@@ -109,6 +110,9 @@ void set_nonblocking(int fd)
     {
         ::dup2(stdio.at(static_cast<std::size_t>(target)), target);
     }
+    // Nothing else the menu holds (another thread's files, pipes of other
+    // jobs) may reach the program; the error pipe stays usable until exec.
+    alfs::core::close_descriptors_on_exec_from(3);
     if (event_fd >= 0)
     {
         if (event_fd == event_target)

@@ -578,7 +578,7 @@ void Executor::PlanRun::store_manifest(const NodeRun &run, const PackageManifest
     // Manifests live in the target (<rootfs>/var/lib/alfs/manifests).
     const std::filesystem::path manifest_path =
         package_manifest_path(opts_.rootfs_dir, run.node.node_id);
-    save_package_manifest(manifest, manifest_path);
+    save_package_manifest(manifest, manifest_path, opts_.rootfs_dir);
     if (previous_manifest_path != manifest_path && !previous_manifest_path.empty())
     {
         std::error_code legacy_error;

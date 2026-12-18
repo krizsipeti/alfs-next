@@ -2,6 +2,7 @@
 
 #include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/Paths.hpp"
+#include "alfs/core/SafeFile.hpp"
 
 #include <openssl/evp.h>
 
@@ -612,7 +613,9 @@ std::size_t refresh_manifest_file_digests(const std::filesystem::path &rootfs,
             ++updated;
         }
         if (changed)
-            save_package_manifest(manifest, manifest_path);
+            save_package_manifest(
+                manifest, manifest_path,
+                core::is_same_or_below(manifest_path, rootfs) ? rootfs : std::filesystem::path{});
     }
     return updated;
 }
@@ -630,7 +633,7 @@ std::size_t migrate_legacy_manifests(const std::filesystem::path &rootfs,
         std::error_code ec;
         if (!std::filesystem::exists(stored, ec))
         {
-            save_package_manifest(manifest, stored);
+            save_package_manifest(manifest, stored, rootfs);
             ++moved;
         }
         std::filesystem::remove(legacy, ec);
@@ -850,24 +853,11 @@ PackageManifest compute_manifest_for_paths(std::string_view node_id, std::string
 }
 
 void save_package_manifest(const PackageManifest &manifest,
-                           const std::filesystem::path &manifest_path)
+                           const std::filesystem::path &manifest_path,
+                           const std::filesystem::path &rootfs)
 {
-    if (manifest_path.has_parent_path())
-        std::filesystem::create_directories(manifest_path.parent_path());
-
-    const std::filesystem::path temp_path = manifest_path.string() + ".tmp";
-    {
-        std::ofstream stream(temp_path, std::ios::binary | std::ios::trunc);
-        if (!stream)
-            throw std::runtime_error("Failed to open temporary manifest file: " +
-                                     temp_path.string());
-        const nlohmann::json json_doc = manifest;
-        stream << json_doc.dump(2) << '\n';
-        if (!stream)
-            throw std::runtime_error("Failed to write temporary manifest file: " +
-                                     temp_path.string());
-    }
-    std::filesystem::rename(temp_path, manifest_path);
+    const nlohmann::json json_doc = manifest;
+    core::write_file_atomically(manifest_path, json_doc.dump(2) + '\n', rootfs);
 }
 
 PackageManifest load_package_manifest(const std::filesystem::path &manifest_path)
@@ -907,7 +897,9 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
             continue;
 
         const std::string rel_str = entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
-        const std::filesystem::path rel = std::filesystem::path(rel_str).lexically_normal();
+        std::filesystem::path rel = std::filesystem::path(rel_str).lexically_normal();
+        if (!rel.has_filename() && rel.has_parent_path())
+            rel = rel.parent_path();
         if (rel.empty() || rel == "." || rel.is_absolute() || *rel.begin() == "..")
             throw std::runtime_error("Manifest path escapes rootfs: " + entry.path);
 
@@ -915,13 +907,23 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
         if (!is_same_or_under(target, norm_rootfs))
             throw std::runtime_error("Resolved manifest path escapes rootfs: " + target.string());
 
-        std::error_code ec;
-        const std::filesystem::file_status st = std::filesystem::symlink_status(target, ec);
-        if (ec == std::errc::no_such_file_or_directory || !std::filesystem::exists(st))
+        // Resolve the parent inside the target, as the chroot would: a link
+        // that a package planted on the way (even an absolute one) never
+        // leads a removal onto the host.
+        const core::FileDescriptor parent =
+            core::open_directory_in_root(norm_rootfs, rel.parent_path(), false);
+        if (!parent)
             continue;
-        if (ec)
+        const std::string name = rel.filename().string();
+        struct stat info{};
+        if (::fstatat(parent.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
+        {
+            const int error = errno;
+            if (error == ENOENT || error == ENOTDIR)
+                continue;
             throw std::runtime_error("Failed to stat manifest target " + target.string() + ": " +
-                                     ec.message());
+                                     core::errno_text(error));
+        }
 
         if (entry.type == "dir")
         {
@@ -934,41 +936,46 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
                 "/usr/sbin",  "/usr/share", "/var",       "/var/lib",       "/var/log"};
             if (protected_system_dirs.contains(entry.path))
                 continue;
-            if (!std::filesystem::is_directory(st))
+            if (!S_ISDIR(info.st_mode))
                 continue;
-            if (!std::filesystem::is_empty(target, ec))
+            // Only an empty directory goes; the kernel checks that atomically.
+            if (::unlinkat(parent.get(), name.c_str(), AT_REMOVEDIR) == 0)
             {
-                if (ec)
-                    throw std::runtime_error("Failed to check directory emptiness for " +
-                                             target.string() + ": " + ec.message());
+                ++removed_count;
                 continue;
             }
-            if (std::filesystem::remove(target, ec))
-                ++removed_count;
-            else if (ec && ec != std::errc::no_such_file_or_directory)
-                throw std::runtime_error("Failed to remove directory " + target.string() + ": " +
-                                         ec.message());
+            const int error = errno;
+            if (error == ENOTEMPTY || error == EEXIST || error == ENOENT)
+                continue;
+            throw std::runtime_error("Failed to remove directory " + target.string() + ": " +
+                                     core::errno_text(error));
         }
-        else
+        // A file or a symbolic link (the directory branch always continues or throws).
         {
             // Never delete something that is no longer what the package
             // installed: a directory now living at a file path, or a
             // regular file whose contents changed after installation.
-            if (std::filesystem::is_directory(st))
+            if (S_ISDIR(info.st_mode))
                 continue;
             const bool real_digest =
                 entry.sha256.size() == 64 &&
                 entry.sha256.find_first_not_of("0123456789abcdef") == std::string::npos;
-            if (entry.type == "file" && real_digest && std::filesystem::is_regular_file(st))
+            if (entry.type == "file" && real_digest && S_ISREG(info.st_mode))
             {
                 std::string current_digest;
-                try
+                const int fd = ::openat(parent.get(), name.c_str(),
+                                        O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+                if (fd >= 0)
                 {
-                    current_digest = compute_file_sha256(target);
-                }
-                catch (const std::exception &)
-                {
-                    current_digest.clear();
+                    try
+                    {
+                        current_digest = compute_fd_sha256(fd);
+                    }
+                    catch (const std::exception &)
+                    {
+                        current_digest.clear();
+                    }
+                    ::close(fd);
                 }
                 if (!current_digest.empty() && current_digest != entry.sha256)
                 {
@@ -977,11 +984,15 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
                     continue;
                 }
             }
-            if (std::filesystem::remove(target, ec))
+            if (::unlinkat(parent.get(), name.c_str(), 0) == 0)
+            {
                 ++removed_count;
-            else if (ec && ec != std::errc::no_such_file_or_directory)
+                continue;
+            }
+            const int error = errno;
+            if (error != ENOENT)
                 throw std::runtime_error("Failed to remove file " + target.string() + ": " +
-                                         ec.message());
+                                         core::errno_text(error));
         }
     }
     return removed_count;

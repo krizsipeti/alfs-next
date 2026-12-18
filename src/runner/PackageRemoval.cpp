@@ -1,5 +1,6 @@
 #include "alfs/runner/PackageRemoval.hpp"
 
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
 #include <nlohmann/json.hpp>
@@ -64,25 +65,7 @@ void forget_checkpoint_entry(const std::filesystem::path &log_dir, const std::st
         return;
     state["packages"].erase(node_id);
 
-    const std::filesystem::path temporary =
-        checkpoint.string() + ".tmp-" + std::to_string(static_cast<long long>(getpid()));
-    {
-        std::ofstream output(temporary, std::ios::trunc);
-        if (!output)
-            throw std::runtime_error("Cannot write build checkpoint: " + temporary.string());
-        output << state.dump(2) << '\n';
-        if (!output)
-            throw std::runtime_error("Failed while writing build checkpoint: " +
-                                     temporary.string());
-    }
-    std::error_code error;
-    std::filesystem::rename(temporary, checkpoint, error);
-    if (error)
-    {
-        std::error_code cleanup;
-        std::filesystem::remove(temporary, cleanup);
-        throw std::runtime_error("Unable to update build checkpoint: " + error.message());
-    }
+    core::write_file_atomically(checkpoint, state.dump(2) + '\n');
 }
 } // namespace
 

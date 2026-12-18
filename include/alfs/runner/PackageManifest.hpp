@@ -247,11 +247,17 @@ compute_package_manifest(std::string_view node_id, std::string_view node_hash,
 
 /// @brief Atomically writes a PackageManifest as formatted JSON.
 ///
+/// @details Durable and symlink-safe (core::write_file_atomically()).
+///
 /// @param manifest Manifest to serialize.
 /// @param manifest_path Destination file path.
+/// @param rootfs When the manifest lives in a target, that target's root: the
+///     path is then resolved inside it, so a link planted by a build command
+///     cannot redirect the write. Empty for a manifest outside any target.
 /// @throws std::runtime_error If creating directories or writing fails.
 void save_package_manifest(const PackageManifest &manifest,
-                           const std::filesystem::path &manifest_path);
+                           const std::filesystem::path &manifest_path,
+                           const std::filesystem::path &rootfs = {});
 
 /// @brief Loads a PackageManifest from a JSON file.
 ///

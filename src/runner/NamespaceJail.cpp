@@ -1,5 +1,6 @@
 #include "alfs/runner/NamespaceJail.hpp"
 
+#include "alfs/core/ChildDescriptors.hpp"
 #include "alfs/core/ErrnoText.hpp"
 #include "alfs/runner/BuildControl.hpp"
 
@@ -857,10 +858,11 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     std::array<int, 2> output_pipe{-1, -1};
     if (!log_file.empty())
     {
-        log_descriptor = ::open(log_file.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0666);
+        log_descriptor =
+            ::open(log_file.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0666);
         if (log_descriptor < 0)
             throw std::runtime_error("Unable to open package log " + log_file.string() + ".");
-        if (verbose && pipe(output_pipe.data()) != 0)
+        if (verbose && pipe2(output_pipe.data(), O_CLOEXEC) != 0)
         {
             ::close(log_descriptor);
             throw std::runtime_error("Unable to create build output pipe.");
@@ -892,7 +894,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     {
         // Book commands run unattended: a prompt or `read` must see EOF instead of
         // waiting on the terminal of alfs-builder. Heredocs still supply their own stdin.
-        const int null_descriptor = ::open("/dev/null", O_RDONLY);
+        const int null_descriptor = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
         if (null_descriptor < 0 || dup2(null_descriptor, STDIN_FILENO) < 0)
             _exit(126);
         if (null_descriptor != STDIN_FILENO)
@@ -918,6 +920,10 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         // host login umask of 002 (Ubuntu, Fedora) would otherwise leave
         // /etc/passwd, /usr/bin programs and /boot group-writable.
         (void)::umask(S_IWGRP | S_IWOTH);
+        // bwrap hands every open descriptor on into the sandbox, and the
+        // launcher below stays alive for the whole build: keep nothing but
+        // the standard three, whatever another thread opened meanwhile.
+        core::close_descriptors_from(3);
         reset_signals_for_sandbox();
         run_reaping_sandbox(argv.data(), parent_pid);
     }
