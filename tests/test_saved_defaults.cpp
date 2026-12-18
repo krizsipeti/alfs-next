@@ -108,10 +108,7 @@ void test_store_and_forms()
     require(alfs::tui::load_saved_defaults(directory).empty(), "a broken file applies nothing");
     std::filesystem::remove_all(directory);
 }
-} // namespace
 
-/// @brief Runs the "Save as default" tests.
-/// @return Zero on success, one on failure.
 /// @brief The build form shows the distro.toml values of the build-tree, adaptive-jobs, and
 /// archive cache options; none of them can be saved back from the form.
 /// @throws std::runtime_error If a configured value is not the form's default.
@@ -138,6 +135,10 @@ void test_build_settings_shown()
         require(!alfs::core::config_setting_label(key), std::string(key) + " is shown only");
 }
 
+} // namespace
+
+/// @brief Runs the "Save as default" tests.
+/// @return Zero on success, one on failure.
 int main()
 {
     try

@@ -459,11 +459,7 @@ void test_breakpoint_resumes_from_checkpoint()
     require(std::filesystem::is_regular_file(options.output_file),
             "Completed resume should generate the final rootfs archive");
 }
-} // namespace
 
-/// @brief Runs package-level resume and dependency-cascade tests.
-///
-/// @return Zero when all resume tests pass.
 /// @brief Reads the first event of a type from an event file.
 ///
 /// @param path Event file.
@@ -660,6 +656,11 @@ void test_mistyped_checkpoint_fields_rebuild()
     require(text == "builtbuilt", "A package with a mistyped status is built again");
 }
 
+} // namespace
+
+/// @brief Runs package-level resume and dependency-cascade tests.
+///
+/// @return Zero when all resume tests pass.
 int main()
 {
     test_regenerated_plan_skips_unchanged_nodes();

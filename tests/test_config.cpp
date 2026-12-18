@@ -447,12 +447,6 @@ void test_save_atomically()
     fs::remove_all(directory);
 }
 
-} // namespace
-
-/// @brief Verifies configuration parsing, source-cache round trips, and repository defaults.
-///
-/// @return Zero when all configuration checks pass.
-/// @throws std::runtime_error If loading, saving, or repository validation fails.
 /// @brief Values of the wrong type and jobs below 1 are errors; unknown keys only warn,
 /// and the shipped example and a saved file have none.
 /// @throws None. Failures abort through assert.
@@ -497,6 +491,12 @@ void test_strict_values()
     std::filesystem::remove(path);
 }
 
+} // namespace
+
+/// @brief Verifies configuration parsing, source-cache round trips, and repository defaults.
+///
+/// @return Zero when all configuration checks pass.
+/// @throws std::runtime_error If loading, saving, or repository validation fails.
 int main()
 {
     using namespace alfs::core;
