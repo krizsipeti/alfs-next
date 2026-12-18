@@ -491,6 +491,9 @@ void test_lock_holder()
     require(!alfs::runner::target_lock_holder(rootfs), "no lock yet");
     {
         const alfs::runner::TargetLock lock(rootfs);
+        // A build step could write any pid into the target: it must not count.
+        std::filesystem::create_directories(rootfs / "var/lib/alfs");
+        std::ofstream(rootfs / "var/lib/alfs/lock") << "1\n";
         const pid_t child = ::fork(); // flock is per open file: probe from another process
         if (child == 0)
         {

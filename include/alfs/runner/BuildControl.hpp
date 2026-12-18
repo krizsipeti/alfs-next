@@ -44,11 +44,12 @@ void reset_build_control() noexcept;
 
 /// @brief Finds the process that holds the target lock of a rootfs (see `TargetLock`).
 ///
-/// @details Opens the existing lock file read-only and tries a shared lock, so
-/// nothing is created and a running build is not disturbed.
+/// @details Opens the rootfs directory read-only and tries a shared lock, so
+/// nothing is created and a running build is not disturbed. The holder comes
+/// from `/proc/locks`, never from a file the build's sandbox could write.
 /// @param rootfs Target root filesystem.
-/// @return Process ID recorded in the lock file (0 when unreadable), or nothing when no
-///         process holds the lock or there is no lock file.
+/// @return Process ID of the exclusive holder (0 when `/proc/locks` does not
+///         name it), or nothing when no writer holds the lock or there is no rootfs.
 /// @throws None.
 [[nodiscard]] std::optional<pid_t> target_lock_holder(const std::filesystem::path &rootfs);
 

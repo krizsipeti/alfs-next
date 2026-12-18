@@ -554,6 +554,7 @@ bool deploy_excludes(const std::filesystem::path &relative,
         return false;
     if (*first == "sources" || (*first == "tmp" && std::next(first) != relative.end()))
         return true;
+    // var/lib/alfs/lock: the lock file of versions before the rootfs directory lock.
     if (relative == "var/lib/alfs/lock" || relative == "var/lib/alfs/overlay")
         return true;
     if (sources_relative.empty())

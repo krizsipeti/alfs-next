@@ -254,8 +254,9 @@ When the menu starts and `logs/events.jsonl` belongs to a build that is
 running, stopped, failed, or was interrupted (its process is gone without a
 `finished` event), the menu opens the Commands tab and asks whether to attach:
 `a` replays the event file and follows the build live. A build holds an
-exclusive lock on the rootfs (`<rootfs>/var/lib/alfs/lock`, holding its pid),
-so two builds never write the same rootfs; the pre-flight reports the holder.
+exclusive lock on the rootfs (a `flock` on the rootfs directory itself, which
+the build steps cannot replace), so two builds never write the same rootfs; the
+pre-flight reports the holder's pid, read from `/proc/locks`.
 `deploy`, `image`, and `pack` take the same lock shared: they run together,
 but not while a build, `add`, or `remove` changes the rootfs.
 

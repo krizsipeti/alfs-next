@@ -8,12 +8,17 @@
 #include <charconv>
 #include <csignal>
 #include <cstddef>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 namespace alfs::runner
@@ -90,10 +95,61 @@ void reset_build_control() noexcept
     stop_after_package_flag = 0;
 }
 
+namespace
+{
+/// @brief Finds the process holding an exclusive `flock` on a file through `/proc/locks`.
+///
+/// @details Lines look like `3: FLOCK  ADVISORY  WRITE 1234 08:02:131 0 EOF`
+/// (major and minor device numbers in hex, the inode in decimal); a waiting
+/// request has `->` after the number and is skipped.
+/// @param device Device of the locked file.
+/// @param inode Inode of the locked file.
+/// @return Holder's process ID, or 0 when it is not listed.
+/// @throws None.
+pid_t flock_holder(dev_t device, ino_t inode) noexcept
+{
+    try
+    {
+        std::ifstream locks("/proc/locks");
+        std::array<char, 64> wanted{};
+        const int length =
+            std::snprintf(wanted.data(), wanted.size(), "%02x:%02x:%llu", ::major(device),
+                          ::minor(device), static_cast<unsigned long long>(inode));
+        const std::string_view file(wanted.data(), static_cast<std::size_t>(std::max(length, 0)));
+        std::string line;
+        while (std::getline(locks, line))
+        {
+            std::istringstream fields(line);
+            std::string number;
+            std::string kind;
+            std::string advisory;
+            std::string access;
+            std::string pid_text;
+            std::string id;
+            fields >> number >> kind;
+            if (kind != "FLOCK")
+                continue;
+            fields >> advisory >> access >> pid_text >> id;
+            if (access != "WRITE" || id != file)
+                continue;
+            pid_t pid = 0;
+            if (std::from_chars(pid_text.data(), pid_text.data() + pid_text.size(), pid).ec ==
+                std::errc{})
+                return pid;
+        }
+    }
+    catch (...)
+    {
+        // An unreadable /proc/locks only loses the process ID.
+        return 0;
+    }
+    return 0;
+}
+} // namespace
+
 std::optional<pid_t> target_lock_holder(const std::filesystem::path &rootfs)
 {
-    const std::filesystem::path path = alfs_state_directory(rootfs) / "lock";
-    const int descriptor = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    const int descriptor = ::open(rootfs.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (descriptor < 0)
     {
         return std::nullopt;
@@ -102,28 +158,19 @@ std::optional<pid_t> target_lock_holder(const std::filesystem::path &rootfs)
     do
         locked = ::flock(descriptor, LOCK_SH | LOCK_NB);
     while (locked != 0 && errno == EINTR);
+    const int lock_error = errno;
+    struct stat status = {};
+    const bool have_status = ::fstat(descriptor, &status) == 0;
+    if (locked == 0)
+        ::flock(descriptor, LOCK_UN);
+    ::close(descriptor);
     // Only EWOULDBLOCK means another process holds the lock; any other
     // error tells nothing about a holder.
-    if (locked == 0 || errno != EWOULDBLOCK)
+    if (locked == 0 || lock_error != EWOULDBLOCK)
     {
-        if (locked == 0)
-            ::flock(descriptor, LOCK_UN);
-        ::close(descriptor);
         return std::nullopt;
     }
-    std::array<char, 32> buffer{};
-    const ssize_t length = ::read(descriptor, buffer.data(), buffer.size() - 1);
-    ::close(descriptor);
-    pid_t pid = 0;
-    if (length > 0)
-    {
-        // The lock file holds the decimal process ID, possibly after white space.
-        std::string_view text(buffer.data(), static_cast<std::size_t>(length));
-        text.remove_prefix(std::min(text.find_first_not_of(" \t\r\n"), text.size()));
-        if (std::from_chars(text.data(), text.data() + text.size(), pid).ec != std::errc{})
-            pid = 0;
-    }
-    return pid;
+    return have_status ? flock_holder(status.st_dev, status.st_ino) : 0;
 }
 
 } // namespace alfs::runner

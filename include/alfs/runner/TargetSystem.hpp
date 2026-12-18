@@ -78,25 +78,32 @@ enum class TargetLockMode
     Shared,
 };
 
-/// @brief Advisory lock on a target's state directory.
+/// @brief Advisory lock on a target root filesystem.
 ///
 /// @details Serializes build/add/remove runs on the same target so the
 /// installed database and manifests are never written concurrently, and keeps
 /// readers (deploy, image, pack) from copying a rootfs a build is changing.
 /// The lock is released when the object is destroyed (or the process exits).
+///
+/// The lock is a `flock` on the rootfs directory itself, not on a file inside
+/// it: build steps run with the rootfs as their `/` and can write anywhere
+/// below it, so a lock file there could be replaced and two runs would no
+/// longer exclude each other. The directory they cannot replace. The holder
+/// is found through `/proc/locks` (`target_lock_holder`), which the kernel
+/// keeps, not through a process ID written into the target.
 class TargetLock
 {
 public:
     /// @brief Acquires the lock without blocking.
     ///
-    /// @details A shared lock never creates the lock file (deploy runs as root
-    /// and must not leave a root-owned file in a user's rootfs): without one no
-    /// build has run there, and nothing is locked.
+    /// @details A shared lock creates nothing (deploy runs as root and must not
+    /// leave a root-owned directory behind): without a rootfs no build has run
+    /// there, and nothing is locked.
     ///
-    /// @param rootfs Target root filesystem; an exclusive lock creates the state directory.
+    /// @param rootfs Target root filesystem; an exclusive lock creates it when missing.
     /// @param mode Exclusive for writers, Shared for readers.
     /// @throws std::runtime_error When a conflicting process holds the lock or
-    ///         the lock file cannot be created or opened.
+    ///         the rootfs cannot be created or opened.
     explicit TargetLock(const std::filesystem::path &rootfs,
                         TargetLockMode mode = TargetLockMode::Exclusive);
     ~TargetLock();
@@ -105,13 +112,7 @@ public:
     TargetLock(TargetLock &&) = delete;
     TargetLock &operator=(TargetLock &&) = delete;
 
-    /// @brief Returns the lock file path.
-    /// @return Absolute lock file path.
-    /// @throws None.
-    [[nodiscard]] const std::filesystem::path &path() const { return path_; }
-
 private:
-    std::filesystem::path path_;
     int descriptor_ = -1;
 };
 } // namespace alfs::runner

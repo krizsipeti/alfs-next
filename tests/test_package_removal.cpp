@@ -239,7 +239,12 @@ int main()
         // One process at a time per target.
         {
             const TargetLock first(rootfs);
-            assert(fs::exists(rootfs / "var/lib/alfs/lock"));
+            // The lock is on the rootfs directory itself: a build step that
+            // removes or replaces anything below it cannot release it.
+            const fs::path state = rootfs / "var/lib/alfs";
+            const fs::path moved = root / "state-moved";
+            fs::rename(state, moved);
+            fs::create_directories(state);
             const pid_t child = fork();
             if (child == 0)
             {
@@ -257,8 +262,22 @@ int main()
             int status = 0;
             waitpid(child, &status, 0);
             assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+            fs::remove_all(state);
+            fs::rename(moved, state);
         }
-        const TargetLock again(rootfs);
+        {
+            const TargetLock again(rootfs);
+        }
+        // Readers share the lock with each other.
+        {
+            const TargetLock reader(rootfs, TargetLockMode::Shared);
+            const TargetLock other(rootfs, TargetLockMode::Shared);
+        }
+        // A shared lock on a missing rootfs creates nothing.
+        {
+            const TargetLock reader(root / "missing", TargetLockMode::Shared);
+            assert(!fs::exists(root / "missing"));
+        }
     }
 
     // Live sandboxes keep real root (no user namespace); staged ones are rootless.

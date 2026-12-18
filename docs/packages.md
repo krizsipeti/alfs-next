@@ -118,8 +118,8 @@ says which it means:
 (`var/lib/alfs/installed.json`) nor any installed system (`etc/passwd`) instead
 of starting a fresh bootstrap there; a hand-built system without the database
 is accepted with a warning. `build`, `add`, and `remove` take an exclusive lock
-(`<rootfs>/var/lib/alfs/lock`), so two runs can never change the same target
-at the same time.
+(a `flock` on the rootfs directory itself), so two runs can never change the
+same target at the same time.
 
 ```sh
 sudo ./build/alfs-builder add blfs:htop --config distro.toml --live

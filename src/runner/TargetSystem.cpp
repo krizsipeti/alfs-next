@@ -67,48 +67,31 @@ bool require_existing_system(const std::filesystem::path &rootfs)
 }
 
 TargetLock::TargetLock(const std::filesystem::path &rootfs, TargetLockMode mode)
-    : path_(alfs_state_directory(rootfs) / "lock")
 {
     const bool shared = mode == TargetLockMode::Shared;
-    if (shared)
-    {
-        descriptor_ = ::open(path_.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-        if (descriptor_ < 0 && errno == ENOENT)
-            return; // no build ever ran here: nothing to wait for
-    }
-    else
-    {
-        std::filesystem::create_directories(path_.parent_path());
-        descriptor_ = ::open(path_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
-    }
+    if (!shared)
+        std::filesystem::create_directories(rootfs);
+    descriptor_ = ::open(rootfs.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (descriptor_ < 0 && shared && errno == ENOENT)
+        return; // no build ever ran here: nothing to wait for
     if (descriptor_ < 0)
-        throw std::runtime_error("Unable to open target lock " + path_.string() + ": " +
-                                 core::errno_text(errno));
+        throw std::runtime_error("Unable to open " + rootfs.string() +
+                                 " to lock it: " + core::errno_text(errno));
     int result = 0;
     do
     {
         result = ::flock(descriptor_, (shared ? LOCK_SH : LOCK_EX) | LOCK_NB);
     } while (result != 0 && errno == EINTR);
-    if (result != 0)
-    {
-        const int lock_error = errno;
-        ::close(descriptor_);
-        descriptor_ = -1;
-        if (lock_error == EWOULDBLOCK)
-            throw std::runtime_error("Another alfs-builder process is working on " +
-                                     rootfs.string() + " (lock " + path_.string() +
-                                     "); wait for it to finish.");
-        throw std::runtime_error("Unable to lock " + path_.string() + ": " +
-                                 core::errno_text(lock_error));
-    }
-    if (shared)
-        return; // the holder's PID in the file belongs to the last writer
-    // Record the holder for diagnostics; the flock itself is the lock.
-    if (::ftruncate(descriptor_, 0) == 0)
-    {
-        const std::string pid = std::to_string(::getpid()) + "\n";
-        (void)(::write(descriptor_, pid.data(), pid.size()) == 0);
-    }
+    if (result == 0)
+        return;
+    const int lock_error = errno;
+    ::close(descriptor_);
+    descriptor_ = -1;
+    if (lock_error == EWOULDBLOCK)
+        throw std::runtime_error("Another alfs-builder process is working on " + rootfs.string() +
+                                 "; wait for it to finish.");
+    throw std::runtime_error("Unable to lock " + rootfs.string() + ": " +
+                             core::errno_text(lock_error));
 }
 
 TargetLock::~TargetLock()
