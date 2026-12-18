@@ -25,7 +25,7 @@ namespace alfs::runner
 
 /// @brief Converts a status report into the `report` object of the `build_status` event.
 /// @param report Report of `inspect_build_status`.
-/// @return JSON object; the fields are documented in the README "Machine-readable events".
+/// @return JSON object; the fields are documented in docs/events.md "Machine-readable events".
 /// @throws None.
 [[nodiscard]] nlohmann::json build_status_to_json(const BuildStatusReport &report);
 

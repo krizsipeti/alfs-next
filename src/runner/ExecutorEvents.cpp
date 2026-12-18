@@ -1,4 +1,4 @@
-// Build events of `Executor::PlanRun` (see README "Machine-readable events").
+// Build events of `Executor::PlanRun` (see docs/events.md "Machine-readable events").
 #include "alfs/core/JsonValues.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/BuildStatus.hpp"
