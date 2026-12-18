@@ -43,6 +43,23 @@ using ArtifactGroups = std::map<std::string, ArtifactGroup>;
 [[nodiscard]] std::string source_file_problem(const ArtifactGroup &group,
                                               const std::filesystem::path &path);
 
+/// @brief Describes what nobody verified about a downloaded source file.
+///
+/// @details A file whose artifacts record no checksum (BLFS patches, Python
+/// modules, `certdata.txt`) is accepted when it is not empty, so its content
+/// is unverified; over plain `http://` or `ftp://` anyone on the path could
+/// also have changed it. A file with a checksum gives no warning, whatever
+/// the transport, since the checksum catches a changed file.
+///
+/// @param filename Artifact file name.
+/// @param group Artifacts sharing the file name.
+/// @param served_url URL that served the file, after redirects; may be empty.
+/// @return Warning text, or empty when a checksum verified the file.
+/// @throws None.
+[[nodiscard]] std::string unverified_source_warning(std::string_view filename,
+                                                    const ArtifactGroup &group,
+                                                    std::string_view served_url);
+
 /// @brief Groups artifacts by file name, keeping every checksum and URL of a name.
 /// @param artifacts Artifacts in plan order; entries without a file name are skipped.
 /// @param[in,out] groups Groups to extend.

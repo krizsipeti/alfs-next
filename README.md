@@ -1013,8 +1013,8 @@ installable artifact `alfs-rootfs.tar.zst`:
 Downloaded source archives and patches can be reused across clean rootfs builds
 with `--cache-dir`. The directory is optional; when omitted, sources are fetched
 as needed. The same setting can be saved as `[build].cache_dir` in
-`distro.toml`. Cached files are checksum-verified before reuse, and empty or
-invalid entries are discarded and downloaded again:
+`distro.toml`. Cached files are checked against the book's checksum before
+reuse, and empty or invalid entries are discarded and downloaded again:
 
 ```sh
 ./build/alfs-builder build --config distro.toml --cache-dir /var/cache/alfs/sources
@@ -1395,8 +1395,18 @@ Plans include the selected LFS or MLFS book's Chapter 4 directory and
 host-cross environment setup. A build runs the embedded host requirements
 check first and applies the directory setup. Immediately before each
 non-skipped package executes, its missing sources are restored from the
-verified cache or downloaded and checksum-verified; multiple missing artifacts
-for one package can download concurrently (up to four at a time). This
+checked cache or downloaded and checked against the checksum the book gives
+(SHA-256 or MD5); multiple missing artifacts for one package can download
+concurrently (up to four at a time). Some sources have no checksum in the
+book: most BLFS patches, the Python modules, `certdata.txt` (which always
+tracks the latest revision), and pages that list none. Such a file is
+accepted when it is not empty and does not look like an HTML error page, so
+its content is unverified; each one prints a `[WARN] No checksum is recorded
+for ...` line (and a `warning` message event) when it is downloaded, naming
+the URL when that was plain `http://` or `ftp://`, also after a redirect.
+Downloads go through HTTPS, HTTP, or FTP, as the book gives them; a file
+with a checksum is safe over any of them, since a changed file fails the
+check. This
 just-in-time preparation happens before entering the network-isolated sandbox,
 and unchanged packages skipped by `--resume` do not fetch or copy artifacts.
 Grouped pages (Xorg libraries, applications, fonts, ...) download their

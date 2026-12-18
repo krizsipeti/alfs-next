@@ -2,6 +2,7 @@
 
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/runner/BuildControl.hpp"
+#include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/SourceFetch.hpp"
 #include "alfs/runner/SourceFiles.hpp"
 
@@ -150,6 +151,10 @@ bool restore_from_cache(const StageJob &job, const std::filesystem::path &destin
 }
 
 /// @brief Downloads the file with fetch_source_file() and renames it into place.
+///
+/// @details A file no checksum verified is reported with
+/// unverified_source_warning() on stderr and as a `warning` message event.
+///
 /// @param job File to stage.
 /// @param destination Its path in the sources directory.
 /// @return True when a verified download was placed.
@@ -197,6 +202,13 @@ bool download(const StageJob &job, const std::filesystem::path &destination)
         return false;
     }
     job.say("[PREFETCH] Downloaded " + job.filename);
+    const std::string warning =
+        unverified_source_warning(job.filename, job.group, result.served_url);
+    if (!warning.empty())
+    {
+        job.say("[WARN] " + warning, true);
+        EventStream::process().message("warning", warning);
+    }
     return true;
 }
 

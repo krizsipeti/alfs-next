@@ -105,6 +105,20 @@ std::string source_file_problem(const ArtifactGroup &group, const std::filesyste
     return {};
 }
 
+std::string unverified_source_warning(std::string_view filename, const ArtifactGroup &group,
+                                      std::string_view served_url)
+{
+    if (std::ranges::any_of(group, [](const core::SourceArtifact *artifact)
+                            { return !artifact->checksum.empty(); }))
+        return {};
+    std::string warning = "No checksum is recorded for " + std::string(filename) +
+                          ", so only that it is not empty was checked";
+    for (const std::string_view scheme : {"http://", "ftp://"})
+        if (served_url.starts_with(scheme))
+            warning += "; it came unencrypted from " + std::string(served_url);
+    return warning;
+}
+
 void add_artifact_groups(const std::vector<core::SourceArtifact> &artifacts, ArtifactGroups &groups)
 {
     for (const core::SourceArtifact &artifact : artifacts)

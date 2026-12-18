@@ -1,6 +1,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/BuildControl.hpp"
+#include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/SourceFetch.hpp"
 #include "alfs/runner/SourceFiles.hpp"
@@ -311,6 +312,10 @@ void place_download(const DownloadBatch &batch, const std::string &filename,
 }
 
 /// @brief Downloads one artifact through fetch_source_file() and places it.
+///
+/// @details A file no checksum verified is reported with
+/// unverified_source_warning() on stderr and as a `warning` message event.
+///
 /// @param batch Shared download state of the package.
 /// @param filename Artifact file name.
 /// @throws std::runtime_error Naming every candidate's failure in the last round when none was
@@ -328,6 +333,15 @@ void fetch_missing_artifact(DownloadBatch &batch, const std::string &filename)
     if (!result.ok)
         throw std::runtime_error("No usable download for " + filename + " (" + result.failures +
                                  ").");
+    const std::string warning = unverified_source_warning(filename, group, result.served_url);
+    if (!warning.empty())
+    {
+        {
+            const std::scoped_lock lock(batch.output_mutex);
+            std::cerr << "[WARN] " << warning << '\n' << std::flush;
+        }
+        EventStream::process().message("warning", warning);
+    }
     place_download(batch, filename, part_path);
 }
 

@@ -8,6 +8,7 @@
 #include "alfs/runner/DownloadContent.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+#include "alfs/runner/SourceFiles.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -853,6 +854,84 @@ void test_download_schemes(const fs::path &test_root)
     server.join_and_rethrow();
     require(!fs::exists(test_root / "file-redirect" / "rootfs" / "sources" / "secret.txt"),
             "A redirect must not copy a local file into the sources directory");
+}
+
+/// @brief Runs a plan like run_quiet(), capturing standard error instead.
+/// @param root Build root.
+/// @param node Single package to build.
+/// @param errors Receives the captured standard error.
+/// @return True when the build succeeds.
+/// @throws std::runtime_error If the executor fails unexpectedly.
+bool run_capturing_errors(const fs::path &root, const alfs::core::PackageNode &node,
+                          std::string &errors)
+{
+    const std::ostringstream captured;
+    std::streambuf *original = std::cerr.rdbuf(captured.rdbuf());
+    std::string output;
+    bool succeeded = false;
+    try
+    {
+        succeeded = run_quiet(root, node, {}, output);
+    }
+    catch (...)
+    {
+        std::cerr.rdbuf(original);
+        throw;
+    }
+    std::cerr.rdbuf(original);
+    errors = captured.str();
+    return succeeded;
+}
+
+/// @brief Checks the warning about a downloaded source no checksum verified.
+///
+/// @details The BLFS patches, Python modules, and `certdata.txt` record no
+/// checksum and are accepted when not empty; the build must say so, and name
+/// a plain-HTTP URL it came from, also after a redirect. A file with a
+/// checksum gives no warning.
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If the warning is missing or given for a verified file.
+void test_unverified_source_warning(const fs::path &test_root)
+{
+    using alfs::runner::unverified_source_warning;
+    const alfs::core::SourceArtifact checked{
+        .url = "", .filename = "a", .hash_algo = "md5", .checksum = "00", .is_patch = false};
+    const alfs::core::SourceArtifact unchecked{
+        .url = "", .filename = "a", .hash_algo = "", .checksum = "", .is_patch = false};
+    require(unverified_source_warning("a", {&unchecked, &checked}, "http://example.org/a").empty(),
+            "A checksum of any artifact of the file verifies it, whatever the transport");
+    const std::string secure =
+        unverified_source_warning("a", {&unchecked}, "https://example.org/a");
+    require(secure.find("No checksum is recorded for a") != std::string::npos &&
+                secure.find("unencrypted") == std::string::npos,
+            "A file without checksum is reported; HTTPS is not called unencrypted");
+    require(unverified_source_warning("a", {&unchecked}, "ftp://example.org/a")
+                    .find("it came unencrypted from ftp://example.org/a") != std::string::npos,
+            "FTP is named as unencrypted");
+
+    ScriptedHttpServer server({{.status = "302 Found", .headers = "Location: /plain/notes.txt\r\n"},
+                               {.body = "notes\n"},
+                               {.body = "verified\n"}});
+    auto unverified = make_host_package("test:unverified");
+    unverified.artifacts.push_back({server.url("/redirect/notes.txt"), "notes.txt", "", "", false});
+    std::string errors;
+    require(run_capturing_errors(test_root / "unverified", unverified, errors),
+            "A non-empty source without checksum is still accepted");
+    require(errors.find("[WARN] No checksum is recorded for notes.txt") != std::string::npos &&
+                errors.find("it came unencrypted from " + server.url("/plain/notes.txt")) !=
+                    std::string::npos,
+            "The build should warn about the unverified file and the plain-HTTP URL it came from");
+
+    auto verified = make_host_package("test:verified");
+    verified.artifacts.push_back(
+        {server.url("/verified.txt"), "verified.txt", "sha256",
+         "672eb8316fec83f94119a4193f9fc552513d56a147502f8be4830e017d817831", false});
+    require(run_capturing_errors(test_root / "verified", verified, errors),
+            "A file matching its checksum is accepted");
+    require(errors.find("No checksum") == std::string::npos,
+            "A file with a checksum gives no warning");
+    server.join_and_rethrow();
 }
 
 /// @brief Checks the job variables of a package and the memory-limited choice.
@@ -2733,6 +2812,7 @@ int main()
     test_build_tree_placement(temp_root);
     test_mirror_redirect_retries(temp_root);
     test_download_schemes(temp_root);
+    test_unverified_source_warning(temp_root);
     test_rejected_download_content(temp_root);
 
     fs::remove_all(temp_root);
