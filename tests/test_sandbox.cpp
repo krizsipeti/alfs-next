@@ -17,6 +17,7 @@
 #include <thread>
 #include <vector>
 
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -102,6 +103,26 @@ int main()
                                    {}, rootfs / "sources") == 0 &&
                 sandbox.last_peak_rss_kb() >= 30000,
             "The sandbox should report the peak memory of its commands.");
+
+    {
+        // Book commands get umask 022 whatever the caller's is: a host login
+        // umask of 002 must not leave the target's files group-writable.
+        const mode_t caller_umask = ::umask(S_IWOTH);
+        require(sandbox.run_in_context(alfs::core::ExecContext::HostCrossUser,
+                                       "test \"$(umask)\" = 0022 && "
+                                       "printf x > \"$LFS/etc/umask-file\" && "
+                                       "mkdir \"$LFS/etc/umask-dir\"",
+                                       {}, rootfs / "sources") == 0,
+                "Book commands should run with umask 022.");
+        require(::umask(caller_umask) == S_IWOTH,
+                "The sandbox must not change the caller's own umask.");
+        const auto file_perms = fs::status(rootfs / "etc" / "umask-file").permissions();
+        const auto dir_perms = fs::status(rootfs / "etc" / "umask-dir").permissions();
+        constexpr auto kGroupOrOtherWrite = fs::perms::group_write | fs::perms::others_write;
+        require((file_perms & kGroupOrOtherWrite) == fs::perms::none &&
+                    (dir_perms & kGroupOrOtherWrite) == fs::perms::none,
+                "Files created by book commands must not be group-writable.");
+    }
 
     {
         // `--events` makes alfs-builder ignore SIGPIPE, and an ignored signal survives

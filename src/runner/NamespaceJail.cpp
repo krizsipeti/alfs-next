@@ -914,6 +914,10 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
             }
             ::close(log_descriptor);
         }
+        // Book commands expect umask 022, which LFS sets for the lfs user. A
+        // host login umask of 002 (Ubuntu, Fedora) would otherwise leave
+        // /etc/passwd, /usr/bin programs and /boot group-writable.
+        (void)::umask(S_IWGRP | S_IWOTH);
         reset_signals_for_sandbox();
         run_reaping_sandbox(argv.data(), parent_pid);
     }

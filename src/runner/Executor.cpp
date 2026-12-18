@@ -20,10 +20,39 @@
 #include <utility>
 #include <vector>
 
+#include <sys/stat.h>
+
 #include "ExecutorDetail.hpp"
 
 namespace alfs::runner
 {
+
+namespace
+{
+
+/// @brief Sets the process umask and restores the previous one on scope exit.
+class ScopedUmask
+{
+public:
+    /// @brief Installs @p mask as the process umask.
+    /// @param mask Permission bits to clear from newly created files.
+    explicit ScopedUmask(mode_t mask) noexcept
+        : previous_(::umask(mask))
+    {
+    }
+    ScopedUmask(const ScopedUmask &) = delete;
+    ScopedUmask &operator=(const ScopedUmask &) = delete;
+    ScopedUmask(ScopedUmask &&) = delete;
+    ScopedUmask &operator=(ScopedUmask &&) = delete;
+
+    /// @brief Restores the umask that was in effect before construction.
+    ~ScopedUmask() { (void)::umask(previous_); }
+
+private:
+    mode_t previous_;
+};
+
+} // namespace
 
 /// @brief Normalizes build paths and initializes the sandbox.
 ///
@@ -210,6 +239,9 @@ void Executor::validate_live_plan(const core::BuildPlan &plan)
 /// @throws std::runtime_error If plan validation or a required filesystem operation fails.
 bool Executor::execute_plan(const core::BuildPlan &plan)
 {
+    // Files alfs-next writes into the rootfs itself (/etc/hosts, network
+    // units, directories) get the modes the book's own commands get.
+    const ScopedUmask target_umask(S_IWGRP | S_IWOTH);
     validate_plan(plan);
     PlanRun run(*this, plan);
     return run.execute();
