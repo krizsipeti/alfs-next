@@ -587,7 +587,7 @@ void test_firmware_digests(const fs::path &root)
         {
             thrown = std::string(error.what()).find(needle) != std::string::npos;
         }
-        require(thrown, what.c_str());
+        require(thrown, what);
     };
 
     // The first download records its digest next to the cached file.

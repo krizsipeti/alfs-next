@@ -128,7 +128,7 @@ void require_status(const std::string &output, const std::string &status,
 {
     const std::string spacing = status == "SKIP" ? "  " : " ";
     require(output.find("[" + status + "]" + spacing + node_id) != std::string::npos,
-            ("Expected " + status + " for " + node_id).c_str());
+            "Expected " + status + " for " + node_id);
 }
 
 /// @brief Checks stable hashes and skipping unchanged nodes in a regenerated plan.

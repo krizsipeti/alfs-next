@@ -124,7 +124,7 @@ int main()
     const auto run_and_capture =
         [&plan](const alfs::runner::BuildOptions &build_options, std::string &printed)
     {
-        std::ostringstream captured;
+        const std::ostringstream captured;
         std::streambuf *const previous = std::cout.rdbuf(captured.rdbuf());
         bool succeeded = false;
         try
