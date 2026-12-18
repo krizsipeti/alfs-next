@@ -324,6 +324,55 @@ void test_deploy_metadata(const fs::path &root)
         assert(fs::exists(target / "opt" / "secret" / "data"));
     }
 }
+/// @brief Checks that a dry run counts what the real run then does when a directory replaces
+/// another type.
+///
+/// @details The real run removes a target symbolic link or file before it
+/// creates the directory; a dry run removes nothing, so it must not look
+/// through the link (here at a directory holding the same file and an extra
+/// one) or into the file.
+///
+/// @param root Scratch directory.
+/// @throws None.
+void test_dry_run_replacements(const fs::path &root)
+{
+    const fs::path rootfs = root / "retype-rootfs";
+    const fs::path target = root / "retype-target";
+    const fs::path elsewhere = root / "retype-elsewhere";
+    write_file(rootfs / "etc" / "passwd", "root:x:0:0::/root:/bin/bash\n");
+    write_file(rootfs / "data" / "inner", "same\n");
+    write_file(rootfs / "data" / "sub" / "x", "x\n");
+    write_file(rootfs / "plain" / "inner", "now a directory\n");
+    // Behind the link: the same file with the same time, and an extra one.
+    write_file(elsewhere / "inner", "same\n");
+    fs::last_write_time(elsewhere / "inner", fs::last_write_time(rootfs / "data" / "inner"));
+    write_file(elsewhere / "sub" / "x", "x\n");
+    fs::last_write_time(elsewhere / "sub" / "x",
+                        fs::last_write_time(rootfs / "data" / "sub" / "x"));
+    write_file(elsewhere / "sub" / "extra", "not deployed\n");
+    write_file(target / "etc" / "passwd", "root:x:0:0::/root:/bin/bash\n");
+    fs::create_directory_symlink(elsewhere, target / "data");
+    write_file(target / "plain", "a file\n");
+
+    alfs::runner::DeployOptions options;
+    options.rootfs = rootfs;
+    options.target = target;
+    options.require_mount = false;
+    options.apply_owners = false;
+    options.remove_extra = true;
+    options.dry_run = true;
+    const auto preview = alfs::runner::deploy_rootfs(options);
+    assert(fs::is_symlink(target / "data") && fs::is_regular_file(target / "plain"));
+    options.dry_run = false;
+    const auto result = alfs::runner::deploy_rootfs(options);
+    assert(fs::is_directory(target / "data") && !fs::is_symlink(target / "data") &&
+           fs::exists(elsewhere / "sub" / "extra"));
+    assert(result.copied_files == 4 && result.removed == 2 && result.created_directories == 3);
+    assert(preview.copied_files == result.copied_files &&
+           preview.unchanged_files == result.unchanged_files && preview.removed == result.removed &&
+           preview.created_directories == result.created_directories);
+}
+
 /// @brief Writes a short control file such as `/proc/self/uid_map`.
 /// @param path File to write.
 /// @param text Content.
@@ -491,6 +540,7 @@ int main()
     test_target_checks(root);
     test_deploy(root);
     test_deploy_metadata(root);
+    test_dry_run_replacements(root);
     test_mount_boundaries(root);
     fs::remove_all(root);
     std::cout << "All rootfs deploy tests passed!\n";

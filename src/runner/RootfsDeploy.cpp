@@ -240,6 +240,22 @@ private:
         }
     }
 
+    /// @brief Reads the status of a target entry as the run has left the target so far.
+    ///
+    /// @details Inside a directory this run creates there is nothing yet. A
+    /// dry run creates and removes nothing, so without this it would look
+    /// through a symbolic link or file it only pretended to replace by a
+    /// directory, and count what lies behind the link.
+    ///
+    /// @param path Target path.
+    /// @param status Receives the status.
+    /// @return True when the entry exists.
+    /// @throws None.
+    bool target_entry(const std::filesystem::path &path, struct stat &status) const
+    {
+        return !in_new_directory_ && lstat_path(path, status);
+    }
+
     /// @brief Returns a target path relative to the target, as `/x/y`.
     /// @param path Path below the target.
     /// @return Absolute path inside the deployed system.
@@ -297,7 +313,7 @@ private:
     {
         const std::filesystem::path path = options_.target / relative;
         struct stat current{};
-        bool exists = lstat_path(path, current);
+        bool exists = target_entry(path, current);
         if (exists && !S_ISDIR(current.st_mode))
         {
             remove_target(path);
@@ -312,6 +328,8 @@ private:
         // --delete cleans only the target's own file system: a mounted one
         // below it (an ESP at /boot/efi, a separate /home) is only written to.
         const bool outer_mount = on_other_mount_;
+        const bool outer_new = in_new_directory_;
+        in_new_directory_ = in_new_directory_ || !exists;
         const bool mounted = !relative.empty() && exists &&
                              (current.st_dev != target_device_ || is_mount_point(path));
         if (mounted && !on_other_mount_ && options_.remove_extra)
@@ -329,6 +347,7 @@ private:
         if (options_.remove_extra && exists && !on_other_mount_)
             remove_extra_entries(relative, deployed);
         on_other_mount_ = outer_mount;
+        in_new_directory_ = outer_new;
         apply_metadata(relative, source);
     }
 
@@ -364,7 +383,7 @@ private:
         if (source.st_nlink > 1 && link_to_earlier_copy(relative, source))
             return;
         struct stat current{};
-        const bool exists = lstat_path(path, current);
+        const bool exists = target_entry(path, current);
         if (exists && S_ISREG(current.st_mode) && current.st_size == source.st_size &&
             same_time(current.st_mtim, source.st_mtim))
         {
@@ -398,13 +417,13 @@ private:
         const std::filesystem::path first = options_.target / earlier->second;
         struct stat current{};
         struct stat first_status{};
-        if (lstat_path(path, current) && lstat_path(first, first_status) &&
+        if (target_entry(path, current) && lstat_path(first, first_status) &&
             current.st_ino == first_status.st_ino && current.st_dev == first_status.st_dev)
         {
             ++result_.unchanged_files;
             return true;
         }
-        if (lstat_path(path, current))
+        if (target_entry(path, current))
             remove_target(path);
         ++result_.hard_links;
         if (!options_.dry_run && ::link(first.c_str(), path.c_str()) != 0)
@@ -469,7 +488,7 @@ private:
                                      (options_.rootfs / relative).string() + ": " +
                                      error.message());
         struct stat current{};
-        if (lstat_path(path, current))
+        if (target_entry(path, current))
         {
             if (S_ISLNK(current.st_mode) &&
                 std::filesystem::read_symlink(path, error) == destination && !error)
@@ -510,6 +529,8 @@ private:
     dev_t target_device_{};
     /// @brief Whether the directory being deployed lies on a mount below the target.
     bool on_other_mount_ = false;
+    /// @brief Whether the directory being deployed is one this run creates (or replaces).
+    bool in_new_directory_ = false;
     DeployResult result_;
 };
 
