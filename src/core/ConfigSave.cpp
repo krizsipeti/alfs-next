@@ -1,5 +1,6 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/Config.hpp"
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/KernelVersion.hpp"
 #include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/core/SystemConfig.hpp"
@@ -219,12 +220,12 @@ void write_config_file_atomically(const std::string &path, std::string_view text
     const int descriptor = ::mkstemp(temporary.data());
     if (descriptor < 0)
         throw std::runtime_error("Cannot open config file for writing: " + path + ": " +
-                                 std::strerror(errno));
+                                 errno_text(errno));
     const auto fail = [&](const std::string &what, int code)
     {
         ::close(descriptor);
         ::unlink(temporary.c_str());
-        throw std::runtime_error(what + " " + path + ": " + std::strerror(code));
+        throw std::runtime_error(what + " " + path + ": " + errno_text(code));
     };
     // mkstemp creates the file with mode 0600, so nothing is exposed meanwhile.
     if (::fchmod(descriptor, mode) != 0)
@@ -245,13 +246,13 @@ void write_config_file_atomically(const std::string &path, std::string_view text
     {
         const int code = errno;
         ::unlink(temporary.c_str());
-        throw std::runtime_error("Cannot write config file " + path + ": " + std::strerror(code));
+        throw std::runtime_error("Cannot write config file " + path + ": " + errno_text(code));
     }
     if (::rename(temporary.c_str(), destination.c_str()) != 0)
     {
         const int code = errno;
         ::unlink(temporary.c_str());
-        throw std::runtime_error("Cannot replace config file " + path + ": " + std::strerror(code));
+        throw std::runtime_error("Cannot replace config file " + path + ": " + errno_text(code));
     }
 }
 } // namespace

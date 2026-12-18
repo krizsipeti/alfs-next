@@ -1,4 +1,5 @@
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/PackageExporter.hpp"
@@ -9,7 +10,6 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -126,7 +126,7 @@ std::optional<std::filesystem::path> resolve_in_rootfs(const std::filesystem::pa
             if (errno == ENOENT || errno == ENOTDIR)
                 return std::nullopt;
             throw std::runtime_error("Unable to inspect ownership target " + candidate.string() +
-                                     ": " + std::strerror(errno));
+                                     ": " + core::errno_text(errno));
         }
         if (!S_ISLNK(status.st_mode))
         {
@@ -239,7 +239,7 @@ load_rootfs_ownership(const std::filesystem::path &ownership_log,
             if (errno == ENOENT || errno == ENOTDIR)
                 continue;
             throw std::runtime_error("Unable to inspect ownership target " +
-                                     (rootfs / relative).string() + ": " + std::strerror(errno));
+                                     (rootfs / relative).string() + ": " + core::errno_text(errno));
         }
         const std::string key = normalize_archive_path(relative.generic_string());
         if (key.empty() || is_excluded_ownership_path(key))
@@ -281,7 +281,7 @@ void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &roo
     std::string staging_template = (output_file.parent_path() / ".alfs-output-XXXXXX").string();
     if (::mkdtemp(staging_template.data()) == nullptr)
         throw std::runtime_error("Unable to create temporary output directory: " +
-                                 std::string(std::strerror(errno)));
+                                 core::errno_text(errno));
     const fs::path staging_dir = staging_template;
     const fs::path metadata_path = staging_dir / "ALFS-BUILD.json";
     const nlohmann::json metadata = {{"schema_version", plan.schema_version},

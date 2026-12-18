@@ -1,5 +1,6 @@
 #include "alfs/runner/OverlayTracking.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/Paths.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
@@ -260,7 +261,7 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
             error = errno;
         (void)::unlink(temporary.c_str());
         throw std::runtime_error("Unable to " + what + " " + destination.string() + ": " +
-                                 std::strerror(error));
+                                 core::errno_text(error));
     };
 
     if (info.st_nlink > 1)
@@ -414,7 +415,7 @@ public:
                     remove_tree_forcibly(low);
                 if (!preexisting && ::mkdir(low.c_str(), 0700) != 0 && errno != EEXIST)
                     throw std::runtime_error("Unable to create " + low.string() + ": " +
-                                             std::strerror(errno));
+                                             core::errno_text(errno));
                 if (preexisting && is_opaque_directory(up))
                     drop_hidden_children(up, low, path);
                 merge_directory(up, low, path);
@@ -443,7 +444,7 @@ public:
             }
             if (errno != EXDEV)
                 throw std::runtime_error("Unable to install " + low.string() + ": " +
-                                         std::strerror(errno));
+                                         core::errno_text(errno));
             copy_across_filesystems(up, up_info, low, hard_links_);
             (void)::unlink(up.c_str());
         }

@@ -1,6 +1,7 @@
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/BuildStep.hpp"
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
@@ -25,7 +26,6 @@
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
-#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -158,7 +158,7 @@ bool Executor::PlanRun::prepare_target()
     if (chmod(opts_.sources_dir.c_str(), S_IRWXU | S_IRWXG | S_IRWXO | S_ISVTX) != 0)
     {
         throw std::runtime_error("Unable to set writable sticky permissions on " +
-                                 opts_.sources_dir.string() + ": " + std::strerror(errno));
+                                 opts_.sources_dir.string() + ": " + core::errno_text(errno));
     }
     for (const std::string &command : plan_.bootstrap_layout_commands)
     {

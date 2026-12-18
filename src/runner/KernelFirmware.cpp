@@ -1,5 +1,6 @@
 #include "alfs/runner/KernelFirmware.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
@@ -191,7 +192,7 @@ struct PrivateTemporaryDirectory
             (std::filesystem::temp_directory_path() / "alfs-kernel-firmware-XXXXXX").string();
         if (::mkdtemp(pattern.data()) == nullptr)
             throw std::runtime_error("Unable to create a temporary firmware directory: " +
-                                     std::string(std::strerror(errno)));
+                                     core::errno_text(errno));
         path = pattern;
     }
     PrivateTemporaryDirectory(const PrivateTemporaryDirectory &) = delete;

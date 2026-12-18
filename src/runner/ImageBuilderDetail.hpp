@@ -3,6 +3,7 @@
 /// @file
 /// @brief Internal declarations shared by the ImageBuilder*.cpp files; not installed.
 
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
@@ -66,7 +67,7 @@ public:
             (std::filesystem::temp_directory_path() / (std::string(label) + "-XXXXXX")).string();
         if (::mkdtemp(pattern.data()) == nullptr)
             throw std::runtime_error("Unable to create a temporary directory " + pattern + ": " +
-                                     std::strerror(errno));
+                                     core::errno_text(errno));
         path_ = pattern;
     }
     TemporaryDirectory(const TemporaryDirectory &) = delete;

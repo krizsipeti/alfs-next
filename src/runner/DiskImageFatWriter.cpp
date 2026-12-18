@@ -1,3 +1,4 @@
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/runner/DiskImage.hpp"
 
 #include <algorithm>
@@ -498,7 +499,7 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
             source.fd = ::open(item.node->source.c_str(), O_RDONLY | O_CLOEXEC);
             if (source.fd < 0)
                 throw std::runtime_error("Unable to read " + source.path + ": " +
-                                         std::strerror(errno));
+                                         core::errno_text(errno));
             std::vector<std::uint8_t> buffer(1 << 20);
             std::uint64_t copied = 0;
             while (copied < item.size)

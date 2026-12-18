@@ -1,5 +1,6 @@
 #include "alfs/runner/ImageBuilder.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
@@ -14,7 +15,6 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <exception>
 #include <fstream>
 #include <iomanip>
@@ -74,7 +74,7 @@ int run_process(const std::vector<std::string> &arguments, std::string_view inpu
             ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (descriptor < 0)
             throw std::runtime_error("Unable to create " + path.string() + ": " +
-                                     std::strerror(errno));
+                                     core::errno_text(errno));
         return descriptor;
     };
     const int out_descriptor = open_output(stdout_file);
@@ -160,6 +160,7 @@ namespace
 /// @return True when an executable file is found.
 bool executable_exists(std::string_view name)
 {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): alfs-builder never changes its environment.
     const char *path_env = std::getenv("PATH");
     if (!path_env)
         return false;
@@ -317,7 +318,7 @@ public:
     {
         if (::rename(path_.c_str(), destination_.c_str()) != 0)
             throw std::runtime_error("Unable to move the finished image to " +
-                                     destination_.string() + ": " + std::strerror(errno));
+                                     destination_.string() + ": " + core::errno_text(errno));
         committed_ = true;
     }
 

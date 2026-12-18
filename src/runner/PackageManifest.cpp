@@ -1,5 +1,6 @@
 #include "alfs/runner/PackageManifest.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/Paths.hpp"
 
 #include <openssl/evp.h>
@@ -63,8 +64,7 @@ std::string compute_fd_sha256(int fd)
             if (errno == EINTR)
                 continue;
             EVP_MD_CTX_free(ctx);
-            throw std::runtime_error("Failed to read file for SHA-256: " +
-                                     std::string(std::strerror(errno)));
+            throw std::runtime_error("Failed to read file for SHA-256: " + core::errno_text(errno));
         }
         if (EVP_DigestUpdate(ctx, buffer.data(), static_cast<std::size_t>(count)) != 1)
         {
@@ -179,7 +179,7 @@ public:
                 try
                 {
                     std::cerr << "[WARN] Unable to restore mode for " << path_.c_str() << ": "
-                              << std::strerror(restore_error) << '\n';
+                              << core::errno_text(restore_error) << '\n';
                 }
                 catch (...)
                 {
@@ -238,7 +238,7 @@ std::string compute_file_sha256(const std::filesystem::path &file_path)
     const int fd = open(file_path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
         throw std::runtime_error("Failed to open file for SHA-256: " + file_path.string() + ": " +
-                                 std::strerror(errno));
+                                 core::errno_text(errno));
     try
     {
         const std::string digest = compute_fd_sha256(fd);
@@ -697,7 +697,7 @@ void fill_owner_and_digest(TrackedFile &tracked, const std::filesystem::path &no
             const int open_error = errno;
             if (open_error != EACCES && open_error != EPERM)
                 throw std::runtime_error("Failed to open tracked file for SHA-256: " + path + ": " +
-                                         std::strerror(open_error));
+                                         core::errno_text(open_error));
             auto readable_file = open_with_temporary_owner_read(norm_rootfs / rel);
             if (readable_file)
             {

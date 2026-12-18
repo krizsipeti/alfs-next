@@ -1,7 +1,8 @@
 #include "alfs/runner/TargetSystem.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
+
 #include <cerrno>
-#include <cstring>
 #include <stdexcept>
 #include <string>
 
@@ -82,7 +83,7 @@ TargetLock::TargetLock(const std::filesystem::path &rootfs, TargetLockMode mode)
     }
     if (descriptor_ < 0)
         throw std::runtime_error("Unable to open target lock " + path_.string() + ": " +
-                                 std::strerror(errno));
+                                 core::errno_text(errno));
     int result = 0;
     do
     {
@@ -98,7 +99,7 @@ TargetLock::TargetLock(const std::filesystem::path &rootfs, TargetLockMode mode)
                                      rootfs.string() + " (lock " + path_.string() +
                                      "); wait for it to finish.");
         throw std::runtime_error("Unable to lock " + path_.string() + ": " +
-                                 std::strerror(lock_error));
+                                 core::errno_text(lock_error));
     }
     if (shared)
         return; // the holder's PID in the file belongs to the last writer

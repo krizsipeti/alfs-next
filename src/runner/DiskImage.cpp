@@ -1,5 +1,7 @@
 #include "alfs/runner/DiskImage.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -28,7 +30,8 @@ File open_image(const std::filesystem::path &image, bool writable)
     file.path = image.string();
     file.fd = ::open(image.c_str(), (writable ? O_RDWR : O_RDONLY) | O_CLOEXEC);
     if (file.fd < 0)
-        throw std::runtime_error("Unable to open " + image.string() + ": " + std::strerror(errno));
+        throw std::runtime_error("Unable to open " + image.string() + ": " +
+                                 core::errno_text(errno));
     return file;
 }
 
@@ -41,7 +44,8 @@ void write_at(const File &file, std::uint64_t offset, const void *data, std::siz
         if (written < 0 && errno == EINTR)
             continue;
         if (written <= 0)
-            throw std::runtime_error("Unable to write " + file.path + ": " + std::strerror(errno));
+            throw std::runtime_error("Unable to write " + file.path + ": " +
+                                     core::errno_text(errno));
         bytes += written;
         size -= static_cast<std::size_t>(written);
         offset += static_cast<std::uint64_t>(written);
@@ -57,9 +61,9 @@ void read_at(const File &file, std::uint64_t offset, void *data, std::size_t siz
         if (count < 0 && errno == EINTR)
             continue;
         if (count <= 0)
-            throw std::runtime_error("Unable to read " + file.path +
-                                     (count == 0 ? ": unexpected end of image"
-                                                 : ": " + std::string(std::strerror(errno))));
+            throw std::runtime_error(
+                "Unable to read " + file.path +
+                (count == 0 ? ": unexpected end of image" : ": " + core::errno_text(errno)));
         bytes += count;
         size -= static_cast<std::size_t>(count);
         offset += static_cast<std::uint64_t>(count);

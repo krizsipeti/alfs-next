@@ -1,5 +1,7 @@
 #include "alfs/runner/ArchiveIO.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
+
 #include <archive.h>
 #include <archive_entry.h>
 
@@ -87,17 +89,18 @@ int open_owned_file_for_reading(const std::filesystem::path &path)
     if ((open_error != EACCES && open_error != EPERM) || ::lstat(path.c_str(), &info) != 0 ||
         !S_ISREG(info.st_mode) || info.st_uid != ::geteuid())
         throw std::runtime_error("Unable to read " + path.string() + ": " +
-                                 std::strerror(open_error));
+                                 core::errno_text(open_error));
     const mode_t original = info.st_mode & 07777;
     if (::chmod(path.c_str(), original | S_IRUSR) != 0)
-        throw std::runtime_error("Unable to read " + path.string() + ": " + std::strerror(errno));
+        throw std::runtime_error("Unable to read " + path.string() + ": " +
+                                 core::errno_text(errno));
     fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     const int retry_error = errno;
     // Restore the exact mode, set-user-ID and set-group-ID bits included.
     const int restore = ::chmod(path.c_str(), original);
     if (fd < 0)
         throw std::runtime_error("Unable to read " + path.string() + ": " +
-                                 std::strerror(retry_error));
+                                 core::errno_text(retry_error));
     if (restore != 0)
     {
         ::close(fd);
@@ -172,7 +175,7 @@ void read_file_chunks(const std::filesystem::path &path,
             if (errno == EINTR)
                 continue;
             throw std::runtime_error("Unable to read " + path.string() + ": " +
-                                     std::strerror(errno));
+                                     core::errno_text(errno));
         }
         consume(buffer.data(), static_cast<std::size_t>(count));
     }
@@ -328,7 +331,7 @@ void TarWriter::add_path(const std::filesystem::path &source, const std::string 
     struct stat info{};
     if (::lstat(source.c_str(), &info) != 0)
         throw std::runtime_error("Unable to inspect " + source.string() + ": " +
-                                 std::strerror(errno));
+                                 core::errno_text(errno));
     FileDescriptor file;
     if (S_ISREG(info.st_mode))
     {

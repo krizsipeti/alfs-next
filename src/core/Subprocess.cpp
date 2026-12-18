@@ -1,5 +1,7 @@
 #include "alfs/core/Subprocess.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -126,7 +128,7 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     int pipe_fds[2] = {-1, -1};
     const bool capture = request.output == SubprocessOutput::Capture;
     if (capture && ::pipe2(pipe_fds, O_CLOEXEC) != 0)
-        throw std::runtime_error(std::string("Unable to create a pipe: ") + std::strerror(errno));
+        throw std::runtime_error(std::string("Unable to create a pipe: ") + errno_text(errno));
     // posix_spawn's dup2 clears O_CLOEXEC on the target only.
     bool prepared = true;
     if (request.null_stdin)
@@ -176,7 +178,7 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     {
         close_descriptor(pipe_fds[0]);
         result.exit_code = 127;
-        result.start_error = request.argv.front() + ": " + std::strerror(spawned);
+        result.start_error = request.argv.front() + ": " + errno_text(spawned);
         if (capture)
             result.output = result.start_error + "\n";
         return result;
@@ -240,7 +242,7 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
             continue;
         if (waited < 0)
             throw std::runtime_error(std::string("Unable to wait for ") + request.argv.front() +
-                                     ": " + std::strerror(errno));
+                                     ": " + errno_text(errno));
         // Still running, with a timeout and no captured output to watch.
         if (deadline && std::chrono::steady_clock::now() >= *deadline)
         {

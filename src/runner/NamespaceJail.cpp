@@ -1,5 +1,6 @@
 #include "alfs/runner/NamespaceJail.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/runner/BuildControl.hpp"
 
 #include <algorithm>
@@ -146,7 +147,7 @@ std::filesystem::path prepare_ownership_log(const std::filesystem::path &path)
                S_IRUSR | S_IWUSR);
     if (descriptor < 0)
         throw std::runtime_error("Unable to open ownership log " + absolute_path.string() + ": " +
-                                 std::strerror(errno));
+                                 core::errno_text(errno));
 
     struct stat status{};
     const int stat_result = fstat(descriptor, &status);
@@ -180,6 +181,7 @@ void reset_signals_for_sandbox() noexcept
     }
     sigset_t unblocked;
     sigemptyset(&unblocked);
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): the forked child has one thread.
     (void)::sigprocmask(SIG_SETMASK, &unblocked, nullptr);
 }
 
@@ -489,7 +491,7 @@ ResolverBind resolver_bind(const std::filesystem::path &rootfs)
             ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (descriptor < 0)
             throw std::runtime_error("Unable to create the resolver mount point " +
-                                     target.string() + ": " + std::strerror(errno));
+                                     target.string() + ": " + core::errno_text(errno));
         ::close(descriptor);
         bind.created = target;
     }
@@ -505,6 +507,7 @@ ResolverBind resolver_bind(const std::filesystem::path &rootfs)
 std::filesystem::path ownership_recorder_path()
 {
     std::vector<std::filesystem::path> candidates;
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): alfs-builder never changes its environment.
     if (const char *override_path = std::getenv("ALFS_CHOWN_SHIM");
         override_path != nullptr && *override_path != '\0')
         candidates.emplace_back(override_path);
@@ -562,6 +565,7 @@ std::filesystem::path bundled_bubblewrap_path()
 
 std::filesystem::path bubblewrap_program_path(std::string_view search_path)
 {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): alfs-builder never changes its environment.
     if (const char *override_path = std::getenv("ALFS_BWRAP");
         override_path != nullptr && *override_path != '\0')
         return override_path;
@@ -570,6 +574,7 @@ std::filesystem::path bubblewrap_program_path(std::string_view search_path)
     std::string path_list(search_path);
     if (path_list.empty())
     {
+        // NOLINTNEXTLINE(concurrency-mt-unsafe): alfs-builder never changes its environment.
         const char *path = std::getenv("PATH");
         path_list = path != nullptr ? path : "/usr/local/bin:/usr/bin:/bin";
     }

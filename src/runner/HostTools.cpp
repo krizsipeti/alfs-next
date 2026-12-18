@@ -1,5 +1,6 @@
 #include "alfs/runner/HostTools.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/Subprocess.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
@@ -512,7 +513,7 @@ HostCheckResult probe_overlay(const std::filesystem::path &bwrap, const std::str
     {
         result.status = CheckStatus::Warning;
         result.detail = "cannot create a probe directory in " + parent.string() + ": " +
-                        std::strerror(errno) + "; file tracking falls back to snapshots";
+                        core::errno_text(errno) + "; file tracking falls back to snapshots";
         return result;
     }
     const std::filesystem::path base = pattern;
@@ -556,6 +557,7 @@ std::vector<HostCheckResult> run_host_checks(const HostCheckOptions &options)
     std::string search_path = options.search_path;
     if (search_path.empty())
     {
+        // NOLINTNEXTLINE(concurrency-mt-unsafe): alfs-builder never changes its environment.
         const char *path = std::getenv("PATH");
         search_path = path ? path : "/usr/local/bin:/usr/bin:/bin";
     }

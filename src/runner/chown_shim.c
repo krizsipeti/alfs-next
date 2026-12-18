@@ -377,6 +377,7 @@ static int merge_previous_ownership(int descriptor, const char *path, uid_t owne
 /// @return Zero on success or when recording is disabled, otherwise -1.
 static int record_ownership(const char *path, uid_t owner, gid_t group)
 {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): build tools do not change ALFS_OWNERSHIP_LOG.
     const char *log_path = getenv("ALFS_OWNERSHIP_LOG");
     if (log_path == NULL || log_path[0] == '\0' || (owner == (uid_t)-1 && group == (gid_t)-1))
     {
@@ -448,6 +449,7 @@ static void record_resolved_path(const char *path, uid_t owner, gid_t group)
 /// @return Nonzero when the path should be resolved and recorded.
 static int wants_record(int result, int call_errno, uid_t owner, gid_t group)
 {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): build tools do not change ALFS_OWNERSHIP_LOG.
     const char *log_path = getenv("ALFS_OWNERSHIP_LOG");
     return log_path != NULL && log_path[0] != '\0' && (owner != (uid_t)-1 || group != (gid_t)-1) &&
            (result == 0 || call_errno == EINVAL || call_errno == EPERM);

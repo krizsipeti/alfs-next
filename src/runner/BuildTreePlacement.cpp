@@ -1,5 +1,6 @@
 #include "alfs/runner/BuildTreePlacement.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/Paths.hpp"
 
 #include <array>
@@ -338,11 +339,11 @@ void ensure_private_directory(const std::filesystem::path &directory)
 {
     if (::mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST)
         throw std::runtime_error("Unable to create build tree directory " + directory.string() +
-                                 ": " + std::strerror(errno));
+                                 ": " + core::errno_text(errno));
     struct stat info{};
     if (::lstat(directory.c_str(), &info) != 0)
         throw std::runtime_error("Unable to inspect build tree directory " + directory.string() +
-                                 ": " + std::strerror(errno));
+                                 ": " + core::errno_text(errno));
     if (!S_ISDIR(info.st_mode))
         throw std::runtime_error("Build tree directory " + directory.string() +
                                  " is not a directory (a symbolic link?); remove it first.");
@@ -351,6 +352,6 @@ void ensure_private_directory(const std::filesystem::path &directory)
                                  " belongs to another user; remove it first.");
     if ((info.st_mode & 077U) != 0 && ::chmod(directory.c_str(), 0700) != 0)
         throw std::runtime_error("Unable to make build tree directory " + directory.string() +
-                                 " private: " + std::strerror(errno));
+                                 " private: " + core::errno_text(errno));
 }
 } // namespace alfs::runner
