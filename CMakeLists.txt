@@ -164,8 +164,18 @@ target_link_libraries(alfs_core
 target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(alfs_core PRIVATE
     # Where locate_rules_file() looks for rules/*.toml outside the working directory.
-    ALFS_DATA_DIR="${CMAKE_INSTALL_FULL_DATADIR}/alfs-next"
-    ALFS_SOURCE_TREE_DIR="${CMAKE_SOURCE_DIR}")
+    ALFS_DATA_DIR="${CMAKE_INSTALL_FULL_DATADIR}/alfs-next")
+# Programs run from this build tree (alfs-builder, the tests) also find the
+# rules in the source tree, wherever the build directory is. An installed
+# program never does, so a packaging mistake (rules not installed) shows up;
+# OFF also keeps the source and build paths out of the binaries.
+option(ALFS_SOURCE_TREE_RULES
+    "Let programs run from the build tree read rules/ from the source tree" ON)
+if(ALFS_SOURCE_TREE_RULES)
+    target_compile_definitions(alfs_core PRIVATE
+        ALFS_SOURCE_TREE_DIR="${CMAKE_SOURCE_DIR}"
+        ALFS_BINARY_TREE_DIR="${CMAKE_BINARY_DIR}")
+endif()
 
 add_library(alfs_parser STATIC
     src/parser/EntityResolver.cpp
@@ -373,4 +383,8 @@ option(BUILD_TESTS "Build unit tests" ON)
 if(BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+    # test_plan_inputs checks the source-tree rules fallback when it is built in.
+    target_compile_definitions(test_plan_inputs PRIVATE
+        ALFS_TEST_SOURCE_TREE_RULES=$<BOOL:${ALFS_SOURCE_TREE_RULES}>
+        ALFS_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 endif()

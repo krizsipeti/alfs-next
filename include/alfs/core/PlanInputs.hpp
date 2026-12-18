@@ -29,8 +29,10 @@ namespace alfs::core
 /// @details A relative path missing under the working directory (the menu runs
 /// commands in the project directory, which has no `rules/`) is looked up next
 /// to the executable (`<bin>/../<path>`, the build tree inside the source tree,
-/// and `<bin>/../share/alfs-next/<path>`), in the installed data directory, and
-/// in the source tree alfs-next was built from.
+/// and `<bin>/../share/alfs-next/<path>`), in the installed data directory, and,
+/// only for a program run from the CMake build tree it was built in (and when
+/// `ALFS_SOURCE_TREE_RULES` is on), in the source tree alfs-next was built from.
+/// An installed program never reads the source tree.
 ///
 /// @param path Rules file as given, such as `rules/cycle_breakers.toml`.
 /// @return Absolute path of the first existing candidate, or @p path when none exists.

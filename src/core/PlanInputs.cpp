@@ -1,6 +1,7 @@
 #include "alfs/core/PlanInputs.hpp"
 
 #include "alfs/core/KernelVersion.hpp"
+#include "alfs/core/Paths.hpp"
 
 #include <openssl/evp.h>
 
@@ -142,6 +143,25 @@ std::string overlay_text(const std::string &directory)
     }
     return text;
 }
+
+#ifdef ALFS_SOURCE_TREE_DIR
+/// @brief Tells whether a program lies in the CMake build tree it was built in.
+///
+/// @details Only such a program, `build/alfs-builder` or a test, may read the
+/// rules from the source tree: an installed copy must find the installed ones,
+/// so a package that lacks them fails instead of reading a stale checkout.
+///
+/// @param executable Resolved path of the running program (`/proc/self/exe`).
+/// @return True when @p executable is below `ALFS_BINARY_TREE_DIR`.
+/// @throws std::bad_alloc If memory runs out.
+bool runs_from_build_tree(const std::filesystem::path &executable)
+{
+    std::error_code error;
+    const std::filesystem::path build_tree =
+        std::filesystem::weakly_canonical(std::filesystem::path(ALFS_BINARY_TREE_DIR), error);
+    return !error && is_same_or_below(executable, build_tree);
+}
+#endif
 } // namespace
 
 std::string plan_config_hash(const DistroConfig &config)
@@ -202,7 +222,8 @@ std::string locate_rules_file(const std::string &path)
         candidates.push_back(std::filesystem::path(ALFS_DATA_DIR) / given);
 #endif
 #ifdef ALFS_SOURCE_TREE_DIR
-        candidates.push_back(std::filesystem::path(ALFS_SOURCE_TREE_DIR) / given);
+        if (!error && runs_from_build_tree(executable))
+            candidates.push_back(std::filesystem::path(ALFS_SOURCE_TREE_DIR) / given);
 #endif
     }
     for (const std::filesystem::path &candidate : candidates)
