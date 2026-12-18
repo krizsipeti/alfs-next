@@ -16,6 +16,7 @@ enum class BookSource
     Custom
 };
 
+// NOLINTNEXTLINE(*-avoid-c-arrays): the macro declares the mapping table.
 NLOHMANN_JSON_SERIALIZE_ENUM(BookSource, {{BookSource::LFS, "lfs"},
                                           {BookSource::MLFS, "mlfs"},
                                           {BookSource::BLFS, "blfs"},

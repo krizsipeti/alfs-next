@@ -18,6 +18,7 @@ enum class CommandRole
     PostInstall
 };
 
+// NOLINTNEXTLINE(*-avoid-c-arrays): the macro declares the mapping table.
 NLOHMANN_JSON_SERIALIZE_ENUM(CommandRole, {{CommandRole::Configure, "configure"},
                                            {CommandRole::Build, "build"},
                                            {CommandRole::Test, "test"},

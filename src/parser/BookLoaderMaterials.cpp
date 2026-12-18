@@ -65,9 +65,9 @@ bool is_source_archive(std::string_view filename)
 
 bool looks_like_downloadable_file(std::string_view filename)
 {
-    static constexpr std::string_view kExtensions[] = {
-        ".tar.xz", ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz",  ".tar", ".zip",
-        ".xz",     ".gz",     ".bz2",     ".patch",   ".diff", ".pdf"};
+    static constexpr auto kExtensions = std::to_array<std::string_view>(
+        {".tar.xz", ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz", ".tar", ".zip", ".xz", ".gz", ".bz2",
+         ".patch", ".diff", ".pdf"});
     return std::ranges::any_of(kExtensions, [filename](std::string_view extension)
                                { return filename.ends_with(extension); });
 }

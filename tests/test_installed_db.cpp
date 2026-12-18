@@ -11,6 +11,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -91,8 +92,8 @@ struct CommandResult
 /// @throws std::runtime_error If pipe, fork, or waitpid fails.
 CommandResult run_command(const std::vector<std::string> &arguments)
 {
-    int output_pipe[2] = {-1, -1};
-    if (pipe(output_pipe) != 0)
+    std::array<int, 2> output_pipe{-1, -1};
+    if (pipe(output_pipe.data()) != 0)
         throw std::runtime_error("Unable to create the command output pipe.");
 
     const pid_t child = fork();
@@ -119,10 +120,10 @@ CommandResult run_command(const std::vector<std::string> &arguments)
 
     close(output_pipe[1]);
     CommandResult result;
-    char buffer[4096];
+    std::array<char, 4096> buffer{};
     while (true)
     {
-        const ssize_t count = read(output_pipe[0], buffer, sizeof(buffer));
+        const ssize_t count = read(output_pipe[0], buffer.data(), buffer.size());
         if (count == 0)
             break;
         if (count < 0)
@@ -130,7 +131,7 @@ CommandResult run_command(const std::vector<std::string> &arguments)
             close(output_pipe[0]);
             throw std::runtime_error("Unable to read command output.");
         }
-        result.output.append(buffer, static_cast<std::size_t>(count));
+        result.output.append(buffer.data(), static_cast<std::size_t>(count));
     }
     close(output_pipe[0]);
 

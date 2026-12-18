@@ -79,7 +79,7 @@ int run_process(const std::vector<std::string> &arguments, std::string_view inpu
     };
     const int out_descriptor = open_output(stdout_file);
     int err_descriptor = -1;
-    int pipe_fds[2] = {-1, -1};
+    std::array<int, 2> pipe_fds{-1, -1};
     const auto close_all = [&]
     {
         for (const int descriptor : {out_descriptor, err_descriptor, pipe_fds[0], pipe_fds[1]})
@@ -95,7 +95,7 @@ int run_process(const std::vector<std::string> &arguments, std::string_view inpu
         close_all();
         throw;
     }
-    if (!input.empty() && ::pipe2(pipe_fds, O_CLOEXEC) != 0)
+    if (!input.empty() && ::pipe2(pipe_fds.data(), O_CLOEXEC) != 0)
     {
         close_all();
         throw std::runtime_error("Unable to create a tool input pipe.");

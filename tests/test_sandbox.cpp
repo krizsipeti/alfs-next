@@ -3,6 +3,7 @@
 #include "alfs/runner/NamespaceJail.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cerrno>
 #include <chrono>
@@ -541,8 +542,8 @@ int main(void)
     {
         // Give the test process a stdin that never delivers data or EOF, like an idle
         // terminal. A sandboxed `read` must still end at once because it sees /dev/null.
-        int idle_stdin[2] = {-1, -1};
-        require(pipe(idle_stdin) == 0, "Unable to create the idle stdin pipe.");
+        std::array<int, 2> idle_stdin{-1, -1};
+        require(pipe(idle_stdin.data()) == 0, "Unable to create the idle stdin pipe.");
         const int saved_stdin = dup(STDIN_FILENO);
         require(saved_stdin >= 0 && dup2(idle_stdin[0], STDIN_FILENO) >= 0,
                 "Unable to replace the test stdin.");

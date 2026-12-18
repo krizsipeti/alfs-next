@@ -73,9 +73,9 @@ std::string compute_fd_sha256(int fd)
         }
     }
 
-    unsigned char digest[EVP_MAX_MD_SIZE];
+    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
     unsigned int digest_len = 0;
-    if (EVP_DigestFinal_ex(ctx, digest, &digest_len) != 1)
+    if (EVP_DigestFinal_ex(ctx, digest.data(), &digest_len) != 1)
     {
         EVP_MD_CTX_free(ctx);
         throw std::runtime_error("Failed to finalize EVP_sha256");

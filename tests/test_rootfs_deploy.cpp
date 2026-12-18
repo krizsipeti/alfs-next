@@ -1,6 +1,7 @@
 #include "alfs/runner/RootfsDeploy.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -256,9 +257,9 @@ void test_deploy_metadata(const fs::path &root)
     assert(read_file(target / "usr" / "share" / long_name) == "long\n");
     if (tagged)
     {
-        char value[8] = {};
-        assert(::getxattr(tool.c_str(), "user.alfs.tag", value, sizeof(value)) == 4 &&
-               std::string(value, 4) == "kept");
+        std::array<char, 8> value{};
+        assert(::getxattr(tool.c_str(), "user.alfs.tag", value.data(), value.size()) == 4 &&
+               std::string(value.data(), 4) == "kept");
     }
 
     // chown clears set-user-ID; a redeploy that fixes the owner of an unchanged

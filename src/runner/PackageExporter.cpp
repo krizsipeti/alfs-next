@@ -5,6 +5,7 @@
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cstdint>
@@ -330,9 +331,9 @@ std::string compute_file_md5(const std::filesystem::path &file_path)
                          if (EVP_DigestUpdate(context.get(), data, size) != 1)
                              throw std::runtime_error("Failed to update MD5");
                      });
-    unsigned char digest[EVP_MAX_MD_SIZE];
+    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
     unsigned int digest_length = 0;
-    if (EVP_DigestFinal_ex(context.get(), digest, &digest_length) != 1)
+    if (EVP_DigestFinal_ex(context.get(), digest.data(), &digest_length) != 1)
         throw std::runtime_error("Failed to finalize MD5");
     std::ostringstream hex;
     hex << std::hex << std::setfill('0');

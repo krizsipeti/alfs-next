@@ -128,8 +128,8 @@ bool is_opaque_directory(const std::filesystem::path &path)
 {
     for (const char *name : kOpaqueAttributes)
     {
-        char value[4] = {};
-        if (::lgetxattr(path.c_str(), name, value, sizeof(value)) >= 1 && value[0] == 'y')
+        std::array<char, 4> value{};
+        if (::lgetxattr(path.c_str(), name, value.data(), value.size()) >= 1 && value[0] == 'y')
             return true;
     }
     return false;
@@ -239,8 +239,8 @@ void apply_metadata(const std::filesystem::path &path, const struct stat &info,
         copy_attributes(*attributes_from, path);
     if (!S_ISLNK(info.st_mode))
         (void)::chmod(path.c_str(), info.st_mode & 07777);
-    const struct timespec times[2] = {info.st_atim, info.st_mtim};
-    (void)::utimensat(AT_FDCWD, path.c_str(), times, AT_SYMLINK_NOFOLLOW);
+    const std::array<timespec, 2> times{info.st_atim, info.st_mtim};
+    (void)::utimensat(AT_FDCWD, path.c_str(), times.data(), AT_SYMLINK_NOFOLLOW);
 }
 
 /// @brief Copies one non-directory entry to another filesystem.

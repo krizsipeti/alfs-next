@@ -854,13 +854,13 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     args.insert(args.end(), {"/bin/bash", "--noprofile", "--norc", "-c", std::move(command)});
 
     int log_descriptor = -1;
-    int output_pipe[2] = {-1, -1};
+    std::array<int, 2> output_pipe{-1, -1};
     if (!log_file.empty())
     {
         log_descriptor = ::open(log_file.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0666);
         if (log_descriptor < 0)
             throw std::runtime_error("Unable to open package log " + log_file.string() + ".");
-        if (verbose && pipe(output_pipe) != 0)
+        if (verbose && pipe(output_pipe.data()) != 0)
         {
             ::close(log_descriptor);
             throw std::runtime_error("Unable to create build output pipe.");

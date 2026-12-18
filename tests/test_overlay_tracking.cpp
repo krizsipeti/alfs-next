@@ -3,6 +3,7 @@
 #include "alfs/runner/PackageManifest.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -311,10 +312,10 @@ int main()
         }
         if (tagged)
         {
-            char value[8] = {};
-            require(::getxattr((nested_rootfs / "opt/tagged").c_str(), "user.alfs.tag", value,
-                               sizeof(value)) == 4 &&
-                        std::string(value, 4) == "kept",
+            std::array<char, 8> value{};
+            require(::getxattr((nested_rootfs / "opt/tagged").c_str(), "user.alfs.tag",
+                               value.data(), value.size()) == 4 &&
+                        std::string(value.data(), 4) == "kept",
                     "a merged new directory keeps its extended attributes");
         }
         nested.discard();

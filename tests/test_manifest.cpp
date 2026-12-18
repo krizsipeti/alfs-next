@@ -61,9 +61,9 @@ struct CliResult
 /// @throws std::runtime_error If pipe, fork, or waitpid fails.
 CliResult run_cli(const std::vector<std::string> &args)
 {
-    int out_pipe[2];
-    int err_pipe[2];
-    if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0)
+    std::array<int, 2> out_pipe{};
+    std::array<int, 2> err_pipe{};
+    if (pipe(out_pipe.data()) != 0 || pipe(err_pipe.data()) != 0)
         throw std::runtime_error("pipe() failed in run_cli");
 
     const pid_t pid = fork();
@@ -98,10 +98,10 @@ CliResult run_cli(const std::vector<std::string> &args)
     auto read_all = [](int fd)
     {
         std::string output;
-        char buffer[4096];
+        std::array<char, 4096> buffer{};
         ssize_t n = 0;
-        while ((n = read(fd, buffer, sizeof(buffer))) > 0)
-            output.append(buffer, static_cast<std::size_t>(n));
+        while ((n = read(fd, buffer.data(), buffer.size())) > 0)
+            output.append(buffer.data(), static_cast<std::size_t>(n));
         close(fd);
         return output;
     };

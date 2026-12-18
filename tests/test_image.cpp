@@ -53,8 +53,8 @@ bool has_tool(const std::string &name)
 /// @throws None.
 int run_tool(const std::vector<std::string> &args, std::string &output)
 {
-    int descriptors[2];
-    if (::pipe(descriptors) != 0)
+    std::array<int, 2> descriptors{};
+    if (::pipe(descriptors.data()) != 0)
         return 127;
     const pid_t child = ::fork();
     if (child == 0)

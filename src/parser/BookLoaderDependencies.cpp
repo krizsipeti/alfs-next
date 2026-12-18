@@ -148,7 +148,8 @@ void advance_illustrative_clause(std::string_view text, bool &in_illustrative_cl
 {
     const std::string lowercase = lowercase_dependency_text(text);
     std::string scan_text = trailing_text + lowercase;
-    static constexpr std::string_view kIllustrativePhrases[] = {"such as", "for example", "e.g."};
+    static constexpr auto kIllustrativePhrases =
+        std::to_array<std::string_view>({"such as", "for example", "e.g."});
     for (std::size_t position = 0; position < scan_text.size(); ++position)
     {
         bool found_phrase = false;

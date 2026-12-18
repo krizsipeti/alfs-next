@@ -8,6 +8,7 @@
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -92,9 +93,9 @@ std::string list_numeric(const std::filesystem::path &archive)
 
 CmdResult run_cmd(const std::vector<std::string> &args)
 {
-    int out_pipe[2];
-    int err_pipe[2];
-    if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0)
+    std::array<int, 2> out_pipe{};
+    std::array<int, 2> err_pipe{};
+    if (pipe(out_pipe.data()) != 0 || pipe(err_pipe.data()) != 0)
         throw std::runtime_error("pipe() failed");
 
     const pid_t pid = fork();
@@ -125,10 +126,10 @@ CmdResult run_cmd(const std::vector<std::string> &args)
     auto read_all = [](int fd)
     {
         std::string out;
-        char buf[4096];
+        std::array<char, 4096> buf{};
         ssize_t n = 0;
-        while ((n = read(fd, buf, sizeof(buf))) > 0)
-            out.append(buf, static_cast<std::size_t>(n));
+        while ((n = read(fd, buf.data(), buf.size())) > 0)
+            out.append(buf.data(), static_cast<std::size_t>(n));
         close(fd);
         return out;
     };

@@ -125,9 +125,9 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     }
 
     SpawnSetup setup;
-    int pipe_fds[2] = {-1, -1};
+    std::array<int, 2> pipe_fds{-1, -1};
     const bool capture = request.output == SubprocessOutput::Capture;
-    if (capture && ::pipe2(pipe_fds, O_CLOEXEC) != 0)
+    if (capture && ::pipe2(pipe_fds.data(), O_CLOEXEC) != 0)
         throw std::runtime_error(std::string("Unable to create a pipe: ") + errno_text(errno));
     // posix_spawn's dup2 clears O_CLOEXEC on the target only.
     bool prepared = true;
