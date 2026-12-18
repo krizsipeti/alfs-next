@@ -236,7 +236,8 @@ int package_job_count(const BuildOptions &options, std::int64_t previous_peak_kb
 /// @details `MAKEFLAGS` always gets the count. `NINJAJOBS` (read by the ninja LFS
 /// builds), `CMAKE_BUILD_PARALLEL_LEVEL`, and `CARGO_BUILD_JOBS` get it unless
 /// the node sets them itself, so ninja and Cargo no longer start a job per
-/// processor behind `jobs`. With `adaptive_jobs` the choice and its reason go to
+/// processor behind `jobs`. Chroot steps also get `TESTSUITEFLAGS`, as the
+/// books set it on entering the chroot. With `adaptive_jobs` the choice and its reason go to
 /// the console and the package log.
 ///
 /// @param run Node state; receives the variables in its environment.
@@ -250,6 +251,11 @@ void Executor::PlanRun::set_job_environment(NodeRun &run) const
     run.env["MAKEFLAGS"] = "-j" + count;
     for (const char *name : {"NINJAJOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "CARGO_BUILD_JOBS"})
         run.env.try_emplace(name, count);
+    // The books enter the chroot with TESTSUITEFLAGS="-j$(nproc)" (section 7.4)
+    // for the autotest suites, which ignore MAKEFLAGS; the lfs user's
+    // environment of section 4.4 has no such variable.
+    if (run.node.context != core::ExecContext::HostCrossUser)
+        run.env.try_emplace("TESTSUITEFLAGS", "-j" + count);
     if (note.empty())
         return;
     std::cout << "[JOBS] " << run.node_id << ": " << note << "\n" << std::flush;

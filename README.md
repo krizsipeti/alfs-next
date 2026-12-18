@@ -104,7 +104,22 @@ umask is: a host login umask of 002 (Ubuntu, Fedora) would otherwise leave
 `/etc/passwd`, programs in `/usr/bin`, and `/boot` group-writable. Files
 alfs-next itself writes into the target during a build get the same umask.
 A rootfs built before this change can be checked with
-`find <rootfs> -xdev -perm -g+w ! -perm -o+w ! -type l`. Network access is disabled
+`find <rootfs> -xdev -perm -g+w ! -perm -o+w ! -type l`.
+
+Host-cross-toolchain steps start from an empty environment, like the `lfs`
+user's `.bash_profile` (`exec env -i`), and run the book's `.bashrc` of
+section 4.4 before their commands: `set +h`, `umask 022`, `LC_ALL=POSIX`, the
+target triples, and the book's `PATH` (`$LFS/tools/bin:/usr/bin`, with `/bin`
+only where it is not a symbolic link). `LFS` is the real rootfs path instead
+of `/mnt/lfs`, and `MAKEFLAGS` comes from `--jobs` instead of the appended
+`export MAKEFLAGS` line. MLFS sets `CONFIG_SITE` but leaves it out of its
+`export` line, so alfs-next exports it, as LFS does: unexported, `configure`
+would still read a host `/usr/share/config.site` (Fedora, openSUSE). A change
+to this environment changes the hash of every host-cross-toolchain package,
+so after the plan is generated again `build --resume` rebuilds them and,
+unless `--no-cascade` is given, everything that depends on them.
+
+Network access is disabled
 inside build steps, so sources must be available in the target `sources`
 directory before each package enters the sandbox. The exception are the
 packages whose book page says an Internet connection is needed for building
@@ -1036,7 +1051,9 @@ the build (with `download_retries = 0` they are tried once).
 Every package gets the job count as `MAKEFLAGS=-jN`, `NINJAJOBS`,
 `CMAKE_BUILD_PARALLEL_LEVEL`, and `CARGO_BUILD_JOBS` (the last three unless
 the package sets them itself), so ninja and Cargo builds stay within `--jobs`
-too. With `--adaptive-jobs` (`[build].adaptive_jobs`) the count becomes an
+too. Chroot steps also get `TESTSUITEFLAGS=-jN`, which the books set on
+entering the chroot (section 7.4) for the autotest suites that ignore
+`MAKEFLAGS`. With `--adaptive-jobs` (`[build].adaptive_jobs`) the count becomes an
 upper limit: when a package starts, alfs-next takes the memory usable at that
 moment, keeps `--memory-reserve` MiB (`[build].memory_reserve_mb`, default
 2048) for the host, and runs only as many jobs as fit. The memory of one job

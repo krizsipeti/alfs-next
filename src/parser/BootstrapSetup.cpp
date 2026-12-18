@@ -367,17 +367,26 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                 std::istringstream lines(body);
                 std::string line;
                 std::string normalized_script;
+                bool sets_config_site = false;
+                bool exports_config_site = false;
                 while (std::getline(lines, line))
                 {
                     const std::string trimmed = book_artifact_helpers::trim_text(line);
                     if (trimmed.starts_with("LFS=") && !trimmed.starts_with("LFS_TGT"))
                         line = "LFS=$LFS";
-                    else if (trimmed == "PATH=/usr/bin")
-                        line = "PATH=/usr/bin:/usr/sbin:/bin:/sbin";
+                    sets_config_site = sets_config_site || trimmed.starts_with("CONFIG_SITE=");
+                    exports_config_site =
+                        exports_config_site || (trimmed.starts_with("export ") &&
+                                                trimmed.find("CONFIG_SITE") != std::string::npos);
                     if (!normalized_script.empty())
                         normalized_script.push_back('\n');
                     normalized_script += line;
                 }
+                // MLFS sets CONFIG_SITE but leaves it out of its export line (LFS
+                // exports it): unexported, configure would still read a host
+                // /usr/share/config.site (Fedora, openSUSE), which it is meant to stop.
+                if (sets_config_site && !exports_config_site)
+                    normalized_script += "\nexport CONFIG_SITE";
                 plan.host_cross_env_script = book_artifact_helpers::trim_text(normalized_script);
                 environment_found = true;
                 break;

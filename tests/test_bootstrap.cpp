@@ -161,9 +161,11 @@ int main()
     require(lfs_plan.host_cross_env_script.find("LFS_TGT=$(uname -m)-lfs-linux-gnu") !=
                 std::string::npos,
             "LFS environment should include its target triple");
-    require(lfs_plan.host_cross_env_script.find("PATH=/usr/bin:/usr/sbin:/bin:/sbin") !=
-                std::string::npos,
-            "LFS environment should preserve the sandbox system path");
+    require(lfs_plan.host_cross_env_script.find("\nPATH=/usr/bin\n") != std::string::npos &&
+                lfs_plan.host_cross_env_script.find("/usr/sbin") == std::string::npos,
+            "LFS environment should keep the book's PATH=/usr/bin");
+    require(!lfs_plan.host_cross_env_script.ends_with("export CONFIG_SITE"),
+            "LFS already exports CONFIG_SITE; no second export should be added");
     require(lfs_plan.host_cross_env_script.find("ignored-env") == std::string::npos,
             "Nodump environment blocks should be excluded");
     require(lfs_plan.host_cross_env_script.find("ignored-profile") == std::string::npos,
@@ -246,6 +248,8 @@ int main()
     require(mlfs_plan.host_cross_env_script.find(
                 "export LFS LC_ALL LFS_TGT LFS_TGT32 LFS_TGTX32 PATH") != std::string::npos,
             "MLFS environment should export all target triples");
+    require(mlfs_plan.host_cross_env_script.ends_with("\nexport CONFIG_SITE"),
+            "MLFS sets CONFIG_SITE without exporting it; it should be exported");
     require(mlfs_plan.chroot_setup_commands == lfs_plan.chroot_setup_commands,
             "MLFS should extract the same matching Chapter 7 setup commands");
 

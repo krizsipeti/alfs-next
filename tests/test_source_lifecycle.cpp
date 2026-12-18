@@ -863,9 +863,9 @@ void test_package_job_environment(const fs::path &test_root)
 {
     auto package = make_host_package("test:jobs");
     package.steps.push_back({alfs::core::CommandRole::Build,
-                             {"printf '%s %s %s %s' \"$MAKEFLAGS\" \"$NINJAJOBS\" "
-                              "\"$CMAKE_BUILD_PARALLEL_LEVEL\" \"$CARGO_BUILD_JOBS\" > "
-                              "\"$LFS/jobs\""},
+                             {"printf '%s %s %s %s%s' \"$MAKEFLAGS\" \"$NINJAJOBS\" "
+                              "\"$CMAKE_BUILD_PARALLEL_LEVEL\" \"$CARGO_BUILD_JOBS\" "
+                              "\"${TESTSUITEFLAGS+ set}\" > \"$LFS/jobs\""},
                              false});
     const auto read_jobs = [](const fs::path &root)
     {
@@ -881,7 +881,8 @@ void test_package_job_environment(const fs::path &test_root)
     require(run_plan_with_options(test_root / "jobs-fixed", make_plan(package), fixed),
             "The fixed-jobs package should build");
     require(read_jobs(test_root / "jobs-fixed") == "-j3 3 3 3",
-            "make, ninja, CMake, and Cargo should all get the configured job count");
+            "make, ninja, CMake, and Cargo should all get the configured job count, and "
+            "the lfs user's environment (section 4.4) no TESTSUITEFLAGS");
 
     alfs::runner::BuildOptions adaptive;
     adaptive.allow_file_urls = true; // local fixtures
@@ -1653,7 +1654,10 @@ int main()
     auto chroot_package = make_host_package("test:chroot-package");
     chroot_package.context = alfs::core::ExecContext::ChrootRoot;
     chroot_package.steps.push_back(
-        {alfs::core::CommandRole::Build, {"printf package >> /chroot-order"}, false});
+        {alfs::core::CommandRole::Build,
+         {"printf package >> /chroot-order && "
+          "printf '%s %s' \"$MAKEFLAGS\" \"$TESTSUITEFLAGS\" > /testsuiteflags"},
+         false});
     auto chroot_plan = make_plan(chroot_package);
     chroot_plan.chroot_setup_commands = {"printf setup >> /chroot-order"};
     alfs::runner::BuildOptions chroot_options;
@@ -1670,6 +1674,14 @@ int main()
     chroot_order_file >> chroot_order;
     require(chroot_order == "setuppackage",
             "Chapter 7 setup should execute inside ChrootRoot before its first package");
+    {
+        std::ifstream flags_file(chroot_rootfs / "testsuiteflags");
+        std::string makeflags;
+        std::string testsuiteflags;
+        flags_file >> makeflags >> testsuiteflags;
+        require(makeflags.starts_with("-j") && testsuiteflags == makeflags,
+                "Chroot steps should get TESTSUITEFLAGS with the job count (section 7.4)");
+    }
     std::ifstream chroot_state_file(chroot_root / "logs" / "build-state.json");
     nlohmann::json chroot_state;
     chroot_state_file >> chroot_state;
