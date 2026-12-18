@@ -843,7 +843,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     if (context == core::ExecContext::HostCrossUser && !env_preamble.empty())
         command += "export LFS\n" + env_preamble + "\n";
     command += script;
-    args.push_back("--");
+    args.emplace_back("--");
     if (live_system_ && context == core::ExecContext::ChrootUnprivileged)
         args.insert(args.end(), {"setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"});
     args.insert(args.end(), {"/bin/bash", "--noprofile", "--norc", "-c", std::move(command)});

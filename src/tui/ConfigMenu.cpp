@@ -444,7 +444,7 @@ void ConfigMenu::Session::build_settings_back_menus()
 {
     for (auto &labels : settings_back_labels_)
     {
-        labels.push_back("  [..] Back to settings menu");
+        labels.emplace_back("  [..] Back to settings menu");
     }
     for (std::size_t page_index = 0; page_index < settings_back_labels_.size(); ++page_index)
     {

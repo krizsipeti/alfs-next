@@ -344,7 +344,7 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
         {
             folder = navigation_stacks[book_index].back();
             menu_entries[book_index].push_back({nullptr, 0, false, true});
-            display_labels[book_index].push_back("[..] Back to parent");
+            display_labels[book_index].emplace_back("[..] Back to parent");
         }
         if (folder->is_group())
         {

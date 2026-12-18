@@ -110,8 +110,8 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
     const bool legacy_records = std::ranges::any_of(
         database.packages, [](const auto &entry) { return !entry.second.dependencies_recorded; });
     if (legacy_records)
-        plan.warnings.push_back("Some installed records predate dependency tracking; reverse "
-                                "dependencies of those packages cannot be checked.");
+        plan.warnings.emplace_back("Some installed records predate dependency tracking; reverse "
+                                   "dependencies of those packages cannot be checked.");
 
     // Reverse dependencies: add them (recursive) or report them as blockers.
     for (bool grew = true; grew;)
@@ -159,7 +159,8 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
     {
         if (legacy_records)
         {
-            plan.warnings.push_back("--autoremove skipped: dependency information is incomplete.");
+            plan.warnings.emplace_back(
+                "--autoremove skipped: dependency information is incomplete.");
         }
         else
         {

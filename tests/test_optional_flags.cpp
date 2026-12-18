@@ -196,7 +196,7 @@ int main()
         present_docgen_plan.nodes.emplace(package_id, std::move(node));
         present_docgen_plan.execution_order.push_back(package_id);
     }
-    present_docgen_plan.execution_order.push_back("blfs:gi-docgen");
+    present_docgen_plan.execution_order.emplace_back("blfs:gi-docgen");
     custom.apply(present_docgen_plan);
     for (const std::string package_id : {"blfs:glib2", "blfs:glib2-pass1"})
     {
@@ -204,7 +204,7 @@ int main()
                "meson configure -D documentation=true && ninja");
     }
 
-    optional_plan.execution_order.push_back("blfs:gi-docgen");
+    optional_plan.execution_order.emplace_back("blfs:gi-docgen");
     optional_plan.nodes.at("blfs:glib2").steps[0].commands[0] = "meson setup build";
     custom.apply(optional_plan);
     assert(
@@ -483,7 +483,7 @@ int main()
         sudo_node.book = alfs::core::BookSource::BLFS;
         sudo_node.steps = {
             alfs::core::BuildStep{alfs::core::CommandRole::Build, {"make install"}, false, ""}};
-        config.selected_packages.push_back("blfs:sudo");
+        config.selected_packages.emplace_back("blfs:sudo");
         const auto plan_with_sudo = resolver.resolve({base, xorg_env, libevdev, sudo_node}, config);
         const auto &xorg_with_sudo = plan_with_sudo.nodes.at("blfs:xorg-env");
         assert(xorg_with_sudo.steps.back().commands.front() == "mkdir -p /etc/sudoers.d");

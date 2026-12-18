@@ -96,32 +96,32 @@ std::vector<std::string> format_package_info_lines(const PackageBrowserState &br
     switch (package.context)
     {
     case core::ExecContext::HostCrossUser:
-        lines.push_back("Execution context: HostCrossUser");
+        lines.emplace_back("Execution context: HostCrossUser");
         break;
     case core::ExecContext::ChrootRoot:
-        lines.push_back("Execution context: ChrootRoot");
+        lines.emplace_back("Execution context: ChrootRoot");
         break;
     case core::ExecContext::ChrootUnprivileged:
-        lines.push_back("Execution context: ChrootUnprivileged");
+        lines.emplace_back("Execution context: ChrootUnprivileged");
         break;
     }
     lines.push_back("Estimated build time: " + format_sbu_estimate(package.estimated_sbu) + " SBU");
     lines.push_back("Estimated disk space: " + format_disk_estimate(package.estimated_disk_mb));
 
     if (browser.is_base_package(package))
-        lines.push_back("Selection: [BASE] included by profile");
+        lines.emplace_back("Selection: [BASE] included by profile");
     else if (browser.is_explicitly_selected(package.node_id))
-        lines.push_back("Selection: [X] explicitly selected");
+        lines.emplace_back("Selection: [X] explicitly selected");
     else if (browser.is_implied(package.node_id))
-        lines.push_back("Selection: [DEP] dependency");
+        lines.emplace_back("Selection: [DEP] dependency");
     else
-        lines.push_back("Selection: [ ] not selected");
+        lines.emplace_back("Selection: [ ] not selected");
 
-    lines.push_back("Dependency chains from selected packages:");
+    lines.emplace_back("Dependency chains from selected packages:");
     const auto paths = browser.dependency_paths_to(package.node_id);
     if (paths.empty())
     {
-        lines.push_back("  (none)");
+        lines.emplace_back("  (none)");
     }
     else
     {
@@ -153,7 +153,7 @@ std::vector<std::string> format_package_info_lines(const PackageBrowserState &br
         lines.push_back(std::string(label) + ":");
         if (dependencies.empty())
         {
-            lines.push_back("  (none)");
+            lines.emplace_back("  (none)");
             return;
         }
         for (const std::string &dependency : dependencies)
@@ -162,7 +162,7 @@ std::vector<std::string> format_package_info_lines(const PackageBrowserState &br
             lines.push_back("  " + status.marker + status.label);
         }
     };
-    lines.push_back(
+    lines.emplace_back(
         "Legend: [X] selected  [D] pulled in  [B] base  [ ] not selected  [?] unresolved");
     append_dependency_group("Required", package.dependencies.required, true);
     append_dependency_group("Recommended", package.dependencies.recommended, true);
@@ -174,10 +174,10 @@ std::vector<std::string> format_package_info_lines(const PackageBrowserState &br
     append_dependency_group("Runtime (install afterwards), optional",
                             package.dependencies.runtime_optional, false);
 
-    lines.push_back("Sources and patches:");
+    lines.emplace_back("Sources and patches:");
     if (package.artifacts.empty())
     {
-        lines.push_back("  (none)");
+        lines.emplace_back("  (none)");
     }
     else
     {
@@ -215,11 +215,11 @@ std::vector<std::string> format_member_info_lines(const PackageBrowserState &bro
         "Build order: " + std::to_string(member_index + 1) + " of " +
             std::to_string(members.size()) + " in the group"};
     if (browser.is_member_selected(group, member))
-        lines.push_back("Selection: [X] selected");
+        lines.emplace_back("Selection: [X] selected");
     else if (browser.is_implied(group.node_id))
-        lines.push_back("Selection: [DEP] whole group is a dependency");
+        lines.emplace_back("Selection: [DEP] whole group is a dependency");
     else
-        lines.push_back("Selection: [ ] not selected");
+        lines.emplace_back("Selection: [ ] not selected");
     if (member.artifact_index >= 0 &&
         static_cast<std::size_t>(member.artifact_index) < group.artifacts.size())
     {
@@ -237,9 +237,9 @@ std::vector<std::string> format_member_info_lines(const PackageBrowserState &bro
                     "below are for the whole group (" +
                     format_sbu_estimate(group.estimated_sbu) + " SBU, " +
                     format_disk_estimate(group.estimated_disk_mb) + ").");
-    lines.push_back("Group dependencies (required):");
+    lines.emplace_back("Group dependencies (required):");
     if (group.dependencies.required.empty())
-        lines.push_back("  (none)");
+        lines.emplace_back("  (none)");
     for (const std::string &dependency : group.dependencies.required)
         lines.push_back("  - " + dependency);
     return lines;
