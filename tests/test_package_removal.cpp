@@ -189,7 +189,7 @@ int main()
     assert(load_package_manifests(rootfs, logs).empty());
 
     const InstalledDatabase remaining = load_installed_database(rootfs);
-    assert(remaining.packages.size() == 1 && remaining.packages.count("lfs:base"));
+    assert(remaining.packages.size() == 1 && remaining.packages.contains("lfs:base"));
     nlohmann::json checkpoint;
     std::ifstream(logs / "build-state.json") >> checkpoint;
     assert(checkpoint["packages"].empty());
@@ -292,15 +292,16 @@ int main()
         write_file(sources / "pkg-1.0/configure", "c");
 
         const RootfsSnapshot staged = take_rootfs_snapshot(tree, sources);
-        assert(staged.count("/usr/bin/tool") && staged.count("/proc") &&
-               !staged.count("/proc/1/status") && !staged.count("/run/lock/x") &&
-               !staged.count("/var/lib/alfs/installed.json") && staged.count("/home/user/notes") &&
-               staged.count("/var/log/messages") && !staged.count("/sources/pkg-1.0/configure"));
+        assert(staged.contains("/usr/bin/tool") && staged.contains("/proc") &&
+               !staged.contains("/proc/1/status") && !staged.contains("/run/lock/x") &&
+               !staged.contains("/var/lib/alfs/installed.json") &&
+               staged.contains("/home/user/notes") && staged.contains("/var/log/messages") &&
+               !staged.contains("/sources/pkg-1.0/configure"));
 
         const RootfsSnapshot live = take_rootfs_snapshot(tree, sources, snapshot_scope_for(true));
-        assert(live.count("/usr/bin/tool") && live.count("/home") &&
-               !live.count("/home/user/notes") && !live.count("/var/log/messages") &&
-               live.count("/var/log/kea") && live.count("/var/lib/pkg/state"));
+        assert(live.contains("/usr/bin/tool") && live.contains("/home") &&
+               !live.contains("/home/user/notes") && !live.contains("/var/log/messages") &&
+               live.contains("/var/log/kea") && live.contains("/var/lib/pkg/state"));
         assert(rootfs_used_bytes(tree, sources, snapshot_scope_for(true)) ==
                fs::file_size(tree / "usr/bin/tool") + fs::file_size(tree / "var/lib/pkg/state"));
     }

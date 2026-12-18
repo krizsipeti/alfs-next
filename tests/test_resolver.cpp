@@ -439,7 +439,7 @@ ninja install</userinput></screen>
                               other_mesa, companion_source},
                              cfg);
         assert(glfs_companion_plan.nodes.count("glfs:mesa") == 1);
-        assert(glfs_companion_plan.nodes.count("blfs:mesa") == 0);
+        assert(!glfs_companion_plan.nodes.contains("blfs:mesa"));
         // Outside the glfs profile GLFS candidates are never schedulable.
         DistroConfig slfs_config = cfg;
         slfs_config.profile = "slfs-lfs";
@@ -448,7 +448,7 @@ ninja install</userinput></screen>
                               companion_source},
                              slfs_config);
         assert(slfs_companion_plan.nodes.count("blfs:mesa") == 1);
-        assert(slfs_companion_plan.nodes.count("glfs:mesa") == 0);
+        assert(!slfs_companion_plan.nodes.contains("glfs:mesa"));
     }
     auto slfs_mesa = blfs_mesa;
     slfs_mesa.node_id = "slfs:mesa";
@@ -688,7 +688,7 @@ ninja install</userinput></screen>
         active_config.include_recommended = false;
         const auto inactive_plan =
             active_resolver.resolve({lfs_first, lfs_second, font, shaper}, active_config);
-        assert(inactive_plan.nodes.count("blfs:font-lib-pass1") == 0);
+        assert(!inactive_plan.nodes.contains("blfs:font-lib-pass1"));
         std::filesystem::remove(active_rules);
     }
 
@@ -771,7 +771,7 @@ ninja install</userinput></screen>
         loader.dependencies.recommended.clear();
         const auto broken_plan =
             via_resolver.resolve({lfs_first, lfs_second, pixbuf, loader, svg, viewer}, via_config);
-        assert(broken_plan.nodes.count("blfs:pixbuf-pass1") == 0);
+        assert(!broken_plan.nodes.contains("blfs:pixbuf-pass1"));
         std::filesystem::remove(via_rules);
     }
 
