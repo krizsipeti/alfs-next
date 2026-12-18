@@ -58,4 +58,9 @@ std::int64_t json_int64(const nlohmann::json &object, std::string_view key,
     }
     return fallback;
 }
+
+std::string json_text(const nlohmann::json &value, int indent)
+{
+    return value.dump(indent);
+}
 } // namespace alfs::core

@@ -84,6 +84,7 @@ void test_json_values()
     require(json_int64(object, "huge", 7) == 7, "an unsigned value beyond int64 falls back");
     require(json_int64(object, "list", 7) == 7, "a list is no integer");
     require(json_int64(nlohmann::json(nullptr), "number", 7) == 7, "null is no object");
+    require(alfs::core::json_text(object, 2) == object.dump(2), "json_text is dump(indent)");
 }
 } // namespace
 

@@ -230,8 +230,11 @@ jobs:
           # never execs; at its _exit() TSan would report the parent's threads
           # as leaked and turn the package's exit status into 66.
           TSAN_OPTIONS: second_deadlock_stack=1 report_thread_leaks=0
-          # A check the runner cannot do fails instead of printing [SKIP].
-          ALFS_TEST_REQUIRE_ALL: "1"
+          # A check the runner cannot do fails instead of printing [SKIP]. Not
+          # under TSan: its runtime thread makes the test process
+          # multithreaded, and unshare(CLONE_NEWUSER) refuses such a process,
+          # so the mount-namespace checks have to skip there.
+          ALFS_TEST_REQUIRE_ALL: ${{ matrix.tsan && '' || '1' }}
           CTEST_EXCLUDE: ${{ matrix.ctest_exclude }}
         run: >
           ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 900

@@ -1,5 +1,6 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/ErrnoText.hpp"
+#include "alfs/core/JsonValues.hpp"
 #include "alfs/core/Version.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/Executor.hpp"
@@ -14,7 +15,6 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -298,9 +298,8 @@ void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &roo
         fs::remove_all(staging_dir);
         throw std::runtime_error("Unable to create build metadata for the artifact.");
     }
-    // Streamed rather than through dump(): GCC 16 reported a false
-    // -Warray-bounds on the string adapter of dump() inlined here.
-    metadata_file << std::setw(2) << metadata << '\n';
+    // Not dump() inline: see core::json_text.
+    metadata_file << core::json_text(metadata, 2) << '\n';
     metadata_file.close();
     if (!metadata_file)
     {

@@ -37,4 +37,16 @@ namespace alfs::core
 /// @throws None.
 [[nodiscard]] std::int64_t json_int64(const nlohmann::json &object, std::string_view key,
                                       std::int64_t fallback = 0) noexcept;
+
+/// @brief Serializes JSON with indentation, outside the caller's translation unit.
+///
+/// @details Equivalent to `value.dump(indent)`. GCC 16 reports a false
+/// `-Warray-bounds` on the `shared_ptr` output adapter of `dump()` once it is
+/// inlined into some callers (`ExecutorExport.cpp`); calling this out-of-line
+/// function there keeps the build free of warnings.
+/// @param value JSON value.
+/// @param indent Spaces per level.
+/// @return The serialized text, without a trailing newline.
+/// @throws nlohmann::json::type_error For invalid UTF-8 in a string.
+[[nodiscard]] std::string json_text(const nlohmann::json &value, int indent);
 } // namespace alfs::core

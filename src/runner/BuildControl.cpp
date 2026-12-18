@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <charconv>
 #include <csignal>
@@ -26,10 +27,15 @@ namespace alfs::runner
 
 namespace
 {
+// The handler may run on any thread of the process (the TUI and the job
+// runner have several), and the flags are read on another: a volatile
+// sig_atomic_t is only safe within one thread. Lock-free atomics are both
+// async-signal-safe and safe across threads.
+static_assert(std::atomic<int>::is_always_lock_free);
 /// @brief Set by `SIGINT`; read between packages.
-volatile std::sig_atomic_t stop_flag = 0;
+std::atomic<int> stop_flag = 0;
 /// @brief Set by `SIGUSR1`; read after each package.
-volatile std::sig_atomic_t stop_after_package_flag = 0;
+std::atomic<int> stop_after_package_flag = 0;
 
 /// @brief Records a stop request; `SA_RESETHAND` makes a second `SIGINT` terminate.
 /// @param signal_number Signal received.
