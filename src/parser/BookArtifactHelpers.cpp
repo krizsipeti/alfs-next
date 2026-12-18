@@ -18,7 +18,7 @@ std::string normalize_name(std::string_view text)
     return normalized;
 }
 
-std::string trim_text(std::string text)
+std::string trim_text(const std::string &text)
 {
     const std::size_t first = text.find_first_not_of(" \t\r\n");
     if (first == std::string::npos)

@@ -87,7 +87,7 @@ void visit_book_files(const std::filesystem::path &book_root, const EntityResolv
     std::set<fs::path> visited;
 
     std::function<void(const fs::path &, std::vector<std::string>)> visit =
-        [&](const fs::path &path, std::vector<std::string> menu_path)
+        [&](const fs::path &path, const std::vector<std::string> &menu_path)
     {
         std::error_code ec;
         const fs::path canonical = fs::weakly_canonical(path, ec);

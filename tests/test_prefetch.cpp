@@ -132,8 +132,9 @@ public:
     SingleResponseHttpServer(std::string status_line, std::string body)
         : status_line_(std::move(status_line))
         , body_(std::move(body))
+        , listener_(socket(AF_INET, SOCK_STREAM, 0))
     {
-        listener_ = socket(AF_INET, SOCK_STREAM, 0);
+
         if (listener_ < 0)
             throw std::runtime_error("Unable to create the test HTTP listener.");
 

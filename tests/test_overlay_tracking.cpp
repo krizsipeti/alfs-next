@@ -224,6 +224,7 @@ int main()
 
     // Manifest from the merged paths.
     std::vector<std::pair<std::string, bool>> paths;
+    paths.reserve(merged.size());
     for (const MergedEntry &entry : merged)
         paths.emplace_back(entry.path, entry.preexisting);
     paths.emplace_back("/sources/build/junk", false);

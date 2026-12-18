@@ -99,7 +99,8 @@ bool ConfigMenu::Session::run()
     /// @brief Renders the full-height package browser, settings pages, and modal overlays.
     auto renderer = Renderer(layout_, [this] { return render(); });
     /// @brief Handles global configurator shortcuts before forwarding other events.
-    auto interactive = CatchEvent(renderer, [this](Event event) { return handle_event(event); });
+    auto interactive =
+        CatchEvent(renderer, [this](const Event &event) { return handle_event(event); });
     screen_.Loop(interactive);
     return saved_;
 }
@@ -121,7 +122,7 @@ void ConfigMenu::Session::build_selection_modal()
                                      selection_modal_menu_option);
     /// @brief Applies a modal choice with Space while preserving normal Menu events.
     selection_modal_events_ = CatchEvent(selection_modal_menu,
-                                         [this](Event event)
+                                         [this](const Event &event)
                                          {
                                              if (event != Event::Character(' '))
                                              {

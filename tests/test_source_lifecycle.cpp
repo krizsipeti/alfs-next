@@ -67,9 +67,10 @@ public:
     /// @param responses One response per expected request, in request order.
     /// @throws std::runtime_error If the listener cannot be created or bound.
     explicit ScriptedHttpServer(std::vector<ScriptedResponse> responses)
-        : responses_(std::move(responses))
+        : listener_(socket(AF_INET, SOCK_STREAM, 0))
+        , responses_(std::move(responses))
     {
-        listener_ = socket(AF_INET, SOCK_STREAM, 0);
+
         if (listener_ < 0)
         {
             throw std::runtime_error("Unable to create the test HTTP listener.");

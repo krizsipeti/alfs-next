@@ -53,7 +53,7 @@ Component ConfigMenu::Session::make_package_page(std::size_t book_index)
     auto pkg_menu = Menu(&browser_.display_labels[book_index],
                          &browser_.selected_indexes[book_index], menu_opt);
     auto pkg_menu_events = CatchEvent(pkg_menu,
-                                      [this, book_index](Event event)
+                                      [this, book_index](const Event &event)
                                       {
                                           if (event != Event::Character(' '))
                                           {

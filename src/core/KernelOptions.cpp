@@ -227,6 +227,7 @@ std::string format_kernel_requirements(const std::vector<KernelRequirement> &req
         return "The planned packages ask for no kernel options.\n";
     }
     std::vector<const KernelRequirement *> ordered;
+    ordered.reserve(requirements.size());
     for (const KernelRequirement &requirement : requirements)
     {
         ordered.push_back(&requirement);

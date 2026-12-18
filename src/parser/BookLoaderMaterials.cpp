@@ -562,6 +562,7 @@ std::optional<GroupLoop> detect_group_loop(const std::string &command,
     const auto list_items = [](const GroupedPackageList &list)
     {
         std::vector<GroupLoopItem> items;
+        items.reserve(list.entries.size());
         for (const GroupedPackageEntry &entry : list.entries)
             items.push_back(
                 {entry.path, entry.path, entry.url_path, entry.md5, entry.raw_line, {}});

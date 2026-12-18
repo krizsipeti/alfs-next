@@ -83,7 +83,7 @@ bool exact_short_name(const std::string &name, std::array<char, 11> &short_name)
 /// @throws std::runtime_error If no unique alias is left.
 std::array<char, 11> alias_short_name(const std::string &name, std::set<std::string> &used)
 {
-    const auto clean = [](std::string part)
+    const auto clean = [](const std::string &part)
     {
         std::string result;
         for (char c : part)

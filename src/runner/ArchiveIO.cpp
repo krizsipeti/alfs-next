@@ -360,7 +360,7 @@ void TarWriter::add_data(const std::string &name, std::string_view data, std::ui
     archive_entry_set_size(entry.get(), static_cast<la_int64_t>(data.size()));
     archive_entry_set_mtime(entry.get(), std::time(nullptr), 0);
     Impl::apply_owner(entry.get(), owner);
-    const std::string member = name;
+    const std::string &member = name;
     if (archive_write_header(impl_->writer, entry.get()) < ARCHIVE_WARN ||
         (!data.empty() && archive_write_data(impl_->writer, data.data(), data.size()) < 0) ||
         archive_write_finish_entry(impl_->writer) < ARCHIVE_WARN)
@@ -460,7 +460,7 @@ std::vector<ArchiveMemberInfo> list_archive(const std::filesystem::path &archive
     auto reader = open_reader(archive, false);
     std::vector<ArchiveMemberInfo> members;
     struct archive_entry *entry = nullptr;
-    for (int status; (status = archive_read_next_header(reader.get(), &entry)) != ARCHIVE_EOF;)
+    for (int status = 0; (status = archive_read_next_header(reader.get(), &entry)) != ARCHIVE_EOF;)
     {
         if (status < ARCHIVE_WARN)
             throw std::runtime_error(
@@ -515,7 +515,7 @@ std::optional<std::string> read_archive_member(const std::filesystem::path &arch
 {
     auto reader = open_reader(archive, false);
     struct archive_entry *entry = nullptr;
-    for (int status; (status = archive_read_next_header(reader.get(), &entry)) != ARCHIVE_EOF;)
+    for (int status = 0; (status = archive_read_next_header(reader.get(), &entry)) != ARCHIVE_EOF;)
     {
         if (status < ARCHIVE_WARN)
             throw std::runtime_error(

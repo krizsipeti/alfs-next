@@ -63,6 +63,7 @@ int run_tool(const std::vector<std::string> &args, std::string &output)
         ::dup2(descriptors[1], STDOUT_FILENO);
         ::close(descriptors[1]);
         std::vector<char *> argv;
+        argv.reserve(args.size());
         for (const auto &arg : args)
             argv.push_back(const_cast<char *>(arg.c_str()));
         argv.push_back(nullptr);

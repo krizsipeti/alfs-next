@@ -300,7 +300,7 @@ void test_plan_application()
 void test_script()
 {
     const alfs::test::TempDir directory("alfs-kernel-options");
-    const fs::path tree = directory.path();
+    const fs::path &tree = directory.path();
     // State file: one `SYMBOL=state` line per set symbol; missing means undef.
     write_file(tree / ".config", "ALREADY_MODULE=m\nBUILTIN_DRIVER=y\nPARENT_ON=m\n");
     write_file(tree / "scripts" / "config", R"(#!/bin/bash
@@ -348,7 +348,7 @@ mv .config.new .config
 void test_book_loading()
 {
     const alfs::test::TempDir directory("alfs-kernel-book");
-    const fs::path root = directory.path();
+    const fs::path &root = directory.path();
     write_file(root / "general.ent", "<!ENTITY downloads \"https://downloads.test\">\n");
     write_file(root / "index.xml", R"(<book xmlns:xi="http://www.w3.org/2001/XInclude">
   <xi:include href="net/net.xml"/>

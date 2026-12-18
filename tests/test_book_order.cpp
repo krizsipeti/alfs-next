@@ -1709,6 +1709,7 @@ checksum = "0123456789abcdef"
         const auto units_of = [](const alfs::core::PackageNode &node)
         {
             std::vector<std::string> units;
+            units.reserve(node.steps.size());
             for (const auto &step : node.steps)
                 units.push_back(step.resume_unit);
             return units;

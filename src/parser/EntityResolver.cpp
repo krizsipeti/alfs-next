@@ -57,7 +57,7 @@ bool is_within(const fs::path &path, const fs::path &root)
 /// @param value Text to normalize.
 /// @return The trimmed text.
 /// @throws None.
-std::string trim_ascii(std::string value)
+std::string trim_ascii(const std::string &value)
 {
     const std::size_t first = value.find_first_not_of(" \t\r\n");
     if (first == std::string::npos)
