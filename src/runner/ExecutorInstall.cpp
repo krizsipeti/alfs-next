@@ -393,11 +393,9 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     }
     const auto elapsed_seconds = record_package_metrics(run);
     std::cout << "[OK]    " << node.node_id << " finished in " << elapsed_seconds << "s";
-    if (run.state.contains("peak_rss_kb"))
-    {
-        std::cout << " (peak memory "
-                  << format_memory_kb(run.state["peak_rss_kb"].get<std::int64_t>()) << ")";
-    }
+    // A checkpoint written by hand or by another version may hold anything here.
+    if (const std::int64_t peak_kb = core::json_int64(run.state, "peak_rss_kb", -1); peak_kb >= 0)
+        std::cout << " (peak memory " << format_memory_kb(peak_kb) << ")";
     std::cout << '\n';
     run.state["status"] = "completed";
     persist_node_state(run);

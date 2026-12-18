@@ -1,4 +1,5 @@
 #include "alfs/parser/HostRequirements.hpp"
+#include "alfs/runner/NamespaceJail.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -69,4 +70,23 @@ int main()
     }
     assert(missing_script_rejected);
     remove_book(missing_book);
+
+    // In the sandbox the script reads the host, writes only its own directory,
+    // and has no network.
+    const alfs::test::TempDir home("alfs-host-requirements-home");
+    const std::string sandboxed_script =
+        "#!/bin/bash\nver_check() { :; }\n"
+        "[ -x /bin/sh ] && echo 'OK: host visible'\n"
+        "touch '" +
+        (home / "escaped").string() +
+        "' 2>/dev/null || echo 'OK: host read-only'\n"
+        "touch ./scratch && echo 'OK: workdir writable'\n"
+        "[ \"$(tail -n +3 /proc/net/dev | wc -l)\" -le 1 ] && echo 'OK: no network'\n";
+    const auto sandboxed = alfs::parser::HostRequirements::run_script(
+        sandboxed_script, alfs::runner::bubblewrap_program_path());
+    assert(sandboxed.passed);
+    for (const char *line :
+         {"OK: host visible", "OK: host read-only", "OK: workdir writable", "OK: no network"})
+        assert(sandboxed.output.find(line) != std::string::npos);
+    assert(!std::filesystem::exists(home / "escaped"));
 }

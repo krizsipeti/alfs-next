@@ -1,3 +1,4 @@
+#include "alfs/core/JsonValues.hpp"
 #include "alfs/tui/ScrollWindow.hpp"
 #include "alfs/tui/SummaryView.hpp"
 #include "alfs/tui/Workflow.hpp"
@@ -82,13 +83,13 @@ std::string progress_text(const runner::JobRunner &job)
 {
     const std::optional<nlohmann::json> event =
         job.status().finished() ? std::nullopt : job.last_event("progress");
-    if (!event || event->value("total", 0) == 0)
+    if (!event || core::json_int64(*event, "total") == 0)
     {
         return {};
     }
-    const std::string node = event->value("node_id", std::string{});
-    return " " + std::to_string(event->value("done", 0)) + "/" +
-           std::to_string(event->value("total", 0)) + (node.empty() ? "" : " " + node);
+    const std::string node = core::json_string(*event, "node_id");
+    return " " + std::to_string(core::json_int64(*event, "done")) + "/" +
+           std::to_string(core::json_int64(*event, "total")) + (node.empty() ? "" : " " + node);
 }
 
 /// @brief Counts the final status of every step reported by `step` events.
@@ -100,9 +101,9 @@ std::string summarize_steps(const std::vector<nlohmann::json> &events)
     std::map<std::string, std::string> statuses;
     for (const nlohmann::json &event : events)
     {
-        if (event.value("event", std::string{}) == "step")
+        if (core::json_string(event, "event") == "step")
         {
-            statuses[event.value("id", std::string{})] = event.value("status", std::string{});
+            statuses[core::json_string(event, "id")] = core::json_string(event, "status");
         }
     }
     if (statuses.empty())

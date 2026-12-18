@@ -87,7 +87,8 @@ std::string read_version_check_script(const std::filesystem::path &book_root)
 }
 
 HostRequirementsResult execute_script(const std::string &script,
-                                      const std::filesystem::path &working_directory)
+                                      const std::filesystem::path &working_directory,
+                                      const std::filesystem::path &bubblewrap)
 {
     const auto script_path = working_directory / "version-check.sh";
     {
@@ -100,7 +101,33 @@ HostRequirementsResult execute_script(const std::string &script,
     }
 
     core::SubprocessRequest request;
-    request.argv = {"bash", script_path.string()};
+    if (bubblewrap.empty())
+        request.argv = {"bash", script_path.string()};
+    else
+    {
+        const std::string work = working_directory.string();
+        request.argv = {bubblewrap.string(),
+                        "--unshare-all",
+                        "--die-with-parent",
+                        "--new-session",
+                        "--ro-bind",
+                        "/",
+                        "/",
+                        "--dev",
+                        "/dev",
+                        "--proc",
+                        "/proc",
+                        "--tmpfs",
+                        "/tmp",
+                        "--bind",
+                        work,
+                        work,
+                        "--chdir",
+                        work,
+                        "--",
+                        "/bin/bash",
+                        script_path.string()};
+    }
     request.working_directory = working_directory;
     const core::SubprocessResult run = core::run_subprocess(request);
     HostRequirementsResult result;
@@ -122,13 +149,14 @@ std::string HostRequirements::extract_script(const std::filesystem::path &book_r
     return read_version_check_script(book_root);
 }
 
-HostRequirementsResult HostRequirements::run_script(const std::string &script)
+HostRequirementsResult HostRequirements::run_script(const std::string &script,
+                                                    const std::filesystem::path &bubblewrap)
 {
     if (!script.starts_with("#!/bin/bash") || script.find("ver_check") == std::string::npos)
         throw std::runtime_error(
             "Build plan does not contain a recognized version-check.sh script.");
 
     const TemporaryDirectory temporary_directory;
-    return execute_script(script, temporary_directory.path());
+    return execute_script(script, temporary_directory.path(), bubblewrap);
 }
 } // namespace alfs::parser

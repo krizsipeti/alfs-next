@@ -236,6 +236,29 @@ int main()
                 "writing through an archived symlink is refused");
     }
 
+    // Only tar and zip with built-in filters are read: an lrzip stream would
+    // otherwise run an external `lrzip` on the host, and mtree is no source format.
+    {
+        const fs::path bin = root / "fake-bin";
+        const fs::path marker = root / "external-program-ran";
+        fs::create_directories(bin);
+        write_file(bin / "lrzip", "#!/bin/sh\ntouch '" + marker.string() + "'\ncat >/dev/null\n");
+        fs::permissions(bin / "lrzip", fs::perms::owner_all);
+        const std::string old_path = std::getenv("PATH") != nullptr ? std::getenv("PATH") : "";
+        ::setenv("PATH", (bin.string() + ":" + old_path).c_str(), 1);
+        const fs::path lrzip = root / "source.tar.lrz";
+        write_file(lrzip, std::string("LRZI\0\x06", 6) + std::string(64, '\0'));
+        const bool refused = throws([&] { extract_archive(lrzip, root / "lrz-out"); });
+        ::setenv("PATH", old_path.c_str(), 1);
+        require(refused && !fs::exists(marker), "an lrzip stream must not reach a host program");
+
+        const fs::path mtree = root / "source.mtree";
+        write_file(mtree, "#mtree\n./passwd type=file contents=/etc/passwd\n");
+        require(throws([&] { extract_archive(mtree, root / "mtree-out"); }) &&
+                    !fs::exists(root / "mtree-out" / "passwd"),
+                "an mtree description is no source archive");
+    }
+
     // A file that ends before its recorded size fails with both sizes, and no archive appears.
     // sysfs attributes report 4096 bytes but read shorter, like a file truncated meanwhile.
     for (const fs::path &shrinking :

@@ -87,6 +87,22 @@ void test_summary_view()
                 alfs::tui::scroll_position(0, 13, 10).empty(),
             "position text");
 }
+
+/// @brief Checks that mistyped members of a summary event or history record are ignored.
+/// @throws std::runtime_error If a row is wrong.
+void test_summary_view_with_mistyped_members()
+{
+    const nlohmann::json event = {{"event", "summary"},
+                                  {"title", 42},
+                                  {"items", {{{"label", 7}, {"value", "ok"}}, "not an object"}},
+                                  {"warnings", "not a list"}};
+    const std::vector<std::string> lines = alfs::tui::summary_lines(event);
+    require(lines.size() == 2 + 1 + 2 && lines[0] == "Summary" && lines[2] == "  : ok" &&
+                lines[4] == "Warnings (0)",
+            "mistyped members fall back to their defaults");
+    require(alfs::tui::summary_lines(nlohmann::json("a string")).front() == "Summary",
+            "a record that is no object is shown empty");
+}
 } // namespace
 
 /// @brief Runs the menu layout tests.
@@ -97,6 +113,7 @@ int main()
     {
         test_scroll_window();
         test_summary_view();
+        test_summary_view_with_mistyped_members();
     }
     catch (const std::exception &error)
     {

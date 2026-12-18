@@ -1,5 +1,7 @@
 #include "alfs/tui/SummaryView.hpp"
 
+#include "alfs/core/JsonValues.hpp"
+
 #include <algorithm>
 #include <string>
 #include <utility>
@@ -12,16 +14,26 @@ namespace alfs::tui
 
 std::vector<std::string> summary_lines(const nlohmann::json &event)
 {
-    std::vector<std::string> result = {event.value("title", std::string{"Summary"}), ""};
-    for (const nlohmann::json &item : event.value("items", nlohmann::json::array()))
+    // Read like every event and history record: a mistyped or missing member
+    // gives its default instead of an exception.
+    const nlohmann::json empty = nlohmann::json::array();
+    const auto list = [&event, &empty](std::string_view key) -> const nlohmann::json &
+    {
+        if (!event.is_object())
+            return empty;
+        const auto found = event.find(key);
+        return found != event.end() && found->is_array() ? *found : empty;
+    };
+    std::vector<std::string> result = {core::json_string(event, "title", "Summary"), ""};
+    for (const nlohmann::json &item : list("items"))
     {
         if (item.is_object())
         {
-            result.push_back("  " + item.value("label", std::string{}) + ": " +
-                             item.value("value", std::string{}));
+            result.push_back("  " + core::json_string(item, "label") + ": " +
+                             core::json_string(item, "value"));
         }
     }
-    const nlohmann::json warnings = event.value("warnings", nlohmann::json::array());
+    const nlohmann::json &warnings = list("warnings");
     result.emplace_back("");
     result.push_back("Warnings (" + std::to_string(warnings.size()) + ")");
     std::size_t number = 0;

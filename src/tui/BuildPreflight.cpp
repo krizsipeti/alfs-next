@@ -1,5 +1,7 @@
 #include "alfs/tui/BuildPreflight.hpp"
 
+#include "alfs/core/JsonValues.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -241,10 +243,10 @@ double remaining_disk_mb(const core::BuildPlan &plan, const nlohmann::json &chec
     double total = 0.0;
     for (const std::string &id : plan.execution_order)
     {
-        const bool completed =
-            checkpoint_packages.is_object() && checkpoint_packages.contains(id) &&
-            checkpoint_packages[id].is_object() &&
-            checkpoint_packages[id].value("status", std::string{}) == "completed";
+        const bool completed = checkpoint_packages.is_object() &&
+                               checkpoint_packages.contains(id) &&
+                               checkpoint_packages[id].is_object() &&
+                               core::json_string(checkpoint_packages[id], "status") == "completed";
         if (!completed)
         {
             total += plan.nodes.at(id).estimated_disk_mb;

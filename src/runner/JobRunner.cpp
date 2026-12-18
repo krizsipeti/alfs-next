@@ -1,6 +1,7 @@
 #include "alfs/runner/JobRunner.hpp"
 
 #include "alfs/core/ChildDescriptors.hpp"
+#include "alfs/core/JsonValues.hpp"
 #include "alfs/runner/EventStream.hpp"
 
 #include <algorithm>
@@ -415,7 +416,7 @@ std::optional<nlohmann::json> JobRunner::last_event(std::string_view type) const
     const std::scoped_lock lock(mutex_);
     for (const nlohmann::json &event : std::views::reverse(events_))
     {
-        if (event.value("event", std::string{}) == type)
+        if (core::json_string(event, "event") == type)
         {
             return event;
         }

@@ -74,6 +74,40 @@ struct FileDescriptor
     }
 };
 
+/// @brief Enables the compression filters the books' sources use, all built in.
+///
+/// @details Archives are read on the host, outside the sandbox, so the
+/// reader accepts no more than it needs: `archive_read_support_filter_all`
+/// would also accept lrzip, grzip, lzop and lz4, which libarchive decodes by
+/// running an external host program on the downloaded bytes.
+///
+/// @param reader Reader to configure.
+/// @throws None.
+void enable_source_filters(struct archive *reader)
+{
+    archive_read_support_filter_gzip(reader);
+    archive_read_support_filter_bzip2(reader);
+    archive_read_support_filter_xz(reader);
+    archive_read_support_filter_lzma(reader);
+    archive_read_support_filter_lzip(reader);
+    archive_read_support_filter_zstd(reader);
+    archive_read_support_filter_compress(reader);
+}
+
+/// @brief Enables the archive formats the books' sources use: tar and zip.
+///
+/// @details Not `archive_read_support_format_all`: the 7-Zip, RAR, CAB, LHA,
+/// ISO 9660, XAR, WARC and mtree parsers would only widen what untrusted
+/// downloads can reach on the host.
+///
+/// @param reader Reader to configure.
+/// @throws None.
+void enable_source_formats(struct archive *reader)
+{
+    archive_read_support_format_tar(reader);
+    archive_read_support_format_zip(reader);
+}
+
 /// @brief Copies extracted member data from the reader to the disk writer.
 void copy_member_data(struct archive *reader, struct archive *writer, const std::string &name)
 {
@@ -131,8 +165,8 @@ void extract_archive(const std::filesystem::path &archive, const std::filesystem
         archive_write_disk_new(), archive_write_free);
     if (!reader || !writer)
         throw std::runtime_error("Unable to allocate libarchive handles.");
-    archive_read_support_filter_all(reader.get());
-    archive_read_support_format_all(reader.get());
+    enable_source_filters(reader.get());
+    enable_source_formats(reader.get());
     archive_write_disk_set_options(writer.get(), ARCHIVE_EXTRACT_TIME |
                                                      ARCHIVE_EXTRACT_SECURE_SYMLINKS |
                                                      ARCHIVE_EXTRACT_SECURE_NODOTDOT);
@@ -444,7 +478,11 @@ void TarWriter::close()
 
 namespace
 {
-/// @brief Opens an archive for reading with every filter and format.
+/// @brief Opens an archive for reading with the filters and formats sources use.
+/// @param path Archive to open.
+/// @param raw Whether to read one compressed file (no archive format).
+/// @return Open reader.
+/// @throws std::runtime_error If the archive cannot be opened.
 std::unique_ptr<struct archive, decltype(&archive_read_free)>
 open_reader(const std::filesystem::path &path, bool raw)
 {
@@ -452,11 +490,11 @@ open_reader(const std::filesystem::path &path, bool raw)
                                                                          archive_read_free);
     if (!reader)
         throw std::runtime_error("Unable to allocate a libarchive reader.");
-    archive_read_support_filter_all(reader.get());
+    enable_source_filters(reader.get());
     if (raw)
         archive_read_support_format_raw(reader.get());
     else
-        archive_read_support_format_all(reader.get());
+        enable_source_formats(reader.get());
     if (archive_read_open_filename(reader.get(), path.c_str(), 1 << 16) != ARCHIVE_OK)
         throw std::runtime_error(archive_error(reader.get(), "Unable to open " + path.string()));
     return reader;

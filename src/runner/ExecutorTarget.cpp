@@ -114,7 +114,9 @@ bool Executor::PlanRun::check_host_requirements()
     }
     std::cout << "[CHECK] Running " << plan_.host_requirements_book
               << " host requirements script\n";
-    const auto result = alfs::parser::HostRequirements::run_script(plan_.host_requirements_script);
+    // The script comes from the plan: it may only look at the host, read-only.
+    const auto result = alfs::parser::HostRequirements::run_script(plan_.host_requirements_script,
+                                                                   bubblewrap_program_path());
     std::cout << result.output;
     if (!result.passed)
     {

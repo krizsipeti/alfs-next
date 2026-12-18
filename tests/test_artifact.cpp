@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -64,7 +65,6 @@ int main()
     const auto temp_root = alfs::test::make_temp_dir("alfs-next-artifact");
     const auto rootfs = temp_root / "rootfs";
     const auto output = temp_root / "rootfs.tar.zst";
-    const auto host_check_marker = temp_root / "host-check-ran";
     const std::string long_filename(120, 'x');
     fs::create_directories(rootfs / "etc");
     fs::create_directories(rootfs / "sources");
@@ -120,8 +120,7 @@ int main()
     alfs::core::BuildPlan plan;
     plan.profile = "blfs-mlfs";
     plan.host_requirements_book = "mlfs";
-    plan.host_requirements_script =
-        "#!/bin/bash\nver_check() { :; }\ntouch " + host_check_marker.string() + "\n";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\necho 'OK: host check ran'\n";
     alfs::core::PackageNode package;
     package.node_id = "test:after-host-check";
     package.name = "After host check";
@@ -130,23 +129,43 @@ int main()
         {alfs::core::CommandRole::Build, {"touch \"$LFS/host-check-ran-first\""}, false});
     plan.execution_order.push_back(package.node_id);
     plan.nodes.emplace(package.node_id, package);
-    alfs::runner::Executor executor(options);
-    const bool initial_build_succeeded = executor.execute_plan(plan);
+    // The script runs in a read-only sandbox, so it is seen by its output.
+    const auto run_and_capture =
+        [&plan](const alfs::runner::BuildOptions &build_options, std::string &printed)
+    {
+        std::ostringstream captured;
+        std::streambuf *const previous = std::cout.rdbuf(captured.rdbuf());
+        bool succeeded = false;
+        try
+        {
+            alfs::runner::Executor executor(build_options);
+            succeeded = executor.execute_plan(plan);
+        }
+        catch (...)
+        {
+            std::cout.rdbuf(previous);
+            throw;
+        }
+        std::cout.rdbuf(previous);
+        printed = captured.str();
+        std::cout << printed;
+        return succeeded;
+    };
+    std::string printed;
+    const bool initial_build_succeeded = run_and_capture(options, printed);
     require(initial_build_succeeded, "Initial artifact build should succeed.");
-    require(fs::exists(host_check_marker),
-            "The host requirements script should create its marker.");
+    require(printed.find("OK: host check ran") != std::string::npos,
+            "The host requirements script should run.");
     require(fs::exists(rootfs / "host-check-ran-first"),
             "The package command should run in the target rootfs.");
     require(fs::is_regular_file(output) && fs::file_size(output) > 0,
             "The initial rootfs archive should be created.");
 
-    fs::remove(host_check_marker);
     fs::remove(output);
     options.resume = true;
-    alfs::runner::Executor resumed_executor(options);
-    const bool resumed_build_succeeded = resumed_executor.execute_plan(plan);
+    const bool resumed_build_succeeded = run_and_capture(options, printed);
     require(resumed_build_succeeded, "Resumed artifact build should succeed.");
-    require(!fs::exists(host_check_marker),
+    require(printed.find("OK: host check ran") == std::string::npos,
             "Resume should not rerun the completed host requirements check.");
     require(fs::is_regular_file(output), "Resume should regenerate the rootfs archive.");
 
