@@ -14,6 +14,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -297,7 +298,9 @@ void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &roo
         fs::remove_all(staging_dir);
         throw std::runtime_error("Unable to create build metadata for the artifact.");
     }
-    metadata_file << metadata.dump(2) << '\n';
+    // Streamed rather than through dump(): GCC 16 reported a false
+    // -Warray-bounds on the string adapter of dump() inlined here.
+    metadata_file << std::setw(2) << metadata << '\n';
     metadata_file.close();
     if (!metadata_file)
     {

@@ -6,9 +6,11 @@
 #include <array>
 #include <cctype>
 #include <cerrno>
+#include <initializer_list>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -147,6 +149,23 @@ GitResult run_git(const std::filesystem::path &dir, const std::vector<std::strin
         throw std::runtime_error("Unable to start git.");
     }
     return collect_child(fds[0], pid);
+}
+
+/// @brief Runs `git -C <dir> <args>` for arguments written at the call site.
+///
+/// @details Takes the arguments as views, so a call with string literals
+/// builds no temporary `std::vector<std::string>`: destroying one, inlined
+/// into the caller, made GCC 15 report a false `-Wfree-nonheap-object`.
+/// @param dir Checkout directory.
+/// @param args Git arguments after `-C <dir>`.
+/// @param keep_errors Whether standard error joins the captured output.
+/// @return Exit status and standard output.
+/// @throws std::runtime_error If Git cannot be started.
+GitResult run_git(const std::filesystem::path &dir, std::initializer_list<std::string_view> args,
+                  bool keep_errors = false)
+{
+    const std::vector<std::string> arguments(args.begin(), args.end());
+    return run_git(dir, arguments, keep_errors);
 }
 
 /// @brief Splits text at a separator character.
