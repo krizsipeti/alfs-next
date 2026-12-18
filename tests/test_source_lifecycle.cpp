@@ -176,7 +176,7 @@ private:
         {
             for (const ScriptedResponse &response : responses_)
             {
-                pollfd listener_poll{listener_, POLLIN, 0};
+                pollfd listener_poll{.fd = listener_, .events = POLLIN, .revents = 0};
                 const int ready = poll(&listener_poll, 1, 10000);
                 if (ready <= 0 || (listener_poll.revents & POLLIN) == 0)
                 {
@@ -2087,8 +2087,9 @@ int main()
     create_source_archive(resume_sources, "resume-source", "resume-source.tar.gz", "-czf");
     auto resumable_package = make_host_package("test:resume-existing-source-tree");
     resumable_package.artifacts.push_back({"", "resume-source.tar.gz", "", "", false});
-    alfs::core::BuildStep setup_step{
-        alfs::core::CommandRole::Build, {"touch completed-setup"}, false};
+    alfs::core::BuildStep setup_step{.role = alfs::core::CommandRole::Build,
+                                     .commands = {"touch completed-setup"},
+                                     .allow_failure = false};
     setup_step.resume_unit = "setup";
     resumable_package.steps.push_back(setup_step);
     resumable_package.steps.push_back({alfs::core::CommandRole::Build,
@@ -2151,11 +2152,11 @@ int main()
     auto group_package = make_host_package("test:package-group");
     group_package.artifacts.push_back({"", "group-source.tar.gz", "", "", false});
     alfs::core::BuildStep group_step{
-        alfs::core::CommandRole::Build,
-        {"test ! -d \"$LFS/sources/group-source\" && "
-         "for package in group-source.tar.gz; do tar -xf $package; done && "
-         "test -f group-source/README && rm -rf group-source"},
-        false};
+        .role = alfs::core::CommandRole::Build,
+        .commands = {"test ! -d \"$LFS/sources/group-source\" && "
+                     "for package in group-source.tar.gz; do tar -xf $package; done && "
+                     "test -f group-source/README && rm -rf group-source"},
+        .allow_failure = false};
     group_step.resume_unit = "package:group-source.tar.gz";
     group_package.steps.push_back(group_step);
     const bool group_build_succeeded = run_plan(group_root, group_package);

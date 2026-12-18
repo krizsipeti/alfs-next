@@ -1473,15 +1473,16 @@ EOF</userinput></screen>
   <title>Profile</title>
   <screen><userinput>export LANG=<replaceable>&lt;ll&gt;</replaceable>_<replaceable>&lt;CC&gt;</replaceable>.<replaceable>&lt;charmap&gt;</replaceable><replaceable>&lt;@modifiers&gt;</replaceable></userinput></screen>
 </sect1>)";
-    const auto hungarian = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS, "systemd",
-                                                          "A4", {"full", "hu_HU.UTF-8@euro"})
-                               ->parse_package_xml(i18n_page);
+    const auto hungarian =
+        alfs::parser::make_book_loader(alfs::core::BookSource::BLFS, "systemd", "A4",
+                                       {.set = "full", .locale = "hu_HU.UTF-8@euro"})
+            ->parse_package_xml(i18n_page);
     require(hungarian.has_value() &&
                 commands_of(*hungarian) == std::vector<std::string>{"export LANG=hu_HU.UTF-8@euro"},
             "Locale placeholders must take their parts from the configured locale");
-    const auto c_locale =
-        alfs::parser::make_book_loader(alfs::core::BookSource::BLFS, "systemd", "A4", {"full", "C"})
-            ->parse_package_xml(i18n_page);
+    const auto c_locale = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS, "systemd",
+                                                         "A4", {.set = "full", .locale = "C"})
+                              ->parse_package_xml(i18n_page);
     require(c_locale.has_value() && c_locale->steps.empty() &&
                 c_locale->manual_placeholders ==
                     std::vector<std::string>{"<ll>", "<CC>", "<charmap>", "<@modifiers>"},
@@ -2062,7 +2063,7 @@ localedef -i en_US -f UTF-8 en_US.UTF-8</userinput></screen>
         {
             const auto minimal =
                 alfs::parser::make_book_loader(alfs::core::BookSource::LFS, "systemd", "A4",
-                                               {"minimal", locale})
+                                               {.set = "minimal", .locale = locale})
                     ->parse_package_xml(glibc_page);
             assert(minimal);
             const std::string commands = all_commands(*minimal);

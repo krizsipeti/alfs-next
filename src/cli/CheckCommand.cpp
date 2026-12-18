@@ -44,7 +44,7 @@ Command register_check_command(CLI::App &app)
 {
     auto options = std::make_shared<core::OptionValues>();
     CLI::App *command = add_spec_subcommand(app, core::check_command_spec(), options);
-    return {command, [options] { return run_check(*options); }};
+    return {.subcommand = command, .run = [options] { return run_check(*options); }};
 }
 
 } // namespace alfs::cli

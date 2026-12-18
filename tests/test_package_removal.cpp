@@ -99,7 +99,7 @@ int main()
         return compute_file_sha256(rootfs / path.substr(1));
     };
 
-    PackageManifest liba{"blfs:liba", "h1", {}};
+    PackageManifest liba{.node_id = "blfs:liba", .node_hash = "h1", .files = {}};
     liba.files = {
         {"/usr/lib/liba.so", "file", 1, 0755, 0, 0, sha("/usr/lib/liba.so"), "", false},
         {"/usr/share/a", "dir", 0, 0755, 0, 0, "", "", false},
@@ -107,7 +107,7 @@ int main()
         {"/usr/share/a/edited", "file", 8, 0644, 0, 0, sha("/usr/share/a/edited"), "", false},
         {"/usr/share/shared/file", "file", 6, 0644, 0, 0, sha("/usr/share/shared/file"), "", false},
         {"/etc/shells", "file", 17, 0644, 0, 0, sha("/etc/shells"), "", true}};
-    PackageManifest app{"blfs:app", "h2", {}};
+    PackageManifest app{.node_id = "blfs:app", .node_hash = "h2", .files = {}};
     app.files = {{"/usr/bin/app", "file", 3, 0755, 0, 0, sha("/usr/bin/app"), "", false},
                  {"/usr/share/shared/file", "file", 6, 0644, 0, 0, sha("/usr/share/shared/file"),
                   "", false}};
@@ -204,11 +204,11 @@ int main()
 
     // A store manifest wins over a stale legacy copy, which migration drops.
     {
-        PackageManifest fresh{"blfs:dup", "new", {}};
-        PackageManifest stale{"blfs:dup", "old", {}};
+        PackageManifest fresh{.node_id = "blfs:dup", .node_hash = "new", .files = {}};
+        PackageManifest stale{.node_id = "blfs:dup", .node_hash = "old", .files = {}};
         save_package_manifest(fresh, package_manifest_path(rootfs, "blfs:dup"));
         save_package_manifest(stale, legacy_package_manifest_path(logs, "blfs:dup"));
-        PackageManifest moved{"blfs:moved", "m", {}};
+        PackageManifest moved{.node_id = "blfs:moved", .node_hash = "m", .files = {}};
         save_package_manifest(moved, legacy_package_manifest_path(logs, "blfs:moved"));
         assert(load_package_manifests(rootfs, logs).at("blfs:dup").second.node_hash == "new");
         assert(migrate_legacy_manifests(rootfs, logs) == 1);

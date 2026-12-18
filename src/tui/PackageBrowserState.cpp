@@ -63,19 +63,19 @@ using namespace detail;
 ProfileComponents decompose_profile(std::string_view profile)
 {
     if (profile == "lfs")
-        return {"lfs", "base"};
+        return {.base_system = "lfs", .book_focus = "base"};
     if (profile == "mlfs")
-        return {"mlfs", "base"};
+        return {.base_system = "mlfs", .book_focus = "base"};
     if (profile == "glfs")
-        return {"mlfs", "glfs"};
+        return {.base_system = "mlfs", .book_focus = "glfs"};
     if (profile == "blfs-lfs")
-        return {"lfs", "blfs"};
+        return {.base_system = "lfs", .book_focus = "blfs"};
     if (profile == "blfs-mlfs")
-        return {"mlfs", "blfs"};
+        return {.base_system = "mlfs", .book_focus = "blfs"};
     if (profile == "slfs-lfs")
-        return {"lfs", "slfs"};
+        return {.base_system = "lfs", .book_focus = "slfs"};
     if (profile == "slfs-mlfs")
-        return {"mlfs", "slfs"};
+        return {.base_system = "mlfs", .book_focus = "slfs"};
     throw std::runtime_error("Unsupported profile '" + std::string(profile) + "'.");
 }
 

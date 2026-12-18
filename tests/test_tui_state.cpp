@@ -260,9 +260,13 @@ int main()
     test_revision_picker();
 
     const std::vector<std::pair<std::string, ProfileComponents>> profile_cases = {
-        {"lfs", {"lfs", "base"}},        {"mlfs", {"mlfs", "base"}}, {"blfs-lfs", {"lfs", "blfs"}},
-        {"blfs-mlfs", {"mlfs", "blfs"}}, {"glfs", {"mlfs", "glfs"}}, {"slfs-lfs", {"lfs", "slfs"}},
-        {"slfs-mlfs", {"mlfs", "slfs"}}};
+        {"lfs", {.base_system = "lfs", .book_focus = "base"}},
+        {"mlfs", {.base_system = "mlfs", .book_focus = "base"}},
+        {"blfs-lfs", {.base_system = "lfs", .book_focus = "blfs"}},
+        {"blfs-mlfs", {.base_system = "mlfs", .book_focus = "blfs"}},
+        {"glfs", {.base_system = "mlfs", .book_focus = "glfs"}},
+        {"slfs-lfs", {.base_system = "lfs", .book_focus = "slfs"}},
+        {"slfs-mlfs", {.base_system = "mlfs", .book_focus = "slfs"}}};
     for (const auto &[profile, expected] : profile_cases)
     {
         const ProfileComponents decomposed = decompose_profile(profile);

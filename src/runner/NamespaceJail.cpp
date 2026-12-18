@@ -359,7 +359,7 @@ int wait_for_sandbox(pid_t pid, std::int64_t &peak_rss_kb,
             throw std::runtime_error("waitpid() failed for build sandbox");
         }
         terminate_sandbox_on_stop(pid, stop_sent);
-        const timespec pause{0, interval_ns};
+        const timespec pause{.tv_sec = 0, .tv_nsec = interval_ns};
         (void)::nanosleep(&pause, nullptr);
         interval_ns = std::min(interval_ns * 2, kLongestPollNs);
     }
@@ -926,7 +926,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
             // keeps poll() ready and must still see a stop request.
             terminate_sandbox_on_stop(pid, stop_sent);
             // poll() is never restarted by SA_RESTART, so a stop request is seen here.
-            pollfd readable{output_pipe[0], POLLIN, 0};
+            pollfd readable{.fd = output_pipe[0], .events = POLLIN, .revents = 0};
             const int ready = ::poll(&readable, 1, 200);
             if (ready <= 0)
             {

@@ -223,7 +223,7 @@ private:
     {
         try
         {
-            pollfd listener_poll{listener_, POLLIN, 0};
+            pollfd listener_poll{.fd = listener_, .events = POLLIN, .revents = 0};
             const int ready = poll(&listener_poll, 1, 15000);
             if (ready <= 0 || (listener_poll.revents & POLLIN) == 0)
                 throw std::runtime_error("Timed out waiting for a test HTTP request.");

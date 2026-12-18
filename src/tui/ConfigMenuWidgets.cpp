@@ -67,16 +67,18 @@ DependencyStatus classify_dependency(const PackageBrowserState &browser,
 {
     const core::PackageNode *dependency = browser.resolve_package_reference(reference, &source);
     if (dependency == nullptr)
-        return {"[?] ", reference + " (not buildable here)", ftxui::Color::GrayLight};
+        return {.marker = "[?] ",
+                .label = reference + " (not buildable here)",
+                .color = ftxui::Color::GrayLight};
     const std::string label =
         dependency->node_id + (dependency->name.empty() ? std::string() : "  " + dependency->name);
     if (browser.is_base_package(*dependency))
-        return {"[B] ", label, ftxui::Color::White};
+        return {.marker = "[B] ", .label = label, .color = ftxui::Color::White};
     if (browser.is_explicitly_selected(dependency->node_id))
-        return {"[X] ", label, ftxui::Color::Yellow};
+        return {.marker = "[X] ", .label = label, .color = ftxui::Color::Yellow};
     if (browser.is_implied(dependency->node_id))
-        return {"[D] ", label, ftxui::Color::CyanLight};
-    return {"[ ] ", label, kMcLightCyan};
+        return {.marker = "[D] ", .label = label, .color = ftxui::Color::CyanLight};
+    return {.marker = "[ ] ", .label = label, .color = kMcLightCyan};
 }
 
 /// @brief Builds readable package metadata and dependency details for the info overlay.

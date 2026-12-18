@@ -77,7 +77,7 @@ Command register_fetch_command(CLI::App &app)
 {
     auto options = std::make_shared<core::OptionValues>();
     CLI::App *command = add_spec_subcommand(app, core::fetch_command_spec(), options);
-    return {command, [options] { return run_fetch(*options); }};
+    return {.subcommand = command, .run = [options] { return run_fetch(*options); }};
 }
 
 } // namespace alfs::cli

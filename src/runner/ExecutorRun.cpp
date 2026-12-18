@@ -774,7 +774,8 @@ void Executor::PlanRun::print_dry_run_node(const NodeRun &run) const
         {
             const std::string display_command = detail::effective_command(
                 step, node, command,
-                detail::BuildTestSwitches{effective_test_level_ == "none", {}});
+                detail::BuildTestSwitches{.off = effective_test_level_ == "none",
+                                          .meson_flags = {}});
             const bool kernel_make = run.kernel_node && detail::is_make_command(display_command);
             const bool mrproper = display_command.find("mrproper") != std::string::npos;
             if (kernel_make && !mrproper)

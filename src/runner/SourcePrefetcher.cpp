@@ -311,8 +311,10 @@ PrefetchSummary SourcePrefetcher::prefetch_plan(const core::BuildPlan &plan) con
              index = next_index.fetch_add(1))
         {
             const std::string &filename = order[index];
-            const ArtifactOutcome outcome =
-                stage_artifact({options_, filename, groups.at(filename), &console_mutex});
+            const ArtifactOutcome outcome = stage_artifact({.options = options_,
+                                                            .filename = filename,
+                                                            .group = groups.at(filename),
+                                                            .console_mutex = &console_mutex});
             const std::scoped_lock lock(summary_mutex);
             ++finished;
             if (options_.on_artifact)
@@ -335,6 +337,9 @@ PrefetchSummary SourcePrefetcher::prefetch_plan(const core::BuildPlan &plan) con
 bool SourcePrefetcher::fetch_single_artifact(const core::SourceArtifact &artifact) const
 {
     const ArtifactGroup group{&artifact};
-    return stage_artifact({options_, artifact.filename, group, nullptr}) != ArtifactOutcome::Failed;
+    return stage_artifact({.options = options_,
+                           .filename = artifact.filename,
+                           .group = group,
+                           .console_mutex = nullptr}) != ArtifactOutcome::Failed;
 }
 } // namespace alfs::runner

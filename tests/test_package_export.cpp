@@ -190,11 +190,38 @@ int main()
     manifest.node_id = node.node_id;
     manifest.node_hash = "hash123";
     manifest.files = {
-        TrackedFile{"/usr/bin/demo", "file", 18, 0755, 1000, 1000, "deadbeef", ""},
-        TrackedFile{"/usr/bin/demo-link", "symlink", 0, 0777, 1000, 1000, "", "demo"},
-        TrackedFile{"/usr/share/demo", "dir", 0, 0755, 0, 0, "", ""},
-        TrackedFile{"/usr/share/demo/unreadable", "file", 14, 04110, 1000, 1000,
-                    "4284d5e21e6a78d72014002b7b3273b8fb3bbe3b6920e7776261bc6ee2f7c754", ""}};
+        TrackedFile{.path = "/usr/bin/demo",
+                    .type = "file",
+                    .size = 18,
+                    .mode = 0755,
+                    .uid = 1000,
+                    .gid = 1000,
+                    .sha256 = "deadbeef",
+                    .symlink_target = ""},
+        TrackedFile{.path = "/usr/bin/demo-link",
+                    .type = "symlink",
+                    .size = 0,
+                    .mode = 0777,
+                    .uid = 1000,
+                    .gid = 1000,
+                    .sha256 = "",
+                    .symlink_target = "demo"},
+        TrackedFile{.path = "/usr/share/demo",
+                    .type = "dir",
+                    .size = 0,
+                    .mode = 0755,
+                    .uid = 0,
+                    .gid = 0,
+                    .sha256 = "",
+                    .symlink_target = ""},
+        TrackedFile{.path = "/usr/share/demo/unreadable",
+                    .type = "file",
+                    .size = 14,
+                    .mode = 04110,
+                    .uid = 1000,
+                    .gid = 1000,
+                    .sha256 = "4284d5e21e6a78d72014002b7b3273b8fb3bbe3b6920e7776261bc6ee2f7c754",
+                    .symlink_target = ""}};
 
     // 1. TarZst
     {
@@ -267,7 +294,14 @@ int main()
 
         // A manifest path with ".." is refused.
         PackageManifest escaping = manifest;
-        escaping.files.push_back(TrackedFile{"/usr/../../outside", "file", 1, 0644, 0, 0, "", ""});
+        escaping.files.push_back(TrackedFile{.path = "/usr/../../outside",
+                                             .type = "file",
+                                             .size = 1,
+                                             .mode = 0644,
+                                             .uid = 0,
+                                             .gid = 0,
+                                             .sha256 = "",
+                                             .symlink_target = ""});
         bool refused = false;
         try
         {
@@ -316,8 +350,10 @@ int main()
     chroot_node.book = alfs::core::BookSource::LFS;
     chroot_node.context = alfs::core::ExecContext::ChrootRoot;
     chroot_node.buildable = true;
-    chroot_node.steps = {alfs::core::BuildStep{
-        alfs::core::CommandRole::Install, {"echo hello > /usr/bin/hello"}, false, {}}};
+    chroot_node.steps = {alfs::core::BuildStep{.role = alfs::core::CommandRole::Install,
+                                               .commands = {"echo hello > /usr/bin/hello"},
+                                               .allow_failure = false,
+                                               .resume_unit = {}}};
 
     alfs::core::BuildPlan plan;
     plan.target_arch = "x86_64";

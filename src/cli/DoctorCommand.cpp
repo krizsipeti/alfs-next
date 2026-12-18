@@ -165,7 +165,7 @@ Command register_doctor_command(CLI::App &app)
 {
     auto options = std::make_shared<core::OptionValues>();
     CLI::App *command = add_spec_subcommand(app, core::doctor_command_spec(), options);
-    return {command, [options] { return run_doctor(*options); }};
+    return {.subcommand = command, .run = [options] { return run_doctor(*options); }};
 }
 
 } // namespace alfs::cli

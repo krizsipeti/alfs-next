@@ -62,7 +62,9 @@ CommandSpec demo_spec()
                       .config_key = std::string(alfs::core::kConfigFileKey),
                       .advanced = true};
     OptionSpec target{.name = "target", .type = OptionType::Text, .positional = true};
-    return {"demo", "Demo command", {flag, jobs, mode, list, wipe, book, config, target}};
+    return {.name = "demo",
+            .summary = "Demo command",
+            .options = {flag, jobs, mode, list, wipe, book, config, target}};
 }
 
 /// @brief Checks which arguments are written for which values.

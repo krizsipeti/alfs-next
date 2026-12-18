@@ -56,8 +56,8 @@ void append_direct_pins(std::vector<RevisionTypeEntry> &entries, const RevisionC
     {
         const std::string hash = catalog.head->hash.substr(0, parser::kPinnedHashLength);
         entries.push_back({RevisionAction::Pin,
-                           {"Current checkout (" + catalog.head->hash.substr(0, 7) + ")",
-                            "The commit checked out now, " + catalog.head->date},
+                           {.value = "Current checkout (" + catalog.head->hash.substr(0, 7) + ")",
+                            .description = "The commit checked out now, " + catalog.head->date},
                            hash});
     }
     const auto release = std::ranges::find_if(catalog.tags, [&](const parser::RevisionRef &tag)
@@ -65,8 +65,8 @@ void append_direct_pins(std::vector<RevisionTypeEntry> &entries, const RevisionC
     if (release != catalog.tags.end())
     {
         entries.push_back({RevisionAction::Pin,
-                           {"Latest release tag (" + release->name + ")",
-                            "Newest stable release, tagged " + release->date},
+                           {.value = "Latest release tag (" + release->name + ")",
+                            .description = "Newest stable release, tagged " + release->date},
                            release->name});
     }
     const auto branch = std::ranges::find_if(catalog.branches, [&](const parser::RevisionRef &ref)
@@ -74,7 +74,8 @@ void append_direct_pins(std::vector<RevisionTypeEntry> &entries, const RevisionC
     if (!prominent_branch.empty() && branch != catalog.branches.end())
     {
         entries.push_back({RevisionAction::Pin,
-                           {"Branch " + branch->name, "Branch tip, last commit " + branch->date},
+                           {.value = "Branch " + branch->name,
+                            .description = "Branch tip, last commit " + branch->date},
                            branch->name});
     }
 }
@@ -101,12 +102,13 @@ std::vector<RevisionTypeEntry> revision_type_entries(const RevisionCatalog &cata
 {
     std::vector<RevisionTypeEntry> entries = {
         {RevisionAction::ConfiguredBranch,
-         {"(" + std::string(empty_text) + ")", "No pin: 'fetch' follows the branch tip"},
+         {.value = "(" + std::string(empty_text) + ")",
+          .description = "No pin: 'fetch' follows the branch tip"},
          ""}};
-    const RevisionTypeEntry custom = {
-        RevisionAction::Custom,
-        {std::string(kCustomChoiceLabel), "Type a commit, tag, or branch"},
-        ""};
+    const RevisionTypeEntry custom = {.action = RevisionAction::Custom,
+                                      .row = {.value = std::string(kCustomChoiceLabel),
+                                              .description = "Type a commit, tag, or branch"},
+                                      .value = ""};
     if (!catalog.checkout)
     {
         entries.push_back(custom);
@@ -116,22 +118,26 @@ std::vector<RevisionTypeEntry> revision_type_entries(const RevisionCatalog &cata
     const std::size_t branches =
         listed_refs(catalog.branches, parser::RevisionRefKind::Branch, policy).size();
     const std::size_t tags = listed_refs(catalog.tags, parser::RevisionRefKind::Tag, policy).size();
-    entries.push_back(
-        {RevisionAction::Branches,
-         {"Branch... (" + std::to_string(branches) + ")",
-          count_text(branches, catalog.branches.size(), branches == 1 ? "branch" : "branches")},
-         ""});
-    entries.push_back({RevisionAction::Tags,
-                       {"Tag... (" + std::to_string(tags) + ")",
-                        count_text(tags, catalog.tags.size(), tags == 1 ? "tag" : "tags")},
+    entries.push_back({RevisionAction::Branches,
+                       {.value = "Branch... (" + std::to_string(branches) + ")",
+                        .description = count_text(branches, catalog.branches.size(),
+                                                  branches == 1 ? "branch" : "branches")},
                        ""});
     entries.push_back(
+        {RevisionAction::Tags,
+         {.value = "Tag... (" + std::to_string(tags) + ")",
+          .description = count_text(tags, catalog.tags.size(), tags == 1 ? "tag" : "tags")},
+         ""});
+    entries.push_back(
         {RevisionAction::Commits,
-         {"Commit...", "The latest " + std::to_string(parser::kRevisionPageSize) + " commits"},
+         {.value = "Commit...",
+          .description = "The latest " + std::to_string(parser::kRevisionPageSize) + " commits"},
          ""});
     entries.push_back(custom);
     entries.push_back(
-        {RevisionAction::Fetch, {"Fetch now", "Update refs from origin; checkout stays"}, ""});
+        {RevisionAction::Fetch,
+         {.value = "Fetch now", .description = "Update refs from origin; checkout stays"},
+         ""});
     return entries;
 }
 

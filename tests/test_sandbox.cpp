@@ -133,8 +133,10 @@ int main()
         bool chatty = false;
     };
     for (const StopCase stop_case :
-         {StopCase{false, 500, "20.5171"}, StopCase{true, 500, "20.5172"},
-          StopCase{false, 0, "20.5173"}, StopCase{true, 500, "20.5174", true}})
+         {StopCase{.verbose = false, .delay_ms = 500, .marker = "20.5171"},
+          StopCase{.verbose = true, .delay_ms = 500, .marker = "20.5172"},
+          StopCase{.verbose = false, .delay_ms = 0, .marker = "20.5173"},
+          StopCase{.verbose = true, .delay_ms = 500, .marker = "20.5174", .chatty = true}})
     {
         // A SIGINT sent only to alfs-builder (not its process group) must still end
         // the running package instead of waiting for it to finish. A delay of 0 sends

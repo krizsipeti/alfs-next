@@ -311,8 +311,9 @@ void merge_material_artifacts(std::vector<PackageNode> &nodes,
         bool patch_page;
     };
 
-    for (const MaterialPage page : {MaterialPage{"chapter03/packages.xml", false},
-                                    MaterialPage{"chapter03/patches.xml", true}})
+    for (const MaterialPage page :
+         {MaterialPage{.filename = "chapter03/packages.xml", .patch_page = false},
+          MaterialPage{.filename = "chapter03/patches.xml", .patch_page = true}})
     {
         const std::filesystem::path page_path = book_root / page.filename;
         std::ifstream input(page_path);

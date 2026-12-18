@@ -202,7 +202,7 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
                 }
                 wait_ms = static_cast<int>(remaining.count());
             }
-            pollfd descriptor{pipe_fds[0], POLLIN, 0};
+            pollfd descriptor{.fd = pipe_fds[0], .events = POLLIN, .revents = 0};
             const int ready = ::poll(&descriptor, 1, wait_ms);
             if (ready < 0 && errno == EINTR)
                 continue;

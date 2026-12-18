@@ -238,7 +238,7 @@ Command register_plan_command(CLI::App &app)
 {
     auto options = std::make_shared<core::OptionValues>();
     CLI::App *command = add_spec_subcommand(app, core::plan_command_spec(), options);
-    return {command, [options] { return run_plan(*options); }};
+    return {.subcommand = command, .run = [options] { return run_plan(*options); }};
 }
 
 } // namespace alfs::cli

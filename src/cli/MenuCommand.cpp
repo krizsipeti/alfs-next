@@ -64,7 +64,7 @@ Command register_menu_command(CLI::App &app)
     command->add_option("-c,--config", options->config_path, "Path to distro.toml");
     command->add_flag("--fetch-books", options->fetch_books,
                       "Clone missing XML books before opening menu");
-    return {command, [options] { return run_menu(*options); }};
+    return {.subcommand = command, .run = [options] { return run_menu(*options); }};
 }
 
 } // namespace alfs::cli

@@ -252,7 +252,8 @@ FatImageBuilder::Node &FatImageBuilder::directory_node(const std::string &path)
                                              { return upper(child.name) == upper(part); });
         if (existing == current->children.end())
         {
-            current->children.push_back(Node{part, true, {}, {}});
+            current->children.push_back(
+                Node{.name = part, .directory = true, .source = {}, .children = {}});
             current = &current->children.back();
         }
         else
@@ -304,7 +305,8 @@ void FatImageBuilder::add_file(const std::string &path, const std::filesystem::p
             return;
         }
     }
-    directory.children.push_back(Node{name, false, source, {}});
+    directory.children.push_back(
+        Node{.name = name, .directory = false, .source = source, .children = {}});
 }
 
 /// @brief Formats the FAT32 volume and writes all directories and files.
@@ -354,7 +356,15 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
         std::size_t parent = 0;
     };
     std::vector<Placed> placed;
-    placed.push_back(Placed{&root_, {}, false, 0, 0, 0, std::time(nullptr), {}, 0});
+    placed.push_back(Placed{.node = &root_,
+                            .short_name = {},
+                            .long_name = false,
+                            .cluster = 0,
+                            .clusters = 0,
+                            .size = 0,
+                            .when = std::time(nullptr),
+                            .children = {},
+                            .parent = 0});
     for (std::size_t index = 0; index < placed.size(); ++index)
     {
         std::set<std::string> used;

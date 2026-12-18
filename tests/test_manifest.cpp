@@ -293,8 +293,10 @@ int main()
     host_node.book = alfs::core::BookSource::LFS;
     host_node.context = alfs::core::ExecContext::HostCrossUser;
     host_node.buildable = true;
-    host_node.steps = {
-        alfs::core::BuildStep{alfs::core::CommandRole::Install, {"true"}, false, {}}};
+    host_node.steps = {alfs::core::BuildStep{.role = alfs::core::CommandRole::Install,
+                                             .commands = {"true"},
+                                             .allow_failure = false,
+                                             .resume_unit = {}}};
 
     alfs::core::PackageNode chroot_node;
     chroot_node.node_id = "lfs:chroot-tool";
@@ -303,8 +305,10 @@ int main()
     chroot_node.book = alfs::core::BookSource::LFS;
     chroot_node.context = alfs::core::ExecContext::ChrootRoot;
     chroot_node.buildable = true;
-    chroot_node.steps = {alfs::core::BuildStep{
-        alfs::core::CommandRole::Install, {"echo installed > /installed.txt"}, false, {}}};
+    chroot_node.steps = {alfs::core::BuildStep{.role = alfs::core::CommandRole::Install,
+                                               .commands = {"echo installed > /installed.txt"},
+                                               .allow_failure = false,
+                                               .resume_unit = {}}};
 
     alfs::core::BuildPlan plan;
     plan.profile = "lfs";
@@ -352,13 +356,54 @@ int main()
     PackageManifest old_pkg_manifest;
     old_pkg_manifest.node_id = "lfs:old-pkg";
     old_pkg_manifest.node_hash = "oldhash";
-    old_pkg_manifest.files = {
-        TrackedFile{"/usr/bin/old-link", "symlink", 0, 0777, 0, 0, "", "old-tool"},
-        TrackedFile{"/usr/bin/old-tool", "file", 4, 0755, 0, 0, "abc", ""},
-        TrackedFile{"/usr/bin/shared-bin", "file", 7, 0755, 0, 0, "def", ""},
-        TrackedFile{"/usr/share/old-pkg", "dir", 0, 0755, 0, 0, "", ""},
-        TrackedFile{"/usr/share/old-pkg/data.txt", "file", 5, 0644, 0, 0, "ghi", ""},
-        TrackedFile{"/usr/share/shared-dir", "dir", 0, 0755, 0, 0, "", ""}};
+    old_pkg_manifest.files = {TrackedFile{.path = "/usr/bin/old-link",
+                                          .type = "symlink",
+                                          .size = 0,
+                                          .mode = 0777,
+                                          .uid = 0,
+                                          .gid = 0,
+                                          .sha256 = "",
+                                          .symlink_target = "old-tool"},
+                              TrackedFile{.path = "/usr/bin/old-tool",
+                                          .type = "file",
+                                          .size = 4,
+                                          .mode = 0755,
+                                          .uid = 0,
+                                          .gid = 0,
+                                          .sha256 = "abc",
+                                          .symlink_target = ""},
+                              TrackedFile{.path = "/usr/bin/shared-bin",
+                                          .type = "file",
+                                          .size = 7,
+                                          .mode = 0755,
+                                          .uid = 0,
+                                          .gid = 0,
+                                          .sha256 = "def",
+                                          .symlink_target = ""},
+                              TrackedFile{.path = "/usr/share/old-pkg",
+                                          .type = "dir",
+                                          .size = 0,
+                                          .mode = 0755,
+                                          .uid = 0,
+                                          .gid = 0,
+                                          .sha256 = "",
+                                          .symlink_target = ""},
+                              TrackedFile{.path = "/usr/share/old-pkg/data.txt",
+                                          .type = "file",
+                                          .size = 5,
+                                          .mode = 0644,
+                                          .uid = 0,
+                                          .gid = 0,
+                                          .sha256 = "ghi",
+                                          .symlink_target = ""},
+                              TrackedFile{.path = "/usr/share/shared-dir",
+                                          .type = "dir",
+                                          .size = 0,
+                                          .mode = 0755,
+                                          .uid = 0,
+                                          .gid = 0,
+                                          .sha256 = "",
+                                          .symlink_target = ""}};
 
     const std::size_t removed_count =
         uninstall_package_manifest(old_pkg_manifest, uninstall_rootfs, {"/usr/bin/shared-bin"});
@@ -379,9 +424,15 @@ int main()
         write_text_file(slash_rootfs / "sources" / "pkg.tar", "tar\n");
         PackageManifest slash_manifest;
         slash_manifest.node_id = "lfs:slash";
-        slash_manifest.files = {TrackedFile{"/usr/bin/tool", "file", 4, 0644, 0, 0,
-                                            compute_file_sha256(slash_rootfs / "usr/bin/tool"),
-                                            ""}};
+        slash_manifest.files = {
+            TrackedFile{.path = "/usr/bin/tool",
+                        .type = "file",
+                        .size = 4,
+                        .mode = 0644,
+                        .uid = 0,
+                        .gid = 0,
+                        .sha256 = compute_file_sha256(slash_rootfs / "usr/bin/tool"),
+                        .symlink_target = ""}};
         const fs::path with_slash = fs::path(slash_rootfs.string() + "/");
         assert(uninstall_package_manifest(slash_manifest, with_slash) == 1);
         assert(!fs::exists(slash_rootfs / "usr" / "bin" / "tool"));
@@ -408,11 +459,11 @@ int main()
     pkg_a.book = alfs::core::BookSource::LFS;
     pkg_a.context = alfs::core::ExecContext::ChrootRoot;
     pkg_a.buildable = true;
-    pkg_a.steps = {
-        alfs::core::BuildStep{alfs::core::CommandRole::Install,
-                              {"echo v1 > /usr/bin/v1-only && echo common-a > /usr/bin/common"},
-                              false,
-                              {}}};
+    pkg_a.steps = {alfs::core::BuildStep{
+        .role = alfs::core::CommandRole::Install,
+        .commands = {"echo v1 > /usr/bin/v1-only && echo common-a > /usr/bin/common"},
+        .allow_failure = false,
+        .resume_unit = {}}};
 
     const auto init_test_plan = [](alfs::core::BuildPlan &p)
     {
@@ -439,11 +490,11 @@ int main()
     assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v1-only"));
     assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"));
 
-    pkg_a.steps = {
-        alfs::core::BuildStep{alfs::core::CommandRole::Install,
-                              {"echo v2 > /usr/bin/v2-only && echo common-a > /usr/bin/common"},
-                              false,
-                              {}}};
+    pkg_a.steps = {alfs::core::BuildStep{
+        .role = alfs::core::CommandRole::Install,
+        .commands = {"echo v2 > /usr/bin/v2-only && echo common-a > /usr/bin/common"},
+        .allow_failure = false,
+        .resume_unit = {}}};
     alfs::core::BuildPlan plan_a2;
     init_test_plan(plan_a2);
     plan_a2.nodes[pkg_a.node_id] = pkg_a;
@@ -466,11 +517,11 @@ int main()
 
     // A failed full rebuild keeps the previous install: its files stay in place
     // during the build (a rebuilt tool can still run) and after the failure.
-    pkg_a.steps = {
-        alfs::core::BuildStep{alfs::core::CommandRole::Install,
-                              {"test -f /usr/bin/v2-only && echo v3 > /usr/bin/v3-only && false"},
-                              false,
-                              {}}};
+    pkg_a.steps = {alfs::core::BuildStep{
+        .role = alfs::core::CommandRole::Install,
+        .commands = {"test -f /usr/bin/v2-only && echo v3 > /usr/bin/v3-only && false"},
+        .allow_failure = false,
+        .resume_unit = {}}};
     alfs::core::BuildPlan plan_a3;
     init_test_plan(plan_a3);
     plan_a3.nodes[pkg_a.node_id] = pkg_a;
@@ -501,11 +552,11 @@ int main()
                         fs::file_time_type::clock::now() - std::chrono::hours(24 * 365));
     const auto preserved_mtime = fs::last_write_time(rebuild_rootfs / "usr" / "bin" / "v2-only");
     pkg_a.steps = {alfs::core::BuildStep{
-        alfs::core::CommandRole::Install,
-        {"cp -p /usr/bin/v2-only /tmp/v2-only && rm /usr/bin/v2-only && "
-         "cp -p /tmp/v2-only /usr/bin/v2-only && echo common-a > /usr/bin/common"},
-        false,
-        {}}};
+        .role = alfs::core::CommandRole::Install,
+        .commands = {"cp -p /usr/bin/v2-only /tmp/v2-only && rm /usr/bin/v2-only && "
+                     "cp -p /tmp/v2-only /usr/bin/v2-only && echo common-a > /usr/bin/common"},
+        .allow_failure = false,
+        .resume_unit = {}}};
     alfs::core::BuildPlan plan_a4;
     init_test_plan(plan_a4);
     plan_a4.nodes[pkg_a.node_id] = pkg_a;
@@ -536,20 +587,26 @@ int main()
     PackageManifest pkg_a_with_usr_aliases =
         load_package_manifest(package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
     for (const std::string path : {"/bin", "/lib", "/lib64", "/sbin"})
-        pkg_a_with_usr_aliases.files.push_back(
-            TrackedFile{path, "symlink", 0, 0777, 0, 0, "", "usr"});
+        pkg_a_with_usr_aliases.files.push_back(TrackedFile{.path = path,
+                                                           .type = "symlink",
+                                                           .size = 0,
+                                                           .mode = 0777,
+                                                           .uid = 0,
+                                                           .gid = 0,
+                                                           .sha256 = "",
+                                                           .symlink_target = "usr"});
     save_package_manifest(pkg_a_with_usr_aliases,
                           package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
 
     pkg_b.steps = {alfs::core::BuildStep{
-        alfs::core::CommandRole::Install,
-        {"echo ready > /root/aliases-ready; "
-         // Bounded busy wait: the test chroot only has bash (no sleep).
-         "_alfs_wait=0; while [ ! -e /root/aliases-continue ] && "
-         "[ $_alfs_wait -lt 5000000 ]; do _alfs_wait=$((_alfs_wait + 1)); done; "
-         "echo common-b > /usr/bin/common"},
-        false,
-        {}}};
+        .role = alfs::core::CommandRole::Install,
+        .commands = {"echo ready > /root/aliases-ready; "
+                     // Bounded busy wait: the test chroot only has bash (no sleep).
+                     "_alfs_wait=0; while [ ! -e /root/aliases-continue ] && "
+                     "[ $_alfs_wait -lt 5000000 ]; do _alfs_wait=$((_alfs_wait + 1)); done; "
+                     "echo common-b > /usr/bin/common"},
+        .allow_failure = false,
+        .resume_unit = {}}};
     alfs::core::BuildPlan plan_b;
     init_test_plan(plan_b);
     plan_b.nodes[pkg_b.node_id] = pkg_b;

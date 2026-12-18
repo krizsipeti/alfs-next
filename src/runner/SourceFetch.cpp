@@ -228,7 +228,12 @@ SourceFetchResult fetch_source_file(const std::string &filename, const ArtifactG
                                     const SourceFetchOptions &options,
                                     const SourceFetchHooks &hooks, std::string_view tag)
 {
-    const FetchContext context{filename, group, part_path, options, hooks, tag};
+    const FetchContext context{.filename = filename,
+                               .group = group,
+                               .part_path = part_path,
+                               .options = options,
+                               .hooks = hooks,
+                               .tag = tag};
     SourceFetchResult result;
     const std::string url = group_url(group);
     if (url.empty())

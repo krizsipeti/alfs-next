@@ -120,9 +120,14 @@ int main()
     BuildPlan optional_plan;
     PackageNode main_node;
     main_node.node_id = "blfs:glib2";
-    main_node.steps.push_back(
-        BuildStep{CommandRole::Configure, {"meson setup --prefix=/usr .."}, false, {}});
-    main_node.steps.push_back(BuildStep{CommandRole::Build, {"meson setup embedded"}, false, {}});
+    main_node.steps.push_back(BuildStep{.role = CommandRole::Configure,
+                                        .commands = {"meson setup --prefix=/usr .."},
+                                        .allow_failure = false,
+                                        .resume_unit = {}});
+    main_node.steps.push_back(BuildStep{.role = CommandRole::Build,
+                                        .commands = {"meson setup embedded"},
+                                        .allow_failure = false,
+                                        .resume_unit = {}});
     PackageNode pass_one = main_node;
     pass_one.node_id = "blfs:glib2-pass1";
     optional_plan.nodes.emplace(main_node.node_id, main_node);
@@ -146,12 +151,12 @@ int main()
     BuildPlan continuation_plan;
     PackageNode continuation_node;
     continuation_node.node_id = "blfs:glib2";
-    continuation_node.steps.push_back(BuildStep{CommandRole::Configure,
-                                                {"meson setup gi-build \\\n"
-                                                 "                --prefix=/usr \\\n"
-                                                 "                --buildtype=release"},
-                                                false,
-                                                {}});
+    continuation_node.steps.push_back(BuildStep{.role = CommandRole::Configure,
+                                                .commands = {"meson setup gi-build \\\n"
+                                                             "                --prefix=/usr \\\n"
+                                                             "                --buildtype=release"},
+                                                .allow_failure = false,
+                                                .resume_unit = {}});
     continuation_plan.nodes.emplace(continuation_node.node_id, continuation_node);
     continuation_plan.execution_order = {continuation_node.node_id};
     custom.apply(continuation_plan);
@@ -165,12 +170,16 @@ int main()
     {
         PackageNode node;
         node.node_id = package_id;
-        node.steps.push_back(BuildStep{CommandRole::Configure,
-                                       {"meson setup .. --prefix=/usr -D introspection=disabled"},
-                                       false,
-                                       {}});
-        node.steps.push_back(BuildStep{
-            CommandRole::Build, {"meson configure -D documentation=true && ninja"}, false, {}});
+        node.steps.push_back(
+            BuildStep{.role = CommandRole::Configure,
+                      .commands = {"meson setup .. --prefix=/usr -D introspection=disabled"},
+                      .allow_failure = false,
+                      .resume_unit = {}});
+        node.steps.push_back(
+            BuildStep{.role = CommandRole::Build,
+                      .commands = {"meson configure -D documentation=true && ninja"},
+                      .allow_failure = false,
+                      .resume_unit = {}});
         missing_docgen_plan.nodes.emplace(package_id, std::move(node));
         missing_docgen_plan.execution_order.push_back(package_id);
     }
@@ -187,12 +196,16 @@ int main()
     {
         PackageNode node;
         node.node_id = package_id;
-        node.steps.push_back(BuildStep{CommandRole::Configure,
-                                       {"meson setup .. --prefix=/usr -D introspection=disabled"},
-                                       false,
-                                       {}});
-        node.steps.push_back(BuildStep{
-            CommandRole::Build, {"meson configure -D documentation=true && ninja"}, false, {}});
+        node.steps.push_back(
+            BuildStep{.role = CommandRole::Configure,
+                      .commands = {"meson setup .. --prefix=/usr -D introspection=disabled"},
+                      .allow_failure = false,
+                      .resume_unit = {}});
+        node.steps.push_back(
+            BuildStep{.role = CommandRole::Build,
+                      .commands = {"meson configure -D documentation=true && ninja"},
+                      .allow_failure = false,
+                      .resume_unit = {}});
         present_docgen_plan.nodes.emplace(package_id, std::move(node));
         present_docgen_plan.execution_order.push_back(package_id);
     }
@@ -231,14 +244,19 @@ int main()
         target.node_id = "lfs:target";
         target.xml_id = "target";
         target.dependencies.required = {"before"};
-        target.steps.push_back(
-            BuildStep{CommandRole::Configure, {"meson setup target"}, false, {}});
+        target.steps.push_back(BuildStep{.role = CommandRole::Configure,
+                                         .commands = {"meson setup target"},
+                                         .allow_failure = false,
+                                         .resume_unit = {}});
         PackageNode before;
         before.node_id = "lfs:before";
         before.xml_id = "before";
         before.dependencies.required = {"target"};
-        before.steps.push_back(BuildStep{
-            CommandRole::Configure, {"meson setup primary", "meson setup embedded"}, false, {}});
+        before.steps.push_back(
+            BuildStep{.role = CommandRole::Configure,
+                      .commands = {"meson setup primary", "meson setup embedded"},
+                      .allow_failure = false,
+                      .resume_unit = {}});
         DistroConfig config;
         config.selected_packages = {"lfs:target"};
         alfs::parser::DependencyResolver resolver;
@@ -263,22 +281,26 @@ int main()
     // The heredoc command is one literal split over two lines, not a missing comma.
     // NOLINTBEGIN(bugprone-suspicious-missing-comma)
     chroot_node.steps.push_back(BuildStep{
-        CommandRole::Build,
-        {"meson setup build --prefix=/usr", "meson setup already --wrap-mode=default",
-         "meson configure -Dintrospection=enabled", "cmake -B build -G Ninja",
-         "cmake --build build && cmake --install build", "echo cmake_minimum_required",
-         "cmake --preset release", "cmake -DMODE=x -P setup.cmake", "cmake --workflow --preset ci",
-         "which cmake && echo has-cmake", "command -v cmake >/dev/null",
-         "# cmake -B commented\necho 'meson setup quoted' \"cmake -B quoted\"",
-         "cat > notes << 'EOF-1'\ncmake -B in-heredoc\nmeson setup in-heredoc\nEOF-1\n"
-         "CC=gcc cmake -B after-heredoc"},
-        false,
-        {}});
+        .role = CommandRole::Build,
+        .commands = {"meson setup build --prefix=/usr", "meson setup already --wrap-mode=default",
+                     "meson configure -Dintrospection=enabled", "cmake -B build -G Ninja",
+                     "cmake --build build && cmake --install build", "echo cmake_minimum_required",
+                     "cmake --preset release", "cmake -DMODE=x -P setup.cmake",
+                     "cmake --workflow --preset ci", "which cmake && echo has-cmake",
+                     "command -v cmake >/dev/null",
+                     "# cmake -B commented\necho 'meson setup quoted' \"cmake -B quoted\"",
+                     "cat > notes << 'EOF-1'\ncmake -B in-heredoc\nmeson setup in-heredoc\nEOF-1\n"
+                     "CC=gcc cmake -B after-heredoc"},
+        .allow_failure = false,
+        .resume_unit = {}});
     // NOLINTEND(bugprone-suspicious-missing-comma)
     PackageNode host_node;
     host_node.node_id = "lfs:host-meson";
     host_node.context = ExecContext::HostCrossUser;
-    host_node.steps.push_back(BuildStep{CommandRole::Build, {"meson setup host-build"}, false, {}});
+    host_node.steps.push_back(BuildStep{.role = CommandRole::Build,
+                                        .commands = {"meson setup host-build"},
+                                        .allow_failure = false,
+                                        .resume_unit = {}});
     executor_plan.nodes.emplace(chroot_node.node_id, chroot_node);
     executor_plan.nodes.emplace(host_node.node_id, host_node);
     executor_plan.execution_order = {chroot_node.node_id, host_node.node_id};
@@ -362,11 +384,11 @@ int main()
         BuildPlan mixed_plan;
         PackageNode mixed;
         mixed.node_id = "blfs:mixed";
-        mixed.steps.push_back(BuildStep{CommandRole::Configure,
-                                        {"(cd bundled && ./configure --prefix=/usr)\n"
-                                         "cmake -B build -DCMAKE_INSTALL_PREFIX=/usr"},
-                                        false,
-                                        {}});
+        mixed.steps.push_back(BuildStep{.role = CommandRole::Configure,
+                                        .commands = {"(cd bundled && ./configure --prefix=/usr)\n"
+                                                     "cmake -B build -DCMAKE_INSTALL_PREFIX=/usr"},
+                                        .allow_failure = false,
+                                        .resume_unit = {}});
         mixed_plan.nodes.emplace(mixed.node_id, mixed);
         mixed_plan.execution_order = {mixed.node_id};
         OptionalFlagRules::load_from_file(cmake_only_path).apply(mixed_plan);
@@ -481,8 +503,10 @@ int main()
         sudo_node.node_id = "blfs:sudo";
         sudo_node.xml_id = "sudo";
         sudo_node.book = alfs::core::BookSource::BLFS;
-        sudo_node.steps = {
-            alfs::core::BuildStep{alfs::core::CommandRole::Build, {"make install"}, false, ""}};
+        sudo_node.steps = {alfs::core::BuildStep{.role = alfs::core::CommandRole::Build,
+                                                 .commands = {"make install"},
+                                                 .allow_failure = false,
+                                                 .resume_unit = ""}};
         config.selected_packages.emplace_back("blfs:sudo");
         const auto plan_with_sudo = resolver.resolve({base, xorg_env, libevdev, sudo_node}, config);
         const auto &xorg_with_sudo = plan_with_sudo.nodes.at("blfs:xorg-env");

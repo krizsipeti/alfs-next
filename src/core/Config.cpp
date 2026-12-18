@@ -810,7 +810,7 @@ OptimizationFlags DistroConfig::effective_optimization_flags() const
     }
     if (optimize_preset == "custom")
     {
-        return {cflags, cxxflags, ldflags, rustflags};
+        return {.cflags = cflags, .cxxflags = cxxflags, .ldflags = ldflags, .rustflags = rustflags};
     }
     throw std::runtime_error("Unsupported optimization preset '" + optimize_preset +
                              "'; expected none, safe, native, or custom.");
