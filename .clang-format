@@ -12,6 +12,7 @@ BreakBeforeBraces: Allman
 NamespaceIndentation: None
 FixNamespaceComments: true
 CompactNamespaces: false
+QualifierAlignment: Left
 PointerAlignment: Right
 ReferenceAlignment: Pointer
 AccessModifierOffset: -4

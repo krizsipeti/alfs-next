@@ -527,7 +527,7 @@ int main()
     plan_a3.nodes[pkg_a.node_id] = pkg_a;
     plan_a3.execution_order = {pkg_a.node_id};
     {
-        std::ostringstream quiet_err;
+        const std::ostringstream quiet_err;
         std::streambuf *saved_err = std::cerr.rdbuf(quiet_err.rdbuf());
         const bool failed_rebuild_ok = Executor(rebuild_opts).execute_plan(plan_a3);
         std::cerr.rdbuf(saved_err);
@@ -637,7 +637,7 @@ int main()
             write_text_file(proceed, "continue\n");
         });
 
-    std::ostringstream captured_cerr;
+    const std::ostringstream captured_cerr;
     std::streambuf *old_cerr = std::cerr.rdbuf(captured_cerr.rdbuf());
     // This scenario changes the rootfs from the host while the package runs
     // (usr-merge aliases appear mid-build). Only snapshot tracking can observe

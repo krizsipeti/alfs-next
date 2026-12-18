@@ -104,7 +104,7 @@ alfs::runner::BuildOptions make_options(const std::filesystem::path &directory)
 std::pair<bool, std::string> run_build(const alfs::runner::BuildOptions &options,
                                        const alfs::core::BuildPlan &plan)
 {
-    std::ostringstream captured;
+    const std::ostringstream captured;
     std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
     bool succeeded = false;
     try
@@ -138,7 +138,7 @@ void require_status(const std::string &output, const std::string &status,
 /// @brief Checks stable hashes and skipping unchanged nodes in a regenerated plan.
 void test_regenerated_plan_skips_unchanged_nodes()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
     auto plan = make_plan({{"test:first", "printf first >> \"$LFS/build-log\""},
                            {"test:second", "printf second >> \"$LFS/build-log\""}});
@@ -184,7 +184,7 @@ void test_regenerated_plan_skips_unchanged_nodes()
 /// @brief Checks rebuilding a changed package and inserting a new plan node.
 void test_changed_and_inserted_nodes_rebuild_correctly()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
     auto original = make_plan({{"test:first", "printf first >> \"$LFS/build-log\""},
                                {"test:consumer", "printf consumer >> \"$LFS/build-log\""},
@@ -221,7 +221,7 @@ void test_changed_and_inserted_nodes_rebuild_correctly()
 /// @brief Checks that dependency cascading is enabled by default and can be disabled.
 void test_cascade_can_be_disabled()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
     auto plan = make_plan({{"test:first", "printf first >> \"$LFS/build-log\""},
                            {"test:second", "printf second >> \"$LFS/build-log\""},
@@ -258,7 +258,7 @@ void test_cascade_can_be_disabled()
 /// @throws std::runtime_error If the unchanged package is not skipped or later work fails.
 void test_resume_skips_missing_source_artifacts()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
     options.cache_dir = temporary.path / "source-cache";
     const std::filesystem::path source_fixture = temporary.path / "resume-source.txt";
@@ -296,7 +296,7 @@ void test_resume_skips_missing_source_artifacts()
 /// @brief Checks that enabling package tests causes the package to run again.
 void test_enabling_tests_rebuilds_completed_node()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
     auto plan = make_plan({{"test:tests", "touch \"$LFS/test-suite-ran\""}});
     auto &node = plan.nodes.at("test:tests");
@@ -318,7 +318,7 @@ void test_enabling_tests_rebuilds_completed_node()
 /// @brief Checks retry behavior beginning at a failed grouped-recipe subpackage.
 void test_grouped_recipe_retries_failed_suffix()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
     std::ofstream fail_marker(options.rootfs_dir / "fail-once");
     fail_marker << "fail exactly once\n";
@@ -382,7 +382,7 @@ void test_grouped_recipe_retries_failed_suffix()
          false,
          "package:one"}};
 
-    TemporaryDirectory cascade_temp;
+    const TemporaryDirectory cascade_temp;
     auto cascade_opts = make_options(cascade_temp.path);
     require(run_build(cascade_opts, cascade_plan).first,
             "Initial grouped cascade plan should pass");
@@ -399,7 +399,7 @@ void test_grouped_recipe_retries_failed_suffix()
 /// @brief Stops before a selected node and resumes the remaining plan later.
 void test_breakpoint_resumes_from_checkpoint()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
     const auto plan = make_plan({{"test:first", "printf first >> \"$LFS/build-log\""},
                                  {"test:second", "printf second >> \"$LFS/build-log\""},

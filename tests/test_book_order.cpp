@@ -488,7 +488,7 @@ int main()
     assert(toolchain_node != lfs_nodes.end() && toolchain_node->buildable);
     assert(toolchain_node->context == alfs::core::ExecContext::HostCrossUser);
 
-    alfs::core::DistroConfig lfs_config;
+    const alfs::core::DistroConfig lfs_config;
     const auto lfs_plan = alfs::parser::DependencyResolver().resolve(lfs_nodes, lfs_config);
     auto plan_position = [&](const std::string &node_id)
     {
@@ -1003,7 +1003,7 @@ exit</userinput></screen>
     alfs::core::DistroConfig config;
     config.profile = "glfs";
     config.selected_packages = {"glfs:consumer"};
-    alfs::parser::DependencyResolver resolver;
+    const alfs::parser::DependencyResolver resolver;
     auto resolver_nodes = glfs_nodes;
     resolver_nodes.push_back(base);
     const auto plan = resolver.resolve(resolver_nodes, config);

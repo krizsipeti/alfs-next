@@ -291,8 +291,8 @@ ftxui::Element mc_menu_entry(const ftxui::EntryState &state)
 ftxui::Element mc_book_tab(const ftxui::EntryState &state)
 {
     using namespace ftxui;
-    Element label = hbox({text(state.label.substr(0, 1)) | color(Color::Yellow) | bold,
-                          text(state.label.substr(1))});
+    const Element label = hbox({text(state.label.substr(0, 1)) | color(Color::Yellow) | bold,
+                                text(state.label.substr(1))});
     if (state.focused)
         return hbox({text("["), label, text("]")}) | bgcolor(kMcBlue) | color(Color::Yellow) | bold;
     if (state.active)
@@ -482,7 +482,7 @@ ftxui::ButtonOption mc_action_button_option()
     option.transform = [](const ftxui::EntryState &state)
     {
         using namespace ftxui;
-        Element button = text(" " + state.label + " ");
+        const Element button = text(" " + state.label + " ");
         if (state.focused)
             return button | bgcolor(kMcCyan) | color(Color::Black) | bold;
         return button | bgcolor(kMcInput) | color(Color::White);

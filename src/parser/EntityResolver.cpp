@@ -531,7 +531,7 @@ public:
         auto [entry, inserted] = files_.try_emplace(path.native());
         if (inserted && fs::exists(path) && fs::is_regular_file(path))
         {
-            std::ifstream input(path);
+            const std::ifstream input(path);
             std::stringstream buffer;
             buffer << input.rdbuf();
             entry->second = Statement::parse(buffer.str(), path.parent_path());
@@ -772,7 +772,8 @@ void EntityResolver::load_ent_file(const std::filesystem::path &ent_path, ParseM
         {
         }
         ~PopOnExit() { files.pop_back(); }
-    } pop_on_exit(loading_files_);
+    };
+    const PopOnExit pop_on_exit(loading_files_);
     execute_statements(*statements, mode);
     if (memoizable && entities_.empty())
     {

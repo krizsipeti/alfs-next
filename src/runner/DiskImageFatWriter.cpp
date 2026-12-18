@@ -424,7 +424,7 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
                                  std::to_string(size_bytes / (std::uint64_t{1024} * 1024)) +
                                  " MiB.");
 
-    File file = open_image(image, true);
+    const File file = open_image(image, true);
     const auto cluster_offset = [&](std::uint64_t cluster)
     {
         return offset_bytes + (data_start + (cluster - 2) * sectors_per_cluster) * sector;

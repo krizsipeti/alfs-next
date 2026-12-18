@@ -108,10 +108,10 @@ int open_owned_file_for_reading(const std::filesystem::path &path)
 
 void extract_archive(const std::filesystem::path &archive, const std::filesystem::path &destination)
 {
-    std::unique_ptr<struct archive, decltype(&archive_read_free)> reader(archive_read_new(),
-                                                                         archive_read_free);
-    std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(archive_write_disk_new(),
-                                                                          archive_write_free);
+    const std::unique_ptr<struct archive, decltype(&archive_read_free)> reader(archive_read_new(),
+                                                                               archive_read_free);
+    const std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(
+        archive_write_disk_new(), archive_write_free);
     if (!reader || !writer)
         throw std::runtime_error("Unable to allocate libarchive handles.");
     archive_read_support_filter_all(reader.get());
@@ -160,7 +160,7 @@ void extract_archive(const std::filesystem::path &archive, const std::filesystem
 void read_file_chunks(const std::filesystem::path &path,
                       const std::function<void(const char *, std::size_t)> &consume)
 {
-    FileDescriptor file{open_owned_file_for_reading(path)};
+    const FileDescriptor file{open_owned_file_for_reading(path)};
     std::vector<char> buffer(1 << 16);
     for (;;)
     {
@@ -318,8 +318,8 @@ TarWriter::~TarWriter() = default;
 void TarWriter::add_path(const std::filesystem::path &source, const std::string &name,
                          const ArchiveEntryOwner &owner, std::optional<std::uint32_t> mode)
 {
-    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(),
-                                                                               archive_entry_free);
+    const std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(
+        archive_entry_new(), archive_entry_free);
     archive_entry_copy_sourcepath(entry.get(), source.c_str());
     // Regular files are opened here so that files without owner-read
     // permission (rootless builds) still have their xattrs read.
@@ -353,8 +353,8 @@ void TarWriter::add_path(const std::filesystem::path &source, const std::string 
 void TarWriter::add_data(const std::string &name, std::string_view data, std::uint32_t mode,
                          const ArchiveEntryOwner &owner)
 {
-    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(),
-                                                                               archive_entry_free);
+    const std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(
+        archive_entry_new(), archive_entry_free);
     archive_entry_copy_pathname(entry.get(), name.c_str());
     archive_entry_set_filetype(entry.get(), AE_IFREG);
     archive_entry_set_perm(entry.get(), static_cast<mode_t>(mode & 07777));
@@ -552,8 +552,8 @@ std::vector<std::string> missing_archive_filters()
          {"zstd", archive_write_add_filter_zstd}}};
     for (const auto &[name, add_filter] : filters)
     {
-        std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(archive_write_new(),
-                                                                              archive_write_free);
+        const std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(
+            archive_write_new(), archive_write_free);
         // Without the library, libarchive falls back to an external
         // program (ARCHIVE_WARN); alfs-next wants it built in.
         if (!writer || add_filter(writer.get()) != ARCHIVE_OK)
@@ -595,8 +595,8 @@ void compress_file_zstd(const std::filesystem::path &input, const std::filesyste
     if (archive_write_open_filename(writer.get(), temporary.c_str()) != ARCHIVE_OK)
         throw std::runtime_error(
             archive_error(writer.get(), "Unable to create " + temporary.string()));
-    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(),
-                                                                               archive_entry_free);
+    const std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(
+        archive_entry_new(), archive_entry_free);
     archive_entry_set_pathname(entry.get(), "data");
     archive_entry_set_filetype(entry.get(), AE_IFREG);
     archive_entry_set_perm(entry.get(), 0644);

@@ -56,7 +56,7 @@ std::vector<SourceArtifact> extract_artifacts(const pugi::xml_node &pkg_sect,
                                               std::regex::icase);
     static const std::regex md5_expression(R"(MD5\s+sum:\s*([a-fA-F0-9]{32}))", std::regex::icase);
     std::vector<SourceArtifact> artifacts;
-    for (pugi::xpath_node item_match : pkg_sect.select_nodes(".//itemizedlist/listitem"))
+    for (const pugi::xpath_node item_match : pkg_sect.select_nodes(".//itemizedlist/listitem"))
     {
         const pugi::xml_node download_item = item_match.node();
         if (!matches_revision(download_item, init_system) ||
@@ -65,7 +65,7 @@ std::vector<SourceArtifact> extract_artifacts(const pugi::xml_node &pkg_sect,
             continue;
         }
 
-        for (pugi::xpath_node para_match : download_item.select_nodes("./para"))
+        for (const pugi::xpath_node para_match : download_item.select_nodes("./para"))
         {
             const pugi::xml_node para = para_match.node();
             if (!matches_revision(para, init_system) || is_in_admonition(para, pkg_sect))
@@ -131,7 +131,7 @@ std::vector<SourceArtifact> extract_artifacts(const pugi::xml_node &pkg_sect,
             bool checksum_found = attach_checksum(full_para);
             if (!checksum_found)
             {
-                for (pugi::xml_node sibling_para : download_item.children("para"))
+                for (const pugi::xml_node sibling_para : download_item.children("para"))
                 {
                     if (sibling_para == para || !matches_revision(sibling_para, init_system) ||
                         is_in_admonition(sibling_para, pkg_sect))
@@ -152,7 +152,7 @@ std::vector<SourceArtifact> extract_artifacts(const pugi::xml_node &pkg_sect,
             {
                 const pugi::xml_node itemizedlist = download_item.parent();
                 bool passed_download_item = false;
-                for (pugi::xml_node sibling : itemizedlist.children("listitem"))
+                for (const pugi::xml_node sibling : itemizedlist.children("listitem"))
                 {
                     if (sibling == download_item)
                     {
@@ -166,7 +166,8 @@ std::vector<SourceArtifact> extract_artifacts(const pugi::xml_node &pkg_sect,
                     }
 
                     bool contains_download_link = false;
-                    for (pugi::xpath_node sibling_link_match : sibling.select_nodes(".//ulink"))
+                    for (const pugi::xpath_node sibling_link_match :
+                         sibling.select_nodes(".//ulink"))
                     {
                         const pugi::xml_node sibling_link = sibling_link_match.node();
                         if (!matches_revision(sibling_link, init_system) ||
@@ -262,7 +263,7 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
         return trim_text(std::move(text));
     };
 
-    for (pugi::xpath_node list_match : package_info.select_nodes(".//segmentedlist"))
+    for (const pugi::xpath_node list_match : package_info.select_nodes(".//segmentedlist"))
     {
         const pugi::xml_node list = list_match.node();
         if (!matches_revision(list, init_system) || is_in_admonition(list, package_info))
@@ -272,7 +273,7 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
 
         std::size_t estimated_index = 0;
         bool found_estimated_title = false;
-        for (pugi::xml_node title : list.children("segtitle"))
+        for (const pugi::xml_node title : list.children("segtitle"))
         {
             const std::string title_text = lowercase(read_text(title));
             if (title_text.find("estimated build time") != std::string::npos ||
@@ -288,14 +289,14 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
             continue;
         }
 
-        for (pugi::xml_node item : list.children("seglistitem"))
+        for (const pugi::xml_node item : list.children("seglistitem"))
         {
             if (!matches_revision(item, init_system) || is_in_admonition(item, package_info))
             {
                 continue;
             }
             std::size_t segment_index = 0;
-            for (pugi::xml_node segment : item.children("seg"))
+            for (const pugi::xml_node segment : item.children("seg"))
             {
                 if (segment_index++ != estimated_index)
                 {
@@ -310,7 +311,8 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
         }
     }
 
-    for (pugi::xpath_node table_match : package_info.select_nodes(".//table | .//informaltable"))
+    for (const pugi::xpath_node table_match :
+         package_info.select_nodes(".//table | .//informaltable"))
     {
         const pugi::xml_node table = table_match.node();
         if (!matches_revision(table, init_system) || is_in_admonition(table, package_info))
@@ -319,7 +321,7 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
         }
 
         std::optional<std::size_t> estimated_column;
-        for (pugi::xpath_node row_match : table.select_nodes(".//row | .//tr"))
+        for (const pugi::xpath_node row_match : table.select_nodes(".//row | .//tr"))
         {
             const pugi::xml_node row = row_match.node();
             if (!matches_revision(row, init_system) || is_in_admonition(row, package_info))
@@ -328,7 +330,7 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
             }
 
             std::vector<std::string> cells;
-            for (pugi::xpath_node cell_match : row.select_nodes("./entry | ./td | ./th"))
+            for (const pugi::xpath_node cell_match : row.select_nodes("./entry | ./td | ./th"))
             {
                 const pugi::xml_node cell = cell_match.node();
                 if (matches_revision(cell, init_system) && !is_in_admonition(cell, package_info))
@@ -623,7 +625,7 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
         return lowercase(text).find("disk space") != std::string::npos;
     };
 
-    for (pugi::xpath_node list_match : package_info.select_nodes(".//segmentedlist"))
+    for (const pugi::xpath_node list_match : package_info.select_nodes(".//segmentedlist"))
     {
         const pugi::xml_node list = list_match.node();
         if (!matches_revision(list, init_system) || is_in_admonition(list, package_info))
@@ -633,7 +635,7 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
 
         std::size_t disk_space_index = 0;
         bool found_disk_space_title = false;
-        for (pugi::xml_node title : list.children("segtitle"))
+        for (const pugi::xml_node title : list.children("segtitle"))
         {
             if (has_disk_space_label(read_text(title)))
             {
@@ -647,14 +649,14 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
             continue;
         }
 
-        for (pugi::xml_node item : list.children("seglistitem"))
+        for (const pugi::xml_node item : list.children("seglistitem"))
         {
             if (!matches_revision(item, init_system) || is_in_admonition(item, package_info))
             {
                 continue;
             }
             std::size_t segment_index = 0;
-            for (pugi::xml_node segment : item.children("seg"))
+            for (const pugi::xml_node segment : item.children("seg"))
             {
                 if (segment_index++ != disk_space_index)
                 {
@@ -669,7 +671,8 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
         }
     }
 
-    for (pugi::xpath_node table_match : package_info.select_nodes(".//table | .//informaltable"))
+    for (const pugi::xpath_node table_match :
+         package_info.select_nodes(".//table | .//informaltable"))
     {
         const pugi::xml_node table = table_match.node();
         if (!matches_revision(table, init_system) || is_in_admonition(table, package_info))
@@ -678,7 +681,7 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
         }
 
         std::optional<std::size_t> disk_space_column;
-        for (pugi::xpath_node row_match : table.select_nodes(".//row | .//tr"))
+        for (const pugi::xpath_node row_match : table.select_nodes(".//row | .//tr"))
         {
             const pugi::xml_node row = row_match.node();
             if (!matches_revision(row, init_system) || is_in_admonition(row, package_info))
@@ -687,7 +690,7 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
             }
 
             std::vector<std::string> cells;
-            for (pugi::xpath_node cell_match : row.select_nodes("./entry | ./td | ./th"))
+            for (const pugi::xpath_node cell_match : row.select_nodes("./entry | ./td | ./th"))
             {
                 const pugi::xml_node cell = cell_match.node();
                 if (matches_revision(cell, init_system) && !is_in_admonition(cell, package_info))
@@ -727,7 +730,7 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
         }
     }
 
-    for (pugi::xpath_node paragraph_match : package_info.select_nodes(".//para"))
+    for (const pugi::xpath_node paragraph_match : package_info.select_nodes(".//para"))
     {
         const pugi::xml_node paragraph = paragraph_match.node();
         if (!matches_revision(paragraph, init_system) || is_in_admonition(paragraph, package_info))

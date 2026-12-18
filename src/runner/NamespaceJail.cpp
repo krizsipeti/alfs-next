@@ -871,7 +871,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     argv.push_back(nullptr);
 
     const pid_t parent_pid = ::getpid();
-    pid_t pid = fork();
+    const pid_t pid = fork();
     if (pid < 0)
     {
         if (log_descriptor >= 0)

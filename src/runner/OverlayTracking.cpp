@@ -702,7 +702,7 @@ std::vector<MergedEntry> OverlayStaging::merge()
 {
     std::filesystem::create_directories(base_);
     {
-        std::ofstream marker(base_ / "merging", std::ios::trunc);
+        const std::ofstream marker(base_ / "merging", std::ios::trunc);
         if (!marker)
             throw std::runtime_error("Unable to mark the overlay merge in " + base_.string());
     }

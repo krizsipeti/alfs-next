@@ -579,7 +579,7 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         throw std::runtime_error("Image creation requires debugfs (e2fsprogs).");
     if (format == ImageFormat::Qcow2 && !executable_exists("qemu-img"))
         throw std::runtime_error("qcow2 output requires qemu-img.");
-    TemporaryDirectory temporary("alfs-image");
+    const TemporaryDirectory temporary("alfs-image");
     const auto staged_rootfs = temporary.path() / "rootfs";
     copy_staged_rootfs(opts.rootfs_dir, staged_rootfs, opts.sources_dir);
     rewrite_fstab(staged_rootfs, root_uuid, esp_uuid, has_esp);
@@ -603,7 +603,7 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         const auto mkinitfs = find_rootfs_executable(staged_rootfs, "mkinitfs");
         if (!dracut.empty() || !mkinitfs.empty())
         {
-            NamespaceJail jail(staged_rootfs, ownership_map);
+            const NamespaceJail jail(staged_rootfs, ownership_map);
             const std::string command =
                 !dracut.empty()
                     ? "dracut --force " + shell_quote("/boot/" + generated.filename().string()) +

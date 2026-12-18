@@ -293,7 +293,7 @@ void write_gpt(const std::filesystem::path &image, std::uint64_t total_sectors,
     const std::uint32_t entries_crc = crc32_ieee(entries.data(), entries.size());
     const auto guid = guid_to_bytes(disk_guid);
 
-    File file = open_image(image, true);
+    const File file = open_image(image, true);
     // Protective MBR: keep the boot code area (first 440 bytes).
     std::vector<std::uint8_t> mbr(kDiskSectorBytes, 0);
     read_at(file, 0, mbr.data(), mbr.size());
@@ -425,7 +425,7 @@ void install_grub_bios(const std::filesystem::path &image, const std::filesystem
         const auto size = std::filesystem::file_size(path, error);
         if (error || size > 64ULL * 1024 * 1024)
             throw std::runtime_error("Unable to read " + path.string());
-        File file = open_image(path, false);
+        const File file = open_image(path, false);
         std::vector<std::uint8_t> data(static_cast<std::size_t>(size));
         if (!data.empty())
             read_at(file, 0, data.data(), data.size());
@@ -453,7 +453,7 @@ void install_grub_bios(const std::filesystem::path &image, const std::filesystem
     if (get16(block - kBlockListSize + 8) != 0)
         throw std::runtime_error(core_img.string() + " has an unexpected block list layout.");
 
-    File file = open_image(image, true);
+    const File file = open_image(image, true);
     std::vector<std::uint8_t> mbr(kDiskSectorBytes);
     read_at(file, 0, mbr.data(), mbr.size());
     std::copy(mbr.begin() + kBpbStart, mbr.begin() + kBpbEnd, boot.begin() + kBpbStart);

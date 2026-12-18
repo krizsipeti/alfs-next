@@ -273,7 +273,7 @@ void ConfigMenu::Session::open_revision_custom()
     const std::size_t book = revision_book_;
     const std::string name(kRevisionBooks.at(book));
     const std::string dir = revision_repo(config_, book).target_dir;
-    ValueValidator syntax = book_revision_validator();
+    const ValueValidator syntax = book_revision_validator();
     auto setting = std::make_shared<ValueSetting>(ValueSetting{
         .label = name + " revision",
         .title = name + " BOOK REVISION",
@@ -497,8 +497,8 @@ Element ConfigMenu::Session::render_revision_list(Element base_ui)
         {
             foreground = Color::Black;
         }
-        Element entry = hbox({text(revision_list_.rows[index]), filler()}) | color(foreground) |
-                        bgcolor(active ? kMcCyan : kMcBlue);
+        const Element entry = hbox({text(revision_list_.rows[index]), filler()}) |
+                              color(foreground) | bgcolor(active ? kMcCyan : kMcBlue);
         entries.push_back(active ? entry | bold | focus : entry);
     }
     Elements rows = {

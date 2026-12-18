@@ -109,7 +109,7 @@ bool is_in_init_script_section(const pugi::xml_node &userinput, const pugi::xml_
 void collect_userinput_text(const pugi::xml_node &node, const std::string &init_system,
                             const PlaceholderValues &values, std::string &out)
 {
-    for (pugi::xml_node child : node.children())
+    for (const pugi::xml_node child : node.children())
     {
         if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata)
         {
@@ -161,7 +161,7 @@ std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::
     std::vector<std::pair<std::string, std::string>> prompt_responses;
     bool seen_prompt = false;
 
-    for (pugi::xml_node child : ui_node.children())
+    for (const pugi::xml_node child : ui_node.children())
     {
         if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata)
         {

@@ -85,7 +85,7 @@ void write_file(const fs::path &path, const std::string &text)
 /// @throws None.
 std::string read_file(const fs::path &path)
 {
-    std::ifstream input(path);
+    const std::ifstream input(path);
     std::ostringstream content;
     content << input.rdbuf();
     return content.str();
@@ -258,7 +258,7 @@ void test_plan_application()
 {
     using namespace alfs::core;
     BuildPlan plan;
-    PackageNode kernel{.node_id = "lfs:ch-bootable-kernel", .xml_id = "ch-bootable-kernel"};
+    const PackageNode kernel{.node_id = "lfs:ch-bootable-kernel", .xml_id = "ch-bootable-kernel"};
     PackageNode qemu{.node_id = "blfs:qemu", .xml_id = "qemu"};
     qemu.kernel_options = {{.symbol = "KVM", .allowed = kKernelStateBuiltin | kKernelStateModule},
                            {.symbol = "NOPE", .allowed = kKernelStateBuiltin}};

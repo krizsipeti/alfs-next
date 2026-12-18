@@ -254,7 +254,7 @@ std::string normalize_ownership_command(std::string_view line)
 bool load_document(const std::filesystem::path &path, const EntityResolver &entities,
                    pugi::xml_document &document)
 {
-    std::ifstream input(path);
+    const std::ifstream input(path);
     if (!input)
         return false;
     std::stringstream buffer;
@@ -292,13 +292,13 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
     const fs::path layout_path = book_root / "chapter04" / "creatingminlayout.xml";
     if (load_document(layout_path, entities, layout_document))
     {
-        for (pugi::xpath_node screen_node : layout_document.select_nodes(".//screen"))
+        for (const pugi::xpath_node screen_node : layout_document.select_nodes(".//screen"))
         {
             const pugi::xml_node screen = screen_node.node();
             if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
                 !DocBookXml::matches_revision(screen, init_system))
                 continue;
-            for (pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
+            for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
             {
                 const pugi::xml_node userinput = input_node.node();
                 if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
@@ -334,7 +334,7 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
     if (load_document(environment_path, entities, environment_document))
     {
         bool environment_found = false;
-        for (pugi::xpath_node screen_node : environment_document.select_nodes(".//screen"))
+        for (const pugi::xpath_node screen_node : environment_document.select_nodes(".//screen"))
         {
             if (environment_found)
                 break;
@@ -342,7 +342,7 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
             if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
                 !DocBookXml::matches_revision(screen, init_system))
                 continue;
-            for (pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
+            for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
             {
                 const pugi::xml_node userinput = input_node.node();
                 if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
@@ -363,7 +363,7 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                 const std::size_t body_end = command.find("\nEOF", body_start);
                 if (body_end == std::string::npos)
                     continue;
-                std::string body = command.substr(body_start, body_end - body_start);
+                const std::string body = command.substr(body_start, body_end - body_start);
                 std::istringstream lines(body);
                 std::string line;
                 std::string normalized_script;
@@ -391,13 +391,13 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
         pugi::xml_document document;
         if (!load_document(path, entities, document))
             return;
-        for (pugi::xpath_node screen_node : document.select_nodes(".//screen"))
+        for (const pugi::xpath_node screen_node : document.select_nodes(".//screen"))
         {
             const pugi::xml_node screen = screen_node.node();
             if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
                 !DocBookXml::matches_revision(screen, init_system))
                 continue;
-            for (pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
+            for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
             {
                 const pugi::xml_node userinput = input_node.node();
                 if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||

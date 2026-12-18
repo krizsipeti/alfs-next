@@ -574,8 +574,8 @@ std::vector<HostCheckResult> run_host_checks(const HostCheckOptions &options)
     {
         return options.features.contains(feature);
     };
-    for (ToolFeature feature : {ToolFeature::Core, ToolFeature::Overlay, ToolFeature::Fetch,
-                                ToolFeature::Image, ToolFeature::Live})
+    for (const ToolFeature feature : {ToolFeature::Core, ToolFeature::Overlay, ToolFeature::Fetch,
+                                      ToolFeature::Image, ToolFeature::Live})
     {
         if (!selected(feature))
             continue;

@@ -107,7 +107,7 @@ std::vector<FirmwareRef> parse_firmware_refs(std::string_view output)
     while (!output.empty())
     {
         const std::size_t end = output.find('\n');
-        std::string_view line = output.substr(0, end);
+        const std::string_view line = output.substr(0, end);
         output = end == std::string_view::npos ? std::string_view() : output.substr(end + 1);
         const std::size_t tab = line.find('\t');
         if (tab == std::string_view::npos || !is_full_commit(line.substr(0, tab)))

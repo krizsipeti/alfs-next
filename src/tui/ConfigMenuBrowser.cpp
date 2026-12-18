@@ -153,7 +153,7 @@ bool ConfigMenu::Session::toggle_package_entry(std::size_t book_index)
 Element ConfigMenu::Session::render_package_page(std::size_t book_index,
                                                  const Component &package_menu)
 {
-    Element left_pane = render_package_list(book_index, package_menu);
+    const Element left_pane = render_package_list(book_index, package_menu);
     if (!info_pane_visible())
     {
         return left_pane | flex | kMcPanelBackground;
@@ -248,7 +248,7 @@ Element ConfigMenu::Session::render_inspector(std::size_t book_index)
     // The content height comes from its layout requirement: a
     // reflect() box inside the frame is clipped to the visible
     // area when rendered, so it cannot tell how much is hidden.
-    Element inspector_content = vbox(std::move(lines));
+    const Element inspector_content = vbox(std::move(lines));
     inspector_content->ComputeRequirement();
     const int content_rows = inspector_content->requirement().min_y;
     const int view_rows = inspector_view_box_.y_max - inspector_view_box_.y_min + 1;

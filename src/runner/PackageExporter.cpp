@@ -471,7 +471,7 @@ std::filesystem::path export_binary_package(const core::PackageNode &node,
 
     if (options.format == PackageFormat::Deb)
     {
-        StagingDirectory staging(options.output_dir);
+        const StagingDirectory staging(options.output_dir);
         const std::string deb_arch = map_deb_arch(arch);
         const std::uint64_t installed_kib = (total_size_bytes + 1023U) / 1024U;
         std::ostringstream control;

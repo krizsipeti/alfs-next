@@ -563,7 +563,7 @@ load_package_manifests(const std::filesystem::path &rootfs, const std::filesyste
     {
         for (const std::filesystem::path &file : manifest_files_in(directory))
         {
-            PackageManifest manifest = load_package_manifest(file);
+            const PackageManifest manifest = load_package_manifest(file);
             const std::string node_id = manifest.node_id;
             manifests.try_emplace(node_id, file, std::move(manifest));
         }

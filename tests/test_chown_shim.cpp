@@ -238,7 +238,7 @@ int main()
     try
     {
         const fs::path shim = ALFS_CHOWN_SHIM_PATH;
-        TemporaryDirectory root;
+        const TemporaryDirectory root;
         test_direct_calls(shim, root.path());
         test_preloaded_chown(shim, root.path());
     }

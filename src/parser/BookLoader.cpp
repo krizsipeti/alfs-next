@@ -109,14 +109,14 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
                                    ExecContext default_context) const
 {
     pugi::xml_document doc;
-    pugi::xml_parse_result res =
+    const pugi::xml_parse_result res =
         doc.load_string(resolved_xml_content.c_str(), pugi::parse_default | pugi::parse_pi);
     if (!res)
     {
         return std::nullopt;
     }
 
-    pugi::xml_node section = doc.document_element();
+    const pugi::xml_node section = doc.document_element();
     const std::string_view section_name = section.name();
     if (!is_section_element(section_name) || !matches_revision(section, init_system_))
         return std::nullopt;
@@ -129,7 +129,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
         return std::nullopt;
 
     node.node_id = policy_->node_prefix() + node.xml_id;
-    for (pugi::xml_node child : section.children())
+    for (const pugi::xml_node child : section.children())
     {
         if (child.type() != pugi::node_pi || std::string_view(child.name()) != "dbhtml")
             continue;
@@ -142,7 +142,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     }
 
     std::string title_text;
-    if (pugi::xml_node title_node = section.child("title"))
+    if (const pugi::xml_node title_node = section.child("title"))
     {
         collect_text_recursive(title_node, init_system_, title_text);
     }
@@ -155,7 +155,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     }
     else
     {
-        for (pugi::xml_node child : section.children())
+        for (const pugi::xml_node child : section.children())
         {
             if (is_section_element(child.name()) &&
                 std::string_view(child.attribute("role").as_string()) == "package")
@@ -205,7 +205,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     pugi::xml_node download_sect;
     if (section_name == "sect1")
     {
-        for (pugi::xml_node candidate : section.children("sect2"))
+        for (const pugi::xml_node candidate : section.children("sect2"))
         {
             std::string title;
             collect_text_recursive(candidate.child("title"), init_system_, title);
@@ -218,7 +218,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     }
     else if (!section_name.empty())
     {
-        for (pugi::xml_node candidate : section.children())
+        for (const pugi::xml_node candidate : section.children())
         {
             if (!is_section_element(candidate.name()))
                 continue;
@@ -239,7 +239,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     }
     else if (section_name == "sect1")
     {
-        for (pugi::xml_node candidate : section.children())
+        for (const pugi::xml_node candidate : section.children())
         {
             // The "Downloading ..." section is collected separately as
             // download steps; treating it as an installation section too
@@ -278,7 +278,8 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
 
         if (installation_sections.empty())
         {
-            for (pugi::xpath_node candidate : section.select_nodes(".//*[@role='installation']"))
+            for (const pugi::xpath_node candidate :
+                 section.select_nodes(".//*[@role='installation']"))
             {
                 if (matches_revision(candidate.node(), init_system_))
                     installation_sections.push_back(candidate.node());
@@ -287,7 +288,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     }
     else
     {
-        for (pugi::xpath_node candidate : section.select_nodes(".//*[@role='installation']"))
+        for (const pugi::xpath_node candidate : section.select_nodes(".//*[@role='installation']"))
         {
             if (matches_revision(candidate.node(), init_system_))
                 installation_sections.push_back(candidate.node());
@@ -295,7 +296,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     }
     if (installation_sections.empty())
     {
-        for (pugi::xml_node candidate : section.children())
+        for (const pugi::xml_node candidate : section.children())
         {
             if (!is_section_element(candidate.name()) || !candidate.attribute("role").empty() ||
                 !matches_revision(candidate, init_system_))
@@ -317,9 +318,9 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
         static const std::regex download_directory_pattern(
             R"(mkdir(?:\s+-[[:alpha:]]+)*\s+([[:alnum:]_.-]+)\s*&&\s*cd\s+\1\b)");
         std::string download_commands;
-        for (pugi::xpath_node uinput : download_sect.select_nodes(".//screen/userinput"))
+        for (const pugi::xpath_node uinput : download_sect.select_nodes(".//screen/userinput"))
         {
-            pugi::xml_node ui_node = uinput.node();
+            const pugi::xml_node ui_node = uinput.node();
             if (!matches_revision(ui_node, init_system_))
                 continue;
             collect_text_recursive(ui_node, init_system_, download_commands);
@@ -378,9 +379,10 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     std::string download_base_url = find_download_base_url(download_commands_text);
     if (download_base_url.empty() && pkg_sect)
     {
-        for (pugi::xpath_node link : pkg_sect.select_nodes(".//itemizedlist/listitem/para/ulink"))
+        for (const pugi::xpath_node link :
+             pkg_sect.select_nodes(".//itemizedlist/listitem/para/ulink"))
         {
-            pugi::xml_node ulink = link.node();
+            const pugi::xml_node ulink = link.node();
             if (!matches_revision(ulink, init_system_) || is_in_admonition(ulink, pkg_sect))
                 continue;
             const std::string url = ulink.attribute("url").as_string();
@@ -489,7 +491,8 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
         static const std::regex unit_command(
             R"(^\s*(make\s+install-[A-Za-z0-9_.+-]+|systemctl\s+(--global\s+)?enable\b[^\n]*)\s*$)");
         std::vector<pugi::xml_node> scanned_parents;
-        for (pugi::xpath_node match : section.select_nodes(".//xref[@linkend] | .//ulink[@url]"))
+        for (const pugi::xpath_node match :
+             section.select_nodes(".//xref[@linkend] | .//ulink[@url]"))
         {
             const pugi::xml_node xref = match.node();
             const std::string page = init_script_page_of(xref);
@@ -508,7 +511,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
                 std::ranges::find(scanned_parents, parent) != scanned_parents.end())
                 continue;
             scanned_parents.push_back(parent);
-            for (pugi::xml_node child : parent.children("screen"))
+            for (const pugi::xml_node child : parent.children("screen"))
             {
                 const pugi::xml_node userinput = child.child("userinput");
                 if (!userinput || !matches_revision(child, init_system_) ||
@@ -591,7 +594,7 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
         const std::string relative =
             canonical_path.lexically_relative(canonical_root).generic_string();
         const std::filesystem::path relative_path(relative);
-        ExecContext ctx = policy_->default_context(relative_path);
+        const ExecContext ctx = policy_->default_context(relative_path);
 
         std::optional<std::size_t> file_package_index;
         if (auto pkg = parse_package_xml(expanded, ctx))
@@ -615,7 +618,7 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
         if (catalog_doc.load_string(expanded.c_str()))
         {
             const std::string prefix = policy_->node_prefix();
-            for (pugi::xpath_node id_node : catalog_doc.select_nodes("//*[@id]"))
+            for (const pugi::xpath_node id_node : catalog_doc.select_nodes("//*[@id]"))
             {
                 const pugi::xml_node node = id_node.node();
                 if (!matches_revision(node, init_system_))
@@ -637,7 +640,7 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
                         pugi::xml_document combined_doc;
                         pugi::xml_node combined_section = combined_doc.append_child("sect1");
                         combined_section.append_attribute("id") = id.c_str();
-                        if (pugi::xml_node title = node.child("title"))
+                        if (const pugi::xml_node title = node.child("title"))
                             combined_section.append_copy(title);
                         combined_section.append_copy(node);
                         for (pugi::xml_node sibling = node.parent().first_child(); sibling;

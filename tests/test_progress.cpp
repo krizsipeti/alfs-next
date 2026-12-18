@@ -107,7 +107,7 @@ void test_lines_and_eta()
         make_plan({{"lfs:ch-tools-binutils-pass1", 1.0}, {"blfs:a", 2.0}, {"blfs:b", 3.0}});
     const nlohmann::json checkpoint = {
         {"lfs:ch-tools-binutils-pass1", {{"status", "completed"}, {"elapsed_seconds", 100}}}};
-    CapturedOutput captured;
+    const CapturedOutput captured;
     {
         BuildProgress progress(plan, checkpoint, ProgressMode::Lines);
         progress.start_node("lfs:ch-tools-binutils-pass1");
@@ -141,7 +141,7 @@ void test_lines_and_eta()
 /// @throws std::runtime_error If output is lost, mixed with the line, or not restored.
 void test_live_output()
 {
-    CapturedOutput captured;
+    const CapturedOutput captured;
     std::streambuf *const capture_buffer = std::cout.rdbuf();
     {
         BuildProgress progress(make_plan({{"blfs:a", 1.0}}), nlohmann::json::object(),
@@ -171,7 +171,7 @@ void test_live_output()
 /// @throws std::runtime_error If the line is drawn during the pause or not restored after it.
 void test_pause()
 {
-    CapturedOutput captured;
+    const CapturedOutput captured;
     std::string during;
     {
         BuildProgress progress(make_plan({{"blfs:a", 1.0}, {"blfs:b", 1.0}}),

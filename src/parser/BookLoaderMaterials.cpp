@@ -162,14 +162,14 @@ std::vector<MaterialArtifact> extract_material_artifacts(const pugi::xml_node &d
                                                          bool patch_page)
 {
     std::vector<MaterialArtifact> materials;
-    for (pugi::xpath_node entry_node : document_element.select_nodes(".//varlistentry"))
+    for (const pugi::xpath_node entry_node : document_element.select_nodes(".//varlistentry"))
     {
-        pugi::xml_node entry = entry_node.node();
+        const pugi::xml_node entry = entry_node.node();
         if (!matches_revision(entry, init_system) || is_in_admonition(entry, document_element))
             continue;
 
         std::string label;
-        if (pugi::xml_node term = entry.child("term"))
+        if (const pugi::xml_node term = entry.child("term"))
         {
             collect_text_recursive(term, init_system, label, true);
             label = trim_text(std::move(label));
@@ -179,9 +179,9 @@ std::vector<MaterialArtifact> extract_material_artifacts(const pugi::xml_node &d
         }
 
         std::unordered_set<std::string> seen_urls;
-        for (pugi::xpath_node para_node : entry.select_nodes(".//listitem/para"))
+        for (const pugi::xpath_node para_node : entry.select_nodes(".//listitem/para"))
         {
-            pugi::xml_node para = para_node.node();
+            const pugi::xml_node para = para_node.node();
             if (!matches_revision(para, init_system) || is_in_admonition(para, entry))
                 continue;
 
@@ -190,9 +190,9 @@ std::vector<MaterialArtifact> extract_material_artifacts(const pugi::xml_node &d
             if (!patch_page && normalize_name(paragraph_text).starts_with("homepage"))
                 continue;
 
-            for (pugi::xpath_node link_node : para.select_nodes(".//ulink"))
+            for (const pugi::xpath_node link_node : para.select_nodes(".//ulink"))
             {
-                pugi::xml_node link = link_node.node();
+                const pugi::xml_node link = link_node.node();
                 if (!matches_revision(link, init_system) || is_in_admonition(link, entry))
                     continue;
 
@@ -316,7 +316,7 @@ void merge_material_artifacts(std::vector<PackageNode> &nodes,
           MaterialPage{.filename = "chapter03/patches.xml", .patch_page = true}})
     {
         const std::filesystem::path page_path = book_root / page.filename;
-        std::ifstream input(page_path);
+        const std::ifstream input(page_path);
         if (!input)
             continue;
 
@@ -678,7 +678,7 @@ std::string render_group_loop_item(const std::string &command, const GroupLoop &
         const std::string word = item.word.find_first_of("*?[") != std::string::npos
                                      ? item.word
                                      : single_quote(item.word);
-        std::string replacement = "$1" + word + "$2";
+        const std::string replacement = "$1" + word + "$2";
         return std::regex_replace(command, for_words, replacement,
                                   std::regex_constants::format_first_only);
     }
@@ -708,7 +708,7 @@ bool is_init_script_section(const pugi::xml_node &section, std::string_view init
                             std::string &source_page)
 {
     source_page.clear();
-    for (pugi::xpath_node match : section.select_nodes(".//xref[@linkend] | .//ulink[@url]"))
+    for (const pugi::xpath_node match : section.select_nodes(".//xref[@linkend] | .//ulink[@url]"))
     {
         const pugi::xml_node xref = match.node();
         const std::string linkend = init_script_page_of(xref);

@@ -25,7 +25,7 @@ int main()
     using namespace alfs::core;
     using namespace alfs::parser;
 
-    std::string sample_xml = R"(
+    const std::string sample_xml = R"(
 <sect1 id="gamescope" xreflabel="gamescope-3.15.1">
   <title>gamescope-3.15.1</title>
   <sect2 role="package">
@@ -627,7 +627,7 @@ ninja install</userinput></screen>
         DistroConfig runtime_config;
         runtime_config.profile = "blfs-lfs";
         runtime_config.selected_packages = {"blfs:print-filters"};
-        DependencyResolver runtime_resolver;
+        const DependencyResolver runtime_resolver;
         const auto runtime_plan =
             runtime_resolver.resolve({lfs_first, lfs_second, server, filters}, runtime_config);
         const auto &order = runtime_plan.execution_order;
@@ -794,7 +794,7 @@ ninja install</userinput></screen>
         DistroConfig x_config;
         x_config.profile = "blfs-lfs";
         x_config.selected_packages = {"blfs:window-manager"};
-        DependencyResolver x_resolver;
+        const DependencyResolver x_resolver;
         const auto x_plan =
             x_resolver.resolve({lfs_first, lfs_second, chapter, server, manager}, x_config);
         const auto &order = x_plan.execution_order;
@@ -835,7 +835,7 @@ ninja install</userinput></screen>
         DistroConfig member_config;
         member_config.profile = "blfs-lfs";
         member_config.selected_packages = {"blfs:xorg7-lib/libB"};
-        DependencyResolver member_resolver;
+        const DependencyResolver member_resolver;
         const auto member_plan =
             member_resolver.resolve({lfs_first, lfs_second, group, user}, member_config);
         const auto &partial = member_plan.nodes.at("blfs:xorg7-lib");
@@ -880,7 +880,7 @@ ninja install</userinput></screen>
         DistroConfig sdk_config;
         sdk_config.profile = "glfs";
         sdk_config.selected_packages = {"glfs:vulkan-sdk/glslang"};
-        DependencyResolver sdk_resolver;
+        const DependencyResolver sdk_resolver;
         const auto sdk_plan = sdk_resolver.resolve({mlfs_first, mlfs_second, sdk}, sdk_config);
         const auto &partial_sdk = sdk_plan.nodes.at("glfs:vulkan-sdk");
         assert(partial_sdk.steps.size() == 1);

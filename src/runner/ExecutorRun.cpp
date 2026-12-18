@@ -827,7 +827,7 @@ bool Executor::PlanRun::finish()
                 opts_.rootfs_dir / std::filesystem::path(kStrippedFilesList).relative_path();
             std::filesystem::create_directories(stripped_list.parent_path());
             {
-                std::ofstream reset(stripped_list, std::ios::trunc);
+                const std::ofstream reset(stripped_list, std::ios::trunc);
                 if (!reset)
                     throw std::runtime_error("Unable to create " + stripped_list.string());
             }

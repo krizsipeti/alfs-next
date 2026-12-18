@@ -170,7 +170,7 @@ const alfs::runner::BuildNodeStatus &find_node(const alfs::runner::BuildStatusRe
 /// @throws std::runtime_error If a status assertion fails.
 void test_fresh_plan_reports_builds_and_pending_phases()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto plan = make_plan({{"first", {}}, {"second", {"first"}}});
     const std::string first_hash = plan.nodes.at("first").compute_node_hash();
     plan.nodes.at("first").estimated_sbu = 0.4;
@@ -214,7 +214,7 @@ void test_fresh_plan_reports_builds_and_pending_phases()
 /// @throws std::runtime_error If a status assertion fails.
 void test_partial_checkpoint_cascade_predictions()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto plan = make_plan(
         {{"base", {}}, {"failed", {"base"}}, {"consumer", {"failed"}}, {"leaf", {"consumer"}}});
     plan.nodes.at("base").estimated_sbu = 0.5;
@@ -279,7 +279,7 @@ void test_partial_checkpoint_cascade_predictions()
 /// @throws std::runtime_error If a status assertion fails.
 void test_enabling_tests_is_a_rebuild_reason()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     const auto plan = make_plan({{"tested", {}}});
     auto options = make_options(temporary.path);
     nlohmann::json packages = nlohmann::json::object();
@@ -299,7 +299,7 @@ void test_enabling_tests_is_a_rebuild_reason()
 /// @throws std::runtime_error If a status assertion fails.
 void test_critical_test_level_selects_toolchain_packages()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto plan = make_plan({{"lfs:ch-system-gcc", {}}, {"lfs:ch-system-bash", {}}});
     auto &gcc = plan.nodes.at("lfs:ch-system-gcc");
     gcc.book = alfs::core::BookSource::LFS;
@@ -331,7 +331,7 @@ void test_critical_test_level_selects_toolchain_packages()
 /// @throws std::runtime_error If a status assertion fails.
 void test_grouped_recipe_unit_progress()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto plan = make_plan({{"group", {}}});
     auto &node = plan.nodes.at("group");
     node.steps.clear();
@@ -345,7 +345,7 @@ void test_grouped_recipe_unit_progress()
                                      {"node_hash", node.compute_step_hash(node.steps[0])}};
     state["units"]["package:two"] = {{"status", "completed"},
                                      {"node_hash", node.compute_step_hash(node.steps[1])}};
-    nlohmann::json packages = {{"group", state}};
+    const nlohmann::json packages = {{"group", state}};
     const auto options = make_options(temporary.path);
     write_checkpoint(options, plan, packages);
 
@@ -363,10 +363,10 @@ void test_grouped_recipe_unit_progress()
 /// @throws std::runtime_error If a status assertion fails.
 void test_checkpoint_environment_mismatch()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     const auto plan = make_plan({{"node", {}}});
     const auto options = make_options(temporary.path);
-    nlohmann::json packages = {{"node", package_state(plan.nodes.at("node"))}};
+    const nlohmann::json packages = {{"node", package_state(plan.nodes.at("node"))}};
     write_checkpoint(options, plan, packages);
 
     auto wrong_rootfs = options;
@@ -402,7 +402,7 @@ void test_checkpoint_environment_mismatch()
 /// @throws std::runtime_error If a status assertion fails.
 void test_optimization_flags_hash_only_eligible_packages()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto plan =
         make_plan({{"lfs:host-tool", {}}, {"lfs:ch-system-glibc", {}}, {"blfs:sample", {}}});
     plan.nodes.at("lfs:host-tool").context = alfs::core::ExecContext::HostCrossUser;

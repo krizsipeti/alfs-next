@@ -53,7 +53,7 @@ namespace
 /// @throws std::runtime_error If the file cannot be opened.
 std::string read_book_file(const std::filesystem::path &path)
 {
-    std::ifstream input(path);
+    const std::ifstream input(path);
     if (!input)
         throw std::runtime_error("Unable to open book XML file '" + path.string() + "'.");
     std::stringstream source;
@@ -129,7 +129,7 @@ void visit_book_files(const std::filesystem::path &book_root, const EntityResolv
         if (root_name == "sect1")
         {
             size_t include_count = 0;
-            for (pugi::xml_node child : doc.document_element().children("xi:include"))
+            for (const pugi::xml_node child : doc.document_element().children("xi:include"))
             {
                 (void)child;
                 ++include_count;

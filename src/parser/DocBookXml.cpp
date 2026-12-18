@@ -15,7 +15,7 @@ bool matches_revision(const pugi::xml_node &node, std::string_view init_system)
 {
     for (pugi::xml_node current = node; current; current = current.parent())
     {
-        std::string_view revision = current.attribute("revision").as_string();
+        const std::string_view revision = current.attribute("revision").as_string();
         if (!revision.empty() && revision != init_system)
             return false;
     }
@@ -41,7 +41,7 @@ bool is_in_admonition(const pugi::xml_node &node, const pugi::xml_node &stop_at)
 void collect_text_recursive(const pugi::xml_node &node, std::string_view init_system,
                             std::string &out, bool skip_admonitions)
 {
-    for (pugi::xml_node child : node.children())
+    for (const pugi::xml_node child : node.children())
     {
         if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata)
         {
@@ -94,7 +94,7 @@ void expand_include_node(pugi::xml_node parent, pugi::xml_node include,
                                  "' referenced from '" + source_path.string() + "'.");
     if (!active_includes.insert(included_path).second)
         throw std::runtime_error("Cyclic XInclude detected for '" + included_path.string() + "'.");
-    std::ifstream included_file(included_path);
+    const std::ifstream included_file(included_path);
     if (!included_file)
         throw std::runtime_error("Failed to read XInclude file '" + included_path.string() + "'.");
     std::stringstream included_content;
@@ -105,7 +105,8 @@ void expand_include_node(pugi::xml_node parent, pugi::xml_node include,
     const std::string raw = included_content.str();
     included_entities.load_inline_doctype(raw, included_path.parent_path());
     pugi::xml_document included_doc;
-    pugi::xml_parse_result result = included_doc.load_string(included_entities.expand(raw).c_str());
+    const pugi::xml_parse_result result =
+        included_doc.load_string(included_entities.expand(raw).c_str());
     if (!result)
         throw std::runtime_error("Failed to parse XInclude file '" + included_path.string() +
                                  "': " + result.description());
@@ -139,7 +140,7 @@ void expand_installation_xincludes_recursive(pugi::xml_node parent,
 {
     for (pugi::xml_node child = parent.first_child(); child;)
     {
-        pugi::xml_node next = child.next_sibling();
+        const pugi::xml_node next = child.next_sibling();
         if (is_include_element(child))
         {
             expand_include_node(parent, child, source_path, entities, active_includes);
@@ -196,7 +197,7 @@ std::string expand_installation_xincludes(const std::string &xml,
         return xml;
     std::set<std::filesystem::path> active_includes{std::filesystem::weakly_canonical(source_path)};
     expand_kernel_xincludes(doc, source_path, entities, active_includes);
-    for (pugi::xpath_node installation : doc.select_nodes("//*[@role='installation']"))
+    for (const pugi::xpath_node installation : doc.select_nodes("//*[@role='installation']"))
     {
         expand_installation_xincludes_recursive(installation.node(), source_path, entities,
                                                 active_includes);

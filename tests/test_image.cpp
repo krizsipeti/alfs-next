@@ -412,7 +412,7 @@ int main()
         }
         alfs::core::BuildPlan plan;
         plan.distro_name = "image-test";
-        ImageBuilder builder;
+        const ImageBuilder builder;
         for (const BootMode mode : {BootMode::Hybrid, BootMode::Uefi, BootMode::Bios})
         {
             ImageBuildOptions options;
@@ -424,7 +424,7 @@ int main()
             options.disk_size = "4G";
             options.boot_mode = mode;
             options.dry_run = true;
-            std::ostringstream output;
+            const std::ostringstream output;
             auto *previous = std::cout.rdbuf(output.rdbuf());
             builder.build(plan, options);
             std::cout.rdbuf(previous);
@@ -439,7 +439,7 @@ int main()
         automatic_size_options.sources_dir = custom_sources;
         automatic_size_options.output_file = temporary / "automatic-size.img";
         automatic_size_options.dry_run = true;
-        std::ostringstream automatic_size_output;
+        const std::ostringstream automatic_size_output;
         auto *previous = std::cout.rdbuf(automatic_size_output.rdbuf());
         builder.build(plan, automatic_size_options);
         std::cout.rdbuf(previous);

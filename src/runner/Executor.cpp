@@ -66,7 +66,7 @@ bool Executor::overlay_tracking_available(const std::vector<std::string> &submou
         std::filesystem::create_directories(opts_.log_dir);
         const std::filesystem::path probe_log = opts_.log_dir / "overlay-probe.log";
         {
-            std::ofstream truncate_log(probe_log, std::ios::trunc);
+            const std::ofstream truncate_log(probe_log, std::ios::trunc);
         }
         const int rc = jail_.run_in_context(core::ExecContext::ChrootRoot,
                                             "echo probe > /" + probe_file.string(), {},

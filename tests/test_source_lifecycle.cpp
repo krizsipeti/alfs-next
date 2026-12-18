@@ -444,7 +444,7 @@ void test_optional_debug_symbol_stripping(const fs::path &test_root)
     dry_run_options.strip_binaries = true;
     dry_run_options.dry_run = true;
 
-    std::ostringstream dry_run_output;
+    const std::ostringstream dry_run_output;
     std::streambuf *original_output = std::cout.rdbuf(dry_run_output.rdbuf());
     bool dry_run_succeeded = false;
     try
@@ -477,7 +477,7 @@ void test_optional_debug_symbol_stripping(const fs::path &test_root)
     require(!fs::exists(chroot_options.rootfs_dir / "usr" / "bin" / "strip"),
             "The fixture should exercise the missing-strip warning path");
 
-    std::ostringstream chroot_output;
+    const std::ostringstream chroot_output;
     original_output = std::cout.rdbuf(chroot_output.rdbuf());
     bool chroot_succeeded = false;
     try
@@ -579,7 +579,7 @@ void test_strip_skips_linker_scripts_and_refreshes_manifests(const fs::path &tes
     const fs::path manifest_path = alfs::runner::package_manifest_path(rootfs, manifest.node_id);
     alfs::runner::save_package_manifest(manifest, manifest_path);
 
-    std::ostringstream output;
+    const std::ostringstream output;
     std::streambuf *original_output = std::cout.rdbuf(output.rdbuf());
     bool succeeded = false;
     try
@@ -1283,7 +1283,7 @@ int main()
          "30031a9831674dd684c3817399acebc88a116ce5a7a3fbc0cf34d92521a534e6", false}};
     checksum_node.steps.push_back(
         {alfs::core::CommandRole::Build, {"printf 'logged build output\\n'"}, false});
-    std::ostringstream download_output;
+    const std::ostringstream download_output;
     std::streambuf *original_checksum_output = std::cout.rdbuf(download_output.rdbuf());
     bool checksums_succeeded = false;
     try
@@ -1334,7 +1334,7 @@ int main()
     html_retry_package.steps.push_back({alfs::core::CommandRole::Build,
                                         {"test -f README && touch \"$LFS/html-retry-succeeded\""},
                                         false});
-    std::ostringstream html_retry_output;
+    const std::ostringstream html_retry_output;
     std::vector<std::string> observed_user_agents;
     bool html_retry_succeeded = false;
     {
@@ -1418,7 +1418,7 @@ int main()
     auto just_in_time_plan = make_plan(first_package);
     just_in_time_plan.execution_order.push_back(second_package.node_id);
     just_in_time_plan.nodes.emplace(second_package.node_id, second_package);
-    std::ostringstream just_in_time_output;
+    const std::ostringstream just_in_time_output;
     std::streambuf *original_jit_output = std::cout.rdbuf(just_in_time_output.rdbuf());
     bool missing_second_source_rejected = false;
     try
@@ -1486,7 +1486,7 @@ int main()
             "Changing cache_dir must not invalidate an existing resume checkpoint");
     fs::remove(cache_source);
 
-    std::ostringstream cache_hit_output;
+    const std::ostringstream cache_hit_output;
     std::streambuf *original_cache_output = std::cout.rdbuf(cache_hit_output.rdbuf());
     bool cache_hit_succeeded = false;
     try
@@ -1526,7 +1526,7 @@ int main()
     repair_package.node_id = "test:repair-cache";
     repair_package.artifacts.front().url = "file://" + repaired_source.string();
     const auto repair_plan = make_plan(repair_package);
-    std::ostringstream cache_repair_output;
+    const std::ostringstream cache_repair_output;
     std::streambuf *original_repair_output = std::cout.rdbuf(cache_repair_output.rdbuf());
     bool cache_repair_succeeded = false;
     try
@@ -1558,7 +1558,7 @@ int main()
         cache_root / "first-build" / "rootfs" / "sources" / "cached-source.txt";
     fs::remove(completed_source);
     fs::remove(source_cache / "cached-source.txt");
-    std::ostringstream skipped_source_output;
+    const std::ostringstream skipped_source_output;
     std::streambuf *original_skipped_source_output = std::cout.rdbuf(skipped_source_output.rdbuf());
     bool skipped_source_resume_succeeded = false;
     try
@@ -1589,7 +1589,7 @@ int main()
          "", false});
     bool missing_download_rejected = false;
     {
-        std::ostringstream discarded_output;
+        const std::ostringstream discarded_output;
         std::streambuf *saved_output = std::cout.rdbuf(discarded_output.rdbuf());
         try
         {
@@ -1800,7 +1800,7 @@ int main()
     dry_run_options.output_file = dry_run_root / "rootfs.tar.zst";
     dry_run_options.dry_run = true;
     alfs::runner::Executor dry_run_executor(dry_run_options);
-    std::ostringstream dry_run_output;
+    const std::ostringstream dry_run_output;
     std::streambuf *original_output = std::cout.rdbuf(dry_run_output.rdbuf());
     const bool dry_run_succeeded = dry_run_executor.execute_plan(dry_run_plan);
     std::cout.rdbuf(original_output);
@@ -2123,7 +2123,7 @@ int main()
     failing_package.artifacts.push_back({"", "failed-source.tar.gz", "", "", false});
     failing_package.steps.push_back(
         {alfs::core::CommandRole::Build, {"printf 'failure detail\\n'; false"}, false});
-    std::ostringstream failure_error;
+    const std::ostringstream failure_error;
     std::streambuf *original_error = std::cerr.rdbuf(failure_error.rdbuf());
     bool failing_build_succeeded = false;
     try
@@ -2343,8 +2343,8 @@ int main()
         require(contents.find("DNS=192.168.0.10\nDNS=9.9.9.9\n") != std::string::npos,
                 "The example DNS line should list the primary and secondary servers");
         std::ifstream untouched_network(network_directory / "50-custom.network");
-        std::string custom_contents((std::istreambuf_iterator<char>(untouched_network)),
-                                    std::istreambuf_iterator<char>());
+        const std::string custom_contents((std::istreambuf_iterator<char>(untouched_network)),
+                                          std::istreambuf_iterator<char>());
         require(custom_contents == "[Match]\nName=custom0\n[Network]\nAddress=10.0.0.2/24\n",
                 "Network files without standard placeholders should remain unchanged");
         std::ifstream configured_resolv(network_rootfs / "etc" / "resolv.conf");
@@ -2550,7 +2550,7 @@ int main()
     alfs::runner::BuildOptions keep_options;
     keep_options.allow_file_urls = true; // local fixtures
     keep_options.keep_build_trees = {"LINUX", "missing-package"};
-    std::ostringstream keep_errors;
+    const std::ostringstream keep_errors;
     std::streambuf *original_errors = std::cerr.rdbuf(keep_errors.rdbuf());
     const bool keep_succeeded =
         run_plan_with_options(keep_root, make_plan(kept_package), keep_options);
@@ -2574,7 +2574,7 @@ int main()
     kernel_dry_run_options.output_file = temp_root / "kernel-dry-run" / "rootfs.tar.zst";
     kernel_dry_run_options.dry_run = true;
     alfs::runner::Executor kernel_dry_run_executor(kernel_dry_run_options);
-    std::ostringstream kernel_dry_run_output;
+    const std::ostringstream kernel_dry_run_output;
     std::streambuf *kernel_original_output = std::cout.rdbuf(kernel_dry_run_output.rdbuf());
     const bool kernel_dry_run_succeeded =
         kernel_dry_run_executor.execute_plan(configured_kernel_plan);

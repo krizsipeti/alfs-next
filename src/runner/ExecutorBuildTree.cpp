@@ -105,7 +105,7 @@ void remove_stale_trees(const std::filesystem::path &root, const std::filesystem
     if (!secure_tree_root(root, false))
         return;
     std::error_code error;
-    std::filesystem::directory_iterator entries(root, error);
+    const std::filesystem::directory_iterator entries(root, error);
     if (error)
         throw std::runtime_error("Unable to read build tree directory " + root.string() + ": " +
                                  error.message());

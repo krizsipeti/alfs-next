@@ -146,7 +146,7 @@ bool matches_dependency_phrase_at(std::string_view text, std::size_t position,
 void advance_illustrative_clause(std::string_view text, bool &in_illustrative_clause,
                                  std::string &trailing_text)
 {
-    std::string lowercase = lowercase_dependency_text(text);
+    const std::string lowercase = lowercase_dependency_text(text);
     std::string scan_text = trailing_text + lowercase;
     static constexpr std::string_view kIllustrativePhrases[] = {"such as", "for example", "e.g."};
     for (std::size_t position = 0; position < scan_text.size(); ++position)
@@ -246,7 +246,7 @@ void collect_dependency_links(const pugi::xml_node &node, const pugi::xml_node &
                               std::string &preceding_text, bool &in_illustrative_clause,
                               std::string &trailing_text)
 {
-    for (pugi::xml_node child : node.children())
+    for (const pugi::xml_node child : node.children())
     {
         if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata)
         {
@@ -366,7 +366,7 @@ void extract_nested_dependency_scopes(const pugi::xml_node &node,
                                       bool include_external_links,
                                       std::vector<std::string> &dependencies, bool runtime_only)
 {
-    for (pugi::xml_node child : node.children())
+    for (const pugi::xml_node child : node.children())
     {
         if (child.type() != pugi::node_element || !matches_revision(child, init_system) ||
             is_in_admonition(child, dependency_section) ||
@@ -388,7 +388,7 @@ void extract_nested_dependency_scopes(const pugi::xml_node &node,
         }
         if (name == "itemizedlist")
         {
-            for (pugi::xml_node list_item : child.children("listitem"))
+            for (const pugi::xml_node list_item : child.children("listitem"))
             {
                 if (matches_revision(list_item, init_system) &&
                     !is_in_admonition(list_item, dependency_section) &&
@@ -532,7 +532,7 @@ std::vector<std::string> extract_dependency_section_links(const pugi::xml_node &
                                                           std::string_view init_system)
 {
     std::vector<std::string> dependencies;
-    for (pugi::xml_node heading : pkg_sect.children("bridgehead"))
+    for (const pugi::xml_node heading : pkg_sect.children("bridgehead"))
     {
         std::string title;
         collect_text_recursive(heading, init_system, title);
@@ -553,7 +553,7 @@ std::vector<std::string> extract_dependency_section_links(const pugi::xml_node &
                 std::string_view(sibling.attribute("role").as_string()) == "nodump")
                 continue;
 
-            for (pugi::xpath_node xnode : sibling.select_nodes(".//xref"))
+            for (const pugi::xpath_node xnode : sibling.select_nodes(".//xref"))
             {
                 if (!matches_revision(xnode.node(), init_system) ||
                     is_in_admonition(xnode.node(), pkg_sect) ||

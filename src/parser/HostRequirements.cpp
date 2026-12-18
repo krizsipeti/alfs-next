@@ -124,7 +124,7 @@ HostRequirementsResult HostRequirements::run_script(const std::string &script)
         throw std::runtime_error(
             "Build plan does not contain a recognized version-check.sh script.");
 
-    TemporaryDirectory temporary_directory;
+    const TemporaryDirectory temporary_directory;
     return execute_script(script, temporary_directory.path());
 }
 } // namespace alfs::parser

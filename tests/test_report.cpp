@@ -157,7 +157,7 @@ const alfs::runner::BuildReportEntry &find_entry(const alfs::runner::BuildReport
 /// @throws std::runtime_error If execution, checkpoint, or resume assertions fail.
 void test_executor_records_metrics_and_preserves_resume_hashes()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
     std::filesystem::create_directories(options.rootfs_dir / "etc");
     std::filesystem::create_directories(options.rootfs_dir / "sources");
@@ -244,7 +244,7 @@ void test_executor_records_metrics_and_preserves_resume_hashes()
 /// @throws std::runtime_error If the failed attempt metrics are missing.
 void test_executor_records_failed_package_metrics()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
     std::filesystem::create_directories(options.rootfs_dir / "etc");
     std::filesystem::create_directories(options.rootfs_dir / "sources");
@@ -281,7 +281,7 @@ void test_executor_records_failed_package_metrics()
 /// @throws std::runtime_error If report values or formatting are incorrect.
 void test_report_calibrates_sbu_and_handles_legacy_entries()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
     auto plan = make_plan({"mlfs:ch-tools-binutils-pass1", "mlfs:package-fast", "mlfs:package-slow",
                            "mlfs:legacy-package"});
@@ -336,7 +336,7 @@ void test_report_calibrates_sbu_and_handles_legacy_entries()
 /// @throws std::runtime_error If peak memory values, formatting, or version checks are wrong.
 void test_report_peak_memory()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     const auto options = make_options(temporary.path);
     const auto plan = make_plan({"lfs:small", "lfs:large", "lfs:legacy"});
     nlohmann::json packages = nlohmann::json::object();
@@ -388,7 +388,7 @@ void test_report_peak_memory()
 /// @throws std::runtime_error If missing checkpoint metrics are not represented safely.
 void test_report_without_checkpoint()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     const auto options = make_options(temporary.path);
     const auto plan = make_plan({"lfs:pending"});
     const auto report = alfs::runner::generate_build_report(plan, options);

@@ -620,7 +620,7 @@ void test_package_upgrades()
 /// @throws std::runtime_error If any database, executor, or CLI assertion fails.
 int main()
 {
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     test_database_round_trip_and_version_inference(temporary.path);
     test_executor_records_completed_packages(temporary.path);
     const fs::path config_path = write_cli_fixture(temporary.path);

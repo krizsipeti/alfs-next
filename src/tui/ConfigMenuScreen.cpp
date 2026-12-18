@@ -90,7 +90,7 @@ Element ConfigMenu::Session::render_too_small(const Dimensions &screen_size) con
 Element ConfigMenu::Session::render_base_ui(const Dimensions &screen_size)
 {
     const bool compact = screen_size.dimx < 100;
-    Element header =
+    const Element header =
         hbox({compact ? emptyElement()
                       : text(" ALFS-NEXT ") | bgcolor(kMcCyan) | color(Color::Black) | bold,
               compact ? emptyElement() : text(" "), book_navigation_->Render() | flex}) |
@@ -148,7 +148,7 @@ Element ConfigMenu::Session::render_base_ui(const Dimensions &screen_size)
 /// @throws None.
 Element ConfigMenu::Session::render_quit_dialog(Element base_ui) const
 {
-    Element quit_modal =
+    const Element quit_modal =
         vbox({hbox({text(" QUIT WITHOUT SAVING? ") | bgcolor(Color::Red) | color(Color::White) |
                         bold,
                     filler()}),
@@ -178,7 +178,7 @@ Element ConfigMenu::Session::render_search_dialog(Element base_ui)
         browser_.display_labels[static_cast<std::size_t>(active_book_)].size();
     const std::string match_label =
         std::to_string(match_count) + (match_count == 1 ? " match" : " matches");
-    Element search_modal =
+    const Element search_modal =
         vbox(
             {hbox({text(" SEARCH PACKAGES ") | bgcolor(kMcCyan) | color(Color::Black) | bold,
                    filler()}),
@@ -193,7 +193,7 @@ Element ConfigMenu::Session::render_search_dialog(Element base_ui)
         size(HEIGHT, LESS_THAN, 8);
     // Dock the dialog at the top-right corner (over the inspector
     // header) so it never hides the result list on the left.
-    Element search_overlay = vbox(
+    const Element search_overlay = vbox(
         {text(""), text(""), hbox({filler(), search_modal | clear_under, text("  ")}), filler()});
     return dbox({std::move(base_ui), search_overlay}) | flex;
 }
@@ -206,7 +206,7 @@ Element ConfigMenu::Session::render_search_dialog(Element base_ui)
 Element ConfigMenu::Session::render_selection_dialog(Element base_ui)
 {
     const auto terminal_size = Terminal::Size();
-    Element selection_modal =
+    const Element selection_modal =
         vbox({hbox({text(" " + selection_modal_title_ + " ") | bgcolor(kMcCyan) |
                         color(Color::Black) | bold,
                     filler()}),
@@ -262,7 +262,7 @@ Element ConfigMenu::Session::render_details_view(Element base_ui)
         maximum_scroll == 0 ? "All " + std::to_string(rows.size()) + " lines"
                             : std::to_string(symbol_info_scroll_ + 1) + "-" +
                                   std::to_string(visible_end) + " / " + std::to_string(rows.size());
-    Element symbol_info_modal =
+    const Element symbol_info_modal =
         vbox(
             {hbox({text(" PACKAGE DETAILS ") | bgcolor(kMcCyan) | color(Color::Black) | bold,
                    filler(), text(" Esc / q / ? Close ") | bgcolor(kMcCyan) | color(Color::Black)}),

@@ -56,7 +56,7 @@ struct TemporaryDirectory
 /// @throws std::runtime_error If execution throws.
 std::string capture_dry_run(alfs::runner::BuildOptions options, const alfs::core::BuildPlan &plan)
 {
-    std::ostringstream captured;
+    const std::ostringstream captured;
     std::streambuf *original = std::cout.rdbuf(captured.rdbuf());
     try
     {
@@ -79,7 +79,7 @@ std::string capture_dry_run(alfs::runner::BuildOptions options, const alfs::core
 int main()
 {
     using namespace alfs::core;
-    TemporaryDirectory temporary;
+    const TemporaryDirectory temporary;
     const auto shipped = OptionalFlagRules::load_from_file(std::filesystem::path(ALFS_SOURCE_DIR) /
                                                            "rules" / "optional_flags.toml");
     assert(std::ranges::any_of(shipped.required_dependencies(),
@@ -465,7 +465,7 @@ int main()
         config.profile = "blfs-lfs";
         config.selected_packages = {"blfs:libevdev"};
 
-        alfs::parser::DependencyResolver resolver;
+        const alfs::parser::DependencyResolver resolver;
         const auto resolved_plan = resolver.resolve({base, xorg_env, libevdev}, config);
 
         assert(resolved_plan.nodes.count("blfs:xorg-env") == 1);
@@ -514,7 +514,7 @@ int main()
     }
 
     {
-        TemporaryDirectory exec_temp;
+        const TemporaryDirectory exec_temp;
         const std::filesystem::path rootfs = exec_temp.path / "rootfs";
         const std::filesystem::path sources = rootfs / "sources";
         const std::filesystem::path logs = exec_temp.path / "logs";
@@ -673,7 +673,7 @@ int main()
             const bool success = executor.execute_plan(chroot_plan);
             assert(success);
 
-            std::ifstream in(args_log);
+            const std::ifstream in(args_log);
             std::ostringstream buffer;
             buffer << in.rdbuf();
             const std::string captured = buffer.str();
@@ -717,7 +717,7 @@ int main()
             const bool success = executor.execute_plan(chroot_plan);
             assert(success);
 
-            std::ifstream in(args_log);
+            const std::ifstream in(args_log);
             std::ostringstream buffer;
             buffer << in.rdbuf();
             const std::string captured = buffer.str();

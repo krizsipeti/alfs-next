@@ -458,7 +458,7 @@ void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
                                          const std::filesystem::path &output_file,
                                          std::string_view root_partuuid)
 {
-    TemporaryDirectory temporary("alfs-initramfs");
+    const TemporaryDirectory temporary("alfs-initramfs");
     const auto tree = temporary.path() / "tree";
     const auto bin_dir = tree / "bin";
     std::filesystem::create_directories(bin_dir);

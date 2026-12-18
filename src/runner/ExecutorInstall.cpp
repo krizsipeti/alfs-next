@@ -280,7 +280,7 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     run.start = std::chrono::steady_clock::now();
     run.package_log_path = package_log_path(opts_.log_dir, node.node_id);
     {
-        std::ofstream package_log(run.package_log_path, std::ios::trunc);
+        const std::ofstream package_log(run.package_log_path, std::ios::trunc);
         if (!package_log)
         {
             throw std::runtime_error("Unable to create package log " +

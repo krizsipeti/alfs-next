@@ -237,7 +237,7 @@ bool DependencyResolver::Resolution::path_exists(const std::string &start,
     std::unordered_set<std::string> visited;
     while (!pending.empty())
     {
-        std::string current = std::move(pending.back());
+        const std::string current = std::move(pending.back());
         pending.pop_back();
         if (current == target)
         {

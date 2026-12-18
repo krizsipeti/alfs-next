@@ -204,11 +204,11 @@ int main()
 
     // A store manifest wins over a stale legacy copy, which migration drops.
     {
-        PackageManifest fresh{.node_id = "blfs:dup", .node_hash = "new", .files = {}};
-        PackageManifest stale{.node_id = "blfs:dup", .node_hash = "old", .files = {}};
+        const PackageManifest fresh{.node_id = "blfs:dup", .node_hash = "new", .files = {}};
+        const PackageManifest stale{.node_id = "blfs:dup", .node_hash = "old", .files = {}};
         save_package_manifest(fresh, package_manifest_path(rootfs, "blfs:dup"));
         save_package_manifest(stale, legacy_package_manifest_path(logs, "blfs:dup"));
-        PackageManifest moved{.node_id = "blfs:moved", .node_hash = "m", .files = {}};
+        const PackageManifest moved{.node_id = "blfs:moved", .node_hash = "m", .files = {}};
         save_package_manifest(moved, legacy_package_manifest_path(logs, "blfs:moved"));
         assert(load_package_manifests(rootfs, logs).at("blfs:dup").second.node_hash == "new");
         assert(migrate_legacy_manifests(rootfs, logs) == 1);
@@ -238,7 +238,7 @@ int main()
 
         // One process at a time per target.
         {
-            TargetLock first(rootfs);
+            const TargetLock first(rootfs);
             assert(fs::exists(rootfs / "var/lib/alfs/lock"));
             const pid_t child = fork();
             if (child == 0)
@@ -246,7 +246,7 @@ int main()
                 bool refused = false;
                 try
                 {
-                    TargetLock second(rootfs);
+                    const TargetLock second(rootfs);
                 }
                 catch (const std::runtime_error &)
                 {
@@ -258,7 +258,7 @@ int main()
             waitpid(child, &status, 0);
             assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
         }
-        TargetLock again(rootfs);
+        const TargetLock again(rootfs);
     }
 
     // Live sandboxes keep real root (no user namespace); staged ones are rootless.
