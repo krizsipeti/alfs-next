@@ -180,7 +180,10 @@ void test_stop()
 {
     std::atomic<int> updates = 0;
     JobOptions options;
-    options.argv = {"/bin/sh", "-c", "echo started; sleep 30"};
+    // No shell: dash (Ubuntu's /bin/sh) catches SIGINT and then execs the last
+    // command of -c, so a SIGINT arriving just before that exec is lost and only
+    // the SIGTERM after stop_timeout (5 s) ends the job.
+    options.argv = {"sleep", "30"};
     options.on_update = [&updates]
     {
         ++updates;
