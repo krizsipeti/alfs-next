@@ -96,7 +96,7 @@ inline std::filesystem::path make_temp_dir(std::string_view stem)
     buffer.push_back('\0');
     if (::mkdtemp(buffer.data()) == nullptr)
         throw std::runtime_error("mkdtemp " + pattern + ": " + std::strerror(errno));
-    return std::filesystem::path(buffer.data());
+    return {buffer.data()};
 }
 
 /// @brief Creates a fresh empty file below the temporary directory; the caller removes it.
@@ -115,7 +115,7 @@ inline std::filesystem::path make_temp_file(std::string_view stem, std::string_v
     if (descriptor < 0)
         throw std::runtime_error("mkstemps " + pattern + ": " + std::strerror(errno));
     ::close(descriptor);
-    return std::filesystem::path(buffer.data());
+    return {buffer.data()};
 }
 
 inline TempDir::TempDir(std::string_view stem)

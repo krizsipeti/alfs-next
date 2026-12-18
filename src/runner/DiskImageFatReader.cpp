@@ -84,7 +84,7 @@ struct FatReader
     /// @param limit Maximum number of bytes to return.
     /// @return The data, truncated to @p limit.
     /// @throws std::runtime_error On read errors.
-    std::string read_chain(std::uint32_t cluster, std::uint64_t limit)
+    std::string read_chain(std::uint32_t cluster, std::uint64_t limit) const
     {
         const std::uint64_t cluster_bytes = bytes_per_sector * sectors_per_cluster;
         std::string data;

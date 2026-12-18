@@ -399,8 +399,8 @@ void TarWriter::add_tree(const std::filesystem::path &root, const std::string &p
                 subdirectories.emplace_back(source, child_in_root);
         }
         // Each directory is written before its children, in sorted order.
-        for (auto &subdirectorie : std::ranges::reverse_view(subdirectories))
-            pending.push_back(subdirectorie);
+        for (const auto &subdirectory : std::ranges::reverse_view(subdirectories))
+            pending.push_back(subdirectory);
     }
 }
 

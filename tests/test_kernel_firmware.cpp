@@ -85,7 +85,7 @@ std::string read_file(const fs::path &path)
     std::ifstream input(path, std::ios::binary);
     if (!input)
         throw std::runtime_error("Unable to read " + path.string() + ".");
-    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
 /// @brief Checks whether a file exists and is non-empty.

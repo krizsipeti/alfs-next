@@ -52,7 +52,7 @@ void write_file(const fs::path &path, const std::string &text)
 std::string read_file(const fs::path &path)
 {
     std::ifstream input(path, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
 /// @brief Finds a listed member.

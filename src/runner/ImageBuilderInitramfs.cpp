@@ -206,8 +206,8 @@ std::optional<std::filesystem::path> resolve_in_root(const std::filesystem::path
         std::vector<std::string> expanded;
         for (const auto &part : target.relative_path())
             expanded.push_back(part.string());
-        for (auto &it : std::ranges::reverse_view(expanded))
-            pending.push_back(it);
+        for (const auto &entry : std::ranges::reverse_view(expanded))
+            pending.push_back(entry);
     }
     return resolved;
 }
