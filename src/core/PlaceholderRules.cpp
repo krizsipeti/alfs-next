@@ -256,7 +256,7 @@ std::string PlaceholderRules::description(std::string_view key) const
     if (is_password_placeholder(key))
         return "Password the package's commands set or use; " +
                std::string(kDefaultPlaceholderPassword) + " unless set here";
-    return std::string();
+    return {};
 }
 
 /// @brief Returns the default value of a key for one book.

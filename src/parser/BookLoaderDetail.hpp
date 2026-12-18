@@ -38,11 +38,8 @@
 
 #include <fnmatch.h>
 
-namespace alfs::parser
-{
-
 /// @brief Helpers shared between the BookLoader implementation files.
-namespace detail
+namespace alfs::parser::detail
 {
 
 /// @brief One file listed in a grouped page's package list.
@@ -372,5 +369,4 @@ overlay_menu_path(const OverlayPage &page,
 std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::string &init_system,
                                       const CommandMarkup::PlaceholderValues &values);
 
-} // namespace detail
-} // namespace alfs::parser
+} // namespace alfs::parser::detail

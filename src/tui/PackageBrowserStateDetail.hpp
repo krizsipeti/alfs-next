@@ -10,10 +10,8 @@
 #include <string>
 #include <string_view>
 
-namespace alfs::tui
-{
 /// @brief Helpers shared between the PackageBrowserState implementation files.
-namespace detail
+namespace alfs::tui::detail
 {
 /// @brief Books of the tabs after the base-book tab, in tab order.
 constexpr std::array<core::BookSource, kBookTabCount - 1> kCompanionBooks = {
@@ -26,5 +24,4 @@ constexpr std::array<core::BookSource, kBookTabCount - 1> kCompanionBooks = {
 /// @throws None.
 std::string selection_package_id(std::string_view selection);
 
-} // namespace detail
-} // namespace alfs::tui
+} // namespace alfs::tui::detail

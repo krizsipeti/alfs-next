@@ -22,6 +22,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -113,7 +114,7 @@ void write_newc(const std::filesystem::path &tree, const std::filesystem::path &
                 std::filesystem::perms::none)
                 mode = 0100755U;
         }
-        const std::uint32_t namesize = static_cast<std::uint32_t>(name.size() + 1);
+        const auto namesize = static_cast<std::uint32_t>(name.size() + 1);
         put("070701");
         field(inode++);
         field(mode);
@@ -205,8 +206,8 @@ std::optional<std::filesystem::path> resolve_in_root(const std::filesystem::path
         std::vector<std::string> expanded;
         for (const auto &part : target.relative_path())
             expanded.push_back(part.string());
-        for (auto it = expanded.rbegin(); it != expanded.rend(); ++it)
-            pending.push_back(*it);
+        for (auto &it : std::ranges::reverse_view(expanded))
+            pending.push_back(it);
     }
     return resolved;
 }
@@ -251,9 +252,8 @@ ElfNeeds read_elf_needs(const std::filesystem::path &file)
     std::ifstream input(file, std::ios::binary);
     const std::string data((std::istreambuf_iterator<char>(input)), {});
     if (data.size() < 64 ||
-        data.compare(0, 4,
-                     "\x7f"
-                     "ELF") != 0 ||
+        !data.starts_with("\x7f"
+                          "ELF") ||
         data[5] != 1)
         return needs;
     const bool wide = data[4] == 2;

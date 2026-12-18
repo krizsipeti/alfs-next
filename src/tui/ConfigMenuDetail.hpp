@@ -56,7 +56,7 @@ inline ftxui::Color mc_theme_color(std::uint8_t red, std::uint8_t green, std::ui
 {
     if (ftxui::Terminal::ColorSupport() < ftxui::Terminal::Color::Palette256)
     {
-        return ftxui::Color(fallback);
+        return {fallback};
     }
     return ftxui::Color::RGB(red, green, blue);
 }

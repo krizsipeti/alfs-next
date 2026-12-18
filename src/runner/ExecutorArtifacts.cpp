@@ -107,7 +107,7 @@ select_primary_archive(const core::PackageNode &node,
         const std::string stem = normalize_primary_name(detail::archive_stem(artifact.filename));
         for (const std::string &candidate : {xml_name, node_name, package_name})
         {
-            if (!candidate.empty() && (stem.find(candidate) == 0 || candidate.find(stem) == 0))
+            if (!candidate.empty() && (stem.starts_with(candidate) || candidate.starts_with(stem)))
                 return &artifact;
         }
     }

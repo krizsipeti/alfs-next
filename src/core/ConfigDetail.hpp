@@ -9,10 +9,8 @@
 #include <string>
 #include <string_view>
 
-namespace alfs::core
-{
 /// @brief Helpers shared between the Config implementation files.
-namespace detail
+namespace alfs::core::detail
 {
 /// @brief Throws when a string setting is not one of the allowed values.
 /// @param value Loaded value.
@@ -22,5 +20,4 @@ namespace detail
 void require_one_of(const std::string &value, std::initializer_list<std::string_view> allowed,
                     const std::string &message);
 
-} // namespace detail
-} // namespace alfs::core
+} // namespace alfs::core::detail

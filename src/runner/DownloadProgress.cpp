@@ -14,7 +14,7 @@ namespace alfs::runner::detail
 std::string format_byte_size(std::uintmax_t bytes)
 {
     static constexpr std::array<const char *, 5> kUnits{"B", "KiB", "MiB", "GiB", "TiB"};
-    double value = static_cast<double>(bytes);
+    auto value = static_cast<double>(bytes);
     std::size_t unit = 0;
     while (value >= 1024.0 && unit + 1 < kUnits.size())
     {

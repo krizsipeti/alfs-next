@@ -949,7 +949,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
                     std::runtime_error("Unable to capture build command output."));
                 break;
             }
-            const size_t byte_count = static_cast<size_t>(count);
+            const auto byte_count = static_cast<size_t>(count);
             if (!capture_failure)
             {
                 try

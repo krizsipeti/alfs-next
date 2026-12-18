@@ -62,7 +62,7 @@ std::string sanitize_pkg_name(std::string_view node_id)
     out.reserve(node_id.size());
     for (const unsigned char ch : node_id)
     {
-        const unsigned char lower = static_cast<unsigned char>(std::tolower(ch));
+        const auto lower = static_cast<unsigned char>(std::tolower(ch));
         if (std::isalnum(lower) || lower == '+' || lower == '.' || lower == '-')
             out.push_back(static_cast<char>(lower));
         else

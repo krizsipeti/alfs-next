@@ -19,11 +19,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-namespace alfs::runner
-{
-
 /// @brief Helpers shared between the DiskImage implementation files.
-namespace detail
+namespace alfs::runner::detail
 {
 
 constexpr std::uint8_t kAttrVolume = 0x08;
@@ -103,6 +100,4 @@ std::uint16_t get16(const std::uint8_t *at);
 /// @throws None.
 std::uint32_t get32(const std::uint8_t *at);
 
-} // namespace detail
-
-} // namespace alfs::runner
+} // namespace alfs::runner::detail

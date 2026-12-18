@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstring>
 #include <ctime>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -398,8 +399,8 @@ void TarWriter::add_tree(const std::filesystem::path &root, const std::string &p
                 subdirectories.emplace_back(source, child_in_root);
         }
         // Each directory is written before its children, in sorted order.
-        for (auto it = subdirectories.rbegin(); it != subdirectories.rend(); ++it)
-            pending.push_back(*it);
+        for (auto &subdirectorie : std::ranges::reverse_view(subdirectories))
+            pending.push_back(subdirectorie);
     }
 }
 

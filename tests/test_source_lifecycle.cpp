@@ -2235,7 +2235,7 @@ int main()
     std::ifstream kernel_events_file(configured_kernel_rootfs / "kernel-events");
     const std::string kernel_events((std::istreambuf_iterator<char>(kernel_events_file)),
                                     std::istreambuf_iterator<char>());
-    require(kernel_events.find("mrproper:system-config-ready\n") == 0,
+    require(kernel_events.starts_with("mrproper:system-config-ready\n"),
             "Chapter 9-10 files should exist before the kernel starts");
     require(kernel_events.find("olddefconfig:CONFIG_TEST_SETTING=y\n") != std::string::npos,
             "The provided kernel config should be copied after mrproper");

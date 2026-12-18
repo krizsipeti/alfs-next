@@ -44,11 +44,8 @@
 
 #include "ExecutorDetail.hpp"
 
-namespace alfs::runner
-{
-
 /// @brief Helpers shared between the ImageBuilder implementation files.
-namespace detail
+namespace alfs::runner::detail
 {
 
 /// @brief Removes a temporary directory after the image build completes.
@@ -178,6 +175,4 @@ int run_process(const std::vector<std::string> &arguments, std::string_view inpu
                 const std::filesystem::path &stdout_file = {},
                 const std::filesystem::path &stderr_file = {});
 
-} // namespace detail
-
-} // namespace alfs::runner
+} // namespace alfs::runner::detail

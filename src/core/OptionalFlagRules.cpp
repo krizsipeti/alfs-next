@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <ranges>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -261,9 +262,9 @@ bool rewrite_meson_configure(std::string &command,
         }
     }
     bool changed = false;
-    for (auto segment = segments.rbegin(); segment != segments.rend(); ++segment)
+    for (auto &segment : std::ranges::reverse_view(segments))
     {
-        changed = replace_meson_configure_definitions(command, segment->first, segment->second,
+        changed = replace_meson_configure_definitions(command, segment.first, segment.second,
                                                       definitions) ||
                   changed;
     }

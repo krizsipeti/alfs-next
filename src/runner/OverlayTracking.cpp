@@ -713,10 +713,10 @@ std::vector<MergedEntry> OverlayStaging::merge()
             throw std::runtime_error("Unable to open the overlay merge journal in " +
                                      base_.string());
         const std::vector<OverlayMount> layers = mounts();
-        for (std::size_t index = 0; index < layers.size(); ++index)
+        for (const auto &layer : layers)
         {
             std::error_code error;
-            if (!std::filesystem::is_directory(layers[index].upper, error))
+            if (!std::filesystem::is_directory(layer.upper, error))
                 continue;
             // Never merge alfs-next state, the sandbox's own mount points
             // (pseudo filesystems, scratch space, the bound sources), or
@@ -725,15 +725,14 @@ std::vector<MergedEntry> OverlayStaging::merge()
                                                 "/run",          "/tmp",  "/sources"};
             // Every submount below this layer's destination has a layer of
             // its own: nested ones (/usr/local inside /usr) included.
-            const std::string &destination = layers[index].destination;
+            const std::string &destination = layer.destination;
             for (const std::string &submount : submounts_)
             {
                 if (submount != destination && same_or_below(submount, destination))
                     skipped.push_back(submount);
             }
             LayerMerger merger(journal, std::move(skipped));
-            merger.merge_directory(layers[index].upper, layers[index].lower,
-                                   layers[index].destination);
+            merger.merge_directory(layer.upper, layer.lower, layer.destination);
             removed_ += merger.removed();
         }
     }

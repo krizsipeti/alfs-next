@@ -658,7 +658,7 @@ bool ConfigMenu::Session::handle_browser_backspace(const Event &event)
     {
         return false;
     }
-    const std::size_t book_index = static_cast<std::size_t>(active_book_);
+    const auto book_index = static_cast<std::size_t>(active_book_);
     if (!browser_.search_query.empty())
     {
         browser_.clear_search();
@@ -740,7 +740,7 @@ void ConfigMenu::Session::switch_to_tab(int tab)
 /// @throws None.
 bool ConfigMenu::Session::open_details()
 {
-    const std::size_t book_index = static_cast<std::size_t>(active_book_);
+    const auto book_index = static_cast<std::size_t>(active_book_);
     const int selected_index = browser_.selected_indexes[book_index];
     if (selected_index < 0 ||
         std::cmp_greater_equal(selected_index, browser_.menu_entries[book_index].size()))
@@ -793,7 +793,7 @@ bool ConfigMenu::Session::open_details()
 /// @throws None.
 bool ConfigMenu::Session::handle_browser_key(const Event &event)
 {
-    const std::size_t book_index = static_cast<std::size_t>(active_book_);
+    const auto book_index = static_cast<std::size_t>(active_book_);
     if (info_pane_visible() && (event == Event::Character('J') || event == Event::Character('K') ||
                                 event == Event::Character(']') || event == Event::Character('[')))
     {
@@ -897,7 +897,7 @@ bool ConfigMenu::Session::handle_folder_arrows(const Event &event)
     {
         return false;
     }
-    const std::size_t book_index = static_cast<std::size_t>(active_book_);
+    const auto book_index = static_cast<std::size_t>(active_book_);
     if (event == Event::ArrowLeft && !browser_.navigation_stacks[book_index].empty())
     {
         browser_.navigate_up(book_index);

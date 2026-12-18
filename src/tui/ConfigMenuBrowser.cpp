@@ -503,7 +503,7 @@ void ConfigMenu::Session::append_dependency_group(Elements &lines, const core::P
 /// @throws None.
 Element ConfigMenu::Session::render_package_browser()
 {
-    const std::size_t book_index = static_cast<std::size_t>(active_book_);
+    const auto book_index = static_cast<std::size_t>(active_book_);
     Elements header_rows = {text(" Book: " + book_header(active_book_)) | color(Color::Yellow) |
                             bold};
     const std::string breadcrumb = browser_.breadcrumb(book_index);

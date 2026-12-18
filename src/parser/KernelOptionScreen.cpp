@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -281,11 +282,11 @@ void pop_finished_ancestors(std::vector<Ancestor> &ancestors, std::size_t indent
 /// @throws None.
 std::string optional_ancestor(const std::vector<Ancestor> &ancestors)
 {
-    for (auto ancestor = ancestors.rbegin(); ancestor != ancestors.rend(); ++ancestor)
+    for (const auto &ancestor : std::ranges::reverse_view(ancestors))
     {
-        if (!ancestor->symbol.empty() && (ancestor->allowed & core::kKernelStateOff) != 0 &&
-            ancestor->allowed != core::kKernelStateOff)
-            return ancestor->symbol;
+        if (!ancestor.symbol.empty() && (ancestor.allowed & core::kKernelStateOff) != 0 &&
+            ancestor.allowed != core::kKernelStateOff)
+            return ancestor.symbol;
     }
     return {};
 }

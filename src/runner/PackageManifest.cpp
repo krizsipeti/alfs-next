@@ -121,8 +121,8 @@ public:
     /// @param path Path to inspect without following a final symlink.
     /// @return No value; an invalid descriptor indicates failure.
     /// @throws None.
-    explicit TemporaryOwnerReadFile(const std::filesystem::path &path)
-        : path_(path)
+    explicit TemporaryOwnerReadFile(std::filesystem::path path)
+        : path_(std::move(path))
     {
         struct stat status{};
         if (lstat(path_.c_str(), &status) != 0 || !S_ISREG(status.st_mode))
