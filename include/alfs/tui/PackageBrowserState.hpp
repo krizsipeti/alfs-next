@@ -206,7 +206,7 @@ public:
     /// @param package Package to inspect.
     /// @return True for LFS or MLFS base packages.
     /// @throws None.
-    [[nodiscard]] bool is_base_package(const core::PackageNode &package) const;
+    [[nodiscard]] static bool is_base_package(const core::PackageNode &package);
 
     /// @brief Sums estimates for base packages and the active selection closure.
     ///
@@ -308,8 +308,8 @@ public:
     /// @param folder Folder to inspect recursively.
     /// @return Pair of subfolder count and buildable package count.
     /// @throws None.
-    [[nodiscard]] std::pair<std::size_t, std::size_t>
-    folder_counts(const PackageMenuNode *folder) const;
+    [[nodiscard]] static std::pair<std::size_t, std::size_t>
+    folder_counts(const PackageMenuNode *folder);
 
     /// @brief Returns sorted explicit roots that pull in a package.
     /// @param node_id Package node identifier.

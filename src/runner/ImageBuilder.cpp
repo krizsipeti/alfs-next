@@ -433,7 +433,7 @@ std::uint64_t parse_disk_size_bytes(std::string_view value)
 /// @param opts Image paths, layout, boot, and dry-run options.
 /// @return None.
 /// @throws std::runtime_error If validation, staging, or a host tool fails.
-void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &opts) const
+void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &opts)
 {
     const ImageFormat format =
         opts.format_explicit

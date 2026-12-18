@@ -146,7 +146,7 @@ Element ConfigMenu::Session::render_base_ui(const Dimensions &screen_size)
 /// @param base_ui Configurator screen without dialogs.
 /// @return Screen with the dialog.
 /// @throws None.
-Element ConfigMenu::Session::render_quit_dialog(Element base_ui) const
+Element ConfigMenu::Session::render_quit_dialog(Element base_ui)
 {
     const Element quit_modal =
         vbox({hbox({text(" QUIT WITHOUT SAVING? ") | bgcolor(Color::Red) | color(Color::White) |

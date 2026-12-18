@@ -412,7 +412,6 @@ int main()
         }
         alfs::core::BuildPlan plan;
         plan.distro_name = "image-test";
-        const ImageBuilder builder;
         for (const BootMode mode : {BootMode::Hybrid, BootMode::Uefi, BootMode::Bios})
         {
             ImageBuildOptions options;
@@ -426,7 +425,7 @@ int main()
             options.dry_run = true;
             const std::ostringstream output;
             auto *previous = std::cout.rdbuf(output.rdbuf());
-            builder.build(plan, options);
+            ImageBuilder::build(plan, options);
             std::cout.rdbuf(previous);
             assert(output.str().find("GPT disk UUID") != std::string::npos);
             assert(output.str().find("Root partition") != std::string::npos);
@@ -441,7 +440,7 @@ int main()
         automatic_size_options.dry_run = true;
         const std::ostringstream automatic_size_output;
         auto *previous = std::cout.rdbuf(automatic_size_output.rdbuf());
-        builder.build(plan, automatic_size_options);
+        ImageBuilder::build(plan, automatic_size_options);
         std::cout.rdbuf(previous);
         assert(automatic_size_output.str().find("Size: 2147483648 bytes") != std::string::npos);
 
@@ -513,7 +512,7 @@ int main()
                 options.disk_size = "512M";
                 options.boot_mode = mode;
                 options.generate_initramfs = false;
-                builder.build(plan, options);
+                ImageBuilder::build(plan, options);
 
                 const GptTable table = read_gpt(options.output_file);
                 const std::size_t esp_index = mode == BootMode::Hybrid ? 1 : 0;
@@ -603,7 +602,7 @@ int main()
             bool failed = false;
             try
             {
-                builder.build(plan, failing);
+                ImageBuilder::build(plan, failing);
             }
             catch (const std::runtime_error &)
             {

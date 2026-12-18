@@ -656,7 +656,7 @@ void Executor::PlanRun::evaluate_node(NodeRun &run) const
 ///
 /// @param run Node state to update.
 /// @throws None.
-void Executor::PlanRun::start_node_state(NodeRun &run) const
+void Executor::PlanRun::start_node_state(NodeRun &run)
 {
     const core::PackageNode &node = run.node;
     run.state = run.previous_state;

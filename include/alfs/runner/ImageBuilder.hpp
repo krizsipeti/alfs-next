@@ -84,7 +84,7 @@ public:
     /// @param opts Image paths, layout, boot, and dry-run options.
     /// @return None.
     /// @throws std::runtime_error If validation, staging, or a host tool fails.
-    void build(const core::BuildPlan &plan, const ImageBuildOptions &opts) const;
+    static void build(const core::BuildPlan &plan, const ImageBuildOptions &opts);
 
     /// @brief Writes a CPIO newc archive of a minimal initramfs tree.
     /// @param rootfs Root filesystem supplying commands and kernel modules.

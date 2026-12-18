@@ -374,7 +374,7 @@ private:
     bool run_account_script(const std::string &script);
     bool users_pass_before(const core::PackageNode &node);
     void evaluate_node(NodeRun &run) const;
-    void start_node_state(NodeRun &run) const;
+    static void start_node_state(NodeRun &run);
     void print_dry_run_node(const NodeRun &run) const;
     void stage_kernel_firmware(const NodeRun &run, bool dry_run) const;
     bool install_node(NodeRun &run);

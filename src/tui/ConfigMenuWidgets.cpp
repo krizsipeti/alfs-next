@@ -72,7 +72,7 @@ DependencyStatus classify_dependency(const PackageBrowserState &browser,
                 .color = ftxui::Color::GrayLight};
     const std::string label =
         dependency->node_id + (dependency->name.empty() ? std::string() : "  " + dependency->name);
-    if (browser.is_base_package(*dependency))
+    if (PackageBrowserState::is_base_package(*dependency))
         return {.marker = "[B] ", .label = label, .color = ftxui::Color::White};
     if (browser.is_explicitly_selected(dependency->node_id))
         return {.marker = "[X] ", .label = label, .color = ftxui::Color::Yellow};
@@ -110,7 +110,7 @@ std::vector<std::string> format_package_info_lines(const PackageBrowserState &br
     lines.push_back("Estimated build time: " + format_sbu_estimate(package.estimated_sbu) + " SBU");
     lines.push_back("Estimated disk space: " + format_disk_estimate(package.estimated_disk_mb));
 
-    if (browser.is_base_package(package))
+    if (PackageBrowserState::is_base_package(package))
         lines.emplace_back("Selection: [BASE] included by profile");
     else if (browser.is_explicitly_selected(package.node_id))
         lines.emplace_back("Selection: [X] explicitly selected");

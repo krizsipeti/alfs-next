@@ -113,7 +113,7 @@ int run_image(const core::OptionValues &values)
     (void)runner::resolve_target_mode(values.text("rootfs"), false);
     const runner::TargetLock target_lock(values.text("rootfs"), runner::TargetLockMode::Shared);
     const runner::ImageBuildOptions image = make_image_options(values, config, plan);
-    runner::ImageBuilder{}.build(plan, image);
+    runner::ImageBuilder::build(plan, image);
     emit_image_summary(image);
     return 0;
 }

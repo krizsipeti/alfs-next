@@ -572,7 +572,7 @@ std::string PackageBrowserState::folder_label(const PackageMenuNode &folder) con
     return label;
 }
 
-bool PackageBrowserState::is_base_package(const core::PackageNode &package) const
+bool PackageBrowserState::is_base_package(const core::PackageNode &package)
 {
     return package.book == core::BookSource::LFS || package.book == core::BookSource::MLFS;
 }

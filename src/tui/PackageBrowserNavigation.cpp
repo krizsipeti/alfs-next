@@ -213,7 +213,7 @@ std::string PackageBrowserState::breadcrumb(std::size_t book_index) const
 }
 
 std::pair<std::size_t, std::size_t>
-PackageBrowserState::folder_counts(const PackageMenuNode *folder) const
+PackageBrowserState::folder_counts(const PackageMenuNode *folder)
 {
     std::size_t subfolder_count = 0;
     std::size_t package_count = 0;

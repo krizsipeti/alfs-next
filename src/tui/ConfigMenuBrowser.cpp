@@ -332,7 +332,7 @@ Elements ConfigMenu::Session::inspector_lines(std::size_t book_index, int text_w
 /// @throws None.
 void ConfigMenu::Session::append_folder_lines(Elements &lines, const PackageMenuEntry &entry) const
 {
-    const auto [subfolder_count, package_count] = browser_.folder_counts(entry.submenu);
+    const auto [subfolder_count, package_count] = PackageBrowserState::folder_counts(entry.submenu);
     const auto [selection_counts, selection_state] = browser_.folder_selection(entry.submenu);
     lines.push_back(text(entry.submenu->title) | color(Color::Yellow) | bold);
     lines.push_back(text("Subfolders: " + std::to_string(subfolder_count)));

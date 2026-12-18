@@ -435,7 +435,7 @@ private:
     ftxui::Element render();
     ftxui::Element render_too_small(const ftxui::Dimensions &screen_size) const;
     ftxui::Element render_base_ui(const ftxui::Dimensions &screen_size);
-    ftxui::Element render_quit_dialog(ftxui::Element base_ui) const;
+    static ftxui::Element render_quit_dialog(ftxui::Element base_ui);
     ftxui::Element render_search_dialog(ftxui::Element base_ui);
     ftxui::Element render_selection_dialog(ftxui::Element base_ui);
     ftxui::Element render_details_view(ftxui::Element base_ui);
