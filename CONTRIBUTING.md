@@ -56,8 +56,10 @@ cmake --workflow --preset relwithdebinfo   # also: debug-asan-ubsan, tsan, clang
 
 ## Formatting and static analysis
 
-CI fails on any compiler warning in `src/`, `include/`, or `tests/`, on a file
-`clang-format` 21 would change, and on a clang-tidy finding:
+CI fails on any compiler warning in alfs-next's own code (it configures with
+`-DALFS_WARNINGS_AS_ERRORS=ON`, as the presets do, which adds `-Werror` to our
+targets but not to the bundled libraries), on a file `clang-format` 21 would
+change, and on a clang-tidy finding:
 
 ```sh
 clang-format-21 -i <changed .cpp/.hpp/.c files>

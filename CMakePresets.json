@@ -12,7 +12,8 @@
       "description": "Shared settings: one build tree per preset under build/. The generator is CMake's default unless CMAKE_GENERATOR is set (CI uses Ninja); the compiler is CC/CXX or the system default unless the preset names one.",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "ALFS_WARNINGS_AS_ERRORS": "ON"
       }
     },
     {

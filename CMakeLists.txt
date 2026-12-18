@@ -51,6 +51,17 @@ if(NOT ALFS_HAVE_STD_FORMAT)
         "alfs-next needs libstdc++ 13 (GCC 13) or libc++ 17 or newer.")
 endif()
 
+# --- Warnings ---
+# alfs-next's own targets (not the bundled third-party code) build with these.
+# CI sets ALFS_WARNINGS_AS_ERRORS=ON: a warning then fails the compile, also
+# one GCC reports at a system header for code inlined from ours, which a
+# search of the log for src/, include/ and tests/ paths would miss.
+option(ALFS_WARNINGS_AS_ERRORS "Treat warnings in alfs-next's own code as errors" OFF)
+set(ALFS_WARNING_FLAGS -Wall -Wextra -Wpedantic)
+if(ALFS_WARNINGS_AS_ERRORS)
+    list(APPEND ALFS_WARNING_FLAGS -Werror)
+endif()
+
 # --- 0a. Version ---
 # tool_version() is generated on every build from the project version and
 # `git describe --always --dirty` (tools/version.cmake) into one source file of
@@ -119,7 +130,7 @@ set_target_properties(alfs_chown_shim PROPERTIES
     C_EXTENSIONS OFF
     C_VISIBILITY_PRESET hidden
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
-target_compile_options(alfs_chown_shim PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(alfs_chown_shim PRIVATE ${ALFS_WARNING_FLAGS})
 target_link_libraries(alfs_chown_shim PRIVATE ${CMAKE_DL_LIBS})
 
 # --- 4. Engine Libraries ---
@@ -161,7 +172,7 @@ target_link_libraries(alfs_core
         OpenSSL::Crypto
         ${ALFS_CRYPT_LIBRARY}
 )
-target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(alfs_core PRIVATE ${ALFS_WARNING_FLAGS})
 target_compile_definitions(alfs_core PRIVATE
     # Where locate_rules_file() looks for rules/*.toml outside the working directory.
     ALFS_DATA_DIR="${CMAKE_INSTALL_FULL_DATADIR}/alfs-next")
@@ -213,7 +224,7 @@ target_link_libraries(alfs_parser
     PRIVATE
         tomlplusplus
 )
-target_compile_options(alfs_parser PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(alfs_parser PRIVATE ${ALFS_WARNING_FLAGS})
 # The fallback end of a book's copyright years. string(TIMESTAMP) honors
 # SOURCE_DATE_EPOCH, so a reproducible build gets a fixed year (not __DATE__).
 string(TIMESTAMP ALFS_BUILD_YEAR "%Y" UTC)
@@ -283,7 +294,7 @@ target_link_libraries(alfs_runner
         CURL::libcurl
         alfs_archive
 )
-target_compile_options(alfs_runner PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(alfs_runner PRIVATE ${ALFS_WARNING_FLAGS})
 target_compile_definitions(alfs_runner PRIVATE
     ALFS_CHOWN_SHIM_BUILD_PATH="$<TARGET_FILE:alfs_chown_shim>"
     ALFS_CHOWN_SHIM_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/libalfs_chown_shim.so")
@@ -343,7 +354,7 @@ target_link_libraries(alfs_tui
     PUBLIC alfs_runner
     PRIVATE ftxui::screen ftxui::dom ftxui::component
 )
-target_compile_options(alfs_tui PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(alfs_tui PRIVATE ${ALFS_WARNING_FLAGS})
 
 # --- 6. Main CLI Executable ---
 add_executable(alfs-builder
@@ -371,7 +382,7 @@ add_executable(alfs-builder
     src/cli/StatusCommand.cpp
 )
 target_link_libraries(alfs-builder PRIVATE alfs_runner alfs_tui CLI11)
-target_compile_options(alfs-builder PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(alfs-builder PRIVATE ${ALFS_WARNING_FLAGS})
 
 install(TARGETS alfs-builder RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS alfs_chown_shim LIBRARY DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next)

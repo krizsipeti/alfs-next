@@ -213,6 +213,7 @@ jobs:
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DALFS_WARNINGS_AS_ERRORS=ON
           "-DCMAKE_CXX_FLAGS=${{ matrix.sanitize }}"
           "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.sanitize }}"
           ${{ matrix.cmake_args }}
@@ -222,16 +223,6 @@ jobs:
           set -o pipefail
           cmake --build build --parallel 2>&1 | tee build.log
 
-      - name: Fail on warnings in project code
-        # Bundled third-party code may warn; src/, include/, and tests/ must not.
-        # ccache replays the compiler's warnings on a cache hit.
-        run: |
-          # Compiler paths are absolute or relative to build/, depending on the generator.
-          if grep -E "^(${GITHUB_WORKSPACE}/|(\.\./)*)(src|include|tests)/[^:]+:[0-9]+:[0-9]+: warning:" build.log; then
-            echo "::error::The build has warnings in project code."
-            exit 1
-          fi
-
       - name: Test
         env:
           UBSAN_OPTIONS: print_stacktrace=1
@@ -239,6 +230,8 @@ jobs:
           # never execs; at its _exit() TSan would report the parent's threads
           # as leaked and turn the package's exit status into 66.
           TSAN_OPTIONS: second_deadlock_stack=1 report_thread_leaks=0
+          # A check the runner cannot do fails instead of printing [SKIP].
+          ALFS_TEST_REQUIRE_ALL: "1"
           CTEST_EXCLUDE: ${{ matrix.ctest_exclude }}
         run: >
           ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 900
