@@ -38,6 +38,7 @@ struct InstalledPackageRecord
     ///        empty when the whole group (or an ordinary package) is installed.
     std::vector<std::string> subpackages;
 
+    // NOLINTNEXTLINE(modernize-use-constraints): enable_if inside nlohmann's macro.
     NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(InstalledPackageRecord, node_id, name, version,
                                                 book, node_hash, installed_at, explicit_install,
                                                 dependencies, runtime_dependencies,
@@ -60,6 +61,7 @@ struct InstalledDatabase
     /// @brief Installed package records keyed by fully qualified node ID.
     std::map<std::string, InstalledPackageRecord> packages;
 
+    // NOLINTNEXTLINE(modernize-use-constraints): enable_if inside nlohmann's macro.
     NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(InstalledDatabase, schema_version, distro_name,
                                                 profile, target_arch, init_system, packages)
 };

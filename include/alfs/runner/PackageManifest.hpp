@@ -31,6 +31,7 @@ struct TrackedFile
     ///        are never deleted on uninstall because other software owns them.
     bool preexisting = false;
 };
+// NOLINTNEXTLINE(modernize-use-constraints): enable_if inside nlohmann's macro.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TrackedFile, path, type, size, mode, uid, gid,
                                                 sha256, symlink_target, preexisting)
 
@@ -42,6 +43,7 @@ struct PackageManifest
     std::vector<TrackedFile> files;
 };
 
+// NOLINTNEXTLINE(modernize-use-constraints): enable_if inside nlohmann's macro.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PackageManifest, node_id, node_hash, files)
 
 /// @brief Lightweight filesystem entry recorded during a rootfs snapshot.

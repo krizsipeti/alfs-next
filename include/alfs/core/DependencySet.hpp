@@ -26,6 +26,7 @@ struct DependencySet
     /// @brief Optional post-install (runtime) dependencies.
     std::vector<std::string> runtime_optional;
 
+    // NOLINTNEXTLINE(modernize-use-constraints): enable_if inside nlohmann's macro.
     NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(DependencySet, required, recommended, optional,
                                                 runtime_required, runtime_recommended,
                                                 runtime_optional)

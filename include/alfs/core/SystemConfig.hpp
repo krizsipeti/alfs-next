@@ -39,6 +39,7 @@ struct SystemConfig
     /// @brief Optional host file installed as /etc/fstab.
     std::string fstab_file;
 
+    // NOLINTNEXTLINE(modernize-use-constraints): enable_if inside nlohmann's macro.
     NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(SystemConfig, hostname, timezone, locale, keymap,
                                                 paper_size, kernel_config, root_device, root_fstype,
                                                 network_mode, network_device, ip_address, gateway,

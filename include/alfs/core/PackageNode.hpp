@@ -93,6 +93,7 @@ struct PackageNode
     [[nodiscard]] std::string compute_step_hash(const BuildStep &step,
                                                 std::string_view inherited_env_preamble = {}) const;
 
+    // NOLINTNEXTLINE(modernize-use-constraints): enable_if inside nlohmann's macro.
     NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
         PackageNode, node_id, xml_id, html_name, name, menu_path, version, book, pass, buildable,
         auto_schedule, context, artifacts, dependencies, dependency_sections, env_overrides,

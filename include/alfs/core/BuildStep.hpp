@@ -34,6 +34,7 @@ struct BuildStep
     /// @brief Resume checkpoint unit (e.g. `package:<file>`); empty for none.
     std::string resume_unit;
 
+    // NOLINTNEXTLINE(modernize-use-constraints): enable_if inside nlohmann's macro.
     NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(BuildStep, role, commands, allow_failure,
                                                 resume_unit)
 };

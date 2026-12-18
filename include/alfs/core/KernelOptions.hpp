@@ -53,6 +53,7 @@ struct KernelOption
     ///        `wireless-kernel`), empty when the page lists it itself.
     std::string via;
 
+    // NOLINTNEXTLINE(modernize-use-constraints): enable_if inside nlohmann's macro.
     NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(KernelOption, symbol, allowed, value, prompt,
                                                 menu_path, comment, depends_on, via)
 };
