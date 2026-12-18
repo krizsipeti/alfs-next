@@ -636,7 +636,7 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
                 if (id.empty())
                     continue;
                 const std::string node_id = prefix + id;
-                if (known_node_ids.count(node_id))
+                if (known_node_ids.contains(node_id))
                     continue;
 
                 std::optional<PackageNode> section;
@@ -793,7 +793,7 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
               {"systemd-units", "systemd-units-version",
                "https://www.linuxfromscratch.org/blfs/downloads/systemd/", "blfs-systemd-units-"}}})
     {
-        if (init_script_tarballs.count(page))
+        if (init_script_tarballs.contains(page))
             continue;
         const std::string reference = "&" + entity + ";";
         const std::string version = entities.expand(reference);

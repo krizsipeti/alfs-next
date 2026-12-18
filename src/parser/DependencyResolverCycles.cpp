@@ -337,8 +337,7 @@ void DependencyResolver::Resolution::apply_cycle_breakers()
 {
     for (const auto &rule : resolver_.cycle_rules_)
     {
-        if (plan_.nodes.find(rule.target) == plan_.nodes.end() ||
-            plan_.nodes.find(rule.before) == plan_.nodes.end())
+        if (!plan_.nodes.contains(rule.target) || !plan_.nodes.contains(rule.before))
         {
             continue;
         }
@@ -390,7 +389,7 @@ void DependencyResolver::Resolution::apply_cycle_breaker(const CycleBreakRule &r
     const PackageNode &original_target = plan_.nodes.at(rule.target);
     const bool target_needs_before =
         references_with_classes(original_target, rule.before) ||
-        (plan_.nodes.count(rule.pass1_id) &&
+        (plan_.nodes.contains(rule.pass1_id) &&
          references_node(original_target.dependencies.required, rule.pass1_id,
                          [&](const std::string &dependency)
                          { return resolve_id(dependency, &original_target); }));
@@ -400,7 +399,7 @@ void DependencyResolver::Resolution::apply_cycle_breaker(const CycleBreakRule &r
     }
 
     PackageNode pass1 =
-        plan_.nodes.count(rule.pass1_id) ? plan_.nodes[rule.pass1_id] : plan_.nodes[rule.before];
+        plan_.nodes.contains(rule.pass1_id) ? plan_.nodes[rule.pass1_id] : plan_.nodes[rule.before];
     pass1.node_id = rule.pass1_id;
     pass1.pass = 1;
 

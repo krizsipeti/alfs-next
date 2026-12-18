@@ -47,7 +47,7 @@ void DependencyResolver::Resolution::build_edges(const std::vector<PackageNode> 
     for (const auto &node : all_nodes)
     {
         if (node.book != base_book_ || !node.buildable || !node.auto_schedule ||
-            !needed_.count(node.node_id))
+            !needed_.contains(node.node_id))
         {
             continue;
         }
@@ -96,7 +96,7 @@ void DependencyResolver::Resolution::add_reference_edges(const std::string &id,
             }
             throw std::runtime_error("Unresolved dependency '" + raw + "' from " + node.node_id);
         }
-        if (plan_.nodes.at(dep).buildable && needed_.count(dep) && dep != id)
+        if (plan_.nodes.at(dep).buildable && needed_.contains(dep) && dep != id)
         {
             hard_deps_[id].insert(dep);
         }
@@ -104,8 +104,8 @@ void DependencyResolver::Resolution::add_reference_edges(const std::string &id,
     const auto soft_edge_target = [&](const std::string &raw) -> std::string
     {
         const std::string dep = resolve_id(raw, &node);
-        if (dep.empty() || !plan_.nodes.at(dep).buildable || !needed_.count(dep) || dep == id ||
-            hard_deps_[id].count(dep))
+        if (dep.empty() || !plan_.nodes.at(dep).buildable || !needed_.contains(dep) || dep == id ||
+            hard_deps_[id].contains(dep))
         {
             return "";
         }
@@ -166,8 +166,8 @@ void DependencyResolver::Resolution::sort_topologically()
 
     const auto compare_ready = [&](const std::string &left, const std::string &right)
     {
-        const bool left_selected = selected_packages_.count(left) != 0;
-        const bool right_selected = selected_packages_.count(right) != 0;
+        const bool left_selected = selected_packages_.contains(left);
+        const bool right_selected = selected_packages_.contains(right);
         if (left_selected != right_selected)
         {
             return left_selected;
@@ -254,7 +254,7 @@ bool DependencyResolver::Resolution::path_exists(const std::string &start,
         }
         for (const auto &next : dependents->second)
         {
-            if (!emitted_.count(next))
+            if (!emitted_.contains(next))
             {
                 pending.push_back(next);
             }
@@ -277,7 +277,7 @@ std::string DependencyResolver::Resolution::relax_soft_cycle()
     std::vector<std::string> remaining;
     for (const auto &id : needed_)
     {
-        if (!emitted_.count(id))
+        if (!emitted_.contains(id))
         {
             remaining.push_back(id);
         }
@@ -293,7 +293,7 @@ std::string DependencyResolver::Resolution::relax_soft_cycle()
             std::vector<std::string> soft_dependencies;
             for (const auto &dependency : soft_deps_[id])
             {
-                const bool optional_edge = optional_only_deps_[id].count(dependency) != 0;
+                const bool optional_edge = optional_only_deps_[id].contains(dependency);
                 if (optional_edge == optional_pass)
                 {
                     soft_dependencies.push_back(dependency);
@@ -302,7 +302,7 @@ std::string DependencyResolver::Resolution::relax_soft_cycle()
             std::ranges::sort(soft_dependencies);
             for (const auto &dependency : soft_dependencies)
             {
-                if (!emitted_.count(dependency) && path_exists(id, dependency))
+                if (!emitted_.contains(dependency) && path_exists(id, dependency))
                 {
                     candidate = id;
                     dependency_to_drop = dependency;
@@ -325,7 +325,7 @@ std::string DependencyResolver::Resolution::relax_soft_cycle()
     }
     plan_.warnings.push_back(
         "Dependency cycle relaxed: " + candidate + " is built before its " +
-        (optional_only_deps_[candidate].count(dependency_to_drop) ? "optional" : "recommended") +
+        (optional_only_deps_[candidate].contains(dependency_to_drop) ? "optional" : "recommended") +
         " dependency " + dependency_to_drop + ".");
     soft_deps_[candidate].erase(dependency_to_drop);
     optional_only_deps_[candidate].erase(dependency_to_drop);
@@ -346,7 +346,7 @@ void DependencyResolver::Resolution::throw_hard_cycle()
     std::vector<std::string> blocked;
     for (const auto &id : needed_)
     {
-        if (!emitted_.count(id))
+        if (!emitted_.contains(id))
         {
             blocked.push_back(id);
         }
@@ -369,7 +369,7 @@ void DependencyResolver::Resolution::throw_hard_cycle()
             stack.push_back(id);
             for (const auto &dependency : sorted_hard_dependencies(id))
             {
-                if (emitted_.count(dependency))
+                if (emitted_.contains(dependency))
                 {
                     continue;
                 }
@@ -416,7 +416,7 @@ void DependencyResolver::Resolution::throw_hard_cycle()
         oss << "  - " << id << " <- ";
         for (const auto &dep : sorted_hard_dependencies(id))
         {
-            if (!emitted_.count(dep))
+            if (!emitted_.contains(dep))
             {
                 oss << dep << " ";
             }

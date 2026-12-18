@@ -65,7 +65,7 @@ void DependencyResolver::Resolution::enqueue_dependencies(const PackageNode &nod
                     " points to a non-buildable book section and was not scheduled.");
                 continue;
             }
-            if (needed_.find(resolved) == needed_.end())
+            if (!needed_.contains(resolved))
             {
                 queue.push(resolved);
             }
@@ -201,7 +201,7 @@ void DependencyResolver::Resolution::schedule_full_passes()
         added = false;
         for (const auto &[pass1_id, full_id] : active_cycle_splits_)
         {
-            if (needed_.count(pass1_id) && !needed_.count(full_id) &&
+            if (needed_.contains(pass1_id) && !needed_.contains(full_id) &&
                 plan_.nodes.at(full_id).buildable)
             {
                 worklist_.push(full_id);
@@ -316,7 +316,7 @@ void DependencyResolver::Resolution::move_selections_last()
                 {
                     continue;
                 }
-                if (!selected_packages_.count(dependent))
+                if (!selected_packages_.contains(dependent))
                 {
                     has_unselected_dependent = true;
                     break;
@@ -337,7 +337,7 @@ void DependencyResolver::Resolution::move_selections_last()
     std::vector<std::string> selected_at_end;
     for (const auto &id : plan_.execution_order)
     {
-        (movable_selections.count(id) ? selected_at_end : reordered).push_back(id);
+        (movable_selections.contains(id) ? selected_at_end : reordered).push_back(id);
     }
     reordered.insert(reordered.end(), selected_at_end.begin(), selected_at_end.end());
     plan_.execution_order = std::move(reordered);
@@ -353,7 +353,7 @@ void DependencyResolver::Resolution::trim_partial_groups()
 {
     for (const auto &[group_id, chosen] : member_selections_)
     {
-        if (fully_selected_.count(group_id))
+        if (fully_selected_.contains(group_id))
         {
             continue;
         }
@@ -361,8 +361,8 @@ void DependencyResolver::Resolution::trim_partial_groups()
             std::ranges::any_of(needed_,
                                 [&](const std::string &id)
                                 {
-                                    return id != group_id && (hard_deps_[id].count(group_id) ||
-                                                              soft_deps_[id].count(group_id));
+                                    return id != group_id && (hard_deps_[id].contains(group_id) ||
+                                                              soft_deps_[id].contains(group_id));
                                 });
         if (needed_in_full)
         {
@@ -395,7 +395,7 @@ void DependencyResolver::Resolution::keep_scheduled_nodes()
             for (const auto &reference : references)
             {
                 const std::string resolved = resolve_id(reference, &planned);
-                if (!resolved.empty() && resolved != id && needed_.count(resolved))
+                if (!resolved.empty() && resolved != id && needed_.contains(resolved))
                 {
                     runtime_dependencies.insert(resolved);
                 }

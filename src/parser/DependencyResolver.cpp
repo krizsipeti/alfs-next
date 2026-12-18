@@ -211,7 +211,7 @@ void keep_group_members(PackageNode &group, const std::set<std::string> &chosen)
     std::set<int> dropped_artifacts;
     for (const GroupMember &member : members)
     {
-        const bool keep = chosen.count(member.name) != 0;
+        const bool keep = chosen.contains(member.name);
         if (!keep)
         {
             dropped_units.insert(member.unit_file);
@@ -233,13 +233,13 @@ void keep_group_members(PackageNode &group, const std::set<std::string> &chosen)
                       {
                           file.resize(phase);
                       }
-                      return dropped_units.count(file) != 0;
+                      return dropped_units.contains(file);
                   });
     std::vector<SourceArtifact> remaining_artifacts;
     for (std::size_t index = 0; index < group.artifacts.size(); ++index)
     {
         const int artifact = static_cast<int>(index);
-        if (!dropped_artifacts.count(artifact) || kept_artifacts.count(artifact))
+        if (!dropped_artifacts.contains(artifact) || kept_artifacts.contains(artifact))
         {
             remaining_artifacts.push_back(std::move(group.artifacts[index]));
         }
@@ -347,12 +347,12 @@ void DependencyResolver::Resolution::index_nodes(const std::vector<PackageNode> 
     }
     for (const auto &node : all_nodes)
     {
-        if (node.html_name.empty() || xml_to_nodes_.count(node.html_name))
+        if (node.html_name.empty() || xml_to_nodes_.contains(node.html_name))
         {
             continue;
         }
         const auto key = std::make_pair(node.book, node.html_name);
-        if (!book_xml_to_node_.count(key))
+        if (!book_xml_to_node_.contains(key))
         {
             book_xml_to_node_[key] = node.node_id;
         }
@@ -442,7 +442,7 @@ std::string DependencyResolver::Resolution::resolve_id(const std::string &raw,
     {
         return resolve_virtual_provider(raw, kXServerProvider, source);
     }
-    if (plan_.nodes.find(raw) != plan_.nodes.end())
+    if (plan_.nodes.contains(raw))
     {
         return raw;
     }

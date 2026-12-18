@@ -119,7 +119,7 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
         grew = false;
         for (const auto &[node_id, record] : database.packages)
         {
-            if (removal.count(node_id))
+            if (removal.contains(node_id))
                 continue;
             for (const std::string &target :
                  std::vector<std::string>(removal.begin(), removal.end()))
@@ -168,7 +168,7 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
                 grew = false;
                 for (const auto &[candidate_id, candidate] : database.packages)
                 {
-                    if (removal.count(candidate_id) || candidate.explicit_install ||
+                    if (removal.contains(candidate_id) || candidate.explicit_install ||
                         is_base_record(candidate))
                         continue;
                     const bool needed =
@@ -176,7 +176,7 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
                                             [&](const auto &entry)
                                             {
                                                 return entry.first != candidate_id &&
-                                                       !removal.count(entry.first) &&
+                                                       !removal.contains(entry.first) &&
                                                        record_needs(entry.second, candidate_id);
                                             });
                     // Only treat it as an orphan when a removed package used it.
