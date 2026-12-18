@@ -454,18 +454,27 @@ CommandSpec make_kernel_options_spec()
 }
 
 /// @brief Builds the description of `prefetch`.
+///
+/// @details Like `build`, the sources directory defaults to `<rootfs>/sources`,
+/// so `--rootfs` alone stages the sources where a build of that rootfs looks
+/// for them; `--sources` names another directory instead. The prefetched source
+/// cache is `--source-cache-dir`, as in `build` and `add`; the older name
+/// `--cache-dir` (which means `[build].cache_dir` there) is only a hidden alias
+/// registered by the command line (`src/cli/PrefetchCommand.cpp`).
+///
 /// @return Options of `prefetch`.
 /// @throws None.
 CommandSpec make_prefetch_spec()
 {
+    OptionSpec rootfs =
+        path_option("rootfs", '\0', "/mnt/lfs",
+                    "Target LFS rootfs directory; sources go to its sources/ directory", false);
+    rootfs.excludes = {"sources"};
     const OptionSpec sources = path_option(
         "sources", 's', "",
-        "Directory that receives the source artifacts (default: /mnt/lfs/sources)", false);
-    OptionSpec cache =
-        configured_option("cache-dir", OptionType::Path, {}, kSourceCacheKey,
-                          "Prefetched source cache checked before downloading; unlike build's "
-                          "--cache-dir this is [build].source_cache_dir");
-    cache.value_name = "PATH";
+        "Directory that receives the source artifacts (default: <rootfs>/sources)", false);
+    OptionSpec cache = source_cache_dir_option();
+    cache.advanced = false;
     OptionSpec jobs = configured_option("jobs", OptionType::Integer, {}, "",
                                         "Parallel prefetch workers (1-16, default 4)");
     jobs.short_flag = 'j';
@@ -474,7 +483,7 @@ CommandSpec make_prefetch_spec()
             .options = {
                 path_option("plan", 'p', std::string(kDefaultPlanDirectory),
                             "Input build-plan directory", false),
-                sources, cache, jobs,
+                rootfs, sources, cache, jobs,
                 flag_option("verify-only", "Verify local sources and cache without downloading"),
                 config_option("Optional configuration for source and mirror defaults")}};
 }

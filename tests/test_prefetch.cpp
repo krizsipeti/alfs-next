@@ -541,6 +541,57 @@ void test_verify_only_missing(const fs::path &root)
             "The prefetch summary must report the failure count");
 }
 
+/// @brief Verifies `prefetch --rootfs`, `--source-cache-dir`, and the deprecated `--cache-dir`.
+///
+/// @details Without `--sources` the artifacts go to `<rootfs>/sources`, as in
+/// `build`; the old `--cache-dir` still names the prefetched source cache, with
+/// a warning, and `--rootfs` cannot be combined with `--sources`.
+///
+/// @param root Isolated test directory for this scenario.
+/// @return None.
+/// @throws std::runtime_error If a run stages the artifact elsewhere or exits wrongly.
+void test_cli_rootfs_and_cache_options(const fs::path &root)
+{
+    const fs::path cache = root / "cache";
+    const fs::path plan_dir = root / "plan";
+    std::filesystem::create_directories(cache);
+    write_file(cache / "payload.tar.xz", "prefetch payload");
+    alfs::core::SourceArtifact artifact;
+    artifact.url = "https://example.invalid/payload.tar.xz";
+    artifact.filename = "payload.tar.xz";
+    artifact.hash_algo = "sha256";
+    artifact.checksum = kPayloadSha256;
+    alfs::core::save_build_plan(make_plan({artifact}), plan_dir);
+
+    const fs::path rootfs = root / "rootfs";
+    const CliResult staged =
+        run_cli({"prefetch", "-p", plan_dir.string(), "--rootfs", rootfs.string(),
+                 "--source-cache-dir", cache.string(), "--verify-only"});
+    require(staged.exit_code == 0 && staged.stdout_text.find("Cache: 1") != std::string::npos,
+            "prefetch --source-cache-dir must restore the artifact from the cache");
+    require(read_file(rootfs / "sources" / "payload.tar.xz") == "prefetch payload",
+            "prefetch --rootfs must stage the artifact in <rootfs>/sources");
+
+    const fs::path old_rootfs = root / "old-rootfs";
+    const CliResult alias =
+        run_cli({"prefetch", "-p", plan_dir.string(), "--rootfs", old_rootfs.string(),
+                 "--cache-dir", cache.string(), "--verify-only"});
+    require(alias.exit_code == 0 && fs::exists(old_rootfs / "sources" / "payload.tar.xz"),
+            "The deprecated prefetch --cache-dir must still name the source cache");
+    require(alias.stderr_text.find("--cache-dir is deprecated") != std::string::npos,
+            "The deprecated prefetch --cache-dir must warn");
+
+    const CliResult both =
+        run_cli({"prefetch", "-p", plan_dir.string(), "--rootfs", rootfs.string(), "--sources",
+                 (root / "other").string(), "--verify-only"});
+    require(both.exit_code != 0 && !fs::exists(root / "other"),
+            "prefetch --rootfs and --sources must exclude each other");
+    const CliResult twice =
+        run_cli({"prefetch", "-p", plan_dir.string(), "--cache-dir", cache.string(),
+                 "--source-cache-dir", cache.string(), "--verify-only"});
+    require(twice.exit_code != 0, "--cache-dir and --source-cache-dir must exclude each other");
+}
+
 /// @brief Verifies that non-HTTP(S) URLs are rejected before any transfer.
 ///
 /// @param root Isolated test directory for this scenario.
@@ -829,6 +880,7 @@ int main()
     test_resolve_artifact_urls();
     test_cache_repair(root / "cache-repair");
     test_verify_only_missing(root / "verify-only");
+    test_cli_rootfs_and_cache_options(root / "cli-options");
     test_reject_non_http_url(root / "non-http");
     test_reject_unsafe_filename(root / "unsafe-name");
     test_mirror_download(root / "mirror-download");

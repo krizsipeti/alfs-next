@@ -102,8 +102,9 @@ void test_specs_and_defaults()
     const alfs::core::CommandSpec &prefetch = alfs::core::prefetch_command_spec();
     const alfs::core::CommandSpec &image = alfs::core::image_command_spec();
     const alfs::core::CommandSpec &pack = alfs::core::pack_command_spec();
-    require(common_options(prefetch) ==
-                std::vector<std::string>{"plan", "sources", "cache-dir", "jobs", "verify-only"},
+    require(common_options(prefetch) == std::vector<std::string>{"plan", "rootfs", "sources",
+                                                                 "source-cache-dir", "jobs",
+                                                                 "verify-only"},
             "common prefetch options");
     require(common_options(image) ==
                 std::vector<std::string>{"plan", "rootfs", "output", "format", "boot", "dry-run"},
@@ -129,12 +130,12 @@ void test_specs_and_defaults()
                 default_of(image, "boot") == "uefi" && default_of(image, "esp-size") == "512" &&
                 !default_of(image, "format"),
             "image defaults; the format follows the output suffix");
-    require(!default_of(pack, "format") && !default_of(prefetch, "cache-dir"),
+    require(!default_of(pack, "format") && !default_of(prefetch, "source-cache-dir"),
             "no default for the format none or an empty cache");
     config.package_format = "deb";
     config.source_cache_dir = "/var/cache/src";
     require(default_of(pack, "format") == "deb" &&
-                default_of(prefetch, "cache-dir") == "/var/cache/src",
+                default_of(prefetch, "source-cache-dir") == "/var/cache/src",
             "pack and prefetch defaults");
 }
 
@@ -283,7 +284,7 @@ void test_command_events()
     const std::filesystem::path directory = scratch_directory("alfs-output-commands");
     alfs::core::save_build_plan(make_plan(directory / "cache"), directory / "plan");
     const std::vector<nlohmann::json> prefetch =
-        run_events(directory, "prefetch --plan plan --sources sources --cache-dir cache");
+        run_events(directory, "prefetch --plan plan --sources sources --source-cache-dir cache");
     require(count_of(prefetch, "progress") == 2 && summary_item(prefetch, "From the cache") == "2",
             "prefetch writes progress and a summary");
 

@@ -107,7 +107,8 @@ inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
 [[nodiscard]] const CommandSpec &kernel_options_command_spec();
 
 /// @brief Describes `alfs-builder prefetch`.
-/// @return Static description; common options: plan, sources, cache-dir, jobs.
+/// @return Static description; common options: plan, rootfs, sources, source-cache-dir, jobs,
+///         verify-only. The deprecated `--cache-dir` alias is registered by the CLI only.
 /// @throws None.
 [[nodiscard]] const CommandSpec &prefetch_command_spec();
 
