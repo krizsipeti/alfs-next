@@ -117,10 +117,10 @@ static int parse_id(const char *text, const char *terminators, unsigned long max
 
 /// @brief Resolves a descriptor to its in-chroot absolute path using procfs.
 /// @param descriptor Open file descriptor.
-/// @param path Destination buffer.
+/// @param buffer Destination buffer.
 /// @param capacity Destination buffer size.
 /// @return Zero on success, otherwise -1.
-static int descriptor_path(int descriptor, char *path, size_t capacity)
+static int descriptor_path(int descriptor, char *buffer, size_t capacity)
 {
     char proc_path[64];
     const int length = snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", descriptor);
@@ -128,20 +128,20 @@ static int descriptor_path(int descriptor, char *path, size_t capacity)
     {
         return -1;
     }
-    const ssize_t count = readlink(proc_path, path, capacity - 1);
+    const ssize_t count = readlink(proc_path, buffer, capacity - 1);
     if (count < 0 || (size_t)count >= capacity - 1)
     {
         return -1;
     }
-    path[count] = '\0';
+    buffer[count] = '\0';
     // An unlinked file has no path to record ("/old/name (deleted)").
     static const char deleted[] = " (deleted)";
     const size_t suffix = sizeof(deleted) - 1;
-    if ((size_t)count >= suffix && strcmp(path + count - suffix, deleted) == 0)
+    if ((size_t)count >= suffix && strcmp(buffer + count - suffix, deleted) == 0)
     {
         return -1;
     }
-    return path[0] == '/' ? 0 : -1;
+    return buffer[0] == '/' ? 0 : -1;
 }
 
 /// @brief Collapses dot components of an absolute path lexically, in place.
@@ -485,6 +485,7 @@ static int finish_ownership_call(int result, int call_errno, int entry_errno, co
 /// @param owner Requested UID.
 /// @param group Requested GID.
 /// @return Result from libc or the rootless compatibility shim.
+// NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name): glibc's names are reserved.
 ALFS_EXPORT int chown(const char *path, uid_t owner, gid_t group)
 {
     const int entry_errno = errno;
@@ -519,6 +520,7 @@ ALFS_EXPORT int chown(const char *path, uid_t owner, gid_t group)
 /// @param owner Requested UID.
 /// @param group Requested GID.
 /// @return Result from libc or the rootless compatibility shim.
+// NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name): glibc's names are reserved.
 ALFS_EXPORT int fchown(int descriptor, uid_t owner, gid_t group)
 {
     const int entry_errno = errno;
@@ -553,6 +555,7 @@ ALFS_EXPORT int fchown(int descriptor, uid_t owner, gid_t group)
 /// @param owner Requested UID.
 /// @param group Requested GID.
 /// @return Result from libc or the rootless compatibility shim.
+// NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name): glibc's names are reserved.
 ALFS_EXPORT int lchown(const char *path, uid_t owner, gid_t group)
 {
     const int entry_errno = errno;
@@ -589,6 +592,7 @@ ALFS_EXPORT int lchown(const char *path, uid_t owner, gid_t group)
 /// @param group Requested GID.
 /// @param flags fchownat flags controlling symlink behavior.
 /// @return Result from libc or the rootless compatibility shim.
+// NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name): glibc's names are reserved.
 ALFS_EXPORT int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flags)
 {
     const int entry_errno = errno;

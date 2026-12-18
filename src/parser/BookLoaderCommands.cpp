@@ -172,6 +172,7 @@ std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::
             continue;
         }
         if (child.type() != pugi::node_element || !matches_revision(child, init_system) ||
+            // NOLINTNEXTLINE(readability-suspicious-call-argument): node, then stop_at.
             docbook_xml::is_in_admonition(child, ui_node))
             continue;
 

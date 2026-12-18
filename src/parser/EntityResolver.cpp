@@ -911,7 +911,7 @@ std::string EntityResolver::expand(const std::string &raw_xml) const
             const std::size_t marker = result.find_first_of("&%", position);
             if (marker == std::string::npos)
             {
-                next.append(result, position, std::string::npos);
+                next.append(result, position);
                 break;
             }
             next.append(result, position, marker - position);
