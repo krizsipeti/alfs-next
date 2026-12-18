@@ -156,6 +156,15 @@ them with AppArmor (Ubuntu 23.10 and newer), the bundled `bwrap` needs an
 AppArmor profile that allows `userns`, because the distribution's profile
 covers only `/usr/bin/bwrap`; `alfs-builder doctor` reports this.
 
+With `-DALFS_BUNDLED_BWRAP=OFF` on Ubuntu, the system `/usr/bin/bwrap` is
+confined by the `bwrap-userns-restrict` AppArmor profile, which runs the
+sandbox under `unpriv_bwrap` and denies it every capability. User namespaces
+still work, but the root steps of a staged build fail on files only root may
+write (`/etc/gshadow: Permission denied`). `alfs-builder doctor` checks this
+("Sandbox root steps"). Keep the bundled `bwrap`, or unload that profile
+(`sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict`) and allow
+unprivileged user namespaces another way, as CI does.
+
 ## Build and test
 
 ```sh

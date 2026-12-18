@@ -496,6 +496,63 @@ HostCheckResult probe_user_namespaces(const std::filesystem::path &bwrap,
     return result;
 }
 
+/// @brief Checks that root steps of a rootless sandbox keep their capabilities.
+///
+/// @details Staged root steps run as uid 0 in a user namespace with
+/// `CAP_DAC_OVERRIDE` and friends (as `NamespaceJail` starts them). Ubuntu's
+/// `bwrap-userns-restrict` AppArmor profile, which confines `/usr/bin/bwrap`,
+/// runs the sandbox under `unpriv_bwrap`, which denies every capability: the
+/// user namespace works, but root steps then fail on files root may write
+/// (`/etc/gshadow: Permission denied`). Writing a mode-0 file as its owner
+/// needs `CAP_DAC_OVERRIDE`, so it tells the two apart.
+HostCheckResult probe_root_capabilities(const std::filesystem::path &bwrap,
+                                        const std::string &search_path)
+{
+    HostCheckResult result;
+    result.label = "Sandbox root steps";
+    result.feature = ToolFeature::Core;
+    const CommandOutput output =
+        capture({bwrap.string(),
+                 "--unshare-all",
+                 "--unshare-user",
+                 "--disable-userns",
+                 "--die-with-parent",
+                 "--ro-bind",
+                 "/",
+                 "/",
+                 "--proc",
+                 "/proc",
+                 "--dev",
+                 "/dev",
+                 "--tmpfs",
+                 "/tmp",
+                 "--uid",
+                 "0",
+                 "--gid",
+                 "0",
+                 "--cap-add",
+                 "CAP_DAC_OVERRIDE",
+                 "--",
+                 "/bin/sh",
+                 "-c",
+                 ": > /tmp/probe && chmod 0 /tmp/probe && echo ok > /tmp/probe"},
+                search_path);
+    if (output.exit_code == 0)
+    {
+        result.found = "capabilities work";
+        result.detail = "uid 0 with CAP_DAC_OVERRIDE writes a mode-0 file";
+        return result;
+    }
+    result.status = CheckStatus::Failed;
+    result.detail =
+        "root steps in the sandbox lack their capabilities (\"" + first_line(output.text) +
+        "\"). An AppArmor profile confining " + bwrap.string() +
+        " probably denies them (Ubuntu's bwrap-userns-restrict confines /usr/bin/bwrap): "
+        "build with the bundled bwrap (-DALFS_BUNDLED_BWRAP=ON, the default) and give it a "
+        "profile with 'userns,', or unload that profile.";
+    return result;
+}
+
 /// @brief Mounts a tiny overlay in a rootless sandbox and checks the capture.
 HostCheckResult probe_overlay(const std::filesystem::path &bwrap, const std::string &search_path,
                               const std::filesystem::path &scratch, bool rootless)
@@ -600,7 +657,11 @@ std::vector<HostCheckResult> run_host_checks(const HostCheckOptions &options)
         if (!options.functional || !bubblewrap.has_parent_path())
             continue;
         if (feature == ToolFeature::Core && options.rootless)
+        {
             results.push_back(probe_user_namespaces(bubblewrap, search_path));
+            if (results.back().status != CheckStatus::Failed)
+                results.push_back(probe_root_capabilities(bubblewrap, search_path));
+        }
         if (feature == ToolFeature::Overlay)
             results.push_back(probe_overlay(bubblewrap, search_path, options.scratch_directory,
                                             options.rootless));
