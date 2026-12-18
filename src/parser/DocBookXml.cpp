@@ -81,7 +81,7 @@ void expand_include_node(pugi::xml_node parent, pugi::xml_node include,
                          std::set<std::filesystem::path> &active_includes)
 {
     const std::string href = include.attribute("href").as_string();
-    if (href.empty() || include.attribute("xpointer") ||
+    if (href.empty() || !include.attribute("xpointer").empty() ||
         include.attribute("parse").as_string() == std::string_view("text") ||
         href.find("://") != std::string::npos)
     {

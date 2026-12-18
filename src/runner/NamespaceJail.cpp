@@ -277,7 +277,7 @@ void kill_reparented_children() noexcept
         (void)::signal(SIGTERM, SIG_DFL);
         execvp(argv[0], argv);
         constexpr std::string_view kExecFailed = "bwrap: unable to execute the sandbox\n";
-        (void)!::write(STDERR_FILENO, kExecFailed.data(), kExecFailed.size());
+        (void)(::write(STDERR_FILENO, kExecFailed.data(), kExecFailed.size()) == 0);
         _exit(127);
     }
     int sandbox_status = 0;

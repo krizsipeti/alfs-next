@@ -201,7 +201,7 @@ std::array<std::uint8_t, 16> guid_to_bytes(std::string_view text)
                 throw std::runtime_error("Invalid GUID: " + std::string(text));
             continue;
         }
-        if (!std::isxdigit(static_cast<unsigned char>(c)))
+        if (std::isxdigit(static_cast<unsigned char>(c)) == 0)
             throw std::runtime_error("Invalid GUID: " + std::string(text));
         hex.push_back(c);
     }

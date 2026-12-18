@@ -103,13 +103,13 @@ meson_definitions(const std::vector<std::string> &flags)
         while (cursor < flag_string.size())
         {
             while (cursor < flag_string.size() &&
-                   std::isspace(static_cast<unsigned char>(flag_string[cursor])))
+                   std::isspace(static_cast<unsigned char>(flag_string[cursor])) != 0)
             {
                 ++cursor;
             }
             const std::size_t token_start = cursor;
             while (cursor < flag_string.size() &&
-                   !std::isspace(static_cast<unsigned char>(flag_string[cursor])))
+                   std::isspace(static_cast<unsigned char>(flag_string[cursor])) == 0)
             {
                 ++cursor;
             }
@@ -122,13 +122,13 @@ meson_definitions(const std::vector<std::string> &flags)
             if (token == "-D")
             {
                 while (cursor < flag_string.size() &&
-                       std::isspace(static_cast<unsigned char>(flag_string[cursor])))
+                       std::isspace(static_cast<unsigned char>(flag_string[cursor])) != 0)
                 {
                     ++cursor;
                 }
                 const std::size_t value_start = cursor;
                 while (cursor < flag_string.size() &&
-                       !std::isspace(static_cast<unsigned char>(flag_string[cursor])))
+                       std::isspace(static_cast<unsigned char>(flag_string[cursor])) == 0)
                 {
                     ++cursor;
                 }
@@ -172,14 +172,14 @@ bool replace_meson_configure_definitions(
     while (cursor < end)
     {
         if (command.compare(cursor, 2, "-D") != 0 ||
-            (cursor > begin && !std::isspace(static_cast<unsigned char>(command[cursor - 1]))))
+            (cursor > begin && std::isspace(static_cast<unsigned char>(command[cursor - 1])) == 0))
         {
             ++cursor;
             continue;
         }
         std::size_t assignment_start = cursor + 2;
         while (assignment_start < end &&
-               std::isspace(static_cast<unsigned char>(command[assignment_start])))
+               std::isspace(static_cast<unsigned char>(command[assignment_start])) != 0)
         {
             ++assignment_start;
         }
@@ -190,7 +190,7 @@ bool replace_meson_configure_definitions(
             continue;
         }
         std::string key = command.substr(assignment_start, equals - assignment_start);
-        while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back())))
+        while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back())) != 0)
         {
             key.pop_back();
         }
@@ -209,7 +209,8 @@ bool replace_meson_configure_definitions(
         }
         else
         {
-            while (value_end < end && !std::isspace(static_cast<unsigned char>(command[value_end])))
+            while (value_end < end &&
+                   std::isspace(static_cast<unsigned char>(command[value_end])) == 0)
             {
                 ++value_end;
             }
@@ -319,12 +320,14 @@ bool inject(std::string &command, const std::string &tool, const std::vector<std
     if (tool == "meson setup")
     {
         std::size_t token_end = insert_at;
-        while (token_end > pos && std::isspace(static_cast<unsigned char>(command[token_end - 1])))
+        while (token_end > pos &&
+               std::isspace(static_cast<unsigned char>(command[token_end - 1])) != 0)
         {
             --token_end;
         }
         if (token_end >= pos + 2 && command.compare(token_end - 2, 2, "..") == 0 &&
-            token_end - 2 > pos && std::isspace(static_cast<unsigned char>(command[token_end - 3])))
+            token_end - 2 > pos &&
+            std::isspace(static_cast<unsigned char>(command[token_end - 3])) != 0)
         {
             insert_at = token_end - 2;
             before_source_dir = true;
@@ -420,7 +423,7 @@ std::size_t find_cmake_configure_invocation(std::string_view command, std::size_
             position == 0 ||
             std::string_view(" \t\r\n;&|(`").find(command[position - 1]) != std::string_view::npos;
         const bool word_end =
-            after < command.size() && std::isspace(static_cast<unsigned char>(command[after]));
+            after < command.size() && std::isspace(static_cast<unsigned char>(command[after])) != 0;
         if (word_start && word_end && is_command_position(command, kinds, position) &&
             is_cmake_configure_call(command, after))
         {

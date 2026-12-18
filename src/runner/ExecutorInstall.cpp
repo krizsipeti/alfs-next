@@ -412,7 +412,7 @@ bool Executor::PlanRun::install_node(NodeRun &run)
 /// @throws None.
 bool Executor::PlanRun::keeps_build_tree(const NodeRun &run) const
 {
-    return run.primary_archive &&
+    return run.primary_archive != nullptr &&
            std::ranges::any_of(opts_.keep_build_trees, [&](const std::string &entry)
                                { return keep_entry_matches(entry, run.node); });
 }

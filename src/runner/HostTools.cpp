@@ -156,21 +156,23 @@ std::optional<std::string> extract_version(std::string_view text)
 {
     for (std::size_t index = 0; index < text.size(); ++index)
     {
-        if (!std::isdigit(static_cast<unsigned char>(text[index])))
+        if (std::isdigit(static_cast<unsigned char>(text[index])) == 0)
             continue;
-        if (index > 0 && (std::isalnum(static_cast<unsigned char>(text[index - 1])) &&
+        if (index > 0 && (std::isalnum(static_cast<unsigned char>(text[index - 1])) != 0 &&
                           text[index - 1] != 'v' && text[index - 1] != 'V'))
         {
             // Skip digits glued to words ("x86_64", "md5"); "v1.5" is fine.
-            while (index < text.size() && std::isalnum(static_cast<unsigned char>(text[index])))
+            while (index < text.size() &&
+                   std::isalnum(static_cast<unsigned char>(text[index])) != 0)
                 ++index;
             continue;
         }
         std::size_t end = index;
         bool has_dot = false;
-        while (end < text.size() && (std::isdigit(static_cast<unsigned char>(text[end])) ||
-                                     (text[end] == '.' && end + 1 < text.size() &&
-                                      std::isdigit(static_cast<unsigned char>(text[end + 1])))))
+        while (end < text.size() &&
+               (std::isdigit(static_cast<unsigned char>(text[end])) != 0 ||
+                (text[end] == '.' && end + 1 < text.size() &&
+                 std::isdigit(static_cast<unsigned char>(text[end + 1])) != 0)))
         {
             has_dot = has_dot || text[end] == '.';
             ++end;
@@ -626,8 +628,8 @@ std::string format_host_checks(const std::vector<HostCheckResult> &results)
         const char *tag = result.status == CheckStatus::Ok        ? "OK  "
                           : result.status == CheckStatus::Warning ? "WARN"
                                                                   : "FAIL";
-        failed += result.status == CheckStatus::Failed;
-        warnings += result.status == CheckStatus::Warning;
+        failed += static_cast<std::size_t>(result.status == CheckStatus::Failed);
+        warnings += static_cast<std::size_t>(result.status == CheckStatus::Warning);
         std::string version = result.version.empty() ? "-" : result.version;
         if (!result.minimum.empty())
             version += " (>= " + result.minimum + ")";

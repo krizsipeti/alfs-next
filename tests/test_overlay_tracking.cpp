@@ -215,8 +215,8 @@ int main()
     const MergedEntry *old_tool = find(merged, "/usr/bin/old-tool");
     const MergedEntry *usr = find(merged, "/usr");
     const MergedEntry *kernel = find(merged, "/boot/vmlinuz-demo");
-    require(demo && !demo->preexisting && old_tool && old_tool->preexisting && usr &&
-                usr->preexisting && kernel && !kernel->preexisting,
+    require(demo != nullptr && !demo->preexisting && old_tool != nullptr && old_tool->preexisting &&
+                usr != nullptr && usr->preexisting && kernel != nullptr && !kernel->preexisting,
             "the journal knows which paths are new and which were replaced");
     require(find(merged, "/usr/share/doc/keep") == nullptr &&
                 find(merged, "/boot/existing") == nullptr,
@@ -238,16 +238,16 @@ int main()
                 return &file;
         return nullptr;
     };
-    require(tracked("/usr/bin/demo") && tracked("/usr/bin/demo")->type == "file" &&
+    require(tracked("/usr/bin/demo") != nullptr && tracked("/usr/bin/demo")->type == "file" &&
                 tracked("/usr/bin/demo")->sha256.size() == 64 &&
                 tracked("/usr/bin/demo")->uid == ::getuid(),
             "files are recorded with digest and real owner");
-    require(tracked("/usr/bin/demo-link") &&
+    require(tracked("/usr/bin/demo-link") != nullptr &&
                 tracked("/usr/bin/demo-link")->symlink_target == "demo",
             "symlink targets are recorded");
-    require(tracked("/usr/bin/old-tool") && tracked("/usr/bin/old-tool")->preexisting,
+    require(tracked("/usr/bin/old-tool") != nullptr && tracked("/usr/bin/old-tool")->preexisting,
             "replaced files stay marked as pre-existing");
-    require(!tracked("/usr/bin/demo-hard") && !tracked("/sources/build/junk"),
+    require(tracked("/usr/bin/demo-hard") == nullptr && tracked("/sources/build/junk") == nullptr,
             "vanished and excluded paths are skipped");
 
     // An interrupted merge is finished, and both attempts stay attributed.
@@ -256,7 +256,8 @@ int main()
     write_file(base / "merging", "");
     require(staging.merge_pending(), "the marker reports an interrupted merge");
     const std::vector<MergedEntry> resumed = staging.merge();
-    require(find(resumed, "/usr/bin/second") && find(resumed, "/usr/bin/demo") &&
+    require(find(resumed, "/usr/bin/second") != nullptr &&
+                find(resumed, "/usr/bin/demo") != nullptr &&
                 !find(resumed, "/usr/bin/demo")->preexisting,
             "the journal keeps the first record of every path");
 
@@ -293,7 +294,7 @@ int main()
                     read_file(nested_rootfs / "usr/local/lib/library") == "library\n",
                 "each layer merges into its own submount");
         require(!fs::exists(nested_rootfs / "usr/local/stray") &&
-                    !find(nested_merged, "/usr/local/stray"),
+                    find(nested_merged, "/usr/local/stray") == nullptr,
                 "a parent submount layer skips nested submounts");
         require(fs::exists(nested_rootfs / "usr/local/keep"), "nested submount content is kept");
         if (opaque)

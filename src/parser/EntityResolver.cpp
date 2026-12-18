@@ -427,7 +427,7 @@ std::vector<EntityResolver::Statement> EntityResolver::Statement::parse(std::str
 
         if (!rest.starts_with("<!ENTITY") ||
             (position + 8 < source.size() &&
-             !std::isspace(static_cast<unsigned char>(source[position + 8]))))
+             std::isspace(static_cast<unsigned char>(source[position + 8])) == 0))
         {
             ++position;
             continue;

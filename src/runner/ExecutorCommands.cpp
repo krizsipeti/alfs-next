@@ -344,7 +344,7 @@ bool is_make_command(std::string_view command)
         return false;
     const std::string_view trimmed = command.substr(first);
     return trimmed.starts_with("make") &&
-           (trimmed.size() == 4 || std::isspace(static_cast<unsigned char>(trimmed[4])));
+           (trimmed.size() == 4 || std::isspace(static_cast<unsigned char>(trimmed[4])) != 0);
 }
 
 /// @brief Tells whether a context runs inside the target chroot.

@@ -342,7 +342,7 @@ std::string release_id(std::string_view name)
     std::string result;
     for (const unsigned char ch : name)
     {
-        if (std::isalnum(ch))
+        if (std::isalnum(ch) != 0)
             result.push_back(static_cast<char>(std::tolower(ch)));
         else if (!result.empty() && result.back() != '-')
             result.push_back('-');

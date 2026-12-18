@@ -450,7 +450,7 @@ std::vector<GroupedPackageList> parse_package_lists(const std::string &command)
             if (!is_group_member_archive(entry.path))
                 continue;
             for (std::size_t index = 0; index < tokens.size(); ++index)
-                entry.raw_line += (index ? " " : "") + tokens[index];
+                entry.raw_line += (index != 0 ? " " : "") + tokens[index];
             list.entries.push_back(std::move(entry));
         }
         if (!list.entries.empty())
@@ -721,7 +721,7 @@ bool is_init_script_section(const pugi::xml_node &section, std::string_view init
         if (owner != section)
             continue;
         bool active = true;
-        for (pugi::xml_node current = xref; current && current != section.parent();
+        for (pugi::xml_node current = xref; !current.empty() && current != section.parent();
              current = current.parent())
             active = active && matches_revision(current, init_system);
         if (active)

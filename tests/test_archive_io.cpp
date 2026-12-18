@@ -148,26 +148,29 @@ int main()
                 "the archive is renamed into place: " + suffix);
 
         const std::vector<ArchiveMemberInfo> members = list_archive(archive);
-        require(member(members, ".") && member(members, "./usr/bin/tool") &&
-                    member(members, "ALFS-BUILD.json"),
+        require(member(members, ".") != nullptr && member(members, "./usr/bin/tool") != nullptr &&
+                    member(members, "ALFS-BUILD.json") != nullptr,
                 "members are named like tar -C root . " + suffix);
-        require(!member(members, "./sources") && !member(members, "./sources/pkg-1.0.tar.xz"),
+        require(member(members, "./sources") == nullptr &&
+                    member(members, "./sources/pkg-1.0.tar.xz") == nullptr,
                 "skipped trees are left out " + suffix);
         const ArchiveMemberInfo *tool = member(members, "./usr/bin/tool");
         require(tool->type == 'f' && tool->mode == 0755 && tool->uid == 0 && tool->uname == "root",
                 "modes and owners are recorded " + suffix);
         const ArchiveMemberInfo *notes = member(members, "./home/user/notes");
-        require(notes && notes->uid == 1000 && notes->gid == 1000 && notes->uname == "user" &&
-                    notes->gname == "users",
+        require(notes != nullptr && notes->uid == 1000 && notes->gid == 1000 &&
+                    notes->uname == "user" && notes->gname == "users",
                 "owners come from the caller, not from disk " + suffix);
         require(member(members, "./usr/bin/tool-link")->type == 'l' &&
                     member(members, "./usr/bin/tool-link")->link == "tool",
                 "symlinks are kept " + suffix);
         const ArchiveMemberInfo *first_copy = member(members, "./usr/share/doc/readme");
         const ArchiveMemberInfo *second_copy = member(members, "./usr/share/doc/readme-again");
-        require(first_copy && second_copy && (first_copy->type == 'h' || second_copy->type == 'h'),
+        require(first_copy != nullptr && second_copy != nullptr &&
+                    (first_copy->type == 'h' || second_copy->type == 'h'),
                 "hard links are stored once " + suffix);
-        require(member(members, "./usr/lib/" + long_name), "long names survive " + suffix);
+        require(member(members, "./usr/lib/" + long_name) != nullptr,
+                "long names survive " + suffix);
         require(member(members, "./usr/libexec/helper")->mode == 04110 &&
                     read_archive_member(archive, "./usr/libexec/helper") == "secret\n",
                 "files without owner-read are archived with their mode " + suffix);

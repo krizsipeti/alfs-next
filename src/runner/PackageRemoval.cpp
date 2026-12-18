@@ -148,7 +148,7 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
         {
             message += "\n  " + target + " <- ";
             for (std::size_t index = 0; index < dependents.size(); ++index)
-                message += (index ? ", " : "") + dependents[index];
+                message += (index != 0 ? ", " : "") + dependents[index];
         }
         message += "\nRemove them too (--recursive) or override the check (--force).";
         throw std::runtime_error(message);

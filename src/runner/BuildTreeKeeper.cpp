@@ -126,7 +126,7 @@ bool keep_entry_matches(std::string_view entry, const core::PackageNode &node)
     for (std::size_t dash = name.find('-'); dash != std::string_view::npos;
          dash = name.find('-', dash + 1))
     {
-        if (dash + 1 < name.size() && std::isdigit(static_cast<unsigned char>(name[dash + 1])))
+        if (dash + 1 < name.size() && std::isdigit(static_cast<unsigned char>(name[dash + 1])) != 0)
         {
             if (name.find(' ', dash) == std::string_view::npos)
             {

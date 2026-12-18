@@ -297,7 +297,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     {
         for (pugi::xml_node candidate : section.children())
         {
-            if (!is_section_element(candidate.name()) || candidate.attribute("role") ||
+            if (!is_section_element(candidate.name()) || !candidate.attribute("role").empty() ||
                 !matches_revision(candidate, init_system_))
                 continue;
             std::string title;
@@ -503,7 +503,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
                 parent = parent.parent();
             }
             if (!active || !matches_revision(xref, init_system_) || !parent || parent == section ||
-                !matches_revision(parent, init_system_) || parent.attribute("id") ||
+                !matches_revision(parent, init_system_) || !parent.attribute("id").empty() ||
                 std::string_view(parent.attribute("role").as_string()) == "installation" ||
                 std::ranges::find(scanned_parents, parent) != scanned_parents.end())
                 continue;

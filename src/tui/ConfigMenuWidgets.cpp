@@ -542,7 +542,7 @@ std::vector<std::string> split_comma_list(std::string_view text)
     std::string current;
     for (const char ch : text)
     {
-        if (ch == ',' || std::isspace(static_cast<unsigned char>(ch)))
+        if (ch == ',' || std::isspace(static_cast<unsigned char>(ch)) != 0)
         {
             if (!current.empty())
             {

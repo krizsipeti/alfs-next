@@ -106,7 +106,7 @@ TargetLock::TargetLock(const std::filesystem::path &rootfs, TargetLockMode mode)
     if (::ftruncate(descriptor_, 0) == 0)
     {
         const std::string pid = std::to_string(::getpid()) + "\n";
-        (void)!::write(descriptor_, pid.data(), pid.size());
+        (void)(::write(descriptor_, pid.data(), pid.size()) == 0);
     }
 }
 

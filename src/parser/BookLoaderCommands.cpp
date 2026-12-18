@@ -67,10 +67,10 @@ namespace
 std::string trim_copy(std::string_view sv)
 {
     std::size_t first = 0;
-    while (first < sv.size() && std::isspace(static_cast<unsigned char>(sv[first])))
+    while (first < sv.size() && std::isspace(static_cast<unsigned char>(sv[first])) != 0)
         ++first;
     std::size_t last = sv.size();
-    while (last > first && std::isspace(static_cast<unsigned char>(sv[last - 1])))
+    while (last > first && std::isspace(static_cast<unsigned char>(sv[last - 1])) != 0)
         --last;
     return std::string(sv.substr(first, last - first));
 }

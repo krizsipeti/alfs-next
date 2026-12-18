@@ -78,11 +78,11 @@ std::string list_numeric(const std::filesystem::path &archive)
             if ((member.mode & (0400U >> bit)) == 0)
                 mode[1 + static_cast<std::size_t>(bit)] = '-';
         }
-        if (member.mode & 04000U)
+        if ((member.mode & 04000U) != 0)
             mode[3] = mode[3] == 'x' ? 's' : 'S';
-        if (member.mode & 02000U)
+        if ((member.mode & 02000U) != 0)
             mode[6] = mode[6] == 'x' ? 's' : 'S';
-        if (member.mode & 01000U)
+        if ((member.mode & 01000U) != 0)
             mode[9] = mode[9] == 'x' ? 't' : 'T';
         listing += mode + " " + std::to_string(member.uid) + "/" + std::to_string(member.gid) +
                    " " + member.name + "\n";
