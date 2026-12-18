@@ -141,8 +141,7 @@ Executor::PlanRun::resumable_source_tree(const NodeRun &run) const
     {
         // The checkpoint is a plain file: reuse (and later delete) a recorded
         // tree only as a direct child of this rootfs's own tree roots.
-        const std::filesystem::path recorded =
-            core::normal_path(recorded_field->get<std::string>());
+        std::filesystem::path recorded = core::normal_path(recorded_field->get<std::string>());
         const std::filesystem::path parent = recorded.parent_path();
         const bool owned_root =
             parent == core::normal_path(opts_.sources_dir) ||

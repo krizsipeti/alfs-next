@@ -18,13 +18,13 @@ std::string normalize_name(std::string_view text)
     return normalized;
 }
 
-std::string trim_text(const std::string &text)
+std::string trim_text(std::string_view text)
 {
     const std::size_t first = text.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos)
+    if (first == std::string_view::npos)
         return {};
     const std::size_t last = text.find_last_not_of(" \t\r\n");
-    return text.substr(first, last - first + 1);
+    return std::string(text.substr(first, last - first + 1));
 }
 
 bool stage_make_ca_certdata(core::PackageNode &node)

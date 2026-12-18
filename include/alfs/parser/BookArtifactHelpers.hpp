@@ -15,7 +15,7 @@ namespace alfs::parser::BookArtifactHelpers
 /// @brief Trims ASCII whitespace from both ends of text.
 /// @param text Text to trim.
 /// @return Trimmed copy.
-[[nodiscard]] std::string trim_text(const std::string &text);
+[[nodiscard]] std::string trim_text(std::string_view text);
 
 /// @brief Address of the current Mozilla CA list that `make-ca -g` downloads.
 inline constexpr std::string_view kCertdataUrl =

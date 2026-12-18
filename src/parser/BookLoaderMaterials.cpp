@@ -79,7 +79,7 @@ bool looks_like_downloadable_file(std::string_view filename)
 /// @throws None.
 bool is_noninteractive_wrapper_line(std::string_view line)
 {
-    const std::string normalized = trim_text(std::string(line));
+    const std::string normalized = trim_text(line);
     return normalized == "bash -e" || normalized == "exit";
 }
 
@@ -172,7 +172,7 @@ std::vector<MaterialArtifact> extract_material_artifacts(const pugi::xml_node &d
         if (const pugi::xml_node term = entry.child("term"))
         {
             collect_text_recursive(term, init_system, label, true);
-            label = trim_text(std::move(label));
+            label = trim_text(label);
             const auto separator = label.find(" (");
             if (separator != std::string::npos)
                 label.resize(separator);

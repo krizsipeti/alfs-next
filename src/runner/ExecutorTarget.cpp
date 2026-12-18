@@ -86,7 +86,7 @@ kernel_firmware_config_path(const std::optional<std::filesystem::path> &configur
     {
         return std::nullopt;
     }
-    const std::filesystem::path candidate =
+    std::filesystem::path candidate =
         sources_dir / detail::archive_stem(primary_archive->filename) / ".config";
     std::error_code candidate_error;
     if (std::filesystem::is_regular_file(candidate, candidate_error) && !candidate_error)

@@ -123,7 +123,7 @@ struct FatReader
     /// @param cluster First cluster of the directory.
     /// @return Entries.
     /// @throws std::runtime_error On read errors.
-    std::vector<Entry> list(std::uint32_t cluster)
+    std::vector<Entry> list(std::uint32_t cluster) const
     {
         // FAT32 directories hold at most 65536 entries of 32 bytes.
         const std::string data = read_chain(cluster, 65536ULL * 32ULL);
@@ -184,7 +184,7 @@ struct FatReader
     /// @param path Slash-separated path ("" for the root).
     /// @return The entry.
     /// @throws std::runtime_error If a component is missing.
-    Entry find(const std::string &path)
+    Entry find(const std::string &path) const
     {
         Entry current;
         current.info.directory = true;
@@ -215,7 +215,7 @@ std::vector<FatDirectoryEntry> list_fat_directory(const std::filesystem::path &i
                                                   std::uint64_t offset_bytes,
                                                   const std::string &path)
 {
-    FatReader reader(image, offset_bytes);
+    const FatReader reader(image, offset_bytes);
     const FatReader::Entry directory = reader.find(path);
     if (!directory.info.directory)
         throw std::runtime_error("Not a FAT directory: " + path);
@@ -234,7 +234,7 @@ std::vector<FatDirectoryEntry> list_fat_directory(const std::filesystem::path &i
 std::string read_fat_file(const std::filesystem::path &image, std::uint64_t offset_bytes,
                           const std::string &path)
 {
-    FatReader reader(image, offset_bytes);
+    const FatReader reader(image, offset_bytes);
     const FatReader::Entry file = reader.find(path);
     if (file.info.directory)
         throw std::runtime_error("Not a FAT file: " + path);

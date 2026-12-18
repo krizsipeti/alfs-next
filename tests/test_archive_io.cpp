@@ -74,7 +74,7 @@ const ArchiveMemberInfo *member(const std::vector<ArchiveMemberInfo> &members,
 /// @return True when it threw.
 /// @throws None.
 template <typename Action>
-bool throws(Action &&action)
+bool throws(const Action &action)
 {
     try
     {

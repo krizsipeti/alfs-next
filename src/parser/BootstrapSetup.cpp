@@ -306,7 +306,7 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                     continue;
                 std::string command;
                 DocBookXml::collect_text_recursive(userinput, init_system, command);
-                command = BookArtifactHelpers::trim_text(std::move(command));
+                command = BookArtifactHelpers::trim_text(command);
                 std::istringstream command_lines(command);
                 std::ostringstream filtered_command;
                 std::string line;
@@ -378,8 +378,7 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                         normalized_script.push_back('\n');
                     normalized_script += line;
                 }
-                plan.host_cross_env_script =
-                    BookArtifactHelpers::trim_text(std::move(normalized_script));
+                plan.host_cross_env_script = BookArtifactHelpers::trim_text(normalized_script);
                 environment_found = true;
                 break;
             }
@@ -419,7 +418,7 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                     }
                     replace_all(command, "$(hostname)", hostname);
                 }
-                std::istringstream lines(BookArtifactHelpers::trim_text(std::move(command)));
+                std::istringstream lines(BookArtifactHelpers::trim_text(command));
                 std::ostringstream filtered_command;
                 std::string line;
                 bool has_command = false;

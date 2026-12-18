@@ -103,7 +103,7 @@ void DependencyResolver::Resolution::add_reference_edges(const std::string &id,
     }
     const auto soft_edge_target = [&](const std::string &raw) -> std::string
     {
-        const std::string dep = resolve_id(raw, &node);
+        std::string dep = resolve_id(raw, &node);
         if (dep.empty() || !plan_.nodes.at(dep).buildable || !needed_.contains(dep) || dep == id ||
             hard_deps_[id].contains(dep))
         {

@@ -371,7 +371,7 @@ ScopeDecision classify_scope(const std::string &in_root_path, const SnapshotScop
 /// @throws None.
 template <typename Visitor>
 void walk_rootfs(const std::filesystem::path &rootfs, const std::filesystem::path &sources,
-                 const SnapshotScope &scope, Visitor &&visit)
+                 const SnapshotScope &scope, const Visitor &visit)
 {
     std::error_code ec;
     if (!std::filesystem::exists(rootfs, ec))
@@ -541,7 +541,7 @@ std::filesystem::path find_package_manifest(const std::filesystem::path &rootfs,
                                             std::string_view node_id)
 {
     std::error_code ec;
-    const std::filesystem::path stored = package_manifest_path(rootfs, node_id);
+    std::filesystem::path stored = package_manifest_path(rootfs, node_id);
     if (std::filesystem::is_regular_file(stored, ec))
         return stored;
     if (!log_dir.empty())
@@ -563,7 +563,8 @@ load_package_manifests(const std::filesystem::path &rootfs, const std::filesyste
     {
         for (const std::filesystem::path &file : manifest_files_in(directory))
         {
-            const PackageManifest manifest = load_package_manifest(file);
+            // NOLINTNEXTLINE(misc-const-correctness): moved into the map below.
+            PackageManifest manifest = load_package_manifest(file);
             const std::string node_id = manifest.node_id;
             manifests.try_emplace(node_id, file, std::move(manifest));
         }

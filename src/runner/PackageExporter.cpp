@@ -168,12 +168,9 @@ std::string single_line(std::string_view text)
 /// @throws None.
 bool is_contained_manifest_path(std::string_view path)
 {
-    for (const std::filesystem::path &component : std::filesystem::path(path))
-    {
-        if (component == "..")
-            return false;
-    }
-    return true;
+    return std::ranges::none_of(std::filesystem::path(path),
+                                [](const std::filesystem::path &component)
+                                { return component == ".."; });
 }
 
 /// @brief Maps target_arch to Debian architecture naming.

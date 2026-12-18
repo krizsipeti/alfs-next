@@ -260,7 +260,7 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
     {
         std::string text;
         collect_text_recursive(element, init_system, text, true);
-        return trim_text(std::move(text));
+        return trim_text(text);
     };
 
     for (const pugi::xpath_node list_match : package_info.select_nodes(".//segmentedlist"))
@@ -618,7 +618,7 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
     {
         std::string text;
         collect_text_recursive(element, init_system, text, true);
-        return trim_text(std::move(text));
+        return trim_text(text);
     };
     const auto has_disk_space_label = [&lowercase](const std::string &text)
     {

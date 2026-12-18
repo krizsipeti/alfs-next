@@ -158,7 +158,7 @@ std::filesystem::path sources_path_relative_to_root(const std::filesystem::path 
 {
     const auto absolute_rootfs = std::filesystem::absolute(rootfs).lexically_normal();
     const auto absolute_sources = std::filesystem::absolute(sources_dir).lexically_normal();
-    const auto relative = absolute_sources.lexically_relative(absolute_rootfs);
+    auto relative = absolute_sources.lexically_relative(absolute_rootfs);
     const auto first = relative.begin();
     if (relative.empty() || relative == "." || first == relative.end() || *first == "..")
         return {};

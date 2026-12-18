@@ -509,7 +509,7 @@ void test_firmware_revisions(const fs::path &root)
     const alfs::runner::FirmwareRefLister online = [&](FirmwareRepo repo)
     {
         asked.push_back(repo);
-        return refs;
+        return refs; // NOLINT(performance-no-automatic-move): a captured variable is copied.
     };
     alfs::core::FirmwareSettings configured;
     configured.intel_microcode_revision = "kept";

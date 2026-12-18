@@ -1,6 +1,7 @@
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/HostTools.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -35,7 +36,7 @@ void require(bool condition, const std::string &message)
 /// @return True when it threw.
 /// @throws None.
 template <typename Action>
-bool throws(Action &&action)
+bool throws(const Action &action)
 {
     try
     {
@@ -186,10 +187,8 @@ int main()
     const auto top = list_fat_directory(image, esp_offset, "");
     const auto has = [](const std::vector<FatDirectoryEntry> &entries, const std::string &name)
     {
-        for (const FatDirectoryEntry &entry : entries)
-            if (entry.name == name)
-                return true;
-        return false;
+        return std::ranges::any_of(entries, [&name](const FatDirectoryEntry &entry)
+                                   { return entry.name == name; });
     };
     require(has(top, "EFI") && has(top, "vmlinuz-6.12.5-lfs") && has(top, "empty") &&
                 has(top, "many"),

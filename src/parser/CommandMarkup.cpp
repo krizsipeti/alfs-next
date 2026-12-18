@@ -28,7 +28,7 @@ using DocBookXml::matches_revision;
 /// @throws None.
 std::string trim_copy(std::string_view text)
 {
-    return BookArtifactHelpers::trim_text(std::string(text));
+    return BookArtifactHelpers::trim_text(text);
 }
 
 /// @brief Maps a userinput `remap` value to a build-step role.
