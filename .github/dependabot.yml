@@ -1,0 +1,39 @@
+# Weekly update pull requests for the pinned GitHub Actions (ci.yml pins each
+# to a commit with its tag as a comment, which Dependabot keeps in step) and
+# for the vendored git submodules under third_party/.
+#
+# Dependabot moves a submodule to the newest commit of its default branch, not
+# to a release tag: treat such a pull request as a notice, and pin the
+# submodule to the matching release tag by hand when taking the update.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: third_party
+    groups:
+      # The libraries bundled into libarchive's static build.
+      archive:
+        patterns:
+          - "third_party/libarchive"
+          - "third_party/zlib"
+          - "third_party/bzip2"
+          - "third_party/xz"
+          - "third_party/zstd"
+      # Everything else: header-only and source-built libraries, Bubblewrap.
+      others:
+        patterns: ["*"]

@@ -3,7 +3,8 @@
 # .clang-tidy but the advisory function-size check) on the changed sources (on
 # all of them weekly and when started by hand). The tests start real sandboxes
 # (the bundled bwrap in unprivileged user namespaces) and build disk images, so
-# the runner needs the image tools and user namespaces allowed.
+# the runner needs the image tools and user namespaces allowed. Actions are
+# pinned to commits; Dependabot (.github/dependabot.yml) proposes the updates.
 name: CI
 
 on:
@@ -28,7 +29,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No job pushes; keep the token out of .git/config.
+          persist-credentials: false
 
       - name: Check the formatting of src/, include/, and tests/
         # clang-format 21 is preinstalled on the runner image.
@@ -44,9 +48,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Check out with submodules
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          persist-credentials: false
           # The change set is computed against the base commit.
           fetch-depth: 0
 
@@ -57,7 +62,7 @@ jobs:
             cmake ninja-build libssl-dev libcurl4-openssl-dev libcrypt-dev
 
       - name: Set up ccache
-        uses: hendrikmuhs/ccache-action@v1.2
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: clang-tidy
           max-size: 500M
@@ -127,9 +132,10 @@ jobs:
 
     steps:
       - name: Check out with submodules
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Install build dependencies and test tools
         run: |
@@ -141,7 +147,7 @@ jobs:
           ${{ matrix.cxx }} --version
 
       - name: Set up ccache
-        uses: hendrikmuhs/ccache-action@v1.2
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: ${{ matrix.cxx }}-${{ matrix.build_type }}-${{ matrix.sanitize != '' }}
           max-size: 500M
@@ -184,7 +190,7 @@ jobs:
 
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-logs-${{ matrix.cxx }}-${{ matrix.build_type }}${{ matrix.sanitize != '' && '-sanitize' || '' }}
           path: |
