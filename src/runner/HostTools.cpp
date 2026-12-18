@@ -681,6 +681,22 @@ std::string format_host_checks(const std::vector<HostCheckResult> &results)
     std::optional<ToolFeature> current;
     std::size_t failed = 0;
     std::size_t warnings = 0;
+    // Columns fit the longest label and version, so a long label such as
+    // "Bubblewrap (overlays) [bundled]" never runs into the next column.
+    const auto version_text = [](const HostCheckResult &result)
+    {
+        std::string version = result.version.empty() ? "-" : result.version;
+        if (!result.minimum.empty())
+            version += " (>= " + result.minimum + ")";
+        return version;
+    };
+    std::size_t label_width = 22;
+    std::size_t version_width = 20;
+    for (const HostCheckResult &result : results)
+    {
+        label_width = std::max(label_width, result.label.size());
+        version_width = std::max(version_width, version_text(result).size());
+    }
     for (const HostCheckResult &result : results)
     {
         if (!current || *current != result.feature)
@@ -693,11 +709,9 @@ std::string format_host_checks(const std::vector<HostCheckResult> &results)
                                                                   : "FAIL";
         failed += static_cast<std::size_t>(result.status == CheckStatus::Failed);
         warnings += static_cast<std::size_t>(result.status == CheckStatus::Warning);
-        std::string version = result.version.empty() ? "-" : result.version;
-        if (!result.minimum.empty())
-            version += " (>= " + result.minimum + ")";
-        out << "  " << tag << "  " << std::left << std::setw(24) << result.label << std::setw(22)
-            << version << result.found << '\n';
+        out << "  " << tag << "  " << std::left << std::setw(static_cast<int>(label_width + 2))
+            << result.label << std::setw(static_cast<int>(version_width + 2))
+            << version_text(result) << result.found << '\n';
         if (result.status != CheckStatus::Ok)
             out << "        " << result.detail << '\n';
     }
