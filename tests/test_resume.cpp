@@ -49,6 +49,10 @@ struct TemporaryDirectory
     }
 
     /// @brief Removes the temporary test directory without throwing.
+    TemporaryDirectory(const TemporaryDirectory &) = delete;
+    TemporaryDirectory &operator=(const TemporaryDirectory &) = delete;
+    TemporaryDirectory(TemporaryDirectory &&) = delete;
+    TemporaryDirectory &operator=(TemporaryDirectory &&) = delete;
     ~TemporaryDirectory()
     {
         std::error_code error;

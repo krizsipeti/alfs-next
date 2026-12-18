@@ -40,6 +40,10 @@ struct TemporaryDirectory
     }
 
     /// @brief Removes the temporary directory and all files created beneath it.
+    TemporaryDirectory(const TemporaryDirectory &) = delete;
+    TemporaryDirectory &operator=(const TemporaryDirectory &) = delete;
+    TemporaryDirectory(TemporaryDirectory &&) = delete;
+    TemporaryDirectory &operator=(TemporaryDirectory &&) = delete;
     ~TemporaryDirectory()
     {
         std::error_code error;

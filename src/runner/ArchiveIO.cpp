@@ -53,6 +53,18 @@ bool is_safe_member_name(std::string_view name)
 struct FileDescriptor
 {
     int fd = -1;
+    FileDescriptor() = default;
+    /// @brief Takes ownership of a descriptor.
+    /// @param descriptor Open descriptor, or -1.
+    /// @throws None.
+    explicit FileDescriptor(int descriptor)
+        : fd(descriptor)
+    {
+    }
+    FileDescriptor(const FileDescriptor &) = delete;
+    FileDescriptor &operator=(const FileDescriptor &) = delete;
+    FileDescriptor(FileDescriptor &&) = delete;
+    FileDescriptor &operator=(FileDescriptor &&) = delete;
     ~FileDescriptor()
     {
         if (fd >= 0)
@@ -190,6 +202,11 @@ struct TarWriter::Impl
     std::filesystem::path temporary;
     bool closed = false;
 
+    Impl() = default;
+    Impl(const Impl &) = delete;
+    Impl &operator=(const Impl &) = delete;
+    Impl(Impl &&) = delete;
+    Impl &operator=(Impl &&) = delete;
     ~Impl()
     {
         if (links != nullptr)

@@ -172,6 +172,11 @@ struct TemporaryFirmwareFile
     {
     }
 
+    TemporaryFirmwareFile(const TemporaryFirmwareFile &) = delete;
+    TemporaryFirmwareFile &operator=(const TemporaryFirmwareFile &) = delete;
+    TemporaryFirmwareFile(TemporaryFirmwareFile &&) = delete;
+    TemporaryFirmwareFile &operator=(TemporaryFirmwareFile &&) = delete;
+
     /// @brief Deletes the temporary blob, including when staging throws.
     ///
     /// @throws None.

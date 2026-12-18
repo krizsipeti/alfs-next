@@ -35,6 +35,8 @@ public:
 
     TempDir(const TempDir &) = delete;
     TempDir &operator=(const TempDir &) = delete;
+    TempDir(TempDir &&) = delete;
+    TempDir &operator=(TempDir &&) = delete;
 
     /// @brief Removes the directory tree without throwing.
     ~TempDir()

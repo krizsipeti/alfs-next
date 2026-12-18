@@ -77,6 +77,8 @@ public:
     ~TarWriter();
     TarWriter(const TarWriter &) = delete;
     TarWriter &operator=(const TarWriter &) = delete;
+    TarWriter(TarWriter &&) = delete;
+    TarWriter &operator=(TarWriter &&) = delete;
 
     /// @brief Adds one file, directory, symlink, or special file (not recursive).
     /// @param source Path on disk (symlinks are archived as symlinks).

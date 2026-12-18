@@ -14,6 +14,11 @@ namespace alfs::parser
 class BookPolicy
 {
 public:
+    BookPolicy() = default;
+    BookPolicy(const BookPolicy &) = delete;
+    BookPolicy &operator=(const BookPolicy &) = delete;
+    BookPolicy(BookPolicy &&) = delete;
+    BookPolicy &operator=(BookPolicy &&) = delete;
     virtual ~BookPolicy() = default;
 
     virtual core::BookSource book_source() const = 0;

@@ -280,6 +280,9 @@ public:
 
     Session(const Session &) = delete;
     Session &operator=(const Session &) = delete;
+    Session(Session &&) = delete;
+    Session &operator=(Session &&) = delete;
+    ~Session() = default;
 
     /// @brief Runs the interactive loop.
     /// @return True when the user saved the configuration.

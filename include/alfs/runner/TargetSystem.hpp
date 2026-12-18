@@ -102,6 +102,8 @@ public:
     ~TargetLock();
     TargetLock(const TargetLock &) = delete;
     TargetLock &operator=(const TargetLock &) = delete;
+    TargetLock(TargetLock &&) = delete;
+    TargetLock &operator=(TargetLock &&) = delete;
 
     /// @brief Returns the lock file path.
     /// @return Absolute lock file path.

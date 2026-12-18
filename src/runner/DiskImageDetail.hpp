@@ -14,6 +14,8 @@
 #include <memory>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -34,6 +36,18 @@ struct File
 {
     int fd = -1;
     std::string path;
+    File() = default;
+    File(const File &) = delete;
+    File &operator=(const File &) = delete;
+    /// @brief Takes over the descriptor; @p other no longer closes it.
+    /// @param other Source; left without a descriptor.
+    /// @throws None.
+    File(File &&other) noexcept
+        : fd(std::exchange(other.fd, -1))
+        , path(std::move(other.path))
+    {
+    }
+    File &operator=(File &&) = delete;
     ~File()
     {
         if (fd >= 0)

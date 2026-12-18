@@ -38,6 +38,10 @@ struct TemporaryDirectory
     ///
     /// @return None.
     /// @throws None.
+    TemporaryDirectory(const TemporaryDirectory &) = delete;
+    TemporaryDirectory &operator=(const TemporaryDirectory &) = delete;
+    TemporaryDirectory(TemporaryDirectory &&) = delete;
+    TemporaryDirectory &operator=(TemporaryDirectory &&) = delete;
     ~TemporaryDirectory()
     {
         std::error_code error;

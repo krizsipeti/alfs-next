@@ -45,6 +45,11 @@ struct StagingDirectory
         std::filesystem::create_directories(path);
     }
 
+    StagingDirectory(const StagingDirectory &) = delete;
+    StagingDirectory &operator=(const StagingDirectory &) = delete;
+    StagingDirectory(StagingDirectory &&) = delete;
+    StagingDirectory &operator=(StagingDirectory &&) = delete;
+
     ~StagingDirectory()
     {
         std::error_code ec;

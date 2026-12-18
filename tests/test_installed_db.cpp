@@ -71,6 +71,10 @@ struct TemporaryDirectory
     /// @brief Removes all test files without throwing during cleanup.
     ///
     /// @throws None.
+    TemporaryDirectory(const TemporaryDirectory &) = delete;
+    TemporaryDirectory &operator=(const TemporaryDirectory &) = delete;
+    TemporaryDirectory(TemporaryDirectory &&) = delete;
+    TemporaryDirectory &operator=(TemporaryDirectory &&) = delete;
     ~TemporaryDirectory()
     {
         std::error_code error;

@@ -50,6 +50,8 @@ public:
 
     TemporaryDirectory(const TemporaryDirectory &) = delete;
     TemporaryDirectory &operator=(const TemporaryDirectory &) = delete;
+    TemporaryDirectory(TemporaryDirectory &&) = delete;
+    TemporaryDirectory &operator=(TemporaryDirectory &&) = delete;
 
     /// @brief Removes the directory tree without throwing.
     ~TemporaryDirectory()
