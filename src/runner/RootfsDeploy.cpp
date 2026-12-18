@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -108,6 +109,39 @@ std::vector<std::string> sorted_names(const std::filesystem::path &directory)
     return names;
 }
 
+/// @brief Finds a mount point at or below a target entry.
+///
+/// @details An entry is a mount point when `is_mount_point` says so or when
+/// its device differs from the directory holding the removed entry. Symbolic
+/// links are not followed. A directory that cannot be read is not searched;
+/// removing it fails on its own.
+///
+/// @param path Target entry that is about to be removed.
+/// @return The first mount point found, or nothing.
+/// @throws None.
+std::optional<std::filesystem::path> find_mount(const std::filesystem::path &path)
+{
+    struct stat parent{};
+    struct stat status{};
+    if (!lstat_path(path.parent_path(), parent) || !lstat_path(path, status))
+        return std::nullopt;
+    if (status.st_dev != parent.st_dev || is_mount_point(path))
+        return path;
+    if (!S_ISDIR(status.st_mode))
+        return std::nullopt;
+    std::error_code error;
+    for (std::filesystem::recursive_directory_iterator entries(path, error), end;
+         !error && entries != end; entries.increment(error))
+    {
+        struct stat entry{};
+        if (!lstat_path(entries->path(), entry) || S_ISLNK(entry.st_mode))
+            continue;
+        if (entry.st_dev != parent.st_dev || is_mount_point(entries->path()))
+            return entries->path();
+    }
+    return std::nullopt;
+}
+
 /// @brief One deployment: the settings, recorded owners, and counts.
 class DeployRun
 {
@@ -140,6 +174,11 @@ public:
         if (!lstat_path(options_.rootfs, root) || !S_ISDIR(root.st_mode))
             throw std::runtime_error("Root filesystem directory does not exist: " +
                                      options_.rootfs.string());
+        struct stat target{};
+        if (!lstat_path(options_.target, target))
+            throw std::runtime_error(
+                system_error_text("Unable to inspect " + options_.target.string()));
+        target_device_ = target.st_dev;
         deploy_directory({}, root);
         if (!options_.dry_run)
             flush_target();
@@ -201,11 +240,27 @@ private:
         }
     }
 
+    /// @brief Returns a target path relative to the target, as `/x/y`.
+    /// @param path Path below the target.
+    /// @return Absolute path inside the deployed system.
+    /// @throws None.
+    [[nodiscard]] std::string target_relative(const std::filesystem::path &path) const
+    {
+        return "/" + path.lexically_relative(options_.target).generic_string();
+    }
+
     /// @brief Removes a target entry (recursively for a directory).
+    ///
+    /// @details Never crosses a mount point: an entry that is or holds one
+    /// stops the deployment, so a mounted file system is never emptied.
+    ///
     /// @param path Target path.
-    /// @throws std::runtime_error If it cannot be removed.
+    /// @throws std::runtime_error If it holds a mount point or cannot be removed.
     void remove_target(const std::filesystem::path &path)
     {
+        if (const auto mount = find_mount(path))
+            throw std::runtime_error("Unable to replace " + path.string() + ": " + mount->string() +
+                                     " is a mounted file system; unmount it first");
         ++result_.removed;
         if (options_.dry_run)
             return;
@@ -254,6 +309,14 @@ private:
             if (!options_.dry_run && ::mkdir(path.c_str(), 0700) != 0)
                 throw std::runtime_error(system_error_text("Unable to create " + path.string()));
         }
+        // --delete cleans only the target's own file system: a mounted one
+        // below it (an ESP at /boot/efi, a separate /home) is only written to.
+        const bool outer_mount = on_other_mount_;
+        const bool mounted = !relative.empty() && exists &&
+                             (current.st_dev != target_device_ || is_mount_point(path));
+        if (mounted && !on_other_mount_ && options_.remove_extra)
+            result_.kept_mounts.push_back("/" + relative.generic_string());
+        on_other_mount_ = on_other_mount_ || mounted;
         std::set<std::string> deployed;
         for (const std::string &name : sorted_names(options_.rootfs / relative))
         {
@@ -263,8 +326,9 @@ private:
             deployed.insert(name);
             deploy_entry(child);
         }
-        if (options_.remove_extra && exists)
+        if (options_.remove_extra && exists && !on_other_mount_)
             remove_extra_entries(relative, deployed);
+        on_other_mount_ = outer_mount;
         apply_metadata(relative, source);
     }
 
@@ -281,6 +345,11 @@ private:
             if (deployed.contains(name) || deploy_excludes(child, sources_relative_) ||
                 (relative.empty() && name == "lost+found"))
                 continue;
+            if (const auto mount = find_mount(options_.target / child))
+            {
+                result_.kept_mounts.push_back(target_relative(*mount));
+                continue;
+            }
             remove_target(options_.target / child);
         }
     }
@@ -437,6 +506,10 @@ private:
     std::map<std::string, ArchiveOwnership> owners_;
     std::filesystem::path sources_relative_;
     std::map<std::pair<dev_t, ino_t>, std::filesystem::path> hard_links_;
+    /// @brief Device of the target directory: entries on another one are mounted.
+    dev_t target_device_{};
+    /// @brief Whether the directory being deployed lies on a mount below the target.
+    bool on_other_mount_ = false;
     DeployResult result_;
 };
 
@@ -488,6 +561,10 @@ void check_deploy_target(const DeployOptions &options)
     if (inside(target, rootfs) || inside(rootfs, target))
         throw std::runtime_error("Deployment target " + target.string() +
                                  " overlaps the staged rootfs " + rootfs.string());
+    if (options.require_mount && !is_mount_point(target))
+        throw std::runtime_error("Deployment target " + target.string() +
+                                 " is not a mount point; mount the target partition there "
+                                 "first, or give --allow-unmounted for a plain directory");
     if (options.force || holds_system(target))
         return;
     for (const std::string &name : sorted_names(target))
@@ -495,6 +572,23 @@ void check_deploy_target(const DeployOptions &options)
             throw std::runtime_error("Deployment target " + target.string() +
                                      " holds files but no system (no etc/passwd); deploy into an "
                                      "empty partition or give --force");
+}
+
+bool is_mount_point(const std::filesystem::path &path)
+{
+    struct statx info{};
+    if (::statx(AT_FDCWD, path.c_str(), AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT, STATX_TYPE, &info) !=
+        0)
+        return false;
+#ifdef STATX_ATTR_MOUNT_ROOT
+    if ((info.stx_attributes_mask & STATX_ATTR_MOUNT_ROOT) != 0)
+        return (info.stx_attributes & STATX_ATTR_MOUNT_ROOT) != 0;
+#endif
+    struct stat status{};
+    struct stat parent{};
+    return lstat_path(path, status) && lstat_path(path / "..", parent) &&
+           (status.st_dev != parent.st_dev ||
+            (status.st_ino == parent.st_ino && S_ISDIR(status.st_mode)));
 }
 
 DeployResult deploy_rootfs(const DeployOptions &options)

@@ -176,7 +176,7 @@ void test_catalog()
     };
     assert(deploy_option("to").required && deploy_option("to").dangerous);
     assert(deploy_option("delete").dangerous && deploy_option("force").dangerous &&
-           !deploy_option("dry-run").dangerous);
+           deploy_option("allow-unmounted").dangerous && !deploy_option("dry-run").dangerous);
     const CommandSpec &doctor = alfs::core::doctor_command_spec();
     assert(doctor.name == "doctor");
     for (const std::string &feature : doctor.options.at(0).choices)

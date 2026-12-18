@@ -60,6 +60,7 @@ int run_deploy(const core::OptionValues &values)
     options.remove_extra = values.flag("delete");
     options.dry_run = values.flag("dry-run");
     options.force = values.flag("force");
+    options.require_mount = !values.flag("allow-unmounted");
     if (!options.dry_run && ::geteuid() != 0)
         throw std::runtime_error("deploy sets the owners recorded while building, which needs "
                                  "root: run it with sudo, or use --dry-run");
@@ -76,9 +77,11 @@ int run_deploy(const core::OptionValues &values)
     for (const auto &[label, value] : items)
         std::cout << "[DEPLOY] " << label << ": " << value << '\n';
     std::vector<std::string> warnings;
-    warnings.reserve(result.skipped.size());
+    warnings.reserve(result.skipped.size() + result.kept_mounts.size());
     for (const std::string &skipped : result.skipped)
         warnings.push_back("Skipped special file " + skipped);
+    for (const std::string &mount : result.kept_mounts)
+        warnings.push_back("--delete left the mounted file system " + mount + " alone");
     events.summary(options.dry_run ? "Deployment preview" : "Deployed the rootfs", items, warnings);
     return 0;
 }

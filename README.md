@@ -1794,8 +1794,16 @@ cannot read stops it with an error rather than being treated as empty (which
 `--delete` would turn into deleting the target's copy). It leaves
 out `sources/`, the contents of `/tmp`, and alfs-next's lock and overlay
 journal; `/var/lib/alfs` comes along, so `add --live` works on the booted
-target. It refuses `/`, a target inside or around the rootfs, and a non-empty
-directory without a system (`etc/passwd`) unless `--force` is given. In the
+target. It refuses `/`, a target inside or around the rootfs, a target that is
+not a mount point (a forgotten or failed `mount` would otherwise fill the
+build host's disk; `--allow-unmounted` deploys into a plain directory), and a
+non-empty directory without a system (`etc/passwd`) unless `--force` is given.
+Removals never cross a mount point: `--delete` cleans only the target's own
+file system, so a file system mounted below it (an ESP at `/boot/efi`, a
+separate `/home`, a bind-mounted `/dev`) is only written to and listed as left
+alone, and an extra entry that holds a mount point is kept. A target entry of
+another type than the rootfs's that is or holds a mount point stops `deploy`
+with an error instead of being removed. In the
 menu it is on the Commands tab; run it there with `--dry-run` and use the shown
 command line with `sudo` for the real copy.
 
@@ -1873,7 +1881,7 @@ events.
 | `remove` | Uninstall packages using their manifests (`<node_id>...`, `--rootfs`, `--live`, `--logs`, `--recursive`, `--autoremove`, `--force`, `--dry-run`) |
 | `owner` | Find which package manifest owns a rootfs path (`<path>`, `--rootfs`, `--logs`) |
 | `pack` | Export binary packages (`tar.zst`, `deb`, `pacman`) from saved manifests (`--plan`, `--rootfs`, `--logs`, `--format`, `--out`) |
-| `deploy` | Copy a staged rootfs onto its mounted target partition, writing only what changed (`--rootfs`, `--to`, `--delete`, `--dry-run`, `--logs`, `--force`; root unless `--dry-run`) |
+| `deploy` | Copy a staged rootfs onto its mounted target partition, writing only what changed (`--rootfs`, `--to`, `--delete`, `--dry-run`, `--logs`, `--force`, `--allow-unmounted`; root unless `--dry-run`) |
 | `image` | Create a rootless bootable GPT disk image from a built rootfs (`--plan`, `--rootfs`, `--logs`, `--output`, `--format`, `--boot`, `--size`, `--esp-size`, `--cmdline`, `--no-initramfs`, `--dry-run`) |
 
 ## License

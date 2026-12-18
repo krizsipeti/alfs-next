@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -12,7 +13,10 @@
 #include <string>
 #include <vector>
 
+#include <sched.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -111,6 +115,17 @@ void test_target_checks(const fs::path &root)
     options.rootfs = root / "rootfs";
     options.target = "/";
     assert(refused(options));
+    // Scratch directories are no mount points: by default a plain directory
+    // (a forgotten mount) is refused.
+    assert(alfs::runner::is_mount_point("/") && !alfs::runner::is_mount_point(root) &&
+           !alfs::runner::is_mount_point(root / "missing"));
+    if (fs::is_directory("/proc/self"))
+        assert(alfs::runner::is_mount_point("/proc"));
+    fs::create_directories(root / "unmounted");
+    options.target = root / "unmounted";
+    assert(refused(options));
+    options.require_mount = false;
+    assert(!refused(options));
     options.target = root / "rootfs" / "usr";
     assert(refused(options));
     options.target = root / "missing";
@@ -141,6 +156,7 @@ void test_deploy(const fs::path &root)
     alfs::runner::DeployOptions options;
     options.rootfs = rootfs;
     options.target = target;
+    options.require_mount = false;
     options.log_dir = root / "logs";
     options.default_uid = ::getuid();
     options.default_gid = ::getgid();
@@ -248,6 +264,7 @@ void test_deploy_metadata(const fs::path &root)
     options.rootfs = rootfs;
     options.target = target;
     options.log_dir = root / "meta-logs";
+    options.require_mount = false;
     options.default_uid = ::getuid();
     options.default_gid = ::getgid();
     options.force = true;
@@ -307,6 +324,159 @@ void test_deploy_metadata(const fs::path &root)
         assert(fs::exists(target / "opt" / "secret" / "data"));
     }
 }
+/// @brief Writes a short control file such as `/proc/self/uid_map`.
+/// @param path File to write.
+/// @param text Content.
+/// @return True when the whole text was written.
+/// @throws None.
+bool write_control(const fs::path &path, const std::string &text)
+{
+    std::ofstream output(path);
+    output << text;
+    output.flush();
+    return output.good();
+}
+
+/// @brief Enters a new user and mount namespace in which tmpfs and bind mounts can be made.
+/// @return True when mounting is possible.
+/// @throws None.
+bool enter_mount_namespace()
+{
+    const uid_t uid = ::geteuid();
+    const gid_t gid = ::getegid();
+    if (::unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0)
+        return false;
+    // gid_map needs setgroups denied; a failure there shows up in gid_map.
+    (void)write_control("/proc/self/setgroups", "deny");
+    return write_control("/proc/self/uid_map",
+                         std::to_string(uid) + " " + std::to_string(uid) + " 1\n") &&
+           write_control("/proc/self/gid_map",
+                         std::to_string(gid) + " " + std::to_string(gid) + " 1\n") &&
+           ::mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) == 0;
+}
+
+/// @brief Mounts an empty tmpfs.
+/// @param path Existing directory to mount on.
+/// @throws None.
+void mount_tmpfs(const fs::path &path)
+{
+    fs::create_directories(path);
+    const int status = ::mount("tmpfs", path.c_str(), "tmpfs", 0, "mode=0755");
+    assert(status == 0);
+}
+
+/// @brief Tells whether a deployment fails.
+/// @param options Deployment settings.
+/// @return True when deploy_rootfs throws.
+/// @throws None.
+bool deploy_fails(const alfs::runner::DeployOptions &options)
+{
+    try
+    {
+        (void)alfs::runner::deploy_rootfs(options);
+    }
+    catch (const std::runtime_error &)
+    {
+        return true;
+    }
+    return false;
+}
+
+/// @brief Runs the mount boundary checks; called in a private mount namespace.
+/// @param root Scratch directory.
+/// @throws None.
+void check_mount_boundaries(const fs::path &root)
+{
+    const fs::path rootfs = root / "mount-rootfs";
+    const fs::path target = root / "mount-target";
+    write_file(rootfs / "etc" / "passwd", "root:x:0:0::/root:/bin/bash\n");
+    write_file(rootfs / "boot" / "vmlinuz", "kernel");
+    fs::create_directories(rootfs / "home");
+    fs::create_directories(target);
+
+    alfs::runner::DeployOptions options;
+    options.rootfs = rootfs;
+    options.target = target;
+    options.apply_owners = false;
+    options.remove_extra = true;
+    // An unmounted target is refused; a mounted partition is accepted.
+    assert(refused(options));
+    mount_tmpfs(target);
+    assert(alfs::runner::is_mount_point(target) && !refused(options));
+    (void)alfs::runner::deploy_rootfs(options);
+
+    // An ESP the rootfs does not know, a separate /home (a bind mount of the
+    // same file system, which only statx tells apart), a disk mounted below an
+    // extra directory, and an extra directory with no mount at all.
+    mount_tmpfs(target / "boot" / "efi");
+    write_file(target / "boot" / "efi" / "EFI" / "BOOT" / "BOOTX64.EFI", "loader");
+    write_file(target / "home" / "alice" / "notes", "user data");
+    const int bound =
+        ::mount((target / "home").c_str(), (target / "home").c_str(), nullptr, MS_BIND, nullptr);
+    assert(bound == 0);
+    mount_tmpfs(target / "mnt" / "extra" / "disk");
+    write_file(target / "mnt" / "extra" / "disk" / "file", "other disk");
+    write_file(target / "old-stuff" / "file", "stale");
+    const auto kept = [](const alfs::runner::DeployResult &result)
+    {
+        std::vector<std::string> mounts = result.kept_mounts;
+        std::ranges::sort(mounts);
+        return mounts == std::vector<std::string>{"/boot/efi", "/home", "/mnt/extra/disk"};
+    };
+
+    options.dry_run = true;
+    const auto preview = alfs::runner::deploy_rootfs(options);
+    assert(preview.removed == 1 && kept(preview) && fs::exists(target / "old-stuff"));
+    options.dry_run = false;
+    const auto result = alfs::runner::deploy_rootfs(options);
+    assert(result.removed == 1 && kept(result) && !fs::exists(target / "old-stuff"));
+    assert(read_file(target / "boot" / "efi" / "EFI" / "BOOT" / "BOOTX64.EFI") == "loader");
+    assert(read_file(target / "home" / "alice" / "notes") == "user data");
+    assert(read_file(target / "mnt" / "extra" / "disk" / "file") == "other disk");
+    assert(read_file(target / "boot" / "vmlinuz") == "kernel");
+
+    // A mounted directory the rootfs now has as a file stops the deployment
+    // instead of being emptied.
+    mount_tmpfs(target / "srv");
+    write_file(target / "srv" / "data", "served");
+    write_file(rootfs / "srv", "now a file");
+    options.dry_run = true;
+    assert(deploy_fails(options));
+    options.dry_run = false;
+    assert(deploy_fails(options));
+    assert(read_file(target / "srv" / "data") == "served");
+}
+
+/// @brief Checks that a deployment never removes anything on another mounted file system.
+///
+/// @details Runs in a child process with its own user and mount namespace;
+/// skipped where unprivileged user namespaces are not allowed.
+///
+/// @param root Scratch directory.
+/// @throws None.
+void test_mount_boundaries(const fs::path &root)
+{
+    std::cout.flush();
+    const pid_t child = ::fork();
+    assert(child >= 0);
+    if (child == 0)
+    {
+        if (!enter_mount_namespace())
+            ::_exit(77);
+        check_mount_boundaries(root);
+        std::cout.flush();
+        ::_exit(0);
+    }
+    int status = 0;
+    while (::waitpid(child, &status, 0) < 0)
+        assert(errno == EINTR);
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
+    {
+        std::cout << "[SKIP] mount boundary checks need an unprivileged mount namespace\n";
+        return;
+    }
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
 } // namespace
 
 /// @brief Verifies deploying a staged rootfs onto a mounted target.
@@ -321,6 +491,7 @@ int main()
     test_target_checks(root);
     test_deploy(root);
     test_deploy_metadata(root);
+    test_mount_boundaries(root);
     fs::remove_all(root);
     std::cout << "All rootfs deploy tests passed!\n";
     return 0;

@@ -178,6 +178,7 @@ void copy_staged_rootfs(const std::filesystem::path &rootfs,
     options.sources_dir = sources_dir;
     options.apply_owners = false;
     options.force = true;
+    options.require_mount = false;
     (void)deploy_rootfs(options);
 }
 

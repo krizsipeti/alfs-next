@@ -587,6 +587,9 @@ CommandSpec make_deploy_spec()
     OptionSpec force =
         flag_option("force", "Deploy into a non-empty directory that holds no system", true);
     force.dangerous = true;
+    OptionSpec unmounted =
+        flag_option("allow-unmounted", "Deploy into a directory that is not a mount point", true);
+    unmounted.dangerous = true;
     return {
         .name = "deploy",
         .summary = "Copy a staged rootfs onto its mounted target, writing only what changed",
@@ -594,7 +597,7 @@ CommandSpec make_deploy_spec()
                     target, remove, flag_option("dry-run", "Count the changes only"),
                     path_option("logs", '\0', "./logs",
                                 "Build logs directory with ownership-map.tsv", true),
-                    force}};
+                    force, unmounted}};
 }
 } // namespace
 

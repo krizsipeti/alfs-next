@@ -31,6 +31,11 @@ struct DeployOptions
     std::uint32_t default_gid = 0;
     /// @brief Deploys into a non-empty directory that holds no system.
     bool force = false;
+    /// @brief Refuses a target that is not a mount point.
+    ///
+    /// A forgotten or failed `mount` would otherwise fill the build host's
+    /// own file system. Off for plain staging directories (`image`).
+    bool require_mount = true;
 };
 
 /// @brief What a deployment changed on the target.
@@ -52,6 +57,11 @@ struct DeployResult
     std::uint64_t removed = 0;
     /// @brief Device nodes, sockets, and pipes, which a staged rootfs never needs.
     std::vector<std::string> skipped;
+    /// @brief Mounted file systems below the target that `remove_extra` left alone.
+    ///
+    /// Target paths such as `/boot/efi`: `remove_extra` removes nothing on
+    /// them, nor an extra entry that is or holds a mount point.
+    std::vector<std::string> kept_mounts;
 };
 
 /// @brief Tells whether a rootfs-relative path stays out of the deployed system.
@@ -69,8 +79,9 @@ struct DeployResult
 /// @brief Checks that a deployment cannot hit the wrong directory.
 ///
 /// @details Refuses `/`, the rootfs itself, a target inside the rootfs or
-/// containing it, a missing target, and (without @ref DeployOptions::force) a
-/// non-empty target that holds no system (`etc/passwd` or alfs-next's
+/// containing it, a missing target, (with @ref DeployOptions::require_mount)
+/// a target that is not a mount point, and (without @ref DeployOptions::force)
+/// a non-empty target that holds no system (`etc/passwd` or alfs-next's
 /// installed database).
 ///
 /// @param options Deployment settings.
@@ -86,10 +97,24 @@ void check_deploy_target(const DeployOptions &options);
 /// target and renamed over it, so an interrupted run never leaves a half
 /// written file. Hard links stay hard links; symbolic links are recreated;
 /// directories get their mode, owner, and time after their contents. The
-/// filesystem is flushed (`syncfs`) at the end.
+/// filesystem is flushed (`syncfs`) at the end. Removals never cross a mount
+/// point: `remove_extra` cleans only the target's own file system, and a
+/// target entry of another type that is or holds a mount point stops the
+/// deployment instead of being removed.
 ///
 /// @param options Deployment settings (check_deploy_target is applied first).
 /// @return Counts of the changes.
 /// @throws std::runtime_error If the target is refused or a file cannot be read or written.
 [[nodiscard]] DeployResult deploy_rootfs(const DeployOptions &options);
+
+/// @brief Tells whether a path is the root of a mount.
+///
+/// @details Uses `statx` `STATX_ATTR_MOUNT_ROOT` where the kernel reports it,
+/// which also finds a bind mount of the same file system, else compares the
+/// device with that of the parent directory. Symbolic links are not followed.
+///
+/// @param path Path to inspect.
+/// @return True for a mount point; false for anything else or a missing path.
+/// @throws None.
+[[nodiscard]] bool is_mount_point(const std::filesystem::path &path);
 } // namespace alfs::runner
