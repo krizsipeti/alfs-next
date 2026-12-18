@@ -45,7 +45,7 @@ struct OptimizationFlags
 ///
 /// @param profile Profile identifier to validate.
 /// @return True when the profile is supported.
-inline constexpr bool is_supported_profile(std::string_view profile)
+constexpr bool is_supported_profile(std::string_view profile)
 {
     return profile == "lfs" || profile == "mlfs" || profile == "glfs" || profile == "blfs-lfs" ||
            profile == "blfs-mlfs" || profile == "slfs-lfs" || profile == "slfs-mlfs";
@@ -55,7 +55,7 @@ inline constexpr bool is_supported_profile(std::string_view profile)
 ///
 /// @param profile Profile identifier to inspect.
 /// @return True when the profile selects the MLFS base.
-inline constexpr bool profile_uses_mlfs_base(std::string_view profile)
+constexpr bool profile_uses_mlfs_base(std::string_view profile)
 {
     return profile == "mlfs" || profile == "glfs" || profile == "blfs-mlfs" ||
            profile == "slfs-mlfs";
@@ -140,10 +140,10 @@ struct DistroConfig
     std::string glfs_repo = "https://github.com/glfs-book/glfs";
     std::string slfs_repo = "https://github.com/glfs-book/slfs";
 
-    std::string lfs_branch = "";
-    std::string blfs_branch = "";
-    std::string glfs_branch = "";
-    std::string slfs_branch = "";
+    std::string lfs_branch;
+    std::string blfs_branch;
+    std::string glfs_branch;
+    std::string slfs_branch;
     /// @brief Commit, tag, or branch the LFS checkout is pinned to; empty follows `lfs_branch`.
     ///
     /// A pinned checkout is detached at the revision, `fetch` checks it out (fetching it
@@ -158,7 +158,7 @@ struct DistroConfig
     /// @brief Commit, tag, or branch the SLFS checkout is pinned to; empty follows `slfs_branch`.
     std::string slfs_revision;
     /// @brief Optional TOML file defining custom packages (custom:<id>).
-    std::string custom_file = "";
+    std::string custom_file;
     /// @brief Directories of BLFS-format pages laid out like blfs-xml, added to the BLFS book.
     /// @details A page whose id is already in the book replaces it; versions come
     /// from the overlay's `.ent` files and the pages' own DOCTYPE entities.

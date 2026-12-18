@@ -460,7 +460,7 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
 
     // Both FATs, fully written so stale data in the image cannot survive.
     std::vector<std::uint8_t> fat(fat_sectors * sector, 0);
-    put32(&fat[0], 0x0FFFFFF8U);
+    put32(fat.data(), 0x0FFFFFF8U);
     put32(&fat[4], kFatEnd);
     for (const Placed &item : placed)
     {

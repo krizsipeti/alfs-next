@@ -10,7 +10,7 @@ std::string SlfsPolicy::node_prefix() const
 {
     return "slfs:";
 }
-core::ExecContext SlfsPolicy::default_context(const std::filesystem::path &) const
+core::ExecContext SlfsPolicy::default_context(const std::filesystem::path & /*relative_path*/) const
 {
     return core::ExecContext::ChrootRoot;
 }
@@ -35,7 +35,7 @@ std::string_view SlfsPolicy::canonical_section_role(std::string_view role) const
 {
     return role == "config" ? std::string_view("configuration") : role;
 }
-bool SlfsPolicy::include_external_dependency_links(bool) const
+bool SlfsPolicy::include_external_dependency_links(bool /*has_package_section*/) const
 {
     return true;
 }

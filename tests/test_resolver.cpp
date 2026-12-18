@@ -400,7 +400,7 @@ ninja install</userinput></screen>
     legacy_plan.erase("profile");
     legacy_plan.erase("distro_name");
     legacy_plan.erase("warnings");
-    for (auto &[id, node] : legacy_plan["nodes"].items())
+    for (const auto &[id, node] : legacy_plan["nodes"].items())
     {
         (void)id;
         node.erase("buildable");

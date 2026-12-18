@@ -689,7 +689,7 @@ void OverlayStaging::reset_layers()
     ensure_layers();
 }
 
-void OverlayStaging::ensure_layers()
+void OverlayStaging::ensure_layers() const
 {
     for (const OverlayMount &mount : mounts())
     {

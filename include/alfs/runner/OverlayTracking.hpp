@@ -113,7 +113,7 @@ public:
 
     /// @brief Creates missing layer directories, keeping existing content.
     /// @throws std::runtime_error If directories cannot be created.
-    void ensure_layers();
+    void ensure_layers() const;
 
     /// @brief Moves every captured write into the rootfs.
     ///

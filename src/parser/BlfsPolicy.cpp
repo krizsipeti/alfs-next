@@ -14,7 +14,7 @@ std::string BlfsPolicy::node_prefix() const
 {
     return "blfs:";
 }
-core::ExecContext BlfsPolicy::default_context(const std::filesystem::path &) const
+core::ExecContext BlfsPolicy::default_context(const std::filesystem::path & /*relative_path*/) const
 {
     return core::ExecContext::ChrootRoot;
 }
@@ -30,7 +30,7 @@ bool BlfsPolicy::is_buildable(const std::filesystem::path &relative_path) const
 {
     return !relative_path.generic_string().starts_with("introduction/");
 }
-bool BlfsPolicy::include_external_dependency_links(bool) const
+bool BlfsPolicy::include_external_dependency_links(bool /*has_package_section*/) const
 {
     return false;
 }

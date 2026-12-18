@@ -218,7 +218,8 @@ void rewrite_fstab(const std::filesystem::path &rootfs, std::string_view root_pa
     while (std::getline(input, line))
     {
         std::istringstream fields(line);
-        std::string device, mountpoint;
+        std::string device;
+        std::string mountpoint;
         fields >> device >> mountpoint;
         if (mountpoint != "/" && mountpoint != "/boot/efi")
             lines.push_back(line);

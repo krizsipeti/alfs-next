@@ -107,7 +107,9 @@ void install_host_program(const std::filesystem::path &rootfs, const std::filesy
     for (std::string line; std::getline(lines, line);)
     {
         std::istringstream words(line);
-        std::string first, arrow, target;
+        std::string first;
+        std::string arrow;
+        std::string target;
         words >> first >> arrow >> target;
         const bool interpreter = first.starts_with("/");
         const fs::path source = interpreter ? fs::path(first) : fs::path(target);
@@ -193,7 +195,8 @@ std::string inode_summary(const std::filesystem::path &partition, const std::str
         return {};
     // debugfs pads these fields differently between e2fsprogs releases.
     std::istringstream words(output);
-    std::string word, previous;
+    std::string word;
+    std::string previous;
     std::map<std::string, std::string> fields;
     while (words >> word)
     {

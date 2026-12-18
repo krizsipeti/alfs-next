@@ -10,7 +10,7 @@ std::string GlfsPolicy::node_prefix() const
 {
     return "glfs:";
 }
-core::ExecContext GlfsPolicy::default_context(const std::filesystem::path &) const
+core::ExecContext GlfsPolicy::default_context(const std::filesystem::path & /*relative_path*/) const
 {
     return core::ExecContext::ChrootRoot;
 }

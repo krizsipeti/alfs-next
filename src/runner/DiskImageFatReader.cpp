@@ -72,7 +72,7 @@ struct FatReader
     /// @param cluster Current cluster.
     /// @return Next cluster (or an end-of-chain marker).
     /// @throws std::runtime_error On read errors.
-    std::uint32_t next(std::uint32_t cluster)
+    std::uint32_t next(std::uint32_t cluster) const
     {
         std::array<std::uint8_t, 4> value{};
         read_at(file, offset + fat_start * bytes_per_sector + cluster * 4ULL, value.data(), 4);

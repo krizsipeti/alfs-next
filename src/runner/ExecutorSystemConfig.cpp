@@ -667,9 +667,13 @@ void validate_system_values(const EffectiveSystem &effective, const core::System
     // locale profile), so quotes, $ and backquotes must not reach them.
     const auto plain = [](std::string_view value, std::string_view extra)
     {
-        return std::ranges::all_of(
-            value, [extra](unsigned char ch)
-            { return std::isalnum(ch) != 0 || extra.find(static_cast<char>(ch)) != extra.npos; });
+        return std::ranges::all_of(value,
+                                   [extra](unsigned char ch)
+                                   {
+                                       return std::isalnum(ch) != 0 ||
+                                              extra.find(static_cast<char>(ch)) !=
+                                                  std::string_view::npos;
+                                   });
     };
     if (!plain(effective.keymap, "._+-/"))
         throw std::runtime_error(

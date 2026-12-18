@@ -25,7 +25,7 @@ bool LfsPolicy::is_buildable(const std::filesystem::path &relative) const
            path.starts_with("chapter09/") || path.starts_with("chapter10/") ||
            path.starts_with("chapter11/");
 }
-bool LfsPolicy::include_external_dependency_links(bool) const
+bool LfsPolicy::include_external_dependency_links(bool /*has_package_section*/) const
 {
     return false;
 }

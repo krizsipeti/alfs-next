@@ -12,17 +12,18 @@ std::string CustomPolicy::node_prefix() const
     return "custom:";
 }
 
-core::ExecContext CustomPolicy::default_context(const std::filesystem::path &) const
+core::ExecContext
+CustomPolicy::default_context(const std::filesystem::path & /*relative_path*/) const
 {
     return core::ExecContext::ChrootRoot;
 }
 
-bool CustomPolicy::is_buildable(const std::filesystem::path &) const
+bool CustomPolicy::is_buildable(const std::filesystem::path & /*relative_path*/) const
 {
     return true;
 }
 
-bool CustomPolicy::include_external_dependency_links(bool) const
+bool CustomPolicy::include_external_dependency_links(bool /*has_package_section*/) const
 {
     return false;
 }

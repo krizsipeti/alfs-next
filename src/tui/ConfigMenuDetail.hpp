@@ -145,7 +145,7 @@ std::vector<std::string> format_package_info_lines(const PackageBrowserState &br
 /// @throws None.
 std::vector<std::string> format_member_info_lines(const PackageBrowserState &browser,
                                                   const core::PackageNode &group,
-                                                  std::size_t group_index,
+                                                  std::size_t group_package_index,
                                                   std::size_t member_index);
 
 /// @brief Renders a menu entry in the Midnight Commander style.
@@ -420,9 +420,9 @@ private:
     void append_folder_lines(ftxui::Elements &lines, const PackageMenuEntry &entry) const;
     void append_package_lines(ftxui::Elements &lines, const PackageMenuEntry &entry,
                               int text_width) const;
-    ftxui::Element package_selection_line(const core::PackageNode &package,
-                                          std::size_t package_index, int text_width) const;
-    void append_dependency_group(ftxui::Elements &lines, const core::PackageNode &package,
+    ftxui::Element package_selection_line(const core::PackageNode &pkg, std::size_t package_index,
+                                          int text_width) const;
+    void append_dependency_group(ftxui::Elements &lines, const core::PackageNode &pkg,
                                  std::string_view title,
                                  const std::vector<std::string> &dependencies, bool show_when_empty,
                                  int text_width) const;

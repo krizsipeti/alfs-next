@@ -126,7 +126,7 @@ void validate_config(const DistroConfig &config)
             "Unsupported build profile '" + config.profile +
             "'. Expected lfs, mlfs, glfs, blfs-lfs, blfs-mlfs, slfs-lfs, or slfs-mlfs.");
     }
-    if (config.mta != "" && config.mta != "postfix" && config.mta != "sendmail" &&
+    if (!config.mta.empty() && config.mta != "postfix" && config.mta != "sendmail" &&
         config.mta != "exim")
     {
         throw std::runtime_error("MTA must be empty, postfix, sendmail, or exim.");

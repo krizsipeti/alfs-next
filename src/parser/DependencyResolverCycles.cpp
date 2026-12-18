@@ -292,11 +292,11 @@ void DependencyResolver::load_cycle_breakers(const std::filesystem::path &toml_p
         return;
 
     auto tbl = toml::parse_file(toml_path.string());
-    if (auto arr = tbl["break"].as_array())
+    if (auto *arr = tbl["break"].as_array())
     {
         for (const auto &item : *arr)
         {
-            if (auto t = item.as_table())
+            if (const auto *t = item.as_table())
             {
                 CycleBreakRule rule;
                 rule.target = (*t)["target"].value_or("");
@@ -307,7 +307,7 @@ void DependencyResolver::load_cycle_breakers(const std::filesystem::path &toml_p
                     throw std::runtime_error("configure_target must be 'primary' or 'all'");
                 const auto read_flags = [&](const char *key, std::vector<std::string> &destination)
                 {
-                    if (auto flags = (*t)[key].as_array())
+                    if (const auto *flags = (*t)[key].as_array())
                     {
                         for (const auto &flag : *flags)
                         {

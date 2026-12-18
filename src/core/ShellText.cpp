@@ -251,9 +251,9 @@ bool is_command_position(std::string_view text, const std::vector<ShellTextKind>
             return true;
         const std::size_t end = index;
         while (index > 0 && kinds[index - 1] != ShellTextKind::HeredocBody &&
-               !(code_at(index - 1) &&
-                 (std::isspace(static_cast<unsigned char>(text[index - 1])) != 0 ||
-                  kCommandSeparators.find(text[index - 1]) != std::string_view::npos)))
+               (!code_at(index - 1) ||
+                (std::isspace(static_cast<unsigned char>(text[index - 1])) == 0 &&
+                 kCommandSeparators.find(text[index - 1]) == std::string_view::npos)))
             --index;
         const std::string_view word = text.substr(index, end - index);
         if (!is_assignment(word) && !is_command_prefix(word))

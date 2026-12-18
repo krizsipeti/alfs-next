@@ -25,7 +25,7 @@ namespace
 std::vector<std::string> read_flags(const toml::table &table, const char *key)
 {
     std::vector<std::string> result;
-    if (auto array = table[key].as_array())
+    if (const auto *array = table[key].as_array())
         for (const auto &item : *array)
             if (auto value = item.value<std::string>())
                 result.push_back(*value);
@@ -453,9 +453,9 @@ OptionalFlagRules OptionalFlagRules::load_from_file(const std::filesystem::path 
                                              " needs package and dependency");
                 result.required_.push_back(std::move(rule));
             }
-    if (auto entries = document["rule"].as_array())
+    if (const auto *entries = document["rule"].as_array())
         for (const auto &entry : *entries)
-            if (auto table = entry.as_table())
+            if (const auto *table = entry.as_table())
             {
                 OptionalFlagRule rule;
                 rule.package = (*table)["package"].value_or("");

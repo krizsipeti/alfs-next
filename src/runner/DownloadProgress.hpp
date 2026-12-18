@@ -60,7 +60,7 @@ private:
     bool line_open_ = false;
     int last_percent_ = -1;
     long long last_now_ = -1;
-    std::chrono::steady_clock::time_point last_render_{};
-    std::chrono::steady_clock::time_point last_log_{};
+    std::chrono::steady_clock::time_point last_render_;
+    std::chrono::steady_clock::time_point last_log_;
 };
 } // namespace alfs::runner::detail
