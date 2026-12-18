@@ -24,7 +24,7 @@
 	url = https://github.com/tukaani-project/xz.git
 [submodule "third_party/zstd"]
 	path = third_party/zstd
-	url = https://github.com/facebook/zstd.git
+	url = https://github.com/meta/zstd.git
 [submodule "third_party/bzip2"]
 	path = third_party/bzip2
 	url = https://sourceware.org/git/bzip2.git
