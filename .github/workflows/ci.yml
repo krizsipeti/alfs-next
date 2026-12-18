@@ -234,7 +234,7 @@ jobs:
           # under TSan: its runtime thread makes the test process
           # multithreaded, and unshare(CLONE_NEWUSER) refuses such a process,
           # so the mount-namespace checks have to skip there.
-          ALFS_TEST_REQUIRE_ALL: ${{ matrix.tsan && '' || '1' }}
+          ALFS_TEST_REQUIRE_ALL: ${{ !matrix.tsan && '1' || '' }}
           CTEST_EXCLUDE: ${{ matrix.ctest_exclude }}
         run: >
           ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 900
