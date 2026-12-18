@@ -2,6 +2,7 @@
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/core/Version.hpp"
 #include "alfs/runner/BuildMonitor.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
@@ -154,7 +155,8 @@ void test_regenerated_plan_skips_unchanged_nodes()
     }
     require(manifest["node_ids"] == nlohmann::json::array({"test:first", "test:second"}) &&
                 manifest["init_system"] == "systemd" && manifest["target_arch"] == "x86_64" &&
-                manifest["host_requirements_script"] == regenerated.host_requirements_script,
+                manifest["host_requirements_script"] == regenerated.host_requirements_script &&
+                manifest["tool_version"] == std::string(alfs::core::tool_version()),
             "Plan manifest should retain ordered ids and global build metadata");
     require(regenerated.nodes.at("test:first").compute_node_hash() == first_hash,
             "Re-saving a plan should preserve package hashes");

@@ -1,5 +1,7 @@
 #include "alfs/core/BuildPlan.hpp"
 
+#include "alfs/core/Version.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -116,6 +118,8 @@ void save_build_plan(const BuildPlan &plan, const std::filesystem::path &path)
     nlohmann::json manifest = plan;
     manifest.erase("nodes");
     manifest["node_ids"] = plan.execution_order;
+    // Which alfs-builder made the plan; informational, load_build_plan ignores it.
+    manifest["tool_version"] = std::string(tool_version());
     write_json_file(path / "manifest.json", manifest);
 
     size_t ordinal = 0;
