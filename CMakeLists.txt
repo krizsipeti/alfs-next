@@ -13,6 +13,44 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# --- 0. Toolchain Minimums ---
+# The code uses C++20 std::format (GCC 13, Clang 17), and the C shim is C17.
+# CI tests GCC 15 and 16 and Clang 21; older compilers within the minimums
+# build alfs-next but may warn. Fail here, not in the middle of the build.
+set(ALFS_MIN_GCC_VERSION 13)
+set(ALFS_MIN_CLANG_VERSION 17)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+   CMAKE_CXX_COMPILER_VERSION VERSION_LESS ALFS_MIN_GCC_VERSION)
+    message(FATAL_ERROR
+        "alfs-next needs GCC ${ALFS_MIN_GCC_VERSION} or newer (C++20 <format>); "
+        "found ${CMAKE_CXX_COMPILER_VERSION} at ${CMAKE_CXX_COMPILER}. "
+        "Choose another compiler with -DCMAKE_CXX_COMPILER=... in a new build directory.")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND
+       CMAKE_CXX_COMPILER_VERSION VERSION_LESS ALFS_MIN_CLANG_VERSION)
+    message(FATAL_ERROR
+        "alfs-next needs Clang ${ALFS_MIN_CLANG_VERSION} or newer (C++20 <format>); "
+        "found ${CMAKE_CXX_COMPILER_VERSION} at ${CMAKE_CXX_COMPILER}. "
+        "Choose another compiler with -DCMAKE_CXX_COMPILER=... in a new build directory.")
+endif()
+# A new enough Clang may still use an old libstdc++ without <format>.
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_FLAGS "-std=c++20")
+check_cxx_source_compiles([=[
+#include <format>
+#include <string>
+int main()
+{
+    const std::string text = std::format("{}", 1);
+    return text.size() == 1 ? 0 : 1;
+}
+]=] ALFS_HAVE_STD_FORMAT)
+unset(CMAKE_REQUIRED_FLAGS)
+if(NOT ALFS_HAVE_STD_FORMAT)
+    message(FATAL_ERROR
+        "The C++ standard library of ${CMAKE_CXX_COMPILER} has no C++20 std::format. "
+        "alfs-next needs libstdc++ 13 (GCC 13) or libc++ 17 or newer.")
+endif()
+
 # --- 0a. Version ---
 # tool_version() is generated on every build from the project version and
 # `git describe --always --dirty` (tools/version.cmake) into one source file of
