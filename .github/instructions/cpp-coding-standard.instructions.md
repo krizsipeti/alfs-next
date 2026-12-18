@@ -28,7 +28,7 @@ Strictly adhere to the following formatting, naming, language, and documentation
   5. POSIX / system headers (`#include <unistd.h>`, `#include <sys/wait.h>`).
 - **Braces (Allman Style):** Place opening `{` on a new line for functions, classes, structs, loops, and conditional blocks.
 - **Indentation:** 4 spaces (tabs are forbidden). Namespace contents are **not** indented (`NamespaceIndentation: None`), and every namespace closes with `} // namespace <name>`.
-- **Formatter and Linter:** The repository's `.clang-format` (Allman, 4 spaces, 100 columns, regrouped includes) and `.clang-tidy` (bugprone, CERT, Core Guidelines, modernize, performance, readability, naming, and function-size checks) are the source of truth for layout and naming; run `clang-format -i` on changed files and keep `clang-tidy -p build` clean for new code.
+- **Formatter and Linter:** The repository's `.clang-format` (Allman, 4 spaces, 100 columns, regrouped includes, `const` before the type) and `.clang-tidy` (bugprone, CERT, Core Guidelines, modernize, performance, readability, naming, and function-size checks) are the source of truth for layout and naming; run `clang-format -i` on changed files and keep `.github/scripts/clang-tidy.sh build` clean (CI enforces every `.clang-tidy` check but `readability-function-size`). A `NOLINT` names its check and says why (`// NOLINTNEXTLINE(concurrency-mt-unsafe): the forked child has one thread.`).
 - **Internal Helpers:** Place file-local helper functions and constants inside an anonymous namespace (`namespace { ... }`) in `.cpp` files rather than using `static` (this includes the `src/cli/` command files).
 
 ## 2a. File Organization & Function Size

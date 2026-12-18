@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Runs the clang-tidy checks that CI enforces: the bug-finding groups of
-# .clang-tidy (bugprone-*, cert-*, clang-analyzer-*), every finding an error.
-# The style groups of .clang-tidy stay advisory; run them with
-# `run-clang-tidy -p <build-dir>`.
+# Runs the clang-tidy checks that CI enforces: every check of .clang-tidy (and
+# tests/.clang-tidy for the tests) but readability-function-size, which stays
+# advisory until the long functions are split, every finding an error.
 #
 # Usage: .github/scripts/clang-tidy.sh <build-dir> [<base-ref>]
 #   <build-dir>  A configured and built tree with CMAKE_EXPORT_COMPILE_COMMANDS=ON
@@ -18,10 +17,8 @@ clang_tidy=${CLANG_TIDY:-clang-tidy}
 jobs=${JOBS:-$(nproc)}
 cd "$(git rev-parse --show-toplevel)"
 
-# Keep in step with .clang-tidy and tests/.clang-tidy: a command-line check list
-# replaces theirs.
-checks='-*,bugprone-*,-bugprone-easily-swappable-parameters,cert-*,-cert-err58-cpp,clang-analyzer-*,-clang-analyzer-optin.*,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,-clang-analyzer-cplusplus.NewDeleteLeaks'
-test_checks="$checks,-bugprone-exception-escape,-bugprone-unchecked-optional-access,-cert-env33-c,-cert-err33-c"
+# Appended to the Checks of the .clang-tidy file that applies to each source.
+advisory='-readability-function-size'
 
 all_sources() { git ls-files 'src/*.cpp' 'src/*.c' 'tests/*.cpp'; }
 
@@ -42,13 +39,5 @@ if [[ -z $sources ]]; then
 fi
 echo "Checking $(wc -l <<<"$sources") files with $("$clang_tidy" --version | grep -m1 version)."
 
-status=0
-run() {
-    local list=$1 file_checks=$2
-    [[ -n $list ]] || return 0
-    xargs -P "$jobs" -n 1 "$clang_tidy" -p "$build_dir" --quiet \
-        --checks="$file_checks" --warnings-as-errors='*' <<<"$list" || status=1
-}
-run "$(grep -v '^tests/' <<<"$sources" || true)" "$checks"
-run "$(grep '^tests/' <<<"$sources" || true)" "$test_checks"
-exit "$status"
+xargs -P "$jobs" -n 1 "$clang_tidy" -p "$build_dir" --quiet \
+    --checks="$advisory" --warnings-as-errors='*' <<<"$sources"

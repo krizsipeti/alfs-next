@@ -98,7 +98,13 @@ runs it before the first package.
 
 Bubblewrap runs build commands in isolated mount, user, PID, IPC, UTS, and network
 namespaces. Host filesystems are read-only in host-cross-toolchain steps; only
-the selected target root filesystem is writable. Network access is disabled
+the selected target root filesystem is writable. Build commands run with
+umask 022, as the books set it for the `lfs` user, whatever the caller's
+umask is: a host login umask of 002 (Ubuntu, Fedora) would otherwise leave
+`/etc/passwd`, programs in `/usr/bin`, and `/boot` group-writable. Files
+alfs-next itself writes into the target during a build get the same umask.
+A rootfs built before this change can be checked with
+`find <rootfs> -xdev -perm -g+w ! -perm -o+w ! -type l`. Network access is disabled
 inside build steps, so sources must be available in the target `sources`
 directory before each package enters the sandbox. The exception are the
 packages whose book page says an Internet connection is needed for building
@@ -166,12 +172,11 @@ Debug with AddressSanitizer and UndefinedBehaviorSanitizer, GCC 16
 RelWithDebInfo, and Clang 21 RelWithDebInfo, with unprivileged user namespaces
 allowed for the sandbox tests. A warning in `src/`, `include/`, or `tests/`
 fails the run, and so do a file that `clang-format` 21 would change and a
-finding of the enforced clang-tidy checks (`bugprone-*`, `cert-*`,
-`clang-analyzer-*`) in a changed source; every source is checked weekly. Run
-the same clang-tidy checks locally with
+clang-tidy finding in a changed source: every check of `.clang-tidy` is
+enforced except `readability-function-size`, which is advisory; every source
+is checked weekly. Run the same clang-tidy checks locally with
 `.github/scripts/clang-tidy.sh <build-dir> [<base-ref>]` on a build configured
-with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`; the other groups of `.clang-tidy`
-are advisory.
+with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`.
 The CLI executable is `build/alfs-builder`, with the ownership recorder
 `build/libalfs_chown_shim.so` and the bundled `build/libexec/alfs-next/bwrap`
 next to it. `cmake --install build` installs `bin/alfs-builder`,
