@@ -5,6 +5,7 @@
 # Dependabot moves a submodule to the newest commit of its default branch, not
 # to a release tag: treat such a pull request as a notice, and pin the
 # submodule to the matching release tag by hand when taking the update.
+# bzip2 is not checked (see below).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -18,6 +19,8 @@ updates:
       github-actions:
         patterns: ["*"]
 
+  # One pull request per submodule: Dependabot's grouped submodule update
+  # commits the first submodule and then fails on an empty commit for the next.
   - package-ecosystem: gitsubmodule
     directory: /
     schedule:
@@ -25,15 +28,7 @@ updates:
       day: monday
     commit-message:
       prefix: third_party
-    groups:
-      # The libraries bundled into libarchive's static build.
-      archive:
-        patterns:
-          - "third_party/libarchive"
-          - "third_party/zlib"
-          - "third_party/bzip2"
-          - "third_party/xz"
-          - "third_party/zstd"
-      # Everything else: header-only and source-built libraries, Bubblewrap.
-      others:
-        patterns: ["*"]
+    ignore:
+      # sourceware.org answers Dependabot's clone with HTTP 403; follow bzip2
+      # releases (https://sourceware.org/bzip2/) by hand.
+      - dependency-name: third_party/bzip2
