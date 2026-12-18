@@ -1,14 +1,21 @@
 #pragma once
 
 /// @file TestSupport.hpp
-/// @brief Checks and exit codes shared by the tests.
+/// @brief Checks, exit codes and process lookups shared by the tests.
 
+#include <algorithm>
+#include <array>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <source_location>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
+
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace alfs::test
 {
@@ -55,5 +62,35 @@ inline void skip_check(std::string_view reason,
                 "check skipped although ALFS_TEST_REQUIRE_ALL is set: " + std::string(reason),
                 where);
     std::cout << "[SKIP] " << reason << '\n';
+}
+
+/// @brief Tells whether a process whose command line contains a text is running.
+///
+/// @details Processes come and go while /proc is read: a read of one that
+/// has just exited fails with ESRCH, which std::ifstream turns into an
+/// exception, so the file is read with read(2) and such a process skipped.
+/// @param needle Text to look for in `/proc/<pid>/cmdline` (arguments joined by spaces).
+/// @return True when such a process exists.
+/// @throws None.
+inline bool process_running_with(std::string_view needle)
+{
+    std::error_code error;
+    std::filesystem::directory_iterator entry("/proc", error);
+    for (; !error && entry != std::filesystem::directory_iterator(); entry.increment(error))
+    {
+        const int descriptor = ::open((entry->path() / "cmdline").c_str(), O_RDONLY | O_CLOEXEC);
+        if (descriptor < 0)
+            continue;
+        std::string command_line;
+        std::array<char, 4096> buffer{};
+        ssize_t count = 0;
+        while ((count = ::read(descriptor, buffer.data(), buffer.size())) > 0)
+            command_line.append(buffer.data(), static_cast<std::size_t>(count));
+        ::close(descriptor);
+        std::ranges::replace(command_line, '\0', ' ');
+        if (command_line.find(needle) != std::string::npos)
+            return true;
+    }
+    return false;
 }
 } // namespace alfs::test

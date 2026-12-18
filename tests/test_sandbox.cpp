@@ -183,16 +183,8 @@ int main()
         bool leftover = false;
         for (int attempt = 0; attempt < 50; ++attempt)
         {
-            leftover = false;
-            for (const auto &entry : fs::directory_iterator("/proc"))
-            {
-                std::ifstream cmdline(entry.path() / "cmdline", std::ios::binary);
-                const std::string text((std::istreambuf_iterator<char>(cmdline)),
-                                       std::istreambuf_iterator<char>());
-                if (text.find("sleep") != std::string::npos &&
-                    text.find(marker) != std::string::npos)
-                    leftover = true;
-            }
+            // Both the plain and the chatty command carry "sleep <marker>".
+            leftover = alfs::test::process_running_with("sleep " + marker);
             if (!leftover)
                 break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));

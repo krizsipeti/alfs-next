@@ -27,29 +27,11 @@
 #include <utility>
 #include <vector>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
 {
-/// @brief Tells whether a process whose command line contains a text is running.
-/// @param needle Text to look for in `/proc/<pid>/cmdline` (arguments joined by spaces).
-/// @return True when such a process exists.
-/// @throws None.
-bool process_running_with(const std::string &needle)
-{
-    std::error_code error;
-    for (const auto &entry : std::filesystem::directory_iterator("/proc", error))
-    {
-        std::ifstream input(entry.path() / "cmdline", std::ios::binary);
-        std::string command_line((std::istreambuf_iterator<char>(input)),
-                                 std::istreambuf_iterator<char>());
-        std::ranges::replace(command_line, '\0', ' ');
-        if (command_line.find(needle) != std::string::npos)
-            return true;
-    }
-    return false;
-}
-
 /// @brief Owns and removes an isolated temporary directory used by this test.
 struct TemporaryDirectory
 {
@@ -881,7 +863,7 @@ int main()
                     // a command line), not after a guessed delay.
                     const auto deadline =
                         std::chrono::steady_clock::now() + std::chrono::seconds(10);
-                    while (!process_running_with("20.6181") &&
+                    while (!alfs::test::process_running_with("20.6181") &&
                            std::chrono::steady_clock::now() < deadline)
                         std::this_thread::sleep_for(std::chrono::milliseconds(10));
                     alfs::runner::request_build_stop();
