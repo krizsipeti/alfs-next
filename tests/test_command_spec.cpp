@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -365,7 +366,8 @@ void test_config_option()
     for (const std::string command : {"build --dry-run --skip-tool-check", "fetch", "prefetch",
                                       "check --book lfs", "status", "image --dry-run"})
     {
-        assert(run_captured(cd + builder + " " + command + " --config typo.toml", output) != 0);
+        assert(run_captured(std::format("{}{} {} --config typo.toml", cd, builder, command),
+                            output) != 0);
         assert(output.find("typo.toml does not exist") != std::string::npos);
     }
     // Without distro.toml, --build-tree still applies: disk needs a directory.

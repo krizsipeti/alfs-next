@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
+#include <format>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -185,7 +186,8 @@ std::vector<std::string> collect_roots(const runner::InstalledDatabase &database
         }
         for (const std::string &member : package.subpackages)
         {
-            append_unique(roots, node_id + core::kGroupMemberSeparator + member);
+            append_unique(roots,
+                          std::format("{}{}{}", node_id, core::kGroupMemberSeparator, member));
         }
     }
     for (const std::string &package_id : requested)

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <format>
 #include <map>
 #include <optional>
 #include <string>
@@ -254,7 +255,7 @@ std::string format_kernel_requirements(const std::vector<KernelRequirement> &req
         symbol.resize(std::max<std::size_t>(symbol.size(), 32), ' ');
         std::string marker = kernel_states_marker(requirement->allowed, requirement->value);
         marker.resize(std::max<std::size_t>(marker.size(), 8), ' ');
-        text += "  " + symbol + " " + marker + " (" + packages + ")\n";
+        text += std::format("  {} {} ({})\n", symbol, marker, packages);
         std::string where;
         for (const std::string &menu : requirement->menu_path)
         {
@@ -411,11 +412,11 @@ std::string kernel_config_fragment(const std::vector<KernelRequirement> &require
             fragment += "# " + config + " is not set\n";
             break;
         case KernelOptionAction::Optional:
-            fragment += "# optional: " + config + " (" + packages + ")\n";
+            fragment += std::format("# optional: {} ({})\n", config, packages);
             break;
         case KernelOptionAction::Manual:
             fragment +=
-                "# choose: " + config + "=\"" + requirement.value + "\" (" + packages + ")\n";
+                std::format("# choose: {}=\"{}\" ({})\n", config, requirement.value, packages);
             break;
         case KernelOptionAction::Conflict:
             fragment += "# conflict: " + config + ": " + requirement.conflict + "\n";

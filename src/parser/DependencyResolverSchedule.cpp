@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <format>
 #include <functional>
 #include <limits>
 #include <map>
@@ -50,7 +51,7 @@ void DependencyResolver::Resolution::enqueue_dependencies(const PackageNode &nod
             if (resolved.empty())
             {
                 const std::string message =
-                    "Unresolved " + kind + " reference '" + dep + "' from " + node.node_id;
+                    std::format("Unresolved {} reference '{}' from {}", kind, dep, node.node_id);
                 if (required && !(config_.mta.empty() && is_server_mail_reference(dep)))
                 {
                     throw std::runtime_error(message);
@@ -155,8 +156,8 @@ void DependencyResolver::Resolution::schedule_selections()
             };
             if (std::ranges::none_of(members, matches))
             {
-                throw std::runtime_error("Selected package '" + raw_selection +
-                                         "' names no member of " + resolved + ".");
+                throw std::runtime_error(std::format("Selected package '{}' names no member of {}.",
+                                                     raw_selection, resolved));
             }
             for (const GroupMember &member : members)
             {

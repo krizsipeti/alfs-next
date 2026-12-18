@@ -15,6 +15,7 @@
 #include <cctype>
 #include <charconv>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -512,7 +513,7 @@ std::vector<std::string> expand_braces(const std::string &word)
     for (const std::size_t end : commas)
     {
         for (std::string &expanded :
-             expand_braces(prefix + word.substr(start, end - start) + suffix))
+             expand_braces(std::format("{}{}{}", prefix, word.substr(start, end - start), suffix)))
             result.push_back(std::move(expanded));
         start = end + 1;
     }

@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cstring>
 #include <ctime>
+#include <format>
 #include <map>
 #include <memory>
 #include <set>
@@ -151,7 +152,7 @@ struct FatReader
                         break;
                     part.push_back(value < 0x80 ? static_cast<char>(value) : '?');
                 }
-                long_name = part + long_name;
+                long_name.insert(0, part);
                 continue;
             }
             if ((entry[11] & kAttrVolume) != 0 || entry[0] == '.')
@@ -168,7 +169,7 @@ struct FatReader
                 std::string ext(reinterpret_cast<const char *>(entry + 8), 3);
                 base.erase(base.find_last_not_of(' ') + 1);
                 ext.erase(ext.find_last_not_of(' ') + 1);
-                item.info.name = ext.empty() ? base : base + "." + ext;
+                item.info.name = ext.empty() ? base : std::format("{}.{}", base, ext);
             }
             long_name.clear();
             item.info.directory = (entry[11] & kAttrDirectory) != 0;

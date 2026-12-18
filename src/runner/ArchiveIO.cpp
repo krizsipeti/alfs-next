@@ -10,9 +10,11 @@
 #include <cerrno>
 #include <cstring>
 #include <ctime>
+#include <format>
 #include <ranges>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -409,7 +411,8 @@ void TarWriter::add_tree(const std::filesystem::path &root, const std::string &p
         std::vector<std::pair<std::filesystem::path, std::string>> subdirectories;
         for (const std::string &child : names)
         {
-            const std::string child_in_root = in_root == "/" ? "/" + child : in_root + "/" + child;
+            const std::string child_in_root =
+                std::format("{}/{}", in_root == "/" ? std::string_view{} : in_root, child);
             if (skip && skip(child_in_root))
                 continue;
             const std::filesystem::path source = directory / child;

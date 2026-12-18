@@ -11,10 +11,13 @@
 #include <cerrno>
 #include <climits>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include <fcntl.h>
@@ -387,7 +390,8 @@ public:
         {
             const std::filesystem::path up = upper / name;
             const std::filesystem::path low = lower / name;
-            const std::string path = in_root == "/" ? "/" + name : in_root + "/" + name;
+            const std::string path =
+                std::format("{}/{}", in_root == "/" ? std::string_view{} : in_root, name);
             if (is_skipped(path))
                 continue;
 
@@ -499,7 +503,7 @@ private:
                 throw std::runtime_error("Unable to read " + host_path.string() + ": " +
                                          error.message());
             for (const std::string &name : names)
-                remove_hidden(host_path / name, in_root + "/" + name);
+                remove_hidden(host_path / name, std::format("{}/{}", in_root, name));
             return;
         }
         remove_tree_forcibly(host_path);
@@ -526,7 +530,9 @@ private:
         if (error)
             throw std::runtime_error("Unable to read " + lower.string() + ": " + error.message());
         for (const std::string &name : hidden)
-            remove_hidden(lower / name, in_root == "/" ? "/" + name : in_root + "/" + name);
+            remove_hidden(
+                lower / name,
+                std::format("{}/{}", in_root == "/" ? std::string_view{} : in_root, name));
     }
 
     std::ofstream &journal_;
