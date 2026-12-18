@@ -61,8 +61,9 @@ nlohmann::json common_build_inputs(const PackageNode &node, std::string_view inh
     }
 
     std::vector<std::string> dependencies = node.resolved_dependencies;
-    std::sort(dependencies.begin(), dependencies.end());
-    dependencies.erase(std::unique(dependencies.begin(), dependencies.end()), dependencies.end());
+    std::ranges::sort(dependencies);
+    const auto duplicates = std::ranges::unique(dependencies);
+    dependencies.erase(duplicates.begin(), duplicates.end());
     nlohmann::json inputs = {{"node_id", node.node_id},
                              {"context", node.context},
                              {"env", node.env_overrides},
@@ -102,8 +103,8 @@ std::vector<GroupMember> group_members(const PackageNode &node)
             continue;
         GroupMember member;
         member.unit_file = step.resume_unit.substr(kPrefix.size());
-        if (std::any_of(members.begin(), members.end(), [&](const GroupMember &existing)
-                        { return existing.unit_file == member.unit_file; }))
+        if (std::ranges::any_of(members, [&](const GroupMember &existing)
+                                { return existing.unit_file == member.unit_file; }))
             continue;
         std::string stem = member.unit_file.substr(member.unit_file.rfind('/') + 1);
         for (const std::string_view suffix : {".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst",

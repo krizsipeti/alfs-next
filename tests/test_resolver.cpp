@@ -195,30 +195,28 @@ ninja install</userinput></screen>
     postfix_config.selected_packages = {"blfs:mail-client"};
     postfix_config.mta = "postfix";
     const BuildPlan postfix_plan = resolver.resolve(mail_nodes, postfix_config);
-    assert(std::find(postfix_plan.execution_order.begin(), postfix_plan.execution_order.end(),
-                     "blfs:postfix") != postfix_plan.execution_order.end());
+    assert(std::ranges::find(postfix_plan.execution_order, "blfs:postfix") !=
+           postfix_plan.execution_order.end());
     assert(std::find(postfix_plan.nodes.at("blfs:mail-client").resolved_dependencies.begin(),
                      postfix_plan.nodes.at("blfs:mail-client").resolved_dependencies.end(),
                      "blfs:postfix") !=
            postfix_plan.nodes.at("blfs:mail-client").resolved_dependencies.end());
-    assert(std::none_of(postfix_plan.warnings.begin(), postfix_plan.warnings.end(),
-                        [](const std::string &warning)
-                        { return warning.find("server-mail") != std::string::npos; }));
+    assert(std::ranges::none_of(postfix_plan.warnings, [](const std::string &warning)
+                                { return warning.find("server-mail") != std::string::npos; }));
 
     DistroConfig exim_config = postfix_config;
     exim_config.mta = "exim";
     const BuildPlan exim_plan = resolver.resolve(mail_nodes, exim_config);
-    assert(std::find(exim_plan.execution_order.begin(), exim_plan.execution_order.end(),
-                     "blfs:exim") != exim_plan.execution_order.end());
-    assert(std::find(exim_plan.execution_order.begin(), exim_plan.execution_order.end(),
-                     "blfs:postfix") == exim_plan.execution_order.end());
+    assert(std::ranges::find(exim_plan.execution_order, "blfs:exim") !=
+           exim_plan.execution_order.end());
+    assert(std::ranges::find(exim_plan.execution_order, "blfs:postfix") ==
+           exim_plan.execution_order.end());
 
     DistroConfig no_mta_config = postfix_config;
     no_mta_config.mta.clear();
     const BuildPlan no_mta_plan = resolver.resolve(mail_nodes, no_mta_config);
-    assert(std::any_of(no_mta_plan.warnings.begin(), no_mta_plan.warnings.end(),
-                       [](const std::string &warning)
-                       { return warning.find("server-mail") != std::string::npos; }));
+    assert(std::ranges::any_of(no_mta_plan.warnings, [](const std::string &warning)
+                               { return warning.find("server-mail") != std::string::npos; }));
 
     DistroConfig invalid_mta_config = postfix_config;
     invalid_mta_config.mta = "invalid";
@@ -336,20 +334,18 @@ ninja install</userinput></screen>
         resolver.resolve({lfs_first, lfs_second, mlfs_first, mlfs_second, mlfs_dbus,
                           glfs_dbus_metadata, glfs_dbus_consumer},
                          cfg);
-    const auto base_dbus_position = std::find(
-        dbus_plan.execution_order.begin(), dbus_plan.execution_order.end(), "mlfs:ch-system-dbus");
-    const auto glfs_dbus_position =
-        std::find(dbus_plan.execution_order.begin(), dbus_plan.execution_order.end(), "glfs:dbus");
-    const auto consumer_position = std::find(dbus_plan.execution_order.begin(),
-                                             dbus_plan.execution_order.end(), "glfs:dbus-consumer");
+    const auto base_dbus_position =
+        std::ranges::find(dbus_plan.execution_order, "mlfs:ch-system-dbus");
+    const auto glfs_dbus_position = std::ranges::find(dbus_plan.execution_order, "glfs:dbus");
+    const auto consumer_position =
+        std::ranges::find(dbus_plan.execution_order, "glfs:dbus-consumer");
     assert(base_dbus_position != dbus_plan.execution_order.end());
     assert(glfs_dbus_position != dbus_plan.execution_order.end());
     assert(consumer_position != dbus_plan.execution_order.end());
     assert(base_dbus_position < glfs_dbus_position);
     assert(glfs_dbus_position < consumer_position);
-    assert(std::none_of(dbus_plan.warnings.begin(), dbus_plan.warnings.end(),
-                        [](const std::string &warning)
-                        { return warning.find("dbus") != std::string::npos; }));
+    assert(std::ranges::none_of(dbus_plan.warnings, [](const std::string &warning)
+                                { return warning.find("dbus") != std::string::npos; }));
 
     auto make_glfs_package = [](const std::string &id)
     {
@@ -384,8 +380,7 @@ ninja install</userinput></screen>
                          xinit_config);
     auto xinit_position = [&](const std::string &id)
     {
-        const auto position =
-            std::find(xinit_plan.execution_order.begin(), xinit_plan.execution_order.end(), id);
+        const auto position = std::ranges::find(xinit_plan.execution_order, id);
         assert(position != xinit_plan.execution_order.end());
         return position;
     };
@@ -614,9 +609,9 @@ ninja install</userinput></screen>
     const auto fallback_plan = fallback_resolver.resolve(single_cycle_nodes, single_cycle_config);
     const auto &fallback_commands =
         fallback_plan.nodes.at("lfs:cycle-before-pass1").steps.front().commands;
-    assert(std::all_of(fallback_commands.begin(), fallback_commands.end(),
-                       [](const std::string &command)
-                       { return command.find("'--legacy-fallback'") != std::string::npos; }));
+    assert(
+        std::ranges::all_of(fallback_commands, [](const std::string &command)
+                            { return command.find("'--legacy-fallback'") != std::string::npos; }));
     // Runtime (post-install) links schedule the package without a build edge.
     {
         PackageNode server;
@@ -638,7 +633,7 @@ ninja install</userinput></screen>
         const auto &order = runtime_plan.execution_order;
         const auto position = [&](const std::string &id)
         {
-            return std::find(order.begin(), order.end(), id) - order.begin();
+            return std::ranges::find(order, id) - order.begin();
         };
         assert(position("blfs:print-server") < static_cast<long>(order.size()));
         assert(position("blfs:print-filters") < position("blfs:print-server"));
@@ -679,7 +674,7 @@ ninja install</userinput></screen>
         const auto &order = active_plan.execution_order;
         const auto position = [&](const std::string &id)
         {
-            return std::find(order.begin(), order.end(), id) - order.begin();
+            return std::ranges::find(order, id) - order.begin();
         };
         assert(position("blfs:font-lib-pass1") < position("blfs:shaper"));
         assert(position("blfs:shaper") < position("blfs:font-lib"));
@@ -740,7 +735,7 @@ ninja install</userinput></screen>
         const auto &order = via_plan.execution_order;
         const auto position = [&](const std::string &id)
         {
-            return std::find(order.begin(), order.end(), id) - order.begin();
+            return std::ranges::find(order, id) - order.begin();
         };
         assert(position("blfs:pixbuf-pass1") < position("blfs:svg"));
         assert(position("blfs:svg") < position("blfs:loader"));
@@ -748,9 +743,8 @@ ninja install</userinput></screen>
         assert(position("blfs:pixbuf") < position("blfs:viewer"));
         assert(position("blfs:viewer") < static_cast<long>(order.size()));
         assert(via_plan.nodes.at("blfs:pixbuf-pass1").dependencies.recommended.empty());
-        assert(std::none_of(via_plan.warnings.begin(), via_plan.warnings.end(),
-                            [](const std::string &warning)
-                            { return warning.starts_with("Dependency cycle relaxed"); }));
+        assert(std::ranges::none_of(via_plan.warnings, [](const std::string &warning)
+                                    { return warning.starts_with("Dependency cycle relaxed"); }));
 
         // A required first link is dropped from the pass-1 node too, or the cycle stays.
         PackageNode required_pixbuf = pixbuf;
@@ -806,17 +800,17 @@ ninja install</userinput></screen>
         const auto &order = x_plan.execution_order;
         const auto position = [&](const std::string &id)
         {
-            return std::find(order.begin(), order.end(), id) - order.begin();
+            return std::ranges::find(order, id) - order.begin();
         };
         assert(position("blfs:xorg-server") < position("blfs:window-manager"));
         assert(position("blfs:window-manager") < static_cast<long>(order.size()));
         const auto &manager_dependencies =
             x_plan.nodes.at("blfs:window-manager").resolved_dependencies;
-        assert(std::find(manager_dependencies.begin(), manager_dependencies.end(),
-                         "blfs:xorg-server") != manager_dependencies.end());
-        assert(std::none_of(x_plan.warnings.begin(), x_plan.warnings.end(),
-                            [](const std::string &warning)
-                            { return warning.find("x-window-system") != std::string::npos; }));
+        assert(std::ranges::find(manager_dependencies, "blfs:xorg-server") !=
+               manager_dependencies.end());
+        assert(
+            std::ranges::none_of(x_plan.warnings, [](const std::string &warning)
+                                 { return warning.find("x-window-system") != std::string::npos; }));
     }
 
     // Selecting members of a grouped package builds only those members.

@@ -80,9 +80,8 @@ bool looks_like_downloadable_file(std::string_view filename)
     static constexpr std::string_view extensions[] = {
         ".tar.xz", ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz",  ".tar", ".zip",
         ".xz",     ".gz",     ".bz2",     ".patch",   ".diff", ".pdf"};
-    return std::any_of(std::begin(extensions), std::end(extensions),
-                       [filename](std::string_view extension)
-                       { return filename.ends_with(extension); });
+    return std::ranges::any_of(extensions, [filename](std::string_view extension)
+                               { return filename.ends_with(extension); });
 }
 
 /// @brief Tests whether one trimmed command line is an interactive shell wrapper.
@@ -151,14 +150,10 @@ void strip_noninteractive_wrappers(std::vector<BuildStep> &steps)
     {
         for (std::string &command : step.commands)
             strip_noninteractive_wrapper_lines(command);
-        step.commands.erase(std::remove_if(step.commands.begin(), step.commands.end(),
-                                           [](const std::string &command)
-                                           { return trim_text(command).empty(); }),
-                            step.commands.end());
+        std::erase_if(step.commands,
+                      [](const std::string &command) { return trim_text(command).empty(); });
     }
-    steps.erase(std::remove_if(steps.begin(), steps.end(),
-                               [](const BuildStep &step) { return step.commands.empty(); }),
-                steps.end());
+    std::erase_if(steps, [](const BuildStep &step) { return step.commands.empty(); });
 }
 
 void replace_all(std::string &text, std::string_view search, std::string_view replacement)
@@ -293,8 +288,8 @@ bool material_matches_node(const MaterialArtifact &material, const PackageNode &
         return true;
 
     std::string lowercase_name = node.name;
-    std::transform(lowercase_name.begin(), lowercase_name.end(), lowercase_name.begin(),
-                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    std::ranges::transform(lowercase_name, lowercase_name.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     const auto from_position = lowercase_name.find(" from ");
     if (from_position != std::string::npos)
     {
@@ -357,17 +352,18 @@ void merge_material_artifacts(std::vector<PackageNode> &nodes,
             {
                 const bool referenced_by_command =
                     !material.artifact.filename.empty() &&
-                    std::any_of(node.steps.begin(), node.steps.end(),
-                                [&](const BuildStep &step)
-                                {
-                                    return std::any_of(step.commands.begin(), step.commands.end(),
-                                                       [&](const std::string &command)
-                                                       {
-                                                           return command.find(
-                                                                      material.artifact.filename) !=
-                                                                  std::string::npos;
-                                                       });
-                                });
+                    std::ranges::any_of(node.steps,
+                                        [&](const BuildStep &step)
+                                        {
+                                            return std::ranges::any_of(
+                                                step.commands,
+                                                [&](const std::string &command)
+                                                {
+                                                    return command.find(
+                                                               material.artifact.filename) !=
+                                                           std::string::npos;
+                                                });
+                                        });
                 if (page.patch_page && !referenced_by_command)
                 {
                     bool references_patch = false;
@@ -388,12 +384,12 @@ void merge_material_artifacts(std::vector<PackageNode> &nodes,
                 }
 
                 const bool already_present =
-                    std::any_of(node.artifacts.begin(), node.artifacts.end(),
-                                [&](const SourceArtifact &existing)
-                                {
-                                    return existing.url == material.artifact.url ||
-                                           existing.filename == material.artifact.filename;
-                                });
+                    std::ranges::any_of(node.artifacts,
+                                        [&](const SourceArtifact &existing)
+                                        {
+                                            return existing.url == material.artifact.url ||
+                                                   existing.filename == material.artifact.filename;
+                                        });
                 if (!already_present)
                     node.artifacts.push_back(material.artifact);
             }
@@ -748,8 +744,8 @@ bool is_init_script_section(const pugi::xml_node &section, std::string_view init
     std::string title;
     collect_text_recursive(section.child("title"), init_system, title);
     std::string lowered = trim_text(title);
-    std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char character)
-                   { return static_cast<char>(std::tolower(character)); });
+    std::ranges::transform(lowered, lowered.begin(), [](unsigned char character)
+                           { return static_cast<char>(std::tolower(character)); });
     static const std::regex unit_title(
         R"(^(systemd units?|boot ?scripts?|init scripts?|systemd units? and boot ?scripts?)$)");
     return std::regex_match(lowered, unit_title);

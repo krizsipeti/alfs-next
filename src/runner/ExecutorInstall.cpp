@@ -413,9 +413,8 @@ bool Executor::PlanRun::install_node(NodeRun &run)
 bool Executor::PlanRun::keeps_build_tree(const NodeRun &run) const
 {
     return run.primary_archive &&
-           std::any_of(opts_.keep_build_trees.begin(), opts_.keep_build_trees.end(),
-                       [&](const std::string &entry)
-                       { return keep_entry_matches(entry, run.node); });
+           std::ranges::any_of(opts_.keep_build_trees, [&](const std::string &entry)
+                               { return keep_entry_matches(entry, run.node); });
 }
 
 /// @brief Moves the built source tree to /usr/src and records repointed module links.

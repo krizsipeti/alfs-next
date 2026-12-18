@@ -153,7 +153,7 @@ void DependencyResolver::Resolution::schedule_selections()
             {
                 return member.name == member_name || member.label == member_name;
             };
-            if (std::none_of(members.begin(), members.end(), matches))
+            if (std::ranges::none_of(members, matches))
             {
                 throw std::runtime_error("Selected package '" + raw_selection +
                                          "' names no member of " + resolved + ".");
@@ -221,8 +221,8 @@ void DependencyResolver::Resolution::schedule_xorg_environment()
     {
         return;
     }
-    inject_xorg_env_dependency_ = std::any_of(
-        needed_.begin(), needed_.end(),
+    inject_xorg_env_dependency_ = std::ranges::any_of(
+        needed_,
         [&](const std::string &id)
         {
             if (id == kXorgEnvId)
@@ -358,12 +358,12 @@ void DependencyResolver::Resolution::trim_partial_groups()
             continue;
         }
         const bool needed_in_full =
-            std::any_of(needed_.begin(), needed_.end(),
-                        [&](const std::string &id)
-                        {
-                            return id != group_id && (hard_deps_[id].count(group_id) ||
-                                                      soft_deps_[id].count(group_id));
-                        });
+            std::ranges::any_of(needed_,
+                                [&](const std::string &id)
+                                {
+                                    return id != group_id && (hard_deps_[id].count(group_id) ||
+                                                              soft_deps_[id].count(group_id));
+                                });
         if (needed_in_full)
         {
             plan_.warnings.push_back(group_id +

@@ -56,8 +56,8 @@ const HostCheckResult &result_for(const std::vector<HostCheckResult> &results,
                                   std::string_view label, ToolFeature feature)
 {
     const auto found =
-        std::find_if(results.begin(), results.end(), [&](const HostCheckResult &result)
-                     { return result.label == label && result.feature == feature; });
+        std::ranges::find_if(results, [&](const HostCheckResult &result)
+                             { return result.label == label && result.feature == feature; });
     if (found == results.end())
         throw std::runtime_error("no result for " + std::string(label));
     return *found;
@@ -102,12 +102,12 @@ int main()
     }
     for (const char *program : {"bwrap", "bash", "git", "mkfs.ext4", "debugfs", "grub-mkstandalone",
                                 "grub-mkimage", "qemu-img", "setpriv"})
-        require(std::find(programs.begin(), programs.end(), program) != programs.end(),
+        require(std::ranges::find(programs, program) != programs.end(),
                 std::string("missing requirement for ") + program);
     // The GPT, the ESP, and the GRUB BIOS embedding are written in-process.
     for (const char *program :
          {"sfdisk", "mkfs.vfat", "mkfs.fat", "mmd", "mcopy", "grub-bios-setup", "grub-install"})
-        require(std::find(programs.begin(), programs.end(), program) == programs.end(),
+        require(std::ranges::find(programs, program) == programs.end(),
                 std::string("no longer required: ") + program);
 
     const fs::path bin = alfs::test::make_temp_dir("alfs-next-tools");
@@ -145,14 +145,14 @@ int main()
     // Archives and compression are handled in-process by the bundled
     // libarchive: the host needs none of these programs.
     for (const char *program : {"tar", "xz", "gzip", "bzip2", "zstd"})
-        require(std::find(programs.begin(), programs.end(), program) == programs.end(),
+        require(std::ranges::find(programs, program) == programs.end(),
                 std::string("no host requirement for ") + program);
     require(result_for(results, "Bash", ToolFeature::Core).status == CheckStatus::Ok,
             "bash 5.2 is fine");
     // Downloads use the linked libcurl and the ownership recorder is built
     // with alfs-builder: neither curl nor a C compiler is a host requirement.
     for (const char *program : {"curl", "cc", "gcc", "clang"})
-        require(std::find(programs.begin(), programs.end(), program) == programs.end(),
+        require(std::ranges::find(programs, program) == programs.end(),
                 std::string("no host requirement for ") + program);
     const HostCheckResult &archive_library =
         result_for(results, "Archive library", ToolFeature::Core);
@@ -209,8 +209,8 @@ int main()
     live.rootless = false;
     live.features = {ToolFeature::Core, ToolFeature::Live};
     const auto live_results = run_host_checks(live);
-    require(std::none_of(live_results.begin(), live_results.end(), [](const HostCheckResult &result)
-                         { return result.label == "Linux kernel"; }),
+    require(std::ranges::none_of(live_results, [](const HostCheckResult &result)
+                                 { return result.label == "Linux kernel"; }),
             "live mode does not need the rootless kernel features");
     require(result_for(live_results, "setpriv (util-linux)", ToolFeature::Live).status ==
                 CheckStatus::Failed,

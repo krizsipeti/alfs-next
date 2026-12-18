@@ -606,8 +606,8 @@ std::vector<HostCheckResult> run_host_checks(const HostCheckOptions &options)
 
 bool host_checks_passed(const std::vector<HostCheckResult> &results)
 {
-    return std::none_of(results.begin(), results.end(), [](const HostCheckResult &result)
-                        { return result.status == CheckStatus::Failed; });
+    return std::ranges::none_of(results, [](const HostCheckResult &result)
+                                { return result.status == CheckStatus::Failed; });
 }
 
 std::string format_host_checks(const std::vector<HostCheckResult> &results)

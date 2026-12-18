@@ -116,7 +116,7 @@ std::string normalize_install_directory_command(std::string_view line)
         tokens.push_back(std::move(token));
 
     if (tokens.empty() || tokens.front() != "install" ||
-        std::find(tokens.begin(), tokens.end(), "-d") == tokens.end())
+        std::ranges::find(tokens, "-d") == tokens.end())
         return std::string(line);
 
     std::optional<std::string> owner;
@@ -410,8 +410,9 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                 {
                     const std::string hostname =
                         plan.system.hostname.empty() ? "lfs" : plan.system.hostname;
-                    if (std::any_of(hostname.begin(), hostname.end(), [](unsigned char ch)
-                                    { return !std::isalnum(ch) && ch != '-' && ch != '.'; }))
+                    if (std::ranges::any_of(
+                            hostname, [](unsigned char ch)
+                            { return !std::isalnum(ch) && ch != '-' && ch != '.'; }))
                     {
                         throw std::runtime_error("Configured hostname must contain only letters, "
                                                  "digits, dots, and hyphens.");

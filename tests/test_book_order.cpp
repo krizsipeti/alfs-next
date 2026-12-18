@@ -383,15 +383,13 @@ int main()
 
     const auto parsing_nodes =
         ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS); return loader->load_book_directory(parsing_root); })();
-    const auto perl_uri_node =
-        std::find_if(parsing_nodes.begin(), parsing_nodes.end(),
-                     [](const auto &node) { return node.node_id == "blfs:perl-uri"; });
+    const auto perl_uri_node = std::ranges::find_if(parsing_nodes, [](const auto &node)
+                                                    { return node.node_id == "blfs:perl-uri"; });
     assert(perl_uri_node != parsing_nodes.end() && perl_uri_node->buildable);
     assert(perl_uri_node->steps.size() == 2);
     assert(perl_uri_node->steps.back().commands.front() == "make install");
-    const auto java_bin_node =
-        std::find_if(parsing_nodes.begin(), parsing_nodes.end(),
-                     [](const auto &node) { return node.node_id == "blfs:java-bin"; });
+    const auto java_bin_node = std::ranges::find_if(parsing_nodes, [](const auto &node)
+                                                    { return node.node_id == "blfs:java-bin"; });
     assert(java_bin_node != parsing_nodes.end() && java_bin_node->buildable);
     assert(java_bin_node->dependencies.required == std::vector<std::string>{"base-tool"});
     assert(java_bin_node->steps.size() == 1);
@@ -417,9 +415,8 @@ int main()
 
     const auto glfs_dbus_nodes =
         ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS); return loader->load_book_directory(glfs_dbus_root); })();
-    const auto glfs_dbus =
-        std::find_if(glfs_dbus_nodes.begin(), glfs_dbus_nodes.end(),
-                     [](const auto &node) { return node.node_id == "glfs:dbus"; });
+    const auto glfs_dbus = std::ranges::find_if(glfs_dbus_nodes, [](const auto &node)
+                                                { return node.node_id == "glfs:dbus"; });
     assert(glfs_dbus != glfs_dbus_nodes.end() && glfs_dbus->buildable);
     assert(glfs_dbus->steps.size() == 1);
     assert(glfs_dbus->steps.front().commands.front() == "mkdir build && ninja");
@@ -483,10 +480,10 @@ int main()
     }
 
     const auto lfs_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::LFS); return loader->load_book_directory(lfs_root); })();
-    auto manual_node = std::find_if(lfs_nodes.begin(), lfs_nodes.end(), [](const auto &node)
-                                    { return node.node_id == "lfs:manual-prep"; });
-    auto toolchain_node = std::find_if(lfs_nodes.begin(), lfs_nodes.end(), [](const auto &node)
-                                       { return node.node_id == "lfs:toolchain-recipe"; });
+    auto manual_node = std::ranges::find_if(lfs_nodes, [](const auto &node)
+                                            { return node.node_id == "lfs:manual-prep"; });
+    auto toolchain_node = std::ranges::find_if(lfs_nodes, [](const auto &node)
+                                               { return node.node_id == "lfs:toolchain-recipe"; });
     assert(manual_node != lfs_nodes.end() && !manual_node->buildable);
     assert(toolchain_node != lfs_nodes.end() && toolchain_node->buildable);
     assert(toolchain_node->context == alfs::core::ExecContext::HostCrossUser);
@@ -495,8 +492,7 @@ int main()
     const auto lfs_plan = alfs::parser::DependencyResolver().resolve(lfs_nodes, lfs_config);
     auto plan_position = [&](const std::string &node_id)
     {
-        const auto node =
-            std::find(lfs_plan.execution_order.begin(), lfs_plan.execution_order.end(), node_id);
+        const auto node = std::ranges::find(lfs_plan.execution_order, node_id);
         assert(node != lfs_plan.execution_order.end());
         return std::distance(lfs_plan.execution_order.begin(), node);
     };
@@ -505,9 +501,8 @@ int main()
     assert(plan_position("lfs:system-prerequisite") < plan_position("lfs:system-binutils"));
 
     const auto mlfs_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::MLFS); return loader->load_book_directory(lfs_root); })();
-    const auto mlfs_toolchain =
-        std::find_if(mlfs_nodes.begin(), mlfs_nodes.end(),
-                     [](const auto &node) { return node.node_id == "mlfs:toolchain-recipe"; });
+    const auto mlfs_toolchain = std::ranges::find_if(
+        mlfs_nodes, [](const auto &node) { return node.node_id == "mlfs:toolchain-recipe"; });
     assert(mlfs_toolchain != mlfs_nodes.end() && mlfs_toolchain->buildable);
     assert(mlfs_toolchain->context == alfs::core::ExecContext::HostCrossUser);
     assert(toolchain_node->steps.size() == 1);
@@ -516,8 +511,7 @@ int main()
     const auto mlfs_plan = alfs::parser::DependencyResolver().resolve(mlfs_nodes, mlfs_config);
     auto mlfs_plan_position = [&](const std::string &node_id)
     {
-        const auto node =
-            std::find(mlfs_plan.execution_order.begin(), mlfs_plan.execution_order.end(), node_id);
+        const auto node = std::ranges::find(mlfs_plan.execution_order, node_id);
         assert(node != mlfs_plan.execution_order.end());
         return std::distance(mlfs_plan.execution_order.begin(), node);
     };
@@ -577,15 +571,14 @@ int main()
     }
 
     auto steam_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS); return loader->load_book_directory(steam_root); })();
-    const auto steam = std::find_if(steam_nodes.begin(), steam_nodes.end(),
-                                    [](const auto &node) { return node.node_id == "glfs:steam"; });
+    const auto steam = std::ranges::find_if(steam_nodes, [](const auto &node)
+                                            { return node.node_id == "glfs:steam"; });
     assert(steam != steam_nodes.end());
     assert(steam->dependencies.required == std::vector<std::string>{"curl"});
     assert(steam->dependencies.recommended == std::vector<std::string>{"libva"});
     assert(steam->dependencies.optional == std::vector<std::string>{"zenity"});
-    const auto xorg_server =
-        std::find_if(steam_nodes.begin(), steam_nodes.end(),
-                     [](const auto &node) { return node.node_id == "glfs:xorg-server"; });
+    const auto xorg_server = std::ranges::find_if(steam_nodes, [](const auto &node)
+                                                  { return node.node_id == "glfs:xorg-server"; });
     assert(xorg_server != steam_nodes.end());
     assert(xorg_server->dependencies.required == std::vector<std::string>{"curl"});
 
@@ -665,24 +658,22 @@ int main()
     }
 
     const auto glfs_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS); return loader->load_book_directory(glfs_root); })();
-    const auto manual_env = std::find_if(glfs_nodes.begin(), glfs_nodes.end(), [](const auto &node)
-                                         { return node.node_id == "glfs:manual-env"; });
-    const auto manual_setup =
-        std::find_if(glfs_nodes.begin(), glfs_nodes.end(),
-                     [](const auto &node) { return node.node_id == "glfs:manual-setup"; });
+    const auto manual_env = std::ranges::find_if(glfs_nodes, [](const auto &node)
+                                                 { return node.node_id == "glfs:manual-env"; });
+    const auto manual_setup = std::ranges::find_if(glfs_nodes, [](const auto &node)
+                                                   { return node.node_id == "glfs:manual-setup"; });
     assert(manual_env != glfs_nodes.end() && manual_env->buildable && !manual_env->auto_schedule);
     assert(manual_env->steps.size() == 1);
     assert(manual_env->menu_path == std::vector<std::string>({"Core System", "Graphics"}));
     assert(manual_setup != glfs_nodes.end() && manual_setup->buildable &&
            !manual_setup->auto_schedule);
 
-    const auto input_driver_group =
-        std::find_if(glfs_nodes.begin(), glfs_nodes.end(),
-                     [](const auto &node) { return node.node_id == "glfs:xorg7-input-driver"; });
-    const auto libevdev = std::find_if(glfs_nodes.begin(), glfs_nodes.end(), [](const auto &node)
-                                       { return node.node_id == "glfs:libevdev"; });
-    const auto evdev = std::find_if(glfs_nodes.begin(), glfs_nodes.end(), [](const auto &node)
-                                    { return node.node_id == "glfs:xorg-evdev-driver"; });
+    const auto input_driver_group = std::ranges::find_if(
+        glfs_nodes, [](const auto &node) { return node.node_id == "glfs:xorg7-input-driver"; });
+    const auto libevdev = std::ranges::find_if(glfs_nodes, [](const auto &node)
+                                               { return node.node_id == "glfs:libevdev"; });
+    const auto evdev = std::ranges::find_if(glfs_nodes, [](const auto &node)
+                                            { return node.node_id == "glfs:xorg-evdev-driver"; });
     assert(input_driver_group != glfs_nodes.end() && !input_driver_group->buildable);
     assert(libevdev != glfs_nodes.end() && libevdev->buildable);
     assert(evdev != glfs_nodes.end() && evdev->buildable);
@@ -922,8 +913,8 @@ EOF</userinput></screen>
         [&](const std::string &filename) -> const alfs::core::SourceArtifact *
     {
         const auto artifact =
-            std::find_if(blfs_grouped.artifacts.begin(), blfs_grouped.artifacts.end(),
-                         [&](const auto &candidate) { return candidate.filename == filename; });
+            std::ranges::find_if(blfs_grouped.artifacts, [&](const auto &candidate)
+                                 { return candidate.filename == filename; });
         return artifact == blfs_grouped.artifacts.end() ? nullptr : &*artifact;
     };
     const auto *alpha_artifact = find_grouped_artifact("lib-alpha.tar.xz");
@@ -934,31 +925,31 @@ EOF</userinput></screen>
            beta_artifact->checksum == "fedcba9876543210fedcba9876543210");
     const auto has_loop_for_filename = [&](const std::string &filename)
     {
-        return std::any_of(blfs_grouped.steps.begin(), blfs_grouped.steps.end(),
-                           [&](const auto &step)
-                           {
-                               return std::any_of(step.commands.begin(), step.commands.end(),
-                                                  [&](const std::string &command)
-                                                  {
-                                                      return command.find("for package in '" +
-                                                                          filename + "'") !=
-                                                             std::string::npos;
-                                                  });
-                           });
+        return std::ranges::any_of(
+            blfs_grouped.steps,
+            [&](const auto &step)
+            {
+                return std::any_of(step.commands.begin(), step.commands.end(),
+                                   [&](const std::string &command)
+                                   {
+                                       return command.find("for package in '" + filename + "'") !=
+                                              std::string::npos;
+                                   });
+            });
     };
     assert(has_loop_for_filename("lib-alpha.tar.xz"));
     assert(has_loop_for_filename("lib-beta.tar.xz"));
-    assert(std::none_of(blfs_grouped.steps.begin(), blfs_grouped.steps.end(),
-                        [](const auto &step)
-                        {
-                            return std::any_of(step.commands.begin(), step.commands.end(),
-                                               [](const std::string &command)
-                                               {
-                                                   return command.find("bash -e") !=
-                                                              std::string::npos ||
-                                                          command.find("exit") != std::string::npos;
-                                               });
-                        }));
+    assert(std::ranges::none_of(blfs_grouped.steps,
+                                [](const auto &step)
+                                {
+                                    return std::any_of(
+                                        step.commands.begin(), step.commands.end(),
+                                        [](const std::string &command)
+                                        {
+                                            return command.find("bash -e") != std::string::npos ||
+                                                   command.find("exit") != std::string::npos;
+                                        });
+                                }));
 
     const auto while_read_group = glfs_loader->parse_package_xml(R"(<sect1 id="while-read-group">
   <title>While-read grouped packages</title>
@@ -1021,12 +1012,12 @@ exit</userinput></screen>
     assert(plan.execution_order[2] == "glfs:consumer");
     config.selected_packages = {"glfs:xorg-evdev-driver"};
     const auto driver_plan = resolver.resolve(resolver_nodes, config);
-    assert(std::find(driver_plan.execution_order.begin(), driver_plan.execution_order.end(),
-                     "glfs:libevdev") != driver_plan.execution_order.end());
-    assert(std::find(driver_plan.execution_order.begin(), driver_plan.execution_order.end(),
-                     "glfs:xorg-evdev-driver") != driver_plan.execution_order.end());
-    assert(std::find(driver_plan.execution_order.begin(), driver_plan.execution_order.end(),
-                     "glfs:xorg-input-drivers") == driver_plan.execution_order.end());
+    assert(std::ranges::find(driver_plan.execution_order, "glfs:libevdev") !=
+           driver_plan.execution_order.end());
+    assert(std::ranges::find(driver_plan.execution_order, "glfs:xorg-evdev-driver") !=
+           driver_plan.execution_order.end());
+    assert(std::ranges::find(driver_plan.execution_order, "glfs:xorg-input-drivers") ==
+           driver_plan.execution_order.end());
 
     const auto mlfs_material_root = temp_root / "mlfs-materials";
     for (const std::string_view chapter : {"chapter03", "chapter05", "chapter06", "chapter08"})
@@ -1145,8 +1136,8 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
          })();
     const auto find_mlfs_node = [&](const std::string &id)
     {
-        return std::find_if(mlfs_material_nodes.begin(), mlfs_material_nodes.end(),
-                            [&](const auto &node) { return node.node_id == id; });
+        return std::ranges::find_if(mlfs_material_nodes,
+                                    [&](const auto &node) { return node.node_id == id; });
     };
     const auto require = [](bool condition, const char *message)
     {
@@ -1708,8 +1699,8 @@ checksum = "0123456789abcdef"
     custom_cfg.profile = "lfs";
     custom_cfg.selected_packages = {"custom:my-tool"};
     const alfs::core::BuildPlan custom_plan = resolver.resolve(custom_all, custom_cfg);
-    require(std::find(custom_plan.execution_order.begin(), custom_plan.execution_order.end(),
-                      "custom:my-tool") != custom_plan.execution_order.end(),
+    require(std::ranges::find(custom_plan.execution_order, "custom:my-tool") !=
+                custom_plan.execution_order.end(),
             "DependencyResolver should include selected custom:my-tool in execution_order");
 
     // Grouped pages: every supported loop style becomes one selectable unit
@@ -1764,8 +1755,7 @@ done &lt; frameworks-6.1.md5</userinput></screen>
                     kf6->artifacts[0].checksum == "0123456789abcdef0123456789abcdef",
                 "while-read members should get URL and MD5 from url= and the list");
         const auto kf6_units = units_of(*kf6);
-        require(std::find(kf6_units.begin(), kf6_units.end(), "package:kconfig-6.1.tar.xz") !=
-                    kf6_units.end(),
+        require(std::ranges::find(kf6_units, "package:kconfig-6.1.tar.xz") != kf6_units.end(),
                 "while-read members should become resume units");
         const auto &kconfig_step =
             *std::find_if(kf6->steps.begin(), kf6->steps.end(), [](const auto &step)
@@ -1983,9 +1973,8 @@ done</userinput></screen>
             const auto nodes = loader->load_book_directory(init_root);
             const auto find_node = [&](const std::string &id) -> const alfs::core::PackageNode *
             {
-                const auto node =
-                    std::find_if(nodes.begin(), nodes.end(),
-                                 [&](const auto &candidate) { return candidate.node_id == id; });
+                const auto node = std::ranges::find_if(nodes, [&](const auto &candidate)
+                                                       { return candidate.node_id == id; });
                 return node == nodes.end() ? nullptr : &*node;
             };
             const std::string tarball = init == "systemd" ? "blfs-systemd-units-20260101.tar.xz"
@@ -1995,11 +1984,11 @@ done</userinput></screen>
             const auto *unit_entry = find_node("blfs:webd-init");
             require(unit_entry == nullptr || (!unit_entry->buildable && !unit_entry->auto_schedule),
                     "the init section must not stay a separate buildable entry");
-            require(std::any_of(webd->artifacts.begin(), webd->artifacts.end(),
-                                [&](const auto &artifact) { return artifact.filename == tarball; }),
+            require(std::ranges::any_of(webd->artifacts, [&](const auto &artifact)
+                                        { return artifact.filename == tarball; }),
                     "the init-script tarball must be downloaded with the package");
-            const auto install_unit = std::find_if(
-                webd->steps.begin(), webd->steps.end(), [](const auto &step)
+            const auto install_unit = std::ranges::find_if(
+                webd->steps, [](const auto &step)
                 { return step.commands.front().find("make install-webd") != std::string::npos; });
             require(install_unit != webd->steps.end(), "the unit install step should be merged");
             require(install_unit->role == alfs::core::CommandRole::PostInstall,

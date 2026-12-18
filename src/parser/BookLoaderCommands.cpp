@@ -302,8 +302,8 @@ namespace
 void append_target_localedef(std::string &commands, const std::string &locale)
 {
     if (locale.empty() ||
-        std::any_of(
-            locale.begin(), locale.end(), [](unsigned char ch)
+        std::ranges::any_of(
+            locale, [](unsigned char ch)
             { return !std::isalnum(ch) && ch != '_' && ch != '.' && ch != '@' && ch != '-'; }))
     {
         return;
@@ -317,8 +317,8 @@ void append_target_localedef(std::string &commands, const std::string &locale)
     std::string charmap = locale.substr(dot + 1, at == std::string::npos ? at : at - dot - 1);
     const std::string modifier = at == std::string::npos ? "" : locale.substr(at);
     std::string upper = charmap;
-    std::transform(upper.begin(), upper.end(), upper.begin(),
-                   [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+    std::ranges::transform(upper, upper.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
     if (upper == "UTF8" || upper == "UTF-8")
     {
         charmap = "UTF-8";

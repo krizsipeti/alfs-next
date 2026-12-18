@@ -281,9 +281,9 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
                 continue;
 
             const pugi::xpath_node_set userinputs = candidate.select_nodes(".//screen/userinput");
-            const bool has_active_userinput = std::any_of(
-                userinputs.begin(), userinputs.end(), [&](const pugi::xpath_node &userinput)
-                { return matches_revision(userinput.node(), init_system_); });
+            const bool has_active_userinput =
+                std::ranges::any_of(userinputs, [&](const pugi::xpath_node &userinput)
+                                    { return matches_revision(userinput.node(), init_system_); });
             if (has_active_userinput)
                 installation_sections.push_back(candidate);
         }
@@ -517,8 +517,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
             if (!active || !matches_revision(xref, init_system_) || !parent || parent == section ||
                 !matches_revision(parent, init_system_) || parent.attribute("id") ||
                 std::string_view(parent.attribute("role").as_string()) == "installation" ||
-                std::find(scanned_parents.begin(), scanned_parents.end(), parent) !=
-                    scanned_parents.end())
+                std::ranges::find(scanned_parents, parent) != scanned_parents.end())
                 continue;
             scanned_parents.push_back(parent);
             for (pugi::xml_node child : parent.children("screen"))
@@ -781,9 +780,8 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
         if (!is_init_script_package_id(candidate.xml_id))
             continue;
         const auto tarball =
-            std::find_if(candidate.artifacts.begin(), candidate.artifacts.end(),
-                         [](const SourceArtifact &artifact)
-                         { return !artifact.is_patch && !artifact.filename.empty(); });
+            std::ranges::find_if(candidate.artifacts, [](const SourceArtifact &artifact)
+                                 { return !artifact.is_patch && !artifact.filename.empty(); });
         if (tarball != candidate.artifacts.end())
             init_script_tarballs.emplace(candidate.xml_id, *tarball);
     }
@@ -813,21 +811,20 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
         // Configuration pages without any source of their own (e.g. BLFS'
         // git server setup) run "make install-<unit>" straight from the
         // init-script tarball; treat those commands as init steps too.
-        const bool has_own_source =
-            std::any_of(package.artifacts.begin(), package.artifacts.end(),
-                        [](const SourceArtifact &artifact) { return !artifact.is_patch; });
+        const bool has_own_source = std::ranges::any_of(
+            package.artifacts, [](const SourceArtifact &artifact) { return !artifact.is_patch; });
         if (package.buildable && !has_own_source && !is_init_script_package_id(package.xml_id))
         {
             static const std::regex bare_make_install(R"(^\s*make\s+install-\S+\s*$)");
             static const std::regex bare_service_control(
                 R"(^\s*(/etc/rc\.d/init\.d/\S+|systemctl|service)\s+(start|restart|reload|stop|try-restart)\s+\S+\s*$)");
-            const bool has_init_install =
-                std::any_of(package.steps.begin(), package.steps.end(),
-                            [](const BuildStep &step)
-                            {
-                                return step.commands.size() == 1 &&
-                                       std::regex_search(step.commands.front(), bare_make_install);
-                            });
+            const bool has_init_install = std::ranges::any_of(
+                package.steps,
+                [](const BuildStep &step)
+                {
+                    return step.commands.size() == 1 &&
+                           std::regex_search(step.commands.front(), bare_make_install);
+                });
             for (BuildStep &step : package.steps)
             {
                 if (has_init_install && step.resume_unit.empty() && step.commands.size() == 1 &&
@@ -836,8 +833,8 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
                     step.resume_unit = "init:" + default_init_page;
             }
         }
-        const bool has_resume_units = std::any_of(
-            package.steps.begin(), package.steps.end(), [](const BuildStep &step)
+        const bool has_resume_units = std::ranges::any_of(
+            package.steps, [](const BuildStep &step)
             { return !step.resume_unit.empty() && !step.resume_unit.starts_with("init:"); });
         // Starting, stopping, or reloading a service only makes sense on
         // the running target system, never inside the build sandbox.
@@ -847,9 +844,8 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
                       [](const BuildStep &step)
                       {
                           return step.resume_unit.starts_with("init:") &&
-                                 std::any_of(
-                                     step.commands.begin(), step.commands.end(),
-                                     [](const std::string &command)
+                                 std::ranges::any_of(
+                                     step.commands, [](const std::string &command)
                                      { return std::regex_search(command, service_control); });
                       });
         for (std::size_t index = 0; index < package.steps.size(); ++index)
@@ -869,18 +865,17 @@ BookLoader::load_book_directory(const std::filesystem::path &book_root) const
                     uses_tarball = true;
                 }
             }
-            const bool only_enables = std::all_of(
-                step.commands.begin(), step.commands.end(), [](const std::string &command)
-                { return trim_text(command).starts_with("systemctl "); });
+            const bool only_enables =
+                std::ranges::all_of(step.commands, [](const std::string &command)
+                                    { return trim_text(command).starts_with("systemctl "); });
             step.role = CommandRole::PostInstall;
             // Enabling a service is a convenience; never fail the package on it.
             step.allow_failure = step.allow_failure || only_enables;
             step.resume_unit =
                 has_resume_units ? "finish:init-" + std::to_string(index) : std::string();
             if (uses_tarball &&
-                std::none_of(package.artifacts.begin(), package.artifacts.end(),
-                             [&](const SourceArtifact &artifact)
-                             { return artifact.filename == tarball->second.filename; }))
+                std::ranges::none_of(package.artifacts, [&](const SourceArtifact &artifact)
+                                     { return artifact.filename == tarball->second.filename; }))
                 package.artifacts.push_back(tarball->second);
         }
     }

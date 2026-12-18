@@ -541,9 +541,8 @@ int main()
                     list_fat_directory(options.output_file, esp_offset, "EFI/BOOT");
                 const auto has_entry = [&](const std::string &name)
                 {
-                    return std::any_of(boot_entries.begin(), boot_entries.end(),
-                                       [&](const FatDirectoryEntry &entry)
-                                       { return entry.name == name; });
+                    return std::ranges::any_of(boot_entries, [&](const FatDirectoryEntry &entry)
+                                               { return entry.name == name; });
                 };
                 assert(has_entry("BOOTX64.EFI") && has_entry("grub.cfg"));
                 assert(read_fat_file(options.output_file, esp_offset, "EFI/BOOT/BOOTX64.EFI") ==

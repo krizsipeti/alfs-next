@@ -47,13 +47,13 @@ bool supports_dynamic_preload(const std::filesystem::path &rootfs)
         rootfs / "bin" / "sh", rootfs / "bin" / "bash", rootfs / "usr" / "bin" / "sh",
         rootfs / "usr" / "bin" / "bash"};
     const bool shell_present =
-        std::any_of(shells.begin(), shells.end(),
-                    [](const std::filesystem::path &shell)
-                    {
-                        std::error_code error;
-                        return std::filesystem::is_regular_file(shell, error) ||
-                               std::filesystem::is_symlink(shell, error);
-                    });
+        std::ranges::any_of(shells,
+                            [](const std::filesystem::path &shell)
+                            {
+                                std::error_code error;
+                                return std::filesystem::is_regular_file(shell, error) ||
+                                       std::filesystem::is_symlink(shell, error);
+                            });
     if (!shell_present)
         return false;
 

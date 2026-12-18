@@ -178,9 +178,8 @@ bool should_run_tests_for_node(const core::PackageNode &node, std::string_view t
 
     constexpr std::array<std::string_view, 6> critical_packages = {"glibc", "binutils", "gcc",
                                                                    "gmp",   "mpfr",     "mpc"};
-    return std::any_of(critical_packages.begin(), critical_packages.end(),
-                       [xml_id](std::string_view package)
-                       { return xml_id == package || xml_id.ends_with(package); });
+    return std::ranges::any_of(critical_packages, [xml_id](std::string_view package)
+                               { return xml_id == package || xml_id.ends_with(package); });
 }
 
 /// @brief Normalizes build paths using the executor's rootfs and sources rules.
@@ -341,12 +340,9 @@ BuildStatusReport inspect_build_status(const core::BuildPlan &plan, const BuildO
         const std::string node_hash = effective_node.compute_node_hash(inherited_env);
         const bool dependency_rebuilt =
             normalized.cascade_rebuild &&
-            std::any_of(node.resolved_dependencies.begin(), node.resolved_dependencies.end(),
-                        [&](const std::string &dependency)
-                        {
-                            return std::find(rebuilt_nodes.begin(), rebuilt_nodes.end(),
-                                             dependency) != rebuilt_nodes.end();
-                        });
+            std::ranges::any_of(
+                node.resolved_dependencies, [&](const std::string &dependency)
+                { return std::ranges::find(rebuilt_nodes, dependency) != rebuilt_nodes.end(); });
         const bool run_tests_enabled =
             has_saved_node && !core::json_bool(previous_state, "run_tests") && run_tests_for_node;
         const bool unchanged_completed =
@@ -404,8 +400,7 @@ BuildStatusReport inspect_build_status(const core::BuildPlan &plan, const BuildO
             {
                 for (const std::string &dependency : node.resolved_dependencies)
                 {
-                    if (std::find(rebuilt_nodes.begin(), rebuilt_nodes.end(), dependency) !=
-                        rebuilt_nodes.end())
+                    if (std::ranges::find(rebuilt_nodes, dependency) != rebuilt_nodes.end())
                     {
                         node_status.reasons.emplace_back("dependency " + dependency + " changed");
                     }

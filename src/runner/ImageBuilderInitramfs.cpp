@@ -171,7 +171,7 @@ std::optional<std::filesystem::path> resolve_in_root(const std::filesystem::path
     std::vector<std::string> pending;
     for (const auto &component : path.relative_path())
         pending.push_back(component.string());
-    std::reverse(pending.begin(), pending.end());
+    std::ranges::reverse(pending);
     std::filesystem::path resolved;
     int links = 0;
     while (!pending.empty())

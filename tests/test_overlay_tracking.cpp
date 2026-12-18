@@ -79,8 +79,8 @@ bool make_whiteout(const fs::path &path)
 /// @throws None.
 const MergedEntry *find(const std::vector<MergedEntry> &entries, const std::string &path)
 {
-    const auto it = std::find_if(entries.begin(), entries.end(),
-                                 [&](const MergedEntry &entry) { return entry.path == path; });
+    const auto it =
+        std::ranges::find_if(entries, [&](const MergedEntry &entry) { return entry.path == path; });
     return it == entries.end() ? nullptr : &*it;
 }
 } // namespace
@@ -127,8 +127,8 @@ int main()
             "a rootfs path with a trailing slash finds the same submounts");
     const std::vector<std::string> live_points =
         overlay_submount_points("/", "/var/tmp/alfs-sources", mountinfo);
-    require(std::find(live_points.begin(), live_points.end(), "/proc") == live_points.end() &&
-                std::find(live_points.begin(), live_points.end(), "/mnt/lfs") == live_points.end(),
+    require(std::ranges::find(live_points, "/proc") == live_points.end() &&
+                std::ranges::find(live_points, "/mnt/lfs") == live_points.end(),
             "a live root layers neither /proc nor unrelated mounts");
 
     // Staging layout and sandbox arguments.

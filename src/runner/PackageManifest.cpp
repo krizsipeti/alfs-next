@@ -309,13 +309,14 @@ bool is_build_cache_path(std::string_view in_root_path) noexcept
 {
     static constexpr std::array<std::string_view, 4> kCaches = {"/root/.cargo", "/root/.cache",
                                                                 "/root/.npm", "/root/go"};
-    return std::any_of(kCaches.begin(), kCaches.end(),
-                       [&](std::string_view cache)
-                       {
-                           return in_root_path == cache || (in_root_path.size() > cache.size() &&
-                                                            in_root_path.starts_with(cache) &&
-                                                            in_root_path[cache.size()] == '/');
-                       });
+    return std::ranges::any_of(kCaches,
+                               [&](std::string_view cache)
+                               {
+                                   return in_root_path == cache ||
+                                          (in_root_path.size() > cache.size() &&
+                                           in_root_path.starts_with(cache) &&
+                                           in_root_path[cache.size()] == '/');
+                               });
 }
 
 SnapshotScope snapshot_scope_for(bool live_system)
@@ -513,7 +514,7 @@ std::vector<std::filesystem::path> manifest_files_in(const std::filesystem::path
         if (entry.is_regular_file(type_error) && entry.path().extension() == ".json")
             files.push_back(entry.path());
     }
-    std::sort(files.begin(), files.end());
+    std::ranges::sort(files);
     return files;
 }
 } // namespace
@@ -780,8 +781,8 @@ PackageManifest compute_package_manifest(std::string_view node_id, std::string_v
         manifest.files.push_back(std::move(tracked));
     }
 
-    std::sort(manifest.files.begin(), manifest.files.end(),
-              [](const TrackedFile &lhs, const TrackedFile &rhs) { return lhs.path < rhs.path; });
+    std::ranges::sort(manifest.files, [](const TrackedFile &lhs, const TrackedFile &rhs)
+                      { return lhs.path < rhs.path; });
 
     return manifest;
 }
@@ -803,13 +804,13 @@ PackageManifest compute_manifest_for_paths(std::string_view node_id, std::string
         if (path.empty() || path.front() != '/' || !seen.insert(path).second ||
             is_build_cache_path(path))
             continue;
-        if (std::any_of(excluded.begin(), excluded.end(),
-                        [&](const std::string &prefix)
-                        {
-                            return path == prefix ||
-                                   (path.size() > prefix.size() && path.starts_with(prefix) &&
-                                    path[prefix.size()] == '/');
-                        }))
+        if (std::ranges::any_of(excluded,
+                                [&](const std::string &prefix)
+                                {
+                                    return path == prefix ||
+                                           (path.size() > prefix.size() &&
+                                            path.starts_with(prefix) && path[prefix.size()] == '/');
+                                }))
             continue;
         const std::filesystem::path target = norm_rootfs / path.substr(1);
         struct stat info{};
@@ -842,8 +843,8 @@ PackageManifest compute_manifest_for_paths(std::string_view node_id, std::string
         fill_owner_and_digest(tracked, norm_rootfs, ownership_map, ownership_log);
         manifest.files.push_back(std::move(tracked));
     }
-    std::sort(manifest.files.begin(), manifest.files.end(),
-              [](const TrackedFile &lhs, const TrackedFile &rhs) { return lhs.path < rhs.path; });
+    std::ranges::sort(manifest.files, [](const TrackedFile &lhs, const TrackedFile &rhs)
+                      { return lhs.path < rhs.path; });
     return manifest;
 }
 
@@ -888,8 +889,8 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
 {
     const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
     std::vector<TrackedFile> sorted_files = manifest.files;
-    std::sort(sorted_files.begin(), sorted_files.end(),
-              [](const TrackedFile &lhs, const TrackedFile &rhs) { return lhs.path > rhs.path; });
+    std::ranges::sort(sorted_files, [](const TrackedFile &lhs, const TrackedFile &rhs)
+                      { return lhs.path > rhs.path; });
 
     std::size_t removed_count = 0;
     for (const TrackedFile &entry : sorted_files)

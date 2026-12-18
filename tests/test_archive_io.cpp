@@ -64,8 +64,8 @@ const ArchiveMemberInfo *member(const std::vector<ArchiveMemberInfo> &members,
                                 const std::string &name)
 {
     const auto found =
-        std::find_if(members.begin(), members.end(), [&](const ArchiveMemberInfo &info)
-                     { return info.name == name || info.name == name + "/"; });
+        std::ranges::find_if(members, [&](const ArchiveMemberInfo &info)
+                             { return info.name == name || info.name == name + "/"; });
     return found == members.end() ? nullptr : &*found;
 }
 

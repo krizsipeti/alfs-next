@@ -78,8 +78,8 @@ std::string unescape_mountinfo(std::string_view text)
         if (text[index] == '\\' && index + 3 < text.size())
         {
             const std::string_view digits = text.substr(index + 1, 3);
-            if (digits.size() == 3 && std::all_of(digits.begin(), digits.end(),
-                                                  [](char c) { return c >= '0' && c <= '7'; }))
+            if (digits.size() == 3 &&
+                std::ranges::all_of(digits, [](char c) { return c >= '0' && c <= '7'; }))
             {
                 result.push_back(static_cast<char>((digits[0] - '0') * 64 + (digits[1] - '0') * 8 +
                                                    (digits[2] - '0')));
@@ -380,7 +380,7 @@ public:
         if (error)
             throw std::runtime_error("Unable to read captured directory " + upper.string() + ": " +
                                      error.message());
-        std::sort(names.begin(), names.end());
+        std::ranges::sort(names);
 
         for (const std::string &name : names)
         {
@@ -466,15 +466,15 @@ private:
     /// @brief Tells whether an in-root path is never merged (or deleted) by this layer.
     [[nodiscard]] bool is_skipped(const std::string &path) const
     {
-        return std::any_of(skipped_.begin(), skipped_.end(),
-                           [&](const std::string &skip) { return same_or_below(path, skip); });
+        return std::ranges::any_of(skipped_, [&](const std::string &skip)
+                                   { return same_or_below(path, skip); });
     }
 
     /// @brief Tells whether a skipped path lies strictly below an in-root path.
     [[nodiscard]] bool contains_skipped(const std::string &path) const
     {
-        return std::any_of(skipped_.begin(), skipped_.end(), [&](const std::string &skip)
-                           { return skip != path && same_or_below(skip, path); });
+        return std::ranges::any_of(skipped_, [&](const std::string &skip)
+                                   { return skip != path && same_or_below(skip, path); });
     }
 
     /// @brief Removes a hidden rootfs entry, keeping skipped paths below it.
@@ -614,19 +614,19 @@ std::vector<std::string> overlay_submount_points(const std::filesystem::path &ro
         if (in_root == "/" || same_or_below(in_root, "/var/tmp") ||
             same_or_below(in_root, "/var/lib/alfs"))
             continue;
-        if (std::none_of(kLayeredTrees.begin(), kLayeredTrees.end(),
-                         [&](std::string_view tree) { return same_or_below(in_root, tree); }))
+        if (std::ranges::none_of(kLayeredTrees, [&](std::string_view tree)
+                                 { return same_or_below(in_root, tree); }))
             continue;
         points.insert(in_root);
     }
     std::vector<std::string> ordered(points.begin(), points.end());
     // Parents before children: sort by depth, then name.
-    std::stable_sort(ordered.begin(), ordered.end(),
-                     [](const std::string &left, const std::string &right)
-                     {
-                         return std::count(left.begin(), left.end(), '/') <
-                                std::count(right.begin(), right.end(), '/');
-                     });
+    std::ranges::stable_sort(ordered,
+                             [](const std::string &left, const std::string &right)
+                             {
+                                 return std::count(left.begin(), left.end(), '/') <
+                                        std::count(right.begin(), right.end(), '/');
+                             });
     return ordered;
 }
 

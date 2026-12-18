@@ -66,8 +66,8 @@ namespace detail
 /// @return Lowercase copy of the input.
 std::string lowercase(std::string value)
 {
-    std::transform(value.begin(), value.end(), value.begin(),
-                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    std::ranges::transform(value, value.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     return value;
 }
 

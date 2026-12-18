@@ -448,16 +448,16 @@ int main()
 
         assert(resolved_plan.nodes.count("blfs:xorg-env") == 1);
         const auto &order = resolved_plan.execution_order;
-        const auto xorg_it = std::find(order.begin(), order.end(), "blfs:xorg-env");
-        const auto libevdev_it = std::find(order.begin(), order.end(), "blfs:libevdev");
+        const auto xorg_it = std::ranges::find(order, "blfs:xorg-env");
+        const auto libevdev_it = std::ranges::find(order, "blfs:libevdev");
         assert(xorg_it != order.end());
         assert(libevdev_it != order.end());
         assert(xorg_it < libevdev_it);
 
         const auto &libevdev_node = resolved_plan.nodes.at("blfs:libevdev");
         const auto &resolved_dependencies = libevdev_node.resolved_dependencies;
-        assert(std::find(resolved_dependencies.begin(), resolved_dependencies.end(),
-                         "blfs:xorg-env") != resolved_dependencies.end());
+        assert(std::ranges::find(resolved_dependencies, "blfs:xorg-env") !=
+               resolved_dependencies.end());
 
         const auto &resolved_xorg_env = resolved_plan.nodes.at("blfs:xorg-env");
         bool found_sudoers_write = false;

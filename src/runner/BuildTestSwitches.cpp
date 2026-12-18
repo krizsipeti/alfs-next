@@ -212,12 +212,11 @@ std::vector<std::string> meson_test_switches_from_text(std::string_view options_
         if (word != "option" || !scanner.accept('('))
             continue;
         const OptionDeclaration option = read_option(scanner);
-        if (std::find(kTestOptionNames.begin(), kTestOptionNames.end(), option.name) ==
-            kTestOptionNames.end())
+        if (std::ranges::find(kTestOptionNames, option.name) == kTestOptionNames.end())
             continue;
         if (option.type == "boolean" ||
-            (option.type == "combo" && std::find(option.choices.begin(), option.choices.end(),
-                                                 "false") != option.choices.end()))
+            (option.type == "combo" &&
+             std::ranges::find(option.choices, "false") != option.choices.end()))
             flags.push_back("-D" + option.name + "=false");
         else if (option.type == "feature")
             flags.push_back("-D" + option.name + "=disabled");

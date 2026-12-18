@@ -149,9 +149,8 @@ int main()
             "LFS bootstrap should preserve the first mkdir block");
     require(lfs_plan.bootstrap_layout_commands[1] == "mkdir -pv $LFS/tools",
             "LFS bootstrap should preserve the tools mkdir block");
-    require(std::none_of(lfs_plan.bootstrap_layout_commands.begin(),
-                         lfs_plan.bootstrap_layout_commands.end(), [](const std::string &command)
-                         { return command.find("chown") != std::string::npos; }),
+    require(std::ranges::none_of(lfs_plan.bootstrap_layout_commands, [](const std::string &command)
+                                 { return command.find("chown") != std::string::npos; }),
             "LFS bootstrap must filter out chown commands");
     require(lfs_plan.host_cross_env_script.find("set +h") != std::string::npos,
             "LFS environment should disable bash hashing");
@@ -173,66 +172,60 @@ int main()
             "LFS Chapter 7 setup commands should be extracted");
     require(lfs_plan.chroot_setup_commands.front() == "mkdir -pv /{boot,home,mnt,opt,srv}",
             "LFS Chapter 7 directory setup should be extracted first");
-    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
-                        lfs_plan.chroot_setup_commands.end(), [](const std::string &command)
-                        { return command == "ln -snfv /proc/self/mounts /etc/mtab"; }),
+    require(std::ranges::any_of(lfs_plan.chroot_setup_commands, [](const std::string &command)
+                                { return command == "ln -snfv /proc/self/mounts /etc/mtab"; }),
             "Chapter 7 symbolic links should be force-replaced on retries");
-    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
-                        lfs_plan.chroot_setup_commands.end(),
-                        [](const std::string &command)
-                        {
-                            return command.find("/etc/passwd") != std::string::npos &&
-                                   command.find("tester:x:1000") != std::string::npos;
-                        }),
+    require(std::ranges::any_of(lfs_plan.chroot_setup_commands,
+
+                                [](const std::string &command)
+                                {
+                                    return command.find("/etc/passwd") != std::string::npos &&
+                                           command.find("tester:x:1000") != std::string::npos;
+                                }),
             "Chapter 7 setup should retain the passwd file including tester");
-    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
-                        lfs_plan.chroot_setup_commands.end(), [](const std::string &command)
-                        { return command.find("utmp:x:43") != std::string::npos; }),
+    require(std::ranges::any_of(lfs_plan.chroot_setup_commands, [](const std::string &command)
+                                { return command.find("utmp:x:43") != std::string::npos; }),
             "Chapter 7 setup should retain the group file including utmp");
-    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
-                        lfs_plan.chroot_setup_commands.end(), [](const std::string &command)
-                        { return command.find("touch /var/log/") != std::string::npos; }),
+    require(std::ranges::any_of(lfs_plan.chroot_setup_commands, [](const std::string &command)
+                                { return command.find("touch /var/log/") != std::string::npos; }),
             "Chapter 7 setup should retain log-file creation commands");
-    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
-                        lfs_plan.chroot_setup_commands.end(),
-                        [](const std::string &command)
-                        {
-                            return command.starts_with("install -d /home/tester") &&
-                                   command.find("ALFS_OWNERSHIP_LOG") != std::string::npos;
-                        }),
+    require(std::ranges::any_of(lfs_plan.chroot_setup_commands,
+
+                                [](const std::string &command)
+                                {
+                                    return command.starts_with("install -d /home/tester") &&
+                                           command.find("ALFS_OWNERSHIP_LOG") != std::string::npos;
+                                }),
             "Chapter 7 setup should normalize install and preserve its ownership metadata");
-    require(
-        std::none_of(lfs_plan.chroot_setup_commands.begin(), lfs_plan.chroot_setup_commands.end(),
-                     [](const std::string &command)
-                     { return command.starts_with("chgrp ") || command.starts_with("chown "); }),
-        "Chapter 7 setup should replace unmapped chgrp and chown calls");
-    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
-                        lfs_plan.chroot_setup_commands.end(),
-                        [](const std::string &command)
-                        {
-                            return command.find("/var/log/lastlog") != std::string::npos &&
-                                   command.find("account='utmp'") != std::string::npos &&
-                                   command.find("ALFS_OWNERSHIP_LOG") != std::string::npos;
-                        }),
+    require(std::ranges::none_of(
+                lfs_plan.chroot_setup_commands, [](const std::string &command)
+                { return command.starts_with("chgrp ") || command.starts_with("chown "); }),
+            "Chapter 7 setup should replace unmapped chgrp and chown calls");
+    require(std::ranges::any_of(lfs_plan.chroot_setup_commands,
+
+                                [](const std::string &command)
+                                {
+                                    return command.find("/var/log/lastlog") != std::string::npos &&
+                                           command.find("account='utmp'") != std::string::npos &&
+                                           command.find("ALFS_OWNERSHIP_LOG") != std::string::npos;
+                                }),
             "Chapter 7 setup should record utmp ownership for lastlog");
-    require(std::any_of(lfs_plan.chroot_setup_commands.begin(),
-                        lfs_plan.chroot_setup_commands.end(), [](const std::string &command)
-                        { return command == "chmod -v 664 /var/log/lastlog"; }),
+    require(std::ranges::any_of(lfs_plan.chroot_setup_commands, [](const std::string &command)
+                                { return command == "chmod -v 664 /var/log/lastlog"; }),
             "Chapter 7 setup should retain chmod commands after ownership filtering");
-    require(
-        std::any_of(lfs_plan.chroot_setup_commands.begin(), lfs_plan.chroot_setup_commands.end(),
-                    [](const std::string &command)
-                    { return command.find("127.0.0.1 localhost test-host") != std::string::npos; }),
-        "Chapter 7 hosts content should use the configured hostname");
-    require(
-        std::none_of(lfs_plan.chroot_setup_commands.begin(), lfs_plan.chroot_setup_commands.end(),
-                     [](const std::string &command)
-                     {
-                         return command.find("exec /usr/bin/bash --login") != std::string::npos ||
-                                command.starts_with("passwd") ||
-                                command.find("ignored-") != std::string::npos;
-                     }),
-        "Chapter 7 setup should filter interactive, nodump, and other-revision commands");
+    require(std::ranges::any_of(
+                lfs_plan.chroot_setup_commands, [](const std::string &command)
+                { return command.find("127.0.0.1 localhost test-host") != std::string::npos; }),
+            "Chapter 7 hosts content should use the configured hostname");
+    require(std::ranges::none_of(lfs_plan.chroot_setup_commands,
+                                 [](const std::string &command)
+                                 {
+                                     return command.find("exec /usr/bin/bash --login") !=
+                                                std::string::npos ||
+                                            command.starts_with("passwd") ||
+                                            command.find("ignored-") != std::string::npos;
+                                 }),
+            "Chapter 7 setup should filter interactive, nodump, and other-revision commands");
 
     alfs::core::BuildPlan mlfs_plan;
     mlfs_plan.system.hostname = "test-host";
@@ -241,9 +234,8 @@ int main()
             "MLFS bootstrap layout should contain only the two mkdir blocks");
     require(mlfs_plan.bootstrap_layout_commands[0] == "mkdir -pv $LFS/{lib64,etc,var}",
             "MLFS bootstrap should preserve the first mkdir block");
-    require(std::none_of(mlfs_plan.bootstrap_layout_commands.begin(),
-                         mlfs_plan.bootstrap_layout_commands.end(), [](const std::string &command)
-                         { return command.find("chown") != std::string::npos; }),
+    require(std::ranges::none_of(mlfs_plan.bootstrap_layout_commands, [](const std::string &command)
+                                 { return command.find("chown") != std::string::npos; }),
             "MLFS bootstrap must filter out chown commands");
     require(mlfs_plan.host_cross_env_script.find("LFS_TGT32=i686-lfs-linux-gnu") !=
                 std::string::npos,

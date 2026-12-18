@@ -514,12 +514,12 @@ void write_console_configuration(const std::filesystem::path &etc, const core::B
 {
     const core::SystemConfig &system = plan.system;
     const std::string &font = system.console_font;
-    if (std::any_of(font.begin(), font.end(),
-                    [](unsigned char ch)
-                    {
-                        return !std::isalnum(ch) && ch != '.' && ch != '_' && ch != '-' &&
-                               ch != '+' && ch != '/';
-                    }))
+    if (std::ranges::any_of(font,
+                            [](unsigned char ch)
+                            {
+                                return !std::isalnum(ch) && ch != '.' && ch != '_' && ch != '-' &&
+                                       ch != '+' && ch != '/';
+                            }))
         throw std::runtime_error("Configured console font must contain only letters, digits, "
                                  "and . _ - + / characters.");
     if (system.console_loglevel < 0 || system.console_loglevel > 8)
@@ -536,8 +536,8 @@ void write_console_configuration(const std::filesystem::path &etc, const core::B
         return;
     }
     std::string locale_upper = locale;
-    std::transform(locale_upper.begin(), locale_upper.end(), locale_upper.begin(),
-                   [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+    std::ranges::transform(locale_upper, locale_upper.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
     const bool unicode = locale_upper.find("UTF-8") != std::string::npos ||
                          locale_upper.find("UTF8") != std::string::npos;
     std::string contents =

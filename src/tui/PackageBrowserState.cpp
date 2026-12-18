@@ -222,9 +222,9 @@ void PackageBrowserState::build_book_tree(std::size_t book_index)
         PackageMenuNode *folder = &package_trees[book_index];
         for (const std::string &title : package.menu_path)
         {
-            auto child = std::find_if(folder->children.begin(), folder->children.end(),
-                                      [&title](const PackageMenuNode &candidate)
-                                      { return candidate.title == title; });
+            auto child =
+                std::ranges::find_if(folder->children, [&title](const PackageMenuNode &candidate)
+                                     { return candidate.title == title; });
             if (child == folder->children.end())
             {
                 folder->children.push_back({title, {}, {}});
@@ -251,8 +251,7 @@ PackageBrowserState::resolve_package_reference(std::string_view reference,
             if (book_prefix.empty())
                 return;
             const std::string candidate = std::string(book_prefix) + ":" + mta_;
-            if (std::find(candidate_ids.begin(), candidate_ids.end(), candidate) ==
-                candidate_ids.end())
+            if (std::ranges::find(candidate_ids, candidate) == candidate_ids.end())
                 candidate_ids.push_back(candidate);
         };
         const std::size_t reference_separator = reference.find(':');
@@ -471,8 +470,8 @@ bool PackageBrowserState::toggle_member(const core::PackageNode &group, std::siz
     else if (selected_set.erase(id) == 0)
     {
         selected_set.insert(id);
-        const bool all_selected = std::all_of(
-            members.begin(), members.end(), [&](const core::GroupMember &candidate)
+        const bool all_selected = std::ranges::all_of(
+            members, [&](const core::GroupMember &candidate)
             { return selected_set.contains(member_id(group.node_id, candidate.name)); });
         if (all_selected)
         {

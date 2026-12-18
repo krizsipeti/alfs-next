@@ -496,7 +496,7 @@ ftxui::ButtonOption mc_action_button_option()
 /// @throws None.
 int find_choice_index(const std::vector<std::string> &choices, std::string_view selected)
 {
-    const auto found = std::find(choices.begin(), choices.end(), selected);
+    const auto found = std::ranges::find(choices, selected);
     return found == choices.end() ? 0 : static_cast<int>(std::distance(choices.begin(), found));
 }
 

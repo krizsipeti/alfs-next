@@ -448,8 +448,8 @@ int main(void)
     assert(std::ranges::find(unpriv_args, "--cap-add") == unpriv_args.end());
 
     const auto host_args = capture_bwrap_args(alfs::core::ExecContext::HostCrossUser, {});
-    assert(std::find(host_args.begin(), host_args.end(), "--uid") == host_args.end());
-    assert(std::find(host_args.begin(), host_args.end(), "--gid") == host_args.end());
+    assert(std::ranges::find(host_args, "--uid") == host_args.end());
+    assert(std::ranges::find(host_args, "--gid") == host_args.end());
 
     const fs::path external_workdir = temp_root / "external-workdir";
     fs::create_directories(external_workdir);

@@ -96,7 +96,7 @@ std::string stage_grouped_downloads_offline(const std::string &command,
     for (const core::SourceArtifact &artifact : node.artifacts)
     {
         if (!artifact.filename.empty() &&
-            std::find(filenames.begin(), filenames.end(), artifact.filename) == filenames.end())
+            std::ranges::find(filenames, artifact.filename) == filenames.end())
             filenames.push_back(artifact.filename);
     }
 

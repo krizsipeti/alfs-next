@@ -20,9 +20,9 @@ namespace
 /// @throws None.
 bool contains_case_insensitive(std::string_view text, std::string_view query)
 {
-    return std::search(text.begin(), text.end(), query.begin(), query.end(),
-                       [](unsigned char left, unsigned char right)
-                       { return std::tolower(left) == std::tolower(right); }) != text.end();
+    return std::ranges::search(text, query, [](unsigned char left, unsigned char right)
+                               { return std::tolower(left) == std::tolower(right); })
+               .begin() != text.end();
 }
 } // namespace
 
@@ -147,16 +147,15 @@ bool PackageBrowserState::jump_to_package(std::size_t book_index, std::size_t pa
     const PackageMenuNode *folder = &package_trees[book_index];
     for (const std::string &title : package.menu_path)
     {
-        const auto child = std::find_if(folder->children.begin(), folder->children.end(),
-                                        [&title](const PackageMenuNode &candidate)
-                                        { return candidate.title == title; });
+        const auto child =
+            std::ranges::find_if(folder->children, [&title](const PackageMenuNode &candidate)
+                                 { return candidate.title == title; });
         if (child == folder->children.end())
             return false;
         target_stack.push_back(&*child);
         folder = &*child;
     }
-    if (std::find(folder->package_indexes.begin(), folder->package_indexes.end(), package_index) ==
-        folder->package_indexes.end())
+    if (std::ranges::find(folder->package_indexes, package_index) == folder->package_indexes.end())
         return false;
 
     search_query.clear();
@@ -235,7 +234,7 @@ std::vector<std::string> PackageBrowserState::required_by_roots(std::string_view
     if (requiring == required_by.end())
         return parents;
     parents.assign(requiring->second.begin(), requiring->second.end());
-    std::sort(parents.begin(), parents.end());
+    std::ranges::sort(parents);
     return parents;
 }
 
@@ -261,7 +260,7 @@ PackageBrowserState::dependency_paths_to(std::string_view target_node_id,
         return paths;
 
     std::vector<std::string> selected_roots(selected_set.begin(), selected_set.end());
-    std::sort(selected_roots.begin(), selected_roots.end());
+    std::ranges::sort(selected_roots);
     std::unordered_set<std::string> unique_paths;
 
     for (const std::string &selected_root : selected_roots)
@@ -411,9 +410,8 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
                  implied_set.contains(package.node_id)) &&
                 (search_query.empty() || contains_case_insensitive(package.node_id, search_query) ||
                  contains_case_insensitive(package.name, search_query) ||
-                 std::any_of(package.menu_path.begin(), package.menu_path.end(),
-                             [&](const std::string &title)
-                             { return contains_case_insensitive(title, search_query); }));
+                 std::ranges::any_of(package.menu_path, [&](const std::string &title)
+                                     { return contains_case_insensitive(title, search_query); }));
             if (package_listed)
             {
                 menu_entries[book_index].push_back({nullptr, package_index, false, false});

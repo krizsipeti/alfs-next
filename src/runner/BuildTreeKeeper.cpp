@@ -16,9 +16,8 @@ namespace
 /// @throws None.
 bool equals_ignoring_case(std::string_view left, std::string_view right)
 {
-    return std::equal(left.begin(), left.end(), right.begin(), right.end(),
-                      [](unsigned char a, unsigned char b)
-                      { return std::tolower(a) == std::tolower(b); });
+    return std::ranges::equal(left, right, [](unsigned char a, unsigned char b)
+                              { return std::tolower(a) == std::tolower(b); });
 }
 
 /// @brief Moves a directory, copying it when source and destination are on different filesystems.

@@ -67,12 +67,12 @@ bool exact_short_name(const std::string &name, std::array<char, 11> &short_name)
     if (base.empty() || base.size() > 8 || ext.size() > 3 ||
         (dot != std::string::npos && ext.empty()) || ext.find('.') != std::string::npos)
         return false;
-    if (!std::all_of(base.begin(), base.end(), is_short_name_char) ||
-        !std::all_of(ext.begin(), ext.end(), is_short_name_char))
+    if (!std::ranges::all_of(base, is_short_name_char) ||
+        !std::ranges::all_of(ext, is_short_name_char))
         return false;
     short_name.fill(' ');
-    std::copy(base.begin(), base.end(), short_name.begin());
-    std::copy(ext.begin(), ext.end(), short_name.begin() + 8);
+    std::ranges::copy(base, short_name.begin());
+    std::ranges::copy(ext, short_name.begin() + 8);
     return true;
 }
 
@@ -110,8 +110,8 @@ std::array<char, 11> alias_short_name(const std::string &name, std::set<std::str
         const std::string candidate_base = base.substr(0, 8 - tail.size()) + tail;
         std::array<char, 11> short_name{};
         short_name.fill(' ');
-        std::copy(candidate_base.begin(), candidate_base.end(), short_name.begin());
-        std::copy(ext.begin(), ext.end(), short_name.begin() + 8);
+        std::ranges::copy(candidate_base, short_name.begin());
+        std::ranges::copy(ext, short_name.begin() + 8);
         const std::string key(short_name.begin(), short_name.end());
         if (used.insert(key).second)
             return short_name;
@@ -248,9 +248,8 @@ FatImageBuilder::Node &FatImageBuilder::directory_node(const std::string &path)
     for (const std::string &part : split_path(path))
     {
         validate_long_name(part);
-        auto existing =
-            std::find_if(current->children.begin(), current->children.end(),
-                         [&](const Node &child) { return upper(child.name) == upper(part); });
+        auto existing = std::ranges::find_if(current->children, [&](const Node &child)
+                                             { return upper(child.name) == upper(part); });
         if (existing == current->children.end())
         {
             current->children.push_back(Node{part, true, {}, {}});

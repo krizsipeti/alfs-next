@@ -37,10 +37,9 @@ bool is_base_record(const InstalledPackageRecord &record)
 /// @throws None.
 bool record_needs(const InstalledPackageRecord &record, const std::string &dependency)
 {
-    return std::find(record.dependencies.begin(), record.dependencies.end(), dependency) !=
-               record.dependencies.end() ||
-           std::find(record.runtime_dependencies.begin(), record.runtime_dependencies.end(),
-                     dependency) != record.runtime_dependencies.end();
+    return std::ranges::find(record.dependencies, dependency) != record.dependencies.end() ||
+           std::ranges::find(record.runtime_dependencies, dependency) !=
+               record.runtime_dependencies.end();
 }
 
 /// @brief Removes a package entry from the resume checkpoint, if present.
@@ -108,9 +107,8 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
         removal.insert(node_id);
     }
 
-    const bool legacy_records =
-        std::any_of(database.packages.begin(), database.packages.end(),
-                    [](const auto &entry) { return !entry.second.dependencies_recorded; });
+    const bool legacy_records = std::ranges::any_of(
+        database.packages, [](const auto &entry) { return !entry.second.dependencies_recorded; });
     if (legacy_records)
         plan.warnings.push_back("Some installed records predate dependency tracking; reverse "
                                 "dependencies of those packages cannot be checked.");
@@ -136,7 +134,7 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
                     break;
                 }
                 auto &dependents = plan.blockers[target];
-                if (std::find(dependents.begin(), dependents.end(), node_id) == dependents.end())
+                if (std::ranges::find(dependents, node_id) == dependents.end())
                     dependents.push_back(node_id);
             }
         }
@@ -174,16 +172,16 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
                         is_base_record(candidate))
                         continue;
                     const bool needed =
-                        std::any_of(database.packages.begin(), database.packages.end(),
-                                    [&](const auto &entry)
-                                    {
-                                        return entry.first != candidate_id &&
-                                               !removal.count(entry.first) &&
-                                               record_needs(entry.second, candidate_id);
-                                    });
+                        std::ranges::any_of(database.packages,
+                                            [&](const auto &entry)
+                                            {
+                                                return entry.first != candidate_id &&
+                                                       !removal.count(entry.first) &&
+                                                       record_needs(entry.second, candidate_id);
+                                            });
                     // Only treat it as an orphan when a removed package used it.
-                    const bool used_by_removed = std::any_of(
-                        removal.begin(), removal.end(), [&](const std::string &removed)
+                    const bool used_by_removed = std::ranges::any_of(
+                        removal, [&](const std::string &removed)
                         { return record_needs(database.packages.at(removed), candidate_id); });
                     if (!needed && used_by_removed)
                     {
@@ -205,8 +203,8 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
         std::vector<std::string> ready;
         for (const std::string &node_id : pending)
         {
-            const bool has_pending_dependent = std::any_of(
-                pending.begin(), pending.end(), [&](const std::string &other)
+            const bool has_pending_dependent = std::ranges::any_of(
+                pending, [&](const std::string &other)
                 { return other != node_id && record_needs(database.packages.at(other), node_id); });
             if (!has_pending_dependent)
                 ready.push_back(node_id);

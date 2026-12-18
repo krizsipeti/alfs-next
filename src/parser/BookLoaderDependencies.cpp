@@ -89,9 +89,8 @@ struct DependencyLinkReference
 std::string lowercase_dependency_text(std::string_view text)
 {
     std::string lowercase(text);
-    std::transform(lowercase.begin(), lowercase.end(), lowercase.begin(),
-                   [](unsigned char character)
-                   { return static_cast<char>(std::tolower(character)); });
+    std::ranges::transform(lowercase, lowercase.begin(), [](unsigned char character)
+                           { return static_cast<char>(std::tolower(character)); });
     return lowercase;
 }
 
@@ -551,8 +550,8 @@ std::vector<std::string> extract_dependency_section_links(const pugi::xml_node &
     {
         std::string title;
         collect_text_recursive(heading, init_system, title);
-        std::transform(title.begin(), title.end(), title.begin(),
-                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        std::ranges::transform(title, title.begin(), [](unsigned char ch)
+                               { return static_cast<char>(std::tolower(ch)); });
         if (title.find("dependencies") == std::string::npos)
             continue;
 

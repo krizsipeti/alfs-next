@@ -194,8 +194,8 @@ struct FatReader
             if (!current.info.directory)
                 throw std::runtime_error("Not a FAT directory: " + path);
             const std::vector<Entry> entries = list(current.cluster);
-            const auto found = std::find_if(entries.begin(), entries.end(), [&](const Entry &entry)
-                                            { return upper(entry.info.name) == upper(part); });
+            const auto found = std::ranges::find_if(
+                entries, [&](const Entry &entry) { return upper(entry.info.name) == upper(part); });
             if (found == entries.end())
                 throw std::runtime_error("No such FAT path: " + path);
             current = *found;

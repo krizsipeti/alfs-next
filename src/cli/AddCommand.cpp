@@ -156,7 +156,7 @@ struct AddContext
 /// @throws None.
 void append_unique(std::vector<std::string> &destination, const std::string &node_id)
 {
-    if (std::find(destination.begin(), destination.end(), node_id) == destination.end())
+    if (std::ranges::find(destination, node_id) == destination.end())
     {
         destination.push_back(node_id);
     }
@@ -212,8 +212,8 @@ std::vector<std::string> collect_roots(const runner::InstalledDatabase &database
 std::string choose_resolver_profile(const std::vector<std::string> &roots,
                                     const std::string &target_profile)
 {
-    const bool glfs_selected = std::any_of(roots.begin(), roots.end(), [](const std::string &id)
-                                           { return id.starts_with("glfs:"); });
+    const bool glfs_selected =
+        std::ranges::any_of(roots, [](const std::string &id) { return id.starts_with("glfs:"); });
     const bool target_uses_mlfs = core::profile_uses_mlfs_base(target_profile);
     if (glfs_selected && !target_uses_mlfs)
     {
@@ -250,9 +250,8 @@ bool is_fully_installed(const runner::InstalledDatabase &database, const std::st
         return true;
     }
     return !node.selected_subpackages.empty() &&
-           std::all_of(node.selected_subpackages.begin(), node.selected_subpackages.end(),
-                       [&](const std::string &member)
-                       { return std::find(have.begin(), have.end(), member) != have.end(); });
+           std::ranges::all_of(node.selected_subpackages, [&](const std::string &member)
+                               { return std::ranges::find(have, member) != have.end(); });
 }
 
 /// @brief Tells whether a plan node is one of the packages named on the command line.

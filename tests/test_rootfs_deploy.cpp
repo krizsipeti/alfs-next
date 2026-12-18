@@ -267,7 +267,7 @@ void test_deploy_metadata(const fs::path &root)
     groups.resize(static_cast<std::size_t>(
         std::max(::getgroups(static_cast<int>(groups.size()), groups.data()), 0)));
     const auto other =
-        std::find_if(groups.begin(), groups.end(), [](gid_t group) { return group != ::getgid(); });
+        std::ranges::find_if(groups, [](gid_t group) { return group != ::getgid(); });
     if (other != groups.end() && ::lchown(tool.c_str(), ::getuid(), *other) == 0 &&
         ::chmod(tool.c_str(), 04755) == 0 && mode_of(tool) == 04755)
     {

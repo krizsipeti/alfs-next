@@ -64,8 +64,8 @@ namespace detail
 bool references_node(const std::vector<std::string> &dependencies, const std::string &target,
                      const std::function<std::string(const std::string &)> &resolve)
 {
-    return std::any_of(dependencies.begin(), dependencies.end(), [&](const std::string &dependency)
-                       { return dependency == target || resolve(dependency) == target; });
+    return std::ranges::any_of(dependencies, [&](const std::string &dependency)
+                               { return dependency == target || resolve(dependency) == target; });
 }
 } // namespace detail
 
@@ -131,9 +131,8 @@ void validate_config(const DistroConfig &config)
     {
         throw std::runtime_error("MTA must be empty, postfix, sendmail, or exim.");
     }
-    if (std::any_of(config.selected_packages.begin(), config.selected_packages.end(),
-                    [&](const std::string &package)
-                    { return package.starts_with("glfs:") && config.profile != "glfs"; }))
+    if (std::ranges::any_of(config.selected_packages, [&](const std::string &package)
+                            { return package.starts_with("glfs:") && config.profile != "glfs"; }))
     {
         throw std::runtime_error(
             "GLFS selections require the glfs profile, which uses the MLFS base.");
@@ -162,7 +161,7 @@ void validate_config(const DistroConfig &config)
 /// @throws None.
 void append_unique(std::vector<std::string> &values, const std::string &value)
 {
-    if (std::find(values.begin(), values.end(), value) == values.end())
+    if (std::ranges::find(values, value) == values.end())
     {
         values.push_back(value);
     }
@@ -188,15 +187,15 @@ void ensure_sudoers_directory(PackageNode &node)
     for (auto &step : node.steps)
     {
         const bool writes_sudoers_dropin =
-            std::any_of(step.commands.begin(), step.commands.end(), [](const std::string &command)
-                        { return command.find("/etc/sudoers.d") != std::string::npos; });
+            std::ranges::any_of(step.commands, [](const std::string &command)
+                                { return command.find("/etc/sudoers.d") != std::string::npos; });
         if (!writes_sudoers_dropin)
         {
             continue;
         }
-        const bool already_creates_dir =
-            std::any_of(step.commands.begin(), step.commands.end(), [](const std::string &command)
-                        { return command.find("mkdir -p /etc/sudoers.d") != std::string::npos; });
+        const bool already_creates_dir = std::ranges::any_of(
+            step.commands, [](const std::string &command)
+            { return command.find("mkdir -p /etc/sudoers.d") != std::string::npos; });
         if (!already_creates_dir)
         {
             step.commands.insert(step.commands.begin(), "mkdir -p /etc/sudoers.d");
@@ -365,9 +364,9 @@ void DependencyResolver::Resolution::index_nodes(const std::vector<PackageNode> 
             continue;
         }
         auto &candidates = xml_to_nodes_[node.html_name];
-        if (std::find(candidates.begin(), candidates.end(), node.node_id) == candidates.end() &&
-            std::none_of(candidates.begin(), candidates.end(), [&](const std::string &candidate)
-                         { return plan_.nodes.at(candidate).xml_id == node.html_name; }))
+        if (std::ranges::find(candidates, node.node_id) == candidates.end() &&
+            std::ranges::none_of(candidates, [&](const std::string &candidate)
+                                 { return plan_.nodes.at(candidate).xml_id == node.html_name; }))
         {
             candidates.push_back(node.node_id);
         }
@@ -544,14 +543,14 @@ DependencyResolver::Resolution::choose_candidate(const std::string &raw,
     {
         return candidates.front();
     }
-    const auto base_candidate = std::find_if(candidates.begin(), candidates.end(),
-                                             [&](const std::string &candidate)
-                                             {
-                                                 const auto node = plan_.nodes.find(candidate);
-                                                 return node != plan_.nodes.end() &&
-                                                        node->second.book == base_book_ &&
-                                                        node->second.buildable;
-                                             });
+    const auto base_candidate =
+        std::ranges::find_if(candidates,
+                             [&](const std::string &candidate)
+                             {
+                                 const auto node = plan_.nodes.find(candidate);
+                                 return node != plan_.nodes.end() &&
+                                        node->second.book == base_book_ && node->second.buildable;
+                             });
     if (base_candidate != candidates.end())
     {
         return *base_candidate;
@@ -607,8 +606,8 @@ DependencyResolver::Resolution::choose_candidate(const std::string &raw,
     if (buildable.empty() && !usable.empty())
     {
         const auto companion =
-            std::find_if(usable.begin(), usable.end(), [&](const std::string &candidate)
-                         { return plan_.nodes.at(candidate).book == preferred_companion; });
+            std::ranges::find_if(usable, [&](const std::string &candidate)
+                                 { return plan_.nodes.at(candidate).book == preferred_companion; });
         return companion != usable.end() ? *companion : usable.front();
     }
     std::ostringstream message;

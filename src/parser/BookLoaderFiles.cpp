@@ -196,9 +196,8 @@ void visit_book_files(const std::filesystem::path &book_root, const EntityResolv
                     {.path = fs::weakly_canonical(entry.path()), .menu_path = {}, .root = {}});
             }
         }
-        std::sort(files.begin(), files.end(),
-                  [](const OrderedBookFile &left, const OrderedBookFile &right)
-                  { return left.path < right.path; });
+        std::ranges::sort(files, [](const OrderedBookFile &left, const OrderedBookFile &right)
+                          { return left.path < right.path; });
         for (const OrderedBookFile &file : files)
         {
             const std::string raw_xml = read_book_file(file.path);

@@ -116,9 +116,8 @@ void Executor::warn_unmatched_kept_trees(const core::BuildPlan &plan) const
     for (const std::string &entry : opts_.keep_build_trees)
     {
         const bool found =
-            std::any_of(plan.execution_order.begin(), plan.execution_order.end(),
-                        [&](const std::string &node_id)
-                        { return keep_entry_matches(entry, plan.nodes.at(node_id)); });
+            std::ranges::any_of(plan.execution_order, [&](const std::string &node_id)
+                                { return keep_entry_matches(entry, plan.nodes.at(node_id)); });
         if (!found)
         {
             std::cerr << "[WARN] keep_build_trees entry '" << entry
@@ -137,8 +136,7 @@ void Executor::warn_unmatched_kept_trees(const core::BuildPlan &plan) const
 void Executor::validate_plan(const core::BuildPlan &plan)
 {
     if (!opts_.break_at.empty() &&
-        std::find(plan.execution_order.begin(), plan.execution_order.end(), opts_.break_at) ==
-            plan.execution_order.end())
+        std::ranges::find(plan.execution_order, opts_.break_at) == plan.execution_order.end())
     {
         throw std::runtime_error("Breakpoint node '" + opts_.break_at +
                                  "' was not found in the build plan.");
@@ -184,13 +182,13 @@ void Executor::validate_live_plan(const core::BuildPlan &plan)
         throw std::runtime_error(
             "Live mode installs add-on packages only; the base setup cannot run on /.");
     }
-    if (std::any_of(plan.execution_order.begin(), plan.execution_order.end(),
-                    [&](const std::string &node_id)
-                    {
-                        const auto node = plan.nodes.find(node_id);
-                        return node != plan.nodes.end() &&
-                               node->second.context == core::ExecContext::HostCrossUser;
-                    }))
+    if (std::ranges::any_of(plan.execution_order,
+                            [&](const std::string &node_id)
+                            {
+                                const auto node = plan.nodes.find(node_id);
+                                return node != plan.nodes.end() &&
+                                       node->second.context == core::ExecContext::HostCrossUser;
+                            }))
     {
         throw std::runtime_error("Live mode cannot run cross-toolchain (host) packages.");
     }

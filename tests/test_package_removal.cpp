@@ -265,13 +265,12 @@ int main()
     {
         const NamespaceJail staged(rootfs, root / "ownership.tsv");
         const auto staged_args = staged.namespace_arguments(alfs::core::ExecContext::ChrootRoot);
-        assert(std::find(staged_args.begin(), staged_args.end(), "--unshare-user") !=
-               staged_args.end());
+        assert(std::ranges::find(staged_args, "--unshare-user") != staged_args.end());
         const NamespaceJail live("/", {}, "/var/tmp/alfs-sources", true);
         const auto live_args = live.namespace_arguments(alfs::core::ExecContext::ChrootRoot);
-        assert(std::find(live_args.begin(), live_args.end(), "--unshare-user") == live_args.end());
-        assert(std::find(live_args.begin(), live_args.end(), "--unshare-all") == live_args.end());
-        assert(std::find(live_args.begin(), live_args.end(), "--unshare-net") != live_args.end());
+        assert(std::ranges::find(live_args, "--unshare-user") == live_args.end());
+        assert(std::ranges::find(live_args, "--unshare-all") == live_args.end());
+        assert(std::ranges::find(live_args, "--unshare-net") != live_args.end());
         assert(throws([&]
                       { (void)live.namespace_arguments(alfs::core::ExecContext::HostCrossUser); }));
     }

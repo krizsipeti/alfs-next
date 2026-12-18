@@ -106,9 +106,8 @@ std::vector<SourceArtifact> extract_artifacts(const pugi::xml_node &pkg_sect,
                 if (const std::size_t query = lowered.find_first_of("?#");
                     query != std::string::npos)
                     lowered.resize(query);
-                std::transform(lowered.begin(), lowered.end(), lowered.begin(),
-                               [](unsigned char character)
-                               { return static_cast<char>(std::tolower(character)); });
+                std::ranges::transform(lowered, lowered.begin(), [](unsigned char character)
+                                       { return static_cast<char>(std::tolower(character)); });
                 if (lowered.ends_with(".html") || lowered.ends_with(".htm") ||
                     lowered.ends_with(".php"))
                     continue;
@@ -233,9 +232,9 @@ std::optional<double> parse_sbu_value(std::string_view text)
     // One object for both ends: two "SBU" literals need not be the same array.
     constexpr std::string_view kSbu = "SBU";
     const auto sbu =
-        std::search(text.begin(), text.end(), kSbu.begin(), kSbu.end(), [](char left, char right)
-                    { return std::toupper(static_cast<unsigned char>(left)) == right; });
-    if (sbu == text.end())
+        std::ranges::search(text, kSbu, [](char left, char right)
+                            { return std::toupper(static_cast<unsigned char>(left)) == right; });
+    if (sbu.empty())
     {
         return std::nullopt;
     }
@@ -265,8 +264,8 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
 {
     const auto lowercase = [](std::string text)
     {
-        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char character)
-                       { return static_cast<char>(std::tolower(character)); });
+        std::ranges::transform(text, text.begin(), [](unsigned char character)
+                               { return static_cast<char>(std::tolower(character)); });
         return text;
     };
     const auto read_text = [init_system](const pugi::xml_node &element)
@@ -622,8 +621,8 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
 {
     const auto lowercase = [](std::string text)
     {
-        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char character)
-                       { return static_cast<char>(std::tolower(character)); });
+        std::ranges::transform(text, text.begin(), [](unsigned char character)
+                               { return static_cast<char>(std::tolower(character)); });
         return text;
     };
     const auto read_text = [init_system](const pugi::xml_node &element)

@@ -213,9 +213,8 @@ bool replace_meson_configure_definitions(
                 ++value_end;
             }
         }
-        const auto matching =
-            std::find_if(definitions.begin(), definitions.end(),
-                         [&key](const auto &definition) { return definition.first == key; });
+        const auto matching = std::ranges::find_if(definitions, [&key](const auto &definition)
+                                                   { return definition.first == key; });
         if (!key.empty() && matching != definitions.end())
         {
             command.replace(value_start, value_end - value_start, matching->second);
@@ -499,8 +498,8 @@ void OptionalFlagRules::apply(BuildPlan &plan) const
 {
     for (const auto &rule : rules_)
     {
-        if (std::find(plan.execution_order.begin(), plan.execution_order.end(),
-                      rule.when_missing) != plan.execution_order.end())
+        if (std::ranges::find(plan.execution_order, rule.when_missing) !=
+            plan.execution_order.end())
             continue;
         for (const auto &id : plan.execution_order)
         {

@@ -282,8 +282,7 @@ bool ConfigMenu::Session::validate_selection_settings(int &jobs)
         config_error_ = "Package format must be none, tar.zst, deb, or pacman.";
         return false;
     }
-    if (std::find(track_methods_.begin(), track_methods_.end(), config_.track_method) ==
-        track_methods_.end())
+    if (std::ranges::find(track_methods_, config_.track_method) == track_methods_.end())
     {
         config_error_ = "File tracking method must be auto, overlay, or snapshot.";
         return false;
@@ -308,12 +307,12 @@ bool ConfigMenu::Session::validate_selection_settings(int &jobs)
     const std::array<std::string_view, 4> optimization_values = {
         optimization_cflags_, optimization_cxxflags_, optimization_ldflags_,
         optimization_rustflags_};
-    if (std::any_of(optimization_values.begin(), optimization_values.end(),
-                    [](std::string_view value)
-                    {
-                        return value.find_first_of("\r\n") != std::string_view::npos ||
-                               value.find('\0') != std::string_view::npos;
-                    }))
+    if (std::ranges::any_of(optimization_values,
+                            [](std::string_view value)
+                            {
+                                return value.find_first_of("\r\n") != std::string_view::npos ||
+                                       value.find('\0') != std::string_view::npos;
+                            }))
     {
         config_error_ = "Optimization flags must not contain newline or NUL characters.";
         return false;
@@ -373,12 +372,12 @@ bool ConfigMenu::Session::validate_system_settings(detail::ParsedNumbers &number
         config_error_ = "Console log level must be 1 to 8, or 0 for the kernel default.";
         return false;
     }
-    if (std::any_of(console_font_.begin(), console_font_.end(),
-                    [](unsigned char ch)
-                    {
-                        return !std::isalnum(ch) && ch != '.' && ch != '_' && ch != '-' &&
-                               ch != '+' && ch != '/';
-                    }))
+    if (std::ranges::any_of(console_font_,
+                            [](unsigned char ch)
+                            {
+                                return !std::isalnum(ch) && ch != '.' && ch != '_' && ch != '-' &&
+                                       ch != '+' && ch != '/';
+                            }))
     {
         config_error_ = "Console font may contain only letters, digits, and . _ - + /.";
         return false;

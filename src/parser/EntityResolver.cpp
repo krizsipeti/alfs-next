@@ -75,8 +75,8 @@ std::string trim_ascii(std::string value)
 /// @throws None.
 std::string uppercase_ascii(std::string value)
 {
-    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character)
-                   { return static_cast<char>(std::toupper(character)); });
+    std::ranges::transform(value, value.begin(), [](unsigned char character)
+                           { return static_cast<char>(std::toupper(character)); });
     return value;
 }
 
@@ -851,7 +851,7 @@ void EntityResolver::load_book_entities(const std::filesystem::path &book_root)
             entity_paths.push_back(entry.path());
         }
     }
-    std::sort(entity_paths.begin(), entity_paths.end());
+    std::ranges::sort(entity_paths);
     for (const fs::path &entity_path : entity_paths)
     {
         load_ent_file(entity_path, ParseMode::UnconditionalOnly);

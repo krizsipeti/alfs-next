@@ -716,8 +716,8 @@ DistroConfig DistroConfig::load_from_file(const std::string &path)
         load_selection(*packages, cfg);
 
     if (!profile_configured &&
-        std::any_of(cfg.selected_packages.begin(), cfg.selected_packages.end(),
-                    [](const std::string &package) { return package.starts_with("glfs:"); }))
+        std::ranges::any_of(cfg.selected_packages, [](const std::string &package)
+                            { return package.starts_with("glfs:"); }))
     {
         cfg.profile = "glfs";
     }

@@ -265,14 +265,14 @@ void record_installed_package(const std::filesystem::path &rootfs, InstalledData
     const auto existing = database.packages.find(node.node_id);
     const bool was_explicit =
         existing != database.packages.end() && existing->second.explicit_install;
-    const bool explicitly_requested =
-        std::any_of(explicit_install_packages.begin(), explicit_install_packages.end(),
-                    [&](const std::string &requested)
-                    {
-                        // "blfs:xorg7-lib/libX11" requests a member of the group.
-                        return requested == node.node_id ||
-                               requested.starts_with(node.node_id + core::kGroupMemberSeparator);
-                    });
+    const bool explicitly_requested = std::ranges::any_of(
+        explicit_install_packages,
+        [&](const std::string &requested)
+        {
+            // "blfs:xorg7-lib/libX11" requests a member of the group.
+            return requested == node.node_id ||
+                   requested.starts_with(node.node_id + core::kGroupMemberSeparator);
+        });
     const bool is_base_package =
         node.book == core::BookSource::LFS || node.book == core::BookSource::MLFS;
 
@@ -626,14 +626,12 @@ void Executor::PlanRun::evaluate_node(NodeRun &run) const
     run.previous_state = run.has_saved_state ? saved_node.value() : nlohmann::json::object();
     run.dependency_rebuilt =
         opts_.cascade_rebuild &&
-        std::any_of(node.resolved_dependencies.begin(), node.resolved_dependencies.end(),
-                    [&](const std::string &dependency)
-                    { return rebuilt_nodes_.contains(dependency); });
+        std::ranges::any_of(node.resolved_dependencies, [&](const std::string &dependency)
+                            { return rebuilt_nodes_.contains(dependency); });
     run.tests_newly_enabled =
         run.has_saved_state && !core::json_bool(run.previous_state, "run_tests") && run.run_tests;
     run.force_reinstall =
-        std::find(opts_.reinstall_packages.begin(), opts_.reinstall_packages.end(), run.node_id) !=
-        opts_.reinstall_packages.end();
+        std::ranges::find(opts_.reinstall_packages, run.node_id) != opts_.reinstall_packages.end();
     run.env_preamble = node.env_preamble.empty() ? plan_.host_cross_env_script : node.env_preamble;
     run.inherited_env =
         node.context == core::ExecContext::HostCrossUser ? run.env_preamble : std::string{};
@@ -644,11 +642,10 @@ void Executor::PlanRun::evaluate_node(NodeRun &run) const
                               core::json_bool(run.previous_state, "run_tests") == run.run_tests;
 
     run.has_package_units =
-        std::any_of(node.steps.begin(), node.steps.end(), [](const core::BuildStep &step)
-                    { return step.resume_unit.starts_with("package:"); });
-    run.has_resume_units =
-        std::any_of(node.steps.begin(), node.steps.end(),
-                    [](const core::BuildStep &step) { return !step.resume_unit.empty(); });
+        std::ranges::any_of(node.steps, [](const core::BuildStep &step)
+                            { return step.resume_unit.starts_with("package:"); });
+    run.has_resume_units = std::ranges::any_of(node.steps, [](const core::BuildStep &step)
+                                               { return !step.resume_unit.empty(); });
 }
 
 /// @brief Starts the node's checkpoint entry and finds the first step to run.

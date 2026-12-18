@@ -158,9 +158,9 @@ std::string infer_node_version(const core::PackageNode &node)
     if (!version.empty())
         return version;
 
-    const auto primary_archive = std::find_if(
-        node.artifacts.begin(), node.artifacts.end(), [](const core::SourceArtifact &artifact)
-        { return !artifact.is_patch && !artifact.filename.empty(); });
+    const auto primary_archive =
+        std::ranges::find_if(node.artifacts, [](const core::SourceArtifact &artifact)
+                             { return !artifact.is_patch && !artifact.filename.empty(); });
     if (primary_archive == node.artifacts.end())
         return {};
 

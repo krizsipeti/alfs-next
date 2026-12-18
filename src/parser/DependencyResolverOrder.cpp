@@ -282,7 +282,7 @@ std::string DependencyResolver::Resolution::relax_soft_cycle()
             remaining.push_back(id);
         }
     }
-    std::sort(remaining.begin(), remaining.end());
+    std::ranges::sort(remaining);
 
     std::string candidate;
     std::string dependency_to_drop;
@@ -299,7 +299,7 @@ std::string DependencyResolver::Resolution::relax_soft_cycle()
                     soft_dependencies.push_back(dependency);
                 }
             }
-            std::sort(soft_dependencies.begin(), soft_dependencies.end());
+            std::ranges::sort(soft_dependencies);
             for (const auto &dependency : soft_dependencies)
             {
                 if (!emitted_.count(dependency) && path_exists(id, dependency))
@@ -351,11 +351,11 @@ void DependencyResolver::Resolution::throw_hard_cycle()
             blocked.push_back(id);
         }
     }
-    std::sort(blocked.begin(), blocked.end());
+    std::ranges::sort(blocked);
     const auto sorted_hard_dependencies = [&](const std::string &id)
     {
         std::vector<std::string> dependencies(hard_deps_[id].begin(), hard_deps_[id].end());
-        std::sort(dependencies.begin(), dependencies.end());
+        std::ranges::sort(dependencies);
         return dependencies;
     };
 
@@ -375,7 +375,7 @@ void DependencyResolver::Resolution::throw_hard_cycle()
                 }
                 if (state[dependency] == 1)
                 {
-                    const auto first = std::find(stack.begin(), stack.end(), dependency);
+                    const auto first = std::ranges::find(stack, dependency);
                     cycle.assign(first, stack.end());
                     cycle.push_back(dependency);
                     return true;

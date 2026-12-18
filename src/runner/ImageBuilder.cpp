@@ -495,7 +495,7 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         std::vector<std::filesystem::path> boot_entries;
         for (const auto &entry : std::filesystem::directory_iterator(kernel_dir))
             boot_entries.push_back(entry.path());
-        std::sort(boot_entries.begin(), boot_entries.end());
+        std::ranges::sort(boot_entries);
         for (const auto &entry_path : boot_entries)
         {
             const std::string name = entry_path.filename().string();
@@ -521,7 +521,7 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         for (const auto &entry : std::filesystem::directory_iterator(modules_dir))
             if (entry.is_directory())
                 module_versions.push_back(entry.path());
-        std::sort(module_versions.begin(), module_versions.end());
+        std::ranges::sort(module_versions);
         if (!kernel_version.empty() && std::filesystem::is_directory(modules_dir / kernel_version))
         {
             // The kernel filename and module tree agree; retain that release.

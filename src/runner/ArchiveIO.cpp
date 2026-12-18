@@ -384,7 +384,7 @@ void TarWriter::add_tree(const std::filesystem::path &root, const std::string &p
         if (error)
             throw std::runtime_error("Unable to read " + directory.string() + ": " +
                                      error.message());
-        std::sort(names.begin(), names.end());
+        std::ranges::sort(names);
         std::vector<std::pair<std::filesystem::path, std::string>> subdirectories;
         for (const std::string &child : names)
         {

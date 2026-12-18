@@ -240,9 +240,8 @@ BuildReport generate_build_report(const core::BuildPlan &plan, const BuildOption
         if (entry.elapsed_seconds)
             report.slowest_nodes.push_back(entry);
     }
-    std::stable_sort(
-        report.slowest_nodes.begin(), report.slowest_nodes.end(),
-        [](const BuildReportEntry &left, const BuildReportEntry &right)
+    std::ranges::stable_sort(
+        report.slowest_nodes, [](const BuildReportEntry &left, const BuildReportEntry &right)
         { return left.elapsed_seconds.value_or(0) > right.elapsed_seconds.value_or(0); });
     if (report.slowest_nodes.size() > 10)
         report.slowest_nodes.resize(10);
