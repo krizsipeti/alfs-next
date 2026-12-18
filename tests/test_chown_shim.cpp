@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
@@ -23,17 +24,7 @@ namespace
 using ChownFunction = int (*)(const char *, uid_t, gid_t);
 using FchownatFunction = int (*)(int, const char *, uid_t, gid_t, int);
 
-/// @brief Throws when @p condition is false (works with NDEBUG builds).
-/// @param condition Checked condition.
-/// @param message Failure description.
-/// @throws std::runtime_error If @p condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-    {
-        throw std::runtime_error(message);
-    }
-}
+using alfs::test::require;
 
 /// @brief Owns a unique temporary directory and removes it on destruction.
 class TemporaryDirectory

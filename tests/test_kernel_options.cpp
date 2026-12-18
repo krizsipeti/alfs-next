@@ -22,6 +22,7 @@
 
 #include <sys/stat.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
@@ -32,17 +33,7 @@ using alfs::core::KernelOptionAction;
 using alfs::core::KernelRequirement;
 using alfs::core::PackageNode;
 
-/// @brief Throws when a check fails.
-/// @param condition Checked condition.
-/// @param message What was expected.
-/// @throws std::runtime_error If @p condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-    {
-        throw std::runtime_error("Check failed: " + message);
-    }
-}
+using alfs::test::require;
 
 /// @brief Finds an option by symbol.
 /// @param options Options.

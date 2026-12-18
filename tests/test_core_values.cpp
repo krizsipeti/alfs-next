@@ -14,17 +14,11 @@
 #include <stdexcept>
 #include <string>
 
+#include "TestSupport.hpp"
+
 namespace
 {
-/// @brief Fails the test with a message when a condition is false.
-/// @param condition Checked condition.
-/// @param message Description of the expectation.
-/// @throws std::runtime_error If @p condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Checks normal_path() and absolute_normal_path().
 /// @throws std::runtime_error If a result is wrong.

@@ -17,6 +17,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
@@ -24,15 +25,7 @@ using namespace alfs::runner;
 
 namespace
 {
-/// @brief Throws when @p condition is false (works with NDEBUG builds).
-/// @param condition Checked condition.
-/// @param message Failure description.
-/// @throws std::runtime_error If @p condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Writes a text file, creating parent directories.
 /// @param path File to write.
@@ -181,7 +174,7 @@ int main()
     const bool opaque =
         ::setxattr((upper / "usr/share/demo").c_str(), "user.overlay.opaque", "y", 1, 0) == 0;
     if (!whiteouts || !opaque)
-        std::cout << "[SKIP] whiteout/opaque checks need user xattrs or mknod here\n";
+        alfs::test::skip_check("whiteout/opaque checks need user xattrs or mknod here");
     ::chmod((upper / "usr/share").c_str(), 0555); // read-only upper dirs still merge
 
     const std::vector<MergedEntry> merged = staging.merge();
@@ -308,7 +301,7 @@ int main()
         }
         else
         {
-            std::cout << "[SKIP] opaque-directory checks need user xattrs here\n";
+            alfs::test::skip_check("opaque-directory checks need user xattrs here");
         }
         if (tagged)
         {
@@ -339,7 +332,7 @@ int main()
         }
         else
         {
-            std::cout << "[SKIP] whiteout check needs user xattrs or mknod here\n";
+            alfs::test::skip_check("whiteout check needs user xattrs or mknod here");
         }
         whiteout.discard();
 

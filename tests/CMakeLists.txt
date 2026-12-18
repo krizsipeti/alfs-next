@@ -247,3 +247,23 @@ foreach(alfs_test_target IN LISTS alfs_test_targets)
         add_dependencies(${alfs_test_target} alfs-builder)
     endif()
 endforeach()
+
+# Every test: a hung namespace or child process fails after a bounded time
+# (naming the test) instead of running into the CI job's limit, and exit code
+# 77 (alfs::test::kSkipExitCode) reports a test that cannot run here as
+# skipped. Tests that start Bubblewrap sandboxes carry the "sandbox" label
+# (`ctest -LE sandbox` runs the rest on hosts without user namespaces).
+set(alfs_sandbox_tests
+    AccountsTest ArtifactExportTest BuildMonitorTest HostRequirementsTest InstalledDatabaseTest
+    PackageManifestTest OptionalFlagsTest OverlayTrackingTest PackageExportTest
+    PackageRemovalTest BuildReportTest BuildResumeTest SandboxContainmentTest
+    SourceArtifactLifecycleTest)
+get_property(alfs_tests DIRECTORY PROPERTY TESTS)
+foreach(alfs_test IN LISTS alfs_tests)
+    set(alfs_test_label unit)
+    if(alfs_test IN_LIST alfs_sandbox_tests)
+        set(alfs_test_label sandbox)
+    endif()
+    set_tests_properties(${alfs_test} PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+                                                 LABELS ${alfs_test_label})
+endforeach()

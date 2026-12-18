@@ -14,6 +14,7 @@
 #include <system_error>
 #include <vector>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
@@ -49,17 +50,7 @@ struct TemporaryDirectory
     }
 };
 
-/// @brief Throws when a test condition does not hold.
-///
-/// @param condition Condition that must be true.
-/// @param message Failure description echoed through the exception.
-/// @return None.
-/// @throws std::runtime_error If the condition is false.
-void require(bool condition, const char *message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Writes exact bytes to a file, creating parent directories.
 ///

@@ -21,21 +21,12 @@
 #include <utility>
 #include <vector>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
 {
-/// @brief Raises a readable error when a report test condition is false.
-///
-/// @param condition Condition to verify.
-/// @param message Explanation reported when the condition is false.
-/// @return No value.
-/// @throws std::runtime_error If the condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Owns an isolated temporary directory for report tests.
 struct TemporaryDirectory

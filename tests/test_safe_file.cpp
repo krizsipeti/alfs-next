@@ -19,21 +19,14 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
 {
 namespace fs = std::filesystem;
 
-/// @brief Fails the test with a message when a condition is false.
-/// @param condition Checked condition.
-/// @param message Description of the expectation.
-/// @throws std::runtime_error If @p condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Reads a whole file.
 /// @param path File to read.

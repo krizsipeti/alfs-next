@@ -9,21 +9,12 @@
 #include <stdexcept>
 #include <string>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
 {
-/// @brief Throws a descriptive failure when a bootstrap assertion is false.
-///
-/// @param condition Whether the asserted condition holds.
-/// @param message Failure message displayed by the test.
-/// @return None.
-/// @throws std::runtime_error If the condition is false.
-void require(bool condition, const char *message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Writes minimal Chapter 4 input fixtures for bootstrap extraction.
 ///

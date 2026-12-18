@@ -32,6 +32,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
@@ -41,17 +42,7 @@ using alfs::runner::BuildRunState;
 using alfs::runner::PackageRunStatus;
 using alfs::tui::CheckLevel;
 
-/// @brief Throws a readable error when a test condition fails.
-/// @param condition Condition being checked.
-/// @param message Error description.
-/// @throws std::runtime_error If the condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-    {
-        throw std::runtime_error(message);
-    }
-}
+using alfs::test::require;
 
 /// @brief Creates an empty scratch directory.
 /// @param name Directory name below the temporary directory.

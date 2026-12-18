@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
@@ -22,15 +23,7 @@ using namespace alfs::runner;
 
 namespace
 {
-/// @brief Throws when @p condition is false (works with NDEBUG builds).
-/// @param condition Checked condition.
-/// @param message Failure description.
-/// @throws std::runtime_error If @p condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Writes a text file, creating parent directories.
 /// @param path File to write.

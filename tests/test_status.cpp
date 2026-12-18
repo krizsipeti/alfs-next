@@ -18,22 +18,12 @@
 #include <utility>
 #include <vector>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
 {
-/// @brief Reports a readable error when a test condition fails.
-///
-/// @param condition Condition being checked.
-/// @param message Error description for a failed condition.
-/// @throws std::runtime_error If the condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-    {
-        throw std::runtime_error(message);
-    }
-}
+using alfs::test::require;
 
 /// @brief Owns an isolated temporary directory for status tests.
 struct TemporaryDirectory

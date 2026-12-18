@@ -26,6 +26,7 @@
 
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
@@ -37,17 +38,7 @@ using alfs::runner::BuildStatusReport;
 using alfs::tui::ReportSort;
 using alfs::tui::StatusFilter;
 
-/// @brief Throws a readable error when a test condition fails.
-/// @param condition Condition being checked.
-/// @param message Error description.
-/// @throws std::runtime_error If the condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-    {
-        throw std::runtime_error(message);
-    }
-}
+using alfs::test::require;
 
 /// @brief Builds a status report with one node per action.
 /// @return Report with a skipped, a built, and a rebuilt node.

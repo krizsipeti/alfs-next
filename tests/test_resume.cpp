@@ -20,21 +20,13 @@
 #include <utility>
 #include <vector>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 #include "test_chroot_environment.hpp"
 
 namespace
 {
-/// @brief Reports a readable error when a test condition fails.
-///
-/// @param condition Condition being checked.
-/// @param message Error description for a failed condition.
-/// @throws std::runtime_error If the condition is false.
-void require(bool condition, const char *message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Removes temporary build directories when a test finishes.
 struct TemporaryDirectory

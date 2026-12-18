@@ -36,6 +36,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 #include "test_chroot_environment.hpp"
 
@@ -43,11 +44,7 @@ namespace
 {
 namespace fs = std::filesystem;
 
-void require(bool condition, const char *message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief One response of a ScriptedHttpServer.
 struct ScriptedResponse

@@ -3,6 +3,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -194,11 +195,22 @@ void test_stop()
     assert(updates > 0);
 
     JobOptions stubborn;
-    stubborn.argv = {"/bin/sh", "-c", "trap '' INT; sleep 30"};
+    stubborn.argv = {"/bin/sh", "-c", "trap '' INT; echo trapped; sleep 30"};
     stubborn.stop_timeout = 300ms;
     JobRunner ignoring(std::move(stubborn));
     ignoring.start();
-    std::this_thread::sleep_for(100ms); // let the shell install its trap
+    // Wait for the shell to say its trap is installed, however slow the host
+    // (sanitizers, a parallel test run); a fixed sleep would race.
+    const auto trap_deadline = std::chrono::steady_clock::now() + 10s;
+    const auto trapped = [&ignoring]
+    {
+        const std::vector<alfs::runner::OutputLine> lines = ignoring.lines();
+        return std::ranges::any_of(lines, [](const alfs::runner::OutputLine &line)
+                                   { return line.text == "trapped"; });
+    };
+    while (!trapped() && std::chrono::steady_clock::now() < trap_deadline)
+        std::this_thread::sleep_for(5ms);
+    assert(trapped());
     const auto begin = std::chrono::steady_clock::now();
     ignoring.stop();
     assert(ignoring.wait(5s));

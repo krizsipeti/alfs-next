@@ -10,17 +10,11 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
+
 namespace
 {
-/// @brief Throws with a message when a condition does not hold.
-/// @param condition Checked condition.
-/// @param message Failure description.
-/// @throws std::runtime_error If @p condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Runs a shell snippet and captures its output.
 /// @param script Shell code.

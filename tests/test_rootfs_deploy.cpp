@@ -20,6 +20,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
@@ -298,7 +299,7 @@ void test_deploy_metadata(const fs::path &root)
     }
     else
     {
-        std::cout << "[SKIP] set-user-ID redeploy check needs a supplementary group\n";
+        alfs::test::skip_check("set-user-ID redeploy check needs a supplementary group");
     }
 
     // An unreadable rootfs directory must fail the deployment, not empty the
@@ -521,7 +522,7 @@ void test_mount_boundaries(const fs::path &root)
         assert(errno == EINTR);
     if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
     {
-        std::cout << "[SKIP] mount boundary checks need an unprivileged mount namespace\n";
+        alfs::test::skip_check("mount boundary checks need an unprivileged mount namespace");
         return;
     }
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);

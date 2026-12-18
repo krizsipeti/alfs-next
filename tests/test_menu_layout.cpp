@@ -10,19 +10,11 @@
 #include <string>
 #include <vector>
 
+#include "TestSupport.hpp"
+
 namespace
 {
-/// @brief Throws a readable error when a test condition fails.
-/// @param condition Condition being checked.
-/// @param message Error description.
-/// @throws std::runtime_error If the condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-    {
-        throw std::runtime_error(message);
-    }
-}
+using alfs::test::require;
 
 /// @brief Checks the form window: it fits, scrolls minimally, keeps the focus visible, and fills.
 /// @throws std::runtime_error If a position is wrong.

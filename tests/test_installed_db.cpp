@@ -27,6 +27,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 #include "test_chroot_environment.hpp"
 
@@ -42,17 +43,7 @@ namespace
 {
 namespace fs = std::filesystem;
 
-/// @brief Reports a readable error when a test condition is false.
-///
-/// @param condition Condition being checked.
-/// @param message Failure description.
-/// @return None.
-/// @throws std::runtime_error If condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Owns an isolated temporary directory for installed-database tests.
 struct TemporaryDirectory

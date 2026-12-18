@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
@@ -18,15 +19,7 @@ using namespace alfs::runner;
 
 namespace
 {
-/// @brief Throws when @p condition is false (works with NDEBUG builds).
-/// @param condition Checked condition.
-/// @param message Failure description.
-/// @throws std::runtime_error If @p condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Creates an executable shell script that prints @p output.
 /// @param directory Directory for the fake program.

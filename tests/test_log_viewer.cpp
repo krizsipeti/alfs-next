@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
@@ -19,17 +20,7 @@ namespace fs = std::filesystem;
 using alfs::tui::LogIndex;
 using alfs::tui::LogViewer;
 
-/// @brief Throws a readable error when a test condition fails.
-/// @param condition Condition being checked.
-/// @param message Error description.
-/// @throws std::runtime_error If the condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-    {
-        throw std::runtime_error(message);
-    }
-}
+using alfs::test::require;
 
 /// @brief Creates an empty scratch directory.
 /// @return Directory path.

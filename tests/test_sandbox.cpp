@@ -21,22 +21,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 #include "test_chroot_environment.hpp"
 
 namespace
 {
-/// @brief Fails the test immediately when a sandbox condition is not met.
-///
-/// @param condition Whether the checked condition holds.
-/// @param message Explanation reported for a failed condition.
-/// @return None.
-/// @throws std::runtime_error If the condition is false.
-void require(bool condition, const char *message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Compiles the dynamically linked ownership regression probe.
 ///

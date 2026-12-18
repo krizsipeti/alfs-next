@@ -12,21 +12,15 @@
 #include <utility>
 #include <vector>
 
+#include "TestSupport.hpp"
+
 namespace
 {
 using alfs::runner::BuildProgress;
 using alfs::runner::ProgressMode;
 using alfs::runner::ProgressSnapshot;
 
-/// @brief Reports a readable error when a test condition is false.
-/// @param condition Condition being checked.
-/// @param message Failure description.
-/// @throws std::runtime_error If condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Redirects `std::cout` and `std::cerr` into strings for one scope.
 struct CapturedOutput

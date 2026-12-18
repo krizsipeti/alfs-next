@@ -7,19 +7,13 @@
 #include <stdexcept>
 #include <string>
 
+#include "TestSupport.hpp"
+
 namespace
 {
 using namespace alfs::runner;
 
-/// @brief Throws when a condition does not hold.
-/// @param condition Checked condition.
-/// @param message Failure description.
-/// @throws std::runtime_error If @p condition is false.
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using alfs::test::require;
 
 /// @brief Checks `/proc/meminfo` parsing and the usable memory with a cgroup limit.
 /// @throws std::runtime_error On a wrong value.
