@@ -84,7 +84,7 @@ int main()
 
         // Environment overrides and the working directory.
         alfs::core::SubprocessRequest environment;
-        environment.argv = {"/bin/sh", "-c", "printf '%s:%s' \"$ALFS_TEST_VALUE\" \"$PWD\""};
+        environment.argv = {"/bin/sh", "-c", R"(printf '%s:%s' "$ALFS_TEST_VALUE" "$PWD")"};
         environment.environment = {"ALFS_TEST_VALUE=x y"};
         environment.working_directory = "/";
         require(alfs::core::run_subprocess(environment).output == "x y:/",

@@ -1630,7 +1630,7 @@ int main()
     fs::create_directories(trailing_lfs_rootfs / "sources");
     auto lfs_environment_package = make_host_package("test:lfs-environment");
     lfs_environment_package.steps.push_back(
-        {alfs::core::CommandRole::Build, {"printf '%s\\n' \"$LFS\" > \"$LFS/lfs-value\""}, false});
+        {alfs::core::CommandRole::Build, {R"(printf '%s\n' "$LFS" > "$LFS/lfs-value")"}, false});
     alfs::runner::BuildOptions trailing_lfs_options;
     trailing_lfs_options.allow_file_urls = true; // local fixtures
     trailing_lfs_options.rootfs_dir = fs::path(trailing_lfs_rootfs.string() + "/");
@@ -1753,7 +1753,7 @@ int main()
     unprivileged_profile_consumer.name = "Unprivileged Xorg environment consumer";
     unprivileged_profile_consumer.context = alfs::core::ExecContext::ChrootUnprivileged;
     unprivileged_profile_consumer.steps.push_back(
-        {alfs::core::CommandRole::Build, {"test \"$XORG_CONFIG\" = \"--prefix=/usr\""}, false});
+        {alfs::core::CommandRole::Build, {R"(test "$XORG_CONFIG" = "--prefix=/usr")"}, false});
     alfs::core::BuildPlan profile_plan;
     profile_plan.profile = "lfs";
     profile_plan.host_requirements_book = "lfs";
@@ -2003,7 +2003,7 @@ int main()
         {alfs::core::CommandRole::Build, {"> \"$LFS/continued-output\""}, false});
     continuous_package.steps.push_back({alfs::core::CommandRole::Build, {"make"}, false});
     continuous_package.steps.push_back({alfs::core::CommandRole::Test,
-                                        {"printf 'ran\\n' > \"$LFS/test-step-ran\"; cd / && false"},
+                                        {R"(printf 'ran\n' > "$LFS/test-step-ran"; cd / && false)"},
                                         true});
     continuous_package.steps.push_back({alfs::core::CommandRole::Build, {"make install"}, false});
 

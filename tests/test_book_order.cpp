@@ -554,7 +554,7 @@ int main()
         {
             std::ofstream package(steam_root / (std::string(package_id) + ".xml"));
             package << "<sect1 id=\"" << package_id << "\"><title>" << package_id
-                    << "</title><sect2 role=\"package\"/><sect2 role=\"installation\">"
+                    << R"(</title><sect2 role="package"/><sect2 role="installation">)"
                     << "<screen><userinput>echo " << package_id
                     << "</userinput></screen></sect2></sect1>";
         }
@@ -1085,7 +1085,7 @@ exit</userinput></screen>
     {
         std::ofstream package(mlfs_material_root / chapter / filename);
         package << "<sect1 id=\"" << id << "\"><title>" << title
-                << "</title><sect2 role=\"package\"/><sect2 role=\"installation\">"
+                << R"(</title><sect2 role="package"/><sect2 role="installation">)"
                 << "<screen><userinput>true</userinput></screen>"
                 << "</sect2></sect1>";
     };

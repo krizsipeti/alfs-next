@@ -784,7 +784,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         args.insert(args.end(), {"--setenv", "PATH",
                                  "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                                  "--setenv", "HOME", "/root", "--setenv", "TERM", "xterm-256color",
-                                 "--setenv", "PS1", "(lfs chroot) \\u:\\w\\$ "});
+                                 "--setenv", "PS1", R"((lfs chroot) \u:\w\$ )"});
     }
     std::map<std::string, std::string> sandbox_env = env;
     if (ownership_shim)

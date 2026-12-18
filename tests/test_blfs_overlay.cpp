@@ -121,7 +121,7 @@ void write_overlay(const fs::path &root)
         blfs_page("newpkg",
                   doctype + R"(  <!ENTITY newpkg-md5sum "44444444444444444444444444444444">)",
                   "&newpkg-version;", "&newpkg-md5sum;",
-                  "<xref linkend=\"libfoo\"/> and <xref linkend=\"libbar\"/>"));
+                  R"(<xref linkend="libfoo"/> and <xref linkend="libbar"/>)"));
     write_file(root / "extras" / "tools" / "extra.xml",
                blfs_page("extra", doctype + "  <!ENTITY extra-version \"9\">", "&extra-version;",
                          "55555555555555555555555555555555", "<xref linkend=\"newpkg\"/>"));

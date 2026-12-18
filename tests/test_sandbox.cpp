@@ -377,7 +377,7 @@ int main(void)
     {
         std::ofstream shim(shim_path);
         shim << "#!/bin/sh\n"
-             << "printf '%s\\n' \"$@\" > \"" << args_log.string() << "\"\n";
+             << R"(printf '%s\n' "$@" > ")" << args_log.string() << "\"\n";
     }
     fs::permissions(shim_path, fs::perms::owner_read | fs::perms::owner_write |
                                    fs::perms::owner_exec | fs::perms::group_read |

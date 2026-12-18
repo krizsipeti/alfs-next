@@ -95,7 +95,7 @@ std::string ownership_record_command(std::string_view path, const std::optional<
                    "echo \"Unable to resolve Chapter 7 group\" >&2; "
                    "exit 1; fi\n";
     }
-    command << "  printf '%s\\t%s\\t%s\\n' " << quoted_path
+    command << R"(  printf '%s\t%s\t%s\n' )" << quoted_path
             << " \"$_alfs_ownership_uid\" \"$_alfs_ownership_gid\" "
                ">> \"$ALFS_OWNERSHIP_LOG\"\n"
             << "fi";

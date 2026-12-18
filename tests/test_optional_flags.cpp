@@ -505,8 +505,8 @@ int main()
         {
             std::ofstream shim(shim_path);
             shim << "#!/bin/sh\n"
-                 << "printf '%s\\n' \"===ARGS===\" >> \"" << args_log.string() << "\"\n"
-                 << "for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> \"" << args_log.string()
+                 << R"(printf '%s\n' "===ARGS===" >> ")" << args_log.string() << "\"\n"
+                 << R"(for arg in "$@"; do printf '%s\n' "$arg" >> ")" << args_log.string()
                  << "\"; done\n"
                  << "if [ \"${ALFS_TEST_SHIM_EXEC:-0}\" = \"1\" ]; then\n"
                  << "  while [ $# -gt 0 ]; do\n"
@@ -548,7 +548,7 @@ int main()
             node.context = ExecContext::HostCrossUser;
             node.steps = {
                 {CommandRole::Build, {"export XORG_PREFIX=\"/usr\""}, false, "env:1"},
-                {CommandRole::Build, {"test \"$XORG_PREFIX\" = \"/usr\""}, false, "env:2"}};
+                {CommandRole::Build, {R"(test "$XORG_PREFIX" = "/usr")"}, false, "env:2"}};
             exec_plan.nodes.emplace(node.node_id, node);
             exec_plan.execution_order = {node.node_id};
 
@@ -723,7 +723,7 @@ int main()
                  {"export XORG_PREFIX=\"/usr\"\nfalse\ntouch " + af_marker.string()},
                  true,
                  "env:1"},
-                {CommandRole::Build, {"test \"$XORG_PREFIX\" = \"/usr\""}, false, "env:2"}};
+                {CommandRole::Build, {R"(test "$XORG_PREFIX" = "/usr")"}, false, "env:2"}};
             exec_plan.nodes.emplace(node.node_id, node);
             exec_plan.execution_order = {node.node_id};
 
@@ -766,7 +766,7 @@ int main()
                            {"export XORG_PREFIX=\"/usr\"\nfalse\ntouch " + af_marker.string()},
                            true,
                            ""},
-                          {CommandRole::Build, {"test \"$XORG_PREFIX\" = \"/usr\""}, false, ""}};
+                          {CommandRole::Build, {R"(test "$XORG_PREFIX" = "/usr")"}, false, ""}};
             exec_plan.nodes.emplace(node.node_id, node);
             exec_plan.execution_order = {node.node_id};
 

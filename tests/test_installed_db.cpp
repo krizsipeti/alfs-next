@@ -234,7 +234,7 @@ void test_executor_records_completed_packages(const fs::path &test_root)
     package.book = alfs::core::BookSource::BLFS;
     package.context = alfs::core::ExecContext::HostCrossUser;
     package.steps.push_back({alfs::core::CommandRole::Build,
-                             {"printf 'executor-demo\\n' > \"$LFS/executor-demo-installed\""},
+                             {R"(printf 'executor-demo\n' > "$LFS/executor-demo-installed")"},
                              false});
     plan.execution_order.push_back(package.node_id);
     plan.nodes.emplace(package.node_id, package);
