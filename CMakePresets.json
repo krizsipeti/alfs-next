@@ -1,0 +1,230 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "description": "Shared settings: one build tree per preset under build/. The generator is CMake's default unless CMAKE_GENERATOR is set (CI uses Ninja); the compiler is CC/CXX or the system default unless the preset names one.",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "relwithdebinfo",
+      "inherits": "base",
+      "displayName": "RelWithDebInfo",
+      "description": "The optimized baseline (CI: GCC 15 and GCC 16 RelWithDebInfo).",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
+      "name": "debug-asan-ubsan",
+      "inherits": "base",
+      "displayName": "Debug with ASan and UBSan",
+      "description": "Debug with AddressSanitizer and UndefinedBehaviorSanitizer on the C++ code and the executables; the preloaded C chown shim stays uninstrumented (CI: GCC 15 Debug ASan+UBSan).",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+      }
+    },
+    {
+      "name": "tsan",
+      "inherits": "base",
+      "displayName": "Debug with TSan",
+      "description": "Debug with ThreadSanitizer on the C++ code and the executables (CI: GCC 15 Debug TSan). Kernels with vm.mmap_rnd_bits above 28 need it lowered first.",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer"
+      }
+    },
+    {
+      "name": "clang",
+      "inherits": "base",
+      "displayName": "Clang RelWithDebInfo",
+      "description": "A second compiler family (CI: Clang 21 RelWithDebInfo). Give -DCMAKE_CXX_COMPILER=clang++-21 (and the C one) where clang is versioned only.",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++"
+      }
+    },
+    {
+      "name": "system-libs",
+      "inherits": "base",
+      "displayName": "RelWithDebInfo with the system libarchive and bwrap",
+      "description": "The distribution's libarchive and Bubblewrap instead of the bundled ones (CI: GCC 15 system libarchive and bwrap).",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "ALFS_BUNDLED_ARCHIVE": "OFF",
+        "ALFS_BUNDLED_BWRAP": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "relwithdebinfo",
+      "configurePreset": "relwithdebinfo"
+    },
+    {
+      "name": "debug-asan-ubsan",
+      "configurePreset": "debug-asan-ubsan"
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan"
+    },
+    {
+      "name": "clang",
+      "configurePreset": "clang"
+    },
+    {
+      "name": "system-libs",
+      "configurePreset": "system-libs"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 900
+      }
+    },
+    {
+      "name": "relwithdebinfo",
+      "inherits": "base",
+      "configurePreset": "relwithdebinfo"
+    },
+    {
+      "name": "debug-asan-ubsan",
+      "inherits": "base",
+      "configurePreset": "debug-asan-ubsan",
+      "environment": {
+        "UBSAN_OPTIONS": "print_stacktrace=1"
+      }
+    },
+    {
+      "name": "tsan",
+      "inherits": "base",
+      "configurePreset": "tsan",
+      "environment": {
+        "TSAN_OPTIONS": "second_deadlock_stack=1 report_thread_leaks=0"
+      },
+      "filter": {
+        "exclude": {
+          "name": "^(SandboxContainmentTest|OptionalFlagsTest|LogViewerTest)$"
+        }
+      },
+      "description": "report_thread_leaks=0: the sandbox launcher is a fork of the threaded test process that never execs, and its _exit() would report the parent's threads as leaked (exit status 66). Excluded: SandboxContainmentTest and OptionalFlagsTest time a stop request, which TSan's deferred signal delivery in that launcher delays past their limits; LogViewerTest times indexing 40 MB, too slow under TSan. The other presets run them."
+    },
+    {
+      "name": "clang",
+      "inherits": "base",
+      "configurePreset": "clang"
+    },
+    {
+      "name": "system-libs",
+      "inherits": "base",
+      "configurePreset": "system-libs"
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "relwithdebinfo",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "relwithdebinfo"
+        },
+        {
+          "type": "build",
+          "name": "relwithdebinfo"
+        },
+        {
+          "type": "test",
+          "name": "relwithdebinfo"
+        }
+      ]
+    },
+    {
+      "name": "debug-asan-ubsan",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "debug-asan-ubsan"
+        },
+        {
+          "type": "build",
+          "name": "debug-asan-ubsan"
+        },
+        {
+          "type": "test",
+          "name": "debug-asan-ubsan"
+        }
+      ]
+    },
+    {
+      "name": "tsan",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "tsan"
+        },
+        {
+          "type": "build",
+          "name": "tsan"
+        },
+        {
+          "type": "test",
+          "name": "tsan"
+        }
+      ]
+    },
+    {
+      "name": "clang",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "clang"
+        },
+        {
+          "type": "build",
+          "name": "clang"
+        },
+        {
+          "type": "test",
+          "name": "clang"
+        }
+      ]
+    },
+    {
+      "name": "system-libs",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "system-libs"
+        },
+        {
+          "type": "build",
+          "name": "system-libs"
+        },
+        {
+          "type": "test",
+          "name": "system-libs"
+        }
+      ]
+    }
+  ]
+}
