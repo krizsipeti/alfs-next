@@ -50,6 +50,15 @@ set(ALFS_ARCHIVE_COMMON_ARGS
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON
     -DBUILD_SHARED_LIBS=OFF
     -DBUILD_TESTING=OFF)
+# A compiler launcher such as ccache caches the bundled libraries too. It goes
+# through the initial cache, which keeps a launcher with arguments one list.
+set(ALFS_ARCHIVE_CACHE_ARGS "")
+foreach(language C CXX)
+    if(CMAKE_${language}_COMPILER_LAUNCHER)
+        list(APPEND ALFS_ARCHIVE_CACHE_ARGS
+             -DCMAKE_${language}_COMPILER_LAUNCHER:STRING=${CMAKE_${language}_COMPILER_LAUNCHER})
+    endif()
+endforeach()
 
 # zlib's CMakeLists renames zconf.h inside its source tree for out-of-source
 # builds, which would leave the submodule modified; build from a copy instead.
@@ -57,6 +66,7 @@ ExternalProject_Add(alfs_ext_zlib
     DOWNLOAD_COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${ALFS_ARCHIVE_SOURCES}/zlib ${CMAKE_BINARY_DIR}/third_party/zlib-src
     SOURCE_DIR ${CMAKE_BINARY_DIR}/third_party/zlib-src
+    CMAKE_CACHE_ARGS ${ALFS_ARCHIVE_CACHE_ARGS}
     CMAKE_ARGS ${ALFS_ARCHIVE_COMMON_ARGS}
         -DZLIB_BUILD_EXAMPLES=OFF
     BUILD_BYPRODUCTS ${ALFS_ARCHIVE_LIBDIR}/libz.a
@@ -65,6 +75,7 @@ ExternalProject_Add(alfs_ext_zlib
 
 ExternalProject_Add(alfs_ext_bzip2
     SOURCE_DIR ${PROJECT_SOURCE_DIR}/cmake/bzip2
+    CMAKE_CACHE_ARGS ${ALFS_ARCHIVE_CACHE_ARGS}
     CMAKE_ARGS ${ALFS_ARCHIVE_COMMON_ARGS}
         -DBZIP2_SOURCE_DIR=${ALFS_ARCHIVE_SOURCES}/bzip2
     BUILD_BYPRODUCTS ${ALFS_ARCHIVE_LIBDIR}/libbz2.a
@@ -73,6 +84,7 @@ ExternalProject_Add(alfs_ext_bzip2
 
 ExternalProject_Add(alfs_ext_xz
     SOURCE_DIR ${ALFS_ARCHIVE_SOURCES}/xz
+    CMAKE_CACHE_ARGS ${ALFS_ARCHIVE_CACHE_ARGS}
     CMAKE_ARGS ${ALFS_ARCHIVE_COMMON_ARGS}
         -DXZ_NLS=OFF
         -DXZ_DOC=OFF
@@ -90,6 +102,7 @@ ExternalProject_Add(alfs_ext_xz
 ExternalProject_Add(alfs_ext_zstd
     SOURCE_DIR ${ALFS_ARCHIVE_SOURCES}/zstd
     SOURCE_SUBDIR build/cmake
+    CMAKE_CACHE_ARGS ${ALFS_ARCHIVE_CACHE_ARGS}
     CMAKE_ARGS ${ALFS_ARCHIVE_COMMON_ARGS}
         -DZSTD_BUILD_STATIC=ON
         -DZSTD_BUILD_SHARED=OFF
@@ -105,6 +118,7 @@ ExternalProject_Add(alfs_ext_zstd
 ExternalProject_Add(alfs_ext_libarchive
     SOURCE_DIR ${ALFS_ARCHIVE_SOURCES}/libarchive
     DEPENDS alfs_ext_zlib alfs_ext_bzip2 alfs_ext_xz alfs_ext_zstd
+    CMAKE_CACHE_ARGS ${ALFS_ARCHIVE_CACHE_ARGS}
     CMAKE_ARGS ${ALFS_ARCHIVE_COMMON_ARGS}
         -DZLIB_ROOT=${ALFS_ARCHIVE_PREFIX}
         -DZLIB_INCLUDE_DIR=${ALFS_ARCHIVE_PREFIX}/include

@@ -3,7 +3,10 @@
 # .clang-tidy but the advisory function-size check) on the changed sources (on
 # all of them weekly and when started by hand). The tests start real sandboxes
 # (the bundled bwrap in unprivileged user namespaces) and build disk images, so
-# the runner needs the image tools and user namespaces allowed.
+# the runner needs the image tools and user namespaces allowed. Each build is
+# also installed and run from outside the source tree. CMakePresets.json has
+# the same configurations for local use. Actions are pinned to commits;
+# Dependabot (.github/dependabot.yml) proposes the updates.
 name: CI
 
 on:
@@ -28,7 +31,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No job pushes; keep the token out of .git/config.
+          persist-credentials: false
 
       - name: Check the formatting of src/, include/, and tests/
         # clang-format 21 is preinstalled on the runner image.
@@ -44,9 +50,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Check out with submodules
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          persist-credentials: false
           # The change set is computed against the base commit.
           fetch-depth: 0
 
@@ -57,7 +64,7 @@ jobs:
             cmake ninja-build libssl-dev libcurl4-openssl-dev libcrypt-dev
 
       - name: Set up ccache
-        uses: hendrikmuhs/ccache-action@v1.2
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: clang-tidy
           max-size: 500M
@@ -91,13 +98,15 @@ jobs:
     if: github.event_name != 'schedule'
     name: ${{ matrix.name }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    # TSan's Debug build and tests are the slowest.
+    timeout-minutes: ${{ matrix.tsan && 90 || 60 }}
     strategy:
       fail-fast: false
       matrix:
         include:
           # The runner's own compiler: the optimized baseline.
           - name: GCC 15 RelWithDebInfo
+            id: gcc15-relwithdebinfo
             cc: gcc-15
             cxx: g++-15
             packages: gcc-15 g++-15
@@ -106,13 +115,29 @@ jobs:
           # go to the C++ code and the executables only: the C chown shim is
           # preloaded into chroot processes, where no sanitizer runtime exists.
           - name: GCC 15 Debug ASan+UBSan
+            id: gcc15-debug-asan-ubsan
             cc: gcc-15
             cxx: g++-15
             packages: gcc-15 g++-15
             build_type: Debug
             sanitize: -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
+          # Debug with ThreadSanitizer: the build's worker threads, the download
+          # pool, and the menu's job runner. Same flag placement as ASan.
+          - name: GCC 15 Debug TSan
+            id: gcc15-debug-tsan
+            cc: gcc-15
+            cxx: g++-15
+            packages: gcc-15 g++-15
+            build_type: Debug
+            sanitize: -fsanitize=thread -fno-omit-frame-pointer
+            tsan: true
+            # Timing tests TSan makes miss their limits (the other jobs run them):
+            # two time a stop request, which TSan's deferred signal delivery in
+            # the forked sandbox launcher delays; one times indexing 40 MB.
+            ctest_exclude: ^(SandboxContainmentTest|OptionalFlagsTest|LogViewerTest)$
           # The newest GCC. Ubuntu 26.04 ships a GCC 16 snapshot (universe).
           - name: GCC 16 RelWithDebInfo
+            id: gcc16-relwithdebinfo
             cc: gcc-16
             cxx: g++-16
             packages: gcc-16 g++-16
@@ -120,16 +145,29 @@ jobs:
           # A second compiler family: other diagnostics, other bugs found.
           # Preinstalled on the runner image.
           - name: Clang 21 RelWithDebInfo
+            id: clang21-relwithdebinfo
             cc: clang-21
             cxx: clang++-21
             packages: ""
             build_type: RelWithDebInfo
+          # The distribution's libarchive and Bubblewrap instead of the bundled
+          # ones (ALFS_BUNDLED_ARCHIVE=OFF, ALFS_BUNDLED_BWRAP=OFF), as a
+          # packager would build it.
+          - name: GCC 15 system libarchive and bwrap
+            id: gcc15-system-libs
+            cc: gcc-15
+            cxx: g++-15
+            packages: gcc-15 g++-15 libarchive-dev bubblewrap
+            build_type: RelWithDebInfo
+            cmake_args: -DALFS_BUNDLED_ARCHIVE=OFF -DALFS_BUNDLED_BWRAP=OFF
+            system_libs: true
 
     steps:
       - name: Check out with submodules
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Install build dependencies and test tools
         run: |
@@ -141,15 +179,32 @@ jobs:
           ${{ matrix.cxx }} --version
 
       - name: Set up ccache
-        uses: hendrikmuhs/ccache-action@v1.2
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
-          key: ${{ matrix.cxx }}-${{ matrix.build_type }}-${{ matrix.sanitize != '' }}
+          key: ${{ matrix.id }}
           max-size: 500M
 
       - name: Allow unprivileged user namespaces
         # Ubuntu 23.10 and newer restrict them with AppArmor; the bundled bwrap
         # has no profile of its own (see README "Requirements").
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Unconfine the system bwrap
+        # Ubuntu's bwrap-userns-restrict profile runs everything /usr/bin/bwrap
+        # starts under unpriv_bwrap, which denies capabilities: root in a
+        # ChrootRoot step could not write a read-only file (SandboxContainmentTest).
+        # With the sysctl above the system bwrap needs no profile at all.
+        if: matrix.system_libs
+        run: |
+          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          fi
+
+      - name: Narrow the address-space randomization for ThreadSanitizer
+        # TSan's shadow memory layout fails ("unexpected memory mapping") with
+        # the 32 random mmap bits of newer kernels.
+        if: matrix.tsan
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
 
       - name: Configure
         run: >
@@ -161,6 +216,7 @@ jobs:
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           "-DCMAKE_CXX_FLAGS=${{ matrix.sanitize }}"
           "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.sanitize }}"
+          ${{ matrix.cmake_args }}
 
       - name: Build
         run: |
@@ -180,13 +236,44 @@ jobs:
       - name: Test
         env:
           UBSAN_OPTIONS: print_stacktrace=1
-        run: ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 900
+          # The sandbox launcher is a fork of the threaded test process that
+          # never execs; at its _exit() TSan would report the parent's threads
+          # as leaked and turn the package's exit status into 66.
+          TSAN_OPTIONS: second_deadlock_stack=1 report_thread_leaks=0
+          CTEST_EXCLUDE: ${{ matrix.ctest_exclude }}
+        run: >
+          ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 900
+          ${CTEST_EXCLUDE:+--exclude-regex "$CTEST_EXCLUDE"}
+
+      - name: Install and run outside the source tree
+        # The installed layout must work on its own: alfs-builder finds the
+        # chown shim and the bundled bwrap relative to itself (doctor reports
+        # where), and rules/*.toml are installed under share/alfs-next.
+        env:
+          SYSTEM_LIBS: ${{ matrix.system_libs }}
+        run: |
+          prefix="$RUNNER_TEMP/alfs-install"
+          cmake --install build --prefix "$prefix"
+          test -x "$prefix/bin/alfs-builder"
+          test -f "$prefix/libexec/alfs-next/libalfs_chown_shim.so"
+          for rules in rules/*.toml; do
+            cmp "$rules" "$prefix/share/alfs-next/$rules"
+          done
+          cd "$(mktemp -d)"
+          "$prefix/bin/alfs-builder" --help
+          # doctor's exit status reflects the host; only its lookups matter here.
+          "$prefix/bin/alfs-builder" doctor > doctor.txt 2>&1 || true
+          cat doctor.txt
+          grep -E "^ +OK +Ownership recorder .*$prefix/libexec/alfs-next/libalfs_chown_shim\.so$" doctor.txt
+          if [ "$SYSTEM_LIBS" != true ]; then
+            grep -E "^ +OK +Bubblewrap \[bundled\] .*$prefix/libexec/alfs-next/bwrap$" doctor.txt
+          fi
 
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-logs-${{ matrix.cxx }}-${{ matrix.build_type }}${{ matrix.sanitize != '' && '-sanitize' || '' }}
+          name: test-logs-${{ matrix.id }}
           path: |
             build.log
             build/Testing/Temporary/LastTest.log
