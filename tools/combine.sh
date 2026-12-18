@@ -1,20 +1,65 @@
 #!/usr/bin/env bash
+# Writes the text files of the alfs-next checkout into numbered snapshot files,
+# each with a GitHub link, for review tools that cannot read the repository.
+# See CONTRIBUTING.md ("Source snapshots for review tools") and --help.
 set -euo pipefail
 
 # ============================================================
-# Konfiguráció (környezeti változóból felülírható)
+# Configuration (environment variables override the defaults)
 # ============================================================
-GITHUB_OWNER="${GITHUB_OWNER:-krizsipeti}"
-GITHUB_REPO="${GITHUB_REPO:-alfs-next}"
+SCRIPT_NAME=$(basename "$0")
+
+# Output paths are relative to the caller's directory; the files are read
+# from the repository root.
+CALLER_DIR=$(pwd)
+REPO_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+
+# Prints "<owner> <repo>" of a GitHub remote URL (https, ssh, or scp-like
+# git@github.com:owner/repo.git), or nothing for another host.
+github_owner_repo() {
+    local url="$1" path
+    case "$url" in
+        git@github.com:*)           path="${url#git@github.com:}" ;;
+        ssh://git@github.com/*)     path="${url#ssh://git@github.com/}" ;;
+        https://github.com/*)       path="${url#https://github.com/}" ;;
+        http://github.com/*)        path="${url#http://github.com/}" ;;
+        *) return 0 ;;
+    esac
+    path="${path%.git}"
+    path="${path%/}"
+    case "$path" in
+        */*) printf '%s %s\n' "${path%%/*}" "${path#*/}" ;;
+    esac
+}
+
+ORIGIN_OWNER=""
+ORIGIN_REPO=""
+if origin_url=$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null); then
+    read -r ORIGIN_OWNER ORIGIN_REPO < <(github_owner_repo "$origin_url"; echo) || true
+fi
+
+GITHUB_OWNER="${GITHUB_OWNER:-${ORIGIN_OWNER:-OWNER}}"
+GITHUB_REPO="${GITHUB_REPO:-${ORIGIN_REPO:-alfs-next}}"
 GITHUB_BRANCH="${GITHUB_BRANCH:-main}"
 URL_FORMAT="${URL_FORMAT:-blob}"
 STRIP_COMMENTS="${STRIP_COMMENTS:-0}"
 
-SCRIPT_NAME=$(basename "$0")
+if [ "$GITHUB_OWNER" = "OWNER" ]; then
+    echo "WARNING: the origin remote is not on GitHub; set GITHUB_OWNER (and GITHUB_REPO)" \
+         "for working links." >&2
+fi
 
 # ============================================================
-# Segédfüggvények
+# Helpers
 # ============================================================
+
+# Makes an output path absolute against the caller's directory.
+absolute_output() {
+    case "$1" in
+        /*) printf '%s' "$1" ;;
+        *)  printf '%s/%s' "$CALLER_DIR" "$1" ;;
+    esac
+}
 
 is_text() {
     local mime
@@ -29,45 +74,101 @@ is_text() {
     esac
 }
 
-category_of() {
-    case "$1" in
-        .github/*|README.md)                                  echo "docs" ;;
-        src/core/*|include/alfs/core/*)                       echo "core" ;;
-        src/parser/*|include/alfs/parser/*)                   echo "parser" ;;
-        src/runner/*|include/alfs/runner/*)                   echo "runner" ;;
-        src/tui/*|include/alfs/tui/*)                         echo "tui" ;;
-        src/cli/*|src/main.cpp)                               echo "cli" ;;
-        rules/*|cmake/*|CMakeLists.txt|distro.example.toml)   echo "build" ;;
+# Modules: the directories of src/ that hold library or CLI code, in layer order
+# where known (core, parser, runner, tui, cli), then any new one.
+MODULES_CACHE=""
+modules() {
+    if [ -z "$MODULES_CACHE" ]; then
+        MODULES_CACHE=$(find_modules)
+    fi
+    printf '%s\n' "$MODULES_CACHE"
+}
 
-        tests/test_config.cpp|tests/test_plan_inputs.cpp|\
-        tests/test_value_setting.cpp|tests/test_accounts.cpp|\
-        tests/test_kernel_version.cpp)                        echo "tests-core" ;;
-        tests/test_book_refs.cpp|tests/test_book_order.cpp|\
-        tests/test_command_markup.cpp|tests/test_resolver.cpp|\
-        tests/test_blfs_overlay.cpp|tests/test_optional_flags.cpp) echo "tests-parser" ;;
-        tests/test_command_spec.cpp|tests/test_package_commands.cpp|\
-        tests/test_output_commands.cpp)                       echo "tests-cli" ;;
-        tests/test_tui_state.cpp|tests/test_report_views.cpp|\
-        tests/test_log_viewer.cpp|tests/test_workflow.cpp|\
-        tests/test_saved_defaults.cpp|tests/test_run_history.cpp|\
-        tests/test_menu_layout.cpp)                           echo "tests-tui" ;;
-        tests/test_host_resources.cpp|tests/test_build_tree_placement.cpp|\
-        tests/test_rootfs_deploy.cpp|tests/test_host_requirements.cpp|\
-        tests/test_bootstrap.cpp|tests/test_chroot_environment.hpp|\
-        tests/test_sandbox.cpp|tests/test_source_lifecycle.cpp|\
-        tests/test_resume.cpp|tests/test_status.cpp|\
-        tests/test_progress.cpp|tests/test_report.cpp|\
-        tests/test_manifest.cpp|tests/test_package_export.cpp|\
-        tests/test_prefetch.cpp|tests/test_image.cpp|\
-        tests/test_disk_image.cpp|tests/test_artifact.cpp|\
-        tests/test_archive_io.cpp|tests/test_host_tools.cpp|\
-        tests/test_installed_db.cpp|tests/test_kernel_firmware.cpp|\
-        tests/test_overlay_tracking.cpp|tests/test_chown_shim.cpp|\
-        tests/test_package_removal.cpp|tests/test_job_runner.cpp|\
-        tests/test_build_monitor.cpp)                         echo "tests-runner" ;;
-        tests/*)                                              echo "tests-other" ;;
-        *)                                                    echo "root" ;;
+find_modules() {
+    local known="core parser runner tui cli" dir name
+    local found=()
+    for dir in src/*/; do
+        [ -d "$dir" ] && found+=("$(basename "$dir")")
+    done
+    for name in $known; do
+        printf '%s\n' "${found[@]}" | grep -qx "$name" && printf '%s\n' "$name"
+    done
+    for name in "${found[@]}"; do
+        case " $known " in *" $name "*) ;; *) printf '%s\n' "$name" ;; esac
+    done
+}
+
+# Lists "<module> <key>" for every header and source of every module, where
+# <key> is the file name without extension, lowercased, without underscores
+# (ArchiveIO.hpp -> archiveio, chown_shim.c -> chownshim).
+module_file_keys() {
+    local module file key
+    for module in $(modules); do
+        for file in include/alfs/"$module"/* src/"$module"/*; do
+            [ -f "$file" ] || continue
+            key=$(basename -- "$file")
+            key="${key%%.*}"
+            key="${key//_/}"
+            printf '%s %s\n' "$module" "${key,,}"
+        done
+    done
+}
+
+# Module of a test file. By name first: tests/test_<name>.* belongs to the
+# module with a header or source of that name (test_shell_text.cpp ->
+# ShellText.hpp -> core), else to the one module whose file names contain it
+# (test_resolver.cpp -> DependencyResolver.hpp -> parser). Failing that, by the
+# headers it includes: the highest layer among its `#include "alfs/<module>/..."`
+# lines (a runner test includes core headers too).
+# Prints nothing when neither decides.
+test_module_of() {
+    local key module matches
+    key=$(basename -- "$1")
+    key="${key%%.*}"
+    key="${key#test_}"
+    key="${key//_/}"
+    key="${key,,}"
+    module=$(awk -v key="$key" '$2 == key { print $1; exit }' <<<"$MODULE_KEYS")
+    if [ -z "$module" ]; then
+        matches=$(awk -v key="$key" 'index($2, key) { print $1 }' <<<"$MODULE_KEYS" | sort -u)
+        [ "$(printf '%s' "$matches" | grep -c .)" -eq 1 ] && module="$matches"
+    fi
+    if [ -z "$module" ]; then
+        module=$(sed -n 's|^#include "alfs/\([a-z]*\)/.*|\1|p' "$1" |
+                 awk -v order="$(modules | paste -sd' ' -)" '
+                     BEGIN { n = split(order, names, " "); for (i = 1; i <= n; i++) rank[names[i]] = i }
+                     ($1 in rank) && rank[$1] > best { best = rank[$1]; top = $1 }
+                     END { if (top != "") print top }')
+    fi
+    printf '%s' "$module"
+}
+
+# Category of a repository-relative path.
+category_of() {
+    local rel="$1" module
+    case "$rel" in
+        tests/test_*)
+            module=$(test_module_of "$rel")
+            echo "tests-${module:-other}"; return ;;
+        tests/*)                                              echo "tests-other"; return ;;
+        .github/*|*.md)                                       echo "docs"; return ;;
+        rules/*|cmake/*|tools/*|CMakeLists.txt|distro.example.toml)
+                                                              echo "build"; return ;;
+        src/main.cpp)                                         echo "cli"; return ;;
+        src/*/*|include/alfs/*/*)
+            module="${rel#src/}"
+            module="${module#include/alfs/}"
+            echo "${module%%/*}"; return ;;
     esac
+    echo "root"
+}
+
+# Every category of this checkout, in output order.
+categories() {
+    local module
+    for module in $(modules); do printf '%s\n' "$module"; done
+    for module in $(modules); do printf 'tests-%s\n' "$module"; done
+    printf '%s\n' tests-other docs build root
 }
 
 comment_style_of() {
@@ -91,9 +192,9 @@ comment_style_of() {
     esac
 }
 
-# Fájlok listája. Git repóban a követett és a nem ignorált új fájlok, így a
-# .gitignore-ban szereplő kimenetek (distro.toml, build-plan*, rootfs, ...)
-# kimaradnak. Git nélkül find, a build kimenetek kihagyásával.
+# Lists the files. In a Git checkout: tracked files and new files Git does not
+# ignore, so outputs listed in .gitignore (distro.toml, build-plan*, rootfs, ...)
+# stay out. Without Git: find, skipping build outputs.
 run_find() {
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         git ls-files -z --cached --others --exclude-standard \
@@ -102,7 +203,7 @@ run_find() {
                       .*|*/.*) case "$f" in .github/*) ;; *) continue ;; esac ;;
                   esac
                   case "$f" in
-                      books/*|build/*|third_party/*|logs/*) continue ;;
+                      books/*|build/*|build-*/*|third_party/*|logs/*) continue ;;
                   esac
                   [ -f "$f" ] && [ ! -L "$f" ] || continue
                   printf './%s\0' "$f"
@@ -111,14 +212,15 @@ run_find() {
     fi
     find . \
         \( -type d ! -path . \( -name '.*' ! -name '.github' \
-                              -o -name books -o -name build -o -name 'cmake-build-*' \
+                              -o -name books -o -name build -o -name 'build-*' \
+                              -o -name 'cmake-build-*' \
                               -o -name third_party -o -name logs \
                               -o -name rootfs -o -name packages -o -name 'build-plan' \) \) -prune \
         -o -type f ! -name 'build-plan*.json' ! -name '*.lock' -print0
 }
 
-# Soha be nem gyűjtendő fájlok: a distro.toml jelszó-hash-eket tárolhat, a
-# kimenet és a szkript önmaga, valamint korábbi snapshotok és URL-listák.
+# Files never collected: distro.toml (it may hold password hashes), the output
+# and this script, and earlier snapshots and URL lists.
 is_excluded() {
     local f="$1" base first
     base=$(basename -- "$f")
@@ -139,6 +241,9 @@ is_excluded() {
     return 1
 }
 
+# Category of every collected file, by repository-relative path.
+declare -A CATEGORY=()
+
 collect_files() {
     FILES=()
     SKIPPED=()
@@ -146,6 +251,7 @@ collect_files() {
         is_excluded "$f" && continue
         if is_text "$f"; then
             FILES+=("$f")
+            CATEGORY["${f#./}"]=$(category_of "${f#./}")
         else
             SKIPPED+=("$f")
         fi
@@ -171,7 +277,7 @@ ensure_parent_dir() {
 }
 
 # ============================================================
-# Fájltörzs kibocsátása (komment + üres sor szűréssel)
+# File body (optionally without comments and blank lines)
 # ============================================================
 emit_file_body() {
     local f="$1"
@@ -268,7 +374,7 @@ emit_file_body() {
 }
 
 # ============================================================
-# Fejléc / lábléc / kibocsátás
+# Header, summary, and output
 # ============================================================
 
 write_header() {
@@ -300,7 +406,7 @@ write_header() {
     local f rel
     for f in "${FILES[@]}"; do
         rel="${f#./}"
-        if [ "$scope" != "full" ] && [ "$(category_of "$rel")" != "$scope" ]; then
+        if [ "$scope" != "full" ] && [ "${CATEGORY[$rel]}" != "$scope" ]; then
             continue
         fi
         printf '#   %-60s %s\n' "$rel" "$(url_for "$rel")"
@@ -331,7 +437,7 @@ emit_category() {
         write_header "$category"
         for f in "${FILES[@]}"; do
             local rel="${f#./}"
-            [ "$(category_of "$rel")" = "$category" ] || continue
+            [ "${CATEGORY[$rel]}" = "$category" ] || continue
             printf '\n=== FILE START: %s ===\n' "$rel"
             printf '# URL: %s\n' "$(url_for "$rel")"
             emit_file_body "$f"
@@ -357,7 +463,7 @@ emit_full() {
 }
 
 # ============================================================
-# Módok
+# Modes
 # ============================================================
 
 run_urls() {
@@ -380,9 +486,7 @@ run_split() {
     collect_files
 
     local cat out fc lc bc
-    for cat in core parser runner tui cli \
-               tests-core tests-parser tests-runner tests-tui tests-cli tests-other \
-               docs build root; do
+    for cat in $(categories); do
         out="${prefix}-${cat}.txt"
         emit_category "$cat" "$out"
         fc=$(grep -c '^=== FILE START:' "$out" || true)
@@ -436,36 +540,54 @@ run_full() {
     fi
 }
 
+list_categories() {
+    OUTPUT_NAME=""
+    collect_files
+    local cat f count
+    for cat in $(categories); do
+        count=0
+        for f in "${FILES[@]}"; do
+            [ "${CATEGORY[${f#./}]}" = "$cat" ] && count=$((count + 1))
+        done
+        printf '%-16s %s files\n' "$cat" "$count"
+    done
+}
+
 usage() {
+    local category_list
+    category_list=$(categories | paste -sd, - | sed 's/,/, /g')
     cat >&2 <<EOF
 Usage:
-  $0 [--no-comments] <output_file>                     Egybefüggő snapshot
-  $0 [--no-comments] --split <prefix>                  Modulonkénti fájlok + <prefix>-urls.txt
-  $0 [--no-comments] --only <category> <output_file>   Egy kategória kiírása
-  $0 --urls [output_file]                              Csak a GitHub URL-ek listája
-  $0 -h | --help                                       Ez a súgó
+  $0 [--no-comments] <output_file>                     One snapshot of every file
+  $0 [--no-comments] --split <prefix>                  One file per category + <prefix>-urls.txt
+  $0 [--no-comments] --only <category> <output_file>   One category
+  $0 --urls [output_file]                              Only the GitHub links
+  $0 --list-categories                                 The categories and their file counts
+  $0 -h | --help                                       This help
 
-Kapcsolók:
-  --no-comments   Teljes soros kommentek ÉS üres sorok kihagyása
-                  (a sorszámok az eredeti pozíciókat mutatják)
+Options:
+  --no-comments   Leave out full-line comments AND blank lines
+                  (line numbers stay those of the original file)
 
-Kategóriák (--only):
-  core, parser, runner, tui, cli,
-  tests-core, tests-parser, tests-runner, tests-tui, tests-cli, tests-other,
-  docs, build, root
+Categories (--only), derived from the directory layout and test file names:
+  $category_list
 
-Környezeti változók:
-  GITHUB_OWNER     (alapérték: krizsipeti)
-  GITHUB_REPO      (alapérték: alfs-next)
-  GITHUB_BRANCH    (alapérték: main)
-  URL_FORMAT       blob (alapérték) | raw
-  STRIP_COMMENTS   0 (alapérték) | 1  (ugyanaz, mint a --no-comments)
+Environment:
+  GITHUB_OWNER     (default: owner of the origin remote; now: $GITHUB_OWNER)
+  GITHUB_REPO      (default: repository of the origin remote; now: $GITHUB_REPO)
+  GITHUB_BRANCH    (default: main)
+  URL_FORMAT       blob (default) | raw
+  STRIP_COMMENTS   0 (default) | 1  (same as --no-comments)
 EOF
 }
 
 # ============================================================
 # main
 # ============================================================
+
+cd "$REPO_ROOT"
+MODULES_CACHE=$(find_modules)
+MODULE_KEYS=$(module_file_keys)
 
 if [ "${1:-}" = "--no-comments" ]; then
     STRIP_COMMENTS=1
@@ -475,18 +597,22 @@ fi
 case "${1:-}" in
     --urls)
         [ "$#" -le 2 ] || { usage; exit 1; }
-        run_urls "${2:-/dev/stdout}" ;;
+        if [ "$#" -eq 2 ]; then run_urls "$(absolute_output "$2")"; else run_urls; fi ;;
     --split)
         [ "$#" -eq 2 ] || { usage; exit 1; }
-        run_split "$2" ;;
+        run_split "$(absolute_output "$2")" ;;
     --only)
         [ "$#" -eq 3 ] || { usage; exit 1; }
-        run_only "$2" "$3" ;;
+        categories | grep -qx -- "$2" || { echo "Unknown category: $2" >&2; usage; exit 1; }
+        run_only "$2" "$(absolute_output "$3")" ;;
+    --list-categories)
+        [ "$#" -eq 1 ] || { usage; exit 1; }
+        list_categories ;;
     -h|--help)
         usage; exit 0 ;;
     "")
         usage; exit 1 ;;
     *)
         if [ "$#" -ne 1 ]; then usage; exit 1; fi
-        run_full "$1" ;;
+        run_full "$(absolute_output "$1")" ;;
 esac
