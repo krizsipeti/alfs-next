@@ -22,6 +22,7 @@ if(NOT ALFS_BUNDLED_ARCHIVE)
 endif()
 
 include(ExternalProject)
+find_package(Git QUIET)
 
 set(ALFS_ARCHIVE_SOURCES ${PROJECT_SOURCE_DIR}/third_party)
 foreach(dependency zlib bzip2 xz zstd libarchive)
@@ -33,6 +34,37 @@ foreach(dependency zlib bzip2 xz zstd libarchive)
             "--recursive', or configure with -DALFS_BUNDLED_ARCHIVE=OFF to use the "
             "system libarchive.")
     endif()
+endforeach()
+
+# ExternalProject runs its steps once and keeps their stamps: after a
+# submodule moves to another commit, an existing build tree would go on
+# linking the old library. Each submodule's commit goes into a file that
+# changes only with it (the download and configure steps depend on it), and
+# its HEAD becomes a configure dependency, so a checkout of another commit
+# re-runs CMake, then the steps. Outside a git checkout nothing is tracked.
+set(ALFS_ARCHIVE_REVISIONS ${CMAKE_BINARY_DIR}/third_party/revisions)
+foreach(dependency zlib bzip2 xz zstd libarchive)
+    set(revision "untracked")
+    if(GIT_FOUND)
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} -C ${ALFS_ARCHIVE_SOURCES}/${dependency}
+                    rev-parse HEAD --absolute-git-dir
+            OUTPUT_VARIABLE git_output
+            RESULT_VARIABLE git_result
+            ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(git_result EQUAL 0)
+            string(REPLACE "\n" ";" git_output "${git_output}")
+            list(GET git_output 0 revision)
+            list(GET git_output 1 git_directory)
+            if(EXISTS ${git_directory}/HEAD)
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                             ${git_directory}/HEAD)
+            endif()
+        endif()
+    endif()
+    # file(CONFIGURE) rewrites the file only when its content changes.
+    file(CONFIGURE OUTPUT ${ALFS_ARCHIVE_REVISIONS}/${dependency}.txt
+         CONTENT "${revision}\n")
 endforeach()
 
 set(ALFS_ARCHIVE_PREFIX ${CMAKE_BINARY_DIR}/third_party/archive)
@@ -162,6 +194,13 @@ ExternalProject_Add(alfs_ext_libarchive
     BUILD_BYPRODUCTS ${ALFS_ARCHIVE_LIBDIR}/libarchive.a
     UPDATE_COMMAND ""
     INSTALL_DIR ${ALFS_ARCHIVE_PREFIX})
+
+# Rebuild a bundled library when its submodule moves (see the revision files above).
+ExternalProject_Add_StepDependencies(alfs_ext_zlib download ${ALFS_ARCHIVE_REVISIONS}/zlib.txt)
+foreach(dependency zlib bzip2 xz zstd libarchive)
+    ExternalProject_Add_StepDependencies(alfs_ext_${dependency} configure
+                                         ${ALFS_ARCHIVE_REVISIONS}/${dependency}.txt)
+endforeach()
 
 target_include_directories(alfs_archive INTERFACE ${ALFS_ARCHIVE_PREFIX}/include)
 target_link_libraries(alfs_archive INTERFACE
