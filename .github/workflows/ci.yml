@@ -131,10 +131,9 @@ jobs:
             build_type: Debug
             sanitize: -fsanitize=thread -fno-omit-frame-pointer
             tsan: true
-            # Timing tests TSan makes miss their limits (the other jobs run them):
-            # two time a stop request, which TSan's deferred signal delivery in
-            # the forked sandbox launcher delays; one times indexing 40 MB.
-            ctest_exclude: ^(SandboxContainmentTest|OptionalFlagsTest|LogViewerTest)$
+            # Indexing 40 MB is too slow under TSan for its time limit (the
+            # other jobs run it).
+            ctest_exclude: ^LogViewerTest$
           # The newest GCC. Ubuntu 26.04 ships a GCC 16 snapshot (universe).
           - name: GCC 16 RelWithDebInfo
             id: gcc16-relwithdebinfo

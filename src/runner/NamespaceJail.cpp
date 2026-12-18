@@ -186,17 +186,6 @@ void reset_signals_for_sandbox() noexcept
     (void)::sigprocmask(SIG_SETMASK, &unblocked, nullptr);
 }
 
-/// @brief Set in the sandbox launcher when it is told to stop (`SIGINT` or `SIGTERM`).
-volatile std::sig_atomic_t launcher_stop_requested = 0;
-
-/// @brief Records a stop request in the sandbox launcher.
-/// @param signal_number Signal received (unused).
-/// @throws None. Async-signal-safe.
-extern "C" void handle_launcher_stop(int /*signal_number*/)
-{
-    launcher_stop_requested = 1;
-}
-
 /// @brief Kills every process that is currently a child of the calling process.
 ///
 /// @details After a stop, processes bwrap left behind are reparented to the
@@ -254,6 +243,13 @@ void kill_reparented_children() noexcept
 /// have armed its `--die-with-parent` yet, and the sandbox would then
 /// outlive the build.
 ///
+/// The launcher keeps `SIGINT`, `SIGTERM` and `SIGCHLD` blocked and takes
+/// them with `sigwaitinfo()` after reaping what has exited. A handler that
+/// sets a flag checked before a blocking `wait()` loses a signal that arrives
+/// between the check and the call: the stop then waited for the package to
+/// finish. A blocked signal stays pending until `sigwaitinfo()` takes it, so
+/// none is lost, also before bwrap is started.
+///
 /// @param argv Null-terminated bwrap argument vector.
 /// @param parent Process ID of alfs-next, taken before the fork.
 /// @throws None (does not return).
@@ -263,43 +259,64 @@ void kill_reparented_children() noexcept
     if (::prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || ::getppid() != parent ||
         ::prctl(PR_SET_CHILD_SUBREAPER, 1) != 0)
         _exit(126);
-    struct sigaction stop_action = {};
-    stop_action.sa_handler = handle_launcher_stop;
-    sigemptyset(&stop_action.sa_mask);
-    // No SA_RESTART: the signal must interrupt wait() below.
-    if (::sigaction(SIGINT, &stop_action, nullptr) != 0 ||
-        ::sigaction(SIGTERM, &stop_action, nullptr) != 0)
+    sigset_t awaited;
+    sigemptyset(&awaited);
+    sigaddset(&awaited, SIGINT);
+    sigaddset(&awaited, SIGTERM);
+    sigaddset(&awaited, SIGCHLD);
+    sigset_t unblocked;
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): the forked launcher has one thread.
+    if (::sigprocmask(SIG_BLOCK, &awaited, &unblocked) != 0)
         _exit(126);
     const pid_t sandbox = ::fork();
     if (sandbox < 0)
         _exit(126);
     if (sandbox == 0)
     {
-        // Caught handlers reset on execve; this only closes the gap before it.
-        (void)::signal(SIGINT, SIG_DFL);
-        (void)::signal(SIGTERM, SIG_DFL);
+        // A blocked signal mask survives execve: bwrap and the book commands
+        // get the launcher's original (empty) mask back.
+        // NOLINTNEXTLINE(concurrency-mt-unsafe): the forked child has one thread.
+        (void)::sigprocmask(SIG_SETMASK, &unblocked, nullptr);
         execvp(argv[0], argv);
         constexpr std::string_view kExecFailed = "bwrap: unable to execute the sandbox\n";
         (void)(::write(STDERR_FILENO, kExecFailed.data(), kExecFailed.size()) == 0);
         _exit(127);
     }
     int sandbox_status = 0;
+    bool stop_requested = false;
     bool sandbox_killed = false;
     while (true)
     {
-        if (launcher_stop_requested != 0 && !sandbox_killed)
+        // Reap everything that has exited; done once no child is left.
+        bool children_left = true;
+        while (true)
+        {
+            int status = 0;
+            const pid_t reaped = ::waitpid(-1, &status, WNOHANG);
+            if (reaped > 0)
+            {
+                if (reaped == sandbox)
+                    sandbox_status = status;
+                continue;
+            }
+            if (reaped < 0 && errno == EINTR)
+                continue;
+            children_left = reaped == 0;
+            break;
+        }
+        if (!children_left)
+            break;
+        if (stop_requested && !sandbox_killed)
         {
             (void)::kill(sandbox, SIGKILL);
             sandbox_killed = true;
         }
-        int status = 0;
-        const pid_t reaped = ::wait(&status);
-        if (reaped == sandbox)
-            sandbox_status = status;
-        if (reaped < 0 && errno != EINTR)
-            break;
         if (sandbox_killed)
             kill_reparented_children();
+        // Pending since the reaping above if anything happened meanwhile.
+        const int received = ::sigwaitinfo(&awaited, nullptr);
+        if (received == SIGINT || received == SIGTERM)
+            stop_requested = true;
     }
     if (WIFSIGNALED(sandbox_status))
     {
