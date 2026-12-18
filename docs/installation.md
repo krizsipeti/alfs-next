@@ -1,0 +1,203 @@
+# Installation: requirements, source, build, and test
+
+[Back to the README](../README.md)
+
+## Requirements
+
+Building alfs-next needs Linux, a C17 and C++20 compiler with C++20
+`std::format`: GCC 13 or newer, or Clang 17 or newer with libstdc++ 13 or
+libc++ 17. CMake checks this when it configures and stops with a clear message
+for an older compiler or standard library. CI tests GCC 15 and 16 and Clang 21
+and fails on any warning there; older compilers within the minimums build
+alfs-next but may warn. The other requirements are
+CMake 3.20 or newer, and the OpenSSL (libcrypto), libcurl, and libxcrypt
+(`crypt.h`, `libcrypt`; the menu hashes passwords with it) development files. FTXUI, pugixml, nlohmann/json, toml++, and CLI11 are bundled in
+`third_party/`, and so are libarchive 3.8.11, zlib 1.3.1, bzip2 1.0.8,
+xz/liblzma 5.8.5, and zstd 1.5.7: CMake builds them as static libraries (the first build takes a
+minute longer) and links them into `alfs-builder`. Unpacking sources and
+writing the rootfs archive, binary packages, and the initramfs all happen
+in-process, so the host needs no `tar`, `xz`, `gzip`, `bzip2`, or `zstd`
+program for alfs-next itself. `-DALFS_BUNDLED_ARCHIVE=OFF` uses the system
+libarchive instead (it must have built-in gzip, bzip2, xz, and zstd support;
+`doctor` checks that).
+All downloads (builds, `prefetch`, kernel firmware) go through the linked
+libcurl, and the rootless ownership recorder (`libalfs_chown_shim.so`, an
+`LD_PRELOAD` library that records `chown` calls of staged chroot steps) is
+built together with `alfs-builder`, so neither the `curl` program nor a C
+compiler is needed at run time. Inside the sandbox the recorder is preloaded
+from `/usr/lib/.alfs-chown-shim.so`, bound on an empty file that exists only
+while a step runs: host AppArmor profiles attach by path, so Ubuntu's
+profiles for `locale` and `hostname` also confine the target's programs of
+that name, and they may load libraries from `/usr/lib` but not from `/tmp`
+(where the recorder was before, which logged `ld.so: object ... cannot be
+preloaded` for every such call).
+
+At run time alfs-next uses these host programs; `alfs-builder doctor` checks
+them, their versions, and the kernel features (`--all` for every feature,
+`--feature image` etc. for one, `--live` for live mode, `--no-probe` to skip
+the test sandboxes). `build` and `add` run the core checks automatically
+before they change anything (`--skip-tool-check` skips them).
+
+`doctor` also reports the hardware a build gets: the processors it may use
+(affinity mask and cgroup `cpu.max` quota), the memory (`MemAvailable`, a
+cgroup `memory.max` limit, swap and zram), and for each `--path` directory
+(default `/mnt/lfs`, plus `/dev/shm`) the device kind (RAM, SSD, HDD, USB,
+network), file system, and free space. It warns about a file system without
+Unix owners and permissions (vfat, exFAT, NTFS), a read-only mount, and
+`noexec`:
+
+```sh
+./build/alfs-builder doctor --path /mnt/lfs --path /var/cache/alfs
+```
+
+With `--benchmark` it also measures how fast each of these directories takes
+the writes of a build (32 MiB flushed to the device, then 256 small files), so
+a slow USB stick or an old disk stands out before a build tree is placed on it:
+
+```text
+Storage speed (build writes):
+  /mnt/lfs: 24 MiB/s, 310 files/s (2.15 s)
+  /dev/shm: 1992 MiB/s, 74448 files/s (0.02 s)
+```
+
+| Feature | Program | Minimum | Why |
+| --- | --- | --- | --- |
+| core | Linux kernel | 4.9 | rootless sandbox (`bwrap --disable-userns`); unprivileged user namespaces must be allowed |
+| core | `bwrap` (Bubblewrap) | bundled 0.13.1, or 0.8.0 | build sandbox; alfs-next builds its own (see below), a system `bwrap` is used only with `-DALFS_BUNDLED_BWRAP=OFF` or `ALFS_BWRAP` |
+| core | libarchive (linked) | gzip, bzip2, xz, zstd built in | reported by `doctor` as "Archive library" |
+| core | `bash` | 3.2 | the book's host-requirement script, host-side build steps |
+| core (recommended) | `libalfs_chown_shim.so` | built with alfs-next | rootless ownership recorder, found next to `alfs-builder`, in `../libexec/alfs-next/`, or via `ALFS_CHOWN_SHIM`; without it staged files are owned by root |
+| overlay (recommended) | Linux kernel | 5.11 | overlay mounts in user namespaces |
+| overlay (recommended) | `bwrap` | 0.10.0 | `--overlay` for precise file tracking (snapshots otherwise); the bundled one has it |
+| fetch | `git` | 2.23 | cloning and updating the books |
+| image | `mkfs.ext4`, `debugfs` (e2fsprogs) | 1.43 | root filesystem (`mkfs.ext4 -d`) and its ownership |
+| image (recommended) | `grub-mkstandalone`, `grub-mkimage` (with the i386-pc `boot.img`) | 2.02 | EFI loader when the rootfs brings none; BIOS core image |
+| image (recommended) | `qemu-img` | any | qcow2 output |
+| live | `setpriv` (util-linux) | 2.24 | unprivileged steps on the running system |
+
+The LFS/MLFS host requirements of the books themselves (compiler, binutils,
+coreutils, `tar` and `xz` for the cross-toolchain chapters, and so on, and the
+book's own minimum kernel) are a separate check:
+`alfs-builder check --book lfs` runs the book's `version-check.sh`, and `build`
+runs it before the first package.
+
+Bubblewrap runs build commands in isolated mount, user, PID, IPC, UTS, and network
+namespaces. Host filesystems are read-only in host-cross-toolchain steps; only
+the selected target root filesystem is writable. Build commands run with
+umask 022, as the books set it for the `lfs` user, whatever the caller's
+umask is: a host login umask of 002 (Ubuntu, Fedora) would otherwise leave
+`/etc/passwd`, programs in `/usr/bin`, and `/boot` group-writable. Files
+alfs-next itself writes into the target during a build get the same umask.
+A rootfs built before this change can be checked with
+`find <rootfs> -xdev -perm -g+w ! -perm -o+w ! -type l`.
+
+Host-cross-toolchain steps start from an empty environment, like the `lfs`
+user's `.bash_profile` (`exec env -i`), and run the book's `.bashrc` of
+section 4.4 before their commands: `set +h`, `umask 022`, `LC_ALL=POSIX`, the
+target triples, and the book's `PATH` (`$LFS/tools/bin:/usr/bin`, with `/bin`
+only where it is not a symbolic link). `LFS` is the real rootfs path instead
+of `/mnt/lfs`, and `MAKEFLAGS` comes from `--jobs` instead of the appended
+`export MAKEFLAGS` line. MLFS sets `CONFIG_SITE` but leaves it out of its
+`export` line, so alfs-next exports it, as LFS does: unexported, `configure`
+would still read a host `/usr/share/config.site` (Fedora, openSUSE). A change
+to this environment changes the hash of every host-cross-toolchain package,
+so after the plan is generated again `build --resume` rebuilds them and,
+unless `--no-cascade` is given, everything that depends on them.
+
+Network access is disabled
+inside build steps, so sources must be available in the target `sources`
+directory before each package enters the sandbox. The exception are the
+packages whose book page says an Internet connection is needed for building
+(BLFS `&build-use-internet;`: rust, cargo-c, cbindgen, rust-bindgen, librsvg,
+glycin, wayfire, and others that download a bootstrap compiler or Rust crates
+while building): their steps share the host's network (`--share-net`), and
+chroot steps read the host's `/etc/resolv.conf` for DNS, bound into the
+sandbox without being written to the target. The build prints `[NET]` for
+such a package. Pages that need the Internet only for tests stay offline. The executor fetches and
+checksum-verifies each package's sources just in time; unchanged packages
+skipped by `--resume` do not restore or fetch their artifacts. This is stronger
+containment than `chroot`, but it is not equivalent to a virtual machine and
+cannot protect against kernel vulnerabilities.
+
+## Get the source
+
+Clone the project and initialize its vendored dependency submodules:
+
+```sh
+git clone --recurse-submodules https://github.com/krizsipeti/alfs-next.git
+cd alfs-next
+```
+
+If you already cloned without submodules:
+
+```sh
+git submodule update --init --recursive
+```
+
+The archive libraries are pinned submodules under `third_party/`:
+`libarchive` (v3.8.11), `zlib` (v1.3.1), `bzip2` (bzip2-1.0.8, from
+sourceware.org; it ships only a Makefile, so `cmake/bzip2/CMakeLists.txt`
+builds its library), `xz` (v5.8.5), and `zstd` (v1.5.7).
+When updating one, check its release notes and keep the versions in this
+README and in `cmake/BundledArchive.cmake` in sync.
+
+Bubblewrap is a pinned submodule too: `third_party/bubblewrap` (v0.13.1,
+https://github.com/containers/bubblewrap). `cmake/Bubblewrap.cmake` builds it
+as `libexec/alfs-next/bwrap`, so every installation has a Bubblewrap with
+`--disable-userns` and `--overlay` (precise file tracking) whatever the
+distribution ships. It is built without SELinux, and a small
+`<sys/capability.h>` with `cap_from_name()` (`cmake/bubblewrap/`) replaces the
+libcap development package. The bundled copy runs only unprivileged, in user
+namespaces: it is never installed set-user-ID, and a set-user-ID copy is
+ignored. `-DALFS_BUNDLED_BWRAP=OFF` uses the `bwrap` on `PATH` instead, and
+the `ALFS_BWRAP` environment variable forces a specific program. Unprivileged
+user namespaces must still be allowed by the kernel: on systems that restrict
+them with AppArmor (Ubuntu 23.10 and newer), the bundled `bwrap` needs an
+AppArmor profile that allows `userns`, because the distribution's profile
+covers only `/usr/bin/bwrap`; `alfs-builder doctor` reports this.
+
+## Build and test
+
+```sh
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Without an explicit `-DCMAKE_BUILD_TYPE`, an optimized `RelWithDebInfo` build
+is configured, because unoptimized builds parse the books several times slower.
+`alfs-builder --version` prints the `project()` version of `CMakeLists.txt`
+followed by `git describe --always --dirty` of the checkout it was built from
+(`0.1.0 (b419849-dirty)`); without Git, outside a checkout, or with
+`-DALFS_VERSION_FROM_GIT=OFF` it is the bare project version. The text is
+regenerated on every build into a single source file, so a new commit
+recompiles only that file. Programs run from the build directory (and the
+tests) read the shipped `rules/` from the source tree when the working
+directory has none; an installed `alfs-builder` uses only the installed copy.
+`-DALFS_SOURCE_TREE_RULES=OFF` turns that fallback off and keeps the source
+and build paths out of the binaries.
+GitHub Actions (`.github/workflows/ci.yml`) runs the same steps on every push to
+`main` and every pull request on Ubuntu 26.04: GCC 15 RelWithDebInfo, GCC 15
+Debug with AddressSanitizer and UndefinedBehaviorSanitizer, GCC 16
+RelWithDebInfo, and Clang 21 RelWithDebInfo, with unprivileged user namespaces
+allowed for the sandbox tests. A warning in `src/`, `include/`, or `tests/`
+fails the run, and so do a file that `clang-format` 21 would change and a
+clang-tidy finding in a changed source: every check of `.clang-tidy` is
+enforced except `readability-function-size`, which is advisory; every source
+is checked weekly. Run the same clang-tidy checks locally with
+`.github/scripts/clang-tidy.sh <build-dir> [<base-ref>]` on a build configured
+with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`.
+The CLI executable is `build/alfs-builder`, with the ownership recorder
+`build/libalfs_chown_shim.so` and the bundled `build/libexec/alfs-next/bwrap`
+next to it. `cmake --install build` installs `bin/alfs-builder`,
+`libexec/alfs-next/libalfs_chown_shim.so`, `libexec/alfs-next/bwrap`, the
+rule files as `share/alfs-next/rules/*.toml`, and `LICENSE`, `README.md`,
+`SECURITY.md`, `CONTRIBUTING.md`, and these `docs/*.md` pages in
+`share/doc/alfs-next/` under the install prefix (`--prefix`
+or `CMAKE_INSTALL_PREFIX`); keep them together when copying the program
+elsewhere. Display available commands and options
+with:
+
+```sh
+./build/alfs-builder --help
+```

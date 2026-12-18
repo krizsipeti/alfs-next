@@ -376,7 +376,9 @@ target_compile_options(alfs-builder PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS alfs-builder RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS alfs_chown_shim LIBRARY DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next)
 install(DIRECTORY rules DESTINATION ${CMAKE_INSTALL_DATADIR}/alfs-next)
-install(FILES LICENSE README.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES LICENSE README.md SECURITY.md CONTRIBUTING.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+# README.md links to docs/*.md; keep the relative links working in the installed copy.
+install(DIRECTORY docs DESTINATION ${CMAKE_INSTALL_DOCDIR} FILES_MATCHING PATTERN "*.md")
 
 # --- 7. Unit Tests ---
 option(BUILD_TESTS "Build unit tests" ON)
