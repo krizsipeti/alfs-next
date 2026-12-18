@@ -75,7 +75,7 @@ void ConfigMenu::Session::activate_package_entry(std::size_t book_index)
 {
     const int selected_index = browser_.selected_indexes[book_index];
     if (selected_index < 0 ||
-        selected_index >= static_cast<int>(browser_.menu_entries[book_index].size()))
+        std::cmp_greater_equal(selected_index, browser_.menu_entries[book_index].size()))
     {
         return;
     }
@@ -109,7 +109,7 @@ bool ConfigMenu::Session::toggle_package_entry(std::size_t book_index)
 {
     const int selected_index = browser_.selected_indexes[book_index];
     if (selected_index < 0 ||
-        selected_index >= static_cast<int>(browser_.menu_entries[book_index].size()))
+        std::cmp_greater_equal(selected_index, browser_.menu_entries[book_index].size()))
     {
         return true;
     }
@@ -282,7 +282,7 @@ Elements ConfigMenu::Session::inspector_lines(std::size_t book_index, int text_w
     Elements lines;
     const int selected_index = browser_.selected_indexes[book_index];
     if (selected_index < 0 ||
-        selected_index >= static_cast<int>(browser_.menu_entries[book_index].size()))
+        std::cmp_greater_equal(selected_index, browser_.menu_entries[book_index].size()))
     {
         lines.push_back(text("Select a folder or package to inspect.") | dim);
         return lines;

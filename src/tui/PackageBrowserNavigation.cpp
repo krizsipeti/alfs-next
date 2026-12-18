@@ -6,6 +6,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 #include "PackageBrowserStateDetail.hpp"
 
@@ -49,7 +50,8 @@ void PackageBrowserState::navigate_up(std::size_t book_index)
 bool PackageBrowserState::open_selected_folder(std::size_t book_index)
 {
     const int selected_index = selected_indexes[book_index];
-    if (selected_index < 0 || selected_index >= static_cast<int>(menu_entries[book_index].size()))
+    if (selected_index < 0 ||
+        std::cmp_greater_equal(selected_index, menu_entries[book_index].size()))
         return false;
     const PackageMenuEntry &entry =
         menu_entries[book_index][static_cast<std::size_t>(selected_index)];
@@ -75,7 +77,8 @@ std::size_t PackageBrowserState::set_folder_selected(std::size_t book_index, boo
         return 0;
 
     const int selected_index = selected_indexes[book_index];
-    if (selected_index < 0 || selected_index >= static_cast<int>(menu_entries[book_index].size()))
+    if (selected_index < 0 ||
+        std::cmp_greater_equal(selected_index, menu_entries[book_index].size()))
         return 0;
 
     const PackageMenuEntry &entry =
@@ -440,7 +443,7 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
             }
         }
     }
-    if (selected_indexes[book_index] >= static_cast<int>(display_labels[book_index].size()))
+    if (std::cmp_greater_equal(selected_indexes[book_index], display_labels[book_index].size()))
     {
         selected_indexes[book_index] =
             std::max(0, static_cast<int>(display_labels[book_index].size()) - 1);

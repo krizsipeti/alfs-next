@@ -243,9 +243,10 @@ bool ConfigMenu::Session::validate_build_settings(std::uint64_t &esp_size_mb)
         config_error_ = "ESP size must be a whole number of at least 33 MiB (FAT32 minimum).";
         return false;
     }
-    if (image_format_index_ < 0 || image_format_index_ >= static_cast<int>(image_formats_.size()) ||
+    if (image_format_index_ < 0 ||
+        std::cmp_greater_equal(image_format_index_, image_formats_.size()) ||
         image_boot_mode_index_ < 0 ||
-        image_boot_mode_index_ >= static_cast<int>(image_boot_modes_.size()))
+        std::cmp_greater_equal(image_boot_mode_index_, image_boot_modes_.size()))
     {
         config_error_ = "Disk image format or boot mode selection is invalid.";
         return false;
@@ -293,13 +294,13 @@ bool ConfigMenu::Session::validate_selection_settings(int &jobs)
             "Binary package export requires 'Track installed files per package' to be enabled.";
         return false;
     }
-    if (selected_mta_ < 0 || selected_mta_ >= static_cast<int>(mta_values_.size()))
+    if (selected_mta_ < 0 || std::cmp_greater_equal(selected_mta_, mta_values_.size()))
     {
         config_error_ = "MTA selection is invalid.";
         return false;
     }
     if (selected_optimization_preset_ < 0 ||
-        selected_optimization_preset_ >= static_cast<int>(optimization_preset_values_.size()))
+        std::cmp_greater_equal(selected_optimization_preset_, optimization_preset_values_.size()))
     {
         config_error_ = "Optimization preset selection is invalid.";
         return false;
@@ -383,7 +384,7 @@ bool ConfigMenu::Session::validate_system_settings(detail::ParsedNumbers &number
         return false;
     }
     if (selected_locale_set_ < 0 ||
-        selected_locale_set_ >= static_cast<int>(locale_set_values_.size()))
+        std::cmp_greater_equal(selected_locale_set_, locale_set_values_.size()))
     {
         config_error_ = "Locale set selection is invalid.";
         return false;

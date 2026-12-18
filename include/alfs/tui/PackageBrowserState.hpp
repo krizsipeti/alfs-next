@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -26,14 +27,14 @@ struct PackageMenuNode
     std::vector<std::size_t> package_indexes;
     /// @brief Package index when this folder is a grouped package (Xorg
     ///        Libraries, XCB Utilities, ...) whose members are listed inside.
-    std::size_t group_package_index = static_cast<std::size_t>(-1);
+    std::size_t group_package_index = std::numeric_limits<std::size_t>::max();
 
     /// @brief Tells whether the folder represents a grouped package.
     /// @return True for grouped-package folders.
     /// @throws None.
     [[nodiscard]] bool is_group() const
     {
-        return group_package_index != static_cast<std::size_t>(-1);
+        return group_package_index != std::numeric_limits<std::size_t>::max();
     }
 };
 

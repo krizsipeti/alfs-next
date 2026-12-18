@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "ConfigMenuDetail.hpp"
@@ -479,7 +480,7 @@ void ConfigMenu::Session::build_optimization_controls()
 void ConfigMenu::Session::apply_optimization_preset()
 {
     if (selected_optimization_preset_ < 0 ||
-        selected_optimization_preset_ >= static_cast<int>(optimization_preset_values_.size()) ||
+        std::cmp_greater_equal(selected_optimization_preset_, optimization_preset_values_.size()) ||
         optimization_preset_values_[static_cast<std::size_t>(selected_optimization_preset_)] ==
             "custom")
     {

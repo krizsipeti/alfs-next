@@ -148,7 +148,7 @@ std::vector<std::string> list_attributes(const std::filesystem::path &path)
     if (read <= 0)
         return {};
     std::vector<std::string> names;
-    for (std::size_t start = 0; start < static_cast<std::size_t>(read);)
+    for (std::size_t start = 0; std::cmp_less(start, read);)
     {
         const std::size_t end = buffer.find('\0', start);
         names.emplace_back(buffer.substr(start, end - start));

@@ -318,7 +318,7 @@ void JobRunner::spawn_child(std::array<int, 2> &out_pipe, std::array<int, 2> &er
         {
             count = ::read(error_pipe[0], &exec_error, sizeof exec_error);
         } while (count < 0 && errno == EINTR);
-        if (count == static_cast<ssize_t>(sizeof exec_error))
+        if (std::cmp_equal(count, sizeof exec_error))
         {
             while (::waitpid(child, nullptr, 0) < 0 && errno == EINTR)
             {

@@ -743,7 +743,7 @@ bool ConfigMenu::Session::open_details()
     const std::size_t book_index = static_cast<std::size_t>(active_book_);
     const int selected_index = browser_.selected_indexes[book_index];
     if (selected_index < 0 ||
-        selected_index >= static_cast<int>(browser_.menu_entries[book_index].size()))
+        std::cmp_greater_equal(selected_index, browser_.menu_entries[book_index].size()))
     {
         return false;
     }
@@ -815,7 +815,7 @@ bool ConfigMenu::Session::handle_browser_key(const Event &event)
     {
         const int selected_index = browser_.selected_indexes[book_index];
         if (selected_index >= 0 &&
-            selected_index < static_cast<int>(browser_.menu_entries[book_index].size()))
+            std::cmp_less(selected_index, browser_.menu_entries[book_index].size()))
         {
             const PackageMenuEntry &entry =
                 browser_.menu_entries[book_index][static_cast<std::size_t>(selected_index)];

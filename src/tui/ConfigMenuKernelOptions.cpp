@@ -3,6 +3,7 @@
 #include <ftxui/component/component.hpp>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ConfigMenuDetail.hpp"
@@ -50,7 +51,7 @@ void ConfigMenu::Session::refresh_kernel_options()
     {
         kernel_option_rows_.push_back(kernel_option_row(requirement));
     }
-    if (kernel_option_index_ >= static_cast<int>(kernel_option_rows_.size()))
+    if (std::cmp_greater_equal(kernel_option_index_, kernel_option_rows_.size()))
     {
         kernel_option_index_ = 0;
     }

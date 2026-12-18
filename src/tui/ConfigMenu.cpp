@@ -211,7 +211,7 @@ void ConfigMenu::Session::make_choice_selector(std::string title, std::string la
             selection_modal_apply_ = [this, label, values, display_values, on_selected,
                                       selected_index, display_text](int choice_index)
             {
-                if (choice_index < 0 || choice_index >= static_cast<int>(values.size()))
+                if (choice_index < 0 || std::cmp_greater_equal(choice_index, values.size()))
                 {
                     return;
                 }
