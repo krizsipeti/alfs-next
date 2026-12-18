@@ -43,21 +43,9 @@ using namespace alfs::core;
 
 namespace
 {
-using BookArtifactHelpers::normalize_name;
 using BookArtifactHelpers::trim_text;
-using CommandMarkup::expand_replaceable_placeholder;
-using CommandMarkup::installs_init_unit;
-using CommandMarkup::needs_running_system;
-using CommandMarkup::PlaceholderValues;
-using CommandMarkup::prompts_for_password;
-using CommandMarkup::screen_command_role;
-using CommandMarkup::skips_screen;
-using CommandMarkup::unresolved_placeholders;
-using CommandMarkup::user_placeholders;
-using CommandMarkup::writes_user_home;
 using DocBookXml::collect_text_recursive;
 using DocBookXml::expand_installation_xincludes;
-using DocBookXml::is_admonition_element;
 using DocBookXml::is_in_admonition;
 using DocBookXml::matches_revision;
 
