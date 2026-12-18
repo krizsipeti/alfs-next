@@ -27,10 +27,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
 {
+using alfs::test::require;
+
 namespace fs = std::filesystem;
 
 /// @brief Payload bytes of the source artifact fixture used by the same tests.
@@ -76,18 +79,6 @@ struct CliResult
     std::string stdout_text;
     std::string stderr_text;
 };
-
-/// @brief Throws when a test condition does not hold.
-///
-/// @param condition Condition that must be true.
-/// @param message Failure description echoed through the exception.
-/// @return None.
-/// @throws std::runtime_error If the condition is false.
-void require(bool condition, const char *message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
 
 /// @brief Writes exact bytes to a file, creating parent directories.
 ///
