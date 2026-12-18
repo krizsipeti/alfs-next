@@ -13,6 +13,35 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# --- 0a. Version ---
+# tool_version() is generated on every build from the project version and
+# `git describe --always --dirty` (tools/version.cmake) into one source file of
+# alfs_core; it is rewritten, and recompiled, only when the text changes.
+# ALFS_VERSION_FROM_GIT=OFF gives the bare project version (packaging).
+option(ALFS_VERSION_FROM_GIT "Add git describe output to the version when built from a checkout" ON)
+set(ALFS_GIT_FOR_VERSION "")
+if(ALFS_VERSION_FROM_GIT)
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        set(ALFS_GIT_FOR_VERSION "${GIT_EXECUTABLE}")
+    endif()
+endif()
+set(ALFS_VERSION_SOURCE "${CMAKE_BINARY_DIR}/generated/alfs/Version.cpp")
+set(ALFS_VERSION_COMMAND "${CMAKE_COMMAND}"
+    "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+    "-DTEMPLATE=${CMAKE_SOURCE_DIR}/src/core/Version.cpp.in"
+    "-DOUTPUT=${ALFS_VERSION_SOURCE}"
+    "-DPROJECT_VERSION=${PROJECT_VERSION}"
+    "-DGIT_EXECUTABLE=${ALFS_GIT_FOR_VERSION}"
+    -P "${CMAKE_SOURCE_DIR}/tools/version.cmake")
+# Once now, so the file exists for IDEs and the first build.
+execute_process(COMMAND ${ALFS_VERSION_COMMAND} COMMAND_ERROR_IS_FATAL ANY)
+add_custom_target(alfs_version
+    COMMAND ${ALFS_VERSION_COMMAND}
+    BYPRODUCTS "${ALFS_VERSION_SOURCE}"
+    COMMENT "Checking the alfs-next version"
+    VERBATIM)
+
 # --- 1. Vendored Dependencies ---
 add_subdirectory(third_party/pugixml EXCLUDE_FROM_ALL)
 
@@ -78,7 +107,9 @@ add_library(alfs_core STATIC
     src/core/Accounts.cpp
     src/core/KernelVersion.cpp
     src/core/KernelOptions.cpp
+    ${ALFS_VERSION_SOURCE}
 )
+add_dependencies(alfs_core alfs_version)
 target_include_directories(alfs_core PUBLIC include)
 # crypt.h may live outside the default include path (libxcrypt in its own prefix);
 # PUBLIC because the tests include it too.

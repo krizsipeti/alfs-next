@@ -1,5 +1,6 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/ErrnoText.hpp"
+#include "alfs/core/Version.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/PackageExporter.hpp"
@@ -285,6 +286,7 @@ void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &roo
     const fs::path staging_dir = staging_template;
     const fs::path metadata_path = staging_dir / "ALFS-BUILD.json";
     const nlohmann::json metadata = {{"schema_version", plan.schema_version},
+                                     {"tool_version", std::string(core::tool_version())},
                                      {"distribution", plan.distro_name},
                                      {"profile", plan.profile},
                                      {"target_arch", plan.target_arch},
