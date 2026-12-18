@@ -1,6 +1,8 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/Config.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/core/PlanInputs.hpp"
+#include "alfs/core/Subprocess.hpp"
 
 #include <cassert>
 #include <filesystem>
@@ -10,6 +12,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "TestTempDir.hpp"
@@ -163,18 +166,62 @@ void test_rules_location()
     std::filesystem::remove_all(directory);
 }
 
+/// @brief Option that makes this test program check the rules lookup of a copy outside the
+///        build tree (see test_rules_outside_build_tree).
+constexpr std::string_view kOutsideBuildTreeOption = "--outside-build-tree";
+
+/// @brief Run by the copy of this program outside the build tree: the shipped rules must not
+///        be taken from the source tree there.
+/// @return Zero when the source tree was not used.
+/// @throws None.
+int check_rules_outside_build_tree()
+{
+    const std::string located = alfs::core::locate_rules_file("rules/optional_flags.toml");
+    const bool from_source_tree =
+        alfs::core::is_same_or_below(alfs::core::normal_path(located), ALFS_TEST_SOURCE_DIR);
+    std::cout << located << '\n';
+    return from_source_tree ? 1 : 0;
+}
+
+/// @brief Checks that only a program in the build tree falls back to the source tree's rules.
+///
+/// @details This program finds the shipped rules from another working
+/// directory through that fallback (test_rules_location); a copy of it in a
+/// temporary directory, like an installed program, must not.
+///
+/// @throws std::filesystem::filesystem_error If the copy cannot be made.
+void test_rules_outside_build_tree()
+{
+    if (!ALFS_TEST_SOURCE_TREE_RULES)
+        return;
+    const alfs::test::TempDir directory("alfs-test-plan-inputs-installed");
+    std::filesystem::create_directories(directory.path() / "bin");
+    const std::filesystem::path copy = directory.path() / "bin" / "test_plan_inputs";
+    std::filesystem::copy_file(std::filesystem::read_symlink("/proc/self/exe"), copy);
+    alfs::core::SubprocessRequest request;
+    request.argv = {copy.string(), std::string(kOutsideBuildTreeOption)};
+    request.working_directory = directory.path();
+    const alfs::core::SubprocessResult result = alfs::core::run_subprocess(request);
+    assert(result.exit_code == 0 && "an installed program never reads the source tree's rules");
+}
+
 } // namespace
 
 /// @brief Verifies the plan input hashes and the plan freshness check.
 ///
+/// @param argc Number of arguments.
+/// @param argv `--outside-build-tree` when run as the copy of test_rules_outside_build_tree.
 /// @return Zero when all assertions pass.
 /// @throws None.
-int main()
+int main(int argc, char **argv)
 {
+    if (argc == 2 && argv[1] == kOutsideBuildTreeOption)
+        return check_rules_outside_build_tree();
     test_to_toml();
     test_hashes();
     test_freshness();
     test_rules_location();
+    test_rules_outside_build_tree();
     std::cout << "All plan input tests passed!\n";
     return 0;
 }

@@ -1,0 +1,119 @@
+# Contributing to alfs-next
+
+Thank you for helping. This page is the short version of the project's rules;
+the binding details are in [`.github/copilot-instructions.md`](.github/copilot-instructions.md)
+and [`.github/instructions/`](.github/instructions/), which apply to human
+contributors as much as to coding assistants.
+
+## Get the source and build
+
+```sh
+git clone --recurse-submodules https://github.com/krizsipeti/alfs-next.git
+cd alfs-next
+cmake -S . -B build                 # RelWithDebInfo unless you choose otherwise
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+You need GCC 13 or newer or Clang 17 or newer (CI uses GCC 15 and 16 and
+Clang 21), CMake 3.20 or newer, and the OpenSSL, libcurl, and libxcrypt
+development files; see [docs/installation.md](docs/installation.md). The
+libraries in `third_party/` are pinned submodules: never change them in this
+repository. There are no CMake presets; use separate build directories for
+other configurations, for example:
+
+```sh
+cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug \
+      -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined" \
+      -DCMAKE_C_FLAGS="-fsanitize=address,undefined"
+cmake -S . -B build-clang -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+```
+
+Useful CMake options: `-DBUILD_TESTS=OFF` skips the tests,
+`-DALFS_BUNDLED_ARCHIVE=OFF` and `-DALFS_BUNDLED_BWRAP=OFF` use the system
+libarchive and `bwrap`, and `-DALFS_SOURCE_TREE_RULES=OFF` keeps the source
+tree path out of the binaries (see
+[docs/configuration.md](docs/configuration.md#generate-the-plan)).
+
+## Tests
+
+Every new feature and every regression fix gets a test in `tests/`,
+registered in `tests/CMakeLists.txt`, and listed in the test inventory of
+[`.github/instructions/tests.instructions.md`](.github/instructions/tests.instructions.md).
+Tests run offline, inside temporary directories from `tests/TestTempDir.hpp`,
+and leave nothing behind. The sandbox tests need unprivileged user namespaces;
+`./build/alfs-builder doctor` tells whether the host allows them. Run one test
+with `ctest --test-dir build -R <name> --output-on-failure`.
+
+## Formatting and static analysis
+
+CI fails on any compiler warning in `src/`, `include/`, or `tests/`, on a file
+`clang-format` 21 would change, and on a clang-tidy finding:
+
+```sh
+clang-format-21 -i <changed .cpp/.hpp/.c files>
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+.github/scripts/clang-tidy.sh build origin/main   # only the files changed since main
+```
+
+`.clang-format` and `.clang-tidy` are the source of truth for layout and
+naming. A `NOLINT` names its check and says why.
+
+## Coding standards in short
+
+- C++20 with standard library and POSIX APIs only, no compiler extensions;
+  C17 only for the `LD_PRELOAD` shim
+  ([C++](.github/instructions/cpp-coding-standard.instructions.md),
+  [C](.github/instructions/c-coding-standard.instructions.md)).
+- Layers are separate static libraries, `core` <- `parser` <- `runner` <-
+  `tui`/`cli`; a layer never includes a layer above it.
+- Every new or changed function, class, and non-trivial struct has an English
+  Doxygen comment (`/// @brief`, `@param`, `@return`, `@throws`).
+- Subcommand options are described once, in `src/core/CommandCatalog.cpp`
+  (`CommandSpec`), and both the CLI and the menu use that description.
+- Child processes go through `core::run_subprocess`; state files through
+  `core::write_file_atomically`; files in a target through the root-confined
+  helpers of `alfs/core/SafeFile.hpp`.
+- Module-specific rules: [parser](.github/instructions/parser.instructions.md),
+  [runner](.github/instructions/runner.instructions.md),
+  [menu and configuration](.github/instructions/tui-config.instructions.md),
+  and the task guides in [`.github/skills/`](.github/skills/).
+- Keep the documentation in step: `README.md` and `docs/*.md` for users,
+  the instruction files for the design.
+
+## Commits and pull requests
+
+Write commit messages in English. The subject is imperative and says what the
+change does for the user, without a trailing period ("Keep deploy off mounted
+file systems and unmounted targets"); the body explains why, what was wrong
+before, and how it was tested, wrapped at about 72 columns. Keep each commit
+one logical change that builds and passes the tests. Pull requests go to
+`main`; CI must pass.
+
+Security problems are not reported in public issues; see
+[SECURITY.md](SECURITY.md).
+
+## Source snapshots for review tools
+
+`tools/combine.sh` writes the tracked text files of the checkout into one
+numbered snapshot, or one per module, with a GitHub link for each file, for
+pasting into review tools that cannot read the repository:
+
+```sh
+tools/combine.sh snapshot.txt                  # everything in one file
+tools/combine.sh --split out/alfs              # out/alfs-core.txt, ...-tests-runner.txt, ...
+tools/combine.sh --only runner runner.txt      # one category
+tools/combine.sh --list-categories             # the categories of this checkout
+tools/combine.sh --urls                        # only the GitHub links
+```
+
+`--no-comments` drops full-line comments and blank lines (line numbers stay
+those of the file). The categories come from the directory layout
+(`src/<module>`, `include/alfs/<module>`), and a test belongs to the module
+that has a header or source matching its name (`tests/test_shell_text.cpp` ->
+`ShellText.hpp` -> `tests-core`), or else to the highest layer whose headers
+it includes (`tests/test_sandbox.cpp` -> `tests-runner`); new modules and
+tests need no change to the script. The links point at the GitHub repository of
+the `origin` remote; `GITHUB_OWNER`, `GITHUB_REPO`, `GITHUB_BRANCH`, and
+`URL_FORMAT=raw` override them. `distro.toml` (which may hold password
+hashes) is never included.

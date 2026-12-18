@@ -1,5 +1,7 @@
 #include "alfs/runner/EventStream.hpp"
 
+#include "alfs/core/Version.hpp"
+
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -149,7 +151,8 @@ void EventStream::started(std::string_view command, const std::vector<std::strin
     emit({{"event", "started"},
           {"command", std::string(command)},
           {"argv", argv},
-          {"pid", static_cast<long>(::getpid())}});
+          {"pid", static_cast<long>(::getpid())},
+          {"version", std::string(core::tool_version())}});
 }
 
 void EventStream::message(std::string_view level, std::string_view text)

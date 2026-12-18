@@ -2,6 +2,7 @@
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
 #include "alfs/core/Config.hpp"
+#include "alfs/core/Version.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/HostTools.hpp"
 #include "alfs/tui/CommandForm.hpp"
@@ -430,6 +431,7 @@ void test_cli_events()
     }
     assert(parsed.size() >= 3);
     assert(parsed.front()["event"] == "started" && parsed.front()["command"] == "doctor");
+    assert(parsed.front()["version"] == std::string(alfs::core::tool_version()));
     assert(parsed[1]["event"] == "step" && parsed[1]["id"].get<std::string>().starts_with("core/"));
     assert(parsed.back()["event"] == "finished");
     assert(parsed.back()["exit_code"] == WEXITSTATUS(status));
@@ -444,6 +446,19 @@ void test_cli_events()
     const int bad_feature_status = std::system(bad_feature.c_str());
     assert(WIFEXITED(bad_feature_status) && WEXITSTATUS(bad_feature_status) != 0);
     std::filesystem::remove_all(directory);
+}
+
+/// @brief Checks that `alfs-builder --version` prints the version without a subcommand.
+/// @throws None.
+void test_cli_version()
+{
+    const std::string version(alfs::core::tool_version());
+    assert(!version.empty());
+    std::string output;
+    assert(run_captured(std::string(ALFS_BUILDER_PATH) + " --version", output) == 0);
+    assert(output == "alfs-builder " + version + "\n");
+    // Before the subcommand only: after it, --version is not an option of the subcommand.
+    assert(run_captured(std::string(ALFS_BUILDER_PATH) + " doctor --version", output) != 0);
 }
 
 /// @brief Runs `alfs-builder fetch` against a local repository and checks its step events.
@@ -509,6 +524,7 @@ int main()
     test_build_and_add_config_defaults();
     test_form();
     test_cli_events();
+    test_cli_version();
     test_fetch_events();
     std::cout << "All command spec tests passed!\n";
     return 0;

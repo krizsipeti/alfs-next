@@ -13,6 +13,73 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# --- 0. Toolchain Minimums ---
+# The code uses C++20 std::format (GCC 13, Clang 17), and the C shim is C17.
+# CI tests GCC 15 and 16 and Clang 21; older compilers within the minimums
+# build alfs-next but may warn. Fail here, not in the middle of the build.
+set(ALFS_MIN_GCC_VERSION 13)
+set(ALFS_MIN_CLANG_VERSION 17)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+   CMAKE_CXX_COMPILER_VERSION VERSION_LESS ALFS_MIN_GCC_VERSION)
+    message(FATAL_ERROR
+        "alfs-next needs GCC ${ALFS_MIN_GCC_VERSION} or newer (C++20 <format>); "
+        "found ${CMAKE_CXX_COMPILER_VERSION} at ${CMAKE_CXX_COMPILER}. "
+        "Choose another compiler with -DCMAKE_CXX_COMPILER=... in a new build directory.")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND
+       CMAKE_CXX_COMPILER_VERSION VERSION_LESS ALFS_MIN_CLANG_VERSION)
+    message(FATAL_ERROR
+        "alfs-next needs Clang ${ALFS_MIN_CLANG_VERSION} or newer (C++20 <format>); "
+        "found ${CMAKE_CXX_COMPILER_VERSION} at ${CMAKE_CXX_COMPILER}. "
+        "Choose another compiler with -DCMAKE_CXX_COMPILER=... in a new build directory.")
+endif()
+# A new enough Clang may still use an old libstdc++ without <format>.
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_FLAGS "-std=c++20")
+check_cxx_source_compiles([=[
+#include <format>
+#include <string>
+int main()
+{
+    const std::string text = std::format("{}", 1);
+    return text.size() == 1 ? 0 : 1;
+}
+]=] ALFS_HAVE_STD_FORMAT)
+unset(CMAKE_REQUIRED_FLAGS)
+if(NOT ALFS_HAVE_STD_FORMAT)
+    message(FATAL_ERROR
+        "The C++ standard library of ${CMAKE_CXX_COMPILER} has no C++20 std::format. "
+        "alfs-next needs libstdc++ 13 (GCC 13) or libc++ 17 or newer.")
+endif()
+
+# --- 0a. Version ---
+# tool_version() is generated on every build from the project version and
+# `git describe --always --dirty` (tools/version.cmake) into one source file of
+# alfs_core; it is rewritten, and recompiled, only when the text changes.
+# ALFS_VERSION_FROM_GIT=OFF gives the bare project version (packaging).
+option(ALFS_VERSION_FROM_GIT "Add git describe output to the version when built from a checkout" ON)
+set(ALFS_GIT_FOR_VERSION "")
+if(ALFS_VERSION_FROM_GIT)
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        set(ALFS_GIT_FOR_VERSION "${GIT_EXECUTABLE}")
+    endif()
+endif()
+set(ALFS_VERSION_SOURCE "${CMAKE_BINARY_DIR}/generated/alfs/Version.cpp")
+set(ALFS_VERSION_COMMAND "${CMAKE_COMMAND}"
+    "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+    "-DTEMPLATE=${CMAKE_SOURCE_DIR}/src/core/Version.cpp.in"
+    "-DOUTPUT=${ALFS_VERSION_SOURCE}"
+    "-DPROJECT_VERSION=${PROJECT_VERSION}"
+    "-DGIT_EXECUTABLE=${ALFS_GIT_FOR_VERSION}"
+    -P "${CMAKE_SOURCE_DIR}/tools/version.cmake")
+# Once now, so the file exists for IDEs and the first build.
+execute_process(COMMAND ${ALFS_VERSION_COMMAND} COMMAND_ERROR_IS_FATAL ANY)
+add_custom_target(alfs_version
+    COMMAND ${ALFS_VERSION_COMMAND}
+    BYPRODUCTS "${ALFS_VERSION_SOURCE}"
+    COMMENT "Checking the alfs-next version"
+    VERBATIM)
+
 # --- 1. Vendored Dependencies ---
 add_subdirectory(third_party/pugixml EXCLUDE_FROM_ALL)
 
@@ -78,7 +145,9 @@ add_library(alfs_core STATIC
     src/core/Accounts.cpp
     src/core/KernelVersion.cpp
     src/core/KernelOptions.cpp
+    ${ALFS_VERSION_SOURCE}
 )
+add_dependencies(alfs_core alfs_version)
 target_include_directories(alfs_core PUBLIC include)
 # crypt.h may live outside the default include path (libxcrypt in its own prefix);
 # PUBLIC because the tests include it too.
@@ -95,8 +164,18 @@ target_link_libraries(alfs_core
 target_compile_options(alfs_core PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(alfs_core PRIVATE
     # Where locate_rules_file() looks for rules/*.toml outside the working directory.
-    ALFS_DATA_DIR="${CMAKE_INSTALL_FULL_DATADIR}/alfs-next"
-    ALFS_SOURCE_TREE_DIR="${CMAKE_SOURCE_DIR}")
+    ALFS_DATA_DIR="${CMAKE_INSTALL_FULL_DATADIR}/alfs-next")
+# Programs run from this build tree (alfs-builder, the tests) also find the
+# rules in the source tree, wherever the build directory is. An installed
+# program never does, so a packaging mistake (rules not installed) shows up;
+# OFF also keeps the source and build paths out of the binaries.
+option(ALFS_SOURCE_TREE_RULES
+    "Let programs run from the build tree read rules/ from the source tree" ON)
+if(ALFS_SOURCE_TREE_RULES)
+    target_compile_definitions(alfs_core PRIVATE
+        ALFS_SOURCE_TREE_DIR="${CMAKE_SOURCE_DIR}"
+        ALFS_BINARY_TREE_DIR="${CMAKE_BINARY_DIR}")
+endif()
 
 add_library(alfs_parser STATIC
     src/parser/EntityResolver.cpp
@@ -297,11 +376,17 @@ target_compile_options(alfs-builder PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS alfs-builder RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS alfs_chown_shim LIBRARY DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next)
 install(DIRECTORY rules DESTINATION ${CMAKE_INSTALL_DATADIR}/alfs-next)
-install(FILES LICENSE README.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES LICENSE README.md SECURITY.md CONTRIBUTING.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+# README.md links to docs/*.md; keep the relative links working in the installed copy.
+install(DIRECTORY docs DESTINATION ${CMAKE_INSTALL_DOCDIR} FILES_MATCHING PATTERN "*.md")
 
 # --- 7. Unit Tests ---
 option(BUILD_TESTS "Build unit tests" ON)
 if(BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+    # test_plan_inputs checks the source-tree rules fallback when it is built in.
+    target_compile_definitions(test_plan_inputs PRIVATE
+        ALFS_TEST_SOURCE_TREE_RULES=$<BOOL:${ALFS_SOURCE_TREE_RULES}>
+        ALFS_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 endif()

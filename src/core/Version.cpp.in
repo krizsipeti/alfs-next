@@ -1,0 +1,12 @@
+// Generated from src/core/Version.cpp.in by tools/version.cmake; do not edit.
+#include "alfs/core/Version.hpp"
+
+namespace alfs::core
+{
+
+std::string_view tool_version() noexcept
+{
+    return "@ALFS_VERSION_STRING@";
+}
+
+} // namespace alfs::core

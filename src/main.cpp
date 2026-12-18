@@ -1,3 +1,5 @@
+#include "alfs/core/Version.hpp"
+
 #include <CLI/CLI.hpp>
 
 #include <exception>
@@ -23,6 +25,9 @@ int main(int argc, char **argv)
     {
         CLI::App app{"alfs-next: Modern Unified LFS/MLFS/BLFS/GLFS/SLFS Builder"};
         app.set_help_flag("-h,--help", "Print this help message and exit");
+        // Handled while parsing, like --help, so it needs no subcommand.
+        app.set_version_flag("--version", "alfs-builder " + std::string(alfs::core::tool_version()),
+                             "Print the alfs-next version and exit");
         app.require_subcommand(1);
         const std::shared_ptr<std::string> events_target = alfs::cli::register_events_option(app);
         const std::vector<alfs::cli::Command> commands = alfs::cli::register_commands(app);

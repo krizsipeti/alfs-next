@@ -3,10 +3,13 @@
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/core/Version.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <array>
 #include <cassert>
@@ -15,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -380,6 +384,11 @@ int main()
 
     assert(Executor(build_opts).execute_plan(plan));
     assert(fs::exists(exec_pkgs / "lfs-hello_2.12_amd64.deb"));
+    // The rootfs archive names the alfs-next version that built it.
+    const std::optional<std::string> build_info =
+        alfs::runner::read_archive_member(build_opts.output_file, "ALFS-BUILD.json");
+    assert(build_info && nlohmann::json::parse(*build_info)["tool_version"] ==
+                             std::string(alfs::core::tool_version()));
 
     const fs::path pack_out = exec_root / "pack-out";
     const CmdResult pack_res =

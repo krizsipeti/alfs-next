@@ -69,7 +69,8 @@ public:
     /// @throws None. A failed write closes the stream.
     void emit(nlohmann::json event);
 
-    /// @brief Writes `started`: the subcommand and its full argument vector.
+    /// @brief Writes `started`: the subcommand, its full argument vector, and the alfs-next
+    ///        version (`core::tool_version()`).
     /// @param command Subcommand name.
     /// @param argv Program and arguments as given.
     /// @throws None.
