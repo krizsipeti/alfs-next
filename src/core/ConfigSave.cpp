@@ -182,6 +182,33 @@ toml::table image_table(const DistroConfig &cfg)
                        {"kernel_cmdline", cfg.image_kernel_cmdline}};
 }
 
+/// @brief Reads the process umask without changing it.
+///
+/// @details `umask(0)` followed by `umask(mask)` would briefly set a umask of
+/// 0 for the whole process, and the menu runs other threads that create files
+/// meanwhile. The kernel reports the umask in `/proc/self/status`.
+///
+/// @return The umask, or 022 when it cannot be read.
+/// @throws None.
+mode_t current_umask() noexcept
+{
+    try
+    {
+        std::ifstream status("/proc/self/status");
+        std::string line;
+        while (std::getline(status, line))
+        {
+            if (line.starts_with("Umask:"))
+                return static_cast<mode_t>(std::stoul(line.substr(6), nullptr, 8) & 0777U);
+        }
+    }
+    catch (...)
+    {
+        return 022; // Unreadable: the common default.
+    }
+    return 022;
+}
+
 /// @brief Replaces a configuration file with new text in one step.
 ///
 /// @details The text goes to a temporary file next to the destination
@@ -208,11 +235,7 @@ void write_config_file_atomically(const std::string &path, std::string_view text
     else if (existed)
         mode = old_info.st_mode & 07777U;
     else
-    {
-        const mode_t mask = ::umask(0);
-        ::umask(mask);
-        mode = 0666U & ~mask;
-    }
+        mode = 0666U & ~current_umask();
     const std::filesystem::path directory =
         destination.has_parent_path() ? destination.parent_path() : std::filesystem::path(".");
     std::string temporary =

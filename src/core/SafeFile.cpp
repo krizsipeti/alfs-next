@@ -1,6 +1,7 @@
 #include "alfs/core/SafeFile.hpp"
 
 #include "alfs/core/ErrnoText.hpp"
+#include "alfs/core/Paths.hpp"
 
 #include <array>
 #include <atomic>
@@ -47,18 +48,6 @@ namespace
 {
 /// @brief Set once openat2() turned out to be unavailable.
 std::atomic<bool> openat2_unavailable{false};
-
-/// @brief Normalizes a path and drops a trailing separator.
-/// @param path Path to normalize.
-/// @return Lexically normal path without a trailing `/` (except `/` itself).
-/// @throws std::bad_alloc If memory runs out.
-std::filesystem::path trimmed(const std::filesystem::path &path)
-{
-    std::filesystem::path normal = path.lexically_normal();
-    if (!normal.has_filename() && normal.has_relative_path())
-        normal = normal.parent_path();
-    return normal;
-}
 
 /// @brief Splits a relative path into its names.
 /// @param relative Path below a root; `/` and `.` parts are skipped.
@@ -216,7 +205,7 @@ Location locate(const std::filesystem::path &path, const std::filesystem::path &
     Location location;
     if (root.empty())
     {
-        const std::filesystem::path file = trimmed(path);
+        const std::filesystem::path file = normal_path(path);
         location.name = file.filename().string();
         if (location.name.empty() || location.name == "." || location.name == "..")
             throw std::runtime_error("Not a file path: " + path.string());
@@ -235,8 +224,8 @@ Location locate(const std::filesystem::path &path, const std::filesystem::path &
         location.directory = FileDescriptor(fd);
         return location;
     }
-    const std::filesystem::path base = trimmed(root);
-    const std::filesystem::path relative = trimmed(path).lexically_relative(base);
+    const std::filesystem::path base = normal_path(root);
+    const std::filesystem::path relative = normal_path(path).lexically_relative(base);
     if (relative.empty() || relative == "." || *relative.begin() == "..")
         throw std::runtime_error("Path " + path.string() + " is not below " + root.string());
     std::vector<std::string> names = names_of(relative);
