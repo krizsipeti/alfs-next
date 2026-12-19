@@ -33,11 +33,12 @@ These are trusted as much as a shell script you run yourself:
   malicious book can make every package build do anything the sandbox allows.
 - **The build plan** (`build-plan/`). It holds the exact commands that run.
   In particular, the plan embeds the book's `version-check.sh`, which `build`
-  and `check` run against the host's own tools: it runs in a Bubblewrap
-  sandbox that sees the host read-only and has no network, as the user who
-  started alfs-next, in a temporary directory. It can still read whatever
-  that user can read. Never build a plan you did not create yourself or
-  review.
+  runs against the host's own tools (`check` runs the one in the book
+  checkout the same way): it runs in a Bubblewrap sandbox that sees the host
+  read-only and has no network, as the user who started alfs-next, in a
+  temporary directory; there is no way to run it outside that sandbox. It can
+  still read whatever that user can read. Never build a plan you did not
+  create yourself or review.
 - **`distro.toml`, `rules/*.toml`, and `alfs-versions.lock`.** They choose
   packages, sources, mirrors, configure flags, kernel versions, and the
   account settings written to the target. `distro.toml` may hold password

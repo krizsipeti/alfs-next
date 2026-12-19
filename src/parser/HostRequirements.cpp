@@ -86,6 +86,16 @@ std::string read_version_check_script(const std::filesystem::path &book_root)
     return script_text;
 }
 
+/// @brief Writes the script into a temporary directory and runs it there in Bubblewrap.
+///
+/// @details The sandbox sees the host read-only, has no network, its own /dev,
+/// /proc, and /tmp, and only @p working_directory writable.
+///
+/// @param script Script text.
+/// @param working_directory Temporary directory for the script and its output.
+/// @param bubblewrap Bubblewrap program.
+/// @return Exit code, output, and whether the host passed.
+/// @throws std::runtime_error If the script cannot be written or the sandbox cannot be started.
 HostRequirementsResult execute_script(const std::string &script,
                                       const std::filesystem::path &working_directory,
                                       const std::filesystem::path &bubblewrap)
@@ -96,40 +106,39 @@ HostRequirementsResult execute_script(const std::string &script,
         if (!output)
             throw std::runtime_error("Unable to write the temporary version-check.sh script.");
         output << script;
+        output.close();
         if (!output)
             throw std::runtime_error("Unable to finish writing version-check.sh.");
     }
 
+    const std::string work = working_directory.string();
     core::SubprocessRequest request;
-    if (bubblewrap.empty())
-        request.argv = {"bash", script_path.string()};
-    else
-    {
-        const std::string work = working_directory.string();
-        request.argv = {bubblewrap.string(),
-                        "--unshare-all",
-                        "--die-with-parent",
-                        "--new-session",
-                        "--ro-bind",
-                        "/",
-                        "/",
-                        "--dev",
-                        "/dev",
-                        "--proc",
-                        "/proc",
-                        "--tmpfs",
-                        "/tmp",
-                        "--bind",
-                        work,
-                        work,
-                        "--chdir",
-                        work,
-                        "--",
-                        "/bin/bash",
-                        script_path.string()};
-    }
+    request.argv = {bubblewrap.string(),
+                    "--unshare-all",
+                    "--die-with-parent",
+                    "--new-session",
+                    "--ro-bind",
+                    "/",
+                    "/",
+                    "--dev",
+                    "/dev",
+                    "--proc",
+                    "/proc",
+                    "--tmpfs",
+                    "/tmp",
+                    "--bind",
+                    work,
+                    work,
+                    "--chdir",
+                    work,
+                    "--",
+                    "/bin/bash",
+                    script_path.string()};
     request.working_directory = working_directory;
     const core::SubprocessResult run = core::run_subprocess(request);
+    if (!run.start_error.empty())
+        throw std::runtime_error("Cannot start the host requirements sandbox (" +
+                                 bubblewrap.string() + "): " + run.start_error);
     HostRequirementsResult result;
     result.output = run.output;
     result.exit_code = run.exit_code;
@@ -139,11 +148,6 @@ HostRequirementsResult execute_script(const std::string &script,
 }
 } // namespace
 
-HostRequirementsResult HostRequirements::run(const std::filesystem::path &book_root)
-{
-    return run_script(extract_script(book_root));
-}
-
 std::string HostRequirements::extract_script(const std::filesystem::path &book_root)
 {
     return read_version_check_script(book_root);
@@ -152,6 +156,10 @@ std::string HostRequirements::extract_script(const std::filesystem::path &book_r
 HostRequirementsResult HostRequirements::run_script(const std::string &script,
                                                     const std::filesystem::path &bubblewrap)
 {
+    // There is no unsandboxed way: the script comes from a plan or a book checkout.
+    if (bubblewrap.empty())
+        throw std::invalid_argument(
+            "version-check.sh runs only in a Bubblewrap sandbox, and no bwrap was given.");
     if (!script.starts_with("#!/bin/bash") || script.find("ver_check") == std::string::npos)
         throw std::runtime_error(
             "Build plan does not contain a recognized version-check.sh script.");

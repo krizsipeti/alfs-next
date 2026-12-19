@@ -27,6 +27,7 @@ add_test(NAME CommandMarkupTest COMMAND test_command_markup)
 
 add_executable(test_host_requirements test_host_requirements.cpp)
 target_link_libraries(test_host_requirements PRIVATE alfs_runner)
+target_compile_definitions(test_host_requirements PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_test(NAME HostRequirementsTest COMMAND test_host_requirements)
 
 add_executable(test_bootstrap test_bootstrap.cpp)

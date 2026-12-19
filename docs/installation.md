@@ -79,7 +79,9 @@ The LFS/MLFS host requirements of the books themselves (compiler, binutils,
 coreutils, `tar` and `xz` for the cross-toolchain chapters, and so on, and the
 book's own minimum kernel) are a separate check:
 `alfs-builder check --book lfs` runs the book's `version-check.sh`, and `build`
-runs it before the first package.
+runs it before the first package. Both run it in a Bubblewrap sandbox that sees
+the host read-only and has no network, so `check` needs the same unprivileged
+user namespaces as a build.
 
 Bubblewrap runs build commands in isolated mount, user, PID, IPC, UTS, and network
 namespaces. Host filesystems are read-only in host-cross-toolchain steps; only

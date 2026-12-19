@@ -291,8 +291,10 @@ The plan embeds the exact `version-check.sh` script from the profile's LFS or
 MLFS Host System Requirements section, so the build machine does not need the
 same book checkout. Build execution starts with that check; a nonzero script
 exit or any reported `ERROR:` or `FATAL:` stops the build before package
-commands run. The script runs in a temporary directory to keep its compiler
-output, including `a.out`, out of the project and caller's working directory.
+commands run. The script runs in a Bubblewrap sandbox that sees the host
+read-only and has no network (also under `check`), in a temporary directory
+that keeps its compiler output, including `a.out`, out of the project and
+caller's working directory.
 Plans created before the host-check script was embedded must be regenerated
 before they can be built.
 
