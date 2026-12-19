@@ -317,9 +317,11 @@ struct DistroConfig
 
     /// @brief Saves the current settings as TOML and synchronizes the legacy test flag.
     ///
-    /// @details The file is replaced atomically (temporary file, fsync,
-    /// rename; through a symbolic link its target is replaced). With a password
-    /// hash in `accounts` it gets mode 0600, otherwise it keeps its mode.
+    /// @details The file is replaced atomically through `write_file_atomically`
+    /// (temporary file, fsync, rename, fsync of the directory; through a
+    /// symbolic link its target is replaced). With a password hash in
+    /// `accounts` or a package password in `replaceables` it gets mode 0600
+    /// from the start, otherwise it keeps its mode.
     ///
     /// @param path Destination path for the configuration file.
     /// @throws std::runtime_error If test_level is invalid or the file cannot be written; the

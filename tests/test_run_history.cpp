@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -88,25 +89,51 @@ void test_history_file()
     require(alfs::tui::load_run_history(directory).front().started_ms == 5000,
             "a record with bytes that are not UTF-8 is kept");
 
+    // The history gets a random temporary name: a link planted at the fixed name an
+    // older writer used (history.jsonl.tmp) is not written through.
+    const std::filesystem::path victim = directory / "victim";
+    std::ofstream(victim) << "victim\n";
+    std::filesystem::create_symlink(victim, directory / "history.jsonl.tmp");
+    alfs::tui::RunRecord linked;
+    linked.command = "plan";
+    linked.started_ms = 5500;
+    alfs::tui::append_run_record(directory, linked, 3);
+    std::ifstream victim_input(victim);
+    const std::string victim_text{std::istreambuf_iterator<char>(victim_input), {}};
+    require(victim_text == "victim\n" &&
+                std::filesystem::is_regular_file(
+                    std::filesystem::symlink_status(directory / "history.jsonl")) &&
+                alfs::tui::load_run_history(directory).front().started_ms == 5500,
+            "a link at the old temporary name is left alone");
+    std::filesystem::remove(directory / "history.jsonl.tmp");
+    std::filesystem::remove(victim);
+
     // A history that cannot be written leaves the old one whole and keeps the logs it names.
-    const auto before = alfs::tui::load_run_history(directory);
-    std::filesystem::create_directory(directory / "history.jsonl.tmp"); // blocks the temporary
-    alfs::tui::RunRecord blocked;
-    blocked.command = "plan";
-    blocked.started_ms = 6000;
-    bool threw = false;
-    try
+    // Root writes into a read-only directory anyway, so only another user can check this.
+    if (::geteuid() != 0)
     {
-        alfs::tui::append_run_record(directory, blocked, 1);
+        const auto before = alfs::tui::load_run_history(directory);
+        std::filesystem::permissions(directory, std::filesystem::perms::owner_read |
+                                                    std::filesystem::perms::owner_exec);
+        alfs::tui::RunRecord blocked;
+        blocked.command = "plan";
+        blocked.started_ms = 6000;
+        bool threw = false;
+        try
+        {
+            alfs::tui::append_run_record(directory, blocked, 1);
+        }
+        catch (const std::exception &)
+        {
+            threw = true;
+        }
+        std::filesystem::permissions(directory, std::filesystem::perms::owner_all);
+        const auto after = alfs::tui::load_run_history(directory);
+        require(threw && after.size() == before.size() &&
+                    after.front().started_ms == before.front().started_ms &&
+                    std::filesystem::exists(directory / before.back().log),
+                "a failed write keeps the old history and its logs");
     }
-    catch (const std::exception &)
-    {
-        threw = true;
-    }
-    const auto after = alfs::tui::load_run_history(directory);
-    require(threw && after.size() == before.size() &&
-                std::filesystem::exists(directory / before.back().log),
-            "a failed write keeps the old history and its logs");
     std::filesystem::remove_all(directory);
 }
 

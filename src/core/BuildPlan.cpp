@@ -33,6 +33,11 @@ std::string sanitize_node_id(const std::string &node_id)
 
 /// @brief Writes a JSON object to a file.
 ///
+/// @details Written in place, not through `core::write_file_atomically`: a plan
+/// is many files that `plan` can always write again, and flushing each node file
+/// to disk would slow down large plans for no gain. A partly written plan fails
+/// to load instead of building something else.
+///
 /// @param path Full path to the JSON file.
 /// @param value JSON object to write.
 /// @throws std::runtime_error If the file cannot be opened or written.
@@ -44,6 +49,8 @@ void write_json_file(const std::filesystem::path &path, const nlohmann::json &va
         throw std::runtime_error("Cannot write build plan file: " + path.string());
     }
     output << value.dump(2) << '\n';
+    // The last buffered bytes reach the file only here: a full disk shows up at close().
+    output.close();
     if (!output)
     {
         throw std::runtime_error("Failed while writing build plan file: " + path.string());

@@ -81,9 +81,10 @@ void from_json(const nlohmann::json &json, RunRecord &record);
 /// @param directory History directory; created when missing.
 /// @param record Run to add.
 /// @param keep Number of runs kept.
-/// @details The history is written to a temporary file and renamed over the old one only
-/// when it was written whole; text that is not UTF-8 is stored with U+FFFD replacements.
-/// @throws std::filesystem::filesystem_error If the directory cannot be created or renamed.
+/// @details The history replaces the old one in one durable step
+/// (`core::write_file_atomically`), so a failed write keeps the old file and the logs it
+/// names; text that is not UTF-8 is stored with U+FFFD replacements.
+/// @throws std::filesystem::filesystem_error If the directory cannot be created.
 /// @throws std::runtime_error If the history cannot be written; the old file stays.
 void append_run_record(const std::filesystem::path &directory, const RunRecord &record,
                        std::size_t keep = 200);

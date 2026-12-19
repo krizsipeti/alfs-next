@@ -56,9 +56,11 @@ void merge_saved_defaults(SavedDefaults &saved, const CommandForm &form,
                           const std::vector<DefaultChange> &changes);
 
 /// @brief Writes the saved defaults.
+/// @details The file is replaced in one durable step (`core::write_file_atomically`).
 /// @param directory History directory; created when missing.
 /// @param saved Values to write.
 /// @throws std::filesystem::filesystem_error If the directory cannot be created.
+/// @throws std::runtime_error If the file cannot be written; the old file then stays.
 void save_saved_defaults(const std::filesystem::path &directory, const SavedDefaults &saved);
 
 } // namespace alfs::tui

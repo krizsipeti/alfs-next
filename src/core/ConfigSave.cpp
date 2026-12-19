@@ -1,32 +1,31 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/Config.hpp"
-#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/KernelVersion.hpp"
 #include "alfs/core/PlaceholderRules.hpp"
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/core/SystemConfig.hpp"
 
 #include <toml++/toml.hpp>
 
 #include <algorithm>
 #include <cctype>
-#include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
-#include <sys/stat.h>
-#include <unistd.h>
+#include <sys/types.h>
 
 #include "ConfigDetail.hpp"
 
@@ -182,101 +181,28 @@ toml::table image_table(const DistroConfig &cfg)
                        {"kernel_cmdline", cfg.image_kernel_cmdline}};
 }
 
-/// @brief Reads the process umask without changing it.
+/// @brief Replaces a configuration file with new text in one durable step.
 ///
-/// @details `umask(0)` followed by `umask(mask)` would briefly set a umask of
-/// 0 for the whole process, and the menu runs other threads that create files
-/// meanwhile. The kernel reports the umask in `/proc/self/status`.
-///
-/// @return The umask, or 022 when it cannot be read.
-/// @throws None.
-mode_t current_umask() noexcept
-{
-    try
-    {
-        std::ifstream status("/proc/self/status");
-        std::string line;
-        while (std::getline(status, line))
-        {
-            if (line.starts_with("Umask:"))
-                return static_cast<mode_t>(std::stoul(line.substr(6), nullptr, 8) & 0777U);
-        }
-    }
-    catch (...)
-    {
-        return 022; // Unreadable: the common default.
-    }
-    return 022;
-}
-
-/// @brief Replaces a configuration file with new text in one step.
-///
-/// @details The text goes to a temporary file next to the destination
-/// (through a symbolic link, next to its target), is flushed to disk, and is
-/// renamed over the old file, so a full disk or a crash leaves the old file
-/// intact instead of a truncated one. A file holding password hashes gets mode
-/// 0600; any other keeps the old file's mode, or 0666 less the umask when new.
+/// @details A symbolic link stays and its target gets the text.
+/// `core::write_file_atomically` writes a temporary file next to it, flushes
+/// it, renames it over the old file, and flushes the directory, so a full
+/// disk or a crash leaves the old file or the new one, never a truncated one.
+/// A file holding secrets gets mode 0600 from its creation on; any other
+/// keeps the old file's mode, or 0666 less the umask when new.
 ///
 /// @param path Destination file.
 /// @param text Complete new contents.
-/// @param secret Whether the text holds password hashes.
-/// @throws std::runtime_error If any step fails; the old file is then unchanged.
+/// @param secret Whether the text holds password hashes or package passwords.
+/// @throws std::filesystem::filesystem_error If a symbolic link at @p path cannot be resolved.
+/// @throws std::runtime_error If any other step fails; the old file is then unchanged.
 void write_config_file_atomically(const std::string &path, std::string_view text, bool secret)
 {
     std::filesystem::path destination(path);
     std::error_code error;
     if (std::filesystem::is_symlink(destination, error))
         destination = std::filesystem::weakly_canonical(destination);
-    struct stat old_info{};
-    const bool existed = ::stat(destination.c_str(), &old_info) == 0;
-    mode_t mode = 0;
-    if (secret)
-        mode = 0600;
-    else if (existed)
-        mode = old_info.st_mode & 07777U;
-    else
-        mode = 0666U & ~current_umask();
-    const std::filesystem::path directory =
-        destination.has_parent_path() ? destination.parent_path() : std::filesystem::path(".");
-    std::string temporary =
-        (directory / ("." + destination.filename().string() + ".XXXXXX")).string();
-    const int descriptor = ::mkstemp(temporary.data());
-    if (descriptor < 0)
-        throw std::runtime_error("Cannot open config file for writing: " + path + ": " +
-                                 errno_text(errno));
-    const auto fail = [&](const std::string &what, int code)
-    {
-        ::close(descriptor);
-        ::unlink(temporary.c_str());
-        throw std::runtime_error(what + " " + path + ": " + errno_text(code));
-    };
-    // mkstemp creates the file with mode 0600, so nothing is exposed meanwhile.
-    if (::fchmod(descriptor, mode) != 0)
-        fail("Cannot set the mode of config file", errno);
-    std::size_t written = 0;
-    while (written < text.size())
-    {
-        const ssize_t count = ::write(descriptor, text.data() + written, text.size() - written);
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count <= 0)
-            fail("Cannot write config file", count < 0 ? errno : EIO);
-        written += static_cast<std::size_t>(count);
-    }
-    if (::fsync(descriptor) != 0)
-        fail("Cannot flush config file", errno);
-    if (::close(descriptor) != 0)
-    {
-        const int code = errno;
-        ::unlink(temporary.c_str());
-        throw std::runtime_error("Cannot write config file " + path + ": " + errno_text(code));
-    }
-    if (::rename(temporary.c_str(), destination.c_str()) != 0)
-    {
-        const int code = errno;
-        ::unlink(temporary.c_str());
-        throw std::runtime_error("Cannot replace config file " + path + ": " + errno_text(code));
-    }
+    write_file_atomically(destination, text, {},
+                          secret ? std::optional<mode_t>(0600) : std::nullopt);
 }
 } // namespace
 

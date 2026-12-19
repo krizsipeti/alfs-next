@@ -179,6 +179,27 @@ void test_regenerated_plan_skips_unchanged_nodes()
     require_status(resumed.second, "SKIP", "test:second");
 }
 
+/// @brief Checks that a plan file the disk cannot take is an error, not a truncated file.
+void test_plan_write_failure_reported()
+{
+    const TemporaryDirectory temporary;
+    const auto plan_directory = temporary.path / "build-plan";
+    std::filesystem::create_directories(plan_directory);
+    // A small manifest stays in the stream's buffer until the file is closed:
+    // the full disk must be noticed there too.
+    std::filesystem::create_symlink("/dev/full", plan_directory / "manifest.json");
+    bool failed = false;
+    try
+    {
+        alfs::core::save_build_plan(alfs::core::BuildPlan{}, plan_directory);
+    }
+    catch (const std::runtime_error &)
+    {
+        failed = true;
+    }
+    require(failed, "A plan file that cannot be written must fail the save");
+}
+
 /// @brief Checks rebuilding a changed package and inserting a new plan node.
 void test_changed_and_inserted_nodes_rebuild_correctly()
 {
@@ -658,6 +679,7 @@ void test_mistyped_checkpoint_fields_rebuild()
 int main()
 {
     test_regenerated_plan_skips_unchanged_nodes();
+    test_plan_write_failure_reported();
     test_changed_and_inserted_nodes_rebuild_correctly();
     test_cascade_can_be_disabled();
     test_resume_skips_missing_source_artifacts();

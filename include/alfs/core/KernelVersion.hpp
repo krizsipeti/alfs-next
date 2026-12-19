@@ -95,9 +95,10 @@ struct KernelLock
 [[nodiscard]] std::optional<KernelLock> read_kernel_lock(const std::filesystem::path &path);
 
 /// @brief Writes the kernel entry of a version lock file, keeping its other entries.
+/// @details The file is replaced in one durable step (`core::write_file_atomically`).
 /// @param path Lock file.
 /// @param lock Entry to store.
-/// @throws std::runtime_error If the file cannot be written.
+/// @throws std::runtime_error If the file cannot be written; the old file then stays.
 void write_kernel_lock(const std::filesystem::path &path, const KernelLock &lock);
 
 /// @brief Returns the lock entry that matches the configured kernel request.

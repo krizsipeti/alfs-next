@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
@@ -184,6 +185,21 @@ void test_lock_file()
     std::ifstream input(lock_path);
     const std::string text((std::istreambuf_iterator<char>(input)), {});
     assert(text.find("\"keep\": true") != std::string::npos);
+
+    // The lock gets a random temporary name: a link planted at the fixed name an
+    // older writer used (alfs-versions.lock.tmp) is not written through.
+    const fs::path victim = scratch.path / "victim";
+    write_file(victim, "victim\n");
+    fs::create_symlink(victim, lock_path.string() + ".tmp");
+    alfs::core::write_kernel_lock(lock_path, lock);
+    std::ifstream victim_input(victim);
+    const std::string victim_text((std::istreambuf_iterator<char>(victim_input)), {});
+    alfs::test::require(victim_text == "victim\n",
+                        "a link at the old temporary name is left alone");
+    alfs::test::require(fs::is_regular_file(fs::symlink_status(lock_path)) &&
+                            alfs::core::read_kernel_lock(lock_path) == lock,
+                        "the lock is a regular file with the new entry");
+    fs::remove(lock_path.string() + ".tmp");
 
     assert(!alfs::core::matching_kernel_lock(config)); // kernel_version = "book"
     config.kernel_version = "latest";

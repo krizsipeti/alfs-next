@@ -1,5 +1,7 @@
 #include "alfs/tui/RunHistory.hpp"
 
+#include "alfs/core/SafeFile.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
@@ -115,27 +117,17 @@ void append_run_record(const std::filesystem::path &directory, const RunRecord &
         dropped_records.assign(records.begin(), records.begin() + dropped);
         records.erase(records.begin(), records.begin() + dropped);
     }
-    // The new history replaces the old one only when it was written whole: a
-    // full disk keeps the old file instead of truncating it.
-    const std::filesystem::path temporary = directory / (std::string(kHistoryFile) + ".tmp");
+    std::string text;
+    for (const RunRecord &entry : records)
     {
-        std::ofstream output(temporary, std::ios::trunc);
-        for (const RunRecord &entry : records)
-        {
-            // Output of a command may hold bytes that are not UTF-8.
-            output << nlohmann::json(entry).dump(-1, ' ', false,
-                                                 nlohmann::json::error_handler_t::replace)
-                   << '\n';
-        }
-        output.close();
-        if (!output)
-        {
-            std::error_code ignored;
-            std::filesystem::remove(temporary, ignored);
-            throw std::runtime_error("Cannot write " + temporary.string());
-        }
+        // Output of a command may hold bytes that are not UTF-8.
+        text +=
+            nlohmann::json(entry).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        text += '\n';
     }
-    std::filesystem::rename(temporary, file);
+    // The new history replaces the old one only when it was written whole: a
+    // full disk or a crash keeps the old file instead of truncating it.
+    core::write_file_atomically(file, text);
     // Logs of dropped runs go only once the history no longer names them.
     for (const RunRecord &old : dropped_records)
     {

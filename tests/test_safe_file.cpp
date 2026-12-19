@@ -90,6 +90,41 @@ void test_keeps_mode_of_replaced_file()
             "the old permission bits must be kept");
 }
 
+/// @brief Checks a requested mode: it replaces the old file's mode and does not depend on
+/// the umask.
+/// @throws std::runtime_error If a file gets other permission bits.
+void test_requested_mode()
+{
+    const alfs::test::TempDir scratch("alfs-safe-file");
+    const fs::perms owner_only = fs::perms::owner_read | fs::perms::owner_write;
+    const auto permissions = [](const fs::path &path)
+    {
+        return fs::status(path).permissions() & fs::perms::all;
+    };
+    const fs::path file = scratch / "distro.toml";
+    write_text(file, "old\n");
+    fs::permissions(file, owner_only | fs::perms::group_read | fs::perms::others_read);
+
+    alfs::core::write_file_atomically(file, "secret\n", {}, 0600);
+    require(read_text(file) == "secret\n", "contents must be replaced");
+    require(permissions(file) == owner_only, "a requested mode replaces the old file's mode");
+
+    const mode_t old_umask = ::umask(0);
+    alfs::core::write_file_atomically(scratch / "open-umask", "secret\n", {}, 0600);
+    alfs::core::write_file_atomically(scratch / "plain", "plain\n");
+    (void)::umask(0277);
+    alfs::core::write_file_atomically(scratch / "tight-umask", "secret\n", {}, 0600);
+    (void)::umask(old_umask);
+    require(permissions(scratch / "open-umask") == owner_only &&
+                permissions(scratch / "tight-umask") == owner_only,
+            "a new file gets the requested mode, whatever the umask");
+    require(permissions(scratch / "plain") ==
+                (owner_only | fs::perms::group_read | fs::perms::group_write |
+                 fs::perms::others_read | fs::perms::others_write),
+            "without a mode a new file gets 0666 less the umask");
+    require(entry_count(scratch.path()) == 4, "no temporary file may stay behind");
+}
+
 void test_absolute_link_in_target_stays_inside()
 {
     const alfs::test::TempDir scratch("alfs-safe-file");
@@ -257,6 +292,7 @@ int main()
     {
         test_replaces_link_instead_of_following_it();
         test_keeps_mode_of_replaced_file();
+        test_requested_mode();
         test_absolute_link_in_target_stays_inside();
         test_relative_link_cannot_climb_out();
         test_exclusive_create();

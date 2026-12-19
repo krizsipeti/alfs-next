@@ -273,19 +273,22 @@ void flush_directory(int fd, const std::filesystem::path &path)
 /// @param path Full path, for messages.
 /// @param contents File contents.
 /// @param replace Whether an existing entry is replaced (else kept, returning false).
+/// @param mode Permission bits of the new file, or none for 0666 less the umask (when
+///     replacing, an existing regular file's bits).
 /// @return True when the file got its name.
 /// @throws std::runtime_error If a step fails; the temporary file is removed then.
 bool publish(const Location &location, const std::filesystem::path &path, std::string_view contents,
-             bool replace)
+             bool replace, std::optional<mode_t> mode)
 {
     const int directory = location.directory.get();
-    std::optional<mode_t> keep_mode;
+    std::optional<mode_t> final_mode = mode;
     if (replace)
     {
         struct stat existing{};
-        if (::fstatat(directory, location.name.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0 &&
+        if (!final_mode &&
+            ::fstatat(directory, location.name.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0 &&
             S_ISREG(existing.st_mode))
-            keep_mode = existing.st_mode & 07777U;
+            final_mode = existing.st_mode & 07777U;
     }
     else
     {
@@ -301,10 +304,12 @@ bool publish(const Location &location, const std::filesystem::path &path, std::s
     for (int attempt = 0; attempt < 100 && !file; ++attempt)
     {
         temporary = "." + stem + "." + random_suffix();
-        // 0666 less the umask, as for any new file; O_EXCL and O_NOFOLLOW
+        // 0666 less the umask, as for any new file, or the requested mode from
+        // the start, so secrets are never more readable; O_EXCL and O_NOFOLLOW
         // refuse whatever someone may have put at the name.
-        const int fd = ::openat(directory, temporary.c_str(),
-                                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+        const int fd =
+            ::openat(directory, temporary.c_str(),
+                     O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode.value_or(0666));
         if (fd >= 0)
             file = FileDescriptor(fd);
         else if (errno != EEXIST)
@@ -318,7 +323,8 @@ bool publish(const Location &location, const std::filesystem::path &path, std::s
         (void)::unlinkat(directory, temporary.c_str(), 0);
         return failure(what, path, error);
     };
-    if (keep_mode && ::fchmod(file.get(), *keep_mode) != 0)
+    // Also for a requested mode: the umask may have taken bits from it.
+    if (final_mode && ::fchmod(file.get(), *final_mode) != 0)
         throw fail("Cannot set the mode of", errno);
     if (const int error = write_all(file.get(), contents); error != 0)
         throw fail("Cannot write", error);
@@ -403,17 +409,17 @@ FileDescriptor open_directory_in_root(const std::filesystem::path &root,
 }
 
 void write_file_atomically(const std::filesystem::path &path, std::string_view contents,
-                           const std::filesystem::path &root)
+                           const std::filesystem::path &root, std::optional<mode_t> mode)
 {
     const Location location = locate(path, root, true);
-    (void)publish(location, path, contents, true);
+    (void)publish(location, path, contents, true, mode);
 }
 
 bool create_file_exclusively(const std::filesystem::path &path, std::string_view contents,
                              const std::filesystem::path &root)
 {
     const Location location = locate(path, root, true);
-    return publish(location, path, contents, false);
+    return publish(location, path, contents, false, std::nullopt);
 }
 
 std::optional<std::string> read_regular_file(const std::filesystem::path &path,

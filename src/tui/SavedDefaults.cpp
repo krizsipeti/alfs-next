@@ -1,6 +1,7 @@
 #include "alfs/tui/SavedDefaults.hpp"
 
 #include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/SafeFile.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -85,9 +86,7 @@ void merge_saved_defaults(SavedDefaults &saved, const CommandForm &form,
 
 void save_saved_defaults(const std::filesystem::path &directory, const SavedDefaults &saved)
 {
-    std::filesystem::create_directories(directory);
-    std::ofstream(directory / kDefaultsFile, std::ios::trunc)
-        << nlohmann::json(saved).dump(2) << '\n';
+    core::write_file_atomically(directory / kDefaultsFile, nlohmann::json(saved).dump(2) + '\n');
 }
 
 } // namespace alfs::tui

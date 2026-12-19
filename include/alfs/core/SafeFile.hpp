@@ -17,6 +17,8 @@
 #include <string>
 #include <string_view>
 
+#include <sys/types.h>
+
 namespace alfs::core
 {
 /// @brief Owns a file descriptor and closes it when destroyed.
@@ -94,17 +96,22 @@ private:
 /// directory (created exclusively, never through a link), is flushed to disk,
 /// and is renamed over @p path; then the directory is flushed. A crash leaves
 /// the old file or the new one, never a truncated one. A symbolic link at
-/// @p path is replaced, not followed. An existing regular file keeps its
-/// permission bits; a new file gets 0666 less the umask. Missing parent
-/// directories are created.
+/// @p path is replaced, not followed. Without @p mode, an existing regular
+/// file keeps its permission bits and a new file gets 0666 less the umask.
+/// Missing parent directories are created.
 ///
 /// @param path File to replace.
 /// @param contents Complete new contents.
 /// @param root When not empty, a directory containing @p path that confines
 ///     every lookup (see open_directory_in_root()).
+/// @param mode When set, the permission bits of the new file, whatever the old
+///     file's mode and the umask (0600 for a file that holds secrets). The
+///     temporary file is created with them, so the contents are never readable
+///     by anyone else meanwhile.
 /// @throws std::runtime_error If any step fails; the old file is then unchanged.
 void write_file_atomically(const std::filesystem::path &path, std::string_view contents,
-                           const std::filesystem::path &root = {});
+                           const std::filesystem::path &root = {},
+                           std::optional<mode_t> mode = std::nullopt);
 
 /// @brief Creates a file with the given contents unless something already exists there.
 ///

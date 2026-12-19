@@ -100,6 +100,32 @@ void test_store_and_forms()
     std::filesystem::remove_all(directory);
 }
 
+/// @brief A defaults file that cannot be written is an error, not a silent loss.
+/// @throws std::runtime_error If the failure goes unnoticed or leaves a temporary file.
+void test_failed_save()
+{
+    const alfs::test::TempDir directory("alfs-saved-failed");
+    // A directory where the file belongs: the new file cannot take its name.
+    std::filesystem::create_directories(directory / "defaults.json" / "kept");
+    alfs::tui::SavedDefaults saved;
+    saved["plan"]["out"] = "elsewhere";
+    bool threw = false;
+    try
+    {
+        alfs::tui::save_saved_defaults(directory.path(), saved);
+    }
+    catch (const std::runtime_error &)
+    {
+        threw = true;
+    }
+    require(threw, "a defaults file that cannot be written is reported");
+    require(std::filesystem::is_directory(directory / "defaults.json" / "kept"),
+            "what is in the way stays");
+    for (const auto &entry : std::filesystem::directory_iterator(directory.path()))
+        require(entry.path().filename() == "defaults.json",
+                "no temporary file is left: " + entry.path().string());
+}
+
 /// @brief The build form shows the distro.toml values of the build-tree, adaptive-jobs, and
 /// archive cache options; none of them can be saved back from the form.
 /// @throws std::runtime_error If a configured value is not the form's default.
@@ -136,6 +162,7 @@ int main()
     {
         test_setting_labels();
         test_store_and_forms();
+        test_failed_save();
         test_build_settings_shown();
     }
     catch (const std::exception &error)

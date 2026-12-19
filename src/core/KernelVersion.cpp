@@ -1,6 +1,7 @@
 #include "alfs/core/KernelVersion.hpp"
 
 #include "alfs/core/Config.hpp"
+#include "alfs/core/SafeFile.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -217,14 +218,9 @@ void write_kernel_lock(const std::filesystem::path &path, const KernelLock &lock
                           {"sha256", lock.sha256},
                           {"size_bytes", lock.size_bytes},
                           {"resolved_at", lock.resolved_at}};
-    const std::filesystem::path temporary = path.string() + ".tmp";
-    {
-        std::ofstream output(temporary, std::ios::trunc);
-        output << document.dump(2) << '\n';
-        if (!output)
-            throw std::runtime_error("Cannot write " + temporary.string());
-    }
-    std::filesystem::rename(temporary, path);
+    // The lock pins the kernel source and its digest: a crash or a full disk
+    // must leave the old file or the new one, never a truncated one.
+    write_file_atomically(path, document.dump(2) + '\n');
 }
 
 std::optional<KernelLock> matching_kernel_lock(const DistroConfig &config)
