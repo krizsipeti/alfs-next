@@ -1802,6 +1802,37 @@ int main()
                                 "modules-Q16HDRI" / "coders" / "png.la"),
             "ImageMagick .la files should be preserved");
 
+    {
+        // A link a package planted on the way (usr/local -> <host path>) must
+        // not lead the cleanup out of the rootfs, while the files inside it go.
+        const fs::path linked_la_root = temp_root / "la-cleanup-link";
+        const fs::path linked_la_rootfs = linked_la_root / "rootfs";
+        const fs::path la_outside = linked_la_root / "outside";
+        test_helpers::prepare_chroot_bash(linked_la_rootfs);
+        fs::create_directories(linked_la_rootfs / "usr" / "lib");
+        fs::create_directories(la_outside / "lib");
+        std::ofstream(la_outside / "lib" / "host.la") << "host\n";
+        std::ofstream(linked_la_rootfs / "usr" / "lib" / "libfoo.la") << "obsolete\n";
+        fs::create_symlink(la_outside, linked_la_rootfs / "usr" / "local");
+        auto linked_la_package = make_host_package("test:la-cleanup-link");
+        linked_la_package.context = alfs::core::ExecContext::ChrootRoot;
+        linked_la_package.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
+        alfs::runner::BuildOptions linked_la_options;
+        linked_la_options.allow_file_urls = true; // local fixtures
+        linked_la_options.rootfs_dir = linked_la_rootfs;
+        linked_la_options.sources_dir = linked_la_rootfs / "sources";
+        linked_la_options.log_dir = linked_la_root / "logs";
+        linked_la_options.output_file = linked_la_root / "rootfs.tar.zst";
+        linked_la_options.del_la_files = true;
+        alfs::runner::Executor linked_la_executor(linked_la_options);
+        require(linked_la_executor.execute_plan(make_plan(linked_la_package)),
+                "A rootfs whose usr/local links to the host should still build");
+        require(fs::is_regular_file(la_outside / "lib" / "host.la"),
+                "A host .la file must never be removed through a directory link");
+        require(!fs::exists(linked_la_rootfs / "usr" / "lib" / "libfoo.la"),
+                "The .la files inside the rootfs should still be removed");
+    }
+
     const fs::path profile_root = temp_root / "profile-environment";
     const fs::path profile_rootfs = profile_root / "rootfs";
     test_helpers::prepare_chroot_bash(profile_rootfs);
@@ -2537,6 +2568,29 @@ int main()
         const std::string victim_text((std::istreambuf_iterator<char>(victim_input)), {});
         require(victim_text == "host\n" && !fs::is_symlink(link_root / "rootfs" / "etc" / "fstab"),
                 "The configured fstab replaces the link instead of the host file");
+
+        // A link at an intermediate directory (etc itself) must not lead the
+        // copy, or any other target file, onto the host.
+        const fs::path etc_link_root = temp_root / "fstab-etc-link";
+        const fs::path etc_outside = etc_link_root / "outside";
+        const fs::path etc_inside = etc_link_root / "rootfs" / etc_outside.relative_path();
+        fs::create_directories(etc_outside);
+        // The same path inside the rootfs: the link means that one, not the host one.
+        fs::create_directories(etc_inside);
+        std::ofstream(etc_outside / "fstab") << "host\n";
+        fs::create_symlink(etc_outside, etc_link_root / "rootfs" / "etc");
+        auto etc_linked = sysv_plan;
+        etc_linked.system.fstab_file = network_fstab.string();
+        require(run_plan(etc_link_root, etc_linked),
+                "A build with an etc link in the rootfs works");
+        require(read_text(etc_outside / "fstab") == "host\n",
+                "The host fstab must stay untouched through the etc link");
+        require(!fs::exists(etc_outside / "hostname") && !fs::exists(etc_outside / "localtime"),
+                "Nothing may be written onto the host through the etc link");
+        require(read_text(etc_inside / "fstab") == "UUID=1234 / ext4 defaults 1 1\n",
+                "The configured fstab should land inside the rootfs");
+        require(fs::is_regular_file(etc_inside / "hostname"),
+                "The other system files should land inside the rootfs too");
     }
 
     // Network modes: DHCP and static files for both init systems.
