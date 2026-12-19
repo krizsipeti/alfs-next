@@ -952,16 +952,29 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
         }
         // A file or a symbolic link (the directory branch always continues or throws).
         {
-            // Never delete something that is no longer what the package
-            // installed: a directory now living at a file path, or a
-            // regular file whose contents changed after installation.
-            if (S_ISDIR(info.st_mode))
-                continue;
-            const bool real_digest =
-                entry.sha256.size() == 64 &&
-                entry.sha256.find_first_not_of("0123456789abcdef") == std::string::npos;
-            if (entry.type == "file" && real_digest && S_ISREG(info.st_mode))
+            // Keep any replacement whose type differs from the manifest entry.
+            const bool regular_file = S_ISREG(info.st_mode);
+            const bool symbolic_link = S_ISLNK(info.st_mode);
+            if ((entry.type == "file" && !regular_file) ||
+                (entry.type == "symlink" && !symbolic_link) ||
+                (entry.type != "file" && entry.type != "symlink"))
             {
+                std::cerr << "[KEEP] " << entry.path
+                          << " has a different file type than recorded; not removed\n";
+                continue;
+            }
+
+            if (entry.type == "file")
+            {
+                const bool real_digest =
+                    entry.sha256.size() == 64 &&
+                    entry.sha256.find_first_not_of("0123456789abcdef") == std::string::npos;
+                if (!real_digest)
+                {
+                    std::cerr << "[KEEP] " << entry.path
+                              << " has no verifiable recorded digest; not removed\n";
+                    continue;
+                }
                 std::string current_digest;
                 const int fd = ::openat(parent.get(), name.c_str(),
                                         O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -973,14 +986,32 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
                     }
                     catch (const std::exception &)
                     {
-                        current_digest.clear();
+                        ::close(fd);
+                        std::cerr << "[KEEP] " << entry.path
+                                  << " could not be verified; not removed\n";
+                        continue;
                     }
                     ::close(fd);
                 }
-                if (!current_digest.empty() && current_digest != entry.sha256)
+                if (current_digest.empty() || current_digest != entry.sha256)
                 {
                     std::cerr << "[KEEP] " << entry.path
-                              << " was modified after installation; not removed\n";
+                              << " could not be verified unchanged; not removed\n";
+                    continue;
+                }
+            }
+            else
+            {
+                std::vector<char> target_buffer(entry.symlink_target.size() + 1);
+                const ssize_t target_size = ::readlinkat(
+                    parent.get(), name.c_str(), target_buffer.data(), target_buffer.size());
+                if (target_size < 0 ||
+                    static_cast<std::size_t>(target_size) != entry.symlink_target.size() ||
+                    std::string_view(target_buffer.data(), static_cast<std::size_t>(target_size)) !=
+                        entry.symlink_target)
+                {
+                    std::cerr << "[KEEP] " << entry.path
+                              << " has a different or unverifiable symlink target; not removed\n";
                     continue;
                 }
             }

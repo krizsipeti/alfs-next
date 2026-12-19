@@ -99,6 +99,45 @@ int main()
         return compute_file_sha256(rootfs / path.substr(1));
     };
 
+    // Uninstall must preserve entries it cannot verify, or which no longer
+    // have the type or symlink target recorded by the package.
+    {
+        const fs::path checks_root = root / "verification-rootfs";
+        write_file(checks_root / "usr/share/unreadable", "installed");
+        write_file(checks_root / "usr/share/retargeted", "target A");
+        write_file(checks_root / "usr/share/other", "target B");
+        fs::create_symlink("retargeted", checks_root / "usr/share/link");
+        write_file(checks_root / "usr/share/file-replaced-by-link", "installed");
+        fs::create_symlink("other", checks_root / "usr/share/link-replaced-by-file");
+
+        const std::string installed_digest =
+            compute_file_sha256(checks_root / "usr/share/unreadable");
+        const std::string file_digest =
+            compute_file_sha256(checks_root / "usr/share/file-replaced-by-link");
+        fs::permissions(checks_root / "usr/share/unreadable", fs::perms::none);
+        fs::remove(checks_root / "usr/share/file-replaced-by-link");
+        fs::create_symlink("other", checks_root / "usr/share/file-replaced-by-link");
+        fs::remove(checks_root / "usr/share/link-replaced-by-file");
+        write_file(checks_root / "usr/share/link-replaced-by-file", "replacement");
+        fs::remove(checks_root / "usr/share/link");
+        fs::create_symlink("other", checks_root / "usr/share/link");
+
+        PackageManifest verification_manifest;
+        verification_manifest.node_id = "test:verification";
+        verification_manifest.files = {
+            {"/usr/share/unreadable", "file", 8, 0644, 0, 0, installed_digest, "", false},
+            {"/usr/share/link", "symlink", 0, 0777, 0, 0, "", "retargeted", false},
+            {"/usr/share/file-replaced-by-link", "file", 8, 0644, 0, 0, file_digest, "", false},
+            {"/usr/share/link-replaced-by-file", "symlink", 0, 0777, 0, 0, "", "other", false}};
+        assert(uninstall_package_manifest(verification_manifest, checks_root) == 0);
+        fs::permissions(checks_root / "usr/share/unreadable", fs::perms::owner_all);
+        assert(fs::exists(checks_root / "usr/share/unreadable"));
+        assert(fs::is_symlink(fs::symlink_status(checks_root / "usr/share/link")));
+        assert(fs::read_symlink(checks_root / "usr/share/link") == "other");
+        assert(fs::is_symlink(fs::symlink_status(checks_root / "usr/share/file-replaced-by-link")));
+        assert(fs::is_regular_file(checks_root / "usr/share/link-replaced-by-file"));
+    }
+
     PackageManifest liba{.node_id = "blfs:liba", .node_hash = "h1", .files = {}};
     liba.files = {
         {"/usr/lib/liba.so", "file", 1, 0755, 0, 0, sha("/usr/lib/liba.so"), "", false},
