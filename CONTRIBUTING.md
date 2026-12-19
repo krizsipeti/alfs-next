@@ -19,8 +19,8 @@ You need GCC 13 or newer or Clang 17 or newer (CI uses GCC 15 and 16 and
 Clang 21), CMake 3.20 or newer, and the OpenSSL, libcurl, and libxcrypt
 development files; see [docs/installation.md](docs/installation.md). The
 libraries in `third_party/` are pinned submodules: never change them in this
-repository. There are no CMake presets; use separate build directories for
-other configurations, for example:
+repository. Use a separate build directory for each other configuration (the
+CI configurations are also CMake presets, see [Tests](#tests)), for example:
 
 ```sh
 cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug \

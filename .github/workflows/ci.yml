@@ -236,8 +236,10 @@ jobs:
           # so the mount-namespace checks have to skip there.
           ALFS_TEST_REQUIRE_ALL: ${{ !matrix.tsan && '1' || '' }}
           CTEST_EXCLUDE: ${{ matrix.ctest_exclude }}
+        # No --timeout: tests/CMakeLists.txt bounds every test (TIMEOUT 300),
+        # and ctest's --timeout applies only to tests without a TIMEOUT.
         run: >
-          ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 900
+          ctest --test-dir build --output-on-failure --parallel "$(nproc)"
           ${CTEST_EXCLUDE:+--exclude-regex "$CTEST_EXCLUDE"}
 
       - name: Install and run outside the source tree

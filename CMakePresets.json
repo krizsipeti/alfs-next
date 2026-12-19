@@ -96,11 +96,9 @@
     {
       "name": "base",
       "hidden": true,
+      "description": "No timeout here: tests/CMakeLists.txt bounds every test (TIMEOUT 300), and a preset or command-line timeout applies only to tests without one.",
       "output": {
         "outputOnFailure": true
-      },
-      "execution": {
-        "timeout": 900
       }
     },
     {
@@ -125,10 +123,10 @@
       },
       "filter": {
         "exclude": {
-          "name": "^(SandboxContainmentTest|OptionalFlagsTest|LogViewerTest)$"
+          "name": "^LogViewerTest$"
         }
       },
-      "description": "report_thread_leaks=0: the sandbox launcher is a fork of the threaded test process that never execs, and its _exit() would report the parent's threads as leaked (exit status 66). Excluded: SandboxContainmentTest and OptionalFlagsTest time a stop request, which TSan's deferred signal delivery in that launcher delays past their limits; LogViewerTest times indexing 40 MB, too slow under TSan. The other presets run them."
+      "description": "report_thread_leaks=0: the sandbox launcher is a fork of the threaded test process that never execs, and its _exit() would report the parent's threads as leaked (exit status 66). Excluded, as in CI: LogViewerTest times indexing 40 MB, too slow under TSan. The other presets run it."
     },
     {
       "name": "clang",
