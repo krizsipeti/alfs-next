@@ -8,7 +8,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cassert>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +19,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
@@ -27,6 +27,8 @@ using namespace alfs::runner;
 
 namespace
 {
+using alfs::test::require;
+
 /// @brief Writes a small text file, creating parent directories.
 /// @param path File to create.
 /// @param text File contents.
@@ -79,6 +81,7 @@ bool throws(Action action)
 
 /// @brief Exercises removal planning, reverse-dependency guards, and file cleanup.
 /// @return Zero when all assertions pass.
+/// @throws std::runtime_error If a check fails.
 int main()
 {
     const fs::path root = alfs::test::make_temp_dir("alfs-next-removal");
@@ -159,11 +162,14 @@ int main()
     // app is already in the in-target store next to installed.json.
     save_package_manifest(liba, legacy_package_manifest_path(logs, "blfs:liba"));
     save_package_manifest(app, package_manifest_path(rootfs, "blfs:app"));
-    assert(package_manifest_path(rootfs, "blfs:app") ==
-           rootfs / "var/lib/alfs/manifests/blfs-app.json");
-    assert(find_package_manifest(rootfs, logs, "blfs:liba") ==
-           legacy_package_manifest_path(logs, "blfs:liba"));
-    assert(load_package_manifests(rootfs, logs).size() == 2);
+    require(package_manifest_path(rootfs, "blfs:app") ==
+                rootfs / "var/lib/alfs/manifests/blfs-app.json",
+            "manifests are stored in the target's var/lib/alfs/manifests");
+    require(find_package_manifest(rootfs, logs, "blfs:liba") ==
+                legacy_package_manifest_path(logs, "blfs:liba"),
+            "a manifest still in the build logs is found there");
+    require(load_package_manifests(rootfs, logs).size() == 2,
+            "manifests are loaded from the target store and the logs");
 
     InstalledDatabase database;
     database.packages["lfs:base"] = record("lfs:base", false);
@@ -184,17 +190,22 @@ int main()
     options.log_dir = logs;
 
     // Base packages and still-needed dependencies are refused.
-    assert(throws([&] { (void)plan_package_removal(database, {"lfs:base"}, options); }));
-    assert(throws([&] { (void)plan_package_removal(database, {"blfs:liba"}, options); }));
-    assert(throws([&] { (void)plan_package_removal(database, {"blfs:missing"}, options); }));
+    require(throws([&] { (void)plan_package_removal(database, {"lfs:base"}, options); }),
+            "a base package cannot be removed");
+    require(throws([&] { (void)plan_package_removal(database, {"blfs:liba"}, options); }),
+            "a dependency an installed package still needs cannot be removed");
+    require(throws([&] { (void)plan_package_removal(database, {"blfs:missing"}, options); }),
+            "a package that is not installed cannot be removed");
 
     // Recursive removal orders dependents first.
     {
         RemovalOptions recursive = options;
         recursive.recursive = true;
         const RemovalPlan plan = plan_package_removal(database, {"blfs:liba"}, recursive);
-        assert((plan.packages == std::vector<std::string>{"blfs:app", "blfs:liba"}));
-        assert((plan.cascaded == std::vector<std::string>{"blfs:app"}));
+        require(plan.packages == std::vector<std::string>{"blfs:app", "blfs:liba"},
+                "a recursive removal takes the dependents along, dependents first");
+        require(plan.cascaded == std::vector<std::string>{"blfs:app"},
+                "the dependents taken along are listed as cascaded");
     }
 
     // Dry run changes nothing.
@@ -203,10 +214,12 @@ int main()
         dry.dry_run = true;
         dry.autoremove = true;
         const RemovalPlan plan = plan_package_removal(database, {"blfs:app"}, dry);
-        assert((plan.orphans == std::vector<std::string>{"blfs:liba"}));
+        require(plan.orphans == std::vector<std::string>{"blfs:liba"},
+                "autoremove finds the dependency nothing else needs");
         (void)execute_package_removal(plan, dry);
-        assert(fs::exists(rootfs / "usr/bin/app"));
-        assert(load_installed_database(rootfs).packages.size() == 3);
+        require(fs::exists(rootfs / "usr/bin/app"), "a dry run removes no file");
+        require(load_installed_database(rootfs).packages.size() == 3,
+                "a dry run keeps every package in the database");
     }
 
     // A file edited after installation must survive removal.
@@ -218,32 +231,39 @@ int main()
         autoremove.autoremove = true;
         const RemovalPlan plan = plan_package_removal(database, {"blfs:app"}, autoremove);
         const RemovalResult result = execute_package_removal(plan, autoremove);
-        assert((result.removed == std::vector<std::string>{"blfs:app", "blfs:liba"}));
+        require(result.removed == std::vector<std::string>{"blfs:app", "blfs:liba"},
+                "autoremove removes the package and its orphaned dependency");
     }
-    assert(!fs::exists(rootfs / "usr/bin/app"));
-    assert(!fs::exists(rootfs / "usr/lib/liba.so"));
-    assert(!fs::exists(rootfs / "usr/share/a/data"));
-    assert(!fs::exists(rootfs / "usr/share/shared/file"));
-    assert(fs::exists(rootfs / "usr/share/a/edited"));
-    assert(fs::exists(rootfs / "etc/shells"));
-    assert(fs::exists(rootfs / "usr/lib/libbase.so"));
-    assert(!fs::exists(package_manifest_path(rootfs, "blfs:app")));
-    assert(!fs::exists(package_manifest_path(rootfs, "blfs:liba")));
-    assert(!fs::exists(legacy_package_manifest_path(logs, "blfs:liba")));
-    assert(load_package_manifests(rootfs, logs).empty());
+    require(!fs::exists(rootfs / "usr/bin/app"), "the package's program is removed");
+    require(!fs::exists(rootfs / "usr/lib/liba.so"), "the dependency's library is removed");
+    require(!fs::exists(rootfs / "usr/share/a/data"), "the dependency's data file is removed");
+    require(!fs::exists(rootfs / "usr/share/shared/file"),
+            "a file the two packages shared is removed with the last of them");
+    require(fs::exists(rootfs / "usr/share/a/edited"), "a file edited after installation is kept");
+    require(fs::exists(rootfs / "etc/shells"), "a file that existed before the package is kept");
+    require(fs::exists(rootfs / "usr/lib/libbase.so"), "the base package's library is kept");
+    require(!fs::exists(package_manifest_path(rootfs, "blfs:app")),
+            "the removed package's manifest is deleted");
+    require(!fs::exists(package_manifest_path(rootfs, "blfs:liba")),
+            "the orphan's manifest is deleted from the store");
+    require(!fs::exists(legacy_package_manifest_path(logs, "blfs:liba")),
+            "the orphan's legacy manifest in the logs is deleted");
+    require(load_package_manifests(rootfs, logs).empty(), "no manifest is left");
 
     const InstalledDatabase remaining = load_installed_database(rootfs);
-    assert(remaining.packages.size() == 1 && remaining.packages.contains("lfs:base"));
+    require(remaining.packages.size() == 1 && remaining.packages.contains("lfs:base"),
+            "only the base package stays installed");
     nlohmann::json checkpoint;
     std::ifstream(logs / "build-state.json") >> checkpoint;
-    assert(checkpoint["packages"].empty());
+    require(checkpoint["packages"].empty(), "the removed packages leave the checkpoint");
 
     // Legacy manifests without the preexisting flag still load.
     {
         const nlohmann::json legacy = {
             {"path", "/x"}, {"type", "file"}, {"size", 1},    {"mode", 420},
             {"uid", 0},     {"gid", 0},       {"sha256", ""}, {"symlink_target", ""}};
-        assert(!legacy.get<TrackedFile>().preexisting);
+        require(!legacy.get<TrackedFile>().preexisting,
+                "a legacy manifest entry without the flag is not preexisting");
     }
 
     // A store manifest wins over a stale legacy copy, which migration drops.
@@ -254,31 +274,44 @@ int main()
         save_package_manifest(stale, legacy_package_manifest_path(logs, "blfs:dup"));
         const PackageManifest moved{.node_id = "blfs:moved", .node_hash = "m", .files = {}};
         save_package_manifest(moved, legacy_package_manifest_path(logs, "blfs:moved"));
-        assert(load_package_manifests(rootfs, logs).at("blfs:dup").second.node_hash == "new");
-        assert(migrate_legacy_manifests(rootfs, logs) == 1);
-        assert(!fs::exists(legacy_package_manifest_path(logs, "blfs:dup")));
-        assert(load_package_manifest(package_manifest_path(rootfs, "blfs:dup")).node_hash == "new");
-        assert(fs::exists(package_manifest_path(rootfs, "blfs:moved")));
+        require(load_package_manifests(rootfs, logs).at("blfs:dup").second.node_hash == "new",
+                "the store manifest wins over a stale copy in the logs");
+        require(migrate_legacy_manifests(rootfs, logs) == 1,
+                "migration moves the one manifest left only in the logs");
+        require(!fs::exists(legacy_package_manifest_path(logs, "blfs:dup")),
+                "migration drops the stale legacy copy");
+        require(load_package_manifest(package_manifest_path(rootfs, "blfs:dup")).node_hash == "new",
+                "migration keeps the store manifest");
+        require(fs::exists(package_manifest_path(rootfs, "blfs:moved")),
+                "migration moves the legacy-only manifest into the store");
     }
 
     // Target modes: a staged target is never the host's /, live mode is only /.
     {
-        assert(is_host_root_directory("/"));
-        assert(!is_host_root_directory(rootfs));
-        assert(resolve_target_mode(rootfs, false) == TargetMode::Staged);
-        assert(resolve_target_mode("/", true) == TargetMode::Live);
-        assert(throws([&] { (void)resolve_target_mode("/", false); }));
-        assert(throws([&] { (void)resolve_target_mode(rootfs, true); }));
-        assert(throws([&] { require_live_privileges(1000); }));
+        require(is_host_root_directory("/"), "/ is the host's root directory");
+        require(!is_host_root_directory(rootfs),
+                "a scratch rootfs is not the host's root directory");
+        require(resolve_target_mode(rootfs, false) == TargetMode::Staged,
+                "a scratch rootfs is a staged target");
+        require(resolve_target_mode("/", true) == TargetMode::Live,
+                "/ with --live is the live target");
+        require(throws([&] { (void)resolve_target_mode("/", false); }),
+                "/ without --live is refused");
+        require(throws([&] { (void)resolve_target_mode(rootfs, true); }),
+                "--live with a scratch rootfs is refused");
+        require(throws([&] { require_live_privileges(1000); }), "live mode needs root");
         require_live_privileges(0);
 
         // add/remove refuse empty or missing targets instead of bootstrapping them.
-        assert(require_existing_system(rootfs));
+        require(require_existing_system(rootfs),
+                "a target with an installed database is an existing system");
         const fs::path empty = root / "empty";
         fs::create_directories(empty);
-        assert(throws([&] { (void)require_existing_system(empty); }));
+        require(throws([&] { (void)require_existing_system(empty); }),
+                "an empty target is not an existing system");
         write_file(empty / "etc/passwd", "root:x:0:0::/root:/bin/bash\n");
-        assert(!require_existing_system(empty));
+        require(!require_existing_system(empty),
+                "a target with only /etc/passwd is accepted without a database");
 
         // One process at a time per target.
         {
@@ -305,7 +338,8 @@ int main()
             }
             int status = 0;
             waitpid(child, &status, 0);
-            assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+            require(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+                    "a second exclusive lock on the target is refused");
             fs::remove_all(state);
             fs::rename(moved, state);
         }
@@ -320,7 +354,8 @@ int main()
         // A shared lock on a missing rootfs creates nothing.
         {
             const TargetLock reader(root / "missing", TargetLockMode::Shared);
-            assert(!fs::exists(root / "missing"));
+            require(!fs::exists(root / "missing"),
+                    "a shared lock on a missing rootfs creates nothing");
         }
     }
 
@@ -328,14 +363,19 @@ int main()
     {
         const NamespaceJail staged(rootfs, root / "ownership.tsv");
         const auto staged_args = staged.namespace_arguments(alfs::core::ExecContext::ChrootRoot);
-        assert(std::ranges::find(staged_args, "--unshare-user") != staged_args.end());
+        require(std::ranges::find(staged_args, "--unshare-user") != staged_args.end(),
+                "a staged sandbox gets its own user namespace");
         const NamespaceJail live("/", {}, "/var/tmp/alfs-sources", true);
         const auto live_args = live.namespace_arguments(alfs::core::ExecContext::ChrootRoot);
-        assert(std::ranges::find(live_args, "--unshare-user") == live_args.end());
-        assert(std::ranges::find(live_args, "--unshare-all") == live_args.end());
-        assert(std::ranges::find(live_args, "--unshare-net") != live_args.end());
-        assert(throws([&]
-                      { (void)live.namespace_arguments(alfs::core::ExecContext::HostCrossUser); }));
+        require(std::ranges::find(live_args, "--unshare-user") == live_args.end(),
+                "a live sandbox gets no user namespace");
+        require(std::ranges::find(live_args, "--unshare-all") == live_args.end(),
+                "a live sandbox shares the host's namespaces");
+        require(std::ranges::find(live_args, "--unshare-net") != live_args.end(),
+                "a live sandbox has no network");
+        require(
+            throws([&] { (void)live.namespace_arguments(alfs::core::ExecContext::HostCrossUser); }),
+            "a live sandbox refuses the host-cross context");
     }
 
     // File tracking scope: pseudo/scratch trees and alfs state are never
@@ -355,18 +395,23 @@ int main()
         write_file(sources / "pkg-1.0/configure", "c");
 
         const RootfsSnapshot staged = take_rootfs_snapshot(tree, sources);
-        assert(staged.contains("/usr/bin/tool") && staged.contains("/proc") &&
-               !staged.contains("/proc/1/status") && !staged.contains("/run/lock/x") &&
-               !staged.contains("/var/lib/alfs/installed.json") &&
-               staged.contains("/home/user/notes") && staged.contains("/var/log/messages") &&
-               !staged.contains("/sources/pkg-1.0/configure"));
+        require(staged.contains("/usr/bin/tool") && staged.contains("/proc") &&
+                    !staged.contains("/proc/1/status") && !staged.contains("/run/lock/x") &&
+                    !staged.contains("/var/lib/alfs/installed.json") &&
+                    staged.contains("/home/user/notes") && staged.contains("/var/log/messages") &&
+                    !staged.contains("/sources/pkg-1.0/configure"),
+                "a staged snapshot covers the system but not /proc contents, /run, the database, "
+                "or sources");
 
         const RootfsSnapshot live = take_rootfs_snapshot(tree, sources, snapshot_scope_for(true));
-        assert(live.contains("/usr/bin/tool") && live.contains("/home") &&
-               !live.contains("/home/user/notes") && !live.contains("/var/log/messages") &&
-               live.contains("/var/log/kea") && live.contains("/var/lib/pkg/state"));
-        assert(rootfs_used_bytes(tree, sources, snapshot_scope_for(true)) ==
-               fs::file_size(tree / "usr/bin/tool") + fs::file_size(tree / "var/lib/pkg/state"));
+        require(live.contains("/usr/bin/tool") && live.contains("/home") &&
+                    !live.contains("/home/user/notes") && !live.contains("/var/log/messages") &&
+                    live.contains("/var/log/kea") && live.contains("/var/lib/pkg/state"),
+                "a live snapshot leaves out home directories and logs but keeps state directories");
+        require(rootfs_used_bytes(tree, sources, snapshot_scope_for(true)) ==
+                    fs::file_size(tree / "usr/bin/tool") +
+                        fs::file_size(tree / "var/lib/pkg/state"),
+                "the live used bytes count only the files in the live scope");
     }
 
     fs::remove_all(root);

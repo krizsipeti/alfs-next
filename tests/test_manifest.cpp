@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -24,11 +23,14 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 #include "test_chroot_environment.hpp"
 
 namespace
 {
+using alfs::test::require;
+
 struct TemporaryDirectory
 {
     std::filesystem::path path;
@@ -132,17 +134,24 @@ const alfs::runner::TrackedFile *find_entry(const alfs::runner::PackageManifest 
     return nullptr;
 }
 
+/// @brief Writes a fixture file, creating its parent directories.
+/// @param path Path of the file.
+/// @param content Text to write.
+/// @throws std::runtime_error If the file cannot be written.
 void write_text_file(const std::filesystem::path &path, const std::string &content)
 {
     std::filesystem::create_directories(path.parent_path());
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    assert(out.good());
+    require(out.good(), "the fixture file can be opened");
     out << content;
     out.close();
-    assert(out.good());
+    require(out.good(), "the fixture file is written");
 }
 } // namespace
 
+/// @brief Checks package manifests: recorded and ignored paths, owners, modes, and links.
+/// @return Zero when all checks pass.
+/// @throws std::runtime_error If a check fails.
 int main()
 {
     using namespace alfs::runner;
@@ -167,9 +176,10 @@ int main()
     fs::permissions(rootfs / "usr" / "share" / "unreadable", static_cast<fs::perms>(04110),
                     fs::perm_options::replace);
     struct stat unreadable_status{};
-    assert(stat((rootfs / "usr" / "share" / "unreadable").c_str(), &unreadable_status) == 0);
-    assert(unreadable_status.st_uid == geteuid());
-    assert((unreadable_status.st_mode & 07777) == 04110);
+    require(stat((rootfs / "usr" / "share" / "unreadable").c_str(), &unreadable_status) == 0,
+            "the set-user-ID fixture can be inspected");
+    require(unreadable_status.st_uid == geteuid(), "the fixture belongs to the test user");
+    require((unreadable_status.st_mode & 07777) == 04110, "the fixture keeps mode 04110");
 
     // Ensure mtime advances on filesystems with coarse timestamp resolution.
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -195,15 +205,18 @@ int main()
     const PackageManifest manifest =
         compute_package_manifest("lfs:hello", "deadbeef", rootfs, before, after, ownership_log);
 
-    assert(manifest.node_id == "lfs:hello");
-    assert(manifest.node_hash == "deadbeef");
-    assert(find_entry(manifest, "/etc/untouched") == nullptr);
-    assert(find_entry(manifest, "/sources/ignored") == nullptr);
-    assert(find_entry(manifest, "/tmp/ignored") == nullptr);
-    assert(find_entry(manifest, "/root/.cargo") == nullptr);
-    assert(find_entry(manifest, "/root/.cargo/registry/crate.rs") == nullptr);
-    assert(find_entry(manifest, "/root/.cache/g-ir-scanner/entry") == nullptr);
-    assert(find_entry(manifest, "/root/.bashrc") != nullptr);
+    require(manifest.node_id == "lfs:hello", "the manifest names its node");
+    require(manifest.node_hash == "deadbeef", "the manifest records the node hash");
+    require(find_entry(manifest, "/etc/untouched") == nullptr, "an untouched file is not recorded");
+    require(find_entry(manifest, "/sources/ignored") == nullptr, "sources are not recorded");
+    require(find_entry(manifest, "/tmp/ignored") == nullptr, "tmp is not recorded");
+    require(find_entry(manifest, "/root/.cargo") == nullptr,
+            "the cargo cache in root's home is not recorded");
+    require(find_entry(manifest, "/root/.cargo/registry/crate.rs") == nullptr,
+            "files in the cargo cache are not recorded");
+    require(find_entry(manifest, "/root/.cache/g-ir-scanner/entry") == nullptr,
+            "the g-ir-scanner cache is not recorded");
+    require(find_entry(manifest, "/root/.bashrc") != nullptr, "root's .bashrc is recorded");
     {
         // The overlay path list leaves them out too.
         const PackageManifest listed =
@@ -212,7 +225,8 @@ int main()
                                         {"/root/.cargo/registry/crate.rs", false},
                                         {"/root/.bashrc", false}},
                                        {}, {});
-        assert(listed.files.size() == 1 && listed.files.front().path == "/root/.bashrc");
+        require(listed.files.size() == 1 && listed.files.front().path == "/root/.bashrc",
+                "a path-list manifest leaves out the build caches but keeps .bashrc");
 
         // A manifest written before the rule still lists them: loading drops them,
         // so remove never deletes the shared cache.
@@ -224,60 +238,66 @@ int main()
         const fs::path old_path = temp_root / "old-manifest.json";
         save_package_manifest(old_manifest, old_path);
         const PackageManifest reloaded = load_package_manifest(old_path);
-        assert(reloaded.files.size() == 1 && reloaded.files.front().path == "/root/.bashrc");
-        assert(is_build_cache_path("/root/.npm") && is_build_cache_path("/root/go/pkg/mod") &&
-               !is_build_cache_path("/root/.cargo-notes") && !is_build_cache_path("/root"));
+        require(reloaded.files.size() == 1 && reloaded.files.front().path == "/root/.bashrc",
+                "an older manifest loses its build cache entries on loading");
+        require(is_build_cache_path("/root/.npm") && is_build_cache_path("/root/go/pkg/mod") &&
+                    !is_build_cache_path("/root/.cargo-notes") && !is_build_cache_path("/root"),
+                "only known build tool caches count as caches");
     }
 
     const TrackedFile *existing = find_entry(manifest, "/etc/existing");
-    assert(existing != nullptr);
-    assert(existing->type == "file");
+    require(existing != nullptr, "a modified preexisting file is recorded");
+    require(existing->type == "file", "the preexisting entry is a file");
 
     const TrackedFile *hello = find_entry(manifest, "/usr/bin/hello");
-    assert(hello != nullptr);
-    assert(hello->type == "file");
-    assert(hello->uid == 1000);
-    assert(hello->gid == 1000);
-    assert(hello->sha256 == "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03");
+    require(hello != nullptr, "the installed program is recorded");
+    require(hello->type == "file", "the program entry is a file");
+    require(hello->uid == 1000, "the recorded owner's user is applied");
+    require(hello->gid == 1000, "the recorded owner's group is applied");
+    require(hello->sha256 == "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+            "the program's digest is recorded");
 
     const TrackedFile *unreadable = find_entry(manifest, "/usr/share/unreadable");
-    assert(unreadable != nullptr);
-    assert(unreadable->mode == 04110);
+    require(unreadable != nullptr, "an unreadable file is recorded");
+    require(unreadable->mode == 04110, "the unreadable file keeps its mode");
     const fs::path unreadable_path = rootfs / "usr" / "share" / "unreadable";
-    assert(unreadable->sha256 ==
-           "26ded3202523d27b16fb1a0ae836f867e363d98e4c3a574628932d3e96fed698");
-    assert((static_cast<unsigned int>(fs::status(unreadable_path).permissions()) & 07777U) ==
-           04110U);
+    require(unreadable->sha256 ==
+                "26ded3202523d27b16fb1a0ae836f867e363d98e4c3a574628932d3e96fed698",
+            "the unreadable file's digest is recorded");
+    require((static_cast<unsigned int>(fs::status(unreadable_path).permissions()) & 07777U) ==
+                04110U,
+            "hashing leaves the rootfs file's mode alone");
 
     const TrackedFile *hi = find_entry(manifest, "/usr/bin/hi");
-    assert(hi != nullptr);
-    assert(hi->type == "symlink");
-    assert(hi->symlink_target == "hello");
-    assert(hi->sha256.empty());
+    require(hi != nullptr, "the symbolic link is recorded");
+    require(hi->type == "symlink", "the link entry is a symlink");
+    require(hi->symlink_target == "hello", "the link's target is recorded");
+    require(hi->sha256.empty(), "a link has no digest");
 
     const TrackedFile *doc_dir = find_entry(manifest, "/usr/share/doc/hello");
-    assert(doc_dir != nullptr);
-    assert(doc_dir->type == "dir");
-    assert(doc_dir->size == 0);
-    assert(doc_dir->sha256.empty());
+    require(doc_dir != nullptr, "the documentation directory is recorded");
+    require(doc_dir->type == "dir", "the directory entry is a dir");
+    require(doc_dir->size == 0, "a directory has size 0");
+    require(doc_dir->sha256.empty(), "a directory has no digest");
 
     // JSON round-trip
     const fs::path manifest_path = logs / "manifests" / "lfs-hello.json";
     save_package_manifest(manifest, manifest_path);
     const PackageManifest loaded = load_package_manifest(manifest_path);
-    assert(loaded.node_id == manifest.node_id);
-    assert(loaded.node_hash == manifest.node_hash);
-    assert(loaded.files.size() == manifest.files.size());
+    require(loaded.node_id == manifest.node_id, "the loaded manifest keeps its node");
+    require(loaded.node_hash == manifest.node_hash, "the loaded manifest keeps its node hash");
+    require(loaded.files.size() == manifest.files.size(), "the loaded manifest keeps every entry");
     for (std::size_t i = 0; i < manifest.files.size(); ++i)
     {
-        assert(loaded.files[i].path == manifest.files[i].path);
-        assert(loaded.files[i].type == manifest.files[i].type);
-        assert(loaded.files[i].size == manifest.files[i].size);
-        assert(loaded.files[i].mode == manifest.files[i].mode);
-        assert(loaded.files[i].uid == manifest.files[i].uid);
-        assert(loaded.files[i].gid == manifest.files[i].gid);
-        assert(loaded.files[i].sha256 == manifest.files[i].sha256);
-        assert(loaded.files[i].symlink_target == manifest.files[i].symlink_target);
+        require(loaded.files[i].path == manifest.files[i].path, "an entry keeps its path");
+        require(loaded.files[i].type == manifest.files[i].type, "an entry keeps its type");
+        require(loaded.files[i].size == manifest.files[i].size, "an entry keeps its size");
+        require(loaded.files[i].mode == manifest.files[i].mode, "an entry keeps its mode");
+        require(loaded.files[i].uid == manifest.files[i].uid, "an entry keeps its user");
+        require(loaded.files[i].gid == manifest.files[i].gid, "an entry keeps its group");
+        require(loaded.files[i].sha256 == manifest.files[i].sha256, "an entry keeps its digest");
+        require(loaded.files[i].symlink_target == manifest.files[i].symlink_target,
+                "an entry keeps its link target");
     }
 
     // Executor integration: ChrootRoot generates a manifest; HostCrossUser does not.
@@ -334,16 +354,19 @@ int main()
         throw std::runtime_error("Executor::execute_plan failed in test_manifest");
 
     // Manifests are stored inside the target, next to installed.json.
-    assert(!fs::exists(package_manifest_path(exec_rootfs, "lfs:host-tool")));
-    assert(!fs::exists(exec_logs / "manifests"));
+    require(!fs::exists(package_manifest_path(exec_rootfs, "lfs:host-tool")),
+            "a host-context package gets no manifest");
+    require(!fs::exists(exec_logs / "manifests"), "no manifest is stored in the logs");
     const fs::path chroot_manifest_path = package_manifest_path(exec_rootfs, "lfs:chroot-tool");
-    assert(fs::exists(chroot_manifest_path));
+    require(fs::exists(chroot_manifest_path),
+            "the chroot package's manifest is stored in the target");
     const PackageManifest chroot_manifest = load_package_manifest(chroot_manifest_path);
     const TrackedFile *installed = find_entry(chroot_manifest, "/installed.txt");
-    assert(installed != nullptr);
-    assert(installed->type == "file");
+    require(installed != nullptr, "the chroot package's file is recorded");
+    require(installed->type == "file", "the chroot package's entry is a file");
     for (const TrackedFile &tracked : chroot_manifest.files)
-        assert(!tracked.path.starts_with("/var/lib/alfs"));
+        require(!tracked.path.starts_with("/var/lib/alfs"),
+                "the alfs state directory is never recorded");
 
     // Test uninstall_package_manifest
     const fs::path uninstall_rootfs = temp_root / "uninstall-rootfs";
@@ -417,13 +440,18 @@ int main()
 
     const std::size_t removed_count =
         uninstall_package_manifest(old_pkg_manifest, uninstall_rootfs, {"/usr/bin/shared-bin"});
-    assert(removed_count == 4);
-    assert(!fs::exists(uninstall_rootfs / "usr" / "bin" / "old-tool"));
-    assert(!fs::exists(fs::symlink_status(uninstall_rootfs / "usr" / "bin" / "old-link")));
-    assert(!fs::exists(uninstall_rootfs / "usr" / "share" / "old-pkg" / "data.txt"));
-    assert(!fs::exists(uninstall_rootfs / "usr" / "share" / "old-pkg"));
-    assert(fs::exists(uninstall_rootfs / "usr" / "bin" / "shared-bin"));
-    assert(fs::exists(uninstall_rootfs / "usr" / "share" / "shared-dir"));
+    require(removed_count == 4, "uninstall removes the package's four entries");
+    require(!fs::exists(uninstall_rootfs / "usr" / "bin" / "old-tool"), "the program is removed");
+    require(!fs::exists(fs::symlink_status(uninstall_rootfs / "usr" / "bin" / "old-link")),
+            "the symbolic link is removed");
+    require(!fs::exists(uninstall_rootfs / "usr" / "share" / "old-pkg" / "data.txt"),
+            "the data file is removed");
+    require(!fs::exists(uninstall_rootfs / "usr" / "share" / "old-pkg"),
+            "the emptied directory is removed");
+    require(fs::exists(uninstall_rootfs / "usr" / "bin" / "shared-bin"),
+            "a file another package still lists is kept");
+    require(fs::exists(uninstall_rootfs / "usr" / "share" / "shared-dir"),
+            "a directory that is not empty is kept");
 
     // A rootfs given with a trailing slash ("--rootfs /mnt/lfs/") removes the same files.
     {
@@ -444,12 +472,15 @@ int main()
                         .sha256 = compute_file_sha256(slash_rootfs / "usr/bin/tool"),
                         .symlink_target = ""}};
         const fs::path with_slash = fs::path(slash_rootfs.string() + "/");
-        assert(uninstall_package_manifest(slash_manifest, with_slash) == 1);
-        assert(!fs::exists(slash_rootfs / "usr" / "bin" / "tool"));
+        require(uninstall_package_manifest(slash_manifest, with_slash) == 1,
+                "a rootfs path with a trailing slash still uninstalls");
+        require(!fs::exists(slash_rootfs / "usr" / "bin" / "tool"),
+                "the file is removed through the slashed rootfs path");
         // The snapshot skips sources/ also when both paths end in a slash.
         const RootfsSnapshot slash_snapshot =
             take_rootfs_snapshot(with_slash, fs::path((slash_rootfs / "sources").string() + "/"));
-        assert(!slash_snapshot.contains("/sources/pkg.tar"));
+        require(!slash_snapshot.contains("/sources/pkg.tar"),
+                "the snapshot skips sources when both paths end in a slash");
     }
 
     // Executor clean rebuild & conflict warning
@@ -497,8 +528,10 @@ int main()
 
     if (!Executor(rebuild_opts).execute_plan(plan_a1))
         throw std::runtime_error("plan_a1 execution failed");
-    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v1-only"));
-    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"));
+    require(fs::exists(rebuild_rootfs / "usr" / "bin" / "v1-only"),
+            "the first version installs its own file");
+    require(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"),
+            "the first version installs the common file");
 
     pkg_a.steps = {alfs::core::BuildStep{
         .role = alfs::core::CommandRole::Install,
@@ -512,18 +545,24 @@ int main()
     if (!Executor(rebuild_opts).execute_plan(plan_a2))
         throw std::runtime_error("plan_a2 execution failed");
 
-    assert(!fs::exists(rebuild_rootfs / "usr" / "bin" / "v1-only"));
-    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-only"));
-    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"));
+    require(!fs::exists(rebuild_rootfs / "usr" / "bin" / "v1-only"),
+            "a clean rebuild removes the file the new version no longer installs");
+    require(fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-only"),
+            "the new version installs its own file");
+    require(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"), "the common file stays");
     const PackageManifest pkg_a_v2_manifest =
         load_package_manifest(package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
-    assert(find_entry(pkg_a_v2_manifest, "/usr/bin/v1-only") == nullptr);
-    assert(find_entry(pkg_a_v2_manifest, "/usr/bin/v2-only") != nullptr);
-    assert(find_entry(pkg_a_v2_manifest, "/usr/bin/common") != nullptr);
+    require(find_entry(pkg_a_v2_manifest, "/usr/bin/v1-only") == nullptr,
+            "the new manifest drops the old version's file");
+    require(find_entry(pkg_a_v2_manifest, "/usr/bin/v2-only") != nullptr,
+            "the new manifest lists the new version's file");
+    require(find_entry(pkg_a_v2_manifest, "/usr/bin/common") != nullptr,
+            "the new manifest lists the common file");
 
     // The rebuilt package wrote /usr/bin/common again: it stays its own file,
     // not one it merely modified (which uninstall would keep forever).
-    assert(!find_entry(pkg_a_v2_manifest, "/usr/bin/common")->preexisting);
+    require(!find_entry(pkg_a_v2_manifest, "/usr/bin/common")->preexisting,
+            "a file the rebuild wrote again is not preexisting");
 
     // A failed full rebuild keeps the previous install: its files stay in place
     // during the build (a rebuilt tool can still run) and after the failure.
@@ -541,15 +580,19 @@ int main()
         std::streambuf *saved_err = std::cerr.rdbuf(quiet_err.rdbuf());
         const bool failed_rebuild_ok = Executor(rebuild_opts).execute_plan(plan_a3);
         std::cerr.rdbuf(saved_err);
-        assert(!failed_rebuild_ok);
+        require(!failed_rebuild_ok, "a failed rebuild fails the build");
     }
-    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-only"));
-    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"));
+    require(fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-only"),
+            "a failed rebuild keeps the previous version's file");
+    require(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"),
+            "a failed rebuild keeps the common file");
     {
         const PackageManifest kept =
             load_package_manifest(package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
-        assert(find_entry(kept, "/usr/bin/v2-only") != nullptr);
-        assert(find_entry(kept, "/usr/bin/v3-only") == nullptr);
+        require(find_entry(kept, "/usr/bin/v2-only") != nullptr,
+                "a failed rebuild keeps the previous manifest");
+        require(find_entry(kept, "/usr/bin/v3-only") == nullptr,
+                "the failed version's file is not recorded");
     }
     // Snapshot tracking leaves the failed attempt's writes in place; an overlay does not.
     fs::remove(rebuild_rootfs / "usr" / "bin" / "v3-only");
@@ -577,14 +620,19 @@ int main()
         if (!Executor(snapshot_rebuild_opts).execute_plan(plan_a4))
             throw std::runtime_error("plan_a4 execution failed");
     }
-    assert(fs::last_write_time(rebuild_rootfs / "usr" / "bin" / "v2-only") == preserved_mtime);
-    assert(fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-only"));
+    require(fs::last_write_time(rebuild_rootfs / "usr" / "bin" / "v2-only") == preserved_mtime,
+            "a snapshot-tracked reinstall keeps the old modification time");
+    require(fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-only"),
+            "the reinstalled file is in place");
     {
         const PackageManifest reinstalled =
             load_package_manifest(package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
-        assert(find_entry(reinstalled, "/usr/bin/v2-only") != nullptr);
-        assert(!find_entry(reinstalled, "/usr/bin/v2-only")->preexisting);
-        assert(find_entry(reinstalled, "/usr/bin/common") != nullptr);
+        require(find_entry(reinstalled, "/usr/bin/v2-only") != nullptr,
+                "the reinstall records the file");
+        require(!find_entry(reinstalled, "/usr/bin/v2-only")->preexisting,
+                "a file the reinstall copied with its old time is not preexisting");
+        require(find_entry(reinstalled, "/usr/bin/common") != nullptr,
+                "the reinstall records the common file");
     }
 
     alfs::core::PackageNode pkg_b;
@@ -658,55 +706,69 @@ int main()
     const bool pkg_b_ok = Executor(snapshot_opts).execute_plan(plan_b);
     std::cerr.rdbuf(old_cerr);
     alias_setup.join();
-    assert(pkg_b_ok);
-    assert(aliases_installed);
+    require(pkg_b_ok, "the second package builds");
+    require(aliases_installed, "the merged /usr aliases are installed");
 
     const std::string err_output = captured_cerr.str();
-    assert(err_output.find("[WARN] File conflict:") != std::string::npos);
-    assert(err_output.find("lfs:pkg-b") != std::string::npos);
-    assert(err_output.find("lfs:pkg-a") != std::string::npos);
+    require(err_output.find("[WARN] File conflict:") != std::string::npos,
+            "a file both packages install is reported as a conflict");
+    require(err_output.find("lfs:pkg-b") != std::string::npos,
+            "the conflict names the second package");
+    require(err_output.find("lfs:pkg-a") != std::string::npos,
+            "the conflict names the first package");
     for (const std::string_view alias : {"/bin", "/lib", "/lib64", "/sbin"})
-        assert(err_output.find("File conflict: " + std::string(alias)) == std::string::npos);
+        require(err_output.find("File conflict: " + std::string(alias)) == std::string::npos,
+                "the merged /usr aliases are no conflict");
 
     // CLI integration tests for `files` and `owner`
     const CliResult files_ok = run_cli({"files", "lfs:pkg-a", "--rootfs", rebuild_rootfs.string(),
                                         "--logs", rebuild_logs.string()});
-    assert(files_ok.exit_code == 0);
-    assert(files_ok.stdout_text.find("Package: lfs:pkg-a") != std::string::npos);
-    assert(files_ok.stdout_text.find("/usr/bin/v2-only") != std::string::npos);
-    assert(files_ok.stdout_text.find("/usr/bin/common") != std::string::npos);
-    assert(files_ok.stdout_text.find("/usr/bin/v1-only") == std::string::npos);
+    require(files_ok.exit_code == 0, "files exits with success");
+    require(files_ok.stdout_text.find("Package: lfs:pkg-a") != std::string::npos,
+            "files names the package");
+    require(files_ok.stdout_text.find("/usr/bin/v2-only") != std::string::npos,
+            "files lists the current version's file");
+    require(files_ok.stdout_text.find("/usr/bin/common") != std::string::npos,
+            "files lists the common file");
+    require(files_ok.stdout_text.find("/usr/bin/v1-only") == std::string::npos,
+            "files leaves out the removed version's file");
 
     const CliResult files_json = run_cli({"files", "lfs:pkg-a", "--rootfs", rebuild_rootfs.string(),
                                           "--logs", rebuild_logs.string(), "--json"});
-    assert(files_json.exit_code == 0);
+    require(files_json.exit_code == 0, "files --json exits with success");
     const nlohmann::json parsed_files_json = nlohmann::json::parse(files_json.stdout_text);
-    assert(parsed_files_json.at("node_id").get<std::string>() == "lfs:pkg-a");
+    require(parsed_files_json.at("node_id").get<std::string>() == "lfs:pkg-a",
+            "files --json names the package");
 
     const CliResult files_missing =
         run_cli({"files", "lfs:nonexistent", "--rootfs", rebuild_rootfs.string(), "--logs",
                  rebuild_logs.string()});
-    assert(files_missing.exit_code == 1);
+    require(files_missing.exit_code == 1, "files for an unknown package fails");
 
     const CliResult owner_common =
         run_cli({"owner", "/usr/bin/common", "--rootfs", rebuild_rootfs.string(), "--logs",
                  rebuild_logs.string()});
-    assert(owner_common.exit_code == 0);
-    assert(owner_common.stdout_text.find("lfs:pkg-a") != std::string::npos);
-    assert(owner_common.stdout_text.find("lfs:pkg-b") != std::string::npos);
+    require(owner_common.exit_code == 0, "owner exits with success for a shared file");
+    require(owner_common.stdout_text.find("lfs:pkg-a") != std::string::npos,
+            "owner names the first package");
+    require(owner_common.stdout_text.find("lfs:pkg-b") != std::string::npos,
+            "owner names the second package");
 
     const CliResult owner_norm =
         run_cli({"owner", "usr/bin/v2-only/", "--rootfs", rebuild_rootfs.string(), "--logs",
                  rebuild_logs.string()});
-    assert(owner_norm.exit_code == 0);
-    assert(owner_norm.stdout_text.find("lfs:pkg-a: /usr/bin/v2-only (file)") != std::string::npos);
+    require(owner_norm.exit_code == 0,
+            "owner accepts a path without a leading slash and with a trailing one");
+    require(owner_norm.stdout_text.find("lfs:pkg-a: /usr/bin/v2-only (file)") != std::string::npos,
+            "owner shows the normalized path and its type");
 
     const CliResult owner_none =
         run_cli({"owner", "/usr/bin/unowned", "--rootfs", rebuild_rootfs.string(), "--logs",
                  rebuild_logs.string()});
-    assert(owner_none.exit_code == 1);
-    assert(owner_none.stdout_text.find("No package manifest owns: /usr/bin/unowned") !=
-           std::string::npos);
+    require(owner_none.exit_code == 1, "owner fails for an unowned path");
+    require(owner_none.stdout_text.find("No package manifest owns: /usr/bin/unowned") !=
+                std::string::npos,
+            "owner says no manifest owns the path");
 
     std::cout << "All package manifest tests passed!\n";
     return 0;

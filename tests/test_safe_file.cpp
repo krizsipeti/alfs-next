@@ -13,6 +13,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -257,6 +258,138 @@ void test_uninstall_does_not_follow_planted_directory_link()
     require(fs::exists(outside / "important"), "a host file must never be removed");
 }
 
+/// @brief Checks that a tree cleanup stays inside the root and never follows a link out of it.
+///
+/// @details It removes the .la files below usr/lib (with an ImageMagick filter),
+/// and it must not walk a directory link a build command planted (usr/local ->
+/// <absolute host path>, or a relative link climbing out), while a link that
+/// stays inside the root is resolved as the chroot resolves it.
+/// @throws std::runtime_error If a host file is removed, followed, or a kept one goes.
+void test_tree_removal_stays_inside_the_root()
+{
+    const alfs::test::TempDir scratch("alfs-safe-file");
+    const fs::path rootfs = scratch / "rootfs";
+    const fs::path outside = scratch / "outside";
+    fs::create_directories(rootfs / "usr" / "lib" / "ImageMagick-7");
+    fs::create_directories(outside / "lib");
+    write_text(outside / "lib" / "host.la", "host\n");
+    write_text(rootfs / "usr" / "lib" / "libfoo.la", "obsolete\n");
+    write_text(rootfs / "usr" / "lib" / "libbar.so", "shared\n");
+    write_text(rootfs / "usr" / "lib" / "ImageMagick-7" / "png.la", "module metadata\n");
+
+    const auto keep_imagemagick = [](std::string_view path)
+    {
+        return path.find("ImageMagick") != std::string_view::npos;
+    };
+    require(alfs::core::remove_regular_files_in_tree(rootfs, "usr/lib", ".la", keep_imagemagick) ==
+                1,
+            "only the plain .la file should be removed");
+    require(!fs::exists(rootfs / "usr" / "lib" / "libfoo.la"), "the .la file should be gone");
+    require(fs::is_regular_file(rootfs / "usr" / "lib" / "ImageMagick-7" / "png.la"),
+            "a file the filter keeps must stay");
+    require(fs::is_regular_file(rootfs / "usr" / "lib" / "libbar.so"),
+            "files without the extension must stay");
+    require(alfs::core::remove_regular_files_in_tree(rootfs, "usr/nonexistent", ".la") == 0,
+            "a missing directory removes nothing");
+
+    // A build command plants usr/local -> <absolute host path>.
+    fs::create_symlink(outside, rootfs / "usr" / "local");
+    require(alfs::core::remove_regular_files_in_tree(rootfs, "usr/local/lib", ".la") == 0,
+            "a directory link leading outside the root removes nothing");
+    require(fs::is_regular_file(outside / "lib" / "host.la"),
+            "a host file must never be removed through a directory link");
+
+    // The same with a relative link that climbs out of the root.
+    fs::remove(rootfs / "usr" / "local");
+    fs::create_symlink("../../../" + outside.relative_path().string(), rootfs / "usr" / "local");
+    require(alfs::core::remove_regular_files_in_tree(rootfs, "usr/local/lib", ".la") == 0,
+            "a climbing link removes nothing");
+    require(fs::is_regular_file(outside / "lib" / "host.la"), "a host file must never be removed");
+
+    // A link that stays inside the root is followed, as the chroot would do.
+    fs::remove(rootfs / "usr" / "local");
+    fs::create_directories(rootfs / "usr" / "local");
+    fs::create_symlink("/usr/lib", rootfs / "usr" / "local" / "lib");
+    write_text(rootfs / "usr" / "lib" / "liblocal.la", "obsolete\n");
+    require(alfs::core::remove_regular_files_in_tree(rootfs, "usr/local/lib", ".la",
+                                                     keep_imagemagick) == 1 &&
+                !fs::exists(rootfs / "usr" / "lib" / "liblocal.la"),
+            "a link inside the root is resolved inside it");
+    require(fs::is_regular_file(outside / "lib" / "host.la"), "a host file must never be removed");
+}
+
+/// @brief Checks that a file copy is confined to the root, intermediate links included.
+/// @throws std::runtime_error If a host file is written or replaced.
+void test_copy_stays_inside_the_root()
+{
+    const alfs::test::TempDir scratch("alfs-safe-file");
+    const fs::path rootfs = scratch / "rootfs";
+    const fs::path outside = scratch / "outside";
+    const fs::path source = scratch / "custom-fstab";
+    write_text(source, "UUID=1234 / ext4 defaults 1 1\n");
+    fs::create_directories(outside);
+    fs::create_directories(rootfs);
+    write_text(outside / "fstab", "host\n");
+    // A build command plants etc -> <absolute host path>. While nothing is at
+    // the link's target inside the root, the copy is refused rather than
+    // written onto the host.
+    fs::create_symlink(outside, rootfs / "etc");
+    bool refused_link = false;
+    try
+    {
+        alfs::core::copy_file_atomically(source, rootfs / "etc" / "fstab", rootfs);
+    }
+    catch (const std::runtime_error &)
+    {
+        refused_link = true;
+    }
+    require(refused_link, "a directory link leading nowhere inside the root is refused");
+    require(read_text(outside / "fstab") == "host\n", "a host file must never be replaced");
+
+    // Once the link's target exists inside the root, the copy lands there.
+    fs::create_directories(rootfs / outside.relative_path());
+    alfs::core::copy_file_atomically(source, rootfs / "etc" / "fstab", rootfs, 0644);
+
+    require(read_text(outside / "fstab") == "host\n", "a host file must never be replaced");
+    require(entry_count(outside) == 1, "nothing may be written outside the target");
+    // Inside the target the absolute link means <rootfs><outside>.
+    const fs::path installed = rootfs / outside.relative_path() / "fstab";
+    require(read_text(installed) == "UUID=1234 / ext4 defaults 1 1\n",
+            "the copy must land inside the target");
+    require((fs::status(installed).permissions() & fs::perms::all) ==
+                (fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read |
+                 fs::perms::others_read),
+            "the copy gets the requested 0644");
+
+    // An existing link at the file itself is replaced, not written through.
+    const fs::path victim = scratch / "victim";
+    write_text(victim, "precious\n");
+    fs::remove_all(rootfs);
+    fs::create_directories(rootfs / "etc");
+    fs::create_symlink(victim, rootfs / "etc" / "fstab");
+    alfs::core::copy_file_atomically(source, rootfs / "etc" / "fstab", rootfs);
+
+    require(read_text(victim) == "precious\n", "the link target must stay untouched");
+    require(fs::is_regular_file(fs::symlink_status(rootfs / "etc" / "fstab")),
+            "the link itself must be replaced by the copy");
+    require(read_text(rootfs / "etc" / "fstab") == "UUID=1234 / ext4 defaults 1 1\n",
+            "the copy must replace the link's name");
+
+    bool refused = false;
+    try
+    {
+        alfs::core::copy_file_atomically(scratch / "missing-fstab", rootfs / "etc" / "fstab",
+                                         rootfs);
+    }
+    catch (const std::runtime_error &)
+    {
+        refused = true;
+    }
+    require(refused, "a missing source file must be refused");
+    require(read_text(rootfs / "etc" / "fstab") == "UUID=1234 / ext4 defaults 1 1\n",
+            "a refused copy must leave the file unchanged");
+}
+
 void test_child_descriptors_are_closed()
 {
     const int leaked = ::open("/dev/null", O_RDONLY); // no O_CLOEXEC on purpose
@@ -299,6 +432,8 @@ int main()
         test_read_regular_file();
         test_paths_outside_root_are_refused();
         test_uninstall_does_not_follow_planted_directory_link();
+        test_tree_removal_stays_inside_the_root();
+        test_copy_stays_inside_the_root();
         test_child_descriptors_are_closed();
     }
     catch (const std::exception &error)

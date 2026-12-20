@@ -1,5 +1,6 @@
 #include "alfs/core/JsonValues.hpp"
 #include "alfs/core/Paths.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/BuildTreePlacement.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/HostResources.hpp"
@@ -156,7 +157,7 @@ Executor::PlanRun::resumable_source_tree(const NodeRun &run) const
                       << run.node.node_id << ": it is not in a build-tree directory\n";
     }
     std::filesystem::path previous_tree =
-        opts_.sources_dir / detail::archive_stem(run.primary_archive->filename);
+        opts_.sources_dir / archive_stem(run.primary_archive->filename);
     if (non_empty_directory(previous_tree))
         return previous_tree;
     return std::nullopt;

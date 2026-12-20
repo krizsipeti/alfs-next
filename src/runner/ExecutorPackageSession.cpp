@@ -116,7 +116,7 @@ std::filesystem::path extract_into_own_directory(const std::filesystem::path &ar
 ///
 /// @details An archive without a single top directory (files at its top, like
 /// `docbook-xml-4.5.zip`) is extracted into a directory named after the
-/// archive (`detail::archive_stem`), as the book's "use unzip" note does.
+/// archive (archive_stem()), as the book's "use unzip" note does.
 ///
 /// @param sources_dir Host sources directory holding the archive.
 /// @param archive Primary source archive of the package.
@@ -155,7 +155,7 @@ std::filesystem::path extract_fresh_source_tree(const std::filesystem::path &sou
     }
     if (!top)
         return extract_into_own_directory(archive_path,
-                                          tree_parent / detail::archive_stem(archive.filename));
+                                          tree_parent / archive_stem(archive.filename));
 
     std::set<std::string> existing_entries;
     for (const auto &entry : std::filesystem::directory_iterator(tree_parent))

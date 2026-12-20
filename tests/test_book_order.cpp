@@ -9,7 +9,6 @@
 #include "alfs/parser/EntityResolver.hpp"
 
 #include <algorithm>
-#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -22,17 +21,20 @@
 #include <utility>
 #include <vector>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
 {
+using alfs::test::require;
+
 /// @brief Checks that configured placeholder values fill book commands.
 ///
 /// @details A command runs when all of its placeholders have values and is
 /// otherwise left out and reported; the values change the node hash. Prompt
 /// screens without a command and Kerberos master-key prompts never run.
 ///
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_configured_placeholders()
 {
     const std::string page = R"(<sect1 id="filled-page">
@@ -60,44 +62,53 @@ void test_configured_placeholders()
         auto node = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS, "systemd", "A4",
                                                    {}, std::move(replaceables))
                         ->parse_package_xml(page);
-        assert(node.has_value());
+        require(node.has_value(), "the placeholder page parses");
         return *node;
     };
 
     const alfs::core::PackageNode unset = load({});
-    assert(commands_of(unset) == std::vector<std::string>{"make install"});
-    assert((unset.manual_placeholders ==
-            std::vector<std::string>{"<username>", "<LOGIN>", "<wlan0>", "</path/to/tree>"}));
-    assert(unset.user_placeholders == unset.manual_placeholders);
+    require(commands_of(unset) == std::vector<std::string>{"make install"},
+            "without configured values only the plain install command is kept");
+    require(unset.manual_placeholders ==
+                std::vector<std::string>{"<username>", "<LOGIN>", "<wlan0>", "</path/to/tree>"},
+            "without configured values every placeholder is left for the user");
+    require(unset.user_placeholders == unset.manual_placeholders,
+            "without configured values the user placeholders are the manual ones");
 
     // The loader gets every spelling of a value (PlaceholderRules::values_for()).
     const alfs::core::PackageNode filled = load({{"<username>", "pkr"},
                                                  {"<LOGIN>", "pkr"},
                                                  {"<wlan0>", "wlp2s0"},
                                                  {"<EXAMPLE.ORG>", "EXAMPLE.HU"}});
-    assert((commands_of(filled) ==
-            std::vector<std::string>{"make install", "usermod -a -G kvm pkr",
-                                     "echo root: pkr >> /etc/aliases",
-                                     "systemctl enable wpa_supplicant@wlp2s0"}));
-    assert(filled.manual_placeholders == std::vector<std::string>{"</path/to/tree>"});
-    assert((filled.user_placeholders ==
-            std::vector<std::string>{"<username>", "<LOGIN>", "<wlan0>", "</path/to/tree>"}));
+    require(commands_of(filled) ==
+                std::vector<std::string>{"make install", "usermod -a -G kvm pkr",
+                                         "echo root: pkr >> /etc/aliases",
+                                         "systemctl enable wpa_supplicant@wlp2s0"},
+            "configured placeholder values fill the book commands");
+    require(filled.manual_placeholders == std::vector<std::string>{"</path/to/tree>"},
+            "only the placeholder without a configured value stays manual");
+    require(filled.user_placeholders ==
+                std::vector<std::string>{"<username>", "<LOGIN>", "<wlan0>", "</path/to/tree>"},
+            "the parse keeps every placeholder the user can configure");
 
     const alfs::core::PackageNode other = load({{"<username>", "anna"},
                                                 {"<LOGIN>", "anna"},
                                                 {"<wlan0>", "wlp2s0"},
                                                 {"<EXAMPLE.ORG>", "EXAMPLE.HU"}});
-    assert(filled.compute_node_hash() != unset.compute_node_hash());
-    assert(filled.compute_node_hash() != other.compute_node_hash());
+    require(filled.compute_node_hash() != unset.compute_node_hash(),
+            "configured placeholder values change the node hash");
+    require(filled.compute_node_hash() != other.compute_node_hash(),
+            "different placeholder values give different node hashes");
     // The parse-time placeholder list is not part of the plan's JSON.
-    assert(!nlohmann::json(filled).contains("user_placeholders"));
+    require(!nlohmann::json(filled).contains("user_placeholders"),
+            "the parse-time placeholder list is not part of the plan JSON");
 }
 } // namespace
 
 /// @brief Verifies XML book traversal order and missing include diagnostics.
 ///
 /// @return Zero when all book-loader checks pass.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 int main()
 {
     namespace fs = std::filesystem;
@@ -130,12 +141,17 @@ int main()
     }
     alfs::parser::EntityResolver conditional_entities;
     conditional_entities.load_book_entities(entity_root);
-    assert(conditional_entities.expand("&patch-root;") == "https://linuxfromscratch.org");
+    require(conditional_entities.expand("&patch-root;") == "https://linuxfromscratch.org",
+            "a plain entity expands to its value");
     const std::string expanded_patch_url = conditional_entities.expand("&patch-url;");
-    assert(expanded_patch_url == "https://linuxfromscratch.org/patches/blfs/svn");
-    assert(expanded_patch_url.find("11.3") == std::string::npos);
-    assert(expanded_patch_url.find("0.0") == std::string::npos);
-    assert(conditional_entities.expand("%relnum;") == "11.3");
+    require(expanded_patch_url == "https://linuxfromscratch.org/patches/blfs/svn",
+            "the development branch selects the svn patch version");
+    require(expanded_patch_url.find("11.3") == std::string::npos,
+            "the ignored release branch does not set the patch version");
+    require(expanded_patch_url.find("0.0") == std::string::npos,
+            "a commented-out entity declaration is ignored");
+    require(conditional_entities.expand("%relnum;") == "11.3",
+            "a parameter entity expands to its value");
 
     const auto two_pass_root = temp_root / "two-pass-entities";
     fs::create_directories(two_pass_root);
@@ -151,7 +167,8 @@ int main()
     }
     alfs::parser::EntityResolver two_pass_entities;
     two_pass_entities.load_book_entities(two_pass_root);
-    assert(two_pass_entities.expand("&version;") == "systemd");
+    require(two_pass_entities.expand("&version;") == "systemd",
+            "a conditional section switched on by a later file is applied");
 
     const auto default_dev_root = temp_root / "default-dev-entities";
     fs::create_directories(default_dev_root);
@@ -164,12 +181,16 @@ int main()
     }
     alfs::parser::EntityResolver default_dev_entities;
     default_dev_entities.load_book_entities(default_dev_root);
-    assert(default_dev_entities.expand("&version;") == "dev-test");
-    assert(default_dev_entities.expand("&versiond;") == "dev-test");
-    assert(default_dev_entities.expand("&releasedate;") == "development");
+    require(default_dev_entities.expand("&version;") == "dev-test",
+            "the development branch is on by default");
+    require(default_dev_entities.expand("&versiond;") == "dev-test",
+            "versiond defaults to the version");
+    require(default_dev_entities.expand("&releasedate;") == "development",
+            "the release date defaults to development");
     // The default copyright range ends in the year the program was built.
     const std::string build_copyright = "1999-" + std::string(std::string_view(__DATE__).substr(7));
-    assert(default_dev_entities.expand("&copyrightdate;") == build_copyright);
+    require(default_dev_entities.expand("&copyrightdate;") == build_copyright,
+            "the copyright range ends in the build year");
 
     const auto missing_version_ent_root = temp_root / "missing-version-ent";
     fs::create_directories(missing_version_ent_root);
@@ -179,10 +200,14 @@ int main()
     }
     alfs::parser::EntityResolver systemd_fallback_entities;
     systemd_fallback_entities.load_book_entities(missing_version_ent_root);
-    assert(systemd_fallback_entities.expand("&version;") == "systemd");
-    assert(systemd_fallback_entities.expand("&versiond;") == "systemd");
-    assert(systemd_fallback_entities.expand("&releasedate;") == "development");
-    assert(systemd_fallback_entities.expand("&copyrightdate;") == build_copyright);
+    require(systemd_fallback_entities.expand("&version;") == "systemd",
+            "a book without a version falls back to systemd");
+    require(systemd_fallback_entities.expand("&versiond;") == "systemd",
+            "a book without a versiond falls back to systemd");
+    require(systemd_fallback_entities.expand("&releasedate;") == "development",
+            "a book without a release date falls back to development");
+    require(systemd_fallback_entities.expand("&copyrightdate;") == build_copyright,
+            "a book without a copyright date ends in the build year");
 
     const auto sysv_fallback_root = temp_root / "sysv-fallback-ent";
     fs::create_directories(sysv_fallback_root);
@@ -194,8 +219,10 @@ int main()
     }
     alfs::parser::EntityResolver sysv_fallback_entities;
     sysv_fallback_entities.load_book_entities(sysv_fallback_root);
-    assert(sysv_fallback_entities.expand("&version;") == "sysv");
-    assert(sysv_fallback_entities.expand("&versiond;") == "sysv");
+    require(sysv_fallback_entities.expand("&version;") == "sysv",
+            "a SysV book falls back to the sysv version");
+    require(sysv_fallback_entities.expand("&versiond;") == "sysv",
+            "a SysV book falls back to the sysv versiond");
 
     const auto explicit_version_root = temp_root / "explicit-version-ent";
     fs::create_directories(explicit_version_root);
@@ -209,8 +236,10 @@ int main()
     }
     alfs::parser::EntityResolver explicit_version_entities;
     explicit_version_entities.load_book_entities(explicit_version_root);
-    assert(explicit_version_entities.expand("&version;") == "12.3-systemd");
-    assert(explicit_version_entities.expand("&releasedate;") == "March 1st, 2025");
+    require(explicit_version_entities.expand("&version;") == "12.3-systemd",
+            "an explicit version is kept");
+    require(explicit_version_entities.expand("&releasedate;") == "March 1st, 2025",
+            "an explicit release date is kept");
 
     // Page copies share the frozen book entities: overrides stay local, a
     // page DOCTYPE re-including the book's entity file replays it in order
@@ -235,7 +264,8 @@ int main()
         alfs::parser::EntityResolver plain_page = layered_book;
         plain_page.load_inline_doctype(page_doctype_prefix + "]>\n<sect1/>",
                                        layered_root / "chapter");
-        assert(plain_page.expand("&shared;/&branch;") == "book/development");
+        require(plain_page.expand("&shared;/&branch;") == "book/development",
+                "a page re-including the book entities sees the book values");
     }
     alfs::parser::EntityResolver overriding_page = layered_book;
     overriding_page.load_inline_doctype("<!DOCTYPE sect1 [\n"
@@ -244,14 +274,17 @@ int main()
                                         "  <!ENTITY local \"only-here\">\n"
                                         "]>\n<sect1/>",
                                         layered_root / "chapter");
-    assert(overriding_page.expand("&shared;") == "book");
-    assert(overriding_page.expand("&local;") == "only-here");
+    require(overriding_page.expand("&shared;") == "book",
+            "the replayed book entity file overrides an earlier page declaration");
+    require(overriding_page.expand("&local;") == "only-here", "a page keeps its own local entity");
     alfs::parser::EntityResolver late_override_page = layered_book;
     late_override_page.load_inline_doctype(page_doctype_prefix +
                                                "  <!ENTITY shared \"late\">\n]>\n<sect1/>",
                                            layered_root / "chapter");
-    assert(late_override_page.expand("&shared;") == "late");
-    assert(layered_book.expand("&shared;|&local;") == "book|&local;");
+    require(late_override_page.expand("&shared;") == "late",
+            "a page declaration after the replay overrides the book entity");
+    require(layered_book.expand("&shared;|&local;") == "book|&local;",
+            "page overrides never reach the book entities");
 
     // Entity files written after the book was loaded, so only pages read them.
     std::ofstream(layered_root / "chapter" / "page.ent") << "<!ENTITY shared \"other\">\n";
@@ -266,20 +299,22 @@ int main()
     alfs::parser::EntityResolver pinned_page = layered_book;
     pinned_page.pin_entity("shared", "book"); // the frozen value: the local layer stays empty
     pinned_page.load_inline_doctype(page_with("page.ent"), layered_root / "chapter");
-    assert(pinned_page.expand("&shared;") == "book");
+    require(pinned_page.expand("&shared;") == "book", "a pinned entity keeps its frozen value");
     alfs::parser::EntityResolver unpinned_page = layered_book;
     unpinned_page.load_inline_doctype(page_with("page.ent"), layered_root / "chapter");
-    assert(unpinned_page.expand("&shared;") == "other");
+    require(unpinned_page.expand("&shared;") == "other",
+            "an unpinned page reads the new entity file");
     // A file that includes itself is read once instead of recursing forever.
     alfs::parser::EntityResolver looping_page = layered_book;
     looping_page.load_inline_doctype(page_with("loop.ent"), layered_root / "chapter");
-    assert(looping_page.expand("&looped;") == "yes");
+    require(looping_page.expand("&looped;") == "yes", "a self-including entity file is read once");
     // SYSTEM paths stay inside the book: neither "../.." out of it nor absolute.
     alfs::parser::EntityResolver escaping_page = layered_book;
     escaping_page.load_inline_doctype(page_with("../../outside.ent"), layered_root / "chapter");
     escaping_page.load_inline_doctype(page_with((temp_root / "outside.ent").string()),
                                       layered_root / "chapter");
-    assert(escaping_page.expand("&secret;") == "&secret;");
+    require(escaping_page.expand("&secret;") == "&secret;",
+            "an entity file outside the book is not read");
     // Entities that multiply each other stop at the size limit instead of taking gigabytes.
     {
         std::string doctype =
@@ -295,8 +330,10 @@ int main()
         alfs::parser::EntityResolver bomb = layered_book;
         bomb.load_inline_doctype(doctype, layered_root / "chapter");
         const std::string expanded = bomb.expand("&lol7;");
-        assert(expanded.size() <= std::size_t{128} * 1024 * 1024);
-        assert(bomb.expand("&lol1;").size() == 10'000U);
+        require(expanded.size() <= std::size_t{128} * 1024 * 1024,
+                "nested entity expansion stops at the size limit");
+        require(bomb.expand("&lol1;").size() == 10'000U,
+                "a single entity level still expands in full");
     }
 
     {
@@ -321,9 +358,9 @@ int main()
     }
 
     const auto nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS); return loader->load_book_directory(temp_root); })();
-    assert(nodes.size() == 2);
-    assert(nodes[0].node_id == "blfs:second");
-    assert(nodes[1].node_id == "blfs:first");
+    require(nodes.size() == 2, "the book loads both packages");
+    require(nodes[0].node_id == "blfs:second", "the first included package comes first");
+    require(nodes[1].node_id == "blfs:first", "the second included package comes second");
 
     const auto missing_xml_root = temp_root / "missing-xml";
     fs::create_directories(missing_xml_root);
@@ -344,7 +381,7 @@ int main()
         missing_xml_reported =
             std::string(error.what()).find("missing-package.xml") != std::string::npos;
     }
-    assert(missing_xml_reported);
+    require(missing_xml_reported, "a missing included file is reported by name");
 
     const auto parsing_root = temp_root / "parsing";
     fs::create_directories(parsing_root);
@@ -385,15 +422,21 @@ int main()
         ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS); return loader->load_book_directory(parsing_root); })();
     const auto perl_uri_node = std::ranges::find_if(parsing_nodes, [](const auto &node)
                                                     { return node.node_id == "blfs:perl-uri"; });
-    assert(perl_uri_node != parsing_nodes.end() && perl_uri_node->buildable);
-    assert(perl_uri_node->steps.size() == 2);
-    assert(perl_uri_node->steps.back().commands.front() == "make install");
+    require(perl_uri_node != parsing_nodes.end() && perl_uri_node->buildable,
+            "a sect2 package page is found and buildable");
+    require(perl_uri_node->steps.size() == 2,
+            "the sect2 package keeps its package and install steps");
+    require(perl_uri_node->steps.back().commands.front() == "make install",
+            "the sect2 package installs with make install");
     const auto java_bin_node = std::ranges::find_if(parsing_nodes, [](const auto &node)
                                                     { return node.node_id == "blfs:java-bin"; });
-    assert(java_bin_node != parsing_nodes.end() && java_bin_node->buildable);
-    assert(java_bin_node->dependencies.required == std::vector<std::string>{"base-tool"});
-    assert(java_bin_node->steps.size() == 1);
-    assert(java_bin_node->steps.front().commands.front() == "install -d /opt/jdk");
+    require(java_bin_node != parsing_nodes.end() && java_bin_node->buildable,
+            "a package sect2 inside a sect1 is found and buildable");
+    require(java_bin_node->dependencies.required == std::vector<std::string>{"base-tool"},
+            "the inner package keeps its required dependency");
+    require(java_bin_node->steps.size() == 1, "the inner package has one install step");
+    require(java_bin_node->steps.front().commands.front() == "install -d /opt/jdk",
+            "the inner package keeps its install command");
 
     const auto glfs_dbus_root = temp_root / "glfs-dbus";
     fs::create_directories(glfs_dbus_root);
@@ -417,9 +460,11 @@ int main()
         ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS); return loader->load_book_directory(glfs_dbus_root); })();
     const auto glfs_dbus = std::ranges::find_if(glfs_dbus_nodes, [](const auto &node)
                                                 { return node.node_id == "glfs:dbus"; });
-    assert(glfs_dbus != glfs_dbus_nodes.end() && glfs_dbus->buildable);
-    assert(glfs_dbus->steps.size() == 1);
-    assert(glfs_dbus->steps.front().commands.front() == "mkdir build && ninja");
+    require(glfs_dbus != glfs_dbus_nodes.end() && glfs_dbus->buildable,
+            "a GLFS page using an entity for its commands is buildable");
+    require(glfs_dbus->steps.size() == 1, "the GLFS dbus page has one install step");
+    require(glfs_dbus->steps.front().commands.front() == "mkdir build && ninja",
+            "the GLFS dbus page expands the command entity");
 
     const auto lfs_root = temp_root / "lfs";
     fs::create_directories(lfs_root / "chapter04");
@@ -484,43 +529,55 @@ int main()
                                             { return node.node_id == "lfs:manual-prep"; });
     auto toolchain_node = std::ranges::find_if(lfs_nodes, [](const auto &node)
                                                { return node.node_id == "lfs:toolchain-recipe"; });
-    assert(manual_node != lfs_nodes.end() && !manual_node->buildable);
-    assert(toolchain_node != lfs_nodes.end() && toolchain_node->buildable);
-    assert(toolchain_node->context == alfs::core::ExecContext::HostCrossUser);
+    require(manual_node != lfs_nodes.end() && !manual_node->buildable,
+            "a page without a package section is not buildable");
+    require(toolchain_node != lfs_nodes.end() && toolchain_node->buildable,
+            "a chapter 5 recipe page is buildable");
+    require(toolchain_node->context == alfs::core::ExecContext::HostCrossUser,
+            "a chapter 5 package runs as the cross-build user on the host");
 
     const alfs::core::DistroConfig lfs_config;
     const auto lfs_plan = alfs::parser::DependencyResolver().resolve(lfs_nodes, lfs_config);
     auto plan_position = [&](const std::string &node_id)
     {
         const auto node = std::ranges::find(lfs_plan.execution_order, node_id);
-        assert(node != lfs_plan.execution_order.end());
+        require(node != lfs_plan.execution_order.end(), "the LFS plan schedules the package");
         return std::distance(lfs_plan.execution_order.begin(), node);
     };
-    assert(plan_position("lfs:toolchain-pass1") < plan_position("lfs:toolchain-recipe"));
-    assert(plan_position("lfs:toolchain-recipe") < plan_position("lfs:system-prerequisite"));
-    assert(plan_position("lfs:system-prerequisite") < plan_position("lfs:system-binutils"));
+    require(plan_position("lfs:toolchain-pass1") < plan_position("lfs:toolchain-recipe"),
+            "chapter 5 packages keep the book order");
+    require(plan_position("lfs:toolchain-recipe") < plan_position("lfs:system-prerequisite"),
+            "the chapter 5 recipe is built before chapter 8 packages");
+    require(plan_position("lfs:system-prerequisite") < plan_position("lfs:system-binutils"),
+            "a page partly included elsewhere keeps its book position");
 
     const auto mlfs_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::MLFS); return loader->load_book_directory(lfs_root); })();
     const auto mlfs_toolchain = std::ranges::find_if(
         mlfs_nodes, [](const auto &node) { return node.node_id == "mlfs:toolchain-recipe"; });
-    assert(mlfs_toolchain != mlfs_nodes.end() && mlfs_toolchain->buildable);
-    assert(mlfs_toolchain->context == alfs::core::ExecContext::HostCrossUser);
-    assert(toolchain_node->steps.size() == 1);
+    require(mlfs_toolchain != mlfs_nodes.end() && mlfs_toolchain->buildable,
+            "an MLFS chapter 5 recipe page is buildable");
+    require(mlfs_toolchain->context == alfs::core::ExecContext::HostCrossUser,
+            "an MLFS chapter 5 package runs as the cross-build user on the host");
+    require(toolchain_node->steps.size() == 1,
+            "the recipe keeps only the command that is not nodump");
     alfs::core::DistroConfig mlfs_config;
     mlfs_config.profile = "mlfs";
     const auto mlfs_plan = alfs::parser::DependencyResolver().resolve(mlfs_nodes, mlfs_config);
     auto mlfs_plan_position = [&](const std::string &node_id)
     {
         const auto node = std::ranges::find(mlfs_plan.execution_order, node_id);
-        assert(node != mlfs_plan.execution_order.end());
+        require(node != mlfs_plan.execution_order.end(), "the MLFS plan schedules the package");
         return std::distance(mlfs_plan.execution_order.begin(), node);
     };
-    assert(mlfs_plan_position("mlfs:toolchain-pass1") <
-           mlfs_plan_position("mlfs:toolchain-recipe"));
-    assert(mlfs_plan_position("mlfs:toolchain-recipe") <
-           mlfs_plan_position("mlfs:system-prerequisite"));
-    assert(mlfs_plan_position("mlfs:system-prerequisite") <
-           mlfs_plan_position("mlfs:system-binutils"));
+    require(mlfs_plan_position("mlfs:toolchain-pass1") <
+                mlfs_plan_position("mlfs:toolchain-recipe"),
+            "MLFS chapter 5 packages keep the book order");
+    require(mlfs_plan_position("mlfs:toolchain-recipe") <
+                mlfs_plan_position("mlfs:system-prerequisite"),
+            "the MLFS chapter 5 recipe is built before chapter 8 packages");
+    require(mlfs_plan_position("mlfs:system-prerequisite") <
+                mlfs_plan_position("mlfs:system-binutils"),
+            "an MLFS page partly included elsewhere keeps its book position");
 
     const auto steam_root = temp_root / "steam";
     fs::create_directories(steam_root);
@@ -573,14 +630,18 @@ int main()
     auto steam_nodes = ([&]() { auto loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS); return loader->load_book_directory(steam_root); })();
     const auto steam = std::ranges::find_if(steam_nodes, [](const auto &node)
                                             { return node.node_id == "glfs:steam"; });
-    assert(steam != steam_nodes.end());
-    assert(steam->dependencies.required == std::vector<std::string>{"curl"});
-    assert(steam->dependencies.recommended == std::vector<std::string>{"libva"});
-    assert(steam->dependencies.optional == std::vector<std::string>{"zenity"});
+    require(steam != steam_nodes.end(), "the steam page is found");
+    require(steam->dependencies.required == std::vector<std::string>{"curl"},
+            "steam takes the required dependency of the page it links to");
+    require(steam->dependencies.recommended == std::vector<std::string>{"libva"},
+            "steam takes the recommended dependency of the page it links to");
+    require(steam->dependencies.optional == std::vector<std::string>{"zenity"},
+            "steam takes the optional dependency of the page it links to");
     const auto xorg_server = std::ranges::find_if(steam_nodes, [](const auto &node)
                                                   { return node.node_id == "glfs:xorg-server"; });
-    assert(xorg_server != steam_nodes.end());
-    assert(xorg_server->dependencies.required == std::vector<std::string>{"curl"});
+    require(xorg_server != steam_nodes.end(), "the xorg-server page is found");
+    require(xorg_server->dependencies.required == std::vector<std::string>{"curl"},
+            "links in a condition note or an untyped paragraph are not dependencies");
 
     alfs::core::PackageNode dependency_test_base;
     dependency_test_base.node_id = "mlfs:dependency-test-base";
@@ -593,10 +654,14 @@ int main()
     steam_config.selected_packages = {"glfs:steam"};
     steam_config.include_optional = true;
     const auto steam_plan = alfs::parser::DependencyResolver().resolve(steam_nodes, steam_config);
-    assert(steam_plan.nodes.contains("glfs:curl"));
-    assert(steam_plan.nodes.contains("glfs:libva"));
-    assert(steam_plan.nodes.contains("glfs:zenity"));
-    assert(!steam_plan.nodes.contains("glfs:steamdeps"));
+    require(steam_plan.nodes.contains("glfs:curl"),
+            "the plan builds the borrowed required dependency");
+    require(steam_plan.nodes.contains("glfs:libva"),
+            "the plan builds the borrowed recommended dependency");
+    require(steam_plan.nodes.contains("glfs:zenity"),
+            "the plan builds the borrowed optional dependency");
+    require(!steam_plan.nodes.contains("glfs:steamdeps"),
+            "the linked dependency page itself is not scheduled");
 
     const auto glfs_root = temp_root / "glfs";
     fs::create_directories(glfs_root);
@@ -662,11 +727,14 @@ int main()
                                                  { return node.node_id == "glfs:manual-env"; });
     const auto manual_setup = std::ranges::find_if(glfs_nodes, [](const auto &node)
                                                    { return node.node_id == "glfs:manual-setup"; });
-    assert(manual_env != glfs_nodes.end() && manual_env->buildable && !manual_env->auto_schedule);
-    assert(manual_env->steps.size() == 1);
-    assert(manual_env->menu_path == std::vector<std::string>({"Core System", "Graphics"}));
-    assert(manual_setup != glfs_nodes.end() && manual_setup->buildable &&
-           !manual_setup->auto_schedule);
+    require(manual_env != glfs_nodes.end() && manual_env->buildable && !manual_env->auto_schedule,
+            "a manual sub-section is buildable but not scheduled on its own");
+    require(manual_env->steps.size() == 1, "the manual sub-section has one step");
+    require(manual_env->menu_path == std::vector<std::string>({"Core System", "Graphics"}),
+            "the manual sub-section keeps its menu path");
+    require(manual_setup != glfs_nodes.end() && manual_setup->buildable &&
+                !manual_setup->auto_schedule,
+            "a manual page is buildable but not scheduled on its own");
 
     const auto input_driver_group = std::ranges::find_if(
         glfs_nodes, [](const auto &node) { return node.node_id == "glfs:xorg7-input-driver"; });
@@ -674,13 +742,18 @@ int main()
                                                { return node.node_id == "glfs:libevdev"; });
     const auto evdev = std::ranges::find_if(glfs_nodes, [](const auto &node)
                                             { return node.node_id == "glfs:xorg-evdev-driver"; });
-    assert(input_driver_group != glfs_nodes.end() && !input_driver_group->buildable);
-    assert(libevdev != glfs_nodes.end() && libevdev->buildable);
-    assert(evdev != glfs_nodes.end() && evdev->buildable);
-    assert(libevdev->menu_path ==
-           std::vector<std::string>({"Core System", "Graphics", "Xorg Input Drivers"}));
-    assert(evdev->menu_path ==
-           std::vector<std::string>({"Core System", "Graphics", "Xorg Input Drivers"}));
+    require(input_driver_group != glfs_nodes.end() && !input_driver_group->buildable,
+            "a driver group page is not buildable");
+    require(libevdev != glfs_nodes.end() && libevdev->buildable,
+            "a driver group member is buildable");
+    require(evdev != glfs_nodes.end() && evdev->buildable,
+            "a second driver group member is buildable");
+    require(libevdev->menu_path ==
+                std::vector<std::string>({"Core System", "Graphics", "Xorg Input Drivers"}),
+            "a driver group member sits under the group in the menu");
+    require(evdev->menu_path ==
+                std::vector<std::string>({"Core System", "Graphics", "Xorg Input Drivers"}),
+            "the second driver group member sits under the group in the menu");
 
     auto glfs_loader = alfs::parser::make_book_loader(alfs::core::BookSource::GLFS);
     const auto prose_sbu = glfs_loader->parse_package_xml(R"(<sect1 id="sbu-prose">
@@ -728,13 +801,20 @@ int main()
   <title>SBU fallback</title>
   <para>Estimated build time: 0.6 SBU</para>
 </sect1>)");
-    assert(prose_sbu && std::abs(prose_sbu->estimated_sbu - 0.4) < 1e-9);
-    assert(less_than_sbu && std::abs(less_than_sbu->estimated_sbu - 0.1) < 1e-9);
-    assert(segmented_sbu && std::abs(segmented_sbu->estimated_sbu - 2.3) < 1e-9);
-    assert(table_sbu && std::abs(table_sbu->estimated_sbu - 1.5) < 1e-9);
-    assert(approximate_sbu && std::abs(approximate_sbu->estimated_sbu - 1.5) < 1e-9);
-    assert(admonition_sbu && admonition_sbu->estimated_sbu == 0.0);
-    assert(fallback_sbu && std::abs(fallback_sbu->estimated_sbu - 0.6) < 1e-9);
+    require(prose_sbu && std::abs(prose_sbu->estimated_sbu - 0.4) < 1e-9,
+            "a prose build time is read");
+    require(less_than_sbu && std::abs(less_than_sbu->estimated_sbu - 0.1) < 1e-9,
+            "a less-than build time is read as its bound");
+    require(segmented_sbu && std::abs(segmented_sbu->estimated_sbu - 2.3) < 1e-9,
+            "a build time in a segmented list is read");
+    require(table_sbu && std::abs(table_sbu->estimated_sbu - 1.5) < 1e-9,
+            "a build time range in a table is read as its upper bound");
+    require(approximate_sbu && std::abs(approximate_sbu->estimated_sbu - 1.5) < 1e-9,
+            "an approximate build time is read");
+    require(admonition_sbu && admonition_sbu->estimated_sbu == 0.0,
+            "a build time inside an admonition is ignored");
+    require(fallback_sbu && std::abs(fallback_sbu->estimated_sbu - 0.6) < 1e-9,
+            "a build time outside the package section is used as a fallback");
 
     const auto disk_mb = glfs_loader->parse_package_xml(R"(<sect1 id="disk-mb">
   <title>Disk MB</title>
@@ -815,24 +895,40 @@ int main()
   <title>Disk without unit</title>
   <sect2 role="package"><para>Estimated disk space required: 12 MBytes or 3 units</para></sect2>
 </sect1>)");
-    assert(disk_decimal_comma && std::abs(disk_decimal_comma->estimated_disk_mb - 4.2) < 1e-9);
-    assert(disk_thousands && std::abs(disk_thousands->estimated_disk_mb - 1200.0) < 1e-9);
-    assert(disk_unitless_first && std::abs(disk_unitless_first->estimated_disk_mb - 35.0) < 1e-9);
-    assert(disk_range_units &&
-           std::abs(disk_range_units->estimated_disk_mb - (1.2 * 1024.0)) < 1e-9);
-    assert(disk_no_unit && disk_no_unit->estimated_disk_mb == 0.0);
-    assert(disk_mb && std::abs(disk_mb->estimated_disk_mb - 120.0) < 1e-9);
-    assert(disk_less_than && std::abs(disk_less_than->estimated_disk_mb - 1.0) < 1e-9);
-    assert(disk_gb && std::abs(disk_gb->estimated_disk_mb - 1536.0) < 1e-9);
-    assert(disk_range && std::abs(disk_range->estimated_disk_mb - 18.0) < 1e-9);
-    assert(disk_kb && std::abs(disk_kb->estimated_disk_mb - 0.5) < 1e-9);
-    assert(disk_kib && std::abs(disk_kib->estimated_disk_mb - 0.5) < 1e-9);
-    assert(disk_segmented && std::abs(disk_segmented->estimated_disk_mb - 2048.0) < 1e-9);
-    assert(disk_table && std::abs(disk_table->estimated_disk_mb - 256.0) < 1e-9);
-    assert(disk_admonition && disk_admonition->estimated_disk_mb == 0.0);
-    assert(disk_inactive_revision && disk_inactive_revision->estimated_disk_mb == 0.0);
-    assert(disk_mb &&
-           nlohmann::json(*disk_mb).get<alfs::core::PackageNode>().estimated_disk_mb == 120.0);
+    require(disk_decimal_comma && std::abs(disk_decimal_comma->estimated_disk_mb - 4.2) < 1e-9,
+            "a decimal comma disk size is read");
+    require(disk_thousands && std::abs(disk_thousands->estimated_disk_mb - 1200.0) < 1e-9,
+            "a thousands separator disk size is read");
+    require(disk_unitless_first && std::abs(disk_unitless_first->estimated_disk_mb - 35.0) < 1e-9,
+            "a disk size after unitless numbers is read");
+    require(disk_range_units &&
+                std::abs(disk_range_units->estimated_disk_mb - (1.2 * 1024.0)) < 1e-9,
+            "a disk size range with units is read as its upper bound");
+    require(disk_no_unit && disk_no_unit->estimated_disk_mb == 0.0,
+            "a disk size without a unit is ignored");
+    require(disk_mb && std::abs(disk_mb->estimated_disk_mb - 120.0) < 1e-9,
+            "a disk size in MB is read");
+    require(disk_less_than && std::abs(disk_less_than->estimated_disk_mb - 1.0) < 1e-9,
+            "a less-than disk size is read as its bound");
+    require(disk_gb && std::abs(disk_gb->estimated_disk_mb - 1536.0) < 1e-9,
+            "a disk size in GB is converted to MB");
+    require(disk_range && std::abs(disk_range->estimated_disk_mb - 18.0) < 1e-9,
+            "a disk size range is read as its upper bound");
+    require(disk_kb && std::abs(disk_kb->estimated_disk_mb - 0.5) < 1e-9,
+            "a disk size in KB is converted to MB");
+    require(disk_kib && std::abs(disk_kib->estimated_disk_mb - 0.5) < 1e-9,
+            "a disk size in KiB is converted to MB");
+    require(disk_segmented && std::abs(disk_segmented->estimated_disk_mb - 2048.0) < 1e-9,
+            "a disk size in a segmented list is read");
+    require(disk_table && std::abs(disk_table->estimated_disk_mb - 256.0) < 1e-9,
+            "a disk size in a table is read");
+    require(disk_admonition && disk_admonition->estimated_disk_mb == 0.0,
+            "a disk size inside an admonition is ignored");
+    require(disk_inactive_revision && disk_inactive_revision->estimated_disk_mb == 0.0,
+            "a disk size for another init system is ignored");
+    require(disk_mb &&
+                nlohmann::json(*disk_mb).get<alfs::core::PackageNode>().estimated_disk_mb == 120.0,
+            "the disk size survives a JSON round trip");
 
     const auto grouped_package = glfs_loader->parse_package_xml(R"(<sect1 id="xorg7-lib">
   <title>Xorg Libraries</title>
@@ -856,29 +952,42 @@ EOF</userinput></screen>
         <screen><userinput>for package in $(grep -v '^#' ../xorg-list); do build32 "$package"; done</userinput></screen>
   </sect2>
 </sect1>)");
-    assert(grouped_package.has_value());
-    assert(grouped_package->artifacts.size() == 2);
-    assert(grouped_package->artifacts[0].url == "https://example.test/lib/libX11-1.tar.xz");
-    assert(grouped_package->steps.size() == 6);
-    assert(grouped_package->steps[1].commands[0].find("wget -i") != std::string::npos);
-    assert(grouped_package->steps[2].resume_unit == "package:libX11-1.tar.xz");
-    assert(grouped_package->steps[2].commands[0].starts_with("cd /sources/x7lib &&"));
-    assert(grouped_package->steps[2].commands[0].find("for package in 'libX11-1.tar.xz'") !=
-           std::string::npos);
-    assert(grouped_package->steps[3].resume_unit == "package:libXext-2.tar.xz");
-    assert(grouped_package->steps[3].commands[0].find("for package in 'libXext-2.tar.xz'") !=
-           std::string::npos);
-    assert(grouped_package->steps[4].resume_unit == "package:libX11-1.tar.xz:phase-2");
-    assert(grouped_package->steps[5].resume_unit == "package:libXext-2.tar.xz:phase-2");
-    assert(std::all_of(grouped_package->artifacts.begin(), grouped_package->artifacts.end(),
-                       [](const auto &artifact)
-                       {
-                           return artifact.hash_algo.empty() && artifact.checksum.empty() &&
-                                  artifact.filename.find(' ') == std::string::npos;
-                       }));
+    require(grouped_package.has_value(), "the grouped package page parses");
+    require(grouped_package->artifacts.size() == 2,
+            "the grouped package lists both member archives");
+    require(grouped_package->artifacts[0].url == "https://example.test/lib/libX11-1.tar.xz",
+            "the member archive URL keeps the book's directory");
+    require(grouped_package->steps.size() == 6,
+            "the grouped package has one step per member and phase");
+    require(grouped_package->steps[1].commands[0].find("wget -i") != std::string::npos,
+            "the grouped package keeps the download step");
+    require(grouped_package->steps[2].resume_unit == "package:libX11-1.tar.xz",
+            "the first member step resumes by archive name");
+    require(grouped_package->steps[2].commands[0].starts_with("cd /sources/x7lib &&"),
+            "member steps run in the group's source directory");
+    require(grouped_package->steps[2].commands[0].find("for package in 'libX11-1.tar.xz'") !=
+                std::string::npos,
+            "the first member step builds only its archive");
+    require(grouped_package->steps[3].resume_unit == "package:libXext-2.tar.xz",
+            "the second member step resumes by archive name");
+    require(grouped_package->steps[3].commands[0].find("for package in 'libXext-2.tar.xz'") !=
+                std::string::npos,
+            "the second member step builds only its archive");
+    require(grouped_package->steps[4].resume_unit == "package:libX11-1.tar.xz:phase-2",
+            "the second phase of the first member resumes separately");
+    require(grouped_package->steps[5].resume_unit == "package:libXext-2.tar.xz:phase-2",
+            "the second phase of the second member resumes separately");
+    require(std::all_of(grouped_package->artifacts.begin(), grouped_package->artifacts.end(),
+                        [](const auto &artifact)
+                        {
+                            return artifact.hash_algo.empty() && artifact.checksum.empty() &&
+                                   artifact.filename.find(' ') == std::string::npos;
+                        }),
+            "member archives have no checksum and no spaces in their names");
     const auto restored_grouped_package =
         nlohmann::json(*grouped_package).get<alfs::core::PackageNode>();
-    assert(restored_grouped_package.steps[2].resume_unit == "package:libX11-1.tar.xz");
+    require(restored_grouped_package.steps[2].resume_unit == "package:libX11-1.tar.xz",
+            "the member resume unit survives a JSON round trip");
 
     auto blfs_loader = alfs::parser::make_book_loader(alfs::core::BookSource::BLFS);
     const auto blfs_grouped_package = blfs_loader->parse_package_xml(R"(<sect1 id="blfs-grouped">
@@ -906,9 +1015,10 @@ EOF</userinput></screen>
     <screen><userinput>exit</userinput></screen>
   </sect2>
 </sect1>)");
-    assert(blfs_grouped_package.has_value());
+    require(blfs_grouped_package.has_value(), "the BLFS grouped package page parses");
     const auto &blfs_grouped = *blfs_grouped_package;
-    assert(blfs_grouped.artifacts.size() == 2);
+    require(blfs_grouped.artifacts.size() == 2,
+            "the BLFS grouped package lists both member archives");
     const auto find_grouped_artifact =
         [&](const std::string &filename) -> const alfs::core::SourceArtifact *
     {
@@ -919,10 +1029,12 @@ EOF</userinput></screen>
     };
     const auto *alpha_artifact = find_grouped_artifact("lib-alpha.tar.xz");
     const auto *beta_artifact = find_grouped_artifact("lib-beta.tar.xz");
-    assert(alpha_artifact != nullptr && alpha_artifact->hash_algo == "md5" &&
-           alpha_artifact->checksum == "0123456789abcdef0123456789abcdef");
-    assert(beta_artifact != nullptr && beta_artifact->hash_algo == "md5" &&
-           beta_artifact->checksum == "fedcba9876543210fedcba9876543210");
+    require(alpha_artifact != nullptr && alpha_artifact->hash_algo == "md5" &&
+                alpha_artifact->checksum == "0123456789abcdef0123456789abcdef",
+            "the first member archive takes its md5 checksum from the book");
+    require(beta_artifact != nullptr && beta_artifact->hash_algo == "md5" &&
+                beta_artifact->checksum == "fedcba9876543210fedcba9876543210",
+            "the second member archive takes its md5 checksum from the book");
     const auto has_loop_for_filename = [&](const std::string &filename)
     {
         return std::ranges::any_of(
@@ -937,19 +1049,20 @@ EOF</userinput></screen>
                                    });
             });
     };
-    assert(has_loop_for_filename("lib-alpha.tar.xz"));
-    assert(has_loop_for_filename("lib-beta.tar.xz"));
-    assert(std::ranges::none_of(blfs_grouped.steps,
-                                [](const auto &step)
-                                {
-                                    return std::any_of(
-                                        step.commands.begin(), step.commands.end(),
-                                        [](const std::string &command)
-                                        {
-                                            return command.find("bash -e") != std::string::npos ||
-                                                   command.find("exit") != std::string::npos;
-                                        });
-                                }));
+    require(has_loop_for_filename("lib-alpha.tar.xz"), "the first member gets its own build loop");
+    require(has_loop_for_filename("lib-beta.tar.xz"), "the second member gets its own build loop");
+    require(std::ranges::none_of(blfs_grouped.steps,
+                                 [](const auto &step)
+                                 {
+                                     return std::any_of(
+                                         step.commands.begin(), step.commands.end(),
+                                         [](const std::string &command)
+                                         {
+                                             return command.find("bash -e") != std::string::npos ||
+                                                    command.find("exit") != std::string::npos;
+                                         });
+                                 }),
+            "member build loops neither start a new shell nor exit");
 
     const auto while_read_group = glfs_loader->parse_package_xml(R"(<sect1 id="while-read-group">
   <title>While-read grouped packages</title>
@@ -974,26 +1087,30 @@ exit</userinput></screen>
     <screen><userinput>exit</userinput></screen>
   </sect2>
 </sect1>)");
-    assert(while_read_group.has_value());
-    assert(std::any_of(while_read_group->steps.begin(), while_read_group->steps.end(),
-                       [](const auto &step)
-                       {
-                           return std::any_of(
-                               step.commands.begin(), step.commands.end(),
-                               [](const std::string &command)
-                               { return command.find("while read -r line") != std::string::npos; });
-                       }));
-    assert(std::none_of(while_read_group->steps.begin(), while_read_group->steps.end(),
+    require(while_read_group.has_value(), "the while-read group page parses");
+    require(std::any_of(while_read_group->steps.begin(), while_read_group->steps.end(),
                         [](const auto &step)
                         {
                             return std::any_of(step.commands.begin(), step.commands.end(),
                                                [](const std::string &command)
                                                {
-                                                   return command.find("bash -e") !=
-                                                              std::string::npos ||
-                                                          command.find("exit") != std::string::npos;
+                                                   return command.find("while read -r line") !=
+                                                          std::string::npos;
                                                });
-                        }));
+                        }),
+            "the while-read loop is kept");
+    require(std::none_of(while_read_group->steps.begin(), while_read_group->steps.end(),
+                         [](const auto &step)
+                         {
+                             return std::any_of(
+                                 step.commands.begin(), step.commands.end(),
+                                 [](const std::string &command)
+                                 {
+                                     return command.find("bash -e") != std::string::npos ||
+                                            command.find("exit") != std::string::npos;
+                                 });
+                         }),
+            "the while-read loop neither starts a new shell nor exits");
 
     alfs::core::PackageNode base;
     base.node_id = "mlfs:base";
@@ -1007,17 +1124,22 @@ exit</userinput></screen>
     auto resolver_nodes = glfs_nodes;
     resolver_nodes.push_back(base);
     const auto plan = resolver.resolve(resolver_nodes, config);
-    assert(plan.execution_order.size() == 3);
-    assert(plan.execution_order[1] == "glfs:manual-env");
-    assert(plan.execution_order[2] == "glfs:consumer");
+    require(plan.execution_order.size() == 3,
+            "the plan schedules the base, the manual section and the consumer");
+    require(plan.execution_order[1] == "glfs:manual-env",
+            "a dependency on a manual sub-section schedules it");
+    require(plan.execution_order[2] == "glfs:consumer", "the consumer is built last");
     config.selected_packages = {"glfs:xorg-evdev-driver"};
     const auto driver_plan = resolver.resolve(resolver_nodes, config);
-    assert(std::ranges::find(driver_plan.execution_order, "glfs:libevdev") !=
-           driver_plan.execution_order.end());
-    assert(std::ranges::find(driver_plan.execution_order, "glfs:xorg-evdev-driver") !=
-           driver_plan.execution_order.end());
-    assert(std::ranges::find(driver_plan.execution_order, "glfs:xorg-input-drivers") ==
-           driver_plan.execution_order.end());
+    require(std::ranges::find(driver_plan.execution_order, "glfs:libevdev") !=
+                driver_plan.execution_order.end(),
+            "the selected driver brings its required group member");
+    require(std::ranges::find(driver_plan.execution_order, "glfs:xorg-evdev-driver") !=
+                driver_plan.execution_order.end(),
+            "the selected driver is scheduled");
+    require(std::ranges::find(driver_plan.execution_order, "glfs:xorg-input-drivers") ==
+                driver_plan.execution_order.end(),
+            "the driver group page itself is not scheduled");
 
     const auto mlfs_material_root = temp_root / "mlfs-materials";
     for (const std::string_view chapter : {"chapter03", "chapter05", "chapter06", "chapter08"})
@@ -1139,12 +1261,6 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
         return std::ranges::find_if(mlfs_material_nodes,
                                     [&](const auto &node) { return node.node_id == id; });
     };
-    const auto require = [](bool condition, const char *message)
-    {
-        if (!condition)
-            throw std::runtime_error(message);
-    };
-
     const auto libstdcpp = find_mlfs_node("mlfs:ch-tools-libstdcpp");
     require(libstdcpp != mlfs_material_nodes.end() &&
                 std::any_of(libstdcpp->artifacts.begin(), libstdcpp->artifacts.end(),
@@ -2049,10 +2165,12 @@ localedef -i en_US -f UTF-8 en_US.UTF-8</userinput></screen>
         };
         const auto full = alfs::parser::make_book_loader(alfs::core::BookSource::LFS)
                               ->parse_package_xml(glibc_page);
-        assert(full);
+        require(full.has_value(), "the glibc page parses");
         const std::string full_commands = all_commands(*full);
-        assert(full_commands.find("make localedata/install-locales") != std::string::npos);
-        assert(full_commands.find("localedef") == std::string::npos);
+        require(full_commands.find("make localedata/install-locales") != std::string::npos,
+                "the full locale set installs every locale");
+        require(full_commands.find("localedef") == std::string::npos,
+                "the full locale set skips the test list");
         for (const auto &[locale, expected] :
              {std::pair<std::string, std::string>{"hu_HU.UTF-8",
                                                   "localedef -i hu_HU -f UTF-8 hu_HU.UTF-8"},
@@ -2065,14 +2183,18 @@ localedef -i en_US -f UTF-8 en_US.UTF-8</userinput></screen>
                 alfs::parser::make_book_loader(alfs::core::BookSource::LFS, "systemd", "A4",
                                                {.set = "minimal", .locale = locale})
                     ->parse_package_xml(glibc_page);
-            assert(minimal);
+            require(minimal.has_value(), "the glibc page parses with the minimal locale set");
             const std::string commands = all_commands(*minimal);
-            assert(commands.find("install-locales") == std::string::npos);
-            assert(commands.find("localedef -i en_US -f UTF-8 en_US.UTF-8") != std::string::npos);
+            require(commands.find("install-locales") == std::string::npos,
+                    "the minimal locale set skips the full locale install");
+            require(commands.find("localedef -i en_US -f UTF-8 en_US.UTF-8") != std::string::npos,
+                    "the minimal locale set keeps the book's test list");
             if (expected.empty())
-                assert(std::count(commands.begin(), commands.end(), '\n') == 3);
+                require(std::count(commands.begin(), commands.end(), '\n') == 3,
+                        "a locale already in the test list, or an invalid one, adds no command");
             else
-                assert(commands.find(expected) != std::string::npos);
+                require(commands.find(expected) != std::string::npos,
+                        "the minimal locale set adds the configured locale");
         }
     }
 
