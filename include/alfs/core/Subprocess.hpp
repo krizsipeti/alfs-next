@@ -34,7 +34,8 @@ struct SubprocessRequest
     /// @brief Working directory of the child; empty keeps the parent's.
     std::filesystem::path working_directory;
     /// @brief Kills the child process group (SIGKILL) when it runs longer.
-    /// Timed commands require null_stdin and do not receive signals sent to the caller's group.
+    /// Timed commands require null_stdin and do not receive signals sent to the caller's group;
+    /// a guard process kills their group when the caller ends before them.
     std::optional<std::chrono::milliseconds> timeout;
     /// @brief Most bytes of captured output kept; the rest is read and dropped.
     std::size_t output_limit = std::size_t{16} * 1024 * 1024;

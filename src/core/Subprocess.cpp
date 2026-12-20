@@ -1,5 +1,6 @@
 #include "alfs/core/Subprocess.hpp"
 
+#include "alfs/core/ChildDescriptors.hpp"
 #include "alfs/core/ErrnoText.hpp"
 
 #include <algorithm>
@@ -7,12 +8,16 @@
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <spawn.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -75,6 +80,114 @@ void close_descriptor(int &descriptor)
         ::close(descriptor);
     descriptor = -1;
 }
+
+/// @brief Keeps a timed command's process group from outliving the caller.
+///
+/// @details A timed command runs in its own process group, so the terminal's
+/// Ctrl+C and the menu's job cancellation, which signal the caller's group,
+/// do not reach it. The guard is a forked copy of the caller that leads that
+/// group and blocks reading one end of a socket pair. When the caller ends,
+/// however it ends (a signal, SIGKILL, a crash), its end closes, the read
+/// returns, and the guard kills the whole group. A caller that finishes
+/// normally sends a byte first, and the guard exits leaving the group alone.
+/// The guard exists before the command is started, so there is no moment
+/// when the command could be orphaned unguarded.
+class GroupGuard
+{
+public:
+    /// @brief Forks the guard as the leader of a new process group.
+    /// @throws std::runtime_error If the socket pair or the guard cannot be created.
+    GroupGuard()
+    {
+        std::array<int, 2> ends{-1, -1};
+        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends.data()) != 0)
+            throw std::runtime_error(std::string("Unable to create a socket pair: ") +
+                                     errno_text(errno));
+        // No handler of the caller may run in the guard: it starts with every
+        // signal blocked (SIGKILL cannot be), and the caller's mask comes back.
+        sigset_t all_signals;
+        sigset_t previous;
+        ::sigfillset(&all_signals);
+        ::pthread_sigmask(SIG_SETMASK, &all_signals, &previous);
+        const pid_t guard = ::fork();
+        if (guard == 0)
+            watch(ends[0]); // never returns
+        const int fork_error = errno;
+        ::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+        ::close(ends[0]);
+        if (guard < 0)
+        {
+            ::close(ends[1]);
+            throw std::runtime_error(std::string("Unable to start a process group guard: ") +
+                                     errno_text(fork_error));
+        }
+        // Both sides set the group, so it exists whichever runs first.
+        (void)::setpgid(guard, guard);
+        pid_ = guard;
+        release_ = ends[1];
+    }
+    GroupGuard(const GroupGuard &) = delete;
+    GroupGuard &operator=(const GroupGuard &) = delete;
+    GroupGuard(GroupGuard &&) = delete;
+    GroupGuard &operator=(GroupGuard &&) = delete;
+
+    /// @brief Releases the guard (the group stays) and reaps it.
+    /// @throws None.
+    ~GroupGuard()
+    {
+        // MSG_NOSIGNAL: a guard killed with its group must not raise SIGPIPE here.
+        const char done = 0;
+        (void)::send(release_, &done, 1, MSG_NOSIGNAL);
+        ::close(release_);
+        int status = 0;
+        while (::waitpid(pid_, &status, 0) < 0 && errno == EINTR)
+        {
+        }
+    }
+
+    /// @brief Process group the command joins; the guard's own pid.
+    /// @return Group id.
+    /// @throws None.
+    [[nodiscard]] pid_t group() const noexcept { return pid_; }
+
+private:
+    /// @brief Runs in the guard: waits for the release byte or the caller's end.
+    ///
+    /// @details Async-signal-safe calls only: the caller may have other threads.
+    ///
+    /// @param watched Guard's end of the socket pair.
+    /// @throws None; it never returns.
+    [[noreturn]] static void watch(int watched) noexcept
+    {
+        if (::setpgid(0, 0) != 0 && ::getpgrp() != ::getpid())
+            ::_exit(1);
+        // Hold nothing of the caller's open: not its output pipes, not the other end.
+        const int null_device = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (null_device >= 0)
+        {
+            (void)::dup2(null_device, STDIN_FILENO);
+            (void)::dup2(null_device, STDOUT_FILENO);
+            (void)::dup2(null_device, STDERR_FILENO);
+        }
+        if (::dup2(watched, 3) != 3)
+            ::_exit(1);
+        close_descriptors_from(4);
+        char byte = 0;
+        ssize_t count = 0;
+        do
+        {
+            count = ::read(3, &byte, 1);
+        } while (count < 0 && errno == EINTR);
+        // The caller is gone: take the whole group with it. Never the
+        // caller's own group, should this process not lead a new one.
+        if (count != 1 && ::getpgrp() == ::getpid())
+            ::kill(0, SIGKILL);
+        ::_exit(0);
+    }
+
+    pid_t pid_ = -1;
+    int release_ = -1;
+};
 
 /// @brief Builds the child's environment: the parent's with the overrides applied.
 /// @param overrides `NAME=value` entries.
@@ -160,11 +273,23 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     ::sigemptyset(&no_signals);
     // Untimed commands stay in the caller's group so terminal and job-runner
     // cancellation signals reach them, and inherited terminal input remains usable.
-    // A timed command needs its own group to terminate its descendants.
+    // A timed command needs its own group to terminate its descendants; the
+    // guard leading that group kills it if the caller ends first.
     short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
-    if (request.timeout)
+    std::optional<GroupGuard> guard;
+    if (request.timeout && prepared)
     {
-        prepared = prepared && ::posix_spawnattr_setpgroup(setup.attributes(), 0) == 0;
+        try
+        {
+            guard.emplace();
+        }
+        catch (const std::runtime_error &)
+        {
+            close_descriptor(pipe_fds[0]);
+            close_descriptor(pipe_fds[1]);
+            throw;
+        }
+        prepared = ::posix_spawnattr_setpgroup(setup.attributes(), guard->group()) == 0;
         flags |= POSIX_SPAWN_SETPGROUP;
     }
     prepared = prepared && ::posix_spawnattr_setsigdefault(setup.attributes(), &all_signals) == 0 &&
@@ -239,11 +364,12 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
         close_descriptor(pipe_fds[0]);
     }
 
-    // Kill the entire group before reaping its leader, even if the leader has
+    // Kill the entire group before reaping the command, even if it has
     // already exited and a descendant is keeping the capture pipe open.
     // Descendants are reaped by their own parent (or the system reaper).
+    const pid_t group = guard ? guard->group() : child;
     if (result.timed_out)
-        ::kill(-child, SIGKILL);
+        ::kill(-group, SIGKILL);
     int status = 0;
     for (;;)
     {
@@ -260,7 +386,7 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
         if (deadline && std::chrono::steady_clock::now() >= *deadline)
         {
             result.timed_out = true;
-            ::kill(-child, SIGKILL);
+            ::kill(-group, SIGKILL);
         }
         else
             ::usleep(10000);

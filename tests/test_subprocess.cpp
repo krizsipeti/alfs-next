@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -76,6 +77,52 @@ void test_inherited_terminal()
     require(written && waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
             "subprocess can read from the inherited foreground terminal");
 }
+/// @brief A timed command and its descendants do not outlive a caller that is killed.
+///
+/// @details A timed command has its own process group, which the caller's
+/// signals do not reach; its guard must stop it when the caller dies, even by
+/// SIGKILL.
+///
+/// @throws std::runtime_error If a check fails.
+void test_killed_caller_leaves_no_orphan()
+{
+    std::array<char, 32> directory{};
+    const std::string pattern = "/tmp/alfs-orphan-XXXXXX";
+    std::ranges::copy(pattern, directory.begin());
+    require(::mkdtemp(directory.data()) != nullptr, "create temporary directory");
+    const std::filesystem::path root(directory.data());
+    std::cout.flush();
+    const pid_t caller = ::fork();
+    require(caller >= 0, "fork the caller");
+    if (caller == 0)
+    {
+        alfs::core::SubprocessRequest request;
+        request.argv = {"/bin/sh", "-c",
+                        "(sleep 2; echo survived > grandchild) & echo ready > ready; sleep 2; "
+                        "echo survived > child"};
+        request.working_directory = root.string();
+        request.timeout = std::chrono::seconds(30);
+        (void)alfs::core::run_subprocess(request);
+        ::_exit(0);
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!std::filesystem::exists(root / "ready") && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const bool ready = std::filesystem::exists(root / "ready");
+    ::kill(caller, SIGKILL);
+    int status = 0;
+    while (::waitpid(caller, &status, 0) < 0 && errno == EINTR)
+    {
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    const bool child_survived = std::filesystem::exists(root / "child");
+    const bool grandchild_survived = std::filesystem::exists(root / "grandchild");
+    std::filesystem::remove_all(root);
+    require(ready, "the timed command started");
+    require(!child_survived && !grandchild_survived,
+            "a timed command and its descendants stop when their caller is killed");
+}
+
 } // namespace
 
 /// @brief Verifies the shared subprocess helper.
@@ -142,6 +189,7 @@ int main()
                 "a missing program reports 127 and why");
 
         test_inherited_terminal();
+        test_killed_caller_leaves_no_orphan();
         alfs::core::SubprocessRequest timed_terminal;
         timed_terminal.argv = {"true"};
         timed_terminal.null_stdin = false;
