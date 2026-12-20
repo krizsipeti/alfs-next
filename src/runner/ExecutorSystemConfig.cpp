@@ -2,7 +2,9 @@
 #include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/SafeFile.hpp"
 #include "alfs/core/SystemConfig.hpp"
+#include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/PackageManifest.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -29,6 +31,45 @@
 
 namespace alfs::runner
 {
+
+/// @copydoc system_configuration_inputs
+nlohmann::json system_configuration_inputs(const core::BuildPlan &plan)
+{
+    nlohmann::json settings = plan.system;
+    // These configure the kernel build, not the Chapter 9-10 files.
+    settings.erase("kernel_config");
+    settings.erase("paper_size");
+    nlohmann::json inputs = {{"settings", settings},
+                             {"init_system", plan.init_system},
+                             {"distro_name", plan.distro_name},
+                             {"profile", plan.profile}};
+    if (!plan.system.fstab_file.empty())
+        inputs["fstab_sha256"] = compute_file_sha256(plan.system.fstab_file);
+    return inputs;
+}
+
+/// @copydoc system_configuration_reconciliation
+std::string system_configuration_reconciliation(const nlohmann::json &saved,
+                                                const nlohmann::json &current)
+{
+    if (saved == current)
+        return {};
+    return "System configuration inputs changed or are unknown in this legacy checkpoint. "
+           "No system configuration files were rewritten. Reconcile the target /etc files "
+           "with the new plan manually, preserving local edits. Then explicitly acknowledge "
+           "the reconciled configuration by setting system_config_inputs in logs/build-state.json "
+           "to the following JSON before resuming (do not clear system_config_completed):\n" +
+           current.dump(2);
+}
+
+/// @copydoc require_current_system_configuration
+void require_current_system_configuration(const nlohmann::json &saved,
+                                          const nlohmann::json &current)
+{
+    const std::string reconciliation = system_configuration_reconciliation(saved, current);
+    if (!reconciliation.empty())
+        throw std::runtime_error(reconciliation);
+}
 
 namespace
 {

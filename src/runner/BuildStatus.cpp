@@ -279,6 +279,7 @@ BuildCheckpoint load_build_checkpoint(const std::filesystem::path &checkpoint_pa
         progress.bootstrap_completed = checkpoint.at("bootstrap_completed").get<bool>();
         progress.chroot_setup_completed = checkpoint.at("chroot_setup_completed").get<bool>();
         progress.system_config_completed = checkpoint.at("system_config_completed").get<bool>();
+        progress.system_config_inputs = checkpoint.value("system_config_inputs", nlohmann::json());
         progress.temp_system_saved = core::json_bool(checkpoint, "temp_system_saved");
         progress.accounts_hash = core::json_string(checkpoint, "accounts_hash");
         progress.accounts_users_hash = core::json_string(checkpoint, "accounts_users_hash");
@@ -321,6 +322,17 @@ BuildStatusReport inspect_build_status(const core::BuildPlan &plan, const BuildO
     report.total = plan.execution_order.size();
     report.total_estimated_sbu = plan.total_estimated_sbu();
     report.total_estimated_disk_mb = plan.total_estimated_disk_mb();
+
+    if (checkpoint.system_config_completed)
+    {
+        report.system_config_reconciliation = system_configuration_reconciliation(
+            checkpoint.system_config_inputs, system_configuration_inputs(plan));
+        if (!report.system_config_reconciliation.empty())
+        {
+            report.system_config_completed = false;
+            return report;
+        }
+    }
 
     std::vector<std::string> rebuilt_nodes;
     for (const std::string &node_id : plan.execution_order)
@@ -474,6 +486,13 @@ std::string format_build_status(const BuildStatusReport &report, bool verbose)
     phase("Host requirements", report.host_requirements_passed);
     phase("Bootstrap layout", report.bootstrap_completed);
     phase("Chroot setup", report.chroot_setup_completed);
+    if (!report.system_config_reconciliation.empty())
+    {
+        output << "  [BLOCKED] System configuration: reconciliation required\n"
+               << report.system_config_reconciliation << "\n"
+               << "Resume blocked; package predictions unavailable until reconciliation.\n";
+        return output.str();
+    }
     phase("System configuration", report.system_config_completed);
     output << "Summary: Skip " << report.skip_count << " | Build " << report.build_count
            << " | Rebuild " << report.rebuild_count << " | Total " << report.total << "\n";
