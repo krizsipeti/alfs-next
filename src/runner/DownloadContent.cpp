@@ -109,6 +109,26 @@ bool skip_construct(std::string_view text, std::string_view opening, std::string
     return true;
 }
 
+/// @brief Tells whether a text starts with the HTML doctype, `<!doctype html`.
+///
+/// @details Case is ignored, and one or more white space characters (spaces,
+/// tabs, line breaks) must separate the two words: `<!DOCTYPE  html>` and
+/// `<!DOCTYPE\nhtml>` count, `<!DOCTYPEhtml>` does not.
+///
+/// @param text Text to inspect.
+/// @return True when `<!doctype`, white space, and the name `html` (ended by
+///         `>`, `/`, white space, or the end of the text) start the text.
+/// @throws None.
+bool starts_with_html_doctype(std::string_view text)
+{
+    constexpr std::string_view kKeyword = "<!doctype";
+    if (!starts_with_ignoring_case(text, kKeyword))
+        return false;
+    const std::string_view after_keyword = text.substr(kKeyword.size());
+    const std::string_view name = skip_space(after_keyword);
+    return name.size() < after_keyword.size() && starts_with_name(name, {"html"}, ">/");
+}
+
 /// @brief Reads up to kHeadBytes from the start of a file.
 ///
 /// @param path File to read.
@@ -153,7 +173,8 @@ bool looks_like_html(std::string_view head)
         text = rest;
     }
     // The tag name must end there: `<html>`, `<html lang=...>`, but not `<htmlfoo`.
-    return starts_with_name(text, {"<!doctype html", "<html", "<head", "<body"}, ">/");
+    return starts_with_html_doctype(text) ||
+           starts_with_name(text, {"<html", "<head", "<body"}, ">/");
 }
 
 bool is_html_content_type(std::string_view content_type)

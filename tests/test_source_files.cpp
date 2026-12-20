@@ -473,9 +473,18 @@ void test_looks_like_html()
                    "an HTML start counts in any case when `>`, `/`, white space, or the end of "
                    "the head ends its name");
     require_answer(looks_like_html,
+                   {"<!DOCTYPE  html>", "<!DOCTYPE\nhtml>", "<!doctype \r\n\t HTML PUBLIC>",
+                    "<!DOCTYPE\n  html>\n<html lang='en'>", "<!DOCTYPE\fhtml"},
+                   true,
+                   "one or more white space characters, line breaks included, may separate "
+                   "`<!DOCTYPE` and `html`");
+    require_answer(looks_like_html,
                    {"<htmlx>", "<header>", "<bodyguard>", "<!DOCTYPE html5>", "<!DOCTYPE svg>",
+                    "<!DOCTYPEhtml>", "<!DOCTYPE\n\nhtml5>", "<!DOCTYPE  svg>", "<!DOCTYPE ",
                     "<title>Not Found</title>"},
-                   false, "another tag name is no HTML start");
+                   false,
+                   "another tag name, a doctype naming something else, or one without white "
+                   "space before `html` is no HTML start");
     require_answer(looks_like_html,
                    {" \t\r\n<html>", "\xEF\xBB\xBF<html>", "\xEF\xBB\xBF\n<!DOCTYPE html>",
                     "<?xml version='1.0'?>\n<html xmlns='http://www.w3.org/1999/xhtml'>",

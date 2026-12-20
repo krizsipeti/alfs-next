@@ -44,7 +44,8 @@ struct DownloadContentCheck
 /// instructions (any `<?...?>`: an `<?xml ...?>` declaration, but also
 /// `<?xml-stylesheet ...?>` or `<?php ... ?>`), and `<!-- ... -->` comments,
 /// then looks (ignoring case) for `<!doctype html`, `<html`, `<head`, or
-/// `<body` ending the tag name.
+/// `<body` ending the tag name. As in HTML, one or more white space
+/// characters, line breaks included, separate `<!doctype` from `html`.
 ///
 /// @param head The first bytes of the file.
 /// @return True when an HTML start follows the skipped prologue.
