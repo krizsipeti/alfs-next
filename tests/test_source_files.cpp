@@ -50,6 +50,7 @@ using alfs::runner::copy_file_atomically;
 using alfs::runner::file_digest;
 using alfs::runner::has_archive_signature;
 using alfs::runner::is_archive_filename;
+using alfs::runner::is_bare_archive_suffix;
 using alfs::runner::is_html_content_type;
 using alfs::runner::is_safe_source_filename;
 using alfs::runner::looks_like_html;
@@ -239,7 +240,8 @@ void test_file_digest(const fs::path &root)
             "a symbolic link to a regular file is followed");
 }
 
-/// @brief Accepts a single file name and refuses empty, `.`, `..`, separator, and NUL names.
+/// @brief Accepts a single file name and refuses empty, `.`, `..`, separator, and NUL names,
+///        and a name that is only an archive suffix.
 /// @throws std::runtime_error If a check fails.
 void test_safe_source_filename()
 {
@@ -258,6 +260,10 @@ void test_safe_source_filename()
                    "a name containing `\\` is refused");
     require_answer(is_safe_source_filename, {"\0"sv, "fix.patch\0"sv, "fix\0.patch"sv}, false,
                    "a name containing a NUL byte is refused");
+    require_answer(is_safe_source_filename, {".zip", ".ZIP", ".tar.gz"}, false,
+                   "a name that is only an archive suffix, whose stem is empty, is refused");
+    require_answer(is_safe_source_filename, {"flat-1.0.zip", "FLAT-2.0.ZIP", "zlib-1.3.1.tar.gz"},
+                   true, "the same suffixes after a name are safe");
 }
 
 /// @brief Groups artifacts by file name in plan order, across calls, skipping unnamed ones.
@@ -430,6 +436,8 @@ void test_archive_stem()
         {"plain.tar", "plain"},
         {"FLAT-1.0.ZIP", "FLAT-1.0"},
         {"Pkg-1.0.Tar.Gz", "Pkg-1.0"},
+        {".zip", ""},
+        {".TAR.GZ", ""},
         {"fix.patch", "fix.patch"},
         {"data.xz", "data.xz"},
         {"gcc-14.2.0.tar.xz.sig", "gcc-14.2.0.tar.xz.sig"}};
@@ -440,6 +448,22 @@ void test_archive_stem()
         require(is_archive_filename(name) == (stem != name),
                 "a name loses a suffix exactly when it is an archive name: " + std::string(name));
     }
+}
+
+/// @brief Recognizes a name that is one listed archive suffix and nothing else, in any case:
+///        the names whose stem is empty.
+/// @throws std::runtime_error If a check fails.
+void test_bare_archive_suffix()
+{
+    require_answer(is_bare_archive_suffix,
+                   {".tar.xz", ".txz", ".tar.gz", ".tgz", ".tar.bz2", ".tar.zst", ".tar.lz", ".tar",
+                    ".zip", ".ZIP", ".Tar.Gz"},
+                   true, "every listed suffix on its own, in any case, is a bare suffix");
+    require_answer(is_bare_archive_suffix,
+                   {"flat-1.0.zip", "FLAT-2.0.ZIP", "zlib-1.3.1.tar.gz", "x.zip", ".hidden.zip"},
+                   false, "a suffix after a name is no bare suffix");
+    require_answer(is_bare_archive_suffix, {"", "zip", "tar.gz", ".gz", ".zip.sig", ".config"},
+                   false, "a name that no listed suffix ends is no bare suffix");
 }
 
 /// @brief Accepts each documented magic at the very start, and `ustar` at offset 257.
@@ -559,6 +583,7 @@ int main()
         test_copy_file_atomically(root.path());
         test_archive_filename();
         test_archive_stem();
+        test_bare_archive_suffix();
         test_archive_signature();
         test_looks_like_html();
         test_html_content_type();

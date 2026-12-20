@@ -31,9 +31,18 @@ using ArtifactGroups = std::map<std::string, ArtifactGroup>;
 [[nodiscard]] std::string file_digest(const std::filesystem::path &path,
                                       std::string_view algorithm);
 
-/// @brief Tells whether an artifact file name is a safe single path component.
+/// @brief Tells whether an artifact file name is safe as a source file name: a single
+///        path component that is more than an archive suffix.
+///
+/// @details A name that is only an archive suffix (`.zip`, `.TAR.GZ`, see
+/// is_bare_archive_suffix()) has an empty archive_stem(), so its tree would be the
+/// sources directory itself: extracting an archive without a single top directory
+/// first empties that directory, the archive included, and a finished package
+/// removes its tree.
+///
 /// @param filename Name from the plan.
-/// @return False for an empty name, `.`, a name containing `..`, `/`, `\`, or a NUL byte.
+/// @return False for an empty name, `.`, a name containing `..`, `/`, `\`, or a NUL byte,
+///         and for a name that is only an archive suffix.
 /// @throws None.
 [[nodiscard]] bool is_safe_source_filename(std::string_view filename);
 

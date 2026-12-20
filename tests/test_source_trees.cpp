@@ -404,6 +404,53 @@ void test_flat_zip_source(const fs::path &test_root)
     }
 }
 
+/// @brief Checks that a source named only an archive suffix fails its package before
+///        anything is extracted or deleted.
+///
+/// @details The stem of `.zip`, `.ZIP`, or `.tar.gz` is empty, so the directory of
+/// such an archive without a single top directory would be `sources/` itself, and
+/// extracting it would first empty `sources/`, the archive included. The package
+/// must fail on the name instead: its commands do not run, and the archive and an
+/// ordinary file next to it stay in `sources/`.
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If the package builds or `sources/` loses a file.
+void test_bare_suffix_source(const fs::path &test_root)
+{
+    for (const auto &[archive_name, case_name] :
+         {std::pair{".zip", "bare-zip"}, std::pair{".ZIP", "bare-upper-zip"},
+          std::pair{".tar.gz", "bare-tar-gz"}})
+    {
+        const std::string name(archive_name);
+        const fs::path root = test_root / case_name;
+        const fs::path sources = root / "rootfs" / "sources";
+        const fs::path content = root / "content";
+        fs::create_directories(content);
+        fs::create_directories(sources);
+        std::ofstream(content / "catalog.xml") << "<catalog/>\n";
+        std::ofstream(sources / "keep.txt") << "kept\n";
+        const std::string archive_command =
+            "cd '" + content.string() + "' && " +
+            (name.ends_with(".gz") ? "tar -czf '" : "python3 -m zipfile -c '") +
+            (sources / name).string() + "' catalog.xml";
+        // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
+        require(std::system(archive_command.c_str()) == 0, "The test archive should be created");
+
+        auto package = make_host_package("test:bare");
+        package.artifacts.push_back({"", name, "", "", false});
+        package.steps.push_back(
+            {alfs::core::CommandRole::Build, {"touch \"$LFS/bare-ran\""}, false});
+        std::string output;
+        require(!run_quiet(root, package, {}, output), name + " should fail its package");
+        require(fs::is_regular_file(sources / name) && fs::is_regular_file(sources / "keep.txt"),
+                "sources/ should keep " + name + " and the file next to it");
+        require(!fs::exists(root / "rootfs" / "bare-ran"), "The commands should not run");
+        require(read_text(root / "logs" / "packages" / "test-bare.log")
+                        .find("Unsafe source artifact filename: " + name) != std::string::npos,
+                "The package log should name the unsafe file name " + name);
+    }
+}
+
 /// @brief Builds an archive package with its tree in RAM and on a fast disk.
 ///
 /// @details The build commands must see the usual `sources/<name>` path while
@@ -578,6 +625,7 @@ int main()
     test_keep_entry_matches();
     test_kept_build_tree(temp_root);
     test_flat_zip_source(temp_root);
+    test_bare_suffix_source(temp_root);
     test_build_tree_placement(temp_root);
 
     fs::remove_all(temp_root);

@@ -171,7 +171,8 @@ DownloadBatch::DownloadBatch(const core::PackageNode &batch_node, const BuildOpt
 /// @brief Groups a package's artifacts by file name and rejects unsafe names.
 /// @param node Package whose artifacts are grouped.
 /// @return Artifacts with a file name, keyed by that name.
-/// @throws std::runtime_error If a file name is not a safe single path component.
+/// @throws std::runtime_error If a file name is unsafe (is_safe_source_filename()): not a
+///         single path component, or only an archive suffix.
 ArtifactGroups collect_artifact_groups(const core::PackageNode &node)
 {
     ArtifactGroups groups;

@@ -1,6 +1,7 @@
 #include "alfs/runner/SourceFiles.hpp"
 
 #include "alfs/core/SafeFile.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 
 #include <openssl/evp.h>
 
@@ -110,7 +111,7 @@ bool is_safe_source_filename(std::string_view filename)
     return !filename.empty() && filename != "." && filename.find("..") == std::string_view::npos &&
            filename.find('/') == std::string_view::npos &&
            filename.find('\\') == std::string_view::npos &&
-           filename.find('\0') == std::string_view::npos;
+           filename.find('\0') == std::string_view::npos && !is_bare_archive_suffix(filename);
 }
 
 std::string source_file_problem(const ArtifactGroup &group, const std::filesystem::path &path)
