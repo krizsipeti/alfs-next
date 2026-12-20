@@ -1,4 +1,7 @@
+#include "alfs/core/Subprocess.hpp"
+#include "alfs/runner/PendingFile.hpp"
 #include "alfs/runner/RootfsDeploy.hpp"
+#include "alfs/runner/TargetSystem.hpp"
 
 #include <algorithm>
 #include <array>
@@ -408,6 +411,124 @@ void test_dry_run_replacements(const fs::path &root)
             "the dry run counts what the real run does");
 }
 
+/// @brief Checks unique temporary names, ownership-scoped cleanup, and legacy name collisions.
+/// @param root Scratch directory.
+/// @throws std::runtime_error If a check or deployment fails.
+void test_temporary_collisions(const fs::path &root)
+{
+    const fs::path rootfs = root / "collision-rootfs";
+    const fs::path target = root / "collision-target";
+    write_file(rootfs / "etc" / "passwd", "root:x:0:0::/root:/bin/bash\n");
+    write_file(rootfs / ".alfs-deploy-foo", "deployed before foo\n");
+    write_file(rootfs / "foo", "first payload\n");
+    fs::create_directories(target);
+
+    alfs::runner::DeployOptions options;
+    options.rootfs = rootfs;
+    options.target = target;
+    options.require_mount = false;
+    options.apply_owners = false;
+    options.force = true;
+    (void)alfs::runner::deploy_rootfs(options);
+    alfs::test::require(read_file(target / "foo") == "first payload\n" &&
+                            read_file(target / ".alfs-deploy-foo") == "deployed before foo\n",
+                        "deploying foo must not remove the earlier .alfs-deploy-foo copy");
+
+    // The old temporary name is also a legitimate pre-existing destination
+    // file when the rootfs no longer contains that name.
+    fs::remove(rootfs / ".alfs-deploy-foo");
+    write_file(target / ".alfs-deploy-foo", "keep this destination file\n");
+    write_file(rootfs / "foo", "a replacement with a different size\n");
+    (void)alfs::runner::deploy_rootfs(options);
+    alfs::test::require(read_file(target / ".alfs-deploy-foo") == "keep this destination file\n" &&
+                            read_file(target / "foo") == "a replacement with a different size\n",
+                        "a temporary copy must not unlink a legitimate destination namesake");
+    for (const auto &entry : fs::directory_iterator(target))
+    {
+        const std::string name = entry.path().filename().string();
+        alfs::test::require(!name.starts_with(".alfs-deploy-") || name == ".alfs-deploy-foo",
+                            "a deployment left a temporary file behind: " + name);
+    }
+
+    const fs::path destination = root / "pending" / "output";
+    fs::create_directories(destination.parent_path());
+    fs::path first_path;
+    fs::path second_path;
+    {
+        const alfs::runner::PendingFile first(destination, ".alfs-deploy-");
+        const alfs::runner::PendingFile second(destination, ".alfs-deploy-");
+        first_path = first.path();
+        second_path = second.path();
+        alfs::test::require(first_path != second_path && fs::exists(first_path) &&
+                                fs::exists(second_path),
+                            "simultaneous temporary files need unique, exclusively created names");
+    }
+    alfs::test::require(!fs::exists(first_path) && !fs::exists(second_path),
+                        "destroying pending files removes their own temporary names");
+
+    fs::path replacement;
+    {
+        const alfs::runner::PendingFile pending(destination, ".alfs-deploy-");
+        replacement = pending.path();
+        alfs::test::require(::unlink(replacement.c_str()) == 0,
+                            "the test must replace the pending inode");
+        write_file(replacement, "someone else's file\n");
+    }
+    alfs::test::require(read_file(replacement) == "someone else's file\n",
+                        "cleanup must not unlink a replacement for the owned inode");
+}
+
+/// @brief Runs the deploy CLI against a scratch source and destination.
+/// @param rootfs Staged rootfs path.
+/// @param target Deployment destination.
+/// @param logs Directory containing the ownership map.
+/// @return Child exit status and captured output.
+/// @throws std::runtime_error If the subprocess cannot be run and reaped.
+alfs::core::SubprocessResult run_deploy_command(const fs::path &rootfs, const fs::path &target,
+                                                const fs::path &logs)
+{
+    alfs::core::SubprocessRequest request;
+    request.argv = {ALFS_BUILDER_PATH, "deploy", "--rootfs",    rootfs.string(),     "--to",
+                    target.string(),   "--logs", logs.string(), "--allow-unmounted", "--force",
+                    "--dry-run"};
+    request.timeout = std::chrono::seconds(30);
+    return alfs::core::run_subprocess(request);
+}
+
+/// @brief Checks that a concurrent command cannot deploy into a locked destination.
+/// @param root Scratch directory.
+/// @throws std::runtime_error If a check or subprocess fails.
+void test_concurrent_deploy(const fs::path &root)
+{
+    const fs::path rootfs = root / "locked-rootfs";
+    const fs::path target = root / "locked-target";
+    const fs::path logs = root / "locked-logs";
+    write_file(rootfs / "etc" / "passwd", "root:x:0:0::/root:/bin/bash\n");
+    write_file(logs / "ownership-map.tsv", "");
+    fs::create_directories(target);
+
+    {
+        const alfs::runner::TargetLock destination_lock(target,
+                                                        alfs::runner::TargetLockMode::Exclusive);
+        const auto locked = run_deploy_command(rootfs, target, logs);
+        alfs::test::require(locked.exit_code != 0,
+                            "a concurrent deployment must refuse a locked destination");
+        alfs::test::require(locked.output.find("Another alfs-builder process") != std::string::npos,
+                            "the destination lock conflict must be reported: " + locked.output);
+    }
+
+    const auto unlocked = run_deploy_command(rootfs, target, logs);
+    alfs::test::require(unlocked.exit_code == 0,
+                        "the same deployment succeeds after the destination lock is released: " +
+                            unlocked.output);
+    alfs::test::require(!fs::exists(target / "etc"), "the dry run wrote to the destination");
+
+    const fs::path missing = root / "missing-target";
+    const auto refused = run_deploy_command(rootfs, missing, logs);
+    alfs::test::require(refused.exit_code != 0 && !fs::exists(missing),
+                        "taking the destination lock must not create a missing target");
+}
+
 /// @brief Writes a short control file such as `/proc/self/uid_map`.
 /// @param path File to write.
 /// @param text Content.
@@ -596,6 +717,8 @@ int main()
     test_deploy(root);
     test_deploy_metadata(root);
     test_dry_run_replacements(root);
+    test_temporary_collisions(root);
+    test_concurrent_deploy(root);
     test_mount_boundaries(root);
     fs::remove_all(root);
     std::cout << "All rootfs deploy tests passed!\n";
