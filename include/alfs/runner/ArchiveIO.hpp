@@ -14,14 +14,17 @@ namespace alfs::runner
 /// @brief Extracts a tar archive (any compression libarchive reads) into a directory.
 ///
 /// @details Replaces `tar -xf`: compression is detected from the data
-/// (gzip, bzip2, xz, lzma, zstd, ...). Members with absolute paths or
-/// ".." components and members that would be written through a symlink
-/// are refused. Owners are not restored; modes follow the umask like an
-/// unprivileged `tar -xf`.
+/// (gzip, bzip2, xz, lzma, zstd, ...) and decoded only by libarchive's
+/// built-in filters, never by an external program, so an archive in a
+/// compression the linked libarchive was built without is refused. Members
+/// with absolute paths or ".." components and members that would be written
+/// through a symlink are refused. Owners are not restored; modes follow the
+/// umask like an unprivileged `tar -xf`.
 ///
 /// @param archive Archive file.
 /// @param destination Existing directory receiving the members.
-/// @throws std::runtime_error If the archive cannot be read or a member is unsafe.
+/// @throws std::runtime_error If the archive cannot be read, is in a compression
+///         without built-in support, or a member is unsafe.
 void extract_archive(const std::filesystem::path &archive,
                      const std::filesystem::path &destination);
 

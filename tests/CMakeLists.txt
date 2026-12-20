@@ -133,7 +133,14 @@ target_link_libraries(test_rootfs_deploy PRIVATE alfs_runner)
 add_test(NAME RootfsDeployTest COMMAND test_rootfs_deploy)
 
 add_executable(test_archive_io test_archive_io.cpp)
-target_link_libraries(test_archive_io PRIVATE alfs_runner)
+target_link_libraries(test_archive_io PRIVATE alfs_runner alfs_archive)
+# Wrapping libarchive's read filter registrations lets the test play a system
+# libarchive built without zlib, libbz2, liblzma or libzstd, whose filters
+# return ARCHIVE_WARN and decode with an external program.
+foreach(filter gzip bzip2 xz lzma lzip zstd compress)
+    target_link_options(test_archive_io PRIVATE
+        "LINKER:--wrap=archive_read_support_filter_${filter}")
+endforeach()
 add_test(NAME ArchiveIOTest COMMAND test_archive_io)
 
 add_executable(test_disk_image test_disk_image.cpp)
