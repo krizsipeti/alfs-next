@@ -9,6 +9,7 @@
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageRegistration.hpp"
+#include "alfs/runner/PackageRemoval.hpp"
 #include "alfs/runner/TargetSystem.hpp"
 
 #include <algorithm>
@@ -635,6 +636,7 @@ int run_add(AddOptions &options)
     if (!options.build.dry_run)
     {
         target_lock.emplace(options.build.rootfs_dir);
+        (void)runner::recover_pending_package_removal(options.build.rootfs_dir, options.log_dir);
     }
     AddContext context = resolve_add_plan(options);
     if (options.register_only)

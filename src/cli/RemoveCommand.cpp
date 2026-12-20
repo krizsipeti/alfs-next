@@ -146,6 +146,10 @@ int run_remove(RemoveOptions &options)
     }
     removal_options.rootfs_dir = options.rootfs;
     removal_options.log_dir = options.log_dir;
+    if (!removal_options.dry_run)
+    {
+        (void)runner::recover_pending_package_removal(options.rootfs, options.log_dir);
+    }
     const runner::InstalledDatabase database = runner::load_installed_database(options.rootfs);
     const runner::RemovalPlan removal =
         runner::plan_package_removal(database, options.packages, removal_options);

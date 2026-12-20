@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -20,6 +21,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace fs = std::filesystem;
@@ -27,6 +29,8 @@ using namespace alfs::runner;
 
 namespace
 {
+using alfs::test::require;
+
 /// @brief Writes a small text file, creating parent directories.
 /// @param path File to create.
 /// @param text File contents.
@@ -74,6 +78,96 @@ bool throws(Action action)
         return true;
     }
     return false;
+}
+
+/// @brief Replays a removal interrupted after every durable state transition.
+void test_removal_recovery_after_each_update()
+{
+    const std::vector<RemovalUpdate> updates = {
+        RemovalUpdate::JournalCreated,    RemovalUpdate::FilesRemoved,
+        RemovalUpdate::ManifestRemoved,   RemovalUpdate::InstalledDatabaseUpdated,
+        RemovalUpdate::CheckpointUpdated, RemovalUpdate::JournalRemoved};
+    for (const RemovalUpdate failed_update : updates)
+    {
+        const fs::path root = alfs::test::make_temp_dir("alfs-next-removal-recovery");
+        const fs::path rootfs = root / "rootfs";
+        const fs::path logs = root / "logs";
+        const fs::path package_file = rootfs / "usr/bin/recover-me";
+        write_file(package_file, "payload");
+        const PackageManifest manifest{.node_id = "blfs:recover-me",
+                                       .node_hash = "recovery-test",
+                                       .files = {{"/usr/bin/recover-me", "file", 7, 0755, 0, 0,
+                                                  compute_file_sha256(package_file), "", false}}};
+        save_package_manifest(manifest, package_manifest_path(rootfs, manifest.node_id));
+
+        InstalledDatabase database;
+        database.packages[manifest.node_id] = record(manifest.node_id, true);
+        database.packages["blfs:keep"] = record("blfs:keep", true);
+        save_installed_database(rootfs, database);
+        write_file(logs / "build-state.json",
+                   nlohmann::json{{"packages",
+                                   {{manifest.node_id, {{"status", "completed"}}},
+                                    {"blfs:keep", {{"status", "completed"}}}}}}
+                       .dump(2));
+
+        RemovalPlan plan;
+        plan.packages = {manifest.node_id};
+        RemovalOptions options;
+        options.rootfs_dir = rootfs;
+        options.log_dir = logs;
+        options.after_update_for_testing = [failed_update](RemovalUpdate update)
+        {
+            if (update == failed_update)
+                throw std::runtime_error("injected package-removal interruption");
+        };
+        require(throws([&] { (void)execute_package_removal(plan, options); }),
+                "Each configured removal update should be fault-injected");
+
+        const fs::path journal = rootfs / "var/lib/alfs/pending-removal.json";
+        const bool journal_expected = failed_update != RemovalUpdate::JournalRemoved;
+        require(fs::exists(journal) == journal_expected,
+                "The journal must remain until all updates complete, then be removed");
+        const auto reached = [failed_update](RemovalUpdate update)
+        {
+            return static_cast<int>(failed_update) >= static_cast<int>(update);
+        };
+        require(fs::exists(package_file) == !reached(RemovalUpdate::FilesRemoved),
+                "The file-removal failpoint must follow the file update");
+        require(fs::exists(package_manifest_path(rootfs, manifest.node_id)) ==
+                    !reached(RemovalUpdate::ManifestRemoved),
+                "The manifest-removal failpoint must follow the manifest update");
+        const InstalledDatabase before_recovery = load_installed_database(rootfs);
+        require(before_recovery.packages.contains(manifest.node_id) ==
+                    !reached(RemovalUpdate::InstalledDatabaseUpdated),
+                "The database failpoint must follow the database update");
+        nlohmann::json checkpoint_before_recovery;
+        std::ifstream(logs / "build-state.json") >> checkpoint_before_recovery;
+        require(checkpoint_before_recovery["packages"].contains(manifest.node_id) ==
+                    !reached(RemovalUpdate::CheckpointUpdated),
+                "The checkpoint failpoint must follow the checkpoint update");
+        const std::optional<std::string> recovered = recover_pending_package_removal(rootfs, logs);
+        require((recovered == std::optional<std::string>(manifest.node_id)) == journal_expected,
+                "Recovery should report precisely the transaction that remained pending");
+        require(!recover_pending_package_removal(rootfs, logs),
+                "Recovery must be idempotent when called again");
+
+        require(!fs::exists(package_file), "Recovery must leave removed package files absent");
+        require(!fs::exists(package_manifest_path(rootfs, manifest.node_id)),
+                "Recovery must leave the package manifest absent");
+        const InstalledDatabase remaining = load_installed_database(rootfs);
+        require(!remaining.packages.contains(manifest.node_id) &&
+                    remaining.packages.contains("blfs:keep"),
+                "Recovery must erase only the removed package record");
+        nlohmann::json checkpoint;
+        std::ifstream(logs / "build-state.json") >> checkpoint;
+        require(!checkpoint["packages"].contains(manifest.node_id) &&
+                    checkpoint["packages"].contains("blfs:keep"),
+                "Recovery must invalidate only the removed package checkpoint");
+        require(!fs::exists(journal), "A completed recovery must remove the journal");
+        std::error_code error;
+        fs::remove_all(root, error);
+        require(!error, "The removal recovery fixture should clean up");
+    }
 }
 } // namespace
 
@@ -324,6 +418,8 @@ int main()
         assert(rootfs_used_bytes(tree, sources, snapshot_scope_for(true)) ==
                fs::file_size(tree / "usr/bin/tool") + fs::file_size(tree / "var/lib/pkg/state"));
     }
+
+    test_removal_recovery_after_each_update();
 
     fs::remove_all(root);
     std::cout << "Package removal test passed!\n";

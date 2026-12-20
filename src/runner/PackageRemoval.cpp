@@ -1,18 +1,24 @@
 #include "alfs/runner/PackageRemoval.hpp"
 
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/SafeFile.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cctype>
+#include <cerrno>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <stdexcept>
-#include <system_error>
+#include <string>
+#include <string_view>
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace alfs::runner
@@ -60,12 +66,290 @@ void forget_checkpoint_entry(const std::filesystem::path &log_dir, const std::st
             throw std::runtime_error("Cannot read build checkpoint: " + checkpoint.string());
         input >> state;
     }
-    if (!state.is_object() || !state.contains("packages") || !state["packages"].is_object() ||
-        !state["packages"].contains(node_id))
+    if (!state.is_object() || !state.contains("packages") || !state["packages"].is_object())
         return;
     state["packages"].erase(node_id);
 
+    // Rewrite even when the entry is already absent: a previous rename may have succeeded while
+    // its directory fsync failed. Replaying the atomic write makes that deletion durable.
     core::write_file_atomically(checkpoint, state.dump(2) + '\n');
+}
+
+/// @brief Name of the single in-flight package-removal journal under the target state directory.
+constexpr std::string_view kPendingRemovalFilename = "pending-removal.json";
+
+/// @brief Versioned identity and checkpoint location of an interrupted removal.
+struct PendingRemoval
+{
+    std::string node_id;
+    std::filesystem::path log_dir;
+};
+
+/// @brief Returns the target-resident path of the pending removal journal.
+/// @param rootfs Target root filesystem.
+/// @return `<rootfs>/var/lib/alfs/pending-removal.json`.
+/// @throws None.
+std::filesystem::path pending_removal_path(const std::filesystem::path &rootfs)
+{
+    return rootfs / "var" / "lib" / "alfs" / std::string(kPendingRemovalFilename);
+}
+
+/// @brief Resolves a log directory to the stable absolute form stored in the journal.
+/// @param log_dir Build log directory.
+/// @return Absolute, lexically normalized path.
+/// @throws std::filesystem::filesystem_error If the absolute path cannot be resolved.
+std::filesystem::path normalize_log_directory(const std::filesystem::path &log_dir)
+{
+    return std::filesystem::absolute(log_dir).lexically_normal();
+}
+
+/// @brief Flushes a directory after changing one of its entries.
+/// @param descriptor Open directory descriptor.
+/// @param path Display path used in an error message.
+/// @throws std::runtime_error If syncing the directory fails.
+void sync_directory(int descriptor, const std::filesystem::path &path)
+{
+    int result = 0;
+    do
+    {
+        result = ::fsync(descriptor);
+    } while (result != 0 && errno == EINTR);
+    if (result != 0)
+        throw std::runtime_error("Unable to sync directory " + path.string() + ": " +
+                                 core::errno_text(errno));
+}
+
+/// @brief Unlinks one entry without following it and makes the directory update durable.
+/// @param directory Open parent directory descriptor.
+/// @param name Basename of the entry.
+/// @param display_path Path to include in errors.
+/// @return True when an entry was removed.
+/// @throws std::runtime_error If unlinking or syncing the parent fails.
+bool unlink_entry_durably(int directory, const std::string &name,
+                          const std::filesystem::path &display_path)
+{
+    if (::unlinkat(directory, name.c_str(), 0) != 0)
+    {
+        const int error = errno;
+        if (error == ENOENT)
+        {
+            // A prior replay may have unlinked this entry but failed while syncing its parent.
+            sync_directory(directory, display_path.parent_path());
+            return false;
+        }
+        throw std::runtime_error("Unable to delete " + display_path.string() + ": " +
+                                 core::errno_text(error));
+    }
+    sync_directory(directory, display_path.parent_path());
+    return true;
+}
+
+/// @brief Reads and validates the target's pending removal journal without following links.
+/// @param rootfs Target root filesystem.
+/// @return The pending transaction, or no value when no marker exists.
+/// @throws std::runtime_error If the marker is not a readable regular JSON journal.
+std::optional<PendingRemoval> read_pending_removal(const std::filesystem::path &rootfs)
+{
+    const core::FileDescriptor state_directory =
+        core::open_directory_in_root(rootfs, "var/lib/alfs", false);
+    if (!state_directory)
+        return std::nullopt;
+
+    const std::filesystem::path path = pending_removal_path(rootfs);
+    const std::string filename(kPendingRemovalFilename);
+    struct stat info{};
+    if (::fstatat(state_directory.get(), filename.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
+    {
+        const int error = errno;
+        if (error == ENOENT)
+            return std::nullopt;
+        throw std::runtime_error("Unable to inspect pending package-removal journal " +
+                                 path.string() + ": " + core::errno_text(error));
+    }
+    if (!S_ISREG(info.st_mode))
+        throw std::runtime_error("Pending package-removal journal is not a regular file: " +
+                                 path.string());
+
+    const std::optional<std::string> contents = core::read_regular_file(path, rootfs);
+    if (!contents)
+        throw std::runtime_error("Cannot read pending package-removal journal: " + path.string());
+
+    PendingRemoval pending;
+    try
+    {
+        const nlohmann::json journal = nlohmann::json::parse(*contents);
+        if (!journal.is_object() || journal.at("version").get<int>() != 1)
+            throw std::runtime_error("Unsupported journal format.");
+        pending.node_id = journal.at("node_id").get<std::string>();
+        pending.log_dir = journal.at("log_dir").get<std::string>();
+    }
+    catch (const std::exception &error)
+    {
+        throw std::runtime_error("Invalid pending package-removal journal " + path.string() + ": " +
+                                 error.what());
+    }
+    if (pending.node_id.empty() || pending.node_id.find('\0') != std::string::npos ||
+        pending.log_dir.empty() || pending.log_dir.string().find('\0') != std::string::npos ||
+        !pending.log_dir.is_absolute() || pending.log_dir.lexically_normal() != pending.log_dir)
+        throw std::runtime_error("Pending package-removal journal contains invalid paths or IDs: " +
+                                 path.string());
+    return pending;
+}
+
+/// @brief Writes the durable marker before changing any package files or state.
+/// @param rootfs Target root filesystem.
+/// @param log_dir Build log directory whose checkpoint must be invalidated.
+/// @param node_id Package node being removed.
+/// @throws std::runtime_error If another marker exists or the journal cannot be created.
+void create_pending_removal(const std::filesystem::path &rootfs,
+                            const std::filesystem::path &log_dir, const std::string &node_id)
+{
+    const std::filesystem::path normalized_logs = normalize_log_directory(log_dir);
+    const nlohmann::json journal = {
+        {"version", 1}, {"node_id", node_id}, {"log_dir", normalized_logs.string()}};
+    const std::filesystem::path path = pending_removal_path(rootfs);
+    if (!core::create_file_exclusively(path, journal.dump(2) + '\n', rootfs))
+        throw std::runtime_error("A package-removal journal already exists at " + path.string() +
+                                 "; recover the pending removal before starting another.");
+}
+
+/// @brief Removes the durable marker after all package and checkpoint updates are complete.
+/// @param rootfs Target root filesystem.
+/// @throws std::runtime_error If the marker cannot be removed or synced.
+void remove_pending_removal(const std::filesystem::path &rootfs)
+{
+    const std::filesystem::path path = pending_removal_path(rootfs);
+    const core::FileDescriptor state_directory =
+        core::open_directory_in_root(rootfs, "var/lib/alfs", false);
+    if (!state_directory)
+        return;
+    (void)unlink_entry_durably(state_directory.get(), std::string(kPendingRemovalFilename), path);
+}
+
+/// @brief Removes a manifest file and durably syncs its containing directory.
+/// @param manifest_path Manifest selected for the package.
+/// @param rootfs Target root filesystem.
+/// @param log_dir Build logs directory for legacy manifests.
+/// @param node_id Package node whose manifest is removed.
+/// @throws std::runtime_error If the manifest location cannot be safely resolved or unlinked.
+void remove_manifest_file(const std::filesystem::path &manifest_path,
+                          const std::filesystem::path &rootfs, const std::filesystem::path &log_dir,
+                          const std::string &node_id)
+{
+    if (manifest_path.empty())
+    {
+        const core::FileDescriptor store_directory =
+            core::open_directory_in_root(rootfs, "var/lib/alfs/manifests", false);
+        if (store_directory)
+            sync_directory(store_directory.get(), manifest_store_directory(rootfs));
+        const core::FileDescriptor legacy_directory =
+            core::open_directory_in_root(log_dir, "manifests", false);
+        if (legacy_directory)
+            sync_directory(legacy_directory.get(), log_dir / "manifests");
+        return;
+    }
+
+    core::FileDescriptor directory;
+    if (manifest_path == package_manifest_path(rootfs, node_id))
+    {
+        directory = core::open_directory_in_root(rootfs, "var/lib/alfs/manifests", false);
+    }
+    else if (manifest_path == legacy_package_manifest_path(log_dir, node_id))
+    {
+        directory = core::open_directory_in_root(log_dir, "manifests", false);
+    }
+    else
+    {
+        throw std::runtime_error("Unexpected manifest path for " + node_id + ": " +
+                                 manifest_path.string());
+    }
+    if (!directory)
+        throw std::runtime_error("Unable to open manifest directory for " + node_id + ": " +
+                                 manifest_path.parent_path().string());
+    (void)unlink_entry_durably(directory.get(), manifest_path.filename().string(), manifest_path);
+}
+
+/// @brief Deletes package files and manifest, notifying the selected failpoint after each step.
+/// @param rootfs Target root filesystem.
+/// @param log_dir Build logs directory.
+/// @param node_id Package node being removed.
+/// @param after_update Test hook invoked after each completed update.
+/// @return Number of installed filesystem entries removed.
+/// @throws std::runtime_error If a manifest cannot be read or a tracked path cannot be removed.
+std::size_t remove_package_files(const std::filesystem::path &rootfs,
+                                 const std::filesystem::path &log_dir, const std::string &node_id,
+                                 const std::function<void(RemovalUpdate)> &after_update)
+{
+    const std::filesystem::path manifest_path = find_package_manifest(rootfs, log_dir, node_id);
+    std::size_t removed_entries = 0;
+    if (!manifest_path.empty())
+    {
+        const PackageManifest manifest = load_package_manifest(manifest_path);
+        std::set<std::string> protected_paths;
+        for (const auto &[other_id, other] : load_package_manifests(rootfs, log_dir))
+        {
+            if (other_id == node_id)
+                continue;
+            for (const TrackedFile &tracked : other.second.files)
+                protected_paths.insert(tracked.path);
+        }
+        removed_entries = uninstall_package_manifest(manifest, rootfs, protected_paths, true);
+    }
+    if (after_update)
+        after_update(RemovalUpdate::FilesRemoved);
+
+    remove_manifest_file(manifest_path, rootfs, log_dir, node_id);
+    if (after_update)
+        after_update(RemovalUpdate::ManifestRemoved);
+    return removed_entries;
+}
+
+/// @brief Removes a package's database entry if it has not already been removed.
+/// @param rootfs Target root filesystem.
+/// @param node_id Package node being removed.
+/// @throws std::runtime_error If the installed database cannot be read or written.
+void remove_installed_record(const std::filesystem::path &rootfs, const std::string &node_id)
+{
+    InstalledDatabase database = load_installed_database(rootfs);
+    database.packages.erase(node_id);
+    // Always persist the absence, including during replay when a prior atomic rename may have
+    // succeeded even though syncing the state directory failed.
+    save_installed_database(rootfs, database);
+}
+
+/// @brief Completes all steps of a pending removal; each step is safe to repeat.
+/// @param rootfs Target root filesystem.
+/// @param log_dir Build logs directory from the journal.
+/// @param node_id Package node being removed.
+/// @param after_update Test hook invoked after each completed update.
+/// @return Number of filesystem entries removed in this replay.
+/// @throws std::runtime_error If any package or state update fails.
+std::size_t finish_pending_removal(const std::filesystem::path &rootfs,
+                                   const std::filesystem::path &log_dir, const std::string &node_id,
+                                   const std::function<void(RemovalUpdate)> &after_update)
+{
+    const std::size_t removed_entries =
+        remove_package_files(rootfs, log_dir, node_id, after_update);
+    remove_installed_record(rootfs, node_id);
+    if (after_update)
+        after_update(RemovalUpdate::InstalledDatabaseUpdated);
+    forget_checkpoint_entry(log_dir, node_id);
+    if (after_update)
+        after_update(RemovalUpdate::CheckpointUpdated);
+    remove_pending_removal(rootfs);
+    if (after_update)
+        after_update(RemovalUpdate::JournalRemoved);
+    return removed_entries;
+}
+
+/// @brief Invokes the optional post-update test hook.
+/// @param options Removal options.
+/// @param update Update that has completed durably.
+/// @throws Any exception thrown by the test hook.
+void inject_failure_after(const RemovalOptions &options, RemovalUpdate update)
+{
+    if (options.after_update_for_testing)
+        options.after_update_for_testing(update);
 }
 } // namespace
 
@@ -218,59 +502,72 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
     return plan;
 }
 
+std::optional<std::string> recover_pending_package_removal(const std::filesystem::path &rootfs_dir,
+                                                           const std::filesystem::path &log_dir)
+{
+    const std::optional<PendingRemoval> pending = read_pending_removal(rootfs_dir);
+    if (!pending)
+        return std::nullopt;
+
+    const std::filesystem::path requested_logs = normalize_log_directory(log_dir);
+    if (pending->log_dir != requested_logs)
+    {
+        throw std::runtime_error(
+            "A package removal is pending for log directory " + pending->log_dir.string() +
+            "; rerun with that same --logs path before using " + requested_logs.string() + ".");
+    }
+
+    const std::function<void(RemovalUpdate)> no_hook;
+    (void)finish_pending_removal(rootfs_dir, pending->log_dir, pending->node_id, no_hook);
+    return pending->node_id;
+}
+
 RemovalResult execute_package_removal(const RemovalPlan &plan, const RemovalOptions &options)
 {
     RemovalResult result;
-    InstalledDatabase database = load_installed_database(options.rootfs_dir);
+    std::optional<std::string> recovered;
     if (!options.dry_run)
+    {
+        recovered = recover_pending_package_removal(options.rootfs_dir, options.log_dir);
         (void)migrate_legacy_manifests(options.rootfs_dir, options.log_dir);
+    }
 
     for (const std::string &node_id : plan.packages)
     {
         const std::filesystem::path manifest_path =
             find_package_manifest(options.rootfs_dir, options.log_dir, node_id);
-        const bool has_manifest = !manifest_path.empty();
-
-        std::size_t removed_entries = 0;
-        if (has_manifest)
+        if (options.dry_run)
         {
-            const PackageManifest manifest = load_package_manifest(manifest_path);
-            if (options.dry_run)
+            if (!manifest_path.empty())
             {
+                const PackageManifest manifest = load_package_manifest(manifest_path);
                 std::cout << "[DRY-RUN REMOVE] " << node_id << " (" << manifest.files.size()
                           << " tracked entries)\n";
-                result.removed.push_back(node_id);
-                continue;
             }
-
-            // Paths listed by any other manifest that is still present stay.
-            std::set<std::string> protected_paths;
-            for (const auto &[other_id, other] :
-                 load_package_manifests(options.rootfs_dir, options.log_dir))
+            else
             {
-                if (other_id == node_id)
-                    continue;
-                for (const TrackedFile &tracked : other.second.files)
-                    protected_paths.insert(tracked.path);
+                std::cout << "[DRY-RUN REMOVE] " << node_id
+                          << " (no manifest; database record only)\n";
             }
-            removed_entries =
-                uninstall_package_manifest(manifest, options.rootfs_dir, protected_paths);
-            std::error_code error;
-            std::filesystem::remove(manifest_path, error);
-            if (error)
-                throw std::runtime_error("Unable to delete manifest " + manifest_path.string() +
-                                         ": " + error.message());
-        }
-        else if (options.dry_run)
-        {
-            std::cout << "[DRY-RUN REMOVE] " << node_id << " (no manifest; database record only)\n";
             result.removed.push_back(node_id);
             continue;
         }
 
-        database.packages.erase(node_id);
-        save_installed_database(options.rootfs_dir, database);
-        forget_checkpoint_entry(options.log_dir, node_id);
+        if (recovered && node_id == *recovered)
+        {
+            result.removed.push_back(node_id);
+            std::cout << "[REMOVE] " << node_id << " (pending removal recovered)\n";
+            continue;
+        }
+
+        create_pending_removal(options.rootfs_dir, options.log_dir, node_id);
+        inject_failure_after(options, RemovalUpdate::JournalCreated);
+        const auto after_update = [&options](RemovalUpdate update)
+        {
+            inject_failure_after(options, update);
+        };
+        const std::size_t removed_entries =
+            finish_pending_removal(options.rootfs_dir, options.log_dir, node_id, after_update);
         result.entries_removed += removed_entries;
         result.removed.push_back(node_id);
         std::cout << "[REMOVE] " << node_id << " (" << removed_entries << " entries removed)\n";

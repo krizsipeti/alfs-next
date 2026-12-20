@@ -18,6 +18,7 @@
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+#include "alfs/runner/PackageRemoval.hpp"
 #include "alfs/runner/TargetSystem.hpp"
 
 #include <nlohmann/json.hpp>
@@ -306,6 +307,12 @@ Executor::PlanRun::PlanRun(Executor &executor, const core::BuildPlan &plan)
         throw std::runtime_error("Configured fstab file does not exist or is not a regular file: " +
                                  plan_.system.fstab_file);
     }
+    if (!opts_.dry_run)
+    {
+        // Finish any interrupted remove before loading a completed checkpoint; otherwise the
+        // resume skip below could reinsert an installed record for files that removal deleted.
+        (void)recover_pending_package_removal(opts_.rootfs_dir, opts_.log_dir);
+    }
     if (opts_.resume)
     {
         progress_ =
@@ -499,7 +506,10 @@ Executor::PlanRun::NodeOutcome Executor::PlanRun::build_node(const std::string &
     }
 
     evaluate_node(run);
-    if (opts_.resume && run.unchanged_completed && !run.dependency_rebuilt && !run.force_reinstall)
+    const bool installed_record_present =
+        opts_.dry_run || installed_database_.packages.contains(run.node_id);
+    if (opts_.resume && run.unchanged_completed && !run.dependency_rebuilt &&
+        !run.force_reinstall && installed_record_present)
     {
         std::cout << "[SKIP]  " << node.node_id << " already completed\n";
         if (progress_display_)

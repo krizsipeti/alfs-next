@@ -6,6 +6,7 @@
 #include "alfs/runner/BuildMonitor.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/PackageRemoval.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -671,6 +672,65 @@ void test_mistyped_checkpoint_fields_rebuild()
     require(text == "builtbuilt", "A package with a mistyped status is built again");
 }
 
+/// @brief Completes an interrupted removal before a stale completed checkpoint can be skipped.
+void test_resume_recovers_pending_removal_before_loading_checkpoint()
+{
+    const TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    const auto plan = make_plan({{"test:removed", "printf built >> $LFS/removal-resume-log"}});
+    require(run_build(options, plan).first, "The initial package build should succeed");
+
+    alfs::runner::RemovalOptions removal_options;
+    removal_options.rootfs_dir = options.rootfs_dir;
+    removal_options.log_dir = options.log_dir;
+    const auto database = alfs::runner::load_installed_database(options.rootfs_dir);
+    const auto removal =
+        alfs::runner::plan_package_removal(database, {"test:removed"}, removal_options);
+    removal_options.after_update_for_testing = [](alfs::runner::RemovalUpdate update)
+    {
+        if (update == alfs::runner::RemovalUpdate::InstalledDatabaseUpdated)
+            throw std::runtime_error("injected interruption after installed database update");
+    };
+    bool interrupted = false;
+    try
+    {
+        (void)alfs::runner::execute_package_removal(removal, removal_options);
+    }
+    catch (const std::runtime_error &)
+    {
+        interrupted = true;
+    }
+    require(interrupted, "The removal failpoint should simulate an interrupted transaction");
+    require(std::filesystem::exists(options.rootfs_dir / "var/lib/alfs/pending-removal.json"),
+            "An interrupted removal should leave its durable journal");
+    require(!std::filesystem::exists(options.rootfs_dir / "removal-resume-log"),
+            "The package file should already be gone at this failpoint");
+    {
+        std::ifstream input(options.log_dir / "build-state.json");
+        nlohmann::json checkpoint;
+        input >> checkpoint;
+        require(checkpoint["packages"].contains("test:removed"),
+                "The completed checkpoint should survive until recovery runs");
+    }
+    require(!alfs::runner::load_installed_database(options.rootfs_dir)
+                 .packages.contains("test:removed"),
+            "The injected failure should occur after the installed record was removed");
+
+    options.resume = true;
+    const auto resumed = run_build(options, plan);
+    require(resumed.first, "Resume should recover the removal and rebuild the package");
+    require_status(resumed.second, "BUILD", "test:removed");
+    require(resumed.second.find("[SKIP]  test:removed") == std::string::npos,
+            "A stale completed checkpoint must not skip a removed package");
+    require(!std::filesystem::exists(options.rootfs_dir / "var/lib/alfs/pending-removal.json"),
+            "Recovery should remove the completed journal");
+    require(std::filesystem::exists(options.rootfs_dir / "removal-resume-log"),
+            "The resumed package should restore its removed file");
+    require(
+        alfs::runner::load_installed_database(options.rootfs_dir).packages.contains("test:removed"),
+        "The installed record should return only after the package was rebuilt");
+}
+
 } // namespace
 
 /// @brief Runs package-level resume and dependency-cascade tests.
@@ -691,6 +751,7 @@ int main()
     test_breakpoint_node_is_not_counted();
     test_damaged_checkpoint_unit_reruns();
     test_mistyped_checkpoint_fields_rebuild();
+    test_resume_recovers_pending_removal_before_loading_checkpoint();
     std::cout << "Build resume test passed!\n";
     return 0;
 }
