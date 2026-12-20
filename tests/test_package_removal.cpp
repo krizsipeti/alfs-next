@@ -102,6 +102,64 @@ int main()
         return compute_file_sha256(rootfs / path.substr(1));
     };
 
+    // Uninstall must preserve entries it cannot verify, or which no longer
+    // have the type or symlink target recorded by the package.
+    {
+        const fs::path checks_root = root / "verification-rootfs";
+        write_file(checks_root / "usr/share/no-digest", "installed");
+        write_file(checks_root / "usr/share/retargeted", "target A");
+        write_file(checks_root / "usr/share/other", "target B");
+        fs::create_symlink("retargeted", checks_root / "usr/share/link");
+        write_file(checks_root / "usr/share/file-replaced-by-link", "installed");
+        fs::create_symlink("other", checks_root / "usr/share/link-replaced-by-file");
+        // Owner-unreadable files, as a rootless build leaves a mode 0111 sudo:
+        // the unchanged one is verified and removed, the changed one kept.
+        write_file(checks_root / "usr/bin/unreadable", "installed");
+        write_file(checks_root / "usr/bin/unreadable-edited", "installed");
+
+        const std::string file_digest =
+            compute_file_sha256(checks_root / "usr/share/file-replaced-by-link");
+        const std::string unreadable_digest =
+            compute_file_sha256(checks_root / "usr/bin/unreadable");
+        write_file(checks_root / "usr/bin/unreadable-edited", "edited by hand");
+        fs::permissions(checks_root / "usr/bin/unreadable", fs::perms::none);
+        fs::permissions(checks_root / "usr/bin/unreadable-edited", fs::perms::none);
+        fs::remove(checks_root / "usr/share/file-replaced-by-link");
+        fs::create_symlink("other", checks_root / "usr/share/file-replaced-by-link");
+        fs::remove(checks_root / "usr/share/link-replaced-by-file");
+        write_file(checks_root / "usr/share/link-replaced-by-file", "replacement");
+        fs::remove(checks_root / "usr/share/link");
+        fs::create_symlink("other", checks_root / "usr/share/link");
+
+        PackageManifest verification_manifest;
+        verification_manifest.node_id = "test:verification";
+        verification_manifest.files = {
+            {"/usr/share/no-digest", "file", 9, 0644, 0, 0, "", "", false},
+            {"/usr/share/link", "symlink", 0, 0777, 0, 0, "", "retargeted", false},
+            {"/usr/share/file-replaced-by-link", "file", 9, 0644, 0, 0, file_digest, "", false},
+            {"/usr/share/link-replaced-by-file", "symlink", 0, 0777, 0, 0, "", "other", false},
+            {"/usr/bin/unreadable", "file", 9, 0, 0, 0, unreadable_digest, "", false},
+            {"/usr/bin/unreadable-edited", "file", 9, 0, 0, 0, unreadable_digest, "", false}};
+        require(uninstall_package_manifest(verification_manifest, checks_root) == 1,
+                "Only the unchanged owner-unreadable file should be removed");
+        require(!fs::exists(fs::symlink_status(checks_root / "usr/bin/unreadable")),
+                "An unchanged file its owner cannot read should still be verified and removed");
+        require(fs::is_regular_file(checks_root / "usr/bin/unreadable-edited") &&
+                    fs::status(checks_root / "usr/bin/unreadable-edited").permissions() ==
+                        fs::perms::none,
+                "A changed owner-unreadable file should be kept with its mode restored");
+        require(fs::is_regular_file(checks_root / "usr/share/no-digest"),
+                "A file without a recorded digest cannot be verified and should be kept");
+        require(fs::is_symlink(fs::symlink_status(checks_root / "usr/share/link")) &&
+                    fs::read_symlink(checks_root / "usr/share/link") == "other",
+                "A retargeted symbolic link should be kept");
+        require(fs::is_symlink(fs::symlink_status(checks_root / "usr/share/file-replaced-by-link")),
+                "A symbolic link that replaced a file should be kept");
+        require(fs::is_regular_file(checks_root / "usr/share/link-replaced-by-file"),
+                "A file that replaced a symbolic link should be kept");
+        fs::permissions(checks_root / "usr/bin/unreadable-edited", fs::perms::owner_all);
+    }
+
     PackageManifest liba{.node_id = "blfs:liba", .node_hash = "h1", .files = {}};
     liba.files = {
         {"/usr/lib/liba.so", "file", 1, 0755, 0, 0, sha("/usr/lib/liba.so"), "", false},

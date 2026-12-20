@@ -383,6 +383,12 @@ int main()
     PackageManifest old_pkg_manifest;
     old_pkg_manifest.node_id = "lfs:old-pkg";
     old_pkg_manifest.node_hash = "oldhash";
+    const std::string old_tool_sha =
+        compute_file_sha256(uninstall_rootfs / "usr" / "bin" / "old-tool");
+    const std::string shared_bin_sha =
+        compute_file_sha256(uninstall_rootfs / "usr" / "bin" / "shared-bin");
+    const std::string old_data_sha =
+        compute_file_sha256(uninstall_rootfs / "usr" / "share" / "old-pkg" / "data.txt");
     old_pkg_manifest.files = {TrackedFile{.path = "/usr/bin/old-link",
                                           .type = "symlink",
                                           .size = 0,
@@ -397,7 +403,7 @@ int main()
                                           .mode = 0755,
                                           .uid = 0,
                                           .gid = 0,
-                                          .sha256 = "abc",
+                                          .sha256 = old_tool_sha,
                                           .symlink_target = ""},
                               TrackedFile{.path = "/usr/bin/shared-bin",
                                           .type = "file",
@@ -405,7 +411,7 @@ int main()
                                           .mode = 0755,
                                           .uid = 0,
                                           .gid = 0,
-                                          .sha256 = "def",
+                                          .sha256 = shared_bin_sha,
                                           .symlink_target = ""},
                               TrackedFile{.path = "/usr/share/old-pkg",
                                           .type = "dir",
@@ -421,7 +427,7 @@ int main()
                                           .mode = 0644,
                                           .uid = 0,
                                           .gid = 0,
-                                          .sha256 = "ghi",
+                                          .sha256 = old_data_sha,
                                           .symlink_target = ""},
                               TrackedFile{.path = "/usr/share/shared-dir",
                                           .type = "dir",
