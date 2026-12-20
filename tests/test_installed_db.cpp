@@ -388,8 +388,8 @@ void test_installed_and_add_cli(const fs::path &test_root, const fs::path &confi
     // blfs:addon needs the network while building; --offline refuses it up front.
     {
         std::vector<std::string> offline_arguments = add_arguments;
-        offline_arguments.push_back("--offline");
-        offline_arguments.push_back("--dry-run");
+        offline_arguments.emplace_back("--offline");
+        offline_arguments.emplace_back("--dry-run");
         const CommandResult offline = run_command(offline_arguments);
         require(offline.exit_code != 0 &&
                     offline.output.find("--offline refuses this plan") != std::string::npos &&
