@@ -526,10 +526,20 @@ is not the one it should be. Without a source cache only `[firmware.sha256]` can
 checked. Verified blobs are copied into the target rootfs with mode `0644`
 (mapping `/lib/firmware` to `usr/lib/firmware` when `lib -> usr/lib`), a
 staged copy that differs from the verified file is replaced, and dry runs log
-`[DRY-RUN FIRMWARE] Would ensure ...` without downloading or writing files. If
-a blob cannot be fetched from any upstream, the build fails with the attempted
-URLs; clear `CONFIG_EXTRA_FIRMWARE` in the kernel `.config` when the blob is
-not redistributable.
+`[DRY-RUN FIRMWARE] Would ensure ...` without downloading or writing files.
+linux-firmware keeps many names only as `Link:` lines of its `WHENCE` list
+(for example `iwlwifi-cc-a0-77.ucode -> intel/iwlwifi/iwlwifi-cc-a0-77.ucode`),
+which become symlinks only when the repository is installed, so no upstream
+serves them by that name. When a name cannot be fetched, the build reads the
+release's `WHENCE` (cached as `<tag or commit>/WHENCE`), follows the links
+(chains, and links of a whole directory such as `nvidia/ad104 -> ad102`), prints
+`[FIRMWARE] <name> is a link to <target> in release <tag>`, and fetches the
+target, which is cached, checked, and staged under the name the kernel asks
+for. If a blob cannot be fetched from any upstream, the build fails with each
+attempted URL and why it failed (for example `HTTP 404`) and what `WHENCE`
+said; pick a release that has the blob in `[firmware]`, or clear
+`CONFIG_EXTRA_FIRMWARE` in the kernel `.config` when the blob is not
+redistributable.
 
 Use `--resume` to checkpoint a successful host requirements check, completed
 Chapter 4 setup, Chapter 7 chroot setup, Chapters 9–10 system configuration,

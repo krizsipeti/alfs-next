@@ -1,9 +1,12 @@
 #pragma once
 
 #include "alfs/core/FirmwareSettings.hpp"
+#include "alfs/runner/HttpDownload.hpp"
 
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,11 +24,17 @@ struct ExtraFirmwareConfig
 
 /// @brief Downloads one firmware blob candidate to a temporary file.
 ///
-/// The callback must write the blob bytes to @p part_path and return true on
-/// success, or return false when the transfer failed. An empty callback selects
-/// the libcurl downloader shared with the source prefetcher.
-using FirmwareDownloader =
-    std::function<bool(const std::string &url, const std::filesystem::path &part_path)>;
+/// The callback must write the blob bytes to @p part_path and return a result
+/// with `ok` set on success, or `ok` cleared and `error` saying why the
+/// transfer failed (for example `HTTP 404`); the error goes into the build's
+/// failure message. @p file_name is the name of the file the URL serves, for
+/// HttpDownloadOptions::content_name. An empty callback selects the libcurl
+/// downloader shared with the source prefetcher.
+using FirmwareDownloader = std::function<HttpDownloadResult(
+    const std::string &url, const std::filesystem::path &part_path, std::string_view file_name)>;
+
+/// @brief Links of a linux-firmware `WHENCE` list: link path to its target as written.
+using FirmwareLinks = std::map<std::string, std::string, std::less<>>;
 
 /// @brief Host-side options controlling firmware fetching, caching, and staging.
 struct FirmwareStagingOptions
@@ -71,6 +80,33 @@ parse_extra_firmware_config(const std::filesystem::path &config_path);
 [[nodiscard]] std::vector<std::string>
 candidate_firmware_urls(std::string_view rel_path, const core::FirmwareSettings &firmware = {});
 
+/// @brief Reads the `Link: <name> -> <target>` lines of a linux-firmware `WHENCE` list.
+///
+/// @details linux-firmware keeps many firmware names only as such links, which
+/// its `copy-firmware.sh` turns into symlinks at install time; the git tree has
+/// no file under that name. Surrounding double quotes are removed from both
+/// sides; lines without ` -> ` are skipped.
+///
+/// @param whence Contents of the `WHENCE` file.
+/// @return Targets by link path.
+/// @throws std::bad_alloc If memory runs out.
+[[nodiscard]] FirmwareLinks parse_firmware_links(std::string_view whence);
+
+/// @brief Follows `WHENCE` links from a firmware path to the file the repository holds.
+///
+/// @details A link may name the path itself or one of its directories (as
+/// `nvidia/ad104 -> ad102` does); the target is relative to the link's own
+/// directory, and the target is looked up again, so chains are followed.
+///
+/// @param rel_path Firmware path relative to the firmware directory.
+/// @param links Links from parse_firmware_links().
+/// @return The path of the file in the repository, or no value when no link
+///         applies to @p rel_path.
+/// @throws std::runtime_error If a target is absolute or leads outside the
+///         firmware tree, or the links form a loop.
+[[nodiscard]] std::optional<std::string> resolve_firmware_link(std::string_view rel_path,
+                                                               const FirmwareLinks &links);
+
 /// @brief Resolves the host destination path for one firmware blob under the rootfs.
 ///
 /// Maps `/lib/firmware` to `rootfs_dir / "usr/lib/firmware"` when
@@ -95,6 +131,9 @@ resolve_firmware_destination(const std::filesystem::path &rootfs_dir, std::strin
 /// first download (a cached copy that differs is fetched again; a download
 /// that differs throws). A staged copy that differs from the verified one is
 /// replaced, and cache entries are copied into the rootfs with mode `0644`.
+/// A linux-firmware name that no upstream serves is looked up in the release's
+/// `WHENCE` list (kept as `<tag>/WHENCE` in the cache), and when it is a link
+/// the file it leads to is fetched and stored under the requested name.
 /// Without a source cache only `[firmware.sha256]` digests are checked and an
 /// existing staged blob is kept otherwise. In dry-run mode only logs planned
 /// actions without downloading or writing files.

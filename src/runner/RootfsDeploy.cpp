@@ -1,7 +1,9 @@
 #include "alfs/runner/RootfsDeploy.hpp"
 
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
+#include "alfs/runner/PendingFile.hpp"
 
 #include <algorithm>
 #include <array>
@@ -223,7 +225,7 @@ private:
                 static_cast<std::uint32_t>(found->second.gid)};
     }
 
-    /// @brief Gives a target entry the owner, mode, and time of its source, when they differ.
+    /// @brief Gives a target entry the owner, mode, attributes, and time of its source.
     ///
     /// @details Records the file system of the entry itself, so the final
     /// flush covers a run that changed only metadata — including a regular
@@ -231,7 +233,7 @@ private:
     ///
     /// @param relative Path relative to the rootfs and the target.
     /// @param source Status of the source entry.
-    /// @throws std::runtime_error If the metadata cannot be set.
+    /// @throws std::runtime_error If the metadata cannot be set or synchronized.
     void apply_metadata(const std::filesystem::path &relative, const struct stat &source)
     {
         if (options_.dry_run)
@@ -243,7 +245,8 @@ private:
         const bool link = S_ISLNK(source.st_mode);
         const auto [uid, gid] = owner_of(relative);
         // chown clears set-user-ID and set-group-ID bits and security.capability,
-        // so the mode and the extended attributes come after it.
+        // so the mode and the extended attributes come after it. The attribute
+        // copier temporarily opens a read-only destination and restores this mode.
         bool chowned = false;
         if (options_.apply_owners && (current.st_uid != uid || current.st_gid != gid))
         {
@@ -256,7 +259,15 @@ private:
             ::chmod(path.c_str(), source.st_mode & 07777U) != 0)
             throw std::runtime_error(
                 system_error_text("Unable to set the mode of " + path.string()));
-        copy_extended_attributes(options_.rootfs / relative, path);
+        try
+        {
+            copy_extended_attributes(options_.rootfs / relative, path);
+        }
+        catch (const std::runtime_error &error)
+        {
+            throw std::runtime_error("Unable to synchronize extended attributes for " +
+                                     path.string() + ": " + error.what());
+        }
         if (!same_time(current.st_mtim, source.st_mtim))
         {
             const std::array<struct timespec, 2> times{source.st_atim, source.st_mtim};
@@ -468,7 +479,7 @@ private:
         return true;
     }
 
-    /// @brief Writes a file through a temporary file renamed over the target.
+    /// @brief Writes a file through an owned, unique temporary file renamed over the target.
     /// @param relative Path relative to the rootfs.
     /// @param source Status of the source file.
     /// @throws std::runtime_error If the file cannot be read or written.
@@ -476,37 +487,15 @@ private:
     {
         const std::filesystem::path from = options_.rootfs / relative;
         const std::filesystem::path path = options_.target / relative;
-        const std::filesystem::path temporary = sibling_temporary_path(path, ".alfs-deploy-");
-        const int input = open_owned_file_for_reading(from);
-        // A copy left by an interrupted deploy; O_EXCL then refuses anything
-        // that appears in its place.
-        (void)::unlink(temporary.c_str());
-        const int output =
-            ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (output < 0)
-        {
-            const int open_error = errno;
-            ::close(input);
-            throw std::runtime_error(
-                system_error_text("Unable to write " + temporary.string(), open_error));
-        }
-        int copy_error = copy_data(input, output);
-        ::close(input);
-        if (::close(output) != 0 && copy_error == 0)
-            copy_error = errno;
+        const core::FileDescriptor input(open_owned_file_for_reading(from));
+        PendingFile temporary(path, ".alfs-deploy-");
+        int copy_error = copy_data(input.get(), temporary.descriptor());
+        if (const int close_error = temporary.close(); copy_error == 0)
+            copy_error = close_error;
         if (copy_error != 0)
-        {
-            ::unlink(temporary.c_str());
             throw std::runtime_error(
                 system_error_text("Unable to write " + path.string(), copy_error));
-        }
-        if (::rename(temporary.c_str(), path.c_str()) != 0)
-        {
-            const int rename_error = errno;
-            ::unlink(temporary.c_str());
-            throw std::runtime_error(
-                system_error_text("Unable to replace " + path.string(), rename_error));
-        }
+        temporary.commit();
         apply_metadata(relative, source);
     }
 

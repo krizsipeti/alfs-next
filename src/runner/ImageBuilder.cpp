@@ -7,6 +7,7 @@
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
+#include "alfs/runner/PendingFile.hpp"
 #include "alfs/runner/RootfsDeploy.hpp"
 
 #include <algorithm>
@@ -276,6 +277,17 @@ void create_sparse_file(const std::filesystem::path &path, std::uint64_t size)
                                  " bytes.");
 }
 
+/// @brief Creates the parent of an image output before its temporary file.
+/// @param destination Requested final output path.
+/// @return The destination, after creating its parent directory when needed.
+/// @throws std::filesystem::filesystem_error If the directory cannot be created.
+std::filesystem::path prepare_output_destination(const std::filesystem::path &destination)
+{
+    if (!destination.parent_path().empty())
+        std::filesystem::create_directories(destination.parent_path());
+    return destination;
+}
+
 /// @brief Holds an output file under a temporary name until it is complete.
 ///
 /// @details The image is written next to its destination and renamed over it
@@ -284,15 +296,13 @@ void create_sparse_file(const std::filesystem::path &path, std::uint64_t size)
 class PendingOutput
 {
 public:
-    /// @brief Picks the temporary name next to @p destination.
+    /// @brief Creates a unique temporary file next to @p destination.
     /// @param destination Final output path; its directory is created.
     /// @throws std::filesystem::filesystem_error If the directory cannot be created.
-    explicit PendingOutput(std::filesystem::path destination)
-        : destination_(std::move(destination))
-        , path_(sibling_temporary_path(destination_, ".alfs-image-"))
+    /// @throws std::runtime_error If the temporary file cannot be created.
+    explicit PendingOutput(const std::filesystem::path &destination)
+        : temporary_(prepare_output_destination(destination), ".alfs-image-", 0666)
     {
-        if (!destination_.parent_path().empty())
-            std::filesystem::create_directories(destination_.parent_path());
     }
     PendingOutput(const PendingOutput &) = delete;
     PendingOutput &operator=(const PendingOutput &) = delete;
@@ -301,31 +311,31 @@ public:
 
     /// @brief Removes the temporary file unless it was committed.
     /// @throws None.
-    ~PendingOutput()
-    {
-        if (!committed_)
-            (void)::unlink(path_.c_str());
-    }
+    ~PendingOutput() = default;
 
     /// @brief Returns the temporary path to write.
     /// @return Temporary path.
     /// @throws None.
-    [[nodiscard]] const std::filesystem::path &path() const { return path_; }
+    [[nodiscard]] const std::filesystem::path &path() const { return temporary_.path(); }
 
-    /// @brief Renames the finished file over the destination.
-    /// @throws std::runtime_error If the rename fails.
-    void commit()
+    /// @brief Releases the reserved name so an external tool can create its output.
+    /// @throws std::runtime_error If the reserved file cannot be closed or removed.
+    void release_path() { temporary_.release_path(); }
+
+    /// @brief Takes ownership of an external tool's output, if it created one.
+    /// @throws std::runtime_error If the output cannot be inspected.
+    void adopt_path()
     {
-        if (::rename(path_.c_str(), destination_.c_str()) != 0)
-            throw std::runtime_error("Unable to move the finished image to " +
-                                     destination_.string() + ": " + core::errno_text(errno));
-        committed_ = true;
+        if (std::filesystem::exists(temporary_.path()))
+            temporary_.adopt_path();
     }
 
+    /// @brief Renames the finished file over the destination.
+    /// @throws std::runtime_error If the temporary file changed or the rename fails.
+    void commit() { temporary_.commit(); }
+
 private:
-    std::filesystem::path destination_;
-    std::filesystem::path path_;
-    bool committed_ = false;
+    PendingFile temporary_;
 };
 
 /// @brief Writes the phases of an image build as `step` events.
@@ -742,8 +752,12 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     if (format == ImageFormat::Qcow2)
     {
         steps.next("qcow2", "Convert to qcow2");
-        if (run_process({"qemu-img", "convert", "-f", "raw", "-O", "qcow2", raw_image.string(),
-                         output.path().string()}) != 0)
+        // qemu-img creates its output itself, so do not hand it our reserved file.
+        output.release_path();
+        const int converted = run_process({"qemu-img", "convert", "-f", "raw", "-O", "qcow2",
+                                           raw_image.string(), output.path().string()});
+        output.adopt_path(); // also owns a partial output when conversion failed
+        if (converted != 0)
             throw std::runtime_error("qemu-img failed to convert the raw image to qcow2.");
     }
     output.commit();

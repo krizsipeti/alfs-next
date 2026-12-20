@@ -383,17 +383,19 @@ void Executor::PlanRun::stage_kernel_firmware(const NodeRun &run, bool dry_run) 
             resolve_firmware_settings(opts_.firmware, repos, opts_.source_cache_dir);
     }
     firmware_options.dry_run = dry_run;
-    firmware_options.downloader =
-        [this](const std::string &url, const std::filesystem::path &part_path)
+    firmware_options.downloader = [this](const std::string &url,
+                                         const std::filesystem::path &part_path,
+                                         std::string_view file_name)
     {
         HttpDownloadOptions download;
         download.connect_timeout_seconds = opts_.download_timeout;
         download.retries = opts_.download_retries;
+        download.content_name = std::string(file_name);
         download.should_stop = []
         {
             return build_stop_requested();
         };
-        return http_download(url, part_path, download).ok;
+        return http_download(url, part_path, download);
     };
     ensure_kernel_firmware(firmware_config, firmware_options);
 }

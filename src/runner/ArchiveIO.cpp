@@ -352,6 +352,11 @@ std::string archive_stem(std::string_view filename)
     return std::string(filename.substr(0, filename.size() - archive_suffix_size(filename)));
 }
 
+bool is_bare_archive_suffix(std::string_view filename)
+{
+    return !filename.empty() && archive_suffix_size(filename) == filename.size();
+}
+
 void read_file_chunks(const std::filesystem::path &path,
                       const std::function<void(const char *, std::size_t)> &consume)
 {

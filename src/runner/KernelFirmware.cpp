@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -327,15 +328,28 @@ void verify_no_symlink_escape(const std::filesystem::path &rootfs_dir,
 ///
 /// @param url Candidate download URL.
 /// @param part_path Temporary destination for the download.
-/// @return True when the transfer succeeded.
+/// @param file_name Name of the file the URL serves, so an HTML page is refused.
+/// @return Outcome of the transfer.
 /// @throws std::runtime_error If libcurl cannot be initialized.
-bool download_firmware_url(const std::string &url, const std::filesystem::path &part_path)
+HttpDownloadResult download_firmware_url(const std::string &url,
+                                         const std::filesystem::path &part_path,
+                                         std::string_view file_name)
 {
     HttpDownloadOptions options;
     options.connect_timeout_seconds = kConnectTimeoutSeconds;
     options.retries = 2;
-    return http_download(url, part_path, options).ok;
+    options.content_name = std::string(file_name);
+    return http_download(url, part_path, options);
 }
+
+/// @brief Outcome of fetch_firmware_candidates().
+struct CandidateFetch
+{
+    /// @brief Whether one candidate was downloaded and installed.
+    bool ok = false;
+    /// @brief One `<url> (<reason>)` line per failed candidate, in order.
+    std::vector<std::string> failures;
+};
 
 /// @brief Tries upstream firmware URLs and atomically installs the first non-empty download.
 ///
@@ -345,12 +359,14 @@ bool download_firmware_url(const std::string &url, const std::filesystem::path &
 ///
 /// @param urls Ordered upstream candidate URLs.
 /// @param destination Final cache or rootfs file path.
+/// @param file_name Name of the file the URLs serve.
 /// @param downloader Optional injectable transfer callback.
-/// @return True when one candidate was downloaded and installed.
+/// @return Whether a candidate was installed, and why each failed one failed.
 /// @throws std::runtime_error If the destination directory cannot be created.
-bool fetch_firmware_candidates(const std::vector<std::string> &urls,
-                               const std::filesystem::path &destination,
-                               const FirmwareDownloader &downloader)
+CandidateFetch fetch_firmware_candidates(const std::vector<std::string> &urls,
+                                         const std::filesystem::path &destination,
+                                         std::string_view file_name,
+                                         const FirmwareDownloader &downloader)
 {
     std::error_code directory_error;
     std::filesystem::create_directories(destination.parent_path(), directory_error);
@@ -359,25 +375,35 @@ bool fetch_firmware_candidates(const std::vector<std::string> &urls,
                                  destination.parent_path().string() + ": " +
                                  directory_error.message());
 
+    CandidateFetch fetch;
     for (const std::string &url : urls)
     {
         const std::filesystem::path temporary_path = unique_temporary_path(destination);
-        bool downloaded = false;
+        HttpDownloadResult result;
         try
         {
-            downloaded = downloader ? downloader(url, temporary_path)
-                                    : download_firmware_url(url, temporary_path);
+            result = downloader ? downloader(url, temporary_path, file_name)
+                                : download_firmware_url(url, temporary_path, file_name);
         }
-        catch (const std::exception &)
+        catch (const std::exception &error)
         {
-            downloaded = false;
+            result = HttpDownloadResult{};
+            result.error = error.what();
         }
 
         std::error_code size_error;
         const auto downloaded_size = std::filesystem::file_size(temporary_path, size_error);
-        if (!downloaded || size_error || downloaded_size == 0)
+        if (!result.ok || size_error || downloaded_size == 0)
         {
             remove_if_present(temporary_path);
+            std::string failure = url;
+            failure += " (";
+            if (!result.error.empty())
+                failure += result.error;
+            else
+                failure += result.ok ? "the download was empty" : "the download failed";
+            failure += ')';
+            fetch.failures.push_back(std::move(failure));
             continue;
         }
 
@@ -386,32 +412,43 @@ bool fetch_firmware_candidates(const std::vector<std::string> &urls,
         if (rename_error)
         {
             remove_if_present(temporary_path);
+            fetch.failures.push_back(url + " (unable to move it to " + destination.string() + ": " +
+                                     rename_error.message() + ")");
             continue;
         }
-        return true;
+        fetch.ok = true;
+        return fetch;
     }
-    return false;
+    return fetch;
 }
 
 /// @brief Builds the failure message when every upstream candidate fails.
 ///
 /// @param rel_path Firmware blob path that could not be fetched.
-/// @param urls Attempted candidate URLs in order.
-/// @return Human-readable error describing the blob, URLs, and recovery hint.
-/// @throws None.
-std::string firmware_fetch_failure_message(std::string_view rel_path,
-                                           const std::vector<std::string> &urls)
+/// @param revision Release tag or commit the blob was fetched from.
+/// @param failures Attempted URLs with the reason each failed, in order.
+/// @param note Extra sentence about the WHENCE lookup, or empty.
+/// @return Human-readable error describing the blob, URLs, and recovery hints.
+/// @throws std::bad_alloc If the string cannot be allocated.
+std::string firmware_fetch_failure_message(std::string_view rel_path, std::string_view revision,
+                                           const std::vector<std::string> &failures,
+                                           std::string_view note)
 {
     std::ostringstream message;
-    message << "Unable to fetch firmware blob '" << rel_path << "' from any upstream URL (tried: ";
-    for (std::size_t index = 0; index < urls.size(); ++index)
+    message << "Unable to fetch firmware blob '" << rel_path << "' of release " << revision
+            << " from any upstream URL (tried: ";
+    for (std::size_t index = 0; index < failures.size(); ++index)
     {
         if (index > 0)
             message << ", ";
-        message << urls[index];
+        message << failures[index];
     }
-    message << "). If this blob is not redistributable, clear "
-               "CONFIG_EXTRA_FIRMWARE in the kernel .config and rebuild.";
+    message << ").";
+    if (!note.empty())
+        message << ' ' << note;
+    message << " If the release does not have this blob, pick one that does in [firmware] of "
+               "distro.toml or change CONFIG_EXTRA_FIRMWARE; if this blob is not "
+               "redistributable, clear CONFIG_EXTRA_FIRMWARE in the kernel .config and rebuild.";
     return message.str();
 }
 
@@ -556,6 +593,98 @@ std::vector<std::string> candidate_firmware_urls(std::string_view rel_path,
         std::ranges::all_of(revision, [](unsigned char ch) { return std::isxdigit(ch) != 0; });
     return {std::string(kKernelFirmwareRaw) + relative + (commit ? "?id=" : "?h=") + revision,
             std::string(kGitLabFirmwareRaw) + revision + "/" + relative};
+}
+
+/// @brief Reads the `Link: <name> -> <target>` lines of a linux-firmware `WHENCE` list.
+///
+/// @param whence Contents of the `WHENCE` file.
+/// @return Targets by link path.
+/// @throws std::bad_alloc If memory runs out.
+FirmwareLinks parse_firmware_links(std::string_view whence)
+{
+    constexpr std::string_view kLinkPrefix = "Link:";
+    constexpr std::string_view kArrow = " -> ";
+    const auto unquote = [](std::string_view value)
+    {
+        value = trim_whitespace(value);
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
+            value = value.substr(1, value.size() - 2);
+        return std::string(value);
+    };
+
+    FirmwareLinks links;
+    std::size_t line_start = 0;
+    while (line_start < whence.size())
+    {
+        std::size_t line_end = whence.find('\n', line_start);
+        if (line_end == std::string_view::npos)
+            line_end = whence.size();
+        const std::string_view line = whence.substr(line_start, line_end - line_start);
+        line_start = line_end + 1;
+        if (!line.starts_with(kLinkPrefix))
+            continue;
+        const std::string_view body = line.substr(kLinkPrefix.size());
+        const std::size_t arrow = body.find(kArrow);
+        if (arrow == std::string_view::npos)
+            continue;
+        std::string name = unquote(body.substr(0, arrow));
+        std::string target = unquote(body.substr(arrow + kArrow.size()));
+        if (!name.empty() && !target.empty())
+            links.insert_or_assign(std::move(name), std::move(target));
+    }
+    return links;
+}
+
+/// @brief Follows `WHENCE` links from a firmware path to the file the repository holds.
+///
+/// @param rel_path Firmware path relative to the firmware directory.
+/// @param links Links from parse_firmware_links().
+/// @return The path of the file in the repository, or no value when no link applies.
+/// @throws std::runtime_error If a target leads outside the firmware tree or the links loop.
+std::optional<std::string> resolve_firmware_link(std::string_view rel_path,
+                                                 const FirmwareLinks &links)
+{
+    // linux-firmware chains are short; a deeper one is a loop.
+    constexpr int kMaxLinkHops = 16;
+    std::string current(rel_path);
+    bool followed = false;
+    for (int hop = 0; hop < kMaxLinkHops; ++hop)
+    {
+        // The longest link that is the path itself or one of its directories.
+        auto link = links.end();
+        std::size_t prefix_size = current.size();
+        while (true)
+        {
+            link = links.find(std::string_view(current).substr(0, prefix_size));
+            if (link != links.end())
+                break;
+            const std::size_t slash = current.rfind('/', prefix_size - 1);
+            if (slash == std::string::npos)
+                break;
+            prefix_size = slash;
+        }
+        if (link == links.end())
+            return followed ? std::optional<std::string>(current) : std::nullopt;
+
+        const std::string &target = link->second;
+        if (target.front() == '/')
+            throw std::runtime_error("WHENCE link '" + link->first + " -> " + target +
+                                     "' has an absolute target.");
+        std::string resolved = (std::filesystem::path(link->first).parent_path() / target /
+                                std::filesystem::path(current.substr(prefix_size)).relative_path())
+                                   .lexically_normal()
+                                   .generic_string();
+        while (!resolved.empty() && resolved.back() == '/')
+            resolved.pop_back();
+        if (resolved.empty() || resolved == "." || resolved == ".." || resolved.starts_with("../"))
+            throw std::runtime_error("WHENCE link '" + link->first + " -> " + target +
+                                     "' leads outside the firmware tree.");
+        current = std::move(resolved);
+        followed = true;
+    }
+    throw std::runtime_error("WHENCE links for '" + std::string(rel_path) +
+                             "' form a loop or are nested more than " +
+                             std::to_string(kMaxLinkHops) + " deep.");
 }
 
 /// @brief Resolves the host destination path for one firmware blob under the rootfs.
@@ -725,14 +854,132 @@ std::string firmware_digest_mismatch(std::string_view entry, std::string_view re
            "check the network or the mirror, or pick another release in [firmware].";
 }
 
+/// @brief Name of the linux-firmware list of files and links, kept in the cache's revision
+/// directory.
+constexpr std::string_view kWhenceFile = "WHENCE";
+
+/// @brief Fetches firmware files for one ensure_kernel_firmware() call.
+/// @details A linux-firmware name no upstream serves is looked up in the
+/// release's `WHENCE` list, which is read at most once per call.
+class FirmwareFetcher
+{
+public:
+    /// @brief Keeps the options for the fetches.
+    /// @param options Staging options; must outlive the fetcher.
+    /// @throws None.
+    explicit FirmwareFetcher(const FirmwareStagingOptions &options)
+        : options_(options)
+    {
+    }
+
+    /// @brief Downloads a firmware file, following a `WHENCE` link when its own name is missing.
+    /// @param entry Firmware path the kernel asks for.
+    /// @param destination File receiving it (atomically).
+    /// @throws std::runtime_error If neither the name nor the file it links to can be fetched.
+    void fetch(const std::string &entry, const std::filesystem::path &destination)
+    {
+        const std::string revision = firmware_revision_for(entry, options_.firmware);
+        CandidateFetch direct = fetch_firmware_candidates(
+            candidate_firmware_urls(entry, options_.firmware), destination,
+            std::filesystem::path(entry).filename().string(), options_.downloader);
+        if (direct.ok)
+            return;
+        if (entry.starts_with("intel-ucode/"))
+            throw std::runtime_error(
+                firmware_fetch_failure_message(entry, revision, direct.failures, {}));
+
+        const FirmwareLinks *links = load_links(revision);
+        if (links == nullptr)
+            throw std::runtime_error(firmware_fetch_failure_message(
+                entry, revision, direct.failures,
+                "Its WHENCE list, which could name it as a link, could not be fetched either (" +
+                    whence_error_ + ")."));
+        const std::optional<std::string> target = resolve_firmware_link(entry, *links);
+        if (!target)
+            throw std::runtime_error(firmware_fetch_failure_message(
+                entry, revision, direct.failures,
+                "Its WHENCE list has no link named '" + entry + "' either."));
+
+        std::cout << "[FIRMWARE] " << entry << " is a link to " << *target << " in release "
+                  << revision << '\n'
+                  << std::flush;
+        CandidateFetch linked = fetch_firmware_candidates(
+            candidate_firmware_urls(*target, options_.firmware), destination,
+            std::filesystem::path(*target).filename().string(), options_.downloader);
+        if (linked.ok)
+            return;
+        direct.failures.insert(direct.failures.end(), linked.failures.begin(),
+                               linked.failures.end());
+        throw std::runtime_error(firmware_fetch_failure_message(
+            entry, revision, direct.failures,
+            "Its WHENCE list links it to '" + *target + "', which could not be fetched either."));
+    }
+
+private:
+    /// @brief Reads the release's `WHENCE` links, from the cache or upstream.
+    /// @param revision linux-firmware tag or commit.
+    /// @return The links, or null when the list cannot be fetched (see whence_error_).
+    /// @throws std::runtime_error If the cache directory cannot be created.
+    const FirmwareLinks *load_links(const std::string &revision)
+    {
+        if (links_)
+            return &*links_;
+        if (!whence_error_.empty())
+            return nullptr;
+
+        std::optional<PrivateTemporaryDirectory> temporary_directory;
+        std::filesystem::path path;
+        if (options_.source_cache_dir.empty())
+        {
+            temporary_directory.emplace();
+            path = temporary_directory->path / kWhenceFile;
+        }
+        else
+            path = options_.source_cache_dir / "firmware" / revision / kWhenceFile;
+        if (!is_non_empty_file(path))
+        {
+            const CandidateFetch fetch =
+                fetch_firmware_candidates(candidate_firmware_urls(kWhenceFile, options_.firmware),
+                                          path, kWhenceFile, options_.downloader);
+            if (!fetch.ok)
+            {
+                std::ostringstream reasons;
+                for (std::size_t index = 0; index < fetch.failures.size(); ++index)
+                    reasons << (index > 0 ? ", " : "") << fetch.failures[index];
+                whence_error_ = reasons.str();
+                if (whence_error_.empty())
+                    whence_error_ = "no upstream URL";
+                return nullptr;
+            }
+        }
+        std::ifstream input(path, std::ios::binary);
+        const std::string whence((std::istreambuf_iterator<char>(input)),
+                                 std::istreambuf_iterator<char>());
+        if (input.bad())
+        {
+            whence_error_ = "unable to read " + path.string();
+            return nullptr;
+        }
+        links_ = parse_firmware_links(whence);
+        return &*links_;
+    }
+
+    /// @brief Staging options of the call.
+    const FirmwareStagingOptions &options_;
+    /// @brief Links of the `WHENCE` list once read.
+    std::optional<FirmwareLinks> links_;
+    /// @brief Why the `WHENCE` list could not be read; empty while it was not tried.
+    std::string whence_error_;
+};
+
 /// @brief Fetches a firmware file into a temporary file, checks it, and stages it.
 /// @details Used without a source cache: only a `[firmware.sha256]` digest can be checked.
 /// @param entry Firmware path.
-/// @param urls Candidate URLs.
+/// @param fetcher Downloader of the call.
 /// @param destination Rootfs destination.
 /// @param options Staging options.
 /// @throws std::runtime_error If no URL works, the digest differs, or staging fails.
-void stage_without_cache(const std::string &entry, const std::vector<std::string> &urls,
+void stage_without_cache(const std::string &entry, FirmwareFetcher &fetcher,
                          const std::filesystem::path &destination,
                          const FirmwareStagingOptions &options)
 {
@@ -745,8 +992,7 @@ void stage_without_cache(const std::string &entry, const std::vector<std::string
     // link another user planted.
     const PrivateTemporaryDirectory temporary_directory;
     const TemporaryFirmwareFile temporary_file(temporary_directory.path / "firmware");
-    if (!fetch_firmware_candidates(urls, temporary_file.path, options.downloader))
-        throw std::runtime_error(firmware_fetch_failure_message(entry, urls));
+    fetcher.fetch(entry, temporary_file.path);
     if (has_configured)
     {
         const std::string digest = compute_file_sha256(temporary_file.path);
@@ -764,12 +1010,12 @@ void stage_without_cache(const std::string &entry, const std::vector<std::string
 /// the digest recorded at the first download is. A cached copy that does not
 /// match is fetched again; a download that does not match stops the build.
 /// @param entry Firmware path.
-/// @param urls Candidate URLs.
+/// @param fetcher Downloader of the call.
 /// @param options Staging options with a source cache.
 /// @return Cached file and its digest.
 /// @throws std::runtime_error If no URL works, the digest differs, or the list cannot be saved.
 std::pair<std::filesystem::path, std::string>
-verified_cache_entry(const std::string &entry, const std::vector<std::string> &urls,
+verified_cache_entry(const std::string &entry, FirmwareFetcher &fetcher,
                      const FirmwareStagingOptions &options)
 {
     const std::string revision = firmware_revision_for(entry, options.firmware);
@@ -807,8 +1053,7 @@ verified_cache_entry(const std::string &entry, const std::vector<std::string> &u
     }
     if (digest.empty())
     {
-        if (!fetch_firmware_candidates(urls, cache_path, options.downloader))
-            throw std::runtime_error(firmware_fetch_failure_message(entry, urls));
+        fetcher.fetch(entry, cache_path);
         digest = compute_file_sha256(cache_path);
         if (expected && digest != *expected)
         {
@@ -840,6 +1085,7 @@ verified_cache_entry(const std::string &entry, const std::vector<std::string> &u
 void ensure_kernel_firmware(const ExtraFirmwareConfig &config,
                             const FirmwareStagingOptions &options)
 {
+    FirmwareFetcher fetcher(options);
     for (const std::string &entry : config.entries)
     {
         validate_firmware_entry(entry);
@@ -858,13 +1104,12 @@ void ensure_kernel_firmware(const ExtraFirmwareConfig &config,
             continue;
         }
 
-        const std::vector<std::string> urls = candidate_firmware_urls(entry, options.firmware);
         if (options.source_cache_dir.empty())
         {
-            stage_without_cache(entry, urls, destination, options);
+            stage_without_cache(entry, fetcher, destination, options);
             continue;
         }
-        const auto [cache_path, digest] = verified_cache_entry(entry, urls, options);
+        const auto [cache_path, digest] = verified_cache_entry(entry, fetcher, options);
         if (is_non_empty_file(destination) && compute_file_sha256(destination) == digest)
             continue;
         stage_from_cache(cache_path, destination, entry);

@@ -46,13 +46,29 @@ void extract_archive(const std::filesystem::path &archive,
 ///
 /// @details The suffix is the one is_archive_filename() matches, in any case:
 /// an archive without a single top directory is extracted into a directory of
-/// this name, which must never be the archive's own name.
+/// this name, which must never be the archive's own name. A name that is only a
+/// suffix has an empty stem (see is_bare_archive_suffix()), and
+/// is_safe_source_filename() refuses it, so no build takes the sources
+/// directory itself for a source tree.
 ///
 /// @param filename Artifact file name, such as `docbook-xml-4.5.zip`.
 /// @return The name without its archive suffix (`docbook-xml-4.5`), or @p filename
 ///         unchanged when it has none.
 /// @throws std::bad_alloc If the result cannot be stored.
 [[nodiscard]] std::string archive_stem(std::string_view filename);
+
+/// @brief Tells whether a source file name is an archive suffix and nothing else,
+///        such as `.zip`, `.ZIP`, or `.tar.gz`.
+///
+/// @details Such a name is an archive name whose archive_stem() is empty, so the
+/// directory an archive without a single top directory is extracted into would
+/// be the sources directory itself. is_safe_source_filename() refuses the name.
+///
+/// @param filename Artifact file name.
+/// @return True when the whole name is one of the is_archive_filename() suffixes, in
+///         any case.
+/// @throws None.
+[[nodiscard]] bool is_bare_archive_suffix(std::string_view filename);
 
 /// @brief Calls @p consume with the content of a file in chunks.
 ///
