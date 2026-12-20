@@ -874,6 +874,58 @@ PackageManifest load_package_manifest(const std::filesystem::path &manifest_path
     return manifest;
 }
 
+namespace
+{
+/// @brief Computes the SHA-256 of a regular file below an open directory, for removal.
+///
+/// @details A file its owner cannot read (a rootless build's mode 0111
+/// `sudo`, for one) gets owner read permission just long enough to be opened,
+/// as the manifest capture does (open_with_temporary_owner_read()), so such a
+/// file can still be verified unchanged and removed. The mode is changed
+/// through `/proc/self/fd` of an `O_PATH` descriptor of the very inode that
+/// was inspected, never through a name a link could replace.
+///
+/// @param parent Open directory holding the file.
+/// @param name File name in @p parent.
+/// @param info Status of the file, from fstatat() without following a link.
+/// @return The digest, or an empty string when the file cannot be read.
+/// @throws None.
+std::string digest_for_removal(int parent, const std::string &name,
+                               const struct stat &info) noexcept
+{
+    try
+    {
+        const core::FileDescriptor handle(
+            ::openat(parent, name.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
+        struct stat current{};
+        if (!handle || ::fstat(handle.get(), &current) != 0 || !S_ISREG(current.st_mode) ||
+            current.st_dev != info.st_dev || current.st_ino != info.st_ino)
+            return {};
+        const std::string proc_path = "/proc/self/fd/" + std::to_string(handle.get());
+        core::FileDescriptor file(::open(proc_path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+        const mode_t original_mode = current.st_mode & 07777;
+        if (!file && (errno == EACCES || errno == EPERM) && current.st_uid == ::geteuid() &&
+            (original_mode & S_IRUSR) == 0 &&
+            ::chmod(proc_path.c_str(), original_mode | S_IRUSR) == 0)
+        {
+            file =
+                core::FileDescriptor(::open(proc_path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+            // The open descriptor keeps its read access: restore the mode at once.
+            if (::chmod(proc_path.c_str(), original_mode) != 0)
+                std::cerr << "[WARN] Unable to restore the mode of " << name << ": "
+                          << core::errno_text(errno) << '\n';
+        }
+        if (!file)
+            return {};
+        return compute_fd_sha256(file.get());
+    }
+    catch (const std::exception &)
+    {
+        return {};
+    }
+}
+} // namespace
+
 std::size_t uninstall_package_manifest(const PackageManifest &manifest,
                                        const std::filesystem::path &rootfs,
                                        const std::set<std::string> &protected_paths)
@@ -975,24 +1027,7 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
                               << " has no verifiable recorded digest; not removed\n";
                     continue;
                 }
-                std::string current_digest;
-                const int fd = ::openat(parent.get(), name.c_str(),
-                                        O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-                if (fd >= 0)
-                {
-                    try
-                    {
-                        current_digest = compute_fd_sha256(fd);
-                    }
-                    catch (const std::exception &)
-                    {
-                        ::close(fd);
-                        std::cerr << "[KEEP] " << entry.path
-                                  << " could not be verified; not removed\n";
-                        continue;
-                    }
-                    ::close(fd);
-                }
+                const std::string current_digest = digest_for_removal(parent.get(), name, info);
                 if (current_digest.empty() || current_digest != entry.sha256)
                 {
                     std::cerr << "[KEEP] " << entry.path
