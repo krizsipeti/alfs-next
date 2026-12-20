@@ -23,9 +23,7 @@ repository. Use a separate build directory for each other configuration (the
 CI configurations are also CMake presets, see [Tests](#tests)), for example:
 
 ```sh
-cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug \
-      -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined" \
-      -DCMAKE_C_FLAGS="-fsanitize=address,undefined"
+cmake --workflow --preset debug-asan-ubsan
 cmake -S . -B build-clang -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 ```
 
