@@ -181,15 +181,4 @@ void remove_tree_forcibly(const std::filesystem::path &path);
 void copy_extended_attributes(const std::filesystem::path &source,
                               const std::filesystem::path &destination);
 
-/// @brief Returns a temporary path next to @p destination for an atomic replace.
-///
-/// @details `<prefix><name>` in the same directory, or `<prefix>tmp-<pid>`
-/// when that name would exceed `NAME_MAX`.
-///
-/// @param destination Path to be replaced.
-/// @param prefix Hidden prefix such as `.alfs-merge-`.
-/// @return Temporary path in the same directory.
-/// @throws None.
-[[nodiscard]] std::filesystem::path sibling_temporary_path(const std::filesystem::path &destination,
-                                                           std::string_view prefix);
 } // namespace alfs::runner

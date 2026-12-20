@@ -95,9 +95,10 @@ void check_deploy_target(const DeployOptions &options);
 /// time match the target's is not written again; only its owner, mode, time,
 /// and extended attributes are corrected. Attribute synchronization failures
 /// abort the deployment instead of leaving stale security metadata behind.
-/// Changed files are written to a temporary file next to the
+/// Changed files are written to a uniquely created temporary file next to the
 /// target and renamed over it, so an interrupted run never leaves a half
-/// written file. Hard links stay hard links; symbolic links are recreated;
+/// written file. Temporary-file cleanup is limited to the inode the run
+/// created. Hard links stay hard links; symbolic links are recreated;
 /// directories get their mode, owner, and time after their contents. The
 /// filesystem is flushed (`syncfs`) at the end. Removals never cross a mount
 /// point: `remove_extra` cleans only the target's own file system, and a
