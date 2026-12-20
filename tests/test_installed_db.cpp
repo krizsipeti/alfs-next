@@ -4,6 +4,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
@@ -335,7 +336,14 @@ void test_offline_build_fetch_refusal(const fs::path &test_root)
     // A complete local cache: the same plan finishes without a transfer.
     const fs::path cached_root = test_root / "offline-cached";
     fs::create_directories(cached_root / "cache");
-    write_file(cached_root / "cache" / "offline-demo-1.0.0.tar.xz", "offline demo payload");
+    {
+        // A real single-top-directory tarball: the executor extracts the
+        // primary archive into a build tree before the steps run.
+        alfs::runner::TarWriter writer(cached_root / "cache" / "offline-demo-1.0.0.tar.xz",
+                                       alfs::runner::ArchiveCompression::Xz);
+        writer.add_data("offline-demo-1.0.0/README", "offline demo payload\n");
+        writer.close();
+    }
     alfs::runner::BuildOptions cached_options;
     cached_options.rootfs_dir = cached_root / "rootfs";
     cached_options.sources_dir = cached_options.rootfs_dir / "sources";
