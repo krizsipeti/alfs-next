@@ -36,9 +36,21 @@ add_executable(test_bootstrap test_bootstrap.cpp)
 target_link_libraries(test_bootstrap PRIVATE alfs_runner)
 add_test(NAME BookBootstrapTest COMMAND test_bootstrap)
 
-add_executable(test_source_lifecycle test_source_lifecycle.cpp)
-target_link_libraries(test_source_lifecycle PRIVATE alfs_runner)
-add_test(NAME SourceArtifactLifecycleTest COMMAND test_source_lifecycle)
+add_executable(test_source_downloads test_source_downloads.cpp)
+target_link_libraries(test_source_downloads PRIVATE alfs_runner)
+add_test(NAME SourceDownloadTest COMMAND test_source_downloads)
+
+add_executable(test_source_trees test_source_trees.cpp)
+target_link_libraries(test_source_trees PRIVATE alfs_runner)
+add_test(NAME SourceTreeTest COMMAND test_source_trees)
+
+add_executable(test_package_environment test_package_environment.cpp)
+target_link_libraries(test_package_environment PRIVATE alfs_runner)
+add_test(NAME PackageEnvironmentTest COMMAND test_package_environment)
+
+add_executable(test_system_config test_system_config.cpp)
+target_link_libraries(test_system_config PRIVATE alfs_runner)
+add_test(NAME SystemConfigTest COMMAND test_system_config)
 
 add_executable(test_artifact test_artifact.cpp)
 target_link_libraries(test_artifact PRIVATE alfs_runner)
@@ -267,7 +279,7 @@ set(alfs_sandbox_tests
     AccountsTest ArtifactExportTest BuildMonitorTest HostRequirementsTest InstalledDatabaseTest
     PackageManifestTest OptionalFlagsTest OverlayTrackingTest PackageExportTest
     PackageRemovalTest BuildReportTest BuildResumeTest SandboxContainmentTest
-    SourceArtifactLifecycleTest)
+    SourceDownloadTest SourceTreeTest PackageEnvironmentTest SystemConfigTest)
 get_property(alfs_tests DIRECTORY PROPERTY TESTS)
 foreach(alfs_test IN LISTS alfs_tests)
     set(alfs_test_label unit)
