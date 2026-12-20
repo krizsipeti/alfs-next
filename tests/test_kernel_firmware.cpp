@@ -865,10 +865,11 @@ void test_offline_staging(const fs::path &root)
     options.rootfs_dir = rootfs;
     options.source_cache_dir = cache;
     options.offline = true;
-    options.downloader = [&](const std::string &, const fs::path &) -> bool
+    options.downloader = [&](const std::string &, const fs::path &,
+                             std::string_view) -> HttpDownloadResult
     {
         ++downloader_calls;
-        return false;
+        return {};
     };
 
     // A blob that is neither staged nor cached fails without a fetch attempt.
@@ -906,10 +907,11 @@ void test_offline_staging(const fs::path &root)
     alfs::runner::FirmwareStagingOptions no_cache;
     no_cache.rootfs_dir = bare_rootfs;
     no_cache.offline = true;
-    no_cache.downloader = [&](const std::string &, const fs::path &) -> bool
+    no_cache.downloader = [&](const std::string &, const fs::path &,
+                              std::string_view) -> HttpDownloadResult
     {
         ++downloader_calls;
-        return false;
+        return {};
     };
     refused = false;
     try
