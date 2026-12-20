@@ -3,6 +3,7 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+#include "alfs/runner/PackageRemoval.hpp"
 #include "alfs/tui/CommandForm.hpp"
 
 #include <nlohmann/json.hpp>
@@ -259,6 +260,77 @@ void test_command_events()
             "remove takes t:a and t:b");
     std::filesystem::remove_all(directory);
 }
+
+/// @brief Retries the original CLI request after every still-pending removal interruption.
+/// @throws std::runtime_error If the CLI does not recover the interrupted package and continue.
+void test_remove_cli_retries_after_recovery()
+{
+    // JournalRemoved is the commit point; all earlier failpoints leave a transaction to replay.
+    const std::vector<alfs::runner::RemovalUpdate> interruption_points = {
+        alfs::runner::RemovalUpdate::JournalCreated, alfs::runner::RemovalUpdate::FilesRemoved,
+        alfs::runner::RemovalUpdate::ManifestRemoved,
+        alfs::runner::RemovalUpdate::InstalledDatabaseUpdated,
+        alfs::runner::RemovalUpdate::CheckpointUpdated};
+    for (const alfs::runner::RemovalUpdate interruption_point : interruption_points)
+    {
+        const std::filesystem::path directory = make_target();
+        const std::filesystem::path rootfs = directory / "rootfs";
+        const std::filesystem::path logs = directory / "logs";
+        alfs::runner::RemovalOptions options;
+        options.rootfs_dir = rootfs;
+        options.log_dir = logs;
+        const alfs::runner::InstalledDatabase database =
+            alfs::runner::load_installed_database(rootfs);
+        const alfs::runner::RemovalPlan plan =
+            alfs::runner::plan_package_removal(database, {"t:b", "t:c"}, options);
+        bool injected = false;
+        options.after_update_for_testing =
+            [interruption_point, &injected](alfs::runner::RemovalUpdate update)
+        {
+            if (update == interruption_point)
+            {
+                injected = true;
+                throw std::runtime_error("injected removal interruption");
+            }
+        };
+        try
+        {
+            (void)alfs::runner::execute_package_removal(plan, options);
+        }
+        catch (const std::runtime_error &)
+        {
+        }
+        require(injected, "The removal should be interrupted at each selected durable update");
+        require(std::filesystem::exists(rootfs / "var/lib/alfs/pending-removal.json"),
+                "Each selected interruption should leave a pending journal");
+
+        const auto [status, summary] =
+            run_events(directory, "remove t:b t:c --rootfs rootfs --logs logs");
+        if (status != 0)
+        {
+            std::ifstream output_file(directory / "out.txt");
+            const std::string output((std::istreambuf_iterator<char>(output_file)), {});
+            throw std::runtime_error("Retrying the original remove command failed:\n" + output);
+        }
+        const std::string summarized_packages = summary ? item_of(*summary, "Packages") : "";
+        require(summary && summary->value("title", "") == "Removed packages" &&
+                    summarized_packages.find("t:b") != std::string::npos &&
+                    summarized_packages.find("t:c") != std::string::npos &&
+                    item_of(*summary, "Removed") == "2 package(s)",
+                "The CLI summary should count the recovered package and the remaining request");
+        require(!std::filesystem::exists(rootfs / "var/lib/alfs/pending-removal.json"),
+                "The CLI retry should finish recovery and remove the next package");
+        require(std::filesystem::exists(rootfs / "usr/bin/a") &&
+                    !std::filesystem::exists(rootfs / "usr/bin/b") &&
+                    !std::filesystem::exists(rootfs / "usr/bin/c"),
+                "The retry should preserve unrelated packages and remove both requested ones");
+        const alfs::runner::InstalledDatabase remaining =
+            alfs::runner::load_installed_database(rootfs);
+        require(remaining.packages.size() == 1 && remaining.packages.contains("t:a"),
+                "The retry should record both removals and preserve the other database entry");
+        std::filesystem::remove_all(directory);
+    }
+}
 } // namespace
 
 /// @brief Runs the installed, files, owner, add, and remove command tests.
@@ -271,6 +343,7 @@ int main()
         test_needs_in_arguments();
         test_form_links();
         test_command_events();
+        test_remove_cli_retries_after_recovery();
     }
     catch (const std::exception &error)
     {
