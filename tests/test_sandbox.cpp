@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -61,7 +60,7 @@ bool compile_ownership_probe(const std::filesystem::path &source,
 /// @brief Verifies sandbox isolation arguments and quiet/verbose output capture.
 ///
 /// @return Zero when all sandbox checks pass.
-/// @throws std::runtime_error If ownership probe compilation or file setup fails.
+/// @throws std::runtime_error If ownership probe compilation, file setup, or a check fails.
 int main()
 {
     namespace fs = std::filesystem;
@@ -402,7 +401,7 @@ int main(void)
     {
         fs::remove(args_log);
         const int rc = sandbox.run_in_context(ctx, "true", {}, workdir);
-        assert(rc == 0);
+        require(rc == 0, "the bwrap shim runs the command");
         std::vector<std::string> captured;
         std::ifstream in(args_log);
         std::string line;
@@ -445,18 +444,21 @@ int main(void)
     };
 
     const auto root_args = capture_bwrap_args(alfs::core::ExecContext::ChrootRoot, {});
-    assert(has_flag_pair(root_args, "--uid", "0"));
-    assert(has_flag_pair(root_args, "--gid", "0"));
-    assert(has_flag_pair(root_args, "--cap-add", "CAP_DAC_OVERRIDE"));
+    require(has_flag_pair(root_args, "--uid", "0"), "ChrootRoot runs as user 0");
+    require(has_flag_pair(root_args, "--gid", "0"), "ChrootRoot runs as group 0");
+    require(has_flag_pair(root_args, "--cap-add", "CAP_DAC_OVERRIDE"),
+            "ChrootRoot keeps CAP_DAC_OVERRIDE");
 
     const auto unpriv_args = capture_bwrap_args(alfs::core::ExecContext::ChrootUnprivileged, {});
-    assert(has_flag_pair(unpriv_args, "--uid", "65534"));
-    assert(has_flag_pair(unpriv_args, "--gid", "65534"));
-    assert(std::ranges::find(unpriv_args, "--cap-add") == unpriv_args.end());
+    require(has_flag_pair(unpriv_args, "--uid", "65534"), "ChrootUnprivileged runs as user 65534");
+    require(has_flag_pair(unpriv_args, "--gid", "65534"), "ChrootUnprivileged runs as group 65534");
+    require(std::ranges::find(unpriv_args, "--cap-add") == unpriv_args.end(),
+            "ChrootUnprivileged gets no capability");
 
     const auto host_args = capture_bwrap_args(alfs::core::ExecContext::HostCrossUser, {});
-    assert(std::ranges::find(host_args, "--uid") == host_args.end());
-    assert(std::ranges::find(host_args, "--gid") == host_args.end());
+    require(std::ranges::find(host_args, "--uid") == host_args.end(), "HostCrossUser sets no user");
+    require(std::ranges::find(host_args, "--gid") == host_args.end(),
+            "HostCrossUser sets no group");
 
     const fs::path external_workdir = temp_root / "external-workdir";
     fs::create_directories(external_workdir);
@@ -470,11 +472,14 @@ int main(void)
     const size_t rootfs_bind_index =
         find_mount(external_workdir_args, "--bind", fs::absolute(rootfs).string(),
                    fs::absolute(rootfs).string());
-    assert(tmpfs_tmp_index < tmpfs_shm_index && tmpfs_shm_index < workdir_bind_index &&
-           workdir_bind_index < rootfs_bind_index);
+    require(tmpfs_tmp_index < tmpfs_shm_index && tmpfs_shm_index < workdir_bind_index &&
+                workdir_bind_index < rootfs_bind_index,
+            "the /tmp and /dev/shm tmpfs and the outside working directory are mounted before the "
+            "rootfs");
     const auto rootfs_workdir_args =
         capture_bwrap_args(alfs::core::ExecContext::HostCrossUser, rootfs / "sources");
-    assert(std::count(rootfs_workdir_args.begin(), rootfs_workdir_args.end(), "--bind") == 1);
+    require(std::count(rootfs_workdir_args.begin(), rootfs_workdir_args.end(), "--bind") == 1,
+            "a working directory inside the rootfs gets no bind of its own");
 
     // A tree built in RAM or on a fast disk appears at its usual sources path.
     {
@@ -486,7 +491,8 @@ int main(void)
         const auto capture_tree_args = [&](alfs::core::ExecContext ctx)
         {
             fs::remove(args_log);
-            assert(tree_sandbox.run_in_context(ctx, "true", {}, {}) == 0);
+            require(tree_sandbox.run_in_context(ctx, "true", {}, {}) == 0,
+                    "the bwrap shim runs the command with a build tree mount");
             std::vector<std::string> captured;
             std::ifstream in(args_log);
             for (std::string line; std::getline(in, line);)
@@ -499,19 +505,23 @@ int main(void)
                        fs::absolute(tree_sources).lexically_normal().string(), "/sources");
         const size_t tree_bind =
             find_mount(chroot_args, "--bind", ram_tree.string(), "/sources/pkg-1.0");
-        assert(sources_bind < tree_bind && tree_bind < chroot_args.size());
-        assert(fs::is_directory(tree_sources / "pkg-1.0"));
+        require(sources_bind < tree_bind && tree_bind < chroot_args.size(),
+                "in chroot the build tree is bound after /sources");
+        require(fs::is_directory(tree_sources / "pkg-1.0"),
+                "the build tree gets its mount point below the sources directory");
         const auto cross_args = capture_tree_args(alfs::core::ExecContext::HostCrossUser);
         const size_t cross_tree_bind =
             find_mount(cross_args, "--bind", ram_tree.string(),
                        (fs::absolute(tree_sources).lexically_normal() / "pkg-1.0").string());
         const size_t cross_rootfs_bind = find_mount(
             cross_args, "--bind", fs::absolute(rootfs).string(), fs::absolute(rootfs).string());
-        assert(cross_rootfs_bind < cross_tree_bind && cross_tree_bind < cross_args.size());
+        require(cross_rootfs_bind < cross_tree_bind && cross_tree_bind < cross_args.size(),
+                "in host-cross the build tree is bound after the rootfs");
         tree_sandbox.set_build_tree_mount({});
         const auto plain_args = capture_tree_args(alfs::core::ExecContext::ChrootRoot);
-        assert(find_mount(plain_args, "--bind", ram_tree.string(), "/sources/pkg-1.0") ==
-               plain_args.size());
+        require(find_mount(plain_args, "--bind", ram_tree.string(), "/sources/pkg-1.0") ==
+                    plain_args.size(),
+                "a cleared build tree mount is not bound");
     }
 
     {
@@ -526,22 +536,25 @@ int main(void)
         sandbox.run_in_context(alfs::core::ExecContext::HostCrossUser,
                                "printf 'quiet stdout\\n'; printf 'quiet stderr\\n' >&2", {},
                                rootfs / "sources", "", quiet_log, false);
-    assert(quiet_status == 0);
+    require(quiet_status == 0, "a quiet command succeeds");
     std::ifstream quiet_output(quiet_log);
     const std::string quiet_contents((std::istreambuf_iterator<char>(quiet_output)),
                                      std::istreambuf_iterator<char>());
-    assert(quiet_contents.find("quiet stdout") != std::string::npos);
-    assert(quiet_contents.find("quiet stderr") != std::string::npos);
+    require(quiet_contents.find("quiet stdout") != std::string::npos,
+            "the package log gets the quiet command's stdout");
+    require(quiet_contents.find("quiet stderr") != std::string::npos,
+            "the package log gets the quiet command's stderr");
 
     const auto verbose_log = temp_root / "verbose-package.log";
     const int verbose_status =
         sandbox.run_in_context(alfs::core::ExecContext::HostCrossUser, "printf 'verbose output\\n'",
                                {}, rootfs / "sources", "", verbose_log, true);
-    assert(verbose_status == 0);
+    require(verbose_status == 0, "a verbose command succeeds");
     std::ifstream verbose_output(verbose_log);
     std::string verbose_contents;
     std::getline(verbose_output, verbose_contents);
-    assert(verbose_contents == "verbose output");
+    require(verbose_contents == "verbose output",
+            "the package log gets the verbose command's output");
 
     {
         // Give the test process a stdin that never delivers data or EOF, like an idle

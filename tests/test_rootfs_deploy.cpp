@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cerrno>
 #include <chrono>
 #include <filesystem>
@@ -30,6 +29,8 @@ namespace fs = std::filesystem;
 
 namespace
 {
+using alfs::test::require;
+
 /// @brief Writes a text file, creating its directory.
 /// @param path File to write.
 /// @param text Content.
@@ -97,61 +98,67 @@ void make_rootfs(const fs::path &rootfs)
 }
 
 /// @brief Checks which rootfs paths stay out of the deployed system.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_excludes()
 {
     using alfs::runner::deploy_excludes;
-    assert(deploy_excludes("sources", {}) && deploy_excludes("sources/a.tar", {}));
-    assert(!deploy_excludes("tmp", {}) && deploy_excludes("tmp/x", {}));
-    assert(deploy_excludes("var/lib/alfs/lock", {}) && deploy_excludes("var/lib/alfs/overlay", {}));
-    assert(!deploy_excludes("var/lib/alfs/installed.json", {}) &&
-           !deploy_excludes("usr/bin/ls", {}));
-    assert(deploy_excludes("var/tmp/alfs-sources/x", "var/tmp/alfs-sources") &&
-           !deploy_excludes("var/tmp/other", "var/tmp/alfs-sources"));
+    require(deploy_excludes("sources", {}) && deploy_excludes("sources/a.tar", {}),
+            "sources and everything below it are excluded");
+    require(!deploy_excludes("tmp", {}) && deploy_excludes("tmp/x", {}),
+            "tmp itself is deployed but not its contents");
+    require(deploy_excludes("var/lib/alfs/lock", {}) && deploy_excludes("var/lib/alfs/overlay", {}),
+            "the build lock and the overlay state are excluded");
+    require(!deploy_excludes("var/lib/alfs/installed.json", {}) &&
+                !deploy_excludes("usr/bin/ls", {}),
+            "the installed database and system files are deployed");
+    require(deploy_excludes("var/tmp/alfs-sources/x", "var/tmp/alfs-sources") &&
+                !deploy_excludes("var/tmp/other", "var/tmp/alfs-sources"),
+            "a configured sources directory is excluded, other paths not");
 }
 
 /// @brief Checks the targets a deployment refuses.
 /// @param root Scratch directory.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_target_checks(const fs::path &root)
 {
     alfs::runner::DeployOptions options;
     options.rootfs = root / "rootfs";
     options.target = "/";
-    assert(refused(options));
+    require(refused(options), "the host's / is refused");
     // Scratch directories are no mount points: by default a plain directory
     // (a forgotten mount) is refused.
-    assert(alfs::runner::is_mount_point("/") && !alfs::runner::is_mount_point(root) &&
-           !alfs::runner::is_mount_point(root / "missing"));
+    require(alfs::runner::is_mount_point("/") && !alfs::runner::is_mount_point(root) &&
+                !alfs::runner::is_mount_point(root / "missing"),
+            "/ is a mount point, a scratch directory and a missing path are not");
     if (fs::is_directory("/proc/self"))
-        assert(alfs::runner::is_mount_point("/proc"));
+        require(alfs::runner::is_mount_point("/proc"), "/proc is a mount point");
     fs::create_directories(root / "unmounted");
     options.target = root / "unmounted";
-    assert(refused(options));
+    require(refused(options), "a target that is no mount point is refused");
     options.require_mount = false;
-    assert(!refused(options));
+    require(!refused(options), "without require_mount a plain directory is accepted");
     options.target = root / "rootfs" / "usr";
-    assert(refused(options));
+    require(refused(options), "a target inside the rootfs is refused");
     options.target = root / "missing";
-    assert(refused(options));
+    require(refused(options), "a missing target is refused");
     options.target = root;
-    assert(refused(options));
+    require(refused(options), "a target around the rootfs is refused");
     const fs::path foreign = root / "foreign";
     write_file(foreign / "notes.txt", "data");
     options.target = foreign;
-    assert(refused(options));
+    require(refused(options), "a non-empty target without a system is refused");
     options.force = true;
-    assert(!refused(options));
+    require(!refused(options), "force accepts a non-empty target");
     options.force = false;
     const fs::path empty = root / "empty";
     fs::create_directories(empty / "lost+found");
     options.target = empty;
-    assert(!refused(options));
+    require(!refused(options), "a target holding only lost+found counts as empty");
 }
 
 /// @brief Checks a first deployment, an unchanged one, an update, and removals.
 /// @param root Scratch directory.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_deploy(const fs::path &root)
 {
     const fs::path rootfs = root / "rootfs";
@@ -169,47 +176,61 @@ void test_deploy(const fs::path &root)
 
     options.dry_run = true;
     const auto preview = alfs::runner::deploy_rootfs(options);
-    assert(preview.copied_files == 3 && !fs::exists(target / "etc"));
+    require(preview.copied_files == 3 && !fs::exists(target / "etc"),
+            "a dry run counts the files and writes nothing");
     options.dry_run = false;
 
     const auto first = alfs::runner::deploy_rootfs(options);
-    assert(first.copied_files == 3 && first.hard_links == 1 && first.links == 1);
-    assert(read_file(target / "usr" / "bin" / "tool") == "#!/bin/sh\n");
-    assert(inode_of(target / "usr" / "bin" / "tool") ==
-           inode_of(target / "usr" / "bin" / "tool-alias"));
-    assert(fs::read_symlink(target / "usr" / "bin" / "tool-link") == "tool");
-    assert((fs::status(target / "usr" / "bin" / "tool").permissions() & fs::perms::all) ==
-           (fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec));
-    assert(fs::last_write_time(target / "etc" / "passwd") ==
-           fs::last_write_time(rootfs / "etc" / "passwd"));
-    assert(!fs::exists(target / "sources") && fs::is_directory(target / "tmp") &&
-           !fs::exists(target / "tmp" / "leftover") &&
-           !fs::exists(target / "var" / "lib" / "alfs" / "lock") &&
-           fs::exists(target / "var" / "lib" / "alfs" / "installed.json"));
+    require(first.copied_files == 3 && first.hard_links == 1 && first.links == 1,
+            "the first deployment copies the files, the hard link, and the symbolic link");
+    require(read_file(target / "usr" / "bin" / "tool") == "#!/bin/sh\n",
+            "a deployed file keeps its contents");
+    require(inode_of(target / "usr" / "bin" / "tool") ==
+                inode_of(target / "usr" / "bin" / "tool-alias"),
+            "a hard link stays a hard link");
+    require(fs::read_symlink(target / "usr" / "bin" / "tool-link") == "tool",
+            "a symbolic link keeps its target");
+    require((fs::status(target / "usr" / "bin" / "tool").permissions() & fs::perms::all) ==
+                (fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec),
+            "a deployed file keeps its mode");
+    require(fs::last_write_time(target / "etc" / "passwd") ==
+                fs::last_write_time(rootfs / "etc" / "passwd"),
+            "a deployed file keeps its modification time");
+    require(!fs::exists(target / "sources") && fs::is_directory(target / "tmp") &&
+                !fs::exists(target / "tmp" / "leftover") &&
+                !fs::exists(target / "var" / "lib" / "alfs" / "lock") &&
+                fs::exists(target / "var" / "lib" / "alfs" / "installed.json"),
+            "sources, tmp contents, and the lock stay out while the database is deployed");
 
     const auto again = alfs::runner::deploy_rootfs(options);
-    assert(again.copied_files == 0 && again.unchanged_files == 4 && again.links == 0 &&
-           again.created_directories == 0);
+    require(again.copied_files == 0 && again.unchanged_files == 4 && again.links == 0 &&
+                again.created_directories == 0,
+            "an unchanged rerun copies nothing");
 
     write_file(rootfs / "etc" / "passwd",
                "root:x:0:0::/root:/bin/bash\nldap:x:83:83::/:/bin/false\n");
     fs::remove(rootfs / "var" / "lib" / "alfs" / "installed.json");
     const auto update = alfs::runner::deploy_rootfs(options);
-    assert(update.copied_files == 1 && update.removed == 0);
-    assert(read_file(target / "etc" / "passwd").find("ldap") != std::string::npos);
-    assert(fs::exists(target / "var" / "lib" / "alfs" / "installed.json"));
+    require(update.copied_files == 1 && update.removed == 0,
+            "an update copies only the changed file and removes nothing without --delete");
+    require(read_file(target / "etc" / "passwd").find("ldap") != std::string::npos,
+            "the changed file is updated");
+    require(fs::exists(target / "var" / "lib" / "alfs" / "installed.json"),
+            "a file gone from the rootfs stays without --delete");
 
     options.remove_extra = true;
     const auto removal = alfs::runner::deploy_rootfs(options);
-    assert(removal.removed == 1 && !fs::exists(target / "var" / "lib" / "alfs" / "installed.json"));
-    assert(fs::is_directory(target / "lost+found"));
+    require(removal.removed == 1 && !fs::exists(target / "var" / "lib" / "alfs" / "installed.json"),
+            "--delete removes the file gone from the rootfs");
+    require(fs::is_directory(target / "lost+found"), "--delete keeps lost+found");
 
     // A path that changed type is replaced.
     fs::remove(rootfs / "usr" / "bin" / "tool-link");
     write_file(rootfs / "usr" / "bin" / "tool-link" / "inner", "now a directory");
     const auto retyped = alfs::runner::deploy_rootfs(options);
-    assert(retyped.removed == 1 &&
-           read_file(target / "usr" / "bin" / "tool-link" / "inner") == "now a directory");
+    require(retyped.removed == 1 &&
+                read_file(target / "usr" / "bin" / "tool-link" / "inner") == "now a directory",
+            "a path that changed from a link to a directory is replaced");
 
     // A rootless deploy (as image stages one) reads its own 0000 files, and
     // without owners it never reads ./ownership-map.tsv of the working directory.
@@ -226,13 +247,15 @@ void test_deploy(const fs::path &root)
     fs::create_directories(plain.target);
     const auto copied = alfs::runner::deploy_rootfs(plain);
     fs::current_path(cwd);
-    assert(copied.copied_files > 0);
+    require(copied.copied_files > 0, "a rootless deployment copies files");
     // The copy keeps mode 0000 too.
-    assert(fs::file_size(plain.target / "etc" / "shadow") == 15 &&
-           (fs::status(plain.target / "etc" / "shadow").permissions() & fs::perms::all) ==
-               fs::perms::none);
-    assert((fs::status(rootfs / "etc" / "shadow").permissions() & fs::perms::all) ==
-           fs::perms::none);
+    require(fs::file_size(plain.target / "etc" / "shadow") == 15 &&
+                (fs::status(plain.target / "etc" / "shadow").permissions() & fs::perms::all) ==
+                    fs::perms::none,
+            "a 0000 file is copied whole and keeps mode 0000");
+    require((fs::status(rootfs / "etc" / "shadow").permissions() & fs::perms::all) ==
+                fs::perms::none,
+            "the rootfs file keeps mode 0000");
     fs::permissions(rootfs / "etc" / "shadow", fs::perms::owner_read | fs::perms::owner_write,
                     fs::perm_options::replace);
 }
@@ -250,7 +273,7 @@ unsigned mode_of(const fs::path &path)
 
 /// @brief Checks set-user-ID bits, extended attributes, unreadable directories, and long names.
 /// @param root Scratch directory.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_deploy_metadata(const fs::path &root)
 {
     const fs::path rootfs = root / "meta-rootfs";
@@ -274,13 +297,15 @@ void test_deploy_metadata(const fs::path &root)
     options.force = true;
     (void)alfs::runner::deploy_rootfs(options);
     const fs::path tool = target / "usr" / "bin" / "su-tool";
-    assert(mode_of(tool) == 04755);
-    assert(read_file(target / "usr" / "share" / long_name) == "long\n");
+    require(mode_of(tool) == 04755, "a set-user-ID file keeps its mode");
+    require(read_file(target / "usr" / "share" / long_name) == "long\n",
+            "a 250-byte file name is deployed");
     if (tagged)
     {
         std::array<char, 8> value{};
-        assert(::getxattr(tool.c_str(), "user.alfs.tag", value.data(), value.size()) == 4 &&
-               std::string(value.data(), 4) == "kept");
+        require(::getxattr(tool.c_str(), "user.alfs.tag", value.data(), value.size()) == 4 &&
+                    std::string(value.data(), 4) == "kept",
+                "a user extended attribute is copied");
     }
 
     // chown clears set-user-ID; a redeploy that fixes the owner of an unchanged
@@ -294,11 +319,12 @@ void test_deploy_metadata(const fs::path &root)
         ::chmod(tool.c_str(), 04755) == 0 && mode_of(tool) == 04755)
     {
         const auto redeploy = alfs::runner::deploy_rootfs(options);
-        assert(redeploy.copied_files == 0);
+        require(redeploy.copied_files == 0,
+                "a redeploy that only changes the group copies nothing");
         struct stat info{};
         ::lstat(tool.c_str(), &info);
-        assert(info.st_gid == ::getgid());
-        assert(mode_of(tool) == 04755);
+        require(info.st_gid == ::getgid(), "the redeploy sets the group");
+        require(mode_of(tool) == 04755, "the set-user-ID bit survives the group change");
     }
     else
     {
@@ -309,7 +335,8 @@ void test_deploy_metadata(const fs::path &root)
     // matching target directory under --delete.
     write_file(rootfs / "opt" / "secret" / "data", "secret\n");
     (void)alfs::runner::deploy_rootfs(options);
-    assert(fs::exists(target / "opt" / "secret" / "data"));
+    require(fs::exists(target / "opt" / "secret" / "data"),
+            "the file of a readable directory is deployed");
     if (::geteuid() != 0)
     {
         ::chmod((rootfs / "opt" / "secret").c_str(), 0);
@@ -324,8 +351,9 @@ void test_deploy_metadata(const fs::path &root)
             failed = true;
         }
         ::chmod((rootfs / "opt" / "secret").c_str(), 0755);
-        assert(failed);
-        assert(fs::exists(target / "opt" / "secret" / "data"));
+        require(failed, "an unreadable rootfs directory fails the deployment");
+        require(fs::exists(target / "opt" / "secret" / "data"),
+                "a failed --delete keeps the target's data");
     }
 }
 /// @brief Checks that a dry run counts what the real run then does when a directory replaces
@@ -337,7 +365,7 @@ void test_deploy_metadata(const fs::path &root)
 /// one) or into the file.
 ///
 /// @param root Scratch directory.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_dry_run_replacements(const fs::path &root)
 {
     const fs::path rootfs = root / "retype-rootfs";
@@ -366,15 +394,21 @@ void test_dry_run_replacements(const fs::path &root)
     options.remove_extra = true;
     options.dry_run = true;
     const auto preview = alfs::runner::deploy_rootfs(options);
-    assert(fs::is_symlink(target / "data") && fs::is_regular_file(target / "plain"));
+    require(fs::is_symlink(target / "data") && fs::is_regular_file(target / "plain"),
+            "a dry run leaves the link and the file in place");
     options.dry_run = false;
     const auto result = alfs::runner::deploy_rootfs(options);
-    assert(fs::is_directory(target / "data") && !fs::is_symlink(target / "data") &&
-           fs::exists(elsewhere / "sub" / "extra"));
-    assert(result.copied_files == 4 && result.removed == 2 && result.created_directories == 3);
-    assert(preview.copied_files == result.copied_files &&
-           preview.unchanged_files == result.unchanged_files && preview.removed == result.removed &&
-           preview.created_directories == result.created_directories);
+    require(fs::is_directory(target / "data") && !fs::is_symlink(target / "data") &&
+                fs::exists(elsewhere / "sub" / "extra"),
+            "the directory replaces the link without writing through it");
+    require(
+        result.copied_files == 4 && result.removed == 2 && result.created_directories == 3,
+        "the replacement copies four files, removes two entries, and creates three directories");
+    require(preview.copied_files == result.copied_files &&
+                preview.unchanged_files == result.unchanged_files &&
+                preview.removed == result.removed &&
+                preview.created_directories == result.created_directories,
+            "the dry run counts what the real run does");
 }
 
 /// @brief Checks unique temporary names, ownership-scoped cleanup, and legacy name collisions.
@@ -528,12 +562,12 @@ bool enter_mount_namespace()
 
 /// @brief Mounts an empty tmpfs.
 /// @param path Existing directory to mount on.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void mount_tmpfs(const fs::path &path)
 {
     fs::create_directories(path);
     const int status = ::mount("tmpfs", path.c_str(), "tmpfs", 0, "mode=0755");
-    assert(status == 0);
+    require(status == 0, "the tmpfs is mounted");
 }
 
 /// @brief Tells whether a deployment fails.
@@ -555,7 +589,7 @@ bool deploy_fails(const alfs::runner::DeployOptions &options)
 
 /// @brief Runs the mount boundary checks; called in a private mount namespace.
 /// @param root Scratch directory.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void check_mount_boundaries(const fs::path &root)
 {
     const fs::path rootfs = root / "mount-rootfs";
@@ -571,9 +605,10 @@ void check_mount_boundaries(const fs::path &root)
     options.apply_owners = false;
     options.remove_extra = true;
     // An unmounted target is refused; a mounted partition is accepted.
-    assert(refused(options));
+    require(refused(options), "an unmounted target is refused");
     mount_tmpfs(target);
-    assert(alfs::runner::is_mount_point(target) && !refused(options));
+    require(alfs::runner::is_mount_point(target) && !refused(options),
+            "a tmpfs-mounted target is accepted");
     (void)alfs::runner::deploy_rootfs(options);
 
     // An ESP the rootfs does not know, a separate /home (a bind mount of the
@@ -584,7 +619,7 @@ void check_mount_boundaries(const fs::path &root)
     write_file(target / "home" / "alice" / "notes", "user data");
     const int bound =
         ::mount((target / "home").c_str(), (target / "home").c_str(), nullptr, MS_BIND, nullptr);
-    assert(bound == 0);
+    require(bound == 0, "the home directory is bound onto itself");
     mount_tmpfs(target / "mnt" / "extra" / "disk");
     write_file(target / "mnt" / "extra" / "disk" / "file", "other disk");
     write_file(target / "old-stuff" / "file", "stale");
@@ -597,14 +632,21 @@ void check_mount_boundaries(const fs::path &root)
 
     options.dry_run = true;
     const auto preview = alfs::runner::deploy_rootfs(options);
-    assert(preview.removed == 1 && kept(preview) && fs::exists(target / "old-stuff"));
+    require(preview.removed == 1 && kept(preview) && fs::exists(target / "old-stuff"),
+            "a dry run with --delete counts the extra directory, keeps the mounts, and removes "
+            "nothing");
     options.dry_run = false;
     const auto result = alfs::runner::deploy_rootfs(options);
-    assert(result.removed == 1 && kept(result) && !fs::exists(target / "old-stuff"));
-    assert(read_file(target / "boot" / "efi" / "EFI" / "BOOT" / "BOOTX64.EFI") == "loader");
-    assert(read_file(target / "home" / "alice" / "notes") == "user data");
-    assert(read_file(target / "mnt" / "extra" / "disk" / "file") == "other disk");
-    assert(read_file(target / "boot" / "vmlinuz") == "kernel");
+    require(result.removed == 1 && kept(result) && !fs::exists(target / "old-stuff"),
+            "--delete removes the plain extra directory but no mount");
+    require(read_file(target / "boot" / "efi" / "EFI" / "BOOT" / "BOOTX64.EFI") == "loader",
+            "the ESP mounted at boot/efi is left alone");
+    require(read_file(target / "home" / "alice" / "notes") == "user data",
+            "the bind-mounted home is left alone");
+    require(read_file(target / "mnt" / "extra" / "disk" / "file") == "other disk",
+            "the tmpfs below an extra directory is left alone");
+    require(read_file(target / "boot" / "vmlinuz") == "kernel",
+            "the kernel is deployed next to the mounted ESP");
 
     // A mounted directory the rootfs now has as a file stops the deployment
     // instead of being emptied.
@@ -612,10 +654,12 @@ void check_mount_boundaries(const fs::path &root)
     write_file(target / "srv" / "data", "served");
     write_file(rootfs / "srv", "now a file");
     options.dry_run = true;
-    assert(deploy_fails(options));
+    require(deploy_fails(options),
+            "a mounted directory the rootfs now has as a file fails the dry run");
     options.dry_run = false;
-    assert(deploy_fails(options));
-    assert(read_file(target / "srv" / "data") == "served");
+    require(deploy_fails(options),
+            "a mounted directory the rootfs now has as a file fails the deployment");
+    require(read_file(target / "srv" / "data") == "served", "the mounted directory's data is kept");
 }
 
 /// @brief Checks that a deployment never removes anything on another mounted file system.
@@ -624,29 +668,39 @@ void check_mount_boundaries(const fs::path &root)
 /// skipped where unprivileged user namespaces are not allowed.
 ///
 /// @param root Scratch directory.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_mount_boundaries(const fs::path &root)
 {
     std::cout.flush();
     const pid_t child = ::fork();
-    assert(child >= 0);
+    require(child >= 0, "the child process starts");
     if (child == 0)
     {
         if (!enter_mount_namespace())
             ::_exit(77);
-        check_mount_boundaries(root);
+        // A failed check ends the child here, never in the caller's code.
+        try
+        {
+            check_mount_boundaries(root);
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << error.what() << '\n';
+            ::_exit(1);
+        }
         std::cout.flush();
         ::_exit(0);
     }
     int status = 0;
     while (::waitpid(child, &status, 0) < 0)
-        assert(errno == EINTR);
+        require(errno == EINTR, "waiting for the child is only interrupted by signals");
     if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
     {
         alfs::test::skip_check("mount boundary checks need an unprivileged mount namespace");
         return;
     }
-    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    require(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+            "the mount boundary checks pass in the child");
 }
 } // namespace
 

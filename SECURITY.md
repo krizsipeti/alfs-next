@@ -63,7 +63,11 @@ from; stage it yourself in `[build].source_cache_dir` if that matters.
 Source archives are unpacked in-process by the linked libarchive with only the
 tar and zip formats and the built-in gzip, bzip2, xz, lzma, lzip, zstd, and
 compress filters enabled, so no other archive format parser and no external
-decompressor program is reachable from a downloaded file.
+decompressor program is reachable from a downloaded file. A system libarchive
+(`-DALFS_BUNDLED_ARCHIVE=OFF`) built without zlib, libbz2, liblzma, or libzstd
+would decode that compression by running an external program instead; such a
+filter is never enabled, and an archive that needs it fails with an error that
+names the missing built-in support.
 
 ### What the sandbox protects
 

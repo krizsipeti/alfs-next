@@ -193,9 +193,10 @@ Debug with AddressSanitizer and UndefinedBehaviorSanitizer, GCC 16
 RelWithDebInfo, and Clang 21 RelWithDebInfo, with unprivileged user namespaces
 allowed for the sandbox tests. A warning in `src/`, `include/`, or `tests/`
 fails the run, and so do a file that `clang-format` 21 would change and a
-clang-tidy finding in a changed source: every check of `.clang-tidy` is
-enforced except `readability-function-size`, which is advisory; every source
-is checked weekly. Run the same clang-tidy checks locally with
+clang-tidy finding in a changed source or a source that reads a changed
+header: every check of `.clang-tidy` is enforced except
+`readability-function-size`, which is advisory; every source is checked
+weekly. Run the same clang-tidy checks locally with
 `.github/scripts/clang-tidy.sh <build-dir> [<base-ref>]` on a build configured
 with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`.
 The CLI executable is `build/alfs-builder`, with the ownership recorder

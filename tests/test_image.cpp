@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -25,10 +24,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
 {
+using alfs::test::require;
+
 /// @brief Returns whether a host executable is available through PATH.
 /// @param name Executable basename to locate.
 /// @return True when an executable file can be found.
@@ -224,15 +226,15 @@ std::filesystem::path make_temp_dir()
 /// @brief Verifies image option parsing, initramfs archives, dry runs, and optional host-tool
 /// images.
 /// @return Zero when all checks pass.
-/// @throws std::runtime_error If image generation fails unexpectedly.
+/// @throws std::runtime_error If image generation fails unexpectedly or a check fails.
 int main()
 {
     using namespace alfs::runner;
-    assert(parse_disk_size_bytes("4G") == 4ULL * 1024ULL * 1024ULL * 1024ULL);
-    assert(parse_disk_size_bytes("512M") == 512ULL * 1024ULL * 1024ULL);
-    assert(parse_disk_size_bytes("auto") == 0);
-    assert(parse_image_format("qcow2") == ImageFormat::Qcow2);
-    assert(parse_boot_mode("bios") == BootMode::Bios);
+    require(parse_disk_size_bytes("4G") == 4ULL * 1024ULL * 1024ULL * 1024ULL, "4G is 4 GiB");
+    require(parse_disk_size_bytes("512M") == 512ULL * 1024ULL * 1024ULL, "512M is 512 MiB");
+    require(parse_disk_size_bytes("auto") == 0, "auto is size 0");
+    require(parse_image_format("qcow2") == ImageFormat::Qcow2, "qcow2 is a known format");
+    require(parse_boot_mode("bios") == BootMode::Bios, "bios is a known boot mode");
     for (const auto &invalid : {"", "0M", "5T", "4.5G", "-1G"})
     {
         bool rejected = false;
@@ -244,7 +246,7 @@ int main()
         {
             rejected = true;
         }
-        assert(rejected);
+        require(rejected, "an invalid disk size is rejected");
     }
     for (const auto &invalid : {"vhd", "qcow"})
     {
@@ -257,7 +259,7 @@ int main()
         {
             rejected = true;
         }
-        assert(rejected);
+        require(rejected, "an unknown image format is rejected");
     }
     for (const auto &invalid : {"legacy", "secureboot"})
     {
@@ -270,7 +272,7 @@ int main()
         {
             rejected = true;
         }
-        assert(rejected);
+        require(rejected, "an unknown boot mode is rejected");
     }
 
     const auto temporary = make_temp_dir();
@@ -289,9 +291,11 @@ int main()
         ImageBuilder::write_newc_archive(cpio_tree, cpio_path);
         std::ifstream cpio(cpio_path, std::ios::binary);
         const std::string archive(std::istreambuf_iterator<char>(cpio), {});
-        assert(archive.starts_with("070701"));
-        assert(archive.find("TRAILER!!!") != std::string::npos);
-        assert(archive.find("exec switch_root /newroot /sbin/init") != std::string::npos);
+        require(archive.starts_with("070701"), "the archive starts with the newc magic");
+        require(archive.find("TRAILER!!!") != std::string::npos,
+                "the archive ends with its trailer");
+        require(archive.find("exec switch_root /newroot /sbin/init") != std::string::npos,
+                "the archive holds the init script");
         if (std::filesystem::exists("/dev/full"))
         {
             // A full disk is an error, not an endless padding loop.
@@ -304,11 +308,11 @@ int main()
             {
                 full_failed = true;
             }
-            assert(full_failed);
+            require(full_failed, "writing the archive to a full disk fails");
         }
         const auto fifo_tree = temporary / "fifo-tree";
         std::filesystem::create_directories(fifo_tree);
-        assert(::mkfifo((fifo_tree / "pipe").c_str(), 0600) == 0);
+        require(::mkfifo((fifo_tree / "pipe").c_str(), 0600) == 0, "the FIFO fixture is created");
         bool fifo_refused = false;
         try
         {
@@ -318,7 +322,7 @@ int main()
         {
             fifo_refused = true;
         }
-        assert(fifo_refused);
+        require(fifo_refused, "a FIFO in the tree is refused");
 
         const auto rootfs = temporary / "rootfs";
         std::filesystem::create_directories(rootfs / "boot");
@@ -334,9 +338,12 @@ int main()
         std::ofstream(rootfs / "sources/excluded") << "large sources are excluded";
         const auto staged_rootfs = temporary / "staged-rootfs";
         ImageBuilder::stage_rootfs(rootfs, staged_rootfs, custom_sources);
-        assert(std::filesystem::is_regular_file(staged_rootfs / "etc/machine-id"));
-        assert(!std::filesystem::exists(staged_rootfs / "sources/excluded"));
-        assert(!std::filesystem::exists(staged_rootfs / "cache/prefetched/large-source.tar"));
+        require(std::filesystem::is_regular_file(staged_rootfs / "etc/machine-id"),
+                "staging creates /etc/machine-id");
+        require(!std::filesystem::exists(staged_rootfs / "sources/excluded"),
+                "staging leaves out the sources directory");
+        require(!std::filesystem::exists(staged_rootfs / "cache/prefetched/large-source.tar"),
+                "staging leaves out the configured sources directory below the rootfs");
         // The fallback initramfs refuses a rootfs it could not boot with.
         bool refused = false;
         try
@@ -348,7 +355,7 @@ int main()
         {
             refused = std::string(error.what()).find("needs sh") != std::string::npos;
         }
-        assert(refused);
+        require(refused, "the fallback initramfs refuses a rootfs without sh");
 
         // A merged-/usr rootfs (lib -> usr/lib, bin -> usr/bin) with real programs.
         const auto initramfs_rootfs = temporary / "initramfs-rootfs";
@@ -362,7 +369,8 @@ int main()
         for (const std::string tool : {"mount", "switch_root", "blkid", "sleep"})
         {
             std::string location;
-            assert(run_tool({"sh", "-c", "command -v " + tool}, location) == 0);
+            require(run_tool({"sh", "-c", "command -v " + tool}, location) == 0,
+                    "the host has the tools the initramfs needs");
             location.erase(location.find_last_not_of('\n') + 1);
             install_host_program(initramfs_rootfs, location, tool,
                                  tool == "blkid" ? "usr/sbin" : "usr/bin");
@@ -376,39 +384,47 @@ int main()
         compressed.read(reinterpret_cast<char *>(magic.data()),
                         static_cast<std::streamsize>(magic.size()));
         // Always zstd now (in-process), no host compressor involved.
-        assert(magic[0] == 0x28 && magic[1] == 0xb5 && magic[2] == 0x2f && magic[3] == 0xfd);
+        require(magic[0] == 0x28 && magic[1] == 0xb5 && magic[2] == 0x2f && magic[3] == 0xfd,
+                "the initramfs is zstd-compressed");
         const std::string initramfs_archive = alfs::runner::decompress_file(generated_initramfs);
-        assert(initramfs_archive.starts_with("070701"));
-        assert(initramfs_archive.find("exec switch_root /newroot /sbin/init") != std::string::npos);
+        require(initramfs_archive.starts_with("070701"),
+                "the decompressed initramfs is a newc archive");
+        require(initramfs_archive.find("exec switch_root /newroot /sbin/init") != std::string::npos,
+                "the initramfs holds the init script");
         {
             const auto unpacked = temporary / "initramfs-tree";
             const auto names = extract_newc(initramfs_archive, unpacked);
             // init mounts /proc, /sys, and /dev before anything else.
             for (const std::string directory : {"proc", "sys", "dev", "run", "newroot"})
-                assert(names.contains(directory) &&
-                       std::filesystem::is_directory(unpacked / directory));
-            assert(names.contains("bin/sh") && !names.contains("lib/libunrelated.so.1"));
+                require(names.contains(directory) &&
+                            std::filesystem::is_directory(unpacked / directory),
+                        "the initramfs has its mount points");
+            require(names.contains("bin/sh") && !names.contains("lib/libunrelated.so.1"),
+                    "the initramfs has sh but no unrelated library");
             // Only what the programs load: no copy of the whole library directory.
             std::string interpreter;
             for (const auto &name : names)
                 if (name.starts_with("lib/ld-"))
                     interpreter = name;
-            assert(!interpreter.empty());
+            require(!interpreter.empty(), "the initramfs has a dynamic loader");
             for (const std::string tool : {"sh", "mount", "switch_root", "blkid", "sleep"})
             {
                 std::string listing;
-                assert(run_tool({(unpacked / interpreter).string(), "--library-path",
-                                 (unpacked / "lib").string(), "--list",
-                                 (unpacked / "bin" / tool).string()},
-                                listing) == 0);
-                assert(listing.find("not found") == std::string::npos);
+                require(run_tool({(unpacked / interpreter).string(), "--library-path",
+                                  (unpacked / "lib").string(), "--list",
+                                  (unpacked / "bin" / tool).string()},
+                                 listing) == 0,
+                        "ld.so lists the libraries of an initramfs program");
+                require(listing.find("not found") == std::string::npos,
+                        "every library of an initramfs program is inside the tree");
             }
             std::string echoed;
-            assert(run_tool({(unpacked / interpreter).string(), "--library-path",
-                             (unpacked / "lib").string(), (unpacked / "bin/sh").string(), "-c",
-                             "echo initramfs-shell-ok"},
-                            echoed) == 0);
-            assert(echoed == "initramfs-shell-ok\n");
+            require(run_tool({(unpacked / interpreter).string(), "--library-path",
+                              (unpacked / "lib").string(), (unpacked / "bin/sh").string(), "-c",
+                              "echo initramfs-shell-ok"},
+                             echoed) == 0,
+                    "the initramfs shell runs with the tree's libraries");
+            require(echoed == "initramfs-shell-ok\n", "the initramfs shell prints its output");
         }
         alfs::core::BuildPlan plan;
         plan.distro_name = "image-test";
@@ -427,10 +443,13 @@ int main()
             auto *previous = std::cout.rdbuf(output.rdbuf());
             ImageBuilder::build(plan, options);
             std::cout.rdbuf(previous);
-            assert(output.str().find("GPT disk UUID") != std::string::npos);
-            assert(output.str().find("Root partition") != std::string::npos);
-            assert(output.str().find("Boot mode") != std::string::npos);
-            assert(!std::filesystem::exists(options.output_file));
+            require(output.str().find("GPT disk UUID") != std::string::npos,
+                    "the dry run shows the GPT disk UUID");
+            require(output.str().find("Root partition") != std::string::npos,
+                    "the dry run shows the root partition");
+            require(output.str().find("Boot mode") != std::string::npos,
+                    "the dry run shows the boot mode");
+            require(!std::filesystem::exists(options.output_file), "the dry run writes no image");
         }
 
         ImageBuildOptions automatic_size_options;
@@ -442,7 +461,8 @@ int main()
         auto *previous = std::cout.rdbuf(automatic_size_output.rdbuf());
         ImageBuilder::build(plan, automatic_size_options);
         std::cout.rdbuf(previous);
-        assert(automatic_size_output.str().find("Size: 2147483648 bytes") != std::string::npos);
+        require(automatic_size_output.str().find("Size: 2147483648 bytes") != std::string::npos,
+                "an automatic size gives a 2 GiB image");
 
         const auto plan_directory = temporary / "plan";
         alfs::core::save_build_plan(plan, plan_directory);
@@ -450,14 +470,17 @@ int main()
         const auto inferred_qcow_output = temporary / "inferred.qcow2";
         // An empty configuration: the command must not read a distro.toml of the working directory.
         std::ofstream(temporary / "empty.toml").close();
-        assert(
+        require(
             run_tool({ALFS_BUILDER_PATH, "image", "--plan", plan_directory.string(), "--config",
                       (temporary / "empty.toml").string(), "--rootfs", rootfs.string(), "--output",
                       inferred_qcow_output.string(), "--size", "4G", "--boot", "uefi", "--dry-run"},
-                     cli_output) == 0);
-        assert(cli_output.find("Boot mode: uefi") != std::string::npos);
-        assert(cli_output.find("Format: qcow2") != std::string::npos);
-        assert(!std::filesystem::exists(inferred_qcow_output));
+                     cli_output) == 0,
+            "image --dry-run succeeds with an empty configuration");
+        require(cli_output.find("Boot mode: uefi") != std::string::npos,
+                "image takes the boot mode from --boot");
+        require(cli_output.find("Format: qcow2") != std::string::npos,
+                "image takes the format from the .qcow2 suffix");
+        require(!std::filesystem::exists(inferred_qcow_output), "image --dry-run writes no image");
 
         // The root file system type comes from the plan unless the configuration sets it.
         alfs::core::BuildPlan xfs_plan = plan;
@@ -465,11 +488,13 @@ int main()
         const auto xfs_plan_directory = temporary / "xfs-plan";
         alfs::core::save_build_plan(xfs_plan, xfs_plan_directory);
         cli_output.clear();
-        assert(run_tool({ALFS_BUILDER_PATH, "image", "--plan", xfs_plan_directory.string(),
-                         "--config", (temporary / "empty.toml").string(), "--rootfs",
-                         rootfs.string(), "--output", (temporary / "xfs.img").string(), "--size",
-                         "4G", "--boot", "uefi", "--dry-run"},
-                        cli_output) != 0);
+        require(
+            run_tool({ALFS_BUILDER_PATH, "image", "--plan", xfs_plan_directory.string(), "--config",
+                      (temporary / "empty.toml").string(), "--rootfs", rootfs.string(), "--output",
+                      (temporary / "xfs.img").string(), "--size", "4G", "--boot", "uefi",
+                      "--dry-run"},
+                     cli_output) != 0,
+            "image takes xfs as root_fstype from the plan when the configuration does not set it");
 
         // End to end: the GPT and the ESP are written in-process, so only
         // e2fsprogs is needed for UEFI images; BIOS boot also needs GRUB.
@@ -493,13 +518,15 @@ int main()
             std::ofstream(rootfs / "etc/passwd") << "root:x:0:0::/root:/bin/sh\n";
             std::filesystem::create_directories(rootfs / "usr/bin");
             std::ofstream(rootfs / "usr/bin/su-tool") << "setuid fixture";
-            assert(::chmod((rootfs / "usr/bin/su-tool").c_str(), 04755) == 0);
+            require(::chmod((rootfs / "usr/bin/su-tool").c_str(), 04755) == 0,
+                    "the set-user-ID fixture is made");
             std::ofstream(rootfs / "usr/bin/linked-a") << "hard link fixture";
             std::filesystem::create_hard_link(rootfs / "usr/bin/linked-a",
                                               rootfs / "usr/bin/linked-b");
             std::filesystem::create_directories(rootfs / "tmp");
             std::ofstream(rootfs / "tmp/scratch") << "left out";
-            assert(::chmod((rootfs / "tmp").c_str(), 01777) == 0);
+            require(::chmod((rootfs / "tmp").c_str(), 01777) == 0,
+                    "the sticky /tmp fixture is made");
             for (const BootMode mode : {BootMode::Uefi, BootMode::Hybrid})
             {
                 if (mode == BootMode::Hybrid && !bios_tools)
@@ -516,10 +543,13 @@ int main()
 
                 const GptTable table = read_gpt(options.output_file);
                 const std::size_t esp_index = mode == BootMode::Hybrid ? 1 : 0;
-                assert(table.partitions.size() == esp_index + 2);
+                require(table.partitions.size() == esp_index + 2,
+                        "the image has the ESP and the root partition, and a BIOS boot partition "
+                        "for hybrid");
                 if (mode == BootMode::Hybrid)
                 {
-                    assert(table.partitions[0].type_guid == "21686148-6449-6E6F-744E-656564454649");
+                    require(table.partitions[0].type_guid == "21686148-6449-6E6F-744E-656564454649",
+                            "the first hybrid partition is the BIOS boot partition");
                     // boot.img in the MBR points at core.img in the BIOS boot partition.
                     std::ifstream disk(options.output_file, std::ios::binary);
                     std::string mbr(512, '\0');
@@ -529,15 +559,21 @@ int main()
                         kernel_sector =
                             (kernel_sector << 8) |
                             static_cast<unsigned char>(mbr[0x5C + static_cast<std::size_t>(index)]);
-                    assert(kernel_sector == table.partitions[0].first_lba);
-                    assert(static_cast<unsigned char>(mbr[0x66]) == 0x90 &&
-                           static_cast<unsigned char>(mbr[450]) == 0xEE);
+                    require(
+                        kernel_sector == table.partitions[0].first_lba,
+                        "the MBR boot code points at the core image in the BIOS boot partition");
+                    require(static_cast<unsigned char>(mbr[0x66]) == 0x90 &&
+                                static_cast<unsigned char>(mbr[450]) == 0xEE,
+                            "the MBR has the boot code and a protective GPT entry");
                 }
                 const GptPartition &esp_partition = table.partitions[esp_index];
                 const GptPartition &root_partition_entry = table.partitions[esp_index + 1];
-                assert(esp_partition.type_guid == "C12A7328-F81F-11D2-BA4B-00A0C93EC93B");
-                assert(root_partition_entry.type_guid == "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709");
-                assert(root_partition_entry.last_lba < table.last_usable_lba);
+                require(esp_partition.type_guid == "C12A7328-F81F-11D2-BA4B-00A0C93EC93B",
+                        "the ESP has the EFI system partition type");
+                require(root_partition_entry.type_guid == "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709",
+                        "the root partition has the Linux root type");
+                require(root_partition_entry.last_lba < table.last_usable_lba,
+                        "the root partition ends before the last usable sector");
 
                 const std::uint64_t esp_offset = esp_partition.first_lba * kDiskSectorBytes;
                 const auto boot_entries =
@@ -547,43 +583,59 @@ int main()
                     return std::ranges::any_of(boot_entries, [&](const FatDirectoryEntry &entry)
                                                { return entry.name == name; });
                 };
-                assert(has_entry("BOOTX64.EFI") && has_entry("grub.cfg"));
-                assert(read_fat_file(options.output_file, esp_offset, "EFI/BOOT/BOOTX64.EFI") ==
-                       "fixture EFI application");
-                assert(read_fat_file(options.output_file, esp_offset, "EFI/BOOT/grub.cfg")
-                           .find("root=PARTUUID=") != std::string::npos);
+                require(has_entry("BOOTX64.EFI") && has_entry("grub.cfg"),
+                        "the ESP holds BOOTX64.EFI and grub.cfg");
+                require(read_fat_file(options.output_file, esp_offset, "EFI/BOOT/BOOTX64.EFI") ==
+                            "fixture EFI application",
+                        "the ESP holds the EFI application");
+                require(read_fat_file(options.output_file, esp_offset, "EFI/BOOT/grub.cfg")
+                                .find("root=PARTUUID=") != std::string::npos,
+                        "grub.cfg names the root partition by PARTUUID");
 
                 const auto root_partition = temporary / "root-partition.ext4";
                 std::string output;
-                assert(run_tool({"dd", "if=" + options.output_file.string(),
-                                 "of=" + root_partition.string(), "bs=512",
-                                 "skip=" + std::to_string(root_partition_entry.first_lba),
-                                 "count=" + std::to_string(root_partition_entry.last_lba -
-                                                           root_partition_entry.first_lba + 1),
-                                 "conv=sparse", "status=none"},
-                                output) == 0);
-                assert(inode_summary(root_partition, "/etc/machine-id")
-                           .starts_with("User:123Group:456"));
-                assert(inode_summary(root_partition, "/etc/a \"quoted\" name")
-                           .starts_with("User:77Group:88"));
-                assert(inode_summary(root_partition, "/etc/passwd").starts_with("User:0Group:0"));
-                assert(inode_summary(root_partition, "/").starts_with("User:0Group:0"));
-                assert(inode_summary(root_partition, "/usr/bin/su-tool") ==
-                       "User:0Group:0Mode:04755Links:1");
-                assert(inode_summary(root_partition, "/usr/bin/linked-b").ends_with("Links:2"));
-                assert(inode_summary(root_partition, "/tmp") == "User:0Group:0Mode:01777Links:2");
-                assert(inode_summary(root_partition, "/tmp/scratch").empty());
+                require(run_tool({"dd", "if=" + options.output_file.string(),
+                                  "of=" + root_partition.string(), "bs=512",
+                                  "skip=" + std::to_string(root_partition_entry.first_lba),
+                                  "count=" + std::to_string(root_partition_entry.last_lba -
+                                                            root_partition_entry.first_lba + 1),
+                                  "conv=sparse", "status=none"},
+                                 output) == 0,
+                        "the root partition can be copied out");
+                require(inode_summary(root_partition, "/etc/machine-id")
+                            .starts_with("User:123Group:456"),
+                        "a recorded owner is applied");
+                require(inode_summary(root_partition, "/etc/a \"quoted\" name")
+                            .starts_with("User:77Group:88"),
+                        "a recorded owner of a name with a quote is applied");
+                require(inode_summary(root_partition, "/etc/passwd").starts_with("User:0Group:0"),
+                        "an unrecorded file belongs to root");
+                require(inode_summary(root_partition, "/").starts_with("User:0Group:0"),
+                        "the root directory belongs to root");
+                require(inode_summary(root_partition, "/usr/bin/su-tool") ==
+                            "User:0Group:0Mode:04755Links:1",
+                        "a set-user-ID file keeps its mode");
+                require(inode_summary(root_partition, "/usr/bin/linked-b").ends_with("Links:2"),
+                        "a hard link keeps its link count");
+                require(inode_summary(root_partition, "/tmp") == "User:0Group:0Mode:01777Links:2",
+                        "/tmp is an empty 01777 directory");
+                require(inode_summary(root_partition, "/tmp/scratch").empty(),
+                        "the contents of /tmp are left out");
                 output.clear();
                 // The BIOS/UEFI GRUB menu is part of the root file system.
-                assert(
+                require(
                     run_tool({"debugfs", "-R", "cat /boot/grub/grub.cfg", root_partition.string()},
-                             output) == 0);
-                assert(output.find("menuentry 'ALFS Linux'") != std::string::npos);
+                             output) == 0,
+                    "debugfs reads the GRUB menu");
+                require(output.find("menuentry 'ALFS Linux'") != std::string::npos,
+                        "the GRUB menu has the ALFS Linux entry");
                 output.clear();
-                assert(run_tool({"debugfs", "-R", "stat /cache/prefetched/large-source.tar",
-                                 root_partition.string()},
-                                output) == 0);
-                assert(output.find("Inode:") == std::string::npos);
+                require(run_tool({"debugfs", "-R", "stat /cache/prefetched/large-source.tar",
+                                  root_partition.string()},
+                                 output) == 0,
+                        "debugfs can stat inside the root partition");
+                require(output.find("Inode:") == std::string::npos,
+                        "the prefetched sources are left out of the image");
                 std::filesystem::remove(root_partition);
             }
 
@@ -608,11 +660,13 @@ int main()
             {
                 failed = true;
             }
-            assert(failed);
+            require(failed, "a file name with a line break fails the build");
             std::ifstream kept_input(kept);
-            assert(std::string(std::istreambuf_iterator<char>(kept_input), {}) == "previous image");
+            require(std::string(std::istreambuf_iterator<char>(kept_input), {}) == "previous image",
+                    "a failed build keeps the existing image");
             for (const auto &entry : std::filesystem::directory_iterator(temporary))
-                assert(!entry.path().filename().string().starts_with(".alfs-image-"));
+                require(!entry.path().filename().string().starts_with(".alfs-image-"),
+                        "a failed build leaves no partial image behind");
             std::filesystem::remove(rootfs / "etc/line\nbreak");
         }
     }
