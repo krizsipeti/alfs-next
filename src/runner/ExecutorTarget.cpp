@@ -236,8 +236,10 @@ bool Executor::PlanRun::prepare_chroot_stage()
 /// @throws std::runtime_error If a configuration file cannot be written.
 void Executor::PlanRun::prepare_system_configuration()
 {
+    const nlohmann::json inputs = system_configuration_inputs(plan_);
     if (progress_.system_config_completed)
     {
+        require_current_system_configuration(progress_.system_config_inputs, inputs);
         return;
     }
     if (opts_.dry_run)
@@ -247,6 +249,7 @@ void Executor::PlanRun::prepare_system_configuration()
         return;
     }
     detail::write_system_configuration(opts_.rootfs_dir, plan_);
+    progress_.system_config_inputs = inputs;
     progress_.system_config_completed = true;
     save_progress();
 }

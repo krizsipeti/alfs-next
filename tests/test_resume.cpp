@@ -4,6 +4,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/Version.hpp"
 #include "alfs/runner/BuildMonitor.hpp"
+#include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
 
@@ -671,6 +672,91 @@ void test_mistyped_checkpoint_fields_rebuild()
     require(text == "builtbuilt", "A package with a mistyped status is built again");
 }
 
+/// @brief Changed system inputs stop resume without overwriting local edits; acknowledgment is
+/// explicit.
+/// @param change_fstab Whether to change file contents rather than network settings.
+void test_changed_system_configuration(bool change_fstab)
+{
+    const TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    auto plan = make_plan({{"test:configured", "true"}});
+    const auto fstab = temporary.path / "fstab";
+    std::ofstream(fstab) << "# original fstab\n";
+    plan.system.fstab_file = fstab.string();
+    require(run_build(options, plan).first, "Initial build succeeds");
+
+    // Model the checkpoint after the Chapter 9-10 phase completed.
+    const auto checkpoint_path = options.log_dir / "build-state.json";
+    nlohmann::json checkpoint;
+    std::ifstream(checkpoint_path) >> checkpoint;
+    checkpoint["system_config_completed"] = true;
+    checkpoint["system_config_inputs"] = alfs::runner::system_configuration_inputs(plan);
+    std::ofstream(checkpoint_path) << checkpoint.dump(2);
+    const auto target = options.rootfs_dir / "etc" / "fstab";
+    std::filesystem::create_directories(target.parent_path());
+    std::ofstream(target) << "# local edits\n";
+    options.resume = true;
+    require(run_build(options, plan).first, "Unchanged inputs resume normally");
+
+    std::ifstream(checkpoint_path) >> checkpoint;
+
+    if (change_fstab)
+        std::ofstream(fstab) << "# modified fstab\n";
+    else
+    {
+        plan.system.network_mode = "static";
+        plan.system.network_device = "eth0";
+        plan.system.ip_address = "192.0.2.2/24";
+        plan.system.gateway = "192.0.2.1";
+        plan.system.dns_server = "192.0.2.53";
+    }
+    const auto plan_directory = temporary.path / "plan";
+    alfs::core::save_build_plan(plan, plan_directory);
+    plan = alfs::core::load_build_plan(plan_directory);
+    for (const bool dry_run : {false, true})
+    {
+        options.dry_run = dry_run;
+        bool refused = false;
+        try
+        {
+            (void)run_build(options, plan);
+        }
+        catch (const std::runtime_error &error)
+        {
+            refused = std::string(error.what()).find("System configuration inputs changed") !=
+                      std::string::npos;
+        }
+        require(refused, "Changed system inputs require explicit reconciliation, even in dry runs");
+    }
+    options.dry_run = false;
+    std::ifstream target_input(target);
+    std::string text;
+    std::getline(target_input, text);
+    require(text == "# local edits", "Local target edits are preserved");
+    nlohmann::json after;
+    std::ifstream(checkpoint_path) >> after;
+    require(after == checkpoint, "Refusal does not mutate the checkpoint");
+
+    // A legacy boolean-only checkpoint must not silently adopt unknown inputs.
+    after.erase("system_config_inputs");
+    std::ofstream(checkpoint_path) << after.dump(2);
+    bool legacy_refused = false;
+    try
+    {
+        (void)run_build(options, plan);
+    }
+    catch (const std::runtime_error &error)
+    {
+        legacy_refused = std::string(error.what()).find("legacy checkpoint") != std::string::npos;
+    }
+    require(legacy_refused, "Legacy completed configuration requires reconciliation");
+
+    // After manual reconciliation the operator acknowledges exactly the current inputs.
+    after["system_config_inputs"] = alfs::runner::system_configuration_inputs(plan);
+    std::ofstream(checkpoint_path) << after.dump(2);
+    require(run_build(options, plan).first, "Explicitly acknowledged inputs allow resume");
+}
+
 } // namespace
 
 /// @brief Runs package-level resume and dependency-cascade tests.
@@ -678,6 +764,8 @@ void test_mistyped_checkpoint_fields_rebuild()
 /// @return Zero when all resume tests pass.
 int main()
 {
+    test_changed_system_configuration(true);
+    test_changed_system_configuration(false);
     test_regenerated_plan_skips_unchanged_nodes();
     test_plan_write_failure_reported();
     test_changed_and_inserted_nodes_rebuild_correctly();

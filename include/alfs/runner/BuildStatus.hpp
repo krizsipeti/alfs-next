@@ -31,6 +31,19 @@ inline constexpr int kBuildCheckpointVersion = 8;
 /// @brief Oldest checkpoint schema version that is still read.
 inline constexpr int kOldestBuildCheckpointVersion = 7;
 
+/// @brief Captures system-file settings and the explicit fstab content digest.
+/// @param plan Plan whose system configuration will be written.
+/// @return Comparable JSON snapshot, excluding kernel-only settings.
+/// @throws std::runtime_error If an external input cannot be read.
+[[nodiscard]] nlohmann::json system_configuration_inputs(const core::BuildPlan &plan);
+
+/// @brief Refuses stale completed configuration until the operator reconciles and acknowledges it.
+/// @param saved Previously applied inputs (null for legacy checkpoints).
+/// @param current Current configuration inputs.
+/// @throws std::runtime_error If the snapshots differ.
+void require_current_system_configuration(const nlohmann::json &saved,
+                                          const nlohmann::json &current);
+
 /// @brief Holds the validated schema-v8 (or v7) checkpoint shared by execution and inspection.
 struct BuildCheckpoint
 {
@@ -39,6 +52,8 @@ struct BuildCheckpoint
     bool bootstrap_completed = false;
     bool chroot_setup_completed = false;
     bool system_config_completed = false;
+    /// @brief Settings and external content digests last applied (null in legacy checkpoints).
+    nlohmann::json system_config_inputs;
     /// @brief Whether the configured temporary Chapter 7 system archive was exported.
     bool temp_system_saved = false;
     /// @brief `account_settings_hash` of the accounts last applied; empty when none were.

@@ -583,3 +583,21 @@ build or rebuild. `--plan`, `--rootfs`, and `--logs` select the plan directory,
 target rootfs, and checkpoint directory respectively. The report includes the
 plan's total estimated SBU and the remaining estimate for nodes that will build
 or rebuild, as well as total and remaining estimated installed disk space.
+
+### Resuming after system-configuration input changes
+
+The Chapter 9–10 setup checkpoint records the system settings, distribution/init
+identity, and SHA-256 content digest of an explicitly supplied `fstab_file`.
+Kernel-only configuration is not part of this setup snapshot. Resume (including
+its dry run) refuses changed inputs before running packages, rather than silently
+retaining stale configuration or overwriting locally edited target files.
+Completed legacy checkpoints without an input snapshot also require review.
+
+When refused, manually reconcile the target `/etc` files with the regenerated
+plan, preserving intentional local edits. The error prints the current input
+snapshot. After reconciliation, explicitly acknowledge it by replacing the
+`system_config_inputs` value in the build's `logs/build-state.json` with that JSON.
+Keep `system_config_completed` true: clearing it would rerun setup, including the
+explicit fstab installation. This acknowledgment does not write target files;
+it records that the operator has reconciled them. Further input changes require
+another review. Missing or unreadable external inputs are errors, not cache hits.

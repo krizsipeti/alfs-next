@@ -279,6 +279,10 @@ BuildCheckpoint load_build_checkpoint(const std::filesystem::path &checkpoint_pa
         progress.bootstrap_completed = checkpoint.at("bootstrap_completed").get<bool>();
         progress.chroot_setup_completed = checkpoint.at("chroot_setup_completed").get<bool>();
         progress.system_config_completed = checkpoint.at("system_config_completed").get<bool>();
+        progress.system_config_inputs = checkpoint.value("system_config_inputs", nlohmann::json());
+        if (progress.system_config_completed)
+            require_current_system_configuration(progress.system_config_inputs,
+                                                 system_configuration_inputs(plan));
         progress.temp_system_saved = core::json_bool(checkpoint, "temp_system_saved");
         progress.accounts_hash = core::json_string(checkpoint, "accounts_hash");
         progress.accounts_users_hash = core::json_string(checkpoint, "accounts_users_hash");
