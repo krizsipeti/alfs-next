@@ -63,9 +63,17 @@ change, and on a clang-tidy finding:
 
 ```sh
 clang-format-21 -i <changed .cpp/.hpp/.c files>
-cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build
 .github/scripts/clang-tidy.sh build origin/main   # only the files changed since main
 ```
+
+Given a base ref, the script checks the sources changed since it and, for a
+changed header, the sources that read it in the last build of the tree, as
+Ninja's deps log records them; so build the tree at your commit first. It checks
+every source when a `.clang-tidy` file or the script changed, or when a header
+changed and the tree has no Ninja deps log. `LIST_ONLY=1` prints the selection
+without running clang-tidy.
 
 `.clang-format` and `.clang-tidy` are the source of truth for layout and
 naming. A `NOLINT` names its check and says why.
