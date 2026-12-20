@@ -1,4 +1,6 @@
-# Tests rely on assert(); keep it active in optimized (NDEBUG) builds.
+# Tests check with alfs::test::require() (TestSupport.hpp), which works in every
+# build type. Keep assert() active in optimized (NDEBUG) builds anyway: header-only
+# libraries the tests use, such as nlohmann::json (JSON_ASSERT), check with it.
 add_compile_options(-UNDEBUG)
 # The same warnings as the code under test. Tests build fixtures with partial
 # designated initializers ({.name = "pkr"}), so missing fields are intended.
