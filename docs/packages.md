@@ -220,9 +220,10 @@ differs from the target's copy; for an unchanged file at most its owner, mode,
 or time is corrected. Running it again after `add` or a resumed build
 therefore writes only what changed (`--delete` also removes files the rootfs
 no longer has, for example after `remove`). Changed files go through a
-temporary file renamed over the old one, hard links stay hard links, and the
-target file system is flushed (`syncfs`) before `deploy` ends, so the stick
-can be unmounted right away. The owners recorded while building
+temporary file renamed over the old one, hard links stay hard links, and every
+file system the deployment wrote — the target's own and any mounted below it,
+such as an ESP at `/boot/efi` — is flushed (`syncfs`) before `deploy` ends, so
+the stick can be unmounted right away. The owners recorded while building
 (`logs/ownership-map.tsv`, `--logs`) are applied, everything else belongs to
 root, which is why `deploy` needs root unless `--dry-run` is given. The mode
 is set again after every owner change, so set-user-ID programs (`sudo`,

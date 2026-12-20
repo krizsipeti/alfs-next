@@ -65,6 +65,17 @@ ino_t inode_of(const fs::path &path)
     return status.st_ino;
 }
 
+/// @brief Returns the file system device a path lies on.
+/// @param path Path to inspect.
+/// @return `st_dev`, 0 for a missing path.
+/// @throws None.
+dev_t device_of(const fs::path &path)
+{
+    struct stat status{};
+    ::lstat(path.c_str(), &status);
+    return status.st_dev;
+}
+
 /// @brief Tells whether a deployment is refused.
 /// @param options Deployment settings.
 /// @return True when check_deploy_target throws.
@@ -181,11 +192,16 @@ void test_deploy(const fs::path &root)
     const auto preview = alfs::runner::deploy_rootfs(options);
     require(preview.copied_files == 3 && !fs::exists(target / "etc"),
             "a dry run counts the files and writes nothing");
+    // A dry run writes nothing, so it has no file system to flush.
+    require(preview.flushed_filesystems.empty(), "a dry run flushes no file system");
     options.dry_run = false;
 
     const auto first = alfs::runner::deploy_rootfs(options);
     require(first.copied_files == 3 && first.hard_links == 1 && first.links == 1,
             "the first deployment copies the files, the hard link, and the symbolic link");
+    // Everything landed on the target's own file system, the only one flushed.
+    require(first.flushed_filesystems == std::vector<std::string>{"/"},
+            "the first deployment flushes the target's own file system");
     require(read_file(target / "usr" / "bin" / "tool") == "#!/bin/sh\n",
             "a deployed file keeps its contents");
     require(inode_of(target / "usr" / "bin" / "tool") ==
@@ -769,7 +785,14 @@ void check_mount_boundaries(const fs::path &root)
     const fs::path target = root / "mount-target";
     write_file(rootfs / "etc" / "passwd", "root:x:0:0::/root:/bin/bash\n");
     write_file(rootfs / "boot" / "vmlinuz", "kernel");
+    // The rootfs has its own loader for the ESP the target mounts at boot/efi.
+    write_file(rootfs / "boot" / "efi" / "grubx64.efi", "deployed loader\n");
     fs::create_directories(rootfs / "home");
+    // The same bytes as the file another file system is bind-mounted over at
+    // opt/store, but another mode: a redeploy changes only its metadata.
+    write_file(rootfs / "opt" / "store", "stored\n");
+    fs::permissions(rootfs / "opt" / "store", fs::perms::owner_read | fs::perms::owner_write,
+                    fs::perm_options::replace);
     fs::create_directories(target);
 
     alfs::runner::DeployOptions options;
@@ -782,7 +805,10 @@ void check_mount_boundaries(const fs::path &root)
     mount_tmpfs(target);
     require(alfs::runner::is_mount_point(target) && !refused(options),
             "a tmpfs-mounted target is accepted");
-    (void)alfs::runner::deploy_rootfs(options);
+    const auto first = alfs::runner::deploy_rootfs(options);
+    // Only the target's own file system was written, so only it is flushed.
+    require(first.flushed_filesystems == std::vector<std::string>{"/"},
+            "the first deployment flushes only the target's own file system");
 
     // An ESP the rootfs does not know, a separate /home (a bind mount of the
     // same file system, which only statx tells apart), a disk mounted below an
@@ -796,6 +822,16 @@ void check_mount_boundaries(const fs::path &root)
     mount_tmpfs(target / "mnt" / "extra" / "disk");
     write_file(target / "mnt" / "extra" / "disk" / "file", "other disk");
     write_file(target / "old-stuff" / "file", "stale");
+    // A regular file bind-mounted from a second file system: the deployment
+    // sees the same size and time and changes only its mode, which lands on
+    // that file system, not on the one holding the name.
+    const fs::path other = root / "bind-source";
+    mount_tmpfs(other);
+    write_file(other / "store", "stored\n");
+    fs::last_write_time(other / "store", fs::last_write_time(rootfs / "opt" / "store"));
+    const int bound_file = ::mount((other / "store").c_str(), (target / "opt" / "store").c_str(),
+                                   nullptr, MS_BIND, nullptr);
+    require(bound_file == 0, "the file of the second file system is bound at opt/store");
     const auto kept = [](const alfs::runner::DeployResult &result)
     {
         std::vector<std::string> mounts = result.kept_mounts;
@@ -808,18 +844,38 @@ void check_mount_boundaries(const fs::path &root)
     require(preview.removed == 1 && kept(preview) && fs::exists(target / "old-stuff"),
             "a dry run with --delete counts the extra directory, keeps the mounts, and removes "
             "nothing");
+    require(preview.flushed_filesystems.empty(), "a dry run flushes no file system");
     options.dry_run = false;
     const auto result = alfs::runner::deploy_rootfs(options);
     require(result.removed == 1 && kept(result) && !fs::exists(target / "old-stuff"),
             "--delete removes the plain extra directory but no mount");
     require(read_file(target / "boot" / "efi" / "EFI" / "BOOT" / "BOOTX64.EFI") == "loader",
             "the ESP mounted at boot/efi is left alone");
+    require(read_file(target / "boot" / "efi" / "grubx64.efi") == "deployed loader\n",
+            "the loader of the rootfs is deployed into the mounted ESP");
     require(read_file(target / "home" / "alice" / "notes") == "user data",
             "the bind-mounted home is left alone");
     require(read_file(target / "mnt" / "extra" / "disk" / "file") == "other disk",
             "the tmpfs below an extra directory is left alone");
     require(read_file(target / "boot" / "vmlinuz") == "kernel",
             "the kernel is deployed next to the mounted ESP");
+    // The mounts really are separate file systems, so one syncfs cannot cover them.
+    require(device_of(target) != device_of(target / "boot" / "efi") &&
+                device_of(target) != device_of(target / "mnt" / "extra" / "disk") &&
+                device_of(target / "boot" / "efi") != device_of(target / "mnt" / "extra" / "disk"),
+            "the target, the ESP, and the disk are separate file systems");
+    // The bind-mounted file lies on another file system than its name, and
+    // the deployment changed only its mode there.
+    require(device_of(target / "opt" / "store") != device_of(target / "opt"),
+            "the bound file lies on another file system than its name");
+    require(mode_of(target / "opt" / "store") == 0600,
+            "the metadata-only update corrects the bound file's mode");
+    // Every file system the deployment wrote is flushed before it reports
+    // success: the target's own, the ESP it wrote the loader into, and the
+    // file system of the bind-mounted file whose mode it corrected — but
+    // not the disk mount it only left alone.
+    require(result.flushed_filesystems == std::vector<std::string>{"/", "/boot/efi", "/opt/store"},
+            "every written file system is flushed, named by its mount");
 
     // A mounted directory the rootfs now has as a file stops the deployment
     // instead of being emptied.

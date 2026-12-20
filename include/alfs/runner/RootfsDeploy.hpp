@@ -62,6 +62,13 @@ struct DeployResult
     /// Target paths such as `/boot/efi`: `remove_extra` removes nothing on
     /// them, nor an extra entry that is or holds a mount point.
     std::vector<std::string> kept_mounts;
+    /// @brief The file systems the deployment flushed (`syncfs`) before it
+    /// reported success, one target-relative mount name each.
+    ///
+    /// `/` for the target's own file system, `/boot/efi` for a mounted one
+    /// the run wrote. Every file system the run wrote appears once; a dry
+    /// run writes and flushes nothing, so it stays empty.
+    std::vector<std::string> flushed_filesystems;
 };
 
 /// @brief Tells whether a rootfs-relative path stays out of the deployed system.
@@ -99,8 +106,10 @@ void check_deploy_target(const DeployOptions &options);
 /// target and renamed over it, so an interrupted run never leaves a half
 /// written file. Temporary-file cleanup is limited to the inode the run
 /// created. Hard links stay hard links; symbolic links are recreated;
-/// directories get their mode, owner, and time after their contents. The
-/// filesystem is flushed (`syncfs`) at the end. Removals never cross a mount
+/// directories get their mode, owner, and time after their contents. Every
+/// file system the run wrote is flushed (`syncfs`) at the end — the target's
+/// own and any mounted below it, such as an ESP — before the result is
+/// reported, so all of them hold the deployment. Removals never cross a mount
 /// point: `remove_extra` cleans only the target's own file system, and a
 /// target entry of another type that is or holds a mount point stops the
 /// deployment instead of being removed.

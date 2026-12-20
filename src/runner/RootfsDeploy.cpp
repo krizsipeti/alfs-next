@@ -144,6 +144,28 @@ std::optional<std::filesystem::path> find_mount(const std::filesystem::path &pat
     return std::nullopt;
 }
 
+/// @brief Names the file system of a written path as it lies on the target.
+///
+/// @details Walks up from the path (a directory, or the bind-mounted file
+/// itself) to the mount it lies on, so a file system mounted below the
+/// target is named by its mount point (`/boot/efi`); without one on the way
+/// the answer is `/`, the target's own file system.
+///
+/// @param written Directory or file of the file system, at or below the target.
+/// @param target Deployment target.
+/// @return Target-relative mount name, `/` for the target's own file system.
+/// @throws None.
+std::string file_system_name(const std::filesystem::path &written,
+                             const std::filesystem::path &target)
+{
+    std::filesystem::path mount = written;
+    while (mount != target && !is_mount_point(mount))
+        mount = mount.parent_path();
+    if (mount == target)
+        return "/";
+    return "/" + mount.lexically_relative(target).generic_string();
+}
+
 /// @brief One deployment: the settings, recorded owners, and counts.
 class DeployRun
 {
@@ -183,7 +205,7 @@ public:
         target_device_ = target.st_dev;
         deploy_directory({}, root);
         if (!options_.dry_run)
-            flush_target();
+            flush_written();
         return std::move(result_);
     }
 
@@ -204,10 +226,15 @@ private:
     }
 
     /// @brief Gives a target entry the owner, mode, attributes, and time of its source.
+    ///
+    /// @details Records the file system of the entry itself, so the final
+    /// flush covers a run that changed only metadata — including a regular
+    /// file bind-mounted from another file system.
+    ///
     /// @param relative Path relative to the rootfs and the target.
     /// @param source Status of the source entry.
     /// @throws std::runtime_error If the metadata cannot be set or synchronized.
-    void apply_metadata(const std::filesystem::path &relative, const struct stat &source) const
+    void apply_metadata(const std::filesystem::path &relative, const struct stat &source)
     {
         if (options_.dry_run)
             return;
@@ -249,6 +276,7 @@ private:
                 throw std::runtime_error(
                     system_error_text("Unable to set the time of " + path.string()));
         }
+        note_metadata_written(path);
     }
 
     /// @brief Reads the status of a target entry as the run has left the target so far.
@@ -295,6 +323,7 @@ private:
         std::filesystem::remove_all(path, error);
         if (error)
             throw std::runtime_error("Unable to remove " + path.string() + ": " + error.message());
+        note_entry_written(path);
     }
 
     /// @brief Deploys one rootfs entry by its type.
@@ -333,8 +362,13 @@ private:
         if (!exists)
         {
             ++result_.created_directories;
-            if (!options_.dry_run && ::mkdir(path.c_str(), 0700) != 0)
-                throw std::runtime_error(system_error_text("Unable to create " + path.string()));
+            if (!options_.dry_run)
+            {
+                if (::mkdir(path.c_str(), 0700) != 0)
+                    throw std::runtime_error(
+                        system_error_text("Unable to create " + path.string()));
+                note_entry_written(path);
+            }
         }
         // --delete cleans only the target's own file system: a mounted one
         // below it (an ESP at /boot/efi, a separate /home) is only written to.
@@ -437,8 +471,11 @@ private:
         if (target_entry(path, current))
             remove_target(path);
         ++result_.hard_links;
-        if (!options_.dry_run && ::link(first.c_str(), path.c_str()) != 0)
+        if (options_.dry_run)
+            return true;
+        if (::link(first.c_str(), path.c_str()) != 0)
             throw std::runtime_error(system_error_text("Unable to link " + path.string()));
+        note_entry_written(path);
         return true;
     }
 
@@ -446,7 +483,7 @@ private:
     /// @param relative Path relative to the rootfs.
     /// @param source Status of the source file.
     /// @throws std::runtime_error If the file cannot be read or written.
-    void copy_file(const std::filesystem::path &relative, const struct stat &source) const
+    void copy_file(const std::filesystem::path &relative, const struct stat &source)
     {
         const std::filesystem::path from = options_.rootfs / relative;
         const std::filesystem::path path = options_.target / relative;
@@ -495,19 +532,80 @@ private:
         apply_metadata(relative, source);
     }
 
-    /// @brief Flushes the target filesystem, so the device holds everything when deploy ends.
-    /// @throws std::runtime_error If the filesystem cannot be flushed.
-    void flush_target() const
+    /// @brief Records the file system a directory entry change wrote.
+    ///
+    /// @details Creating or removing an entry changes the directory that
+    /// holds it, so its file system is recorded through that directory: a
+    /// removed entry has no status of its own, and a new one (or a hard or
+    /// symbolic link) lies on its parent's file system anyway. The first
+    /// write names each file system. Real runs only: a dry run writes
+    /// nothing and flushes nothing.
+    ///
+    /// @param path Target path that was created, linked, or removed.
+    /// @throws None.
+    void note_entry_written(const std::filesystem::path &path)
     {
-        const int directory = ::open(options_.target.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        if (directory < 0)
-            throw std::runtime_error(
-                system_error_text("Unable to open " + options_.target.string()));
-        const int sync_error = ::syncfs(directory) == 0 ? 0 : errno;
-        ::close(directory);
-        if (sync_error != 0)
-            throw std::runtime_error(
-                system_error_text("Unable to flush " + options_.target.string(), sync_error));
+        struct stat status{};
+        if (lstat_path(path.parent_path(), status))
+            written_filesystems_.try_emplace(status.st_dev, path.parent_path());
+    }
+
+    /// @brief Records the file system a metadata change to an entry wrote.
+    ///
+    /// @details Owner, mode, times, and attributes live on the file system
+    /// of the entry itself, which for a regular file bind-mounted from
+    /// elsewhere is not the one holding its name. A directory is recorded
+    /// as itself, a file only when it lies on another file system (it must
+    /// be opened for the flush then), anything else through the directory
+    /// holding it, which stays openable. Real runs only: a dry run writes
+    /// nothing and flushes nothing.
+    ///
+    /// @param path Target entry whose metadata was set.
+    /// @throws None.
+    void note_metadata_written(const std::filesystem::path &path)
+    {
+        struct stat status{};
+        if (!lstat_path(path, status))
+            return;
+        struct stat parent{};
+        const bool held_by_parent =
+            lstat_path(path.parent_path(), parent) && parent.st_dev == status.st_dev;
+        const std::filesystem::path representative =
+            !held_by_parent || S_ISDIR(status.st_mode) ? path : path.parent_path();
+        written_filesystems_.try_emplace(status.st_dev, representative);
+    }
+
+    /// @brief Flushes every file system this run wrote, so the devices hold it all.
+    ///
+    /// @details One `syncfs` per file system through a directory of it, or
+    /// through the file itself when a regular file bind-mounted from
+    /// elsewhere was the only entry changed on that file system; the
+    /// target's own is flushed even when the run wrote nothing on it. The
+    /// mount names go to @ref DeployResult::flushed_filesystems.
+    ///
+    /// @throws std::runtime_error If a file system cannot be opened or flushed.
+    void flush_written()
+    {
+        std::map<dev_t, std::filesystem::path> file_systems;
+        file_systems.try_emplace(target_device_, options_.target);
+        for (const auto &written : written_filesystems_)
+            file_systems.try_emplace(written.first, written.second);
+        for (const auto &file_system : file_systems)
+        {
+            const std::filesystem::path &representative = file_system.second;
+            const int handle = ::open(representative.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+            if (handle < 0)
+                throw std::runtime_error(
+                    system_error_text("Unable to open " + representative.string()));
+            const int sync_error = ::syncfs(handle) == 0 ? 0 : errno;
+            ::close(handle);
+            if (sync_error != 0)
+                throw std::runtime_error(
+                    system_error_text("Unable to flush " + representative.string(), sync_error));
+            result_.flushed_filesystems.push_back(
+                file_system_name(representative, options_.target));
+        }
+        std::ranges::sort(result_.flushed_filesystems);
     }
 
     DeployOptions options_;
@@ -516,6 +614,8 @@ private:
     std::map<std::pair<dev_t, ino_t>, std::filesystem::path> hard_links_;
     /// @brief Device of the target directory: entries on another one are mounted.
     dev_t target_device_{};
+    /// @brief File systems this run wrote, each with a path to open it through.
+    std::map<dev_t, std::filesystem::path> written_filesystems_;
     /// @brief Whether the directory being deployed lies on a mount below the target.
     bool on_other_mount_ = false;
     /// @brief Whether the directory being deployed is one this run creates (or replaces).
