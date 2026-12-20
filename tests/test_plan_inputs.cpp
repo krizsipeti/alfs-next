@@ -4,7 +4,6 @@
 #include "alfs/core/PlanInputs.hpp"
 #include "alfs/core/Subprocess.hpp"
 
-#include <cassert>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -15,10 +14,13 @@
 #include <string_view>
 #include <vector>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
 {
+using alfs::test::require;
+
 using alfs::core::PlanState;
 
 /// @brief Creates an empty scratch directory.
@@ -43,7 +45,7 @@ void write_file(const std::filesystem::path &path, const std::string &text)
 }
 
 /// @brief Checks that `to_toml` is what `save_to_file` writes and that it loads back.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_to_toml()
 {
     const std::filesystem::path directory = scratch_directory("alfs-test-plan-inputs-toml");
@@ -54,44 +56,50 @@ void test_to_toml()
     const std::string path = (directory / "distro.toml").string();
     config.save_to_file(path);
     const alfs::core::DistroConfig loaded = alfs::core::DistroConfig::load_from_file(path);
-    assert(loaded.name == "round-trip" && loaded.jobs == 3 && loaded.run_tests);
-    assert(loaded.to_toml() == config.to_toml());
+    require(loaded.name == "round-trip" && loaded.jobs == 3 && loaded.run_tests,
+            "to_toml loads back with its name, jobs, and run_tests");
+    require(loaded.to_toml() == config.to_toml(), "the loaded configuration serializes the same");
     std::ifstream input(path);
     const std::string written((std::istreambuf_iterator<char>(input)),
                               std::istreambuf_iterator<char>());
-    assert(written == config.to_toml());
+    require(written == config.to_toml(), "save_to_file writes what to_toml gives");
     std::filesystem::remove_all(directory);
 }
 
 /// @brief Checks which settings and rule-file changes change the hashes.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_hashes()
 {
     const alfs::core::DistroConfig config;
     const std::string base = alfs::core::plan_config_hash(config);
-    assert(base.size() == 64);
+    require(base.size() == 64, "plan_config_hash is a SHA-256 hex digest");
     alfs::core::DistroConfig image = config;
     image.image_output = "other.img";
     image.image_size = "64G";
-    assert(alfs::core::plan_config_hash(image) == base); // the plan does not use [image]
+    require(alfs::core::plan_config_hash(image) == base,
+            "[image] settings leave the config hash alone"); // the plan does not use [image]
     alfs::core::DistroConfig jobs = config;
     jobs.init_system = "sysvinit";
-    assert(alfs::core::plan_config_hash(jobs) != base);
+    require(alfs::core::plan_config_hash(jobs) != base,
+            "a changed init system changes the config hash");
 
     const std::filesystem::path directory = scratch_directory("alfs-test-plan-inputs-rules");
     const std::filesystem::path rules = directory / "rules.toml";
     write_file(rules, "a = 1\n");
     const std::string first = alfs::core::plan_rules_hash({rules});
-    assert(alfs::core::plan_rules_hash({rules}) == first);
+    require(alfs::core::plan_rules_hash({rules}) == first,
+            "an unchanged rule file keeps the rules hash");
     write_file(rules, "a = 2\n");
-    assert(alfs::core::plan_rules_hash({rules}) != first);
-    assert(alfs::core::plan_rules_hash({directory / "missing.toml"}) !=
-           alfs::core::plan_rules_hash({}));
+    require(alfs::core::plan_rules_hash({rules}) != first,
+            "an edited rule file changes the rules hash");
+    require(alfs::core::plan_rules_hash({directory / "missing.toml"}) !=
+                alfs::core::plan_rules_hash({}),
+            "a missing rule file still counts in the rules hash");
     std::filesystem::remove_all(directory);
 }
 
 /// @brief Checks the freshness states: missing, unknown, fresh, and the stale reasons.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_freshness()
 {
     const std::filesystem::path directory = scratch_directory("alfs-test-plan-inputs-fresh");
@@ -100,14 +108,17 @@ void test_freshness()
     write_file(rules, "a = 1\n");
     alfs::core::DistroConfig config;
     const std::map<std::string, std::string> books = {{"lfs", std::string(40, 'a')}};
-    assert(alfs::core::check_plan_freshness(plan_dir, config, books).state == PlanState::Missing);
+    require(alfs::core::check_plan_freshness(plan_dir, config, books).state == PlanState::Missing,
+            "a plan that was never saved is missing");
 
     alfs::core::BuildPlan plan;
     plan.warnings = {"one warning"};
     alfs::core::save_build_plan(plan, plan_dir);
     alfs::core::PlanFreshness freshness = alfs::core::check_plan_freshness(plan_dir, config, books);
-    assert(freshness.state == PlanState::Untracked && freshness.warnings.size() == 1);
-    assert(alfs::core::plan_state_name(freshness.state) == "unknown");
+    require(freshness.state == PlanState::Untracked && freshness.warnings.size() == 1,
+            "a plan without input hashes is untracked and keeps its warning");
+    require(alfs::core::plan_state_name(freshness.state) == "unknown",
+            "an untracked plan is shown as unknown");
 
     plan.book_revisions = books;
     plan.config_hash = alfs::core::plan_config_hash(config);
@@ -115,43 +126,53 @@ void test_freshness()
     plan.rules_hash = alfs::core::plan_rules_hash({rules});
     alfs::core::save_build_plan(plan, plan_dir);
     freshness = alfs::core::check_plan_freshness(plan_dir, config, books);
-    assert(freshness.state == PlanState::Fresh && freshness.reasons.empty());
+    require(freshness.state == PlanState::Fresh && freshness.reasons.empty(),
+            "a plan whose inputs match is fresh");
 
     config.init_system = "sysvinit";
     write_file(rules, "a = 2\n");
     const std::map<std::string, std::string> moved = {{"lfs", std::string(40, 'b')},
                                                       {"blfs", std::string(40, 'c')}};
     freshness = alfs::core::check_plan_freshness(plan_dir, config, moved);
-    assert(freshness.state == PlanState::Stale && freshness.reasons.size() == 4);
-    assert(freshness.reasons[0] == "distro.toml changed");
-    assert(freshness.reasons[1] == "rule files changed");
+    require(freshness.state == PlanState::Stale && freshness.reasons.size() == 4,
+            "changed settings, rules, and books give four stale reasons");
+    require(freshness.reasons[0] == "distro.toml changed",
+            "the first stale reason is the changed distro.toml");
+    require(freshness.reasons[1] == "rule files changed",
+            "the second stale reason is the changed rule files");
     freshness = alfs::core::check_plan_freshness(plan_dir, alfs::core::DistroConfig{}, {});
-    assert(freshness.reasons.back() == "lfs book checkout is gone");
+    require(freshness.reasons.back() == "lfs book checkout is gone",
+            "a book checkout that is gone is a stale reason");
 
     write_file(plan_dir / "manifest.json", "{ not json");
     freshness = alfs::core::check_plan_freshness(plan_dir, config, books);
-    assert(freshness.state == PlanState::Unreadable && !freshness.reasons.empty());
+    require(freshness.state == PlanState::Unreadable && !freshness.reasons.empty(),
+            "a damaged manifest makes the plan unreadable, with a reason");
     std::filesystem::remove_all(directory);
 }
 /// @brief Checks that shipped rules are found outside the source tree and a missing one fails.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_rules_location()
 {
     const std::filesystem::path previous = std::filesystem::current_path();
     const std::filesystem::path directory = scratch_directory("alfs-test-plan-inputs-cwd");
     std::filesystem::current_path(directory);
     const std::string shipped = alfs::core::locate_rules_file("rules/optional_flags.toml");
-    assert(std::filesystem::path(shipped).is_absolute());
-    assert(std::filesystem::is_regular_file(shipped));
-    assert(alfs::core::require_rules_file("rules/cycle_breakers.toml")
-               .ends_with("rules/cycle_breakers.toml"));
+    require(std::filesystem::path(shipped).is_absolute(),
+            "shipped rules are found by an absolute path from another directory");
+    require(std::filesystem::is_regular_file(shipped), "the shipped rules file is found");
+    require(alfs::core::require_rules_file("rules/cycle_breakers.toml")
+                .ends_with("rules/cycle_breakers.toml"),
+            "require_rules_file finds the shipped cycle breakers");
 
     std::filesystem::create_directories(directory / "rules");
     write_file(directory / "rules" / "optional_flags.toml", "# local\n");
-    assert(alfs::core::locate_rules_file("rules/optional_flags.toml") ==
-           (directory / "rules" / "optional_flags.toml").string());
+    require(alfs::core::locate_rules_file("rules/optional_flags.toml") ==
+                (directory / "rules" / "optional_flags.toml").string(),
+            "a local copy of a rules file is preferred");
 
-    assert(alfs::core::locate_rules_file("rules/missing.toml") == "rules/missing.toml");
+    require(alfs::core::locate_rules_file("rules/missing.toml") == "rules/missing.toml",
+            "a missing rules file is returned as written");
     bool rejected = false;
     try
     {
@@ -161,7 +182,7 @@ void test_rules_location()
     {
         rejected = true;
     }
-    assert(rejected);
+    require(rejected, "require_rules_file rejects a missing file");
     std::filesystem::current_path(previous);
     std::filesystem::remove_all(directory);
 }
@@ -190,6 +211,7 @@ int check_rules_outside_build_tree()
 /// temporary directory, like an installed program, must not.
 ///
 /// @throws std::filesystem::filesystem_error If the copy cannot be made.
+/// @throws std::runtime_error If a check fails.
 void test_rules_outside_build_tree()
 {
     if (!ALFS_TEST_SOURCE_TREE_RULES)
@@ -202,7 +224,7 @@ void test_rules_outside_build_tree()
     request.argv = {copy.string(), std::string(kOutsideBuildTreeOption)};
     request.working_directory = directory.path();
     const alfs::core::SubprocessResult result = alfs::core::run_subprocess(request);
-    assert(result.exit_code == 0 && "an installed program never reads the source tree's rules");
+    require(result.exit_code == 0, "an installed program never reads the source tree's rules");
 }
 
 } // namespace
