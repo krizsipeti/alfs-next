@@ -184,6 +184,42 @@ void test_libtool_archive_cleanup(const fs::path &test_root)
             "ImageMagick .la files should be preserved");
 }
 
+/// @brief Keeps the Libtool archive cleanup inside the rootfs when usr/local links out of it.
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If a check fails.
+void test_libtool_archive_cleanup_through_link(const fs::path &test_root)
+{
+    // A link a package planted on the way (usr/local -> <host path>) must
+    // not lead the cleanup out of the rootfs, while the files inside it go.
+    const fs::path linked_la_root = test_root / "la-cleanup-link";
+    const fs::path linked_la_rootfs = linked_la_root / "rootfs";
+    const fs::path la_outside = linked_la_root / "outside";
+    test_helpers::prepare_chroot_bash(linked_la_rootfs);
+    fs::create_directories(linked_la_rootfs / "usr" / "lib");
+    fs::create_directories(la_outside / "lib");
+    std::ofstream(la_outside / "lib" / "host.la") << "host\n";
+    std::ofstream(linked_la_rootfs / "usr" / "lib" / "libfoo.la") << "obsolete\n";
+    fs::create_symlink(la_outside, linked_la_rootfs / "usr" / "local");
+    auto linked_la_package = make_host_package("test:la-cleanup-link");
+    linked_la_package.context = alfs::core::ExecContext::ChrootRoot;
+    linked_la_package.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
+    alfs::runner::BuildOptions linked_la_options;
+    linked_la_options.allow_file_urls = true; // local fixtures
+    linked_la_options.rootfs_dir = linked_la_rootfs;
+    linked_la_options.sources_dir = linked_la_rootfs / "sources";
+    linked_la_options.log_dir = linked_la_root / "logs";
+    linked_la_options.output_file = linked_la_root / "rootfs.tar.zst";
+    linked_la_options.del_la_files = true;
+    alfs::runner::Executor linked_la_executor(linked_la_options);
+    require(linked_la_executor.execute_plan(make_plan(linked_la_package)),
+            "A rootfs whose usr/local links to the host should still build");
+    require(fs::is_regular_file(la_outside / "lib" / "host.la"),
+            "A host .la file must never be removed through a directory link");
+    require(!fs::exists(linked_la_rootfs / "usr" / "lib" / "libfoo.la"),
+            "The .la files inside the rootfs should still be removed");
+}
+
 /// @brief Keeps profile.d variables for later chroot packages but out of host packages.
 ///
 /// @param test_root Test scratch directory.
@@ -849,6 +885,7 @@ int main()
     test_trailing_slash_rootfs(temp_root);
     test_chroot_setup(temp_root);
     test_libtool_archive_cleanup(temp_root);
+    test_libtool_archive_cleanup_through_link(temp_root);
     test_profile_environment(temp_root);
     test_dry_run(temp_root);
     test_test_switches(temp_root);

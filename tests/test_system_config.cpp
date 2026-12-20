@@ -521,6 +521,35 @@ void test_fstab_link_replaced(const fs::path &test_root)
             "The configured fstab replaces the link instead of the host file");
 }
 
+/// @brief Keeps every system file inside the rootfs when etc itself is a link out of it.
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If a check fails.
+void test_etc_link_confined(const fs::path &test_root)
+{
+    // A link at an intermediate directory (etc itself) must not lead the
+    // copy, or any other target file, onto the host.
+    const fs::path etc_link_root = test_root / "fstab-etc-link";
+    const fs::path etc_outside = etc_link_root / "outside";
+    const fs::path etc_inside = etc_link_root / "rootfs" / etc_outside.relative_path();
+    fs::create_directories(etc_outside);
+    // The same path inside the rootfs: the link means that one, not the host one.
+    fs::create_directories(etc_inside);
+    std::ofstream(etc_outside / "fstab") << "host\n";
+    fs::create_symlink(etc_outside, etc_link_root / "rootfs" / "etc");
+    auto etc_linked = make_sysv_plan();
+    etc_linked.system.fstab_file = write_custom_fstab(etc_link_root / "custom-fstab").string();
+    require(run_plan(etc_link_root, etc_linked), "A build with an etc link in the rootfs works");
+    require(read_text(etc_outside / "fstab") == "host\n",
+            "The host fstab must stay untouched through the etc link");
+    require(!fs::exists(etc_outside / "hostname") && !fs::exists(etc_outside / "localtime"),
+            "Nothing may be written onto the host through the etc link");
+    require(read_text(etc_inside / "fstab") == read_text(etc_link_root / "custom-fstab"),
+            "The configured fstab should land inside the rootfs");
+    require(fs::is_regular_file(etc_inside / "hostname"),
+            "The other system files should land inside the rootfs too");
+}
+
 /// @brief Writes DHCP and static network files for both init systems.
 ///
 /// @param test_root Test scratch directory.
@@ -597,6 +626,7 @@ int main()
     test_sysv_system_files(temp_root);
     test_keymap_with_shell_syntax(temp_root);
     test_fstab_link_replaced(temp_root);
+    test_etc_link_confined(temp_root);
     test_network_modes(temp_root);
 
     fs::remove_all(temp_root);
