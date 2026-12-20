@@ -248,6 +248,7 @@ jobs:
           if ! ctest --test-dir build --output-on-failure --parallel "$(nproc)" \
               ${CTEST_EXCLUDE:+--exclude-regex "$CTEST_EXCLUDE"} 2>&1 | tee test.log; then
             grep -A 40 "tests FAILED" test.log | sed 's/^/::error::/' || true
+            tail -n 45 test.log | sed 's/^/::error::/' || true
             exit 1
           fi
 
