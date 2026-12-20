@@ -1,5 +1,7 @@
 #include "alfs/runner/DownloadContent.hpp"
 
+#include "alfs/runner/ArchiveIO.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -107,6 +109,26 @@ bool skip_construct(std::string_view text, std::string_view opening, std::string
     return true;
 }
 
+/// @brief Tells whether a text starts with the HTML doctype, `<!doctype html`.
+///
+/// @details Case is ignored, and one or more white space characters (spaces,
+/// tabs, line breaks) must separate the two words: `<!DOCTYPE  html>` and
+/// `<!DOCTYPE\nhtml>` count, `<!DOCTYPEhtml>` does not.
+///
+/// @param text Text to inspect.
+/// @return True when `<!doctype`, white space, and the name `html` (ended by
+///         `>`, `/`, white space, or the end of the text) start the text.
+/// @throws None.
+bool starts_with_html_doctype(std::string_view text)
+{
+    constexpr std::string_view kKeyword = "<!doctype";
+    if (!starts_with_ignoring_case(text, kKeyword))
+        return false;
+    const std::string_view after_keyword = text.substr(kKeyword.size());
+    const std::string_view name = skip_space(after_keyword);
+    return name.size() < after_keyword.size() && starts_with_name(name, {"html"}, ">/");
+}
+
 /// @brief Reads up to kHeadBytes from the start of a file.
 ///
 /// @param path File to read.
@@ -125,19 +147,12 @@ std::string read_head(const std::filesystem::path &path)
 }
 } // namespace
 
-bool is_archive_filename(std::string_view filename)
-{
-    static constexpr std::array<std::string_view, 7> kSuffixes = {
-        ".tar.xz", ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz", ".tar", ".zip"};
-    return std::ranges::any_of(kSuffixes, [filename](std::string_view suffix)
-                               { return ends_with_ignoring_case(filename, suffix); });
-}
-
 bool has_archive_signature(std::string_view head)
 {
     using namespace std::string_view_literals;
-    static constexpr std::array<std::string_view, 5> kMagics = {
-        "\xFD\x37\x7A\x58\x5A\x00"sv, "\x1F\x8B"sv, "BZh"sv, "\x28\xB5\x2F\xFD"sv, "PK\x03\x04"sv};
+    static constexpr std::array<std::string_view, 6> kMagics = {
+        "\xFD\x37\x7A\x58\x5A\x00"sv, "\x1F\x8B"sv, "BZh"sv,
+        "\x28\xB5\x2F\xFD"sv,         "LZIP"sv,     "PK\x03\x04"sv};
     if (std::ranges::any_of(kMagics,
                             [head](std::string_view magic) { return head.starts_with(magic); }))
         return true;
@@ -158,7 +173,8 @@ bool looks_like_html(std::string_view head)
         text = rest;
     }
     // The tag name must end there: `<html>`, `<html lang=...>`, but not `<htmlfoo`.
-    return starts_with_name(text, {"<!doctype html", "<html", "<head", "<body"}, ">/");
+    return starts_with_html_doctype(text) ||
+           starts_with_name(text, {"<html", "<head", "<body"}, ">/");
 }
 
 bool is_html_content_type(std::string_view content_type)
@@ -180,8 +196,8 @@ DownloadContentCheck check_downloaded_content(const std::filesystem::path &path,
                     .reason =
                         "server returned an HTML challenge or landing page instead of an archive"};
         return {.verdict = DownloadContentVerdict::NotArchive,
-                .reason = "the download is not an archive (no xz, gzip, bzip2, zstd, zip, or tar "
-                          "signature)"};
+                .reason = "the download is not an archive (no xz, gzip, bzip2, zstd, lzip, zip, or "
+                          "tar signature)"};
     }
     if (ends_with_ignoring_case(filename, ".html") || ends_with_ignoring_case(filename, ".htm"))
         return {};

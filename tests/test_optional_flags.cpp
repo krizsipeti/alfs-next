@@ -12,7 +12,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cassert>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -32,6 +31,8 @@
 
 namespace
 {
+using alfs::test::require;
+
 /// @brief Owns and removes an isolated temporary directory used by this test.
 struct TemporaryDirectory
 {
@@ -82,22 +83,24 @@ std::string capture_dry_run(alfs::runner::BuildOptions options, const alfs::core
 
 /// @brief Exercises optional flag loading, resolution, and offline executor rewriting.
 /// @return Zero when all assertions pass.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 int main()
 {
     using namespace alfs::core;
     const TemporaryDirectory temporary;
     const auto shipped = OptionalFlagRules::load_from_file(std::filesystem::path(ALFS_SOURCE_DIR) /
                                                            "rules" / "optional_flags.toml");
-    assert(std::ranges::any_of(shipped.required_dependencies(),
-                               [](const RequiredDependencyRule &rule)
-                               {
-                                   return rule.package == "blfs:libass" &&
-                                          rule.dependency == "harfbuzz" && !rule.reason.empty();
-                               }));
-    assert(std::ranges::any_of(
-        shipped.required_dependencies(), [](const RequiredDependencyRule &rule)
-        { return rule.package == "blfs:docbook-xsl" && rule.dependency == "libxml2"; }));
+    require(std::ranges::any_of(shipped.required_dependencies(),
+                                [](const RequiredDependencyRule &rule)
+                                {
+                                    return rule.package == "blfs:libass" &&
+                                           rule.dependency == "harfbuzz" && !rule.reason.empty();
+                                }),
+            "the shipped rules require harfbuzz for libass, with a reason");
+    require(std::ranges::any_of(
+                shipped.required_dependencies(), [](const RequiredDependencyRule &rule)
+                { return rule.package == "blfs:docbook-xsl" && rule.dependency == "libxml2"; }),
+            "the shipped rules require libxml2 for docbook-xsl");
 
     alfs::runner::BuildOptions optimization_options;
     optimization_options.cflags = "-O3 -pipe -march=native";
@@ -108,7 +111,8 @@ int main()
     openssl_node.node_id = "mlfs:ch-system-openssl";
     openssl_node.xml_id = "ch-system-openssl";
     openssl_node.context = ExecContext::ChrootRoot;
-    assert(!optimization_policy.apply(openssl_node).has_value());
+    require(!optimization_policy.apply(openssl_node).has_value(),
+            "a blacklisted package gets no optimization flags");
 
     {
         const auto incomplete_path = temporary.path / "incomplete-require.toml";
@@ -122,7 +126,7 @@ int main()
         {
             rejected = true;
         }
-        assert(rejected);
+        require(rejected, "a [[require]] rule without a dependency is rejected");
     }
     BuildPlan optional_plan;
     PackageNode main_node;
@@ -142,11 +146,13 @@ int main()
     optional_plan.execution_order = {main_node.node_id, pass_one.node_id};
     shipped.apply(optional_plan);
     const auto &rewritten = optional_plan.nodes.at("blfs:glib2").steps[0].commands[0];
-    assert(rewritten == "meson setup --prefix=/usr -Ddocumentation=false ..");
-    assert(optional_plan.nodes.at("blfs:glib2-pass1")
-               .steps[0]
-               .commands[0]
-               .find("-Ddocumentation=false") != std::string::npos);
+    require(rewritten == "meson setup --prefix=/usr -Ddocumentation=false ..",
+            "an absent optional package turns its configure flag off");
+    require(optional_plan.nodes.at("blfs:glib2-pass1")
+                    .steps[0]
+                    .commands[0]
+                    .find("-Ddocumentation=false") != std::string::npos,
+            "the pass of the same package gets the flag too");
 
     const auto custom_path = temporary.path / "custom.toml";
     {
@@ -168,9 +174,10 @@ int main()
     continuation_plan.execution_order = {continuation_node.node_id};
     custom.apply(continuation_plan);
     const auto &continued_command = continuation_plan.nodes.at("blfs:glib2").steps[0].commands[0];
-    assert(continued_command == "meson setup gi-build \\\n"
-                                "                --prefix=/usr \\\n"
-                                "                --buildtype=release -Ddocumentation=false");
+    require(continued_command == "meson setup gi-build \\\n"
+                                 "                --prefix=/usr \\\n"
+                                 "                --buildtype=release -Ddocumentation=false",
+            "the flag is added to the end of a continued command");
 
     BuildPlan missing_docgen_plan;
     for (const std::string package_id : {"blfs:glib2", "blfs:glib2-pass1"})
@@ -194,8 +201,10 @@ int main()
     for (const std::string package_id : {"blfs:glib2", "blfs:glib2-pass1"})
     {
         const auto &node = missing_docgen_plan.nodes.at(package_id);
-        assert(node.steps[0].commands[0].find("-Ddocumentation=false") != std::string::npos);
-        assert(node.steps[1].commands[0] == "meson configure -D documentation=false && ninja");
+        require(node.steps[0].commands[0].find("-Ddocumentation=false") != std::string::npos,
+                "an absent docs generator turns documentation off at setup");
+        require(node.steps[1].commands[0] == "meson configure -D documentation=false && ninja",
+                "a later meson configure switches documentation off too");
     }
 
     BuildPlan present_docgen_plan;
@@ -220,16 +229,18 @@ int main()
     custom.apply(present_docgen_plan);
     for (const std::string package_id : {"blfs:glib2", "blfs:glib2-pass1"})
     {
-        assert(present_docgen_plan.nodes.at(package_id).steps[1].commands[0] ==
-               "meson configure -D documentation=true && ninja");
+        require(present_docgen_plan.nodes.at(package_id).steps[1].commands[0] ==
+                    "meson configure -D documentation=true && ninja",
+                "a present docs generator keeps documentation on");
     }
 
     optional_plan.execution_order.emplace_back("blfs:gi-docgen");
     optional_plan.nodes.at("blfs:glib2").steps[0].commands[0] = "meson setup build";
     custom.apply(optional_plan);
-    assert(
+    require(
         optional_plan.nodes.at("blfs:glib2").steps[0].commands[0].find("-Ddocumentation=false") ==
-        std::string::npos);
+            std::string::npos,
+        "a planned optional package adds no flag");
 
     const auto cycle_rules = temporary.path / "cycle.toml";
     auto resolve_with_target = [&](const std::string &configure_target)
@@ -272,12 +283,16 @@ int main()
     };
     const auto primary_plan = resolve_with_target("primary");
     const auto &primary_commands = primary_plan.nodes.at("lfs:before-pass1").steps[0].commands;
-    assert(primary_commands[0].find("-Dcycle-test=true") != std::string::npos);
-    assert(primary_commands[1].find("-Dcycle-test=true") == std::string::npos);
+    require(primary_commands[0].find("-Dcycle-test=true") != std::string::npos,
+            "the primary target applies the rule to the first command only");
+    require(primary_commands[1].find("-Dcycle-test=true") == std::string::npos,
+            "the primary target leaves the later command alone");
     const auto all_plan = resolve_with_target("all");
     const auto &all_commands = all_plan.nodes.at("lfs:before-pass1").steps[0].commands;
-    assert(all_commands[0].find("-Dcycle-test=true") != std::string::npos);
-    assert(all_commands[1].find("-Dcycle-test=true") != std::string::npos);
+    require(all_commands[0].find("-Dcycle-test=true") != std::string::npos,
+            "the all target applies the rule to the first command");
+    require(all_commands[1].find("-Dcycle-test=true") != std::string::npos,
+            "the all target applies the rule to every command");
 
     BuildPlan executor_plan;
     executor_plan.host_requirements_book = "lfs";
@@ -321,35 +336,51 @@ int main()
     options.output_file = temporary.path / "rootfs.tar.zst";
     options.test_level = "all"; // only the offline flags here; test switches are tested elsewhere
     const std::string output = capture_dry_run(options, executor_plan);
-    assert(output.find("meson setup --wrap-mode=nodownload build --prefix=/usr") !=
-           std::string::npos);
-    assert(output.find("meson setup already --wrap-mode=default --wrap-mode=nodownload") ==
-           std::string::npos);
-    assert(output.find("meson configure -Dintrospection=enabled --wrap-mode=nodownload") ==
-           std::string::npos);
-    assert(output.find("cmake -DFETCHCONTENT_FULLY_DISCONNECTED=ON -B build -G Ninja") !=
-               std::string::npos ||
-           output.find("cmake -B build -G Ninja -DFETCHCONTENT_FULLY_DISCONNECTED=ON") !=
-               std::string::npos);
-    assert(output.find("cmake --build build -DFETCHCONTENT_FULLY_DISCONNECTED=ON") ==
-           std::string::npos);
-    assert(output.find("cmake_minimum_required -DFETCHCONTENT_FULLY_DISCONNECTED=ON") ==
-           std::string::npos);
-    assert(output.find("meson setup host-build --wrap-mode=nodownload") == std::string::npos);
+    require(output.find("meson setup --wrap-mode=nodownload build --prefix=/usr") !=
+                std::string::npos,
+            "meson setup gets --wrap-mode=nodownload");
+    require(output.find("meson setup already --wrap-mode=default --wrap-mode=nodownload") ==
+                std::string::npos,
+            "a meson setup that sets its own wrap mode is left alone");
+    require(output.find("meson configure -Dintrospection=enabled --wrap-mode=nodownload") ==
+                std::string::npos,
+            "meson configure gets no offline flag");
+    require(output.find("cmake -DFETCHCONTENT_FULLY_DISCONNECTED=ON -B build -G Ninja") !=
+                    std::string::npos ||
+                output.find("cmake -B build -G Ninja -DFETCHCONTENT_FULLY_DISCONNECTED=ON") !=
+                    std::string::npos,
+            "a configuring cmake call gets FETCHCONTENT_FULLY_DISCONNECTED");
+    require(output.find("cmake --build build -DFETCHCONTENT_FULLY_DISCONNECTED=ON") ==
+                std::string::npos,
+            "cmake --build gets no offline flag");
+    require(output.find("cmake_minimum_required -DFETCHCONTENT_FULLY_DISCONNECTED=ON") ==
+                std::string::npos,
+            "a word starting with cmake gets no offline flag");
+    require(output.find("meson setup host-build --wrap-mode=nodownload") == std::string::npos,
+            "a host-context meson setup gets no offline flag");
     // `cmake --preset` configures; script and workflow modes do not.
-    assert(output.find("cmake -DFETCHCONTENT_FULLY_DISCONNECTED=ON --preset release") !=
-           std::string::npos);
-    assert(output.find("-DFETCHCONTENT_FULLY_DISCONNECTED=ON -DMODE=x -P") == std::string::npos);
+    require(output.find("cmake -DFETCHCONTENT_FULLY_DISCONNECTED=ON --preset release") !=
+                std::string::npos,
+            "cmake --preset configures and gets the flag");
+    require(output.find("-DFETCHCONTENT_FULLY_DISCONNECTED=ON -DMODE=x -P") == std::string::npos,
+            "cmake -P runs a script and gets no flag");
     // Only commands run as commands get the flags: not `which cmake`, a bare
     // `cmake`, comments, quotes, or here-document bodies.
-    assert(output.find("which cmake && echo has-cmake") != std::string::npos);
-    assert(output.find("command -v cmake >/dev/null") != std::string::npos);
-    assert(output.find("# cmake -B commented") != std::string::npos);
-    assert(output.find("'meson setup quoted' \"cmake -B quoted\"") != std::string::npos);
-    assert(output.find("cmake -B in-heredoc\nmeson setup in-heredoc\n") != std::string::npos);
-    assert(output.find("CC=gcc cmake -DFETCHCONTENT_FULLY_DISCONNECTED=ON -B after-heredoc") !=
-           std::string::npos);
-    assert(output.find("-DFETCHCONTENT_FULLY_DISCONNECTED=ON --workflow") == std::string::npos);
+    require(output.find("which cmake && echo has-cmake") != std::string::npos,
+            "which cmake stays as written");
+    require(output.find("command -v cmake >/dev/null") != std::string::npos,
+            "command -v cmake stays as written");
+    require(output.find("# cmake -B commented") != std::string::npos,
+            "a commented cmake call stays as written");
+    require(output.find("'meson setup quoted' \"cmake -B quoted\"") != std::string::npos,
+            "quoted meson and cmake calls stay as written");
+    require(output.find("cmake -B in-heredoc\nmeson setup in-heredoc\n") != std::string::npos,
+            "a here-document body stays as written");
+    require(output.find("CC=gcc cmake -DFETCHCONTENT_FULLY_DISCONNECTED=ON -B after-heredoc") !=
+                std::string::npos,
+            "the cmake call after a here-document gets the flag");
+    require(output.find("-DFETCHCONTENT_FULLY_DISCONNECTED=ON --workflow") == std::string::npos,
+            "cmake --workflow gets no flag");
 
     // The shared mode rule, as the optional-flag rules see it.
     using alfs::core::find_cmake_configure_invocation;
@@ -360,24 +391,31 @@ int main()
           "cmake --help", "cmake --help-command add_library", "cmake -E make_directory d",
           "cmake -DX=1 -P s.cmake", "cmake \\\n  -E echo"})
     {
-        assert(!is_cmake_configure_call(call, 5));
-        assert(find_cmake_configure_invocation(call) == std::string_view::npos);
+        require(!is_cmake_configure_call(call, 5),
+                "a non-configuring cmake mode is no configure call");
+        require(find_cmake_configure_invocation(call) == std::string_view::npos,
+                "a non-configuring cmake mode has no configure invocation");
     }
     for (const std::string_view call :
          {"cmake ..", "cmake --preset default", "cmake -S . -B build -G Ninja",
           "cmake -B b; cmake --build b", "cmake -LAH ..", "cmake -DOPT=--build .."})
     {
-        assert(is_cmake_configure_call(call, 5));
-        assert(find_cmake_configure_invocation(call) == 0);
+        require(is_cmake_configure_call(call, 5), "a configuring cmake call is recognized");
+        require(find_cmake_configure_invocation(call) == 0,
+                "a configuring cmake call starts at the beginning");
     }
-    assert(find_cmake_configure_invocation("cmake --build b && cmake -B c") == 19);
+    require(find_cmake_configure_invocation("cmake --build b && cmake -B c") == 19,
+            "the configure call after cmake --build is found");
     for (const std::string_view call :
          {"which cmake && echo ok", "command -v cmake", "cmake", "cmake && make", "# cmake ..",
           "echo \"cmake ..\"", "cat << EOF\ncmake ..\nEOF"})
     {
-        assert(find_cmake_configure_invocation(call) == std::string_view::npos);
+        require(find_cmake_configure_invocation(call) == std::string_view::npos,
+                "which, command -v, a bare cmake, comments, quotes, and here-document bodies are "
+                "no configure call");
     }
-    assert(find_cmake_configure_invocation("CFLAGS=\"-O2 -g\" cmake ..") == 16);
+    require(find_cmake_configure_invocation("CFLAGS=\"-O2 -g\" cmake ..") == 16,
+            "the configure call after an assignment prefix is found");
 
     // A rule with cmake flags only: a ./configure in the same block (a bundled
     // library) neither blocks the cmake flags nor counts as the primary call.
@@ -400,8 +438,10 @@ int main()
         mixed_plan.execution_order = {mixed.node_id};
         OptionalFlagRules::load_from_file(cmake_only_path).apply(mixed_plan);
         const std::string &mixed_command = mixed_plan.nodes.at("blfs:mixed").steps[0].commands[0];
-        assert(mixed_command.find("-DWITH_DOCS=OFF") != std::string::npos);
-        assert(mixed_command.find("./configure --prefix=/usr)") != std::string::npos);
+        require(mixed_command.find("-DWITH_DOCS=OFF") != std::string::npos,
+                "a cmake-only rule applies to the cmake call");
+        require(mixed_command.find("./configure --prefix=/usr)") != std::string::npos,
+                "the bundled ./configure is left alone");
     }
 
     // Grouped pages: no single archive is unpacked for them, and their
@@ -429,10 +469,13 @@ int main()
         group_plan.nodes.emplace(group.node_id, group);
         group_plan.execution_order = {group.node_id};
         const std::string group_output = capture_dry_run(options, group_plan);
-        assert(group_output.find("[DRY-RUN EXTRACT]") == std::string::npos);
-        assert(group_output.find("wget") == std::string::npos);
-        assert(group_output.find("for _alfs_src in 'attica-6.1.tar.xz' 'kconfig-6.1.tar.xz'") !=
-               std::string::npos);
+        require(group_output.find("[DRY-RUN EXTRACT]") == std::string::npos,
+                "a grouped recipe is not extracted automatically");
+        require(group_output.find("wget") == std::string::npos,
+                "a grouped recipe downloads nothing");
+        require(group_output.find("for _alfs_src in 'attica-6.1.tar.xz' 'kconfig-6.1.tar.xz'") !=
+                    std::string::npos,
+                "the grouped recipe's loop names its archives");
     }
 
     {
@@ -475,18 +518,20 @@ int main()
         const alfs::parser::DependencyResolver resolver;
         const auto resolved_plan = resolver.resolve({base, xorg_env, libevdev}, config);
 
-        assert(resolved_plan.nodes.count("blfs:xorg-env") == 1);
+        require(resolved_plan.nodes.count("blfs:xorg-env") == 1,
+                "the [[require]] dependency is scheduled");
         const auto &order = resolved_plan.execution_order;
         const auto xorg_it = std::ranges::find(order, "blfs:xorg-env");
         const auto libevdev_it = std::ranges::find(order, "blfs:libevdev");
-        assert(xorg_it != order.end());
-        assert(libevdev_it != order.end());
-        assert(xorg_it < libevdev_it);
+        require(xorg_it != order.end(), "the required package is in the plan order");
+        require(libevdev_it != order.end(), "the requiring package is in the plan order");
+        require(xorg_it < libevdev_it, "the required package comes first");
 
         const auto &libevdev_node = resolved_plan.nodes.at("blfs:libevdev");
         const auto &resolved_dependencies = libevdev_node.resolved_dependencies;
-        assert(std::ranges::find(resolved_dependencies, "blfs:xorg-env") !=
-               resolved_dependencies.end());
+        require(std::ranges::find(resolved_dependencies, "blfs:xorg-env") !=
+                    resolved_dependencies.end(),
+                "the required package is a resolved dependency");
 
         const auto &resolved_xorg_env = resolved_plan.nodes.at("blfs:xorg-env");
         bool found_sudoers_write = false;
@@ -497,13 +542,14 @@ int main()
             {
                 if (step.commands[command_index].find("/etc/sudoers.d/") != std::string::npos)
                 {
-                    assert(command_index > 0);
-                    assert(step.commands[command_index - 1] == "mkdir -p /etc/sudoers.d");
+                    require(command_index > 0, "the sudoers write is not the first command");
+                    require(step.commands[command_index - 1] == "mkdir -p /etc/sudoers.d",
+                            "the sudoers directory is created before the write");
                     found_sudoers_write = true;
                 }
             }
         }
-        assert(found_sudoers_write);
+        require(found_sudoers_write, "xorg-env writes to /etc/sudoers.d");
 
         // Even when blfs:sudo is selected, blfs:xorg-env may run before it.
         alfs::core::PackageNode sudo_node;
@@ -517,7 +563,8 @@ int main()
         config.selected_packages.emplace_back("blfs:sudo");
         const auto plan_with_sudo = resolver.resolve({base, xorg_env, libevdev, sudo_node}, config);
         const auto &xorg_with_sudo = plan_with_sudo.nodes.at("blfs:xorg-env");
-        assert(xorg_with_sudo.steps.back().commands.front() == "mkdir -p /etc/sudoers.d");
+        require(xorg_with_sudo.steps.back().commands.front() == "mkdir -p /etc/sudoers.d",
+                "with sudo planned, the sudoers directory is created at the end of xorg-env");
     }
 
     {
@@ -595,11 +642,12 @@ int main()
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(exec_plan);
-            assert(success);
+            require(success, "a resumable package keeps its exports across steps");
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
+                require(entry.path().filename().string().find(".alfs-env-") == std::string::npos,
+                        "no env state file is left after the package");
             }
         }
 
@@ -640,11 +688,12 @@ int main()
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(exec_plan);
-            assert(success);
+            require(success, "a single-session package keeps its exports across steps");
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
+                require(entry.path().filename().string().find(".alfs-env-") == std::string::npos,
+                        "no env state file is left after the single-session package");
             }
         }
 
@@ -678,18 +727,22 @@ int main()
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(chroot_plan);
-            assert(success);
+            require(success, "a resumable chroot package builds");
 
             const std::ifstream in(args_log);
             std::ostringstream buffer;
             buffer << in.rdbuf();
             const std::string captured = buffer.str();
-            assert(captured.find("for _alfs_prof in /etc/profile.d/*.sh; do [ -r \"$_alfs_prof\" ] "
-                                 "&& . \"$_alfs_prof\"; done") != std::string::npos);
-            assert(captured.find("_alfs_env_state=") != std::string::npos);
-            assert(captured.find("while IFS= read -r _alfs_line") != std::string::npos);
-            assert(captured.find("echo step-one") != std::string::npos);
-            assert(captured.find("echo step-two") != std::string::npos);
+            require(
+                captured.find("for _alfs_prof in /etc/profile.d/*.sh; do [ -r \"$_alfs_prof\" ] "
+                              "&& . \"$_alfs_prof\"; done") != std::string::npos,
+                "chroot steps source the profile.d scripts");
+            require(captured.find("_alfs_env_state=") != std::string::npos,
+                    "resumable chroot steps save the env state");
+            require(captured.find("while IFS= read -r _alfs_line") != std::string::npos,
+                    "resumable chroot steps restore the env state");
+            require(captured.find("echo step-one") != std::string::npos, "the first step runs");
+            require(captured.find("echo step-two") != std::string::npos, "the second step runs");
         }
 
         // 2b (single-session): profile.d sourcing remains active, but no
@@ -722,18 +775,24 @@ int main()
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(chroot_plan);
-            assert(success);
+            require(success, "a single-session chroot package builds");
 
             const std::ifstream in(args_log);
             std::ostringstream buffer;
             buffer << in.rdbuf();
             const std::string captured = buffer.str();
-            assert(captured.find("for _alfs_prof in /etc/profile.d/*.sh; do [ -r \"$_alfs_prof\" ] "
-                                 "&& . \"$_alfs_prof\"; done") != std::string::npos);
-            assert(captured.find("_alfs_env_state=") == std::string::npos);
-            assert(captured.find("while IFS= read -r _alfs_line") == std::string::npos);
-            assert(captured.find("echo step-one") != std::string::npos);
-            assert(captured.find("echo step-two") != std::string::npos);
+            require(
+                captured.find("for _alfs_prof in /etc/profile.d/*.sh; do [ -r \"$_alfs_prof\" ] "
+                              "&& . \"$_alfs_prof\"; done") != std::string::npos,
+                "single-session chroot steps source the profile.d scripts");
+            require(captured.find("_alfs_env_state=") == std::string::npos,
+                    "a single session saves no env state");
+            require(captured.find("while IFS= read -r _alfs_line") == std::string::npos,
+                    "a single session restores no env state");
+            require(captured.find("echo step-one") != std::string::npos,
+                    "the first step runs in the single session");
+            require(captured.find("echo step-two") != std::string::npos,
+                    "the second step runs in the single session");
         }
 
         // Created only if an allow_failure step keeps running after `false`.
@@ -772,14 +831,16 @@ int main()
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(exec_plan);
-            assert(success);
+            require(success, "a resumable package with a failing allow_failure step builds");
             // The tolerated step stops at its first failure (regression: `|| true`
             // used to disable the subshell's `set -e`).
-            assert(!std::filesystem::exists(af_marker));
+            require(!std::filesystem::exists(af_marker),
+                    "the tolerated step stops at its first failure");
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
+                require(entry.path().filename().string().find(".alfs-env-") == std::string::npos,
+                        "no env state file is left after the tolerated failure");
             }
         }
 
@@ -815,14 +876,16 @@ int main()
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(exec_plan);
-            assert(success);
+            require(success, "a single-session package with a failing allow_failure step builds");
             // The tolerated step stops at its first failure (regression: `|| true`
             // used to disable the subshell's `set -e`).
-            assert(!std::filesystem::exists(af_marker));
+            require(!std::filesystem::exists(af_marker),
+                    "the tolerated step stops at its first failure in a single session");
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
+                require(entry.path().filename().string().find(".alfs-env-") == std::string::npos,
+                        "no env state file is left after the single-session tolerated failure");
             }
         }
 
@@ -874,15 +937,16 @@ int main()
             const auto elapsed = std::chrono::steady_clock::now() - started;
             stopper.join();
             alfs::runner::reset_build_control();
-            assert(!success);
-            assert(elapsed < std::chrono::seconds(10));
-            assert(!std::filesystem::exists(stop_marker));
+            require(!success, "a stop request fails the package");
+            require(elapsed < std::chrono::seconds(10), "the stop ends the running step quickly");
+            require(!std::filesystem::exists(stop_marker), "no step runs after the stop");
             // The interrupted unit must not be recorded as done, or --resume skips it.
             std::ifstream checkpoint_file(exec_options.log_dir / "build-state.json");
             const nlohmann::json checkpoint = nlohmann::json::parse(checkpoint_file);
             const nlohmann::json &package = checkpoint.at("packages").at(node.node_id);
-            assert(package.at("status") == "failed");
-            assert(package.at("units").at("stop:1").at("status") == "failed");
+            require(package.at("status") == "failed", "the stopped package is recorded as failed");
+            require(package.at("units").at("stop:1").at("status") == "failed",
+                    "the interrupted unit is recorded as failed");
         }
 
         // 2d: a failed resumable package keeps its env state file, so --resume
@@ -914,7 +978,7 @@ int main()
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(exec_plan);
-            assert(!success);
+            require(!success, "the failing resumable package fails");
 
             bool kept = false;
             for (const auto &entry : std::filesystem::directory_iterator(sources))
@@ -927,7 +991,7 @@ int main()
                     std::filesystem::remove(entry.path());
                 }
             }
-            assert(kept);
+            require(kept, "a failed resumable package keeps its env state file");
         }
 
         // 2d (single-session): a failed continuous package script also leaves no
@@ -959,11 +1023,12 @@ int main()
 
             alfs::runner::Executor executor(exec_options);
             const bool success = executor.execute_plan(exec_plan);
-            assert(!success);
+            require(!success, "the failing single-session package fails");
 
             for (const auto &entry : std::filesystem::directory_iterator(sources))
             {
-                assert(entry.path().filename().string().find(".alfs-env-") == std::string::npos);
+                require(entry.path().filename().string().find(".alfs-env-") == std::string::npos,
+                        "a failed single-session package leaves no env state file");
             }
         }
 

@@ -2,6 +2,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/JsonValues.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/BuildControl.hpp"
@@ -48,6 +49,10 @@ namespace
 {
 /// @brief Removes regular .la files from standard library directories except ImageMagick.
 ///
+/// @details Every lookup and removal is root-confined and descriptor-relative:
+/// a symbolic link a package planted on the way (usr/local -> /, for one) is
+/// resolved inside the target, so no host directory is walked or deleted.
+///
 /// @param rootfs Target root filesystem whose libraries are pruned.
 /// @return Number of removed Libtool archive files.
 /// @throws std::runtime_error If a directory cannot be traversed or a file removed.
@@ -55,49 +60,11 @@ std::size_t remove_obsolete_libtool_archives(const std::filesystem::path &rootfs
 {
     std::size_t removed_count = 0;
     for (const std::filesystem::path &library_directory :
-         {rootfs / "usr" / "lib", rootfs / "usr" / "local" / "lib"})
+         {std::filesystem::path("usr") / "lib", std::filesystem::path("usr") / "local" / "lib"})
     {
-        std::error_code status_error;
-        const std::filesystem::file_status directory_status =
-            std::filesystem::symlink_status(library_directory, status_error);
-        if (status_error == std::errc::no_such_file_or_directory)
-            continue;
-        if (status_error)
-            throw std::runtime_error("Unable to inspect library directory " +
-                                     library_directory.string() + ": " + status_error.message());
-        if (!std::filesystem::is_directory(directory_status))
-            continue;
-
-        std::filesystem::recursive_directory_iterator current(
-            library_directory, std::filesystem::directory_options::none, status_error);
-        if (status_error)
-            throw std::runtime_error("Unable to traverse library directory " +
-                                     library_directory.string() + ": " + status_error.message());
-        const std::filesystem::recursive_directory_iterator end;
-        while (current != end)
-        {
-            const std::filesystem::path entry_path = current->path();
-            const std::filesystem::file_status entry_status = current->symlink_status(status_error);
-            if (status_error)
-                throw std::runtime_error("Unable to inspect library file " + entry_path.string() +
-                                         ": " + status_error.message());
-
-            if (std::filesystem::is_regular_file(entry_status) && entry_path.extension() == ".la" &&
-                entry_path.string().find("ImageMagick") == std::string::npos)
-            {
-                std::filesystem::remove(entry_path, status_error);
-                if (status_error)
-                    throw std::runtime_error("Unable to remove obsolete Libtool archive " +
-                                             entry_path.string() + ": " + status_error.message());
-                ++removed_count;
-            }
-
-            current.increment(status_error);
-            if (status_error)
-                throw std::runtime_error("Unable to continue traversing library directory " +
-                                         library_directory.string() + ": " +
-                                         status_error.message());
-        }
+        removed_count += core::remove_regular_files_in_tree(
+            rootfs, library_directory, ".la", [](std::string_view path)
+            { return path.find("ImageMagick") != std::string_view::npos; });
     }
     return removed_count;
 }

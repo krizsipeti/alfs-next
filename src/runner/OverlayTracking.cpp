@@ -2,14 +2,15 @@
 
 #include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/Paths.hpp"
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/runner/PackageManifest.hpp"
+#include "alfs/runner/PendingFile.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
-#include <climits>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -256,13 +257,11 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
                              const std::filesystem::path &destination,
                              std::map<std::pair<dev_t, ino_t>, std::filesystem::path> &hard_links)
 {
-    const std::filesystem::path temporary = sibling_temporary_path(destination, ".alfs-merge-");
-    (void)::unlink(temporary.c_str());
+    PendingFile temporary(destination, ".alfs-merge-");
     const auto fail = [&](const std::string &what, int error = 0)
     {
         if (error == 0)
             error = errno;
-        (void)::unlink(temporary.c_str());
         throw std::runtime_error("Unable to " + what + " " + destination.string() + ": " +
                                  core::errno_text(error));
     };
@@ -272,10 +271,11 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
         const auto linked = hard_links.find({info.st_dev, info.st_ino});
         if (linked != hard_links.end())
         {
-            if (::link(linked->second.c_str(), temporary.c_str()) != 0)
+            temporary.release_path();
+            if (::link(linked->second.c_str(), temporary.path().c_str()) != 0)
                 fail("hard-link");
-            if (::rename(temporary.c_str(), destination.c_str()) != 0)
-                fail("install");
+            temporary.adopt_path();
+            temporary.commit();
             return;
         }
     }
@@ -284,21 +284,14 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
     {
         if ((info.st_mode & S_IRUSR) == 0)
             (void)::chmod(source.c_str(), (info.st_mode & 07777) | S_IRUSR);
-        const int input = ::open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (input < 0)
+        const core::FileDescriptor input(::open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+        if (!input)
             fail("read the captured copy of");
-        const int output =
-            ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (output < 0)
-        {
-            ::close(input);
-            fail("create");
-        }
         std::array<char, 1 << 16> buffer{};
         int copy_error = 0;
         for (;;)
         {
-            const ssize_t count = ::read(input, buffer.data(), buffer.size());
+            const ssize_t count = ::read(input.get(), buffer.data(), buffer.size());
             if (count == 0)
                 break;
             if (count < 0)
@@ -310,7 +303,7 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
             }
             for (ssize_t written = 0; written < count;)
             {
-                const ssize_t step = ::write(output, buffer.data() + written,
+                const ssize_t step = ::write(temporary.descriptor(), buffer.data() + written,
                                              static_cast<std::size_t>(count - written));
                 if (step < 0 && errno == EINTR)
                     continue;
@@ -324,10 +317,9 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
             if (copy_error != 0)
                 break;
         }
-        ::close(input);
         // The copy's errno (ENOSPC, EIO) is the one to report, not close()'s.
-        if (::close(output) != 0 && copy_error == 0)
-            copy_error = errno;
+        if (const int close_error = temporary.close(); copy_error == 0)
+            copy_error = close_error;
         if (copy_error != 0)
             fail("copy", copy_error);
     }
@@ -335,24 +327,31 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
     {
         std::error_code error;
         const std::filesystem::path target = std::filesystem::read_symlink(source, error);
-        if (error || ::symlink(target.c_str(), temporary.c_str()) != 0)
+        if (error)
+            fail("copy the symlink", error.value());
+        temporary.release_path();
+        if (::symlink(target.c_str(), temporary.path().c_str()) != 0)
             fail("copy the symlink");
+        temporary.adopt_path();
     }
     else if (S_ISFIFO(info.st_mode))
     {
-        if (::mkfifo(temporary.c_str(), info.st_mode & 07777) != 0)
+        temporary.release_path();
+        if (::mkfifo(temporary.path().c_str(), info.st_mode & 07777) != 0)
             fail("create the FIFO");
+        temporary.adopt_path();
     }
     else
     {
-        if (::mknod(temporary.c_str(), info.st_mode, info.st_rdev) != 0)
+        temporary.release_path();
+        if (::mknod(temporary.path().c_str(), info.st_mode, info.st_rdev) != 0)
             fail("create the device node");
+        temporary.adopt_path();
     }
     // Owner and mode first: chown clears set-user-ID bits and
     // security.capability, so attributes and the restored mode come after it.
-    apply_metadata(temporary, info, &source);
-    if (::rename(temporary.c_str(), destination.c_str()) != 0)
-        fail("install");
+    apply_metadata(temporary.path(), info, &source);
+    temporary.commit();
     if (info.st_nlink > 1)
         hard_links.emplace(std::make_pair(info.st_dev, info.st_ino), destination);
 }
@@ -784,13 +783,4 @@ void copy_extended_attributes(const std::filesystem::path &source,
     copy_attributes(source, destination);
 }
 
-std::filesystem::path sibling_temporary_path(const std::filesystem::path &destination,
-                                             std::string_view prefix)
-{
-    const std::string name = destination.filename().string();
-    if (prefix.size() + name.size() <= NAME_MAX)
-        return destination.parent_path() / (std::string(prefix) + name);
-    return destination.parent_path() /
-           (std::string(prefix) + "tmp-" + std::to_string(static_cast<long long>(::getpid())));
-}
 } // namespace alfs::runner

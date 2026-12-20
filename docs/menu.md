@@ -257,7 +257,9 @@ running, stopped, failed, or was interrupted (its process is gone without a
 exclusive lock on the rootfs (a `flock` on the rootfs directory itself, which
 the build steps cannot replace), so two builds never write the same rootfs; the
 pre-flight reports the holder's pid, read from `/proc/locks`.
-`deploy`, `image`, and `pack` take the same lock shared: they run together,
-but not while a build, `add`, or `remove` changes the rootfs.
+`deploy`, `image`, and `pack` take the same source-rootfs lock shared: they run
+together, but not while a build, `add`, or `remove` changes the rootfs. A
+`deploy` also takes an exclusive lock on its destination, so two deployments
+cannot modify the same target concurrently.
 
 The menu also edits the base profile, distribution name, target architecture,

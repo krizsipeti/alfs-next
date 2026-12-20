@@ -17,16 +17,32 @@ using ArtifactGroup = std::vector<const core::SourceArtifact *>;
 using ArtifactGroups = std::map<std::string, ArtifactGroup>;
 
 /// @brief Computes the hexadecimal digest of a file with OpenSSL.
+///
+/// @details Only a regular file is hashed (a symbolic link is followed to
+/// it). A directory, FIFO, socket, or device is refused rather than read, so
+/// the result never depends on what the standard library or the device makes
+/// of reading one: no data, or data without end.
+///
 /// @param path File to hash.
 /// @param algorithm `sha256` or `md5`, in any case.
 /// @return Lowercase hexadecimal digest.
-/// @throws std::runtime_error If the algorithm is unsupported or the file cannot be read.
+/// @throws std::runtime_error If the algorithm is unsupported, or the file cannot be
+///         opened, is not a regular file, or cannot be read.
 [[nodiscard]] std::string file_digest(const std::filesystem::path &path,
                                       std::string_view algorithm);
 
-/// @brief Tells whether an artifact file name is a safe single path component.
+/// @brief Tells whether an artifact file name is safe as a source file name: a single
+///        path component that is more than an archive suffix.
+///
+/// @details A name that is only an archive suffix (`.zip`, `.TAR.GZ`, see
+/// is_bare_archive_suffix()) has an empty archive_stem(), so its tree would be the
+/// sources directory itself: extracting an archive without a single top directory
+/// first empties that directory, the archive included, and a finished package
+/// removes its tree.
+///
 /// @param filename Name from the plan.
-/// @return False for an empty name, `.`, a name containing `..`, `/`, `\`, or a NUL byte.
+/// @return False for an empty name, `.`, a name containing `..`, `/`, `\`, or a NUL byte,
+///         and for a name that is only an archive suffix.
 /// @throws None.
 [[nodiscard]] bool is_safe_source_filename(std::string_view filename);
 

@@ -249,6 +249,7 @@ add_library(alfs_runner STATIC
     src/runner/PackageRemoval.cpp
     src/runner/TargetSystem.cpp
     src/runner/OverlayTracking.cpp
+    src/runner/PendingFile.cpp
     src/runner/HostTools.cpp
     src/runner/HostResources.cpp
     src/runner/BuildTreePlacement.cpp

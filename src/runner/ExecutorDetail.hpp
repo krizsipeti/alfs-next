@@ -63,10 +63,6 @@ void record_installed_package(const std::filesystem::path &rootfs, InstalledData
                               const std::vector<std::string> &explicit_install_packages,
                               bool preserve_timestamp);
 
-bool is_archive_filename(const std::string &filename);
-
-std::string archive_stem(const std::string &filename);
-
 /// @brief Quotes a string as one shell argument using single quotes.
 ///
 /// @param value Argument text to quote.
