@@ -9,7 +9,6 @@
 #include "alfs/tui/PlaceholderSettings.hpp"
 #include "alfs/tui/RevisionPicker.hpp"
 
-#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -19,12 +18,15 @@
 #include <string>
 #include <vector>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
 {
+using alfs::test::require;
+
 /// @brief Checks the Book Placeholders page list and how edited values are stored.
-/// @throws std::runtime_error If the temporary rules file cannot be parsed.
+/// @throws std::runtime_error If the temporary rules file cannot be parsed or a check fails.
 void test_placeholder_settings()
 {
     using namespace alfs::core;
@@ -60,42 +62,55 @@ void test_placeholder_settings()
     const std::vector<PlaceholderSetting> settings = list_placeholder_settings(
         packages, [](const PackageNode &node) { return node.node_id != "blfs:qemu"; }, rules,
         config);
-    assert(settings.size() == 3);
+    require(settings.size() == 3, "the page lists the three placeholders of the shown packages");
     // A password a package asks for is listed with its default.
-    assert(settings[1].key == "<new-password>" && settings[1].default_value == "alfs-default");
-    assert((settings[1].packages == std::vector<std::string>{"blfs:mariadb"}));
-    assert(settings[0].key == "<example.org>");
-    assert(settings[0].default_value == "example.hu" && !settings[0].configured);
-    assert(settings[0].effective_value() == "example.hu");
-    assert(settings[2].key == "<username>");
-    assert((settings[2].spellings == std::vector<std::string>{"<username>", "<LOGIN>"}));
-    assert((settings[2].packages ==
-            std::vector<std::string>{"blfs:cups", "blfs:postfix", "glfs:alsa-utils"}));
-    assert(!settings[2].default_value && settings[2].configured == "old");
-    assert(settings[2].effective_value() == "old");
-    assert(settings[2].description == "Login name");
+    require(settings[1].key == "<new-password>" && settings[1].default_value == "alfs-default",
+            "a password placeholder is listed with its default");
+    require(settings[1].packages == std::vector<std::string>{"blfs:mariadb"},
+            "the password placeholder names the package that asks for it");
+    require(settings[0].key == "<example.org>", "placeholders are sorted by key");
+    require(settings[0].default_value == "example.hu" && !settings[0].configured,
+            "an unconfigured placeholder shows its default");
+    require(settings[0].effective_value() == "example.hu",
+            "an unconfigured placeholder uses its default");
+    require(settings[2].key == "<username>", "the username placeholder comes last");
+    require(settings[2].spellings == std::vector<std::string>{"<username>", "<LOGIN>"},
+            "the username placeholder collects its spellings");
+    require(settings[2].packages ==
+                std::vector<std::string>{"blfs:cups", "blfs:postfix", "glfs:alsa-utils"},
+            "the username placeholder names every package that uses it");
+    require(!settings[2].default_value && settings[2].configured == "old",
+            "a configured placeholder without a default keeps its value");
+    require(settings[2].effective_value() == "old", "a configured placeholder uses its value");
+    require(settings[2].description == "Login name", "the placeholder keeps its description");
 
     // A value is stored under the key and replaces the one written under an alias.
     store_placeholder_value(config, rules, "<username>", BookSource::BLFS, "pkr");
-    assert((config.replaceables == std::map<std::string, std::string>{{"<username>", "pkr"}}));
+    require(config.replaceables == std::map<std::string, std::string>{{"<username>", "pkr"}},
+            "a value is stored under the key and replaces the one under an alias");
     // The default is not stored, an empty value overriding it is, another value is.
     store_placeholder_value(config, rules, "<example.org>", BookSource::BLFS, "example.hu");
-    assert(!config.replaceables.contains("<example.org>"));
+    require(!config.replaceables.contains("<example.org>"), "the default value is not stored");
     store_placeholder_value(config, rules, "<example.org>", BookSource::BLFS, "");
-    assert(config.replaceables.at("<example.org>").empty());
+    require(config.replaceables.at("<example.org>").empty(),
+            "an empty value overriding the default is stored");
     store_placeholder_value(config, rules, "<example.org>", BookSource::BLFS, "other.hu");
-    assert(config.replaceables.at("<example.org>") == "other.hu");
+    require(config.replaceables.at("<example.org>") == "other.hu",
+            "another value replaces the stored one");
     // Without a default an empty value removes the entry.
     store_placeholder_value(config, rules, "<username>", BookSource::BLFS, "");
-    assert(!config.replaceables.contains("<username>"));
+    require(!config.replaceables.contains("<username>"),
+            "without a default an empty value removes the entry");
     // A password: the default and an empty value are not stored, another one is.
     store_placeholder_value(config, rules, "<new-password>", BookSource::BLFS, "alfs-default");
     store_placeholder_value(config, rules, "<new-password>", BookSource::BLFS, "");
-    assert(!config.replaceables.contains("<new-password>"));
+    require(!config.replaceables.contains("<new-password>"),
+            "clearing a value back to its default removes the entry");
     store_placeholder_value(config, rules, "<new-password>", BookSource::BLFS, "s3cret");
-    assert(config.replaceables.at("<new-password>") == "s3cret");
+    require(config.replaceables.at("<new-password>") == "s3cret", "a password value is stored");
 }
 /// @brief Checks the firmware revision list: default, progress, releases, branches, and status.
+/// @throws std::runtime_error If a check fails.
 void test_firmware_picker()
 {
     using alfs::runner::FirmwareRef;
@@ -104,17 +119,22 @@ void test_firmware_picker()
     FirmwareRefState state;
     state.loading = true;
     auto entries = firmware_pick_entries(FirmwareRepo::LinuxFirmware, state);
-    assert(entries.size() == 3);
-    assert(entries[0].action == FirmwarePickAction::Store && entries[0].value.empty());
-    assert(entries[1].action == FirmwarePickAction::None);
-    assert(entries[2].action == FirmwarePickAction::Custom);
-    assert(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "").empty());
+    require(entries.size() == 3,
+            "while loading the list shows the default, progress and Custom rows");
+    require(entries[0].action == FirmwarePickAction::Store && entries[0].value.empty(),
+            "the first row stores the default revision");
+    require(entries[1].action == FirmwarePickAction::None, "the progress row does nothing");
+    require(entries[2].action == FirmwarePickAction::Custom,
+            "the last row asks for a custom value");
+    require(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "").empty(),
+            "while loading there is no revision status");
 
     state.loading = false;
     state.error = "offline";
     entries = firmware_pick_entries(FirmwareRepo::LinuxFirmware, state);
-    assert(entries[1].action == FirmwarePickAction::Retry &&
-           entries[1].row.find("offline") != std::string::npos);
+    require(entries[1].action == FirmwarePickAction::Retry &&
+                entries[1].row.find("offline") != std::string::npos,
+            "a failed fetch shows a retry row with the error");
 
     state.error.clear();
     const std::string hash(40, 'a');
@@ -124,19 +144,28 @@ void test_firmware_picker()
                                           {"other-tag", hash, true}};
     entries = firmware_pick_entries(FirmwareRepo::LinuxFirmware, state);
     // Newest release, the releases newest first, the branch, Custom value.
-    assert(entries.size() == 5);
-    assert(entries[0].row.find("now 20261124") != std::string::npos);
-    assert(entries[1].value == "20261124" && entries[2].value == "20250101");
-    assert(entries[3].value == "main" && entries[3].row.find("branch") != std::string::npos);
-    assert(entries[4].action == FirmwarePickAction::Custom);
-    assert(initial_firmware_pick(entries, "") == 0);
-    assert(initial_firmware_pick(entries, "20250101") == 2);
-    assert(initial_firmware_pick(entries, "other-tag") == 4);
-    assert(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "") == "→ 20261124");
-    assert(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "main") == "branch");
-    assert(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, std::string(40, 'b')) ==
-           "commit");
-    assert(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "nope").starts_with("⚠"));
+    require(entries.size() == 5,
+            "the list shows the newest release, the releases, the branch and Custom");
+    require(entries[0].row.find("now 20261124") != std::string::npos,
+            "the default row names the newest release");
+    require(entries[1].value == "20261124" && entries[2].value == "20250101",
+            "releases are listed newest first");
+    require(entries[3].value == "main" && entries[3].row.find("branch") != std::string::npos,
+            "the branch is listed and marked as one");
+    require(entries[4].action == FirmwarePickAction::Custom, "the Custom row comes last");
+    require(initial_firmware_pick(entries, "") == 0, "no revision selects the default row");
+    require(initial_firmware_pick(entries, "20250101") == 2, "a known release selects its row");
+    require(initial_firmware_pick(entries, "other-tag") == 4,
+            "an unknown revision selects the Custom row");
+    require(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "") == "→ 20261124",
+            "the default revision shows the newest release");
+    require(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "main") == "branch",
+            "a branch name shows as a branch");
+    require(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, std::string(40, 'b')) ==
+                "commit",
+            "a full commit hash shows as a commit");
+    require(firmware_revision_status(FirmwareRepo::LinuxFirmware, state, "nope").starts_with("⚠"),
+            "an unknown revision shows a warning");
 }
 
 /// @brief Checks the single base-book tab and its LFS <-> MLFS reload.
@@ -144,7 +173,7 @@ void test_firmware_picker()
 /// @details The first tab lists whichever base book the package list holds;
 /// replacing the list contents and calling reload_packages switches it while
 /// keeping explicit BLFS selections. An absent base book still names the tab.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_base_book_tab()
 {
     using alfs::core::BookSource;
@@ -164,29 +193,37 @@ void test_base_book_tab()
     std::vector<PackageNode> packages = {make("lfs:gcc", BookSource::LFS),
                                          make("blfs:wget", BookSource::BLFS)};
     PackageBrowserState state(packages, {"blfs:wget", "lfs:gcc"}, false, false);
-    assert(state.book_name(0) == "LFS" && state.book_source(0) == BookSource::LFS);
-    assert(state.book_tab_labels[0] == "1:LFS" && state.book_tab_labels[1] == "2:BLFS(1)");
-    assert(state.book_name(1) == "BLFS" && state.book_name(4) == "CUSTOM");
-    assert(state.book_name(5) == "UNKNOWN");
+    require(state.book_name(0) == "LFS" && state.book_source(0) == BookSource::LFS,
+            "the first book tab is the LFS base book");
+    require(state.book_tab_labels[0] == "1:LFS" && state.book_tab_labels[1] == "2:BLFS(1)",
+            "book tabs are numbered and show selection counts");
+    require(state.book_name(1) == "BLFS" && state.book_name(4) == "CUSTOM",
+            "the BLFS and Custom tabs have their names");
+    require(state.book_name(5) == "UNKNOWN", "an unknown book index has a placeholder name");
 
     packages[0] = make("mlfs:gcc", BookSource::MLFS);
     state.reload_packages(BookSource::MLFS);
-    assert(state.book_name(0) == "MLFS" && state.book_tab_labels[0] == "1:MLFS");
-    assert(state.is_explicitly_selected("blfs:wget"));
-    assert(state.package_trees[0].children.size() == 1);
-    assert(state.package_trees[0].children[0].package_indexes.size() == 1);
+    require(state.book_name(0) == "MLFS" && state.book_tab_labels[0] == "1:MLFS",
+            "reloading with MLFS renames the base book tab");
+    require(state.is_explicitly_selected("blfs:wget"), "reloading keeps the explicit selection");
+    require(state.package_trees[0].children.size() == 1, "the reloaded base book has one folder");
+    require(state.package_trees[0].children[0].package_indexes.size() == 1,
+            "the reloaded folder lists the MLFS package");
 
     packages.erase(packages.begin());
     state.reload_packages(BookSource::MLFS);
-    assert(state.book_name(0) == "MLFS" && state.package_trees[0].children.empty());
+    require(state.book_name(0) == "MLFS" && state.package_trees[0].children.empty(),
+            "a base book without packages has no folders");
 
     const std::vector<PackageNode> mlfs_only = {make("mlfs:glibc", BookSource::MLFS)};
     const PackageBrowserState mlfs_state(mlfs_only, {}, false, false);
-    assert(mlfs_state.book_source(0) == BookSource::MLFS);
+    require(mlfs_state.book_source(0) == BookSource::MLFS,
+            "an MLFS-only package set makes MLFS the base book");
 }
 
 /// @brief Checks the revision picker's type list and its filtered, paged lists.
 /// @throws std::invalid_argument If a book source is unknown.
+/// @throws std::runtime_error If a check fails.
 void test_revision_picker()
 {
     using namespace alfs::tui;
@@ -197,8 +234,10 @@ void test_revision_picker()
     // Without a checkout only the empty value and a typed value are offered.
     const std::vector<RevisionTypeEntry> offline =
         revision_type_entries(RevisionCatalog{}, *mlfs, "multilib branch", "multilib");
-    assert(offline.size() == 2 && offline[0].action == RevisionAction::ConfiguredBranch);
-    assert(offline[1].action == RevisionAction::Custom);
+    require(offline.size() == 2 && offline[0].action == RevisionAction::ConfiguredBranch,
+            "without a checkout the list offers the configured branch first");
+    require(offline[1].action == RevisionAction::Custom,
+            "without a checkout the only other row asks for a typed value");
 
     RevisionCatalog catalog;
     catalog.checkout = true;
@@ -210,25 +249,33 @@ void test_revision_picker()
                     {"ml-13.1", std::string(40, 'e'), "2026-09-01", ""}};
     const std::vector<RevisionTypeEntry> types =
         revision_type_entries(catalog, *mlfs, "multilib branch", "multilib");
-    assert(types[1].value == std::string(12, 'a'));
-    assert(types[2].value == "ml-13.1" && types[3].value == "multilib");
-    assert(types[4].row.value == "Branch... (1)" && types[5].row.value == "Tag... (1)");
-    assert(types.back().action == RevisionAction::Fetch);
-    assert(format_revision_types(types).size() == types.size());
-    assert(initial_revision_type(types, "") == 0 && initial_revision_type(types, "ml-13.1") == 2);
-    assert(types.at(static_cast<std::size_t>(initial_revision_type(types, "other"))).action ==
-           RevisionAction::Custom);
+    require(types[1].value == std::string(12, 'a'),
+            "the checked-out commit follows the default row");
+    require(types[2].value == "ml-13.1" && types[3].value == "multilib",
+            "the newest release tag and the configured branch follow");
+    require(types[4].row.value == "Branch... (1)" && types[5].row.value == "Tag... (1)",
+            "the branch and tag rows count the remaining refs");
+    require(types.back().action == RevisionAction::Fetch, "the last row fetches the remote lists");
+    require(format_revision_types(types).size() == types.size(),
+            "every revision type gets a formatted row");
+    require(initial_revision_type(types, "") == 0 && initial_revision_type(types, "ml-13.1") == 2,
+            "the default and a known tag select their rows");
+    require(types.at(static_cast<std::size_t>(initial_revision_type(types, "other"))).action ==
+                RevisionAction::Custom,
+            "an unknown revision selects the Custom row");
 
     RevisionList tags;
     tags.kind = RevisionRefKind::Tag;
     tags.refs = catalog.tags;
     rebuild_revision_list(tags, *mlfs);
-    assert(tags.shown.size() == 1 && tags.actions.back().kind == RevisionRowKind::ShowAll);
+    require(tags.shown.size() == 1 && tags.actions.back().kind == RevisionRowKind::ShowAll,
+            "the tag list starts with one tag and a Show all row");
     tags.show_all = true;
     tags.filter = "RC1";
     rebuild_revision_list(tags, *mlfs);
-    assert(tags.shown.size() == 1 && tags.shown[0].name == "ml-12.0rc1");
-    assert(tags.actions.size() == 1);
+    require(tags.shown.size() == 1 && tags.shown[0].name == "ml-12.0rc1",
+            "the filter matches tags without case");
+    require(tags.actions.size() == 1, "a filtered full list shows only the matching row");
 
     RevisionList commits;
     commits.kind = RevisionRefKind::Commit;
@@ -238,20 +285,25 @@ void test_revision_picker()
                                 "Change " + std::to_string(index)});
     }
     rebuild_revision_list(commits, *mlfs);
-    assert(commits.shown.size() == alfs::parser::kRevisionPageSize);
-    assert(commits.actions.back().kind == RevisionRowKind::ShowMore);
-    assert(commits.rows[0].find("Change 0") != std::string::npos);
-    assert(revision_pin_value(RevisionRefKind::Commit, commits.shown[0]) == std::string(12, 'f'));
+    require(commits.shown.size() == alfs::parser::kRevisionPageSize,
+            "the commit list shows one page");
+    require(commits.actions.back().kind == RevisionRowKind::ShowMore,
+            "a full commit page ends with Show more");
+    require(commits.rows[0].find("Change 0") != std::string::npos,
+            "commit rows show the commit subject");
+    require(revision_pin_value(RevisionRefKind::Commit, commits.shown[0]) == std::string(12, 'f'),
+            "a commit is pinned by its short hash");
     commits.limit += alfs::parser::kRevisionPageSize;
     rebuild_revision_list(commits, *mlfs);
-    assert(commits.shown.size() == 60 && commits.actions.back().kind == RevisionRowKind::Ref);
+    require(commits.shown.size() == 60 && commits.actions.back().kind == RevisionRowKind::Ref,
+            "Show more adds another page");
 }
 } // namespace
 
 /// @brief Verifies package browser tree, filtering, selection, and closure behavior.
 ///
 /// @return Zero when all browser-state assertions pass.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 int main()
 {
     using namespace alfs::core;
@@ -270,12 +322,15 @@ int main()
     for (const auto &[profile, expected] : profile_cases)
     {
         const ProfileComponents decomposed = decompose_profile(profile);
-        assert(decomposed.base_system == expected.base_system);
-        assert(decomposed.book_focus == expected.book_focus);
-        assert(compose_profile(decomposed.base_system, decomposed.book_focus) == profile);
+        require(decomposed.base_system == expected.base_system,
+                "the profile splits into its base system");
+        require(decomposed.book_focus == expected.book_focus,
+                "the profile splits into its book focus");
+        require(compose_profile(decomposed.base_system, decomposed.book_focus) == profile,
+                "the profile parts compose back into the profile");
     }
-    assert(compose_profile("lfs", "glfs") == "glfs");
-    assert(compose_profile("mlfs", "glfs") == "glfs");
+    require(compose_profile("lfs", "glfs") == "glfs", "GLFS on an LFS base composes to glfs");
+    require(compose_profile("mlfs", "glfs") == "glfs", "GLFS on an MLFS base composes to glfs");
 
     PackageNode base;
     base.node_id = "lfs:gcc";
@@ -333,96 +388,130 @@ int main()
     const std::vector<PackageNode> packages = {base, app, required, recommended, optional};
 
     PackageBrowserState state(packages, {"blfs:app"}, false, false);
-    assert(state.is_explicitly_selected("blfs:app"));
-    assert(state.is_implied("blfs:required"));
-    assert(!state.is_implied("blfs:recommended"));
-    assert(!state.is_implied("blfs:optional"));
-    assert((state.dependency_paths_to("blfs:required") ==
-            std::vector<std::vector<std::string>>{{"blfs:app", "blfs:required"}}));
-    assert(state.dependency_paths_to("blfs:recommended").empty());
-    assert(state.selected_estimated_sbu() == 13.0);
-    assert(state.selected_estimated_disk_mb() == 1084.0);
-    assert(state.required_by_roots("blfs:required") == std::vector<std::string>{"blfs:app"});
+    require(state.is_explicitly_selected("blfs:app"),
+            "the selected package is explicitly selected");
+    require(state.is_implied("blfs:required"), "a required dependency is implied");
+    require(!state.is_implied("blfs:recommended"),
+            "a recommended dependency is not implied by default");
+    require(!state.is_implied("blfs:optional"), "an optional dependency is not implied by default");
+    require(state.dependency_paths_to("blfs:required") ==
+                std::vector<std::vector<std::string>>{{"blfs:app", "blfs:required"}},
+            "the required dependency path starts at the selection");
+    require(state.dependency_paths_to("blfs:recommended").empty(),
+            "a recommended dependency has no path by default");
+    require(state.selected_estimated_sbu() == 13.0,
+            "the SBU estimate counts the selection and its required dependency");
+    require(state.selected_estimated_disk_mb() == 1084.0,
+            "the disk estimate counts the selection and its required dependency");
+    require(state.required_by_roots("blfs:required") == std::vector<std::string>{"blfs:app"},
+            "the required dependency names the selection that needs it");
 
     state.set_include_recommended(true);
-    assert(state.is_implied("blfs:recommended"));
-    assert(!state.is_implied("blfs:optional"));
-    assert(
-        (state.dependency_paths_to("blfs:recommended") ==
-         std::vector<std::vector<std::string>>{{"blfs:app", "blfs:required", "blfs:recommended"}}));
-    assert(state.dependency_paths_to("blfs:optional").empty());
-    assert(state.selected_estimated_sbu() == 17.0);
-    assert(state.selected_estimated_disk_mb() == 1144.0);
+    require(state.is_implied("blfs:recommended"),
+            "including recommended dependencies implies them");
+    require(!state.is_implied("blfs:optional"),
+            "including recommended dependencies does not imply optional ones");
+    require(state.dependency_paths_to("blfs:recommended") ==
+                std::vector<std::vector<std::string>>{
+                    {"blfs:app", "blfs:required", "blfs:recommended"}},
+            "the recommended dependency path goes through the required one");
+    require(state.dependency_paths_to("blfs:optional").empty(),
+            "an optional dependency still has no path");
+    require(state.selected_estimated_sbu() == 17.0,
+            "the SBU estimate adds the recommended dependency");
+    require(state.selected_estimated_disk_mb() == 1144.0,
+            "the disk estimate adds the recommended dependency");
     state.set_include_optional(true);
-    assert(state.is_implied("blfs:optional"));
-    assert((state.dependency_paths_to("blfs:optional") ==
-            std::vector<std::vector<std::string>>{
-                {"blfs:app", "blfs:required", "blfs:recommended", "blfs:optional"}}));
-    assert(state.selected_estimated_sbu() == 25.0);
-    assert(state.selected_estimated_disk_mb() == 1224.0);
+    require(state.is_implied("blfs:optional"), "including optional dependencies implies them");
+    require(state.dependency_paths_to("blfs:optional") ==
+                std::vector<std::vector<std::string>>{
+                    {"blfs:app", "blfs:required", "blfs:recommended", "blfs:optional"}},
+            "the optional dependency path goes through the recommended one");
+    require(state.selected_estimated_sbu() == 25.0,
+            "the SBU estimate adds the optional dependency");
+    require(state.selected_estimated_disk_mb() == 1224.0,
+            "the disk estimate adds the optional dependency");
     state.set_include_optional(false);
-    assert(state.selected_estimated_sbu() == 17.0);
-    assert(state.selected_estimated_disk_mb() == 1144.0);
+    require(state.selected_estimated_sbu() == 17.0,
+            "dropping optional dependencies lowers the SBU estimate");
+    require(state.selected_estimated_disk_mb() == 1144.0,
+            "dropping optional dependencies lowers the disk estimate");
     state.set_include_recommended(false);
-    assert(state.selected_estimated_sbu() == 13.0);
-    assert(state.selected_estimated_disk_mb() == 1084.0);
-    assert(state.dependency_paths_to("blfs:optional").empty());
+    require(state.selected_estimated_sbu() == 13.0,
+            "dropping recommended dependencies lowers the SBU estimate");
+    require(state.selected_estimated_disk_mb() == 1084.0,
+            "dropping recommended dependencies lowers the disk estimate");
+    require(state.dependency_paths_to("blfs:optional").empty(),
+            "dropping recommended dependencies removes the optional path");
 
-    assert(!state.toggle_package(base));
-    assert(state.toggle_package(app));
-    assert(!state.is_explicitly_selected("blfs:app"));
-    assert(state.selected_estimated_sbu() == 10.0);
-    assert(state.selected_estimated_disk_mb() == 1024.0);
-    assert(state.toggle_package(app));
-    assert(state.selected_estimated_sbu() == 13.0);
-    assert(state.selected_estimated_disk_mb() == 1084.0);
+    require(!state.toggle_package(base), "a base book package cannot be toggled");
+    require(state.toggle_package(app), "a BLFS package can be toggled");
+    require(!state.is_explicitly_selected("blfs:app"), "toggling clears the explicit selection");
+    require(state.selected_estimated_sbu() == 10.0,
+            "without a selection the SBU estimate counts the base book only");
+    require(state.selected_estimated_disk_mb() == 1024.0,
+            "without a selection the disk estimate counts the base book only");
+    require(state.toggle_package(app), "the package can be toggled back");
+    require(state.selected_estimated_sbu() == 13.0, "toggling back restores the SBU estimate");
+    require(state.selected_estimated_disk_mb() == 1084.0,
+            "toggling back restores the disk estimate");
 
-    assert(state.package_trees[1].children[0].title == "Desktop");
+    require(state.package_trees[1].children[0].title == "Desktop",
+            "the BLFS tree starts with the Desktop folder");
     state.selected_indexes[1] = 0;
-    assert(state.open_selected_folder(1));
-    assert(state.breadcrumb(1) == "Desktop");
+    require(state.open_selected_folder(1), "the selected folder opens");
+    require(state.breadcrumb(1) == "Desktop", "the breadcrumb names the opened folder");
     state.set_search_query("Required");
-    assert(!state.navigation_stacks[1].empty());
+    require(!state.navigation_stacks[1].empty(), "a search keeps the folder navigation");
     state.clear_search();
-    assert(state.breadcrumb(1) == "Desktop");
+    require(state.breadcrumb(1) == "Desktop", "clearing the search restores the breadcrumb");
     state.navigate_up(1);
-    assert(state.navigation_stacks[1].empty());
+    require(state.navigation_stacks[1].empty(), "navigating up returns to the top");
 
     PackageBrowserState bulk_state(packages, {}, false, false);
     bulk_state.selected_indexes[1] = 0;
-    assert(bulk_state.set_folder_selected(1, true) == 4);
-    assert(bulk_state.selected_set.size() == 4);
-    assert(!bulk_state.selected_set.contains("lfs:gcc"));
-    assert(bulk_state.set_folder_selected(1, false) == 4);
-    assert(bulk_state.selected_set.empty());
-    assert(bulk_state.set_folder_selected(1, false) == 0);
+    require(bulk_state.set_folder_selected(1, true) == 4,
+            "selecting a folder selects its four packages");
+    require(bulk_state.selected_set.size() == 4, "the folder selection holds the four packages");
+    require(!bulk_state.selected_set.contains("lfs:gcc"),
+            "a folder selection leaves the base book alone");
+    require(bulk_state.set_folder_selected(1, false) == 4,
+            "clearing a folder removes its four packages");
+    require(bulk_state.selected_set.empty(), "the folder selection is empty again");
+    require(bulk_state.set_folder_selected(1, false) == 0,
+            "clearing an empty folder changes nothing");
 
     bulk_state.selected_indexes[0] = 0;
-    assert(bulk_state.set_folder_selected(0, true) == 0);
-    assert(!bulk_state.selected_set.contains("lfs:gcc"));
+    require(bulk_state.set_folder_selected(0, true) == 0, "base book folders cannot be selected");
+    require(!bulk_state.selected_set.contains("lfs:gcc"), "base book packages stay unselected");
     bulk_state.set_search_query("Example App");
-    assert(bulk_state.set_folder_selected(1, true) == 0);
+    require(bulk_state.set_folder_selected(1, true) == 0,
+            "a folder cannot be selected while searching");
     bulk_state.clear_search();
     bulk_state.show_selected_only = true;
     bulk_state.rebuild_lists();
-    assert(bulk_state.set_folder_selected(1, true) == 0);
+    require(bulk_state.set_folder_selected(1, true) == 0,
+            "a folder cannot be selected while only selected packages show");
 
     PackageBrowserState jump_state(packages, {"blfs:app"}, false, false);
     jump_state.set_search_query("Required");
     jump_state.show_selected_only = true;
     jump_state.rebuild_lists();
-    assert(jump_state.jump_to_package(1, 2));
-    assert(jump_state.search_query.empty());
-    assert(!jump_state.show_selected_only);
-    assert(jump_state.breadcrumb(1) == "Desktop / Applications / Support");
+    require(jump_state.jump_to_package(1, 2), "jumping to a package finds it");
+    require(jump_state.search_query.empty(), "jumping clears the search");
+    require(!jump_state.show_selected_only, "jumping shows all packages again");
+    require(jump_state.breadcrumb(1) == "Desktop / Applications / Support",
+            "jumping opens the package's folder");
     const int jumped_index = jump_state.selected_indexes[1];
-    assert(jumped_index >= 0);
-    assert(jump_state.menu_entries[1][static_cast<std::size_t>(jumped_index)].package_index == 2);
+    require(jumped_index >= 0, "jumping selects a row");
+    require(jump_state.menu_entries[1][static_cast<std::size_t>(jumped_index)].package_index == 2,
+            "the selected row is the package");
     jump_state.clear_search();
-    assert(jump_state.breadcrumb(1) == "Desktop / Applications / Support");
+    require(jump_state.breadcrumb(1) == "Desktop / Applications / Support",
+            "clearing the search keeps the jumped-to folder");
 
     state.set_search_query("library");
-    assert(!state.display_labels[1].empty());
+    require(!state.display_labels[1].empty(), "a search lists matching packages");
     state.clear_search();
     state.show_selected_only = true;
     state.rebuild_lists();
@@ -437,7 +526,7 @@ int main()
                 has_unselected = true;
         }
     }
-    assert(!has_unselected);
+    require(!has_unselected, "only selected or implied packages show");
 
     PackageNode mail_client;
     mail_client.node_id = "blfs:mail-client";
@@ -455,16 +544,18 @@ int main()
     exim.book = BookSource::BLFS;
     const std::vector<PackageNode> mail_packages = {mail_client, postfix, exim};
     PackageBrowserState mail_state(mail_packages, {"blfs:mail-client"}, false, false, "exim");
-    assert(mail_state.is_implied("blfs:exim"));
-    assert(!mail_state.is_implied("blfs:postfix"));
-    assert((mail_state.dependency_paths_to("blfs:exim") ==
-            std::vector<std::vector<std::string>>{{"blfs:mail-client", "blfs:exim"}}));
+    require(mail_state.is_implied("blfs:exim"), "the chosen MTA is implied");
+    require(!mail_state.is_implied("blfs:postfix"), "another MTA is not implied");
+    require(mail_state.dependency_paths_to("blfs:exim") ==
+                std::vector<std::vector<std::string>>{{"blfs:mail-client", "blfs:exim"}},
+            "the chosen MTA path starts at the mail client");
     mail_state.set_mta("postfix");
-    assert(mail_state.is_implied("blfs:postfix"));
-    assert(!mail_state.is_implied("blfs:exim"));
+    require(mail_state.is_implied("blfs:postfix"), "switching the MTA implies the new one");
+    require(!mail_state.is_implied("blfs:exim"), "switching the MTA drops the old one");
     mail_state.set_mta("");
-    assert(!mail_state.is_implied("blfs:postfix"));
-    assert(mail_state.dependency_paths_to("blfs:postfix").empty());
+    require(!mail_state.is_implied("blfs:postfix"), "no MTA implies none");
+    require(mail_state.dependency_paths_to("blfs:postfix").empty(),
+            "no MTA leaves no path to an MTA");
 
     // Regression test: selected_indexes stays aligned with menu_entries across
     // multi-entry folder transitions and search clearing.
@@ -489,27 +580,36 @@ int main()
     const std::vector<PackageNode> nav_packages = {folder_a_pkg, folder_b_pkg1, folder_b_pkg2};
     PackageBrowserState nav_state(nav_packages, {}, false, false);
     const size_t blfs_book = 1;
-    assert(nav_state.menu_entries[blfs_book].size() == 2);
-    assert(nav_state.menu_entries[blfs_book][0].submenu->title == "Folder A");
-    assert(nav_state.menu_entries[blfs_book][1].submenu->title == "Folder B");
+    require(nav_state.menu_entries[blfs_book].size() == 2, "the BLFS book lists its two folders");
+    require(nav_state.menu_entries[blfs_book][0].submenu->title == "Folder A",
+            "the first folder comes first");
+    require(nav_state.menu_entries[blfs_book][1].submenu->title == "Folder B",
+            "the second folder comes second");
 
     nav_state.selected_indexes[blfs_book] = 1;
     nav_state.open_selected_folder(blfs_book);
-    assert(nav_state.selected_indexes[blfs_book] == 0);
-    assert(nav_state.menu_entries[blfs_book][0].is_back);
-    assert(nav_state.menu_entries[blfs_book].size() == 3);
+    require(nav_state.selected_indexes[blfs_book] == 0, "opening a folder selects its first row");
+    require(nav_state.menu_entries[blfs_book][0].is_back,
+            "an opened folder starts with a back row");
+    require(nav_state.menu_entries[blfs_book].size() == 3,
+            "the opened folder lists the back row and its two packages");
 
     nav_state.selected_indexes[blfs_book] = 2;
     nav_state.navigate_up(blfs_book);
-    assert(nav_state.selected_indexes[blfs_book] == 1);
-    assert(nav_state.menu_entries[blfs_book][1].is_submenu);
-    assert(nav_state.menu_entries[blfs_book][1].submenu->title == "Folder B");
+    require(nav_state.selected_indexes[blfs_book] == 1,
+            "navigating up selects the folder just left");
+    require(nav_state.menu_entries[blfs_book][1].is_submenu,
+            "the folder just left is listed as a folder");
+    require(nav_state.menu_entries[blfs_book][1].submenu->title == "Folder B",
+            "the folder just left is the second one");
 
     const std::string saved_breadcrumb = nav_state.breadcrumb(blfs_book);
     nav_state.set_search_query("Package B2");
     nav_state.clear_search();
-    assert(nav_state.breadcrumb(blfs_book) == saved_breadcrumb);
-    assert(nav_state.selected_indexes[blfs_book] == 1);
+    require(nav_state.breadcrumb(blfs_book) == saved_breadcrumb,
+            "clearing a search restores the breadcrumb");
+    require(nav_state.selected_indexes[blfs_book] == 1,
+            "clearing a search restores the selected row");
 
     // BookSource::Custom appears under book index 4 (5:CUSTOM) and can be toggled.
     PackageNode custom_pkg;
@@ -521,12 +621,15 @@ int main()
     custom_pkg.menu_path = {"Custom"};
     const std::vector<PackageNode> custom_packages = {custom_pkg};
     PackageBrowserState custom_state(custom_packages, {}, false, false);
-    assert(custom_state.book_tab_labels.size() == 5);
-    assert(custom_state.book_tab_labels[4].starts_with("5:CUSTOM"));
+    require(custom_state.book_tab_labels.size() == 5, "a custom package adds the Custom tab");
+    require(custom_state.book_tab_labels[4].starts_with("5:CUSTOM"),
+            "the Custom tab is the fifth one");
     custom_state.open_selected_folder(4);
-    assert(custom_state.menu_entries[4].size() == 2);
+    require(custom_state.menu_entries[4].size() == 2,
+            "the Custom folder lists the back row and the package");
     custom_state.toggle_package(custom_pkg);
-    assert(custom_state.is_explicitly_selected("custom:my-tool"));
+    require(custom_state.is_explicitly_selected("custom:my-tool"),
+            "a custom package can be selected");
 
     // Grouped packages (Xorg Libraries style) open like folders whose members
     // can be selected individually; folders show aggregated selection markers.
@@ -551,45 +654,65 @@ int main()
         single.menu_path = {"X"};
         const std::vector<PackageNode> grouped_packages = {group, single};
         PackageBrowserState state(grouped_packages, {}, false, false);
-        assert(state.members_of(0).size() == 3);
-        assert(state.members_of(0)[1].name == "libB");
-        assert(state.members_of(0)[1].label == "libB-2.1");
-        assert(state.display_labels[1].front() == "[+] X");
+        require(state.members_of(0).size() == 3, "the group lists its three members");
+        require(state.members_of(0)[1].name == "libB", "members keep their names");
+        require(state.members_of(0)[1].label == "libB-2.1",
+                "members are labelled with name and version");
+        require(state.display_labels[1].front() == "[+] X",
+                "a folder with the group is marked as not selected");
         state.open_selected_folder(1);
-        assert(state.menu_entries[1][1].is_submenu && state.menu_entries[1][1].submenu->is_group());
-        assert(state.display_labels[1][1] == "[+] Xorg Libraries  (0/3)");
+        require(state.menu_entries[1][1].is_submenu && state.menu_entries[1][1].submenu->is_group(),
+                "the group is a folder of members");
+        require(state.display_labels[1][1] == "[+] Xorg Libraries  (0/3)",
+                "the group shows no selected member");
 
-        assert(state.toggle_member(group, 1));
-        assert(state.selected_set.contains("blfs:xorg7-lib/libB"));
-        assert(state.package_selection(group) == SelectionState::Partial);
-        assert(state.display_labels[1][1] == "[~] Xorg Libraries  (1/3)");
-        assert(std::abs(state.selected_estimated_sbu() - 1.0) < 1e-9);
+        require(state.toggle_member(group, 1), "a member can be toggled");
+        require(state.selected_set.contains("blfs:xorg7-lib/libB"),
+                "a toggled member is stored as group/member");
+        require(state.package_selection(group) == SelectionState::Partial,
+                "one member makes the group partly selected");
+        require(state.display_labels[1][1] == "[~] Xorg Libraries  (1/3)",
+                "the group shows one selected member");
+        require(std::abs(state.selected_estimated_sbu() - 1.0) < 1e-9,
+                "the SBU estimate counts one member share");
         state.toggle_member(group, 0);
         state.toggle_member(group, 2);
-        assert(state.selected_set.size() == 1 && state.selected_set.contains("blfs:xorg7-lib"));
-        assert(state.display_labels[1][1] == "[*] Xorg Libraries  (3/3)");
+        require(state.selected_set.size() == 1 && state.selected_set.contains("blfs:xorg7-lib"),
+                "selecting every member stores the whole group");
+        require(state.display_labels[1][1] == "[*] Xorg Libraries  (3/3)",
+                "the group shows every member selected");
         state.toggle_member(group, 0);
-        assert(!state.selected_set.contains("blfs:xorg7-lib"));
-        assert(state.selected_set.contains("blfs:xorg7-lib/libB") &&
-               state.selected_set.contains("blfs:xorg7-lib/libC"));
+        require(!state.selected_set.contains("blfs:xorg7-lib"),
+                "dropping a member drops the whole group");
+        require(state.selected_set.contains("blfs:xorg7-lib/libB") &&
+                    state.selected_set.contains("blfs:xorg7-lib/libC"),
+                "the remaining members stay selected");
 
         state.selected_indexes[1] = 1;
-        assert(state.open_selected_folder(1));
-        assert(state.display_labels[1].size() == 4);
-        assert(state.display_labels[1][1] == "[ ] libA-1.0");
-        assert(state.display_labels[1][2] == "[X] libB-2.1");
-        assert(state.menu_entries[1][2].subpackage_index == 1);
+        require(state.open_selected_folder(1), "the group folder opens");
+        require(state.display_labels[1].size() == 4,
+                "the group folder lists the back row and three members");
+        require(state.display_labels[1][1] == "[ ] libA-1.0",
+                "an unselected member is marked as not selected");
+        require(state.display_labels[1][2] == "[X] libB-2.1",
+                "a selected member is marked as selected");
+        require(state.menu_entries[1][2].subpackage_index == 1,
+                "a member row knows its member index");
         state.navigate_up(1);
         state.navigate_up(1);
-        assert(state.display_labels[1].front() == "[~] X  (1/2)");
+        require(state.display_labels[1].front() == "[~] X  (1/2)",
+                "a folder with a partly selected group shows it partly selected");
         state.selected_indexes[1] = 0;
         (void)state.set_folder_selected(1, true);
-        assert(state.display_labels[1].front() == "[*] X  (2/2)");
-        assert(state.selected_set.size() == 2);
+        require(state.display_labels[1].front() == "[*] X  (2/2)",
+                "selecting the folder selects all of it");
+        require(state.selected_set.size() == 2,
+                "the folder selection holds the group and the single package");
 
         state.set_search_query("libC");
-        assert(state.display_labels[1].size() == 1 &&
-               state.menu_entries[1][0].subpackage_index == 2);
+        require(state.display_labels[1].size() == 1 &&
+                    state.menu_entries[1][0].subpackage_index == 2,
+                "a member search lists only the matching member");
         state.clear_search();
     }
 
