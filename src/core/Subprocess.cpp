@@ -158,9 +158,9 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     prepared = prepared && ::posix_spawnattr_setsigdefault(setup.attributes(), &all_signals) == 0 &&
                ::posix_spawnattr_setsigmask(setup.attributes(), &no_signals) == 0 &&
                ::posix_spawnattr_setpgroup(setup.attributes(), 0) == 0 &&
-               ::posix_spawnattr_setflags(setup.attributes(),
-                                          POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK |
-                                              POSIX_SPAWN_SETPGROUP) == 0;
+               ::posix_spawnattr_setflags(setup.attributes(), POSIX_SPAWN_SETSIGDEF |
+                                                                  POSIX_SPAWN_SETSIGMASK |
+                                                                  POSIX_SPAWN_SETPGROUP) == 0;
     if (!prepared)
     {
         close_descriptor(pipe_fds[0]);
