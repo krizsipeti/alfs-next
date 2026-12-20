@@ -157,8 +157,10 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     ::sigemptyset(&no_signals);
     prepared = prepared && ::posix_spawnattr_setsigdefault(setup.attributes(), &all_signals) == 0 &&
                ::posix_spawnattr_setsigmask(setup.attributes(), &no_signals) == 0 &&
+               ::posix_spawnattr_setpgroup(setup.attributes(), 0) == 0 &&
                ::posix_spawnattr_setflags(setup.attributes(),
-                                          POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK) == 0;
+                                          POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK |
+                                              POSIX_SPAWN_SETPGROUP) == 0;
     if (!prepared)
     {
         close_descriptor(pipe_fds[0]);
@@ -228,9 +230,11 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
         close_descriptor(pipe_fds[0]);
     }
 
-    // A captured run that hit the deadline is killed before it is reaped.
+    // Kill the entire group before reaping its leader, even if the leader has
+    // already exited and a descendant is keeping the capture pipe open.
+    // Descendants are reaped by their own parent (or the system reaper).
     if (result.timed_out)
-        ::kill(child, SIGKILL);
+        ::kill(-child, SIGKILL);
     int status = 0;
     for (;;)
     {
@@ -247,7 +251,7 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
         if (deadline && std::chrono::steady_clock::now() >= *deadline)
         {
             result.timed_out = true;
-            ::kill(child, SIGKILL);
+            ::kill(-child, SIGKILL);
         }
         else
             ::usleep(10000);

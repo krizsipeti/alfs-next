@@ -1,11 +1,15 @@
 #include "alfs/core/Subprocess.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -106,7 +110,35 @@ int main()
                     "a timeout kills the child");
         }
 
-        // Captured output is capped, and the child still runs to the end.
+        // A descendant must not continue working after a timeout. In capture
+        // mode the group leader exits first, leaving its grandchild holding the
+        // pipe open; in discard mode the leader waits for the grandchild.
+        for (const auto output :
+             {alfs::core::SubprocessOutput::Capture, alfs::core::SubprocessOutput::Discard})
+        {
+            std::array<char, 32> directory{};
+            const std::string pattern = "/tmp/alfs-subprocess-XXXXXX";
+            std::copy(pattern.begin(), pattern.end(), directory.begin());
+            require(::mkdtemp(directory.data()) != nullptr, "create temporary directory");
+            const std::filesystem::path root(directory.data());
+            alfs::core::SubprocessRequest descendants;
+            descendants.argv = {"/bin/sh", "-c",
+                                "(echo ready > ready; sleep 2; echo survived > marker) & " +
+                                    std::string(output == alfs::core::SubprocessOutput::Capture
+                                                    ? "exit 0"
+                                                    : "wait")};
+            descendants.working_directory = root.string();
+            descendants.output = output;
+            descendants.timeout = std::chrono::milliseconds(700);
+            const auto stopped = alfs::core::run_subprocess(descendants);
+            const bool ready = std::filesystem::exists(root / "ready");
+            std::this_thread::sleep_for(std::chrono::seconds(3));
+            const bool survived = std::filesystem::exists(root / "marker");
+            std::filesystem::remove_all(root);
+            require(stopped.timed_out && stopped.exit_code == -1 && ready && !survived,
+                    "timeout stops a running grandchild before it can work");
+        }
+
         alfs::core::SubprocessRequest flood;
         flood.argv = {"/bin/sh", "-c", "yes | head -c 100000; exit 4"};
         flood.output_limit = 1000;
