@@ -1,13 +1,19 @@
 #include "alfs/core/Subprocess.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 #include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "TestSupport.hpp"
@@ -25,6 +31,50 @@ alfs::core::SubprocessResult shell(const std::string &script)
     alfs::core::SubprocessRequest request;
     request.argv = {"/bin/sh", "-c", script};
     return alfs::core::run_subprocess(request);
+}
+/// @brief An inherited stdin remains in the foreground terminal's process group.
+void test_inherited_terminal()
+{
+    const int master = ::posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    require(master >= 0, "open pseudoterminal");
+    require(::grantpt(master) == 0 && ::unlockpt(master) == 0, "prepare pseudoterminal");
+    const char *name = ::ptsname(master);
+    require(name != nullptr, "find pseudoterminal slave");
+    const std::string slave_name(name);
+    const pid_t child = ::fork();
+    require(child >= 0, "fork terminal session");
+    if (child == 0)
+    {
+        if (::setsid() < 0)
+            _exit(10);
+        const int slave = ::open(slave_name.c_str(), O_RDWR);
+        if (slave < 0 || ::ioctl(slave, TIOCSCTTY, 0) < 0 || ::dup2(slave, STDIN_FILENO) < 0)
+            _exit(11);
+        ::close(slave);
+        alfs::core::SubprocessRequest request;
+        request.argv = {"/bin/sh", "-c", "read value; printf '%s' \"$value\""};
+        request.null_stdin = false;
+        const auto result = alfs::core::run_subprocess(request);
+        _exit(result.exit_code == 0 && result.output == "terminal-input" ? 0 : 12);
+    }
+    const std::string input = "terminal-input\n";
+    const bool written =
+        ::write(master, input.data(), input.size()) == static_cast<ssize_t>(input.size());
+    int status = 0;
+    pid_t waited = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while ((waited = ::waitpid(child, &status, WNOHANG)) == 0 &&
+           std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (waited == 0)
+    {
+        ::kill(-child, SIGKILL);
+        ::kill(child, SIGKILL);
+        ::waitpid(child, &status, 0);
+    }
+    ::close(master);
+    require(written && waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+            "subprocess can read from the inherited foreground terminal");
 }
 } // namespace
 
@@ -91,6 +141,22 @@ int main()
         require(absent.exit_code == 127 && !absent.start_error.empty(),
                 "a missing program reports 127 and why");
 
+        test_inherited_terminal();
+        alfs::core::SubprocessRequest timed_terminal;
+        timed_terminal.argv = {"true"};
+        timed_terminal.null_stdin = false;
+        timed_terminal.timeout = std::chrono::seconds(1);
+        bool rejected = false;
+        try
+        {
+            static_cast<void>(alfs::core::run_subprocess(timed_terminal));
+        }
+        catch (const std::runtime_error &)
+        {
+            rejected = true;
+        }
+        require(rejected, "a timed subprocess cannot inherit stdin");
+
         // A timeout kills the child, with and without captured output.
         for (const auto output :
              {alfs::core::SubprocessOutput::Capture, alfs::core::SubprocessOutput::Discard})
@@ -106,7 +172,35 @@ int main()
                     "a timeout kills the child");
         }
 
-        // Captured output is capped, and the child still runs to the end.
+        // A descendant must not continue working after a timeout. In capture
+        // mode the group leader exits first, leaving its grandchild holding the
+        // pipe open; in discard mode the leader waits for the grandchild.
+        for (const auto output :
+             {alfs::core::SubprocessOutput::Capture, alfs::core::SubprocessOutput::Discard})
+        {
+            std::array<char, 32> directory{};
+            const std::string pattern = "/tmp/alfs-subprocess-XXXXXX";
+            std::ranges::copy(pattern, directory.begin());
+            require(::mkdtemp(directory.data()) != nullptr, "create temporary directory");
+            const std::filesystem::path root(directory.data());
+            alfs::core::SubprocessRequest descendants;
+            descendants.argv = {"/bin/sh", "-c",
+                                "(echo ready > ready; sleep 2; echo survived > marker) & " +
+                                    std::string(output == alfs::core::SubprocessOutput::Capture
+                                                    ? "exit 0"
+                                                    : "wait")};
+            descendants.working_directory = root.string();
+            descendants.output = output;
+            descendants.timeout = std::chrono::milliseconds(700);
+            const auto stopped = alfs::core::run_subprocess(descendants);
+            const bool ready = std::filesystem::exists(root / "ready");
+            std::this_thread::sleep_for(std::chrono::seconds(3));
+            const bool survived = std::filesystem::exists(root / "marker");
+            std::filesystem::remove_all(root);
+            require(stopped.timed_out && stopped.exit_code == -1 && ready && !survived,
+                    "timeout stops a running grandchild before it can work");
+        }
+
         alfs::core::SubprocessRequest flood;
         flood.argv = {"/bin/sh", "-c", "yes | head -c 100000; exit 4"};
         flood.output_limit = 1000;
