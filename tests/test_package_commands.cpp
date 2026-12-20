@@ -297,8 +297,10 @@ void test_remove_cli_retries_after_recovery()
         {
             (void)alfs::runner::execute_package_removal(plan, options);
         }
-        catch (const std::runtime_error &)
+        catch (const std::runtime_error &error)
         {
+            require(injected && std::string(error.what()) == "injected removal interruption",
+                    "Only the selected failpoint should interrupt the removal");
         }
         require(injected, "The removal should be interrupted at each selected durable update");
         require(std::filesystem::exists(rootfs / "var/lib/alfs/pending-removal.json"),
