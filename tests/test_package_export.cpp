@@ -12,7 +12,6 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
-#include <cassert>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -28,11 +27,14 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 #include "test_chroot_environment.hpp"
 
 namespace
 {
+using alfs::test::require;
+
 struct TemporaryDirectory
 {
     std::filesystem::path path;
@@ -152,17 +154,24 @@ CmdResult run_cmd(const std::vector<std::string> &args)
     return res;
 }
 
+/// @brief Writes a fixture file, creating its parent directories.
+/// @param p Path of the file.
+/// @param content Text to write.
+/// @throws std::runtime_error If the file cannot be written.
 void write_file(const std::filesystem::path &p, const std::string &content)
 {
     std::filesystem::create_directories(p.parent_path());
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    assert(out.good());
+    require(out.good(), "the fixture file can be opened");
     out << content;
     out.close();
-    assert(out.good());
+    require(out.good(), "the fixture file is written");
 }
 } // namespace
 
+/// @brief Exports the tracked files of a package as each binary package format.
+/// @return Zero when all checks pass.
+/// @throws std::runtime_error If a check fails.
 int main()
 {
     using namespace alfs::runner;
@@ -183,9 +192,10 @@ int main()
     const fs::path unreadable_path = rootfs / "usr" / "share" / "demo" / "unreadable";
     fs::permissions(unreadable_path, static_cast<fs::perms>(04110), fs::perm_options::replace);
     struct stat unreadable_status{};
-    assert(stat(unreadable_path.c_str(), &unreadable_status) == 0);
-    assert(unreadable_status.st_uid == geteuid());
-    assert((unreadable_status.st_mode & 07777) == 04110);
+    require(stat(unreadable_path.c_str(), &unreadable_status) == 0,
+            "the set-user-ID fixture can be inspected");
+    require(unreadable_status.st_uid == geteuid(), "the fixture belongs to the test user");
+    require((unreadable_status.st_mode & 07777) == 04110, "the fixture keeps mode 04110");
     fs::create_symlink("demo", rootfs / "usr" / "bin" / "demo-link");
 
     alfs::core::PackageNode node;
@@ -239,18 +249,25 @@ int main()
         opts.output_dir = out_dir;
         opts.target_arch = "x86_64";
         const fs::path tar_zst = export_binary_package(node, manifest, rootfs, opts);
-        assert(fs::exists(tar_zst));
-        assert(tar_zst.filename() == "blfs-demo-1.2.3-x86_64.tar.zst");
+        require(fs::exists(tar_zst), "the tar.zst package is written");
+        require(tar_zst.filename() == "blfs-demo-1.2.3-x86_64.tar.zst",
+                "the tar.zst package is named after the node, version, and architecture");
 
         const std::string listing = list_numeric(tar_zst);
-        assert(listing.find("1000/1000") != std::string::npos);
-        assert(listing.find("usr/bin/demo") != std::string::npos);
-        assert(listing.find("usr/bin/demo-link") != std::string::npos);
-        assert(alfs::runner::read_archive_member(tar_zst, "./usr/share/demo/unreadable") ==
-               "archive bytes\n");
-        assert(listing.find("---s--x---") != std::string::npos);
-        assert((static_cast<unsigned int>(fs::status(unreadable_path).permissions()) & 07777U) ==
-               04110U);
+        require(listing.find("1000/1000") != std::string::npos,
+                "the tar.zst package records the numeric owner 1000/1000");
+        require(listing.find("usr/bin/demo") != std::string::npos,
+                "the tar.zst package holds the program");
+        require(listing.find("usr/bin/demo-link") != std::string::npos,
+                "the tar.zst package holds the symbolic link");
+        require(alfs::runner::read_archive_member(tar_zst, "./usr/share/demo/unreadable") ==
+                    "archive bytes\n",
+                "an unreadable file is packed with its contents");
+        require(listing.find("---s--x---") != std::string::npos,
+                "the unreadable file keeps its set-user-ID mode in the package");
+        require((static_cast<unsigned int>(fs::status(unreadable_path).permissions()) & 07777U) ==
+                    04110U,
+                "packing leaves the rootfs file's mode alone");
     }
 
     // 2. Deb
@@ -260,14 +277,18 @@ int main()
         opts.output_dir = out_dir;
         opts.target_arch = "x86_64";
         const fs::path deb_file = export_binary_package(node, manifest, rootfs, opts);
-        assert(fs::exists(deb_file));
-        assert(deb_file.filename() == "blfs-demo_1.2.3_amd64.deb");
+        require(fs::exists(deb_file), "the deb package is written");
+        require(deb_file.filename() == "blfs-demo_1.2.3_amd64.deb",
+                "the deb package is named in Debian style");
 
         const CmdResult ar_res = run_cmd({"ar", "-t", deb_file.string()});
-        assert(ar_res.exit_code == 0);
-        assert(ar_res.stdout_text.find("debian-binary") != std::string::npos);
-        assert(ar_res.stdout_text.find("control.tar.zst") != std::string::npos);
-        assert(ar_res.stdout_text.find("data.tar.zst") != std::string::npos);
+        require(ar_res.exit_code == 0, "ar lists the deb members");
+        require(ar_res.stdout_text.find("debian-binary") != std::string::npos,
+                "the deb has a debian-binary member");
+        require(ar_res.stdout_text.find("control.tar.zst") != std::string::npos,
+                "the deb has a control.tar.zst member");
+        require(ar_res.stdout_text.find("data.tar.zst") != std::string::npos,
+                "the deb has a data.tar.zst member");
     }
 
     // 2b. The .deb members come out whole (the payload is streamed into the
@@ -281,25 +302,33 @@ int main()
         unsafe.version = "../../evil\nEssential: yes";
         unsafe.name = "Demo\nDepends: evil";
         const fs::path deb_file = export_binary_package(unsafe, manifest, rootfs, opts);
-        assert(deb_file.parent_path() == opts.output_dir);
-        assert(deb_file.filename() == "blfs-demo_0......evil.Essential..yes_amd64.deb");
+        require(deb_file.parent_path() == opts.output_dir,
+                "an unsafe version cannot move the deb out of the output directory");
+        require(deb_file.filename() == "blfs-demo_0......evil.Essential..yes_amd64.deb",
+                "the unsafe characters of the version are replaced in the file name");
         const fs::path unpacked = root / "deb-members";
         fs::create_directories(unpacked);
-        assert(run_cmd({"sh", "-c",
-                        "cd '" + unpacked.string() + "' && ar x '" + deb_file.string() + "'"})
-                   .exit_code == 0);
-        assert(list_numeric(unpacked / "data.tar.zst").find("usr/bin/demo") != std::string::npos);
+        require(run_cmd({"sh", "-c",
+                         "cd '" + unpacked.string() + "' && ar x '" + deb_file.string() + "'"})
+                        .exit_code == 0,
+                "the deb members unpack");
+        require(list_numeric(unpacked / "data.tar.zst").find("usr/bin/demo") != std::string::npos,
+                "the unpacked data member holds the program");
         const fs::path control_dir = root / "deb-control";
         fs::create_directories(control_dir);
         extract_archive(unpacked / "control.tar.zst", control_dir);
         std::ifstream control_file(control_dir / "control");
         const std::string control((std::istreambuf_iterator<char>(control_file)),
                                   std::istreambuf_iterator<char>());
-        assert(control.find("\nEssential:") == std::string::npos &&
-               control.find("\nDepends:") == std::string::npos);
-        assert(control.find("Description: Demo Depends: evil\n") != std::string::npos);
+        require(control.find("\nEssential:") == std::string::npos &&
+                    control.find("\nDepends:") == std::string::npos,
+                "a line break in the description adds no control field");
+        require(control.find("Description: Demo Depends: evil\n") != std::string::npos,
+                "the description is kept on one line");
         for (const auto &entry : fs::directory_iterator(opts.output_dir))
-            assert(entry.path() == deb_file); // no staging or partial file is left
+            require(
+                entry.path() == deb_file,
+                "no staging file is left next to the deb"); // no staging or partial file is left
 
         // A manifest path with ".." is refused.
         PackageManifest escaping = manifest;
@@ -320,7 +349,7 @@ int main()
         {
             refused = std::string(error.what()).find("leaves the rootfs") != std::string::npos;
         }
-        assert(refused);
+        require(refused, "a manifest path with .. is refused");
     }
 
     // 3. Pacman
@@ -330,13 +359,16 @@ int main()
         opts.output_dir = out_dir;
         opts.target_arch = "x86_64";
         const fs::path pkg_file = export_binary_package(node, manifest, rootfs, opts);
-        assert(fs::exists(pkg_file));
-        assert(pkg_file.filename() == "blfs-demo-1.2.3-1-x86_64.pkg.tar.zst");
+        require(fs::exists(pkg_file), "the pacman package is written");
+        require(pkg_file.filename() == "blfs-demo-1.2.3-1-x86_64.pkg.tar.zst",
+                "the pacman package is named in Arch style");
 
         const std::string listing = list_numeric(pkg_file);
-        assert(listing.find(".PKGINFO") != std::string::npos);
-        assert(listing.find("1000/1000") != std::string::npos);
-        assert(listing.find("usr/bin/demo") != std::string::npos);
+        require(listing.find(".PKGINFO") != std::string::npos, "the pacman package has a .PKGINFO");
+        require(listing.find("1000/1000") != std::string::npos,
+                "the pacman package records the numeric owner 1000/1000");
+        require(listing.find("usr/bin/demo") != std::string::npos,
+                "the pacman package holds the program");
     }
 
     // 4. Executor + pack CLI integration
@@ -382,21 +414,24 @@ int main()
     build_opts.package_dir = exec_pkgs;
     build_opts.skip_setup = true;
 
-    assert(Executor(build_opts).execute_plan(plan));
-    assert(fs::exists(exec_pkgs / "lfs-hello_2.12_amd64.deb"));
+    require(Executor(build_opts).execute_plan(plan), "the build with automatic export succeeds");
+    require(fs::exists(exec_pkgs / "lfs-hello_2.12_amd64.deb"),
+            "the executor exports the built package as a deb");
     // The rootfs archive names the alfs-next version that built it.
     const std::optional<std::string> build_info =
         alfs::runner::read_archive_member(build_opts.output_file, "ALFS-BUILD.json");
-    assert(build_info && nlohmann::json::parse(*build_info)["tool_version"] ==
-                             std::string(alfs::core::tool_version()));
+    require(build_info && nlohmann::json::parse(*build_info)["tool_version"] ==
+                              std::string(alfs::core::tool_version()),
+            "ALFS-BUILD.json names the tool version that built the rootfs");
 
     const fs::path pack_out = exec_root / "pack-out";
     const CmdResult pack_res =
         run_cmd({ALFS_BUILDER_PATH, "pack", "--plan", exec_plan_dir.string(), "--rootfs",
                  exec_rootfs.string(), "--logs", exec_logs.string(), "--format", "pacman", "--out",
                  pack_out.string()});
-    assert(pack_res.exit_code == 0);
-    assert(fs::exists(pack_out / "lfs-hello-2.12-1-x86_64.pkg.tar.zst"));
+    require(pack_res.exit_code == 0, "pack exits with success");
+    require(fs::exists(pack_out / "lfs-hello-2.12-1-x86_64.pkg.tar.zst"),
+            "pack writes the pacman package");
 
     std::cout << "All package export tests passed!\n";
     return 0;

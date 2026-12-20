@@ -17,10 +17,17 @@ using ArtifactGroup = std::vector<const core::SourceArtifact *>;
 using ArtifactGroups = std::map<std::string, ArtifactGroup>;
 
 /// @brief Computes the hexadecimal digest of a file with OpenSSL.
+///
+/// @details Only a regular file is hashed (a symbolic link is followed to
+/// it). A directory, FIFO, socket, or device is refused rather than read, so
+/// the result never depends on what the standard library or the device makes
+/// of reading one: no data, or data without end.
+///
 /// @param path File to hash.
 /// @param algorithm `sha256` or `md5`, in any case.
 /// @return Lowercase hexadecimal digest.
-/// @throws std::runtime_error If the algorithm is unsupported or the file cannot be read.
+/// @throws std::runtime_error If the algorithm is unsupported, or the file cannot be
+///         opened, is not a regular file, or cannot be read.
 [[nodiscard]] std::string file_digest(const std::filesystem::path &path,
                                       std::string_view algorithm);
 

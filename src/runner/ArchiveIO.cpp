@@ -7,10 +7,15 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cctype>
 #include <cerrno>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <ctime>
 #include <format>
+#include <fstream>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -74,24 +79,123 @@ struct FileDescriptor
     }
 };
 
-/// @brief Enables the compression filters the books' sources use, all built in.
+/// @brief A compression filter that source archives may use.
+struct SourceFilter
+{
+    /// @brief Name, as libarchive and `doctor` call it.
+    std::string_view name;
+    /// @brief libarchive's call that registers the filter on a reader.
+    int (*enable)(struct archive *reader);
+    /// @brief First bytes of a stream in this compression; empty for lzma, which has none.
+    std::string_view magic;
+};
+
+/// @brief The compression filters the books' sources use.
 ///
 /// @details Archives are read on the host, outside the sandbox, so the
 /// reader accepts no more than it needs: `archive_read_support_filter_all`
 /// would also accept lrzip, grzip, lzop and lz4, which libarchive decodes by
 /// running an external host program on the downloaded bytes.
+constexpr std::array<SourceFilter, 7> kSourceFilters = {{
+    {.name = "gzip", .enable = archive_read_support_filter_gzip, .magic = "\x1f\x8b"},
+    {.name = "bzip2", .enable = archive_read_support_filter_bzip2, .magic = "BZh"},
+    {.name = "xz",
+     .enable = archive_read_support_filter_xz,
+     .magic = {"\xfd\x37\x7a\x58\x5a\x00", 6}},
+    {.name = "lzma", .enable = archive_read_support_filter_lzma, .magic = {}},
+    {.name = "lzip", .enable = archive_read_support_filter_lzip, .magic = "LZIP"},
+    {.name = "zstd", .enable = archive_read_support_filter_zstd, .magic = "\x28\xb5\x2f\xfd"},
+    {.name = "compress", .enable = archive_read_support_filter_compress, .magic = "\x1f\x9d"},
+}};
+
+/// @brief Tells whether the linked libarchive decodes a filter in-process.
+///
+/// @details The filter is registered on a scratch reader that is never
+/// opened. Only ARCHIVE_OK counts: without the library for it, libarchive
+/// still registers the filter but returns ARCHIVE_WARN and decodes by running
+/// an external program (`zstd -d` for zstd), and ARCHIVE_FATAL means the
+/// filter could not be registered at all.
+///
+/// @param filter Filter to try.
+/// @return True when the filter is built in.
+/// @throws std::runtime_error If no scratch reader can be allocated.
+bool is_built_in(const SourceFilter &filter)
+{
+    const std::unique_ptr<struct archive, decltype(&archive_read_free)> scratch(archive_read_new(),
+                                                                                archive_read_free);
+    if (!scratch)
+        throw std::runtime_error("Unable to allocate a libarchive reader.");
+    return filter.enable(scratch.get()) == ARCHIVE_OK;
+}
+
+/// @brief Tells whether a stream starts like an lzma-alone (`.lzma`) stream.
+///
+/// @details lzma-alone has no magic number. Like libarchive's lzma bidder,
+/// this looks for a properties byte of at most 224 followed by a power-of-two
+/// dictionary size from 4 KiB to 128 MiB, as XZ Utils and the LZMA SDK write.
+///
+/// @param head First bytes of the stream.
+/// @return True when the stream looks like lzma-alone.
+/// @throws None.
+bool starts_like_lzma(std::string_view head)
+{
+    if (head.size() < 5 || static_cast<unsigned char>(head[0]) > 224)
+        return false;
+    std::uint32_t dictionary = 0;
+    for (std::size_t index = 4; index > 0; --index)
+        dictionary = (dictionary << 8U) | static_cast<unsigned char>(head[index]);
+    return std::has_single_bit(dictionary) && dictionary >= (1U << 12U) &&
+           dictionary <= (1U << 27U);
+}
+
+/// @brief Reads the first bytes of a file, enough to recognize its compression.
+/// @param path File to read.
+/// @return Up to 16 bytes; fewer when the file is shorter, none when it cannot be read.
+/// @throws None.
+std::string read_head(const std::filesystem::path &path)
+{
+    std::array<char, 16> buffer{};
+    std::ifstream input(path, std::ios::binary);
+    input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    return {buffer.data(), static_cast<std::size_t>(input.gcount())};
+}
+
+/// @brief Enables the built-in source filters for reading a file.
+///
+/// @details A filter the linked libarchive cannot decode in-process (see
+/// is_built_in) is never registered on @p reader, so no external program can
+/// be started on the data; this only happens with a system libarchive
+/// (`-DALFS_BUNDLED_ARCHIVE=OFF`) built without zlib, libbz2, liblzma or
+/// libzstd. A file in such a compression is refused here, naming the missing
+/// support, instead of failing later as an unrecognized format (or, read as
+/// raw data, coming back still compressed).
 ///
 /// @param reader Reader to configure.
-/// @throws None.
-void enable_source_filters(struct archive *reader)
+/// @param path File the reader will open.
+/// @throws std::runtime_error If @p path is in a compression the linked
+///         libarchive lacks built-in support for, or a built-in filter cannot
+///         be registered.
+void enable_source_filters(struct archive *reader, const std::filesystem::path &path)
 {
-    archive_read_support_filter_gzip(reader);
-    archive_read_support_filter_bzip2(reader);
-    archive_read_support_filter_xz(reader);
-    archive_read_support_filter_lzma(reader);
-    archive_read_support_filter_lzip(reader);
-    archive_read_support_filter_zstd(reader);
-    archive_read_support_filter_compress(reader);
+    std::vector<const SourceFilter *> missing;
+    for (const SourceFilter &filter : kSourceFilters)
+    {
+        if (!is_built_in(filter))
+            missing.push_back(&filter);
+        else if (filter.enable(reader) != ARCHIVE_OK)
+            throw std::runtime_error(archive_error(
+                reader, "Unable to enable the " + std::string(filter.name) + " filter"));
+    }
+    if (missing.empty())
+        return;
+    const std::string head = read_head(path);
+    for (const SourceFilter *filter : missing)
+        if (filter->magic.empty() ? starts_like_lzma(head) : head.starts_with(filter->magic))
+            throw std::runtime_error(std::format(
+                "Unable to read {}: it is {}-compressed, and the linked libarchive lacks built-in "
+                "{} support (alfs-next never runs an external decompressor); rebuild with "
+                "-DALFS_BUNDLED_ARCHIVE=ON",
+                path.string(), filter->name, filter->name));
 }
 
 /// @brief Enables the archive formats the books' sources use: tar and zip.
@@ -101,11 +205,12 @@ void enable_source_filters(struct archive *reader)
 /// downloads can reach on the host.
 ///
 /// @param reader Reader to configure.
-/// @throws None.
+/// @throws std::runtime_error If libarchive cannot register a format.
 void enable_source_formats(struct archive *reader)
 {
-    archive_read_support_format_tar(reader);
-    archive_read_support_format_zip(reader);
+    if (archive_read_support_format_tar(reader) != ARCHIVE_OK ||
+        archive_read_support_format_zip(reader) != ARCHIVE_OK)
+        throw std::runtime_error(archive_error(reader, "Unable to enable the tar and zip formats"));
 }
 
 /// @brief Copies extracted member data from the reader to the disk writer.
@@ -124,6 +229,35 @@ void copy_member_data(struct archive *reader, struct archive *writer, const std:
         if (archive_write_data_block(writer, block, size, offset) < ARCHIVE_WARN)
             throw std::runtime_error(archive_error(writer, "Unable to write " + name));
     }
+}
+
+/// @brief Endings of source archive names, in lowercase (see is_archive_filename()).
+///
+/// @details Tar in each compression of the books' sources, the short forms
+/// `.txz` and `.tgz`, and zip. No suffix ends with another, so at most one
+/// matches a name.
+constexpr std::array<std::string_view, 9> kArchiveSuffixes = {
+    ".tar.xz", ".txz", ".tar.gz", ".tgz", ".tar.bz2", ".tar.zst", ".tar.lz", ".tar", ".zip"};
+
+/// @brief Measures the source archive suffix that ends a file name, ignoring case.
+///
+/// @param filename Artifact file name.
+/// @return Length of the matching kArchiveSuffixes entry, or 0 when none ends the name.
+/// @throws None.
+std::size_t archive_suffix_size(std::string_view filename)
+{
+    const auto ends_filename = [filename](std::string_view suffix)
+    {
+        return filename.size() >= suffix.size() &&
+               std::ranges::equal(filename.substr(filename.size() - suffix.size()), suffix,
+                                  [](char name_character, char suffix_character)
+                                  {
+                                      return std::tolower(static_cast<unsigned char>(
+                                                 name_character)) == suffix_character;
+                                  });
+    };
+    const auto *const suffix = std::ranges::find_if(kArchiveSuffixes, ends_filename);
+    return suffix == kArchiveSuffixes.end() ? 0 : suffix->size();
 }
 } // namespace
 
@@ -165,7 +299,7 @@ void extract_archive(const std::filesystem::path &archive, const std::filesystem
         archive_write_disk_new(), archive_write_free);
     if (!reader || !writer)
         throw std::runtime_error("Unable to allocate libarchive handles.");
-    enable_source_filters(reader.get());
+    enable_source_filters(reader.get(), archive);
     enable_source_formats(reader.get());
     archive_write_disk_set_options(writer.get(), ARCHIVE_EXTRACT_TIME |
                                                      ARCHIVE_EXTRACT_SECURE_SYMLINKS |
@@ -206,6 +340,16 @@ void extract_archive(const std::filesystem::path &archive, const std::filesystem
     if (archive_write_close(writer.get()) < ARCHIVE_WARN)
         throw std::runtime_error(
             archive_error(writer.get(), "Unable to finish extracting " + archive.string()));
+}
+
+bool is_archive_filename(std::string_view filename)
+{
+    return archive_suffix_size(filename) != 0;
+}
+
+std::string archive_stem(std::string_view filename)
+{
+    return std::string(filename.substr(0, filename.size() - archive_suffix_size(filename)));
 }
 
 void read_file_chunks(const std::filesystem::path &path,
@@ -482,7 +626,8 @@ namespace
 /// @param path Archive to open.
 /// @param raw Whether to read one compressed file (no archive format).
 /// @return Open reader.
-/// @throws std::runtime_error If the archive cannot be opened.
+/// @throws std::runtime_error If the archive cannot be opened, or is in a
+///         compression the linked libarchive lacks built-in support for.
 std::unique_ptr<struct archive, decltype(&archive_read_free)>
 open_reader(const std::filesystem::path &path, bool raw)
 {
@@ -490,11 +635,11 @@ open_reader(const std::filesystem::path &path, bool raw)
                                                                          archive_read_free);
     if (!reader)
         throw std::runtime_error("Unable to allocate a libarchive reader.");
-    enable_source_filters(reader.get());
-    if (raw)
-        archive_read_support_format_raw(reader.get());
-    else
+    enable_source_filters(reader.get(), path);
+    if (!raw)
         enable_source_formats(reader.get());
+    else if (archive_read_support_format_raw(reader.get()) != ARCHIVE_OK)
+        throw std::runtime_error(archive_error(reader.get(), "Unable to enable raw reading"));
     if (archive_read_open_filename(reader.get(), path.c_str(), 1 << 16) != ARCHIVE_OK)
         throw std::runtime_error(archive_error(reader.get(), "Unable to open " + path.string()));
     return reader;

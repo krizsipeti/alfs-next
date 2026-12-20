@@ -1,18 +1,22 @@
 #include "alfs/runner/SourceFiles.hpp"
 
+#include "alfs/core/SafeFile.hpp"
+
 #include <openssl/evp.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cctype>
-#include <fstream>
+#include <cerrno>
 #include <iomanip>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace alfs::runner
@@ -42,6 +46,28 @@ const EVP_MD *digest_type(std::string_view algorithm)
         return EVP_md5();
     throw std::runtime_error("Unsupported checksum algorithm '" + std::string(algorithm) + "'.");
 }
+
+/// @brief Opens a file to hash, refusing anything but a regular file.
+///
+/// @details A symbolic link is followed. The type comes from the open
+/// descriptor, so it is the type of what is read. O_NONBLOCK keeps a FIFO from
+/// blocking the open until a writer comes; it does not change how a regular
+/// file reads.
+///
+/// @param path File to open.
+/// @return The open regular file.
+/// @throws std::runtime_error If the file cannot be opened or is not a regular file.
+core::FileDescriptor open_file_to_hash(const std::filesystem::path &path)
+{
+    core::FileDescriptor file(::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+    struct stat info{};
+    if (!file || ::fstat(file.get(), &info) != 0)
+        throw std::runtime_error("Unable to read source file for checksum: " + path.string());
+    if (!S_ISREG(info.st_mode))
+        throw std::runtime_error("Source file for checksum is not a regular file: " +
+                                 path.string());
+    return file;
+}
 } // namespace
 
 std::string file_digest(const std::filesystem::path &path, std::string_view algorithm)
@@ -52,20 +78,21 @@ std::string file_digest(const std::filesystem::path &path, std::string_view algo
     if (!context || EVP_DigestInit_ex(context.get(), type, nullptr) != 1)
         throw std::runtime_error("Unable to initialize checksum for " + path.string() + ".");
 
-    std::ifstream input(path, std::ios::binary);
-    if (!input)
-        throw std::runtime_error("Unable to read source file for checksum: " + path.string());
+    const core::FileDescriptor file = open_file_to_hash(path);
     std::array<char, kHashBufferSize> buffer{};
-    while (input)
+    while (true)
     {
-        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-        const std::streamsize count = input.gcount();
-        if (count > 0 &&
-            EVP_DigestUpdate(context.get(), buffer.data(), static_cast<std::size_t>(count)) != 1)
+        const ssize_t count = ::read(file.get(), buffer.data(), buffer.size());
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count < 0)
+            throw std::runtime_error("Failed while reading source file for checksum: " +
+                                     path.string());
+        if (count == 0)
+            break;
+        if (EVP_DigestUpdate(context.get(), buffer.data(), static_cast<std::size_t>(count)) != 1)
             throw std::runtime_error("Unable to calculate checksum for " + path.string() + ".");
     }
-    if (input.bad())
-        throw std::runtime_error("Failed while reading source file for checksum: " + path.string());
 
     std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
     unsigned int digest_size = 0;

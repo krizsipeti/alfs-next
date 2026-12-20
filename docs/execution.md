@@ -188,11 +188,13 @@ and moves on to the next URL, an empty or checksum-invalid file already in the
 sources directory is deleted and fetched again (when it has a download URL),
 and when no URL gives a usable file the package fails with each URL's reason
 in its log. `build` also checks what a download contains: a file named like
-an archive (`.tar.xz`, `.tar.gz`, `.tar.bz2`, `.tar.zst`, `.tgz`, `.tar`,
-`.zip`) must start with an xz, gzip, bzip2, zstd, zip, or tar signature, and
-any other file (a patch, for example) is refused when the server says it is
+an archive (`.tar.xz`, `.txz`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.zst`,
+`.tar.lz`, `.tar`, or `.zip`, in any case: the names the build extracts) must
+start with an xz, gzip, bzip2, zstd, lzip, zip, or tar signature, and any
+other file (a patch, for example) is refused when the server says it is
 `text/html` or it starts like an HTML page (after a byte-order mark, an XML
-declaration, or comments). Such a body is a failed transfer like an empty one;
+declaration or other `<?...?>` processing instructions, or comments). Such a
+body is a failed transfer like an empty one;
 an HTML page is retried with a browser User-Agent first:
 
 ```toml

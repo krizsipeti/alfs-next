@@ -25,7 +25,7 @@ Use this workflow when a package build fails inside `NamespaceJail`, or when `--
    - Confirm per-package `node_hash`, `status`, and `run_tests` comparisons, transitive dependent rebuilds (`rebuilt_nodes` unless `--no-cascade` is passed), and grouped-recipe subpackage resumption from the first changed or failed unit.
 
 4. **Write Regression Tests and Verify:**
-   - Reproduce and validate the behavior in `tests/test_sandbox.cpp`, `tests/test_source_lifecycle.cpp`, or `tests/test_resume.cpp`.
+   - Reproduce and validate the behavior in `tests/test_sandbox.cpp`, `tests/test_source_trees.cpp`, `tests/test_package_environment.cpp`, `tests/test_system_config.cpp`, or `tests/test_resume.cpp`.
    - Build and run CTest:
      ```bash
      cmake --build build --parallel && ctest --test-dir build --output-on-failure
