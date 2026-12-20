@@ -45,7 +45,9 @@ std::vector<std::pair<std::string, std::string>> deploy_items(const runner::Depl
 /// @brief Deploys a staged rootfs onto its mounted target.
 ///
 /// @details Without `--dry-run` it must run as root: the target gets the
-/// owners recorded while building, which only root can set.
+/// owners recorded while building, which only root can set. The source rootfs
+/// has a shared lock against builds, and the destination has an exclusive lock
+/// against concurrent deployments.
 ///
 /// @param values Values of the options described by `core::deploy_command_spec()`.
 /// @return Exit code 0.
@@ -64,8 +66,12 @@ int run_deploy(const core::OptionValues &values)
     if (!options.dry_run && ::geteuid() != 0)
         throw std::runtime_error("deploy sets the owners recorded while building, which needs "
                                  "root: run it with sudo, or use --dry-run");
+    // Refuse a bad target before TargetLock's exclusive mode could create it.
+    runner::check_deploy_target(options);
     // A build changing the rootfs meanwhile would deploy a half-installed package.
     const runner::TargetLock target_lock(options.rootfs, runner::TargetLockMode::Shared);
+    // Readers may share the source, but only one deployment may change a destination.
+    const runner::TargetLock destination_lock(options.target, runner::TargetLockMode::Exclusive);
     runner::EventStream &events = runner::EventStream::process();
     events.step("deploy", "Deploy " + options.rootfs.string() + " to " + options.target.string(),
                 "running", "");
