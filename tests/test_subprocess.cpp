@@ -118,7 +118,7 @@ int main()
         {
             std::array<char, 32> directory{};
             const std::string pattern = "/tmp/alfs-subprocess-XXXXXX";
-            std::copy(pattern.begin(), pattern.end(), directory.begin());
+            std::ranges::copy(pattern, directory.begin());
             require(::mkdtemp(directory.data()) != nullptr, "create temporary directory");
             const std::filesystem::path root(directory.data());
             alfs::core::SubprocessRequest descendants;
