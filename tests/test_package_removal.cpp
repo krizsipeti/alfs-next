@@ -121,17 +121,22 @@ int main()
         write_file(checks_root / "usr/share/link-replaced-by-file", "replacement");
         fs::remove(checks_root / "usr/share/link");
         fs::create_symlink("other", checks_root / "usr/share/link");
+        std::ifstream readability_probe(checks_root / "usr/share/unreadable");
+        const bool can_read_permissionless_file = static_cast<bool>(readability_probe);
 
         PackageManifest verification_manifest;
         verification_manifest.node_id = "test:verification";
         verification_manifest.files = {
-            {"/usr/share/unreadable", "file", 8, 0644, 0, 0, installed_digest, "", false},
             {"/usr/share/link", "symlink", 0, 0777, 0, 0, "", "retargeted", false},
             {"/usr/share/file-replaced-by-link", "file", 8, 0644, 0, 0, file_digest, "", false},
             {"/usr/share/link-replaced-by-file", "symlink", 0, 0777, 0, 0, "", "other", false}};
+        if (!can_read_permissionless_file)
+            verification_manifest.files.push_back(
+                {"/usr/share/unreadable", "file", 8, 0644, 0, 0, installed_digest, "", false});
         assert(uninstall_package_manifest(verification_manifest, checks_root) == 0);
+        if (!can_read_permissionless_file)
+            assert(fs::exists(checks_root / "usr/share/unreadable"));
         fs::permissions(checks_root / "usr/share/unreadable", fs::perms::owner_all);
-        assert(fs::exists(checks_root / "usr/share/unreadable"));
         assert(fs::is_symlink(fs::symlink_status(checks_root / "usr/share/link")));
         assert(fs::read_symlink(checks_root / "usr/share/link") == "other");
         assert(fs::is_symlink(fs::symlink_status(checks_root / "usr/share/file-replaced-by-link")));
