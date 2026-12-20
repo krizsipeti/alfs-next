@@ -31,6 +31,7 @@
 #include <utility>
 #include <vector>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "TestSupport.hpp"
@@ -186,7 +187,7 @@ bool is_decimal(std::string_view text)
            std::ranges::all_of(text, [](char ch) { return ch >= '0' && ch <= '9'; });
 }
 
-/// @brief Hashes files with sha256 and md5, and refuses what it cannot hash.
+/// @brief Hashes regular files with sha256 and md5, and refuses what it cannot hash.
 /// @param root Test scratch directory.
 /// @throws std::runtime_error If a check fails.
 void test_file_digest(const fs::path &root)
@@ -215,11 +216,27 @@ void test_file_digest(const fs::path &root)
     require(runtime_error_of([&] { static_cast<void>(file_digest(missing, "sha256")); }) ==
                 "Unable to read source file for checksum: " + missing.string(),
             "a file that cannot be opened throws, naming it");
+
+    // Reading a directory fails with libstdc++ but may give no data with libc++, and a device
+    // may give data without end: such files are refused before anything is read.
     const fs::path directory = root / "digest-directory";
     fs::create_directories(directory);
-    require(runtime_error_of([&] { static_cast<void>(file_digest(directory, "md5")); }) ==
-                "Failed while reading source file for checksum: " + directory.string(),
-            "a directory, which opens but cannot be read, throws");
+    const fs::path directory_link = root / "digest-directory-link";
+    fs::create_directory_symlink(directory, directory_link);
+    const fs::path fifo = root / "digest-fifo";
+    require(::mkfifo(fifo.c_str(), 0600) == 0, "a FIFO can be made for the test");
+    for (const fs::path &path : {directory, directory_link, fifo, fs::path("/dev/null")})
+    {
+        require(runtime_error_of([&] { static_cast<void>(file_digest(path, "md5")); }) ==
+                    "Source file for checksum is not a regular file: " + path.string(),
+                "a directory (also through a link), a FIFO without a writer, and a device are "
+                "refused, not read: " +
+                    path.string());
+    }
+    const fs::path hello_link = root / "digest-hello-link";
+    fs::create_symlink(hello, hello_link);
+    require(file_digest(hello_link, "sha256") == kHelloSha256,
+            "a symbolic link to a regular file is followed");
 }
 
 /// @brief Accepts a single file name and refuses empty, `.`, `..`, separator, and NUL names.
