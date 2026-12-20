@@ -263,6 +263,12 @@ Element CommandsPage::render_status_view(int rows)
         return emptyElement();
     }
     const runner::BuildStatusReport &report = *status_view_;
+    if (!report.system_config_reconciliation.empty())
+    {
+        return vbox({text("System configuration: reconciliation required") | bold,
+                     paragraph(report.system_config_reconciliation),
+                     text("Resume blocked; package predictions unavailable.")});
+    }
     const std::string next =
         report.next_node_id.empty() ? "none, everything is up to date" : report.next_node_id;
     Element header =

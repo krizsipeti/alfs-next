@@ -203,10 +203,10 @@ private:
                 static_cast<std::uint32_t>(found->second.gid)};
     }
 
-    /// @brief Gives a target entry the owner, mode, and time of its source, when they differ.
+    /// @brief Gives a target entry the owner, mode, attributes, and time of its source.
     /// @param relative Path relative to the rootfs and the target.
     /// @param source Status of the source entry.
-    /// @throws std::runtime_error If the metadata cannot be set.
+    /// @throws std::runtime_error If the metadata cannot be set or synchronized.
     void apply_metadata(const std::filesystem::path &relative, const struct stat &source) const
     {
         if (options_.dry_run)
@@ -218,7 +218,8 @@ private:
         const bool link = S_ISLNK(source.st_mode);
         const auto [uid, gid] = owner_of(relative);
         // chown clears set-user-ID and set-group-ID bits and security.capability,
-        // so the mode and the extended attributes come after it.
+        // so the mode and the extended attributes come after it. The attribute
+        // copier temporarily opens a read-only destination and restores this mode.
         bool chowned = false;
         if (options_.apply_owners && (current.st_uid != uid || current.st_gid != gid))
         {
@@ -231,7 +232,15 @@ private:
             ::chmod(path.c_str(), source.st_mode & 07777U) != 0)
             throw std::runtime_error(
                 system_error_text("Unable to set the mode of " + path.string()));
-        copy_extended_attributes(options_.rootfs / relative, path);
+        try
+        {
+            copy_extended_attributes(options_.rootfs / relative, path);
+        }
+        catch (const std::runtime_error &error)
+        {
+            throw std::runtime_error("Unable to synchronize extended attributes for " +
+                                     path.string() + ": " + error.what());
+        }
         if (!same_time(current.st_mtim, source.st_mtim))
         {
             const std::array<struct timespec, 2> times{source.st_atim, source.st_mtim};

@@ -1,4 +1,5 @@
 #include "alfs/core/Subprocess.hpp"
+#include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PendingFile.hpp"
 #include "alfs/runner/RootfsDeploy.hpp"
 #include "alfs/runner/TargetSystem.hpp"
@@ -7,6 +8,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -15,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include <grp.h>
 #include <sched.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -306,6 +309,23 @@ void test_deploy_metadata(const fs::path &root)
         require(::getxattr(tool.c_str(), "user.alfs.tag", value.data(), value.size()) == 4 &&
                     std::string(value.data(), 4) == "kept",
                 "a user extended attribute is copied");
+
+        // An unchanged file is still metadata-synchronized. An attribute that
+        // exists only on the target must be removed, not left behind.
+        const bool stale = ::setxattr(tool.c_str(), "user.alfs.stale", "stale", 5, 0) == 0;
+        if (!stale)
+        {
+            alfs::test::skip_check("attribute removal check needs user xattrs");
+        }
+        else
+        {
+            const auto synchronized = alfs::runner::deploy_rootfs(options);
+            require(synchronized.copied_files == 0, "an unchanged file is not copied again");
+            errno = 0;
+            require(::lgetxattr(tool.c_str(), "user.alfs.stale", nullptr, 0) < 0 &&
+                        errno == ENODATA,
+                    "a target-only attribute is removed from an unchanged file");
+        }
     }
 
     // chown clears set-user-ID; a redeploy that fixes the owner of an unchanged
@@ -356,6 +376,159 @@ void test_deploy_metadata(const fs::path &root)
                 "a failed --delete keeps the target's data");
     }
 }
+
+/// @brief Checks that an attribute write failure is reported, not ignored.
+/// @param root Scratch directory.
+/// @throws std::runtime_error If a check fails.
+void test_attribute_sync_failure(const fs::path &root)
+{
+    const fs::path source = root / "attribute-source";
+    const fs::path destination = root / "attribute-destination";
+    write_file(source, "source");
+    write_file(root / "attribute-target", "target");
+    fs::create_symlink(root / "attribute-target", destination);
+    const bool tagged = ::setxattr(source.c_str(), "user.alfs.failure", "value", 5, 0) == 0;
+    if (!tagged)
+    {
+        alfs::test::skip_check("attribute failure check needs user xattrs");
+        return;
+    }
+
+    // Linux does not permit setting user attributes on a symbolic link with
+    // lsetxattr(), even for root. This makes the write failure deterministic.
+    bool failed = false;
+    try
+    {
+        alfs::runner::copy_extended_attributes(source, destination);
+    }
+    catch (const std::runtime_error &error)
+    {
+        failed = std::string(error.what()).find("user.alfs.failure") != std::string::npos;
+    }
+    require(failed, "an attribute write failure must be reported");
+}
+
+/// @brief Deploys read-only and owner-unreadable files with attributes twice as an unprivileged
+/// user.
+/// @throws std::runtime_error If a check fails.
+void check_read_only_attribute_deploy()
+{
+    require(::geteuid() != 0, "the read-only attribute check runs unprivileged");
+    const alfs::test::TempDir scratch("alfs-readonly-xattr");
+    const fs::path &root = scratch.path();
+    const fs::path rootfs = root / "rootfs";
+    const fs::path target = root / "target";
+    const fs::path source = rootfs / "etc" / "readonly";
+    // A file its owner cannot read either (a rootless build's 0000 file):
+    // reading its user attribute needs read permission on the source.
+    const fs::path private_source = rootfs / "etc" / "private";
+    write_file(source, "read only\n");
+    write_file(private_source, "private\n");
+    if (::setxattr(source.c_str(), "user.alfs.tag", "one", 3, 0) != 0 ||
+        ::setxattr(private_source.c_str(), "user.alfs.tag", "sec", 3, 0) != 0)
+    {
+        alfs::test::skip_check("read-only attribute check needs user xattrs");
+        return;
+    }
+    require(::chmod(source.c_str(), 0444) == 0 && ::chmod(private_source.c_str(), 0) == 0,
+            "the source files get their final modes");
+    fs::create_directories(target);
+
+    // copy_staged_rootfs(), used by image staging, deploys with these same
+    // rootless options. The copier temporarily opens the final 0444 mode for
+    // lsetxattr() and restores it before returning.
+    alfs::runner::DeployOptions options;
+    options.rootfs = rootfs;
+    options.target = target;
+    options.apply_owners = false;
+    options.force = true;
+    options.require_mount = false;
+    const auto first = alfs::runner::deploy_rootfs(options);
+    require(first.copied_files == 2, "both files are copied");
+    const fs::path destination = target / "etc" / "readonly";
+    const fs::path private_destination = target / "etc" / "private";
+    require(mode_of(destination) == 0444 && mode_of(private_destination) == 0,
+            "the final modes are kept after the attributes are copied");
+    const auto attribute_of = [](const fs::path &path)
+    {
+        const fs::perms mode = fs::symlink_status(path).permissions();
+        fs::permissions(path, fs::perms::owner_read, fs::perm_options::add);
+        std::array<char, 8> value{};
+        const ssize_t size = ::lgetxattr(path.c_str(), "user.alfs.tag", value.data(), value.size());
+        fs::permissions(path, mode);
+        return size < 0 ? std::string() : std::string(value.data(), static_cast<std::size_t>(size));
+    };
+    require(attribute_of(destination) == "one", "a read-only file gets its user attribute");
+    require(attribute_of(private_destination) == "sec",
+            "an owner-unreadable file gets its user attribute");
+    require(mode_of(private_source) == 0, "the source keeps its mode");
+
+    // Change only metadata, leaving size and mtime unchanged. Also leave a
+    // stale attribute on the already-read-only destination: the second run
+    // must temporarily open it for both setting and removing attributes.
+    require(::chmod(source.c_str(), 0644) == 0 &&
+                ::setxattr(source.c_str(), "user.alfs.tag", "two", 3, 0) == 0 &&
+                ::chmod(source.c_str(), 0444) == 0,
+            "the source attribute changes");
+    require(::chmod(destination.c_str(), 0644) == 0 &&
+                ::setxattr(destination.c_str(), "user.alfs.stale", "old", 3, 0) == 0 &&
+                ::chmod(destination.c_str(), 0444) == 0,
+            "the destination gets a stale attribute");
+    const auto second = alfs::runner::deploy_rootfs(options);
+    require(second.copied_files == 0 && second.unchanged_files == 2,
+            "a metadata-only change copies nothing");
+    require(mode_of(destination) == 0444, "the read-only mode is restored");
+    require(attribute_of(destination) == "two", "a changed attribute is updated in place");
+    errno = 0;
+    require(::lgetxattr(destination.c_str(), "user.alfs.stale", nullptr, 0) < 0 && errno == ENODATA,
+            "a stale attribute is removed from a read-only file");
+}
+
+/// @brief Runs the read-only attribute deployment check without root privileges.
+/// @throws std::runtime_error If a check fails.
+void test_read_only_attribute_deploy()
+{
+    if (::geteuid() != 0)
+    {
+        check_read_only_attribute_deploy();
+        return;
+    }
+
+    // Root bypasses the permission check that this regression exercises.
+    // Drop to an unprivileged account in a child, which can create its own
+    // scratch directory below /tmp after the drop.
+    std::cout.flush();
+    const pid_t child = ::fork();
+    require(child >= 0, "fork() works");
+    if (child == 0)
+    {
+        if (::setenv("TMPDIR", "/tmp", 1) != 0 || ::setgroups(0, nullptr) != 0 ||
+            ::setgid(65534) != 0 || ::setuid(65534) != 0)
+            ::_exit(77);
+        try
+        {
+            check_read_only_attribute_deploy();
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "read-only attribute deployment: " << error.what() << '\n';
+            ::_exit(1);
+        }
+        std::cout.flush();
+        ::_exit(0);
+    }
+    int status = 0;
+    while (::waitpid(child, &status, 0) < 0)
+        require(errno == EINTR, "waitpid() fails only when interrupted");
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
+    {
+        alfs::test::skip_check("read-only attribute check needs an unprivileged UID");
+        return;
+    }
+    require(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+            "the unprivileged read-only attribute deployment succeeds");
+}
+
 /// @brief Checks that a dry run counts what the real run then does when a directory replaces
 /// another type.
 ///
@@ -716,6 +889,8 @@ int main()
     test_target_checks(root);
     test_deploy(root);
     test_deploy_metadata(root);
+    test_attribute_sync_failure(root);
+    test_read_only_attribute_deploy();
     test_dry_run_replacements(root);
     test_temporary_collisions(root);
     test_concurrent_deploy(root);

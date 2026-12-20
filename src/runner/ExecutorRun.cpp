@@ -78,6 +78,7 @@ void save_build_progress(const std::filesystem::path &checkpoint_path,
         {"bootstrap_completed", progress.bootstrap_completed},
         {"chroot_setup_completed", progress.chroot_setup_completed},
         {"system_config_completed", progress.system_config_completed},
+        {"system_config_inputs", progress.system_config_inputs},
         {"temp_system_saved", progress.temp_system_saved},
         {"accounts_hash", progress.accounts_hash},
         {"accounts_users_hash", progress.accounts_users_hash},
@@ -318,6 +319,9 @@ Executor::PlanRun::PlanRun(Executor &executor, const core::BuildPlan &plan)
     {
         progress_ =
             load_build_checkpoint(checkpoint_path_, opts_.rootfs_dir, opts_.sources_dir, plan_);
+        if (progress_.system_config_completed)
+            require_current_system_configuration(progress_.system_config_inputs,
+                                                 system_configuration_inputs(plan_));
     }
     if (opts_.skip_setup)
     {
