@@ -235,14 +235,31 @@ Fatal error: --offline refuses this plan: package(s) that need network access wh
 ```
 
 The check is plan-level: any `needs_network` package in the plan stops the
-run, even one a `--resume` build would skip. Together with
-`prefetch --verify-only` (which checks the staged sources without a network
-transfer), `--offline` makes an offline build verifiable: every sandboxed
-step then keeps the sandbox's no-network default and sources come from the
-staged directory or the local cache. Without `--offline`, prefetching alone
-does not guarantee an offline build, because `build` downloads missing
-artifacts just in time and grants the host network to `needs_network`
-packages.
+run, even one a `--resume` build would skip.
+
+`--offline` also stops the executor's own downloads. Sources already in the
+sources directory, the prefetch cache, or the download cache are reused as
+usual, but an artifact none of them holds fails its package at the sources
+phase before any transfer is attempted:
+
+```text
+--offline refuses this build: source file(s) are missing locally and fetching them needs the network: bash-5.3.tar.xz. Prefetch them into the sources or cache directory, or drop --offline.
+```
+
+Kernel firmware staging follows the same rule: release discovery (the
+`git ls-remote` that finds the newest release tag) is skipped — the
+configured revision, the newest verified release already in the cache, or
+the built-in fallback is used instead — and a firmware blob that is neither
+staged in the rootfs nor in the source cache fails the build rather than
+being downloaded.
+
+Together with `prefetch --verify-only` (which checks the staged sources
+without a network transfer), `--offline` makes an offline build verifiable:
+every sandboxed step keeps the sandbox's no-network default, sources come
+from the staged directory or the local cache, and nothing else reaches the
+network either. Without `--offline`, prefetching alone does not guarantee an
+offline build, because `build` downloads missing artifacts just in time and
+grants the host network to `needs_network` packages.
 
 Use `--output` to choose another `.tar.zst` artifact path. The archive includes
 
@@ -458,7 +475,8 @@ with a checksum is safe over any of them, since a changed file fails the
 check. This
 just-in-time preparation happens before entering the sandbox (which is
 network-isolated except for the `needs_network` packages described under
-[Strict network denial](#strict-network-denial---offline)),
+[Strict network denial](#strict-network-denial---offline); with `--offline`
+a file that is missing locally is refused instead of fetched),
 and unchanged packages skipped by `--resume` do not fetch or copy artifacts.
 Grouped pages (Xorg libraries, applications, fonts, ...) download their
 tarballs with `wget` in their "Downloading" section; inside the network-less

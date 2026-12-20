@@ -113,6 +113,8 @@ ignored.
   Pass `build --offline` (or `add --offline`) to refuse any plan containing
   such a package instead: the run stops before anything executes and names
   the affected nodes, so the no-network sandbox guarantee is enforceable.
+  The flag also stops the executor's own downloads: a source or firmware
+  blob that is missing locally fails the build instead of being fetched.
 - **The built system.** alfs-next builds what the books describe; it does not
   audit the resulting system's configuration. Review the generated accounts,
   `sudo` rules, network settings, and services before booting it.

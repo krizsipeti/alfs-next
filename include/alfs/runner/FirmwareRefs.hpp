@@ -101,9 +101,14 @@ using FirmwareRefLister = std::function<std::vector<FirmwareRef>(FirmwareRepo)>;
 /// @param repos Repositories the kernel configuration needs files from.
 /// @param source_cache_dir Firmware cache root (may be empty).
 /// @param lister Ref lister; list_firmware_refs() when empty.
+/// @param offline When true (`--offline`), never contact the lister: a
+/// configured revision is used as written and an empty one resolves from the
+/// cache or the built-in fallback, exactly as a failed listing would.
 /// @return Settings with concrete revisions for @p repos.
 /// @throws std::runtime_error If a revision is not in the repository.
-[[nodiscard]] core::FirmwareSettings resolve_firmware_settings(
-    const core::FirmwareSettings &firmware, const std::vector<FirmwareRepo> &repos,
-    const std::filesystem::path &source_cache_dir, const FirmwareRefLister &lister = {});
+[[nodiscard]] core::FirmwareSettings
+resolve_firmware_settings(const core::FirmwareSettings &firmware,
+                          const std::vector<FirmwareRepo> &repos,
+                          const std::filesystem::path &source_cache_dir,
+                          const FirmwareRefLister &lister = {}, bool offline = false);
 } // namespace alfs::runner

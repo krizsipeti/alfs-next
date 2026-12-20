@@ -208,7 +208,7 @@ std::string resolve_firmware_revision(FirmwareRepo repo, std::string_view config
 core::FirmwareSettings resolve_firmware_settings(const core::FirmwareSettings &firmware,
                                                  const std::vector<FirmwareRepo> &repos,
                                                  const std::filesystem::path &source_cache_dir,
-                                                 const FirmwareRefLister &lister)
+                                                 const FirmwareRefLister &lister, bool offline)
 {
     core::FirmwareSettings resolved = firmware;
     for (const FirmwareRepo repo : repos)
@@ -216,6 +216,20 @@ core::FirmwareSettings resolve_firmware_settings(const core::FirmwareSettings &f
         std::string &revision = revision_of(resolved, repo);
         const std::string configured = revision;
         const std::string name(firmware_repo_name(repo));
+        if (offline)
+        {
+            // No release discovery without the network: a configured revision
+            // stands as written; an empty one resolves the way a failed
+            // listing does, from the cache or the built-in fallback.
+            if (configured.empty())
+            {
+                const std::optional<std::string> cached =
+                    newest_cached_release(repo, source_cache_dir);
+                revision = cached ? *cached : fallback_release(repo);
+            }
+            std::cout << "[FIRMWARE] " << name << ' ' << revision << " (offline)\n" << std::flush;
+            continue;
+        }
         std::vector<FirmwareRef> refs;
         try
         {

@@ -22,7 +22,9 @@ dependencies into a build plan, and executing that plan.
   and others) runs its steps with the host's network and prints `[NET]`
   ([Security](SECURITY.md) documents it). `build --offline` (and
   `add --offline`) refuse a plan containing such a package before anything
-  runs, so the offline guarantee is enforceable; `prefetch` only stages
+  runs and refuse to fetch anything missing locally — a source or firmware
+  blob the caches do not hold fails the build instead of being downloaded —
+  so the offline guarantee is enforceable; `prefetch` only stages
   sources and does not by itself make a later build offline.
 - **Safe resume.** `build --resume` skips what is unchanged and rebuilds what
   changed, plus everything that depends on it.
@@ -84,7 +86,8 @@ build runs rootless in a staged target (`/mnt/lfs` must be writable by you)
 and writes `alfs-rootfs.tar.zst`; `--resume` continues an interrupted build.
 `prefetch` stages and checksum-verifies sources ahead of time, but does not
 make the build offline by itself: packages whose book page needs the
-Internet still get it (`[NET]`), and `build --offline` refuses such a plan.
+Internet still get it (`[NET]`), and `build --offline` refuses such a plan
+and any build that would fetch a source or firmware blob missing locally.
 A base-system plan needs `[system].root_password_hash`, set under
 Settings -> Users & Passwords in the menu. `./build/alfs-builder --help` and
 `./build/alfs-builder <command> --help` list every option, and
@@ -115,7 +118,7 @@ Settings -> Users & Passwords in the menu. `./build/alfs-builder --help` and
 | `doctor` | Check the host programs, versions, and kernel features alfs-next itself needs (`--feature`, `--all`, `--live`, `--no-probe`), and report the processors, memory, and the storage of each `--path` directory (`--benchmark` also measures their write speed) |
 | `check` | Run only the selected LFS or MLFS host requirements script (`--book`) |
 | `plan` | Resolve selected packages and dependencies into a build plan and report total SBU and disk space |
-| `build` | Execute a build plan in a staged target root filesystem (`--offline` refuses a plan whose packages need the network while building) |
+| `build` | Execute a build plan in a staged target root filesystem (`--offline` refuses a plan whose packages need the network while building and refuses to fetch a source or firmware blob that is missing locally) |
 | `installed` | List the target's installed-package database (`--rootfs`, `--json`, `--explicit-only`), or the packages the current books have newer versions of (`--upgradable`, `--config`, `--selected`, `--plan`) |
 | `add` | Install add-on packages into an existing staged target or, with `--live` as root, the running system (`<node_id>...`, `--rootfs`, `--live`, `--logs`, `--reinstall`, `--reinstall-all`, `--dry-run`, `--offline`), or record packages a hand-built system already has (`--register`, `--base`, `--no-deps`, `--yes`) |
 | `prefetch` | Download and checksum-verify every plan source artifact (`--plan`, `--rootfs`, `--sources`, `--source-cache-dir`, `-j`, `--verify-only`) |

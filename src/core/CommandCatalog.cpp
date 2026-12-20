@@ -323,8 +323,8 @@ std::vector<OptionSpec> build_common_options()
             flag_option("resume", "Resume from completed build nodes in logs/build-state.json"),
             break_at,
             flag_option("offline",
-                        "Refuse a plan whose packages need network access while building "
-                        "(strict offline)"),
+                        "Refuse a plan whose packages need network access while building, "
+                        "and any fetch of a missing source or firmware blob (strict offline)"),
             flag_option("verbose", "Stream full build command output to the terminal")};
 }
 

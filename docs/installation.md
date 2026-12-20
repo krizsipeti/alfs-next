@@ -118,8 +118,10 @@ sandbox without being written to the target. The build prints `[NET]` for
 such a package; `build --offline` (and `add --offline`) refuse a plan that
 contains one instead of granting it the network. Pages that need the Internet
 only for tests stay offline. The executor fetches and
-checksum-verifies each package's sources just in time; unchanged packages
-skipped by `--resume` do not restore or fetch their artifacts. This is stronger
+checksum-verifies each package's sources just in time — with `--offline`, a
+source or firmware blob that is missing locally fails the build instead of
+being fetched; unchanged packages skipped by `--resume` do not restore or
+fetch their artifacts. This is stronger
 containment than `chroot`, but it is not equivalent to a virtual machine and
 cannot protect against kernel vulnerabilities.
 

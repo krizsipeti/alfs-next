@@ -192,7 +192,8 @@ std::vector<OptionSpec> add_common_options()
         reinstall_all,
         flag_option("dry-run", "Print planned package commands without executing"),
         flag_option("offline",
-                    "Refuse packages that need network access while building (strict offline)"),
+                    "Refuse packages that need network access while building, and any fetch "
+                    "of a missing source or firmware blob (strict offline)"),
         flag_option("register", "Only record the packages (and their dependencies) as "
                                 "installed, without building them"),
         base,

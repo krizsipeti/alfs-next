@@ -539,6 +539,24 @@ void test_firmware_revisions(const fs::path &root)
                     .revision == "20250101",
             "Offline a configured revision must be used as written.");
 
+    // `--offline` never contacts the lister at all, even one that would work.
+    std::vector<FirmwareRepo> untouched_asked;
+    const alfs::runner::FirmwareRefLister untouched = [&](FirmwareRepo repo)
+    {
+        untouched_asked.push_back(repo);
+        return refs; // NOLINT(performance-no-automatic-move): a captured variable is copied.
+    };
+    (void)alfs::runner::resolve_firmware_settings({}, {FirmwareRepo::LinuxFirmware}, root / "cache",
+                                                  untouched, true);
+    require(untouched_asked.empty(), "Offline resolution must not run release discovery.");
+    const auto offline_settings = alfs::runner::resolve_firmware_settings(
+        {}, {FirmwareRepo::LinuxFirmware, FirmwareRepo::IntelMicrocode}, root / "empty", untouched,
+        true);
+    require(offline_settings.revision == alfs::core::kFallbackFirmwareRevision &&
+                offline_settings.intel_microcode_revision ==
+                    alfs::core::kFallbackIntelMicrocodeRevision,
+            "Offline without a cache must still resolve to the built-in fallback releases.");
+
     // A resolved commit is requested from kernel.org with id=.
     alfs::core::FirmwareSettings commit;
     commit.revision = a;
@@ -795,6 +813,96 @@ void test_symlink_escape(const fs::path &root)
     }
     require(rejected, "Nested firmware symlinks escaping the rootfs must be rejected.");
 }
+
+/// @brief Verifies that `--offline` reuses staged and cached blobs and never fetches.
+///
+/// @param root Temporary directory for the fixtures.
+/// @return None.
+/// @throws std::runtime_error If an offline refusal or assertion fails.
+void test_offline_staging(const fs::path &root)
+{
+    const fs::path rootfs = root / "rootfs";
+    const fs::path cache = root / "cache";
+    fs::create_directories(rootfs / "usr" / "lib");
+    fs::create_symlink("usr/lib", rootfs / "lib");
+
+    alfs::runner::ExtraFirmwareConfig config;
+    config.firmware_dir = "/lib/firmware";
+    config.entries = {"i915/tgl_dmc_ver2_12.bin"};
+
+    int downloader_calls = 0;
+    alfs::runner::FirmwareStagingOptions options;
+    options.rootfs_dir = rootfs;
+    options.source_cache_dir = cache;
+    options.offline = true;
+    options.downloader = [&](const std::string &, const fs::path &) -> bool
+    {
+        ++downloader_calls;
+        return false;
+    };
+
+    // A blob that is neither staged nor cached fails without a fetch attempt.
+    bool refused = false;
+    try
+    {
+        alfs::runner::ensure_kernel_firmware(config, options);
+    }
+    catch (const std::runtime_error &error)
+    {
+        const std::string message = error.what();
+        refused = message.find("--offline refuses this build") != std::string::npos &&
+                  message.find("i915/tgl_dmc_ver2_12.bin") != std::string::npos;
+    }
+    require(refused, "Offline must refuse a firmware blob that is missing everywhere.");
+    require(downloader_calls == 0, "Offline must not attempt to download a missing blob.");
+    require(
+        !is_non_empty_file(rootfs / "usr" / "lib" / "firmware" / "i915" / "tgl_dmc_ver2_12.bin"),
+        "A refused blob must not be staged.");
+
+    // A complete local cache stages the blob without any transfer.
+    const fs::path revision_dir = cache / "firmware" / "20261124" / "i915";
+    fs::create_directories(revision_dir);
+    write_file(revision_dir / "tgl_dmc_ver2_12.bin", "cached-payload");
+    alfs::runner::ensure_kernel_firmware(config, options);
+    require(downloader_calls == 0, "A complete cache must not invoke the downloader.");
+    require(read_file(rootfs / "usr" / "lib" / "firmware" / "i915" / "tgl_dmc_ver2_12.bin") ==
+                "cached-payload",
+            "Offline must stage the cached blob into the rootfs.");
+
+    // Without a source cache an unstaged blob is refused the same way.
+    const fs::path bare_rootfs = root / "bare-rootfs";
+    fs::create_directories(bare_rootfs / "usr" / "lib");
+    fs::create_symlink("usr/lib", bare_rootfs / "lib");
+    alfs::runner::FirmwareStagingOptions no_cache;
+    no_cache.rootfs_dir = bare_rootfs;
+    no_cache.offline = true;
+    no_cache.downloader = [&](const std::string &, const fs::path &) -> bool
+    {
+        ++downloader_calls;
+        return false;
+    };
+    refused = false;
+    try
+    {
+        alfs::runner::ensure_kernel_firmware(config, no_cache);
+    }
+    catch (const std::runtime_error &error)
+    {
+        refused =
+            std::string(error.what()).find("--offline refuses this build") != std::string::npos;
+    }
+    require(refused, "Offline without a cache must refuse an unstaged blob.");
+    require(downloader_calls == 0, "Offline without a cache must not download either.");
+
+    // An already staged blob is kept without a fetch.
+    downloader_calls = 0;
+    alfs::runner::FirmwareStagingOptions staged_only;
+    staged_only.rootfs_dir = rootfs;
+    staged_only.offline = true;
+    staged_only.downloader = options.downloader;
+    alfs::runner::ensure_kernel_firmware(config, staged_only);
+    require(downloader_calls == 0, "An already staged blob must be kept offline.");
+}
 } // namespace
 
 /// @brief Verifies kernel firmware parsing, URL resolution, caching, and staging.
@@ -816,6 +924,7 @@ int main()
     test_uncached_fallback(root / "uncached");
     test_uncached_failure_leaves_rootfs_empty(root / "uncached-failure");
     test_symlink_escape(root / "escape");
+    test_offline_staging(root / "offline");
 
     std::cout << "Kernel firmware test passed!\n";
     return 0;

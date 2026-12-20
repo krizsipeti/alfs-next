@@ -24,12 +24,18 @@ Internet connection is needed for building (the plan marks them
 `needs_network`: BLFS `&build-use-internet;`, rust, cargo, librsvg, ...)
 run their build steps with the host's network, printing `[NET] <node-id>`.
 
-`build --offline` (and `add --offline`) make the guarantee enforceable: the
+`build --offline` (and `add --offline`) make the guarantee enforceable. The
 build refuses a plan that contains a `needs_network` package before anything
 runs, naming the affected nodes, instead of granting those steps the host
-network. Combined with `prefetch` — or `prefetch --verify-only`, which
-checks the staged sources without any network transfer — every sandboxed
-package step then runs without network access:
+network, and it refuses its own downloads: sources already in the sources
+directory, the prefetch cache, or the download cache are reused, but an
+artifact none of them holds fails its package before a transfer is
+attempted. Kernel firmware staging obeys the same rule — no release
+discovery over the network, and no download of a blob that is not already
+staged or cached. Combined with `prefetch` — or `prefetch --verify-only`,
+which checks the staged sources without any network transfer — every
+sandboxed package step then runs without network access and nothing else
+reaches the network either:
 
 ```sh
 ./build/alfs-builder prefetch --plan build-plan --rootfs /mnt/lfs --verify-only

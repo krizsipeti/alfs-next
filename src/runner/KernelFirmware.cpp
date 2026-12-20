@@ -725,13 +725,27 @@ std::string firmware_digest_mismatch(std::string_view entry, std::string_view re
            "check the network or the mirror, or pick another release in [firmware].";
 }
 
+/// @brief Formats the `--offline` refusal for one firmware blob.
+/// @param entry Firmware path.
+/// @param where Where a usable copy of the blob is missing.
+/// @return Error message naming the blob and the way out.
+/// @throws std::bad_alloc If the string cannot be allocated.
+std::string offline_firmware_refusal(std::string_view entry, std::string_view where)
+{
+    return "--offline refuses this build: firmware blob '" + std::string(entry) + "' " +
+           std::string(where) +
+           ", and fetching it needs the network. Stage it into the source cache first, or drop "
+           "--offline.";
+}
+
 /// @brief Fetches a firmware file into a temporary file, checks it, and stages it.
 /// @details Used without a source cache: only a `[firmware.sha256]` digest can be checked.
 /// @param entry Firmware path.
 /// @param urls Candidate URLs.
 /// @param destination Rootfs destination.
 /// @param options Staging options.
-/// @throws std::runtime_error If no URL works, the digest differs, or staging fails.
+/// @throws std::runtime_error If no URL works, the digest differs, staging fails, or
+/// `options.offline` would need a download.
 void stage_without_cache(const std::string &entry, const std::vector<std::string> &urls,
                          const std::filesystem::path &destination,
                          const FirmwareStagingOptions &options)
@@ -741,6 +755,9 @@ void stage_without_cache(const std::string &entry, const std::vector<std::string
     if (is_non_empty_file(destination) &&
         (!has_configured || compute_file_sha256(destination) == configured->second))
         return;
+    if (options.offline)
+        throw std::runtime_error(
+            offline_firmware_refusal(entry, "is neither staged in the rootfs nor cached"));
     // A private mkdtemp directory: a predictable name in /tmp could be a
     // link another user planted.
     const PrivateTemporaryDirectory temporary_directory;
@@ -767,7 +784,8 @@ void stage_without_cache(const std::string &entry, const std::vector<std::string
 /// @param urls Candidate URLs.
 /// @param options Staging options with a source cache.
 /// @return Cached file and its digest.
-/// @throws std::runtime_error If no URL works, the digest differs, or the list cannot be saved.
+/// @throws std::runtime_error If no URL works, the digest differs, the list cannot be saved,
+/// or `options.offline` would need a download.
 std::pair<std::filesystem::path, std::string>
 verified_cache_entry(const std::string &entry, const std::vector<std::string> &urls,
                      const FirmwareStagingOptions &options)
@@ -799,6 +817,9 @@ verified_cache_entry(const std::string &entry, const std::vector<std::string> &u
         digest = compute_file_sha256(cache_path);
         if (expected && digest != *expected)
         {
+            if (options.offline)
+                throw std::runtime_error(
+                    offline_firmware_refusal(entry, "has no usable copy in the source cache"));
             std::cerr << "[FIRMWARE] Cached " << entry
                       << " does not match its SHA-256; downloading it again\n";
             remove_if_present(cache_path);
@@ -807,6 +828,9 @@ verified_cache_entry(const std::string &entry, const std::vector<std::string> &u
     }
     if (digest.empty())
     {
+        if (options.offline)
+            throw std::runtime_error(
+                offline_firmware_refusal(entry, "is missing from the source cache"));
         if (!fetch_firmware_candidates(urls, cache_path, options.downloader))
             throw std::runtime_error(firmware_fetch_failure_message(entry, urls));
         digest = compute_file_sha256(cache_path);

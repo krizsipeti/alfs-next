@@ -4,6 +4,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+#include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/PackageRegistration.hpp"
@@ -258,6 +259,101 @@ void test_executor_records_completed_packages(const fs::path &test_root)
         std::regex_match(record->second.installed_at,
                          std::regex(R"(^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$)")),
         "Executor installation times should use ISO-8601 UTC format.");
+}
+
+/// @brief Checks that `--offline` refuses a real build's fetches and accepts a
+///        complete local cache.
+///
+/// @details The plan runs the executor for real, not as a dry run: with a
+/// missing artifact the run fails at the sources phase before any transfer
+/// is attempted, and with the artifact prefetched into the local cache the
+/// same plan finishes without the network.
+///
+/// @param test_root Temporary directory reserved for executor output.
+/// @return None.
+/// @throws std::runtime_error If a run or an assertion fails.
+void test_offline_build_fetch_refusal(const fs::path &test_root)
+{
+    alfs::core::BuildPlan plan;
+    plan.distro_name = "offline-sources-test";
+    plan.profile = "lfs";
+    plan.host_requirements_book = "lfs";
+    plan.host_requirements_script = "#!/bin/bash\nver_check() { :; }\ntrue\n";
+
+    alfs::core::PackageNode package;
+    package.node_id = "blfs:offline-demo";
+    package.xml_id = "offline-demo";
+    package.name = "Offline Demo 1.0.0";
+    package.book = alfs::core::BookSource::BLFS;
+    package.context = alfs::core::ExecContext::HostCrossUser;
+    package.steps.push_back({alfs::core::CommandRole::Build,
+                             {R"(printf 'offline-demo\n' > "$LFS/offline-demo-installed")"},
+                             false});
+    package.artifacts.push_back({.url = "https://offline.invalid/offline-demo-1.0.0.tar.xz",
+                                 .filename = "offline-demo-1.0.0.tar.xz"});
+    plan.execution_order.push_back(package.node_id);
+    plan.nodes.emplace(package.node_id, package);
+
+    // A missing artifact: the real run fails at the sources phase with the
+    // offline refusal, before any fetch is attempted.
+    const fs::path missing_root = test_root / "offline-missing";
+    alfs::runner::BuildOptions missing_options;
+    missing_options.rootfs_dir = missing_root / "rootfs";
+    missing_options.sources_dir = missing_options.rootfs_dir / "sources";
+    missing_options.source_cache_dir = missing_root / "cache";
+    missing_options.log_dir = missing_root / "logs";
+    missing_options.output_file = missing_root / "rootfs.tar.zst";
+    missing_options.skip_setup = true;
+    missing_options.no_export = true;
+    missing_options.offline = true;
+    missing_options.explicit_install_packages = {package.node_id};
+    {
+        alfs::runner::Executor executor(missing_options);
+        require(!executor.execute_plan(plan),
+                "A missing source must fail an offline build instead of downloading it.");
+    }
+    const fs::path package_log =
+        alfs::runner::package_log_path(missing_options.log_dir, package.node_id);
+    require(fs::is_regular_file(package_log),
+            "The refused sources phase must write a package log.");
+    std::ifstream log_input(package_log);
+    const std::string log_text((std::istreambuf_iterator<char>(log_input)),
+                               std::istreambuf_iterator<char>());
+    require(log_text.find("--offline refuses this build") != std::string::npos &&
+                log_text.find("offline-demo-1.0.0.tar.xz") != std::string::npos,
+            "The package log must name the offline fetch refusal: " + log_text);
+    require(log_text.find("[FETCH]") == std::string::npos &&
+                log_text.find("No usable download") == std::string::npos,
+            "The refusal must happen before any fetch is attempted: " + log_text);
+    std::error_code sources_error;
+    const bool sources_untouched =
+        !fs::exists(missing_options.sources_dir) ||
+        (fs::is_empty(missing_options.sources_dir, sources_error) && !sources_error);
+    require(sources_untouched && !sources_error,
+            "A refused fetch must leave no partial downloads behind.");
+
+    // A complete local cache: the same plan finishes without a transfer.
+    const fs::path cached_root = test_root / "offline-cached";
+    fs::create_directories(cached_root / "cache");
+    write_file(cached_root / "cache" / "offline-demo-1.0.0.tar.xz", "offline demo payload");
+    alfs::runner::BuildOptions cached_options;
+    cached_options.rootfs_dir = cached_root / "rootfs";
+    cached_options.sources_dir = cached_options.rootfs_dir / "sources";
+    cached_options.source_cache_dir = cached_root / "cache";
+    cached_options.log_dir = cached_root / "logs";
+    cached_options.output_file = cached_root / "rootfs.tar.zst";
+    cached_options.skip_setup = true;
+    cached_options.no_export = true;
+    cached_options.offline = true;
+    cached_options.explicit_install_packages = {package.node_id};
+    {
+        alfs::runner::Executor executor(cached_options);
+        require(executor.execute_plan(plan),
+                "A complete local cache must let an offline build finish.");
+    }
+    const auto database = alfs::runner::load_installed_database(cached_options.rootfs_dir);
+    require(database.packages.contains(package.node_id),
+            "The offline build from a complete cache must record the package.");
 }
 
 /// @brief Checks installed/add CLI output and skips database-known dependencies.
@@ -635,6 +731,7 @@ int main()
     const TemporaryDirectory temporary;
     test_database_round_trip_and_version_inference(temporary.path);
     test_executor_records_completed_packages(temporary.path);
+    test_offline_build_fetch_refusal(temporary.path);
     const fs::path config_path = write_cli_fixture(temporary.path);
     test_installed_and_add_cli(temporary.path, config_path);
     test_register_cli(temporary.path, config_path);

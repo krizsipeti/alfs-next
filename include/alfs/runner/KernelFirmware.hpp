@@ -38,6 +38,9 @@ struct FirmwareStagingOptions
     core::FirmwareSettings firmware;
     /// @brief When true, only logs planned actions without downloading or writing.
     bool dry_run = false;
+    /// @brief When true, reuse staged and cached blobs only and refuse a fetch
+    /// (`--offline`); release discovery must also stay off the network.
+    bool offline = false;
     /// @brief Injectable downloader for deterministic tests; empty selects libcurl.
     FirmwareDownloader downloader;
 };
@@ -97,12 +100,15 @@ resolve_firmware_destination(const std::filesystem::path &rootfs_dir, std::strin
 /// replaced, and cache entries are copied into the rootfs with mode `0644`.
 /// Without a source cache only `[firmware.sha256]` digests are checked and an
 /// existing staged blob is kept otherwise. In dry-run mode only logs planned
-/// actions without downloading or writing files.
+/// actions without downloading or writing files. With `offline` set
+/// (`--offline`) staged and cached blobs are still verified and staged, but a
+/// blob that would need a download is refused before any transfer.
 ///
 /// @param config Parsed firmware directory and blob entries.
-/// @param options Rootfs, cache, release, dry-run, and downloader settings.
+/// @param options Rootfs, cache, release, dry-run, offline, and downloader settings.
 /// @return None.
-/// @throws std::runtime_error If a blob cannot be fetched, verified, staged, or safely resolved.
+/// @throws std::runtime_error If a blob cannot be fetched, verified, staged, or safely
+/// resolved, or if `options.offline` would need a download.
 void ensure_kernel_firmware(const ExtraFirmwareConfig &config,
                             const FirmwareStagingOptions &options);
 } // namespace alfs::runner
