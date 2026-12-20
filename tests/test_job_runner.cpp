@@ -231,7 +231,7 @@ void test_stop()
 /// @brief Stopping a menu job also stops an untimed run_subprocess helper.
 void test_stop_subprocess()
 {
-    alfs::test::TempDir directory("alfs-job-subprocess");
+    const alfs::test::TempDir directory("alfs-job-subprocess");
     JobOptions options;
     options.argv = {"/proc/self/exe", "--subprocess-helper", directory.path().string()};
     JobRunner job(std::move(options));
