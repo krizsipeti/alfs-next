@@ -5,7 +5,6 @@
 #include "alfs/runner/SourcePrefetcher.hpp"
 
 #include <array>
-#include <cassert>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>

@@ -8,6 +8,7 @@
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/HostRequirements.hpp"
 #include "alfs/runner/AccountSetup.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/EventStream.hpp"
@@ -712,7 +713,7 @@ void Executor::PlanRun::print_dry_run_node(const NodeRun &run) const
     bool kernel_config_logged = false;
     const std::string source_tree =
         run.primary_archive
-            ? (opts_.sources_dir / detail::archive_stem(run.primary_archive->filename)).string()
+            ? (opts_.sources_dir / archive_stem(run.primary_archive->filename)).string()
             : std::string("extracted kernel tree");
     const auto log_kernel_configuration = [&]
     {
@@ -775,7 +776,7 @@ void Executor::PlanRun::print_dry_run_node(const NodeRun &run) const
     if (keeps_build_tree(run))
     {
         std::cout << "[DRY-RUN KEEP-TREE] Move " << source_tree << " to /usr/src/"
-                  << detail::archive_stem(run.primary_archive->filename) << "\n";
+                  << archive_stem(run.primary_archive->filename) << "\n";
     }
     if (run.kernel_node)
     {

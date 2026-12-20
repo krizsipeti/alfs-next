@@ -1,4 +1,5 @@
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/SafeFile.hpp"
 #include "alfs/core/SystemConfig.hpp"
 #include "alfs/runner/BuildStatus.hpp"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +22,10 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "ExecutorDetail.hpp"
 
@@ -569,29 +575,20 @@ void write_console_configuration(const std::filesystem::path &etc, const core::B
 }
 
 /// @brief Installs the configured fstab file as the target's /etc/fstab.
-/// @param etc Target /etc directory.
+///
+/// @details The copy is resolved inside the target, as the chroot would see
+/// it: neither a symbolic link at /etc/fstab nor one in an intermediate
+/// directory (/etc itself included) leads it onto a host file.
+///
+/// @param rootfs Target root filesystem.
+/// @param etc Target /etc directory below it.
 /// @param fstab_file Host file to install.
 /// @throws std::runtime_error If the file is missing or cannot be copied.
-void install_fstab_file(const std::filesystem::path &etc, const std::string &fstab_file)
+void install_fstab_file(const std::filesystem::path &rootfs, const std::filesystem::path &etc,
+                        const std::string &fstab_file)
 {
-    const std::filesystem::path source = std::filesystem::absolute(fstab_file).lexically_normal();
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(source, error))
-        throw std::runtime_error("Configured fstab file " + source.string() +
-                                 " is not a regular file.");
-    std::filesystem::create_directories(etc, error);
-    // copy_file() writes through a symbolic link: an etc/fstab link to an
-    // absolute path would overwrite a host file.
-    std::error_code link_error;
-    if (!error &&
-        std::filesystem::is_symlink(std::filesystem::symlink_status(etc / "fstab", link_error)))
-        std::filesystem::remove(etc / "fstab", error);
-    if (!error)
-        std::filesystem::copy_file(source, etc / "fstab",
-                                   std::filesystem::copy_options::overwrite_existing, error);
-    if (error)
-        throw std::runtime_error("Unable to install fstab file " + source.string() + ": " +
-                                 error.message());
+    core::copy_file_atomically(std::filesystem::absolute(fstab_file).lexically_normal(),
+                               etc / "fstab", rootfs, 0644);
 }
 
 /// @brief Escapes spaces, tabs, and backslashes in an fstab field as octal sequences.
@@ -778,15 +775,16 @@ void write_shell_files(const std::filesystem::path &etc)
 }
 
 /// @brief Installs the configured fstab file, or generates /etc/fstab when missing.
-/// @param etc Target /etc directory.
+/// @param rootfs Target root filesystem.
+/// @param etc Target /etc directory below it.
 /// @param system Configured system settings with the optional fstab file.
 /// @param effective Root device and type with defaults.
 /// @throws std::runtime_error If a file cannot be copied or written.
-void write_fstab(const std::filesystem::path &etc, const core::SystemConfig &system,
-                 const EffectiveSystem &effective)
+void write_fstab(const std::filesystem::path &rootfs, const std::filesystem::path &etc,
+                 const core::SystemConfig &system, const EffectiveSystem &effective)
 {
     if (!system.fstab_file.empty())
-        install_fstab_file(etc, system.fstab_file);
+        install_fstab_file(rootfs, etc, system.fstab_file);
     write_file_if_missing(
         etc, etc / "fstab",
         "# file system  mount-point  type     options                 dump fsck\n" +
@@ -800,21 +798,36 @@ void write_fstab(const std::filesystem::path &etc, const core::SystemConfig &sys
 }
 
 /// @brief Links /etc/localtime to the zone file when both the link is missing and the zone exists.
+///
+/// @details Both lookups are resolved inside the target, and the link is
+/// created relative to an open descriptor of the target's /etc: a symbolic
+/// link planted at /etc (or higher) never lets the host be inspected or written.
+///
 /// @param rootfs Target root filesystem.
 /// @param timezone Relative zoneinfo name, already validated.
-/// @throws std::filesystem::filesystem_error If the link cannot be created.
+/// @throws std::runtime_error If the link cannot be created.
 void link_localtime(const std::filesystem::path &rootfs, const std::string &timezone)
 {
-    const std::filesystem::path etc = rootfs / "etc";
-    const std::filesystem::path localtime = etc / "localtime";
-    // symlink_status: an absolute link in the rootfs must not be resolved on the host.
-    std::error_code error;
-    if (has_path_entry(localtime) || !std::filesystem::exists(std::filesystem::symlink_status(
-                                         rootfs / "usr" / "share" / "zoneinfo" / timezone, error)))
-        return;
-    std::filesystem::create_directories(etc);
-    std::filesystem::create_symlink(std::filesystem::path("/usr/share/zoneinfo") / timezone,
-                                    localtime);
+    const std::filesystem::path zone_relative =
+        std::filesystem::path("usr") / "share" / "zoneinfo" / timezone;
+    const core::FileDescriptor zone_directory =
+        core::open_directory_in_root(rootfs, zone_relative.parent_path(), false);
+    struct stat zone_info{};
+    if (!zone_directory || ::fstatat(zone_directory.get(), zone_relative.filename().c_str(),
+                                     &zone_info, AT_SYMLINK_NOFOLLOW) != 0)
+    {
+        return; // no such zone file inside the target
+    }
+
+    const core::FileDescriptor etc = core::open_directory_in_root(rootfs, "etc", true);
+    struct stat link_info{};
+    if (::fstatat(etc.get(), "localtime", &link_info, AT_SYMLINK_NOFOLLOW) == 0)
+    {
+        return; // anything is already there, a dangling link included
+    }
+    const std::string target = "/usr/share/zoneinfo/" + timezone;
+    if (::symlinkat(target.c_str(), etc.get(), "localtime") != 0)
+        throw std::runtime_error("Unable to create /etc/localtime: " + core::errno_text(errno));
 }
 } // namespace
 
@@ -845,7 +858,7 @@ void write_system_configuration(const std::filesystem::path &rootfs, const core:
     write_network_configuration(etc, plan);
     write_release_files(etc, plan);
     write_shell_files(etc);
-    write_fstab(etc, system, effective);
+    write_fstab(rootfs, etc, system, effective);
     link_localtime(rootfs, effective.timezone);
     apply_systemd_network_overrides(rootfs, plan);
 }

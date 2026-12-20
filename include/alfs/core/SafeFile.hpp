@@ -12,7 +12,9 @@
 /// were `/` (`openat2` with `RESOLVE_IN_ROOT`), so a symbolic link planted in
 /// the target can never lead a write outside it.
 
+#include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -89,6 +91,45 @@ private:
 [[nodiscard]] FileDescriptor open_directory_in_root(const std::filesystem::path &root,
                                                     const std::filesystem::path &relative,
                                                     bool create);
+
+/// @brief Removes regular files with an extension from a directory tree, inside a root.
+///
+/// @details Every directory is opened relative to @p root and resolved as if
+/// the root were `/` (see open_directory_in_root()), and the walk never
+/// follows a symbolic link at an entry name. A link planted in an intermediate
+/// directory (`usr/local -> /`) or at a directory inside the tree therefore
+/// never leads a removal outside the root, while links that stay inside the
+/// root are resolved as the chroot would resolve them. The start directory may
+/// be missing or not a directory: then nothing is removed.
+///
+/// @param root Directory that confines every lookup, such as a target rootfs.
+/// @param relative Start directory below @p root; a leading `/` is ignored, `..` is refused.
+/// @param extension File-name suffix to remove, such as `.la`.
+/// @param keep When set, a file for which it returns true is kept; it receives
+///     the file's path below @p root.
+/// @return Number of files removed.
+/// @throws std::runtime_error If a directory cannot be read or a file cannot be removed.
+std::size_t remove_regular_files_in_tree(const std::filesystem::path &root,
+                                         const std::filesystem::path &relative,
+                                         std::string_view extension,
+                                         const std::function<bool(std::string_view)> &keep = {});
+
+/// @brief Replaces a file with a copy of another file in one durable step.
+///
+/// @details The source is read from the host; @p path is written as
+/// write_file_atomically() does, so neither a symbolic link at the file nor one
+/// in an intermediate directory of the target leads the copy onto a host file.
+///
+/// @param source Regular file to copy; a link at its name is followed (it is
+///     the caller's own file, not something inside the target).
+/// @param path File to replace, below @p root when it is set.
+/// @param root When not empty, a directory containing @p path that confines every lookup.
+/// @param mode When set, the permission bits of the new file (see write_file_atomically()).
+/// @throws std::runtime_error If the source is not a regular file or cannot be read,
+///     or the file cannot be written.
+void copy_file_atomically(const std::filesystem::path &source, const std::filesystem::path &path,
+                          const std::filesystem::path &root = {},
+                          std::optional<mode_t> mode = std::nullopt);
 
 /// @brief Replaces a file with new contents in one durable step.
 ///

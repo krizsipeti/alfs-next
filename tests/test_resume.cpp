@@ -11,7 +11,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include <cassert>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
