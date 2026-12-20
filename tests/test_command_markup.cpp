@@ -2,133 +2,173 @@
 
 #include <pugixml.hpp>
 
-#include <cassert>
 #include <iostream>
 #include <string>
 #include <vector>
 
+#include "TestSupport.hpp"
+
 namespace
 {
+using alfs::test::require;
+
 using namespace alfs::parser::command_markup;
 
 /// @brief Parses an XML fragment and returns its first `<userinput>` element.
 /// @param document Document that owns the parsed nodes.
 /// @param xml Fragment containing a `<screen><userinput>`.
 /// @return The `<userinput>` element.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 pugi::xml_node first_userinput(pugi::xml_document &document, const char *xml)
 {
     const pugi::xml_parse_result parsed = document.load_string(xml);
-    assert(parsed);
+    require(parsed, "the XML fragment parses");
     return document.select_node("//userinput").node();
 }
 
 /// @brief Checks which configuration commands need a booted system.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_running_system_commands()
 {
-    assert(needs_running_system("systemctl start sshd"));
-    assert(needs_running_system("systemctl --user restart pipewire"));
-    assert(!needs_running_system("systemctl enable sshd"));
-    assert(needs_running_system("/etc/rc.d/init.d/postgresql start"));
-    assert(needs_running_system("su - postgres -c '/usr/bin/createdb test'"));
-    assert(needs_running_system("su - postgres -c '/usr/bin/postgres -D /srv/pgsql/data'"));
+    require(needs_running_system("systemctl start sshd"),
+            "starting a service needs a running system");
+    require(needs_running_system("systemctl --user restart pipewire"),
+            "restarting a user service needs a running system");
+    require(!needs_running_system("systemctl enable sshd"),
+            "enabling a service does not need a running system");
+    require(needs_running_system("/etc/rc.d/init.d/postgresql start"),
+            "a SysV start script call needs a running system");
+    require(needs_running_system("su - postgres -c '/usr/bin/createdb test'"),
+            "a database client call needs a running system");
+    require(needs_running_system("su - postgres -c '/usr/bin/postgres -D /srv/pgsql/data'"),
+            "starting a database server needs a running system");
     // A database directory named after the server is not a client call.
-    assert(!needs_running_system(
-        "mariadb-install-db --basedir=/usr --datadir=/srv/mariadb --user=mariadb"));
-    assert(needs_running_system("DISPLAY=:0 xrandr --output HDMI-1 --auto"));
-    assert(needs_running_system("/usr/sbin/krb5kdc"));
-    assert(needs_running_system("dbus-daemon --session &"));
-    assert(!needs_running_system("make && make install"));
+    require(!needs_running_system(
+                "mariadb-install-db --basedir=/usr --datadir=/srv/mariadb --user=mariadb"),
+            "a database directory named after the server is no client call");
+    require(needs_running_system("DISPLAY=:0 xrandr --output HDMI-1 --auto"),
+            "an X client call needs a running system");
+    require(needs_running_system("/usr/sbin/krb5kdc"),
+            "starting a server daemon needs a running system");
+    require(needs_running_system("dbus-daemon --session &"),
+            "starting a session bus needs a running system");
+    require(!needs_running_system("make && make install"),
+            "building and installing does not need a running system");
     // Text inside a here-document is file content, not a command.
-    assert(!needs_running_system("cat > /etc/demo.conf << \"EOF\"\nsystemctl start demo\nEOF"));
+    require(!needs_running_system("cat > /etc/demo.conf << \"EOF\"\nsystemctl start demo\nEOF"),
+            "a command in a here-document body is file content");
 }
 
 /// @brief Checks the home-directory and boot-script detectors.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_home_and_unit_commands()
 {
-    assert(writes_user_home("cat > ~/.xinitrc << \"EOF\"\nexec startx\nEOF"));
-    assert(writes_user_home("install -m644 demo.conf $HOME/.config/demo.conf"));
-    assert(!writes_user_home("cat > /etc/skel/.bashrc << \"EOF\"\ncd ~/\nEOF"));
-    assert(!writes_user_home("sed -i 's/~$//' /etc/demo.conf"));
+    require(writes_user_home("cat > ~/.xinitrc << \"EOF\"\nexec startx\nEOF"),
+            "writing ~/.xinitrc writes the user's home");
+    require(writes_user_home("install -m644 demo.conf $HOME/.config/demo.conf"),
+            "installing into $HOME writes the user's home");
+    require(!writes_user_home("cat > /etc/skel/.bashrc << \"EOF\"\ncd ~/\nEOF"),
+            "a ~ inside a here-document for /etc/skel is file content");
+    require(!writes_user_home("sed -i 's/~$//' /etc/demo.conf"),
+            "a ~ in a sed expression is no home directory");
     // Here-documents end at delimiters with punctuation; a quoted or
     // arithmetic `<<` opens none, so the lines after it are still seen.
-    assert(writes_user_home("cat > /etc/a << 'EOF-1'\ncd ~/\nEOF-1\nls ~/"));
-    assert(!writes_user_home("cat > /etc/a << 'EOF-1'\nls ~/\nEOF-1"));
-    assert(writes_user_home("echo \"a << b\"\nls ~/"));
-    assert(writes_user_home("x=$(( 1 << 2 ))\nls ~/"));
-    assert(!writes_user_home("cat <<-EOF\n\tls ~/\n\tEOF\necho done"));
-    assert(installs_init_unit("make install-sshd"));
-    assert(!installs_init_unit("make install"));
+    require(writes_user_home("cat > /etc/a << 'EOF-1'\ncd ~/\nEOF-1\nls ~/"),
+            "a ~ after a here-document with a punctuated delimiter is seen");
+    require(!writes_user_home("cat > /etc/a << 'EOF-1'\nls ~/\nEOF-1"),
+            "a ~ inside a here-document with a punctuated delimiter is file content");
+    require(writes_user_home("echo \"a << b\"\nls ~/"), "a quoted << opens no here-document");
+    require(writes_user_home("x=$(( 1 << 2 ))\nls ~/"), "an arithmetic << opens no here-document");
+    require(!writes_user_home("cat <<-EOF\n\tls ~/\n\tEOF\necho done"),
+            "a ~ inside a <<- here-document is file content");
+    require(installs_init_unit("make install-sshd"), "make install-<unit> installs a boot script");
+    require(!installs_init_unit("make install"), "make install installs no boot script");
 }
 
 /// @brief Checks screen skipping and role mapping from DocBook markup.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_screen_markup()
 {
     pugi::xml_document document;
-    assert(skips_screen(
-        first_userinput(document, "<screen role='nodump'><userinput>ls</userinput></screen>")));
-    assert(skips_screen(
-        first_userinput(document, "<screen remap='nodump'><userinput>ls</userinput></screen>")));
-    assert(skips_screen(
-        first_userinput(document, "<screen remap='doc'><userinput>make doc</userinput></screen>")));
-    assert(!skips_screen(
-        first_userinput(document, "<screen role='root'><userinput>make</userinput></screen>")));
+    require(skips_screen(first_userinput(
+                document, "<screen role='nodump'><userinput>ls</userinput></screen>")),
+            "role nodump skips the screen");
+    require(skips_screen(first_userinput(
+                document, "<screen remap='nodump'><userinput>ls</userinput></screen>")),
+            "remap nodump skips the screen");
+    require(skips_screen(first_userinput(
+                document, "<screen remap='doc'><userinput>make doc</userinput></screen>")),
+            "remap doc skips the screen");
+    require(!skips_screen(first_userinput(
+                document, "<screen role='root'><userinput>make</userinput></screen>")),
+            "role root keeps the screen");
 
     using alfs::core::CommandRole;
-    assert(screen_command_role(first_userinput(
-               document, "<screen remap='test'><userinput>make check</userinput></screen>")) ==
-           CommandRole::Test);
-    assert(screen_command_role(first_userinput(
-               document, "<screen><userinput remap='install'>make install</userinput></screen>")) ==
-           CommandRole::Install);
-    assert(screen_command_role(first_userinput(
-               document, "<screen><userinput>make</userinput></screen>")) == CommandRole::Build);
+    require(screen_command_role(first_userinput(
+                document, "<screen remap='test'><userinput>make check</userinput></screen>")) ==
+                CommandRole::Test,
+            "remap test makes test commands");
+    require(
+        screen_command_role(first_userinput(
+            document, "<screen><userinput remap='install'>make install</userinput></screen>")) ==
+            CommandRole::Install,
+        "remap install on the userinput makes install commands");
+    require(screen_command_role(first_userinput(
+                document, "<screen><userinput>make</userinput></screen>")) == CommandRole::Build,
+            "a plain screen makes build commands");
 }
 
 /// @brief Checks placeholder expansion and the placeholders left to the user.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_placeholders()
 {
     const PlaceholderValues values{.paper_size = "letter", .locale = "hu_HU.UTF-8@euro"};
-    assert(expand_replaceable_placeholder("<paper_size>", values) == "letter");
-    assert(expand_replaceable_placeholder("<ll>", values) == "hu");
-    assert(expand_replaceable_placeholder("<CC>", values) == "HU");
-    assert(expand_replaceable_placeholder("<N>", values) == "4");
+    require(expand_replaceable_placeholder("<paper_size>", values) == "letter",
+            "<paper_size> expands to the configured paper size");
+    require(expand_replaceable_placeholder("<ll>", values) == "hu",
+            "<ll> expands to the locale's language");
+    require(expand_replaceable_placeholder("<CC>", values) == "HU",
+            "<CC> expands to the locale's country");
+    require(expand_replaceable_placeholder("<N>", values) == "4", "<N> expands to a job count");
 
     pugi::xml_document document;
     const pugi::xml_node usermod = first_userinput(
         document, "<screen><userinput>usermod -a -G lpadmin "
                   "<replaceable>&lt;username&gt;</replaceable></userinput></screen>");
-    assert(unresolved_placeholders(usermod, "systemd", values, false) ==
-           std::vector<std::string>{"<username>"});
+    require(unresolved_placeholders(usermod, "systemd", values, false) ==
+                std::vector<std::string>{"<username>"},
+            "an unset <username> is left to the user");
 
     const pugi::xml_node interface =
         first_userinput(document, "<screen><userinput>systemctl enable wpa_supplicant@"
                                   "<replaceable>wlan0</replaceable></userinput></screen>");
     // An unbracketed default is the reader's choice only in configuration.
-    assert(unresolved_placeholders(interface, "systemd", values, false).empty());
-    assert(unresolved_placeholders(interface, "systemd", values, true) ==
-           std::vector<std::string>{"<wlan0>"});
+    require(unresolved_placeholders(interface, "systemd", values, false).empty(),
+            "an unbracketed default is the reader's choice only in configuration");
+    require(unresolved_placeholders(interface, "systemd", values, true) ==
+                std::vector<std::string>{"<wlan0>"},
+            "an unbracketed default in configuration is left to the user");
 
     // A password is listed for the menu but never leaves its command out: it
     // defaults to alfs-default, and [replaceables] can set another one.
     const pugi::xml_node password = first_userinput(
         document, "<screen><userinput>mysqladmin -u root password "
                   "<replaceable>&lt;new-password&gt;</replaceable></userinput></screen>");
-    assert(user_placeholders(password, "systemd", values, false) ==
-           std::vector<std::string>{"<new-password>"});
-    assert(unresolved_placeholders(password, "systemd", values, false).empty());
-    assert(expand_replaceable_placeholder("<new-password>", values) == "alfs-default");
+    require(user_placeholders(password, "systemd", values, false) ==
+                std::vector<std::string>{"<new-password>"},
+            "a password placeholder is listed as the user's");
+    require(unresolved_placeholders(password, "systemd", values, false).empty(),
+            "a password placeholder is never unresolved");
+    require(expand_replaceable_placeholder("<new-password>", values) == "alfs-default",
+            "a password placeholder defaults to alfs-default");
     PlaceholderValues custom = values;
     custom.replaceables = {{"<new-password>", "s3cret"}};
-    assert(expand_replaceable_placeholder("<new-password>", custom) == "s3cret");
+    require(expand_replaceable_placeholder("<new-password>", custom) == "s3cret",
+            "a password set in [replaceables] wins over alfs-default");
 }
 
 /// @brief Checks that user values fill placeholders and leave only unknown ones.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_user_values()
 {
     const PlaceholderValues values{
@@ -139,16 +179,22 @@ void test_user_values()
                          {"<your keyboard comma separated list>", "hu,us"},
                          {"<N>", "8"},
                          {"<empty>", ""}}};
-    assert(expand_replaceable_placeholder("<username>", values) == "pkr");
-    assert(expand_replaceable_placeholder("username", values) == "pkr");
+    require(expand_replaceable_placeholder("<username>", values) == "pkr",
+            "a user value fills its placeholder");
+    require(expand_replaceable_placeholder("username", values) == "pkr",
+            "a user value fills the unbracketed name too");
     // An unbracketed default the user configured is replaced as well.
-    assert(expand_replaceable_placeholder("wlan0", values) == "wlp2s0");
+    require(expand_replaceable_placeholder("wlan0", values) == "wlp2s0",
+            "a configured unbracketed default is replaced as well");
     // Quotes around a placeholder stay around its value.
-    assert(expand_replaceable_placeholder("\"<your keyboard comma separated list>\"", values) ==
-           "\"hu,us\"");
+    require(expand_replaceable_placeholder("\"<your keyboard comma separated list>\"", values) ==
+                "\"hu,us\"",
+            "quotes around a placeholder stay around its value");
     // A user value wins over the built-in one.
-    assert(expand_replaceable_placeholder("<N>", values) == "8");
-    assert(expand_replaceable_placeholder("<empty>", values) == "empty");
+    require(expand_replaceable_placeholder("<N>", values) == "8",
+            "a user value wins over the built-in one");
+    require(expand_replaceable_placeholder("<empty>", values) == "empty",
+            "an empty user value leaves the placeholder's bare name");
 
     pugi::xml_document document;
     const pugi::xml_node twice = first_userinput(
@@ -157,36 +203,46 @@ void test_user_values()
                   "<replaceable>&lt;empty&gt;</replaceable> "
                   "<replaceable>&lt;paper_size&gt;</replaceable></userinput></screen>");
     // Built-in values are not the user's; each placeholder is listed once.
-    assert((user_placeholders(twice, "systemd", values, false) ==
-            std::vector<std::string>{"<username>", "<empty>"}));
+    require(user_placeholders(twice, "systemd", values, false) ==
+                std::vector<std::string>{"<username>", "<empty>"},
+            "built-in values are not the user's and each placeholder is listed once");
     // An empty user value is no value.
-    assert(unresolved_placeholders(twice, "systemd", values, false) ==
-           std::vector<std::string>{"<empty>"});
+    require(unresolved_placeholders(twice, "systemd", values, false) ==
+                std::vector<std::string>{"<empty>"},
+            "an empty user value is no value");
 
     const pugi::xml_node interface =
         first_userinput(document, "<screen><userinput>systemctl enable wpa_supplicant@"
                                   "<replaceable>wlan0</replaceable></userinput></screen>");
-    assert(user_placeholders(interface, "systemd", values, true) ==
-           std::vector<std::string>{"<wlan0>"});
-    assert(unresolved_placeholders(interface, "systemd", values, true).empty());
+    require(user_placeholders(interface, "systemd", values, true) ==
+                std::vector<std::string>{"<wlan0>"},
+            "a configured unbracketed default is the user's in configuration");
+    require(unresolved_placeholders(interface, "systemd", values, true).empty(),
+            "a configured unbracketed default is resolved");
 
     const pugi::xml_node keyboard = first_userinput(
         document, "<screen><userinput>echo 'setxkbmap <replaceable>\"&lt;your keyboard comma "
                   "separated list&gt;\"</replaceable>'</userinput></screen>");
-    assert(user_placeholders(keyboard, "systemd", {}, false) ==
-           std::vector<std::string>{"<your keyboard comma separated list>"});
-    assert(unresolved_placeholders(keyboard, "systemd", values, false).empty());
+    require(user_placeholders(keyboard, "systemd", {}, false) ==
+                std::vector<std::string>{"<your keyboard comma separated list>"},
+            "a quoted placeholder is listed without its quotes");
+    require(unresolved_placeholders(keyboard, "systemd", values, false).empty(),
+            "a quoted placeholder with a user value is resolved");
 }
 
 /// @brief Checks the detector of commands that read a password from the terminal.
-/// @throws None.
+/// @throws std::runtime_error If a check fails.
 void test_password_prompts()
 {
-    assert(prompts_for_password("kdb5_util create -r EXAMPLE.HU -s"));
-    assert(prompts_for_password("/usr/sbin/kdb5_util stash"));
-    assert(!prompts_for_password("kdb5_util create -r EXAMPLE.HU -s -P secret"));
-    assert(!prompts_for_password("kdb5_util dump /tmp/dump"));
-    assert(!prompts_for_password("cat > /tmp/x << \"EOF\"\nkdb5_util create -s\nEOF"));
+    require(prompts_for_password("kdb5_util create -r EXAMPLE.HU -s"),
+            "kdb5_util create prompts for a password");
+    require(prompts_for_password("/usr/sbin/kdb5_util stash"),
+            "kdb5_util stash prompts for a password");
+    require(!prompts_for_password("kdb5_util create -r EXAMPLE.HU -s -P secret"),
+            "kdb5_util with -P does not prompt");
+    require(!prompts_for_password("kdb5_util dump /tmp/dump"), "kdb5_util dump does not prompt");
+    require(!prompts_for_password("cat > /tmp/x << \"EOF\"\nkdb5_util create -s\nEOF"),
+            "a command in a here-document body does not prompt");
 }
 } // namespace
 

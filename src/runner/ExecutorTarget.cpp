@@ -7,6 +7,7 @@
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/HostRequirements.hpp"
 #include "alfs/runner/AccountSetup.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/EventStream.hpp"
@@ -87,7 +88,7 @@ kernel_firmware_config_path(const std::optional<std::filesystem::path> &configur
         return std::nullopt;
     }
     std::filesystem::path candidate =
-        sources_dir / detail::archive_stem(primary_archive->filename) / ".config";
+        sources_dir / archive_stem(primary_archive->filename) / ".config";
     std::error_code candidate_error;
     if (std::filesystem::is_regular_file(candidate, candidate_error) && !candidate_error)
     {
@@ -383,17 +384,19 @@ void Executor::PlanRun::stage_kernel_firmware(const NodeRun &run, bool dry_run) 
             opts_.firmware, repos, opts_.source_cache_dir, {}, opts_.offline);
     }
     firmware_options.dry_run = dry_run;
-    firmware_options.downloader =
-        [this](const std::string &url, const std::filesystem::path &part_path)
+    firmware_options.downloader = [this](const std::string &url,
+                                         const std::filesystem::path &part_path,
+                                         std::string_view file_name)
     {
         HttpDownloadOptions download;
         download.connect_timeout_seconds = opts_.download_timeout;
         download.retries = opts_.download_retries;
+        download.content_name = std::string(file_name);
         download.should_stop = []
         {
             return build_stop_requested();
         };
-        return http_download(url, part_path, download).ok;
+        return http_download(url, part_path, download);
     };
     ensure_kernel_firmware(firmware_config, firmware_options);
 }

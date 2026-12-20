@@ -265,33 +265,6 @@ std::string apply_offline_build_wrapping(const core::BuildStep &step, const core
 
 namespace detail
 {
-/// @brief Tells whether a source file is an archive the build extracts itself.
-/// @param filename Artifact file name.
-/// @return True for tar archives (any supported compression) and zip files.
-/// @throws None.
-bool is_archive_filename(const std::string &filename)
-{
-    return filename.ends_with(".tar.xz") || filename.ends_with(".tar.gz") ||
-           filename.ends_with(".tar.bz2") || filename.ends_with(".tar.zst") ||
-           filename.ends_with(".tar.lz") || filename.ends_with(".tgz") ||
-           filename.ends_with(".txz") || filename.ends_with(".tar") || filename.ends_with(".zip");
-}
-
-/// @brief Removes the archive suffix from a source file name.
-/// @param filename Artifact file name, such as `docbook-xml-4.5.zip`.
-/// @return The name without its archive suffix, or @p filename unchanged.
-/// @throws None.
-std::string archive_stem(const std::string &filename)
-{
-    for (const std::string_view suffix :
-         {".tar.xz", ".tar.gz", ".tar.bz2", ".tar.zst", ".tar.lz", ".tgz", ".txz", ".tar", ".zip"})
-    {
-        if (filename.ends_with(suffix))
-            return filename.substr(0, filename.size() - suffix.size());
-    }
-    return filename;
-}
-
 /// @brief Quotes a string as one shell argument using single quotes.
 ///
 /// @param value Argument text to quote.

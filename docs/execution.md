@@ -188,11 +188,13 @@ and moves on to the next URL, an empty or checksum-invalid file already in the
 sources directory is deleted and fetched again (when it has a download URL),
 and when no URL gives a usable file the package fails with each URL's reason
 in its log. `build` also checks what a download contains: a file named like
-an archive (`.tar.xz`, `.tar.gz`, `.tar.bz2`, `.tar.zst`, `.tgz`, `.tar`,
-`.zip`) must start with an xz, gzip, bzip2, zstd, zip, or tar signature, and
-any other file (a patch, for example) is refused when the server says it is
+an archive (`.tar.xz`, `.txz`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.zst`,
+`.tar.lz`, `.tar`, or `.zip`, in any case: the names the build extracts) must
+start with an xz, gzip, bzip2, zstd, lzip, zip, or tar signature, and any
+other file (a patch, for example) is refused when the server says it is
 `text/html` or it starts like an HTML page (after a byte-order mark, an XML
-declaration, or comments). Such a body is a failed transfer like an empty one;
+declaration or other `<?...?>` processing instructions, or comments). Such a
+body is a failed transfer like an empty one;
 an HTML page is retried with a browser User-Agent first:
 
 ```toml
@@ -581,10 +583,20 @@ is not the one it should be. Without a source cache only `[firmware.sha256]` can
 checked. Verified blobs are copied into the target rootfs with mode `0644`
 (mapping `/lib/firmware` to `usr/lib/firmware` when `lib -> usr/lib`), a
 staged copy that differs from the verified file is replaced, and dry runs log
-`[DRY-RUN FIRMWARE] Would ensure ...` without downloading or writing files. If
-a blob cannot be fetched from any upstream, the build fails with the attempted
-URLs; clear `CONFIG_EXTRA_FIRMWARE` in the kernel `.config` when the blob is
-not redistributable.
+`[DRY-RUN FIRMWARE] Would ensure ...` without downloading or writing files.
+linux-firmware keeps many names only as `Link:` lines of its `WHENCE` list
+(for example `iwlwifi-cc-a0-77.ucode -> intel/iwlwifi/iwlwifi-cc-a0-77.ucode`),
+which become symlinks only when the repository is installed, so no upstream
+serves them by that name. When a name cannot be fetched, the build reads the
+release's `WHENCE` (cached as `<tag or commit>/WHENCE`), follows the links
+(chains, and links of a whole directory such as `nvidia/ad104 -> ad102`), prints
+`[FIRMWARE] <name> is a link to <target> in release <tag>`, and fetches the
+target, which is cached, checked, and staged under the name the kernel asks
+for. If a blob cannot be fetched from any upstream, the build fails with each
+attempted URL and why it failed (for example `HTTP 404`) and what `WHENCE`
+said; pick a release that has the blob in `[firmware]`, or clear
+`CONFIG_EXTRA_FIRMWARE` in the kernel `.config` when the blob is not
+redistributable.
 
 Use `--resume` to checkpoint a successful host requirements check, completed
 Chapter 4 setup, Chapter 7 chroot setup, Chapters 9–10 system configuration,
