@@ -1,14 +1,20 @@
 #include "alfs/runner/ArchiveIO.hpp"
 
+#include <archive.h>
+#include <archive_entry.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -79,7 +85,237 @@ bool throws(const Action &action)
     }
     return false;
 }
+
+/// @brief Compression the wrapped filter registrations play as not built in; empty for none.
+std::string unbuilt_filter;
+/// @brief Program a filter played as not built in decodes with.
+std::string external_decompressor;
+
+/// @brief Registers a read filter, or plays a libarchive built without its library.
+///
+/// @details Without zlib, libbz2, liblzma or libzstd, libarchive still
+/// registers the filter, but decodes by running a host program and returns
+/// ARCHIVE_WARN. This does the same with external_decompressor, for the
+/// filter's magic number (for any data when there is none, as for lzma).
+///
+/// @param reader Reader to register the filter on.
+/// @param name Filter name, as ArchiveIO's messages give it.
+/// @param magic First bytes of a stream in this compression.
+/// @param real libarchive's own registration call.
+/// @return What @p real returns, or ARCHIVE_WARN when played as not built in.
+/// @throws None.
+int register_filter(struct archive *reader, std::string_view name, std::string_view magic,
+                    int (*real)(struct archive *))
+{
+    if (name != unbuilt_filter)
+        return real(reader);
+    archive_read_support_filter_program_signature(reader, external_decompressor.c_str(),
+                                                  magic.data(), magic.size());
+    return ARCHIVE_WARN;
+}
+
+/// @brief Writes a tar archive with one member through a libarchive write filter.
+/// @param path Archive to create.
+/// @param add_filter libarchive's call that adds the compression.
+/// @throws std::runtime_error If libarchive cannot write the archive.
+void write_compressed_tar(const fs::path &path, int (*add_filter)(struct archive *))
+{
+    const std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(archive_write_new(),
+                                                                                archive_write_free);
+    const std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(
+        archive_entry_new(), archive_entry_free);
+    if (!writer || !entry)
+        throw std::runtime_error("cannot allocate a libarchive writer");
+    const std::string data = "readme\n";
+    archive_entry_set_pathname(entry.get(), "pkg-1.0/README");
+    archive_entry_set_filetype(entry.get(), AE_IFREG);
+    archive_entry_set_perm(entry.get(), 0644);
+    archive_entry_set_size(entry.get(), static_cast<la_int64_t>(data.size()));
+    if (add_filter(writer.get()) != ARCHIVE_OK ||
+        archive_write_set_format_pax_restricted(writer.get()) != ARCHIVE_OK ||
+        archive_write_open_filename(writer.get(), path.c_str()) != ARCHIVE_OK ||
+        archive_write_header(writer.get(), entry.get()) != ARCHIVE_OK ||
+        archive_write_data(writer.get(), data.data(), data.size()) !=
+            static_cast<la_ssize_t>(data.size()) ||
+        archive_write_close(writer.get()) != ARCHIVE_OK)
+        throw std::runtime_error("cannot write " + path.string());
+}
+
+/// @brief Extracts an archive into a new directory.
+/// @param archive Archive file.
+/// @param destination Directory to create and extract into.
+/// @return The error message, or an empty string when the extraction succeeded.
+/// @throws None.
+std::string extraction_error(const fs::path &archive, const fs::path &destination)
+{
+    try
+    {
+        fs::create_directories(destination);
+        extract_archive(archive, destination);
+    }
+    catch (const std::exception &error)
+    {
+        return error.what();
+    }
+    return "";
+}
+
+/// @brief Checks that a read filter the linked libarchive lacks runs no program.
+///
+/// @details Plays a libarchive built without the library for each filter in
+/// turn (see register_filter): an archive in that compression is refused,
+/// naming the missing built-in support, without running the external
+/// decompressor, while archives in the other compressions still extract.
+///
+/// @param root Scratch directory to create.
+/// @throws std::runtime_error If a check fails.
+void check_unbuilt_filters(const fs::path &root)
+{
+    const std::vector<std::pair<std::string, int (*)(struct archive *)>> compressions = {
+        {"gzip", archive_write_add_filter_gzip},
+        {"bzip2", archive_write_add_filter_bzip2},
+        {"xz", archive_write_add_filter_xz},
+        {"lzma", archive_write_add_filter_lzma},
+        {"lzip", archive_write_add_filter_lzip},
+        {"zstd", archive_write_add_filter_zstd},
+        {"compress", archive_write_add_filter_compress}};
+    const fs::path marker = root / "external-decompressor-ran";
+    external_decompressor = (root / "external-decompressor").string();
+    write_file(external_decompressor, "#!/bin/sh\ntouch '" + marker.string() + "'\ncat\n");
+    fs::permissions(external_decompressor, fs::perms::owner_all);
+    for (const auto &[name, add_filter] : compressions)
+    {
+        write_compressed_tar(root / ("source.tar." + name), add_filter);
+        const fs::path out = root / ("built-in-" + name);
+        require(extraction_error(root / ("source.tar." + name), out).empty() &&
+                    read_file(out / "pkg-1.0/README") == "readme\n",
+                "a built-in " + name + " filter reads its archive");
+    }
+
+    for (const auto &unbuilt : compressions)
+    {
+        unbuilt_filter = unbuilt.first;
+        for (const auto &compression : compressions)
+        {
+            const std::string &name = compression.first;
+            const fs::path out = root / std::format("without-{}-{}", unbuilt_filter, name);
+            const std::string message = extraction_error(root / ("source.tar." + name), out);
+            if (name != unbuilt_filter)
+                require(message.empty() && read_file(out / "pkg-1.0/README") == "readme\n",
+                        std::format("without built-in {}, a {} archive still extracts: {}",
+                                    unbuilt_filter, name, message));
+            else
+                require(message.find(std::format("it is {0}-compressed, and the linked "
+                                                 "libarchive lacks built-in {0} support",
+                                                 name)) != std::string::npos &&
+                            fs::is_empty(out),
+                        std::format("a {} archive without built-in support names it: {}", name,
+                                    message));
+        }
+        require(!fs::exists(marker), "without built-in " + unbuilt_filter + ", no program runs");
+    }
+
+    // Listing an archive and decompressing a raw stream are refused the same way.
+    unbuilt_filter = "zstd";
+    write_file(root / "initramfs.cpio", "070701");
+    compress_file_zstd(root / "initramfs.cpio", root / "initramfs.img");
+    std::string message;
+    try
+    {
+        (void)decompress_file(root / "initramfs.img");
+    }
+    catch (const std::runtime_error &error)
+    {
+        message = error.what();
+    }
+    require(message.find("lacks built-in zstd support") != std::string::npos,
+            "a raw zstd stream does not come back still compressed: " + message);
+    require(throws([&] { (void)list_archive(root / "source.tar.zstd"); }) && !fs::exists(marker),
+            "a zstd archive is not listed without built-in zstd");
+    unbuilt_filter.clear();
+}
 } // namespace
+
+// tests/CMakeLists.txt links this test with --wrap=archive_read_support_filter_<name>:
+// ArchiveIO's registrations come here, and __real_<function> is libarchive's.
+// NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
+extern "C"
+{
+    int __real_archive_read_support_filter_gzip(struct archive *reader);
+    int __real_archive_read_support_filter_bzip2(struct archive *reader);
+    int __real_archive_read_support_filter_xz(struct archive *reader);
+    int __real_archive_read_support_filter_lzma(struct archive *reader);
+    int __real_archive_read_support_filter_lzip(struct archive *reader);
+    int __real_archive_read_support_filter_zstd(struct archive *reader);
+    int __real_archive_read_support_filter_compress(struct archive *reader);
+
+    /// @brief Registers gzip on @p reader, or plays it as not built in (see register_filter).
+    /// @param reader Reader to register the filter on.
+    /// @return libarchive's status, or ARCHIVE_WARN when played as not built in.
+    /// @throws None.
+    int __wrap_archive_read_support_filter_gzip(struct archive *reader)
+    {
+        return register_filter(reader, "gzip", "\x1f\x8b", __real_archive_read_support_filter_gzip);
+    }
+
+    /// @brief Registers bzip2 on @p reader, or plays it as not built in (see register_filter).
+    /// @param reader Reader to register the filter on.
+    /// @return libarchive's status, or ARCHIVE_WARN when played as not built in.
+    /// @throws None.
+    int __wrap_archive_read_support_filter_bzip2(struct archive *reader)
+    {
+        return register_filter(reader, "bzip2", "BZh", __real_archive_read_support_filter_bzip2);
+    }
+
+    /// @brief Registers xz on @p reader, or plays it as not built in (see register_filter).
+    /// @param reader Reader to register the filter on.
+    /// @return libarchive's status, or ARCHIVE_WARN when played as not built in.
+    /// @throws None.
+    int __wrap_archive_read_support_filter_xz(struct archive *reader)
+    {
+        return register_filter(reader, "xz", {"\xfd\x37\x7a\x58\x5a\x00", 6},
+                               __real_archive_read_support_filter_xz);
+    }
+
+    /// @brief Registers lzma on @p reader, or plays it as not built in (see register_filter).
+    /// @param reader Reader to register the filter on.
+    /// @return libarchive's status, or ARCHIVE_WARN when played as not built in.
+    /// @throws None.
+    int __wrap_archive_read_support_filter_lzma(struct archive *reader)
+    {
+        return register_filter(reader, "lzma", {}, __real_archive_read_support_filter_lzma);
+    }
+
+    /// @brief Registers lzip on @p reader, or plays it as not built in (see register_filter).
+    /// @param reader Reader to register the filter on.
+    /// @return libarchive's status, or ARCHIVE_WARN when played as not built in.
+    /// @throws None.
+    int __wrap_archive_read_support_filter_lzip(struct archive *reader)
+    {
+        return register_filter(reader, "lzip", "LZIP", __real_archive_read_support_filter_lzip);
+    }
+
+    /// @brief Registers zstd on @p reader, or plays it as not built in (see register_filter).
+    /// @param reader Reader to register the filter on.
+    /// @return libarchive's status, or ARCHIVE_WARN when played as not built in.
+    /// @throws None.
+    int __wrap_archive_read_support_filter_zstd(struct archive *reader)
+    {
+        return register_filter(reader, "zstd", "\x28\xb5\x2f\xfd",
+                               __real_archive_read_support_filter_zstd);
+    }
+
+    /// @brief Registers compress on @p reader, or plays it as not built in (see register_filter).
+    /// @param reader Reader to register the filter on.
+    /// @return libarchive's status, or ARCHIVE_WARN when played as not built in.
+    /// @throws None.
+    int __wrap_archive_read_support_filter_compress(struct archive *reader)
+    {
+        return register_filter(reader, "compress", "\x1f\x9d",
+                               __real_archive_read_support_filter_compress);
+    }
+}
+// NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 
 /// @brief Verifies in-process tar writing, listing, extraction, and zstd streams.
 /// @return Zero on success.
@@ -301,6 +537,9 @@ int main()
                     decompress_file(compressed) == payload,
                 "zstd streams round-trip");
     }
+
+    // A filter a system libarchive lacks never starts an external decompressor.
+    check_unbuilt_filters(root / "unbuilt");
 
     ::chmod((tree / "usr/libexec/helper").c_str(), 0600);
     fs::remove_all(root);
