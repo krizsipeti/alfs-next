@@ -58,6 +58,17 @@ ino_t inode_of(const fs::path &path)
     return status.st_ino;
 }
 
+/// @brief Returns the file system device a path lies on.
+/// @param path Path to inspect.
+/// @return `st_dev`, 0 for a missing path.
+/// @throws None.
+dev_t device_of(const fs::path &path)
+{
+    struct stat status{};
+    ::lstat(path.c_str(), &status);
+    return status.st_dev;
+}
+
 /// @brief Tells whether a deployment is refused.
 /// @param options Deployment settings.
 /// @return True when check_deploy_target throws.
@@ -167,10 +178,14 @@ void test_deploy(const fs::path &root)
     options.dry_run = true;
     const auto preview = alfs::runner::deploy_rootfs(options);
     assert(preview.copied_files == 3 && !fs::exists(target / "etc"));
+    // A dry run writes nothing, so it has no file system to flush.
+    assert(preview.flushed_filesystems.empty());
     options.dry_run = false;
 
     const auto first = alfs::runner::deploy_rootfs(options);
     assert(first.copied_files == 3 && first.hard_links == 1 && first.links == 1);
+    // Everything landed on the target's own file system, the only one flushed.
+    assert(first.flushed_filesystems == std::vector<std::string>{"/"});
     assert(read_file(target / "usr" / "bin" / "tool") == "#!/bin/sh\n");
     assert(inode_of(target / "usr" / "bin" / "tool") ==
            inode_of(target / "usr" / "bin" / "tool-alias"));
@@ -441,6 +456,8 @@ void check_mount_boundaries(const fs::path &root)
     const fs::path target = root / "mount-target";
     write_file(rootfs / "etc" / "passwd", "root:x:0:0::/root:/bin/bash\n");
     write_file(rootfs / "boot" / "vmlinuz", "kernel");
+    // The rootfs has its own loader for the ESP the target mounts at boot/efi.
+    write_file(rootfs / "boot" / "efi" / "grubx64.efi", "deployed loader\n");
     fs::create_directories(rootfs / "home");
     fs::create_directories(target);
 
@@ -453,7 +470,9 @@ void check_mount_boundaries(const fs::path &root)
     assert(refused(options));
     mount_tmpfs(target);
     assert(alfs::runner::is_mount_point(target) && !refused(options));
-    (void)alfs::runner::deploy_rootfs(options);
+    const auto first = alfs::runner::deploy_rootfs(options);
+    // Only the target's own file system was written, so only it is flushed.
+    assert(first.flushed_filesystems == std::vector<std::string>{"/"});
 
     // An ESP the rootfs does not know, a separate /home (a bind mount of the
     // same file system, which only statx tells apart), a disk mounted below an
@@ -477,13 +496,23 @@ void check_mount_boundaries(const fs::path &root)
     options.dry_run = true;
     const auto preview = alfs::runner::deploy_rootfs(options);
     assert(preview.removed == 1 && kept(preview) && fs::exists(target / "old-stuff"));
+    assert(preview.flushed_filesystems.empty());
     options.dry_run = false;
     const auto result = alfs::runner::deploy_rootfs(options);
     assert(result.removed == 1 && kept(result) && !fs::exists(target / "old-stuff"));
     assert(read_file(target / "boot" / "efi" / "EFI" / "BOOT" / "BOOTX64.EFI") == "loader");
+    assert(read_file(target / "boot" / "efi" / "grubx64.efi") == "deployed loader\n");
     assert(read_file(target / "home" / "alice" / "notes") == "user data");
     assert(read_file(target / "mnt" / "extra" / "disk" / "file") == "other disk");
     assert(read_file(target / "boot" / "vmlinuz") == "kernel");
+    // The mounts really are separate file systems, so one syncfs cannot cover them.
+    assert(device_of(target) != device_of(target / "boot" / "efi") &&
+           device_of(target) != device_of(target / "mnt" / "extra" / "disk") &&
+           device_of(target / "boot" / "efi") != device_of(target / "mnt" / "extra" / "disk"));
+    // Every file system the deployment wrote is flushed before it reports
+    // success: the target's own and the ESP it wrote the loader into, but
+    // not the disk mount it only left alone.
+    assert((result.flushed_filesystems == std::vector<std::string>{"/", "/boot/efi"}));
 
     // A mounted directory the rootfs now has as a file stops the deployment
     // instead of being emptied.
