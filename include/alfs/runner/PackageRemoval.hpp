@@ -5,13 +5,26 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace alfs::runner
 {
+/// @brief Durable updates performed while removing one installed package.
+enum class RemovalUpdate
+{
+    JournalCreated,
+    FilesRemoved,
+    ManifestRemoved,
+    InstalledDatabaseUpdated,
+    CheckpointUpdated,
+    JournalRemoved
+};
+
 /// @brief Controls how installed packages are removed from a target rootfs.
 struct RemovalOptions
 {
@@ -27,6 +40,11 @@ struct RemovalOptions
     bool force = false;
     /// @brief Only report what would be removed.
     bool dry_run = false;
+    /// @brief Optional fault-injection hook called after each durable state update.
+    ///
+    /// @details This is a test seam: throwing simulates interruption at that update. Production
+    /// callers should leave it empty.
+    std::function<void(RemovalUpdate)> after_update_for_testing;
 };
 
 /// @brief Describes a validated removal before anything is touched.
@@ -74,18 +92,34 @@ struct RemovalResult
                                                const std::vector<std::string> &requested,
                                                const RemovalOptions &options);
 
+/// @brief Completes an interrupted package-removal transaction, if one is pending.
+///
+/// @details Removal writes a durable marker in the target before deleting package files. This
+/// function replays the remaining updates idempotently, including removal from the installed
+/// database and build checkpoint. The caller must hold the target's exclusive lock. The log
+/// directory must be the same one used by the interrupted removal.
+///
+/// @param rootfs_dir Target root filesystem containing the pending-removal marker.
+/// @param log_dir Build log directory containing the checkpoint and any legacy manifests.
+/// @return The node ID recovered, or no value when there was no pending removal.
+/// @throws std::runtime_error If the marker or any state being recovered is invalid or unwritable.
+[[nodiscard]] std::optional<std::string>
+recover_pending_package_removal(const std::filesystem::path &rootfs_dir,
+                                const std::filesystem::path &log_dir);
+
 /// @brief Removes the planned packages' files, manifests, and records.
 ///
 /// @details Files still listed by another remaining manifest, files the
 /// package only modified, and files changed after installation are kept.
-/// Each removed package is dropped from `installed.json` and from the
-/// resume checkpoint so a later `build --resume` or `add` reinstalls it.
-/// With `dry_run` nothing is changed.
+/// Each package removal is protected by a durable journal in the target's
+/// alfs state directory. Recovery replays file, manifest, installed-database,
+/// and checkpoint updates idempotently before a later build can load its
+/// resume state. With `dry_run` nothing is changed.
 ///
 /// @param plan Plan returned by plan_package_removal().
 /// @param options Removal settings.
 /// @return Summary of removed packages and filesystem entries.
-/// @throws std::runtime_error If a manifest, the database, or the checkpoint
+/// @throws std::runtime_error If the journal, a manifest, the database, or the checkpoint
 ///         cannot be read or written, or a manifest path escapes the rootfs.
 RemovalResult execute_package_removal(const RemovalPlan &plan, const RemovalOptions &options);
 } // namespace alfs::runner

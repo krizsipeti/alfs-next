@@ -146,13 +146,44 @@ int run_remove(RemoveOptions &options)
     }
     removal_options.rootfs_dir = options.rootfs;
     removal_options.log_dir = options.log_dir;
+    std::optional<std::string> recovered;
+    if (!removal_options.dry_run)
+    {
+        recovered = runner::recover_pending_package_removal(options.rootfs, options.log_dir);
+    }
+    std::vector<std::string> requested = options.packages;
+    if (recovered)
+    {
+        std::erase(requested, *recovered);
+    }
+
     const runner::InstalledDatabase database = runner::load_installed_database(options.rootfs);
-    const runner::RemovalPlan removal =
-        runner::plan_package_removal(database, options.packages, removal_options);
+    runner::RemovalPlan removal;
+    if (!requested.empty() || !recovered)
+    {
+        removal = runner::plan_package_removal(database, requested, removal_options);
+    }
     print_removal_plan(removal);
 
-    const runner::RemovalResult removed = runner::execute_package_removal(removal, removal_options);
-    emit_removal_summary(removal, removed, options);
+    runner::RemovalPlan summary_removal = removal;
+    runner::RemovalResult removed;
+    if (recovered)
+    {
+        std::cout << "[REMOVE] " << *recovered << " (pending removal recovered)\n";
+        removed.removed.push_back(*recovered);
+        summary_removal.packages.insert(summary_removal.packages.begin(), *recovered);
+    }
+    if (!removal.packages.empty())
+    {
+        const runner::RemovalResult remaining =
+            runner::execute_package_removal(removal, removal_options);
+        removed.entries_removed = remaining.entries_removed;
+        for (const std::string &node_id : remaining.removed)
+        {
+            removed.removed.push_back(node_id);
+        }
+    }
+    emit_removal_summary(summary_removal, removed, options);
     std::cout << (removal_options.dry_run ? "Would remove " : "Removed ") << removed.removed.size()
               << " package(s)";
     if (!removal_options.dry_run)

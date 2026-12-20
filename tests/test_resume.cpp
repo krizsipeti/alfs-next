@@ -7,6 +7,8 @@
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/PackageManifest.hpp"
+#include "alfs/runner/PackageRemoval.hpp"
 #include "alfs/runner/ReportJson.hpp"
 
 #include <nlohmann/json.hpp>
@@ -672,6 +674,150 @@ void test_mistyped_checkpoint_fields_rebuild()
     require(text == "builtbuilt", "A package with a mistyped status is built again");
 }
 
+/// @brief Completes an interrupted removal before a stale completed checkpoint can be skipped.
+void test_resume_recovers_pending_removal_before_loading_checkpoint()
+{
+    const TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    const auto plan = make_plan({{"test:removed", "printf built >> $LFS/removal-resume-log"}});
+    require(run_build(options, plan).first, "The initial package build should succeed");
+
+    const std::string node_id = "test:removed";
+    const alfs::runner::PackageManifest manifest = alfs::runner::compute_manifest_for_paths(
+        node_id, plan.nodes.at(node_id).compute_node_hash(), options.rootfs_dir,
+        {{"/removal-resume-log", false}}, {}, {});
+    require(manifest.files.size() == 1,
+            "The resume-removal fixture should record its installed output");
+    alfs::runner::save_package_manifest(
+        manifest, alfs::runner::package_manifest_path(options.rootfs_dir, node_id),
+        options.rootfs_dir);
+
+    alfs::runner::RemovalOptions removal_options;
+    removal_options.rootfs_dir = options.rootfs_dir;
+    removal_options.log_dir = options.log_dir;
+    const auto database = alfs::runner::load_installed_database(options.rootfs_dir);
+    const auto removal =
+        alfs::runner::plan_package_removal(database, {"test:removed"}, removal_options);
+    removal_options.after_update_for_testing = [](alfs::runner::RemovalUpdate update)
+    {
+        if (update == alfs::runner::RemovalUpdate::InstalledDatabaseUpdated)
+            throw std::runtime_error("injected interruption after installed database update");
+    };
+    bool interrupted = false;
+    try
+    {
+        (void)alfs::runner::execute_package_removal(removal, removal_options);
+    }
+    catch (const std::runtime_error &)
+    {
+        interrupted = true;
+    }
+    require(interrupted, "The removal failpoint should simulate an interrupted transaction");
+    require(std::filesystem::exists(options.rootfs_dir / "var/lib/alfs/pending-removal.json"),
+            "An interrupted removal should leave its durable journal");
+    require(!std::filesystem::exists(options.rootfs_dir / "removal-resume-log"),
+            "The package file should already be gone at this failpoint");
+    {
+        std::ifstream input(options.log_dir / "build-state.json");
+        nlohmann::json checkpoint;
+        input >> checkpoint;
+        require(checkpoint["packages"].contains("test:removed"),
+                "The completed checkpoint should survive until recovery runs");
+    }
+    require(!alfs::runner::load_installed_database(options.rootfs_dir)
+                 .packages.contains("test:removed"),
+            "The injected failure should occur after the installed record was removed");
+
+    options.resume = true;
+    const auto resumed = run_build(options, plan);
+    require(resumed.first, "Resume should recover the removal and rebuild the package");
+    require_status(resumed.second, "BUILD", "test:removed");
+    require(resumed.second.find("[SKIP]  test:removed") == std::string::npos,
+            "A stale completed checkpoint must not skip a removed package");
+    require(!std::filesystem::exists(options.rootfs_dir / "var/lib/alfs/pending-removal.json"),
+            "Recovery should remove the completed journal");
+    require(std::filesystem::exists(options.rootfs_dir / "removal-resume-log"),
+            "The resumed package should restore its removed file");
+    require(
+        alfs::runner::load_installed_database(options.rootfs_dir).packages.contains("test:removed"),
+        "The installed record should return only after the package was rebuilt");
+}
+
+/// @brief Reinstalls completed resume units when removal used another log directory.
+void test_resume_reinstalls_completed_units_when_installed_record_is_missing()
+{
+    const TemporaryDirectory temporary;
+    auto options = make_options(temporary.path);
+    const std::string node_id = "test:multi-unit-removed";
+    auto plan = make_plan({{node_id, "true"}});
+    plan.nodes.at(node_id).steps = {{alfs::core::CommandRole::Build,
+                                     {"printf one >> \"$LFS/multi-unit-resume-log\""},
+                                     false,
+                                     "package:one"},
+                                    {alfs::core::CommandRole::Build,
+                                     {"printf two >> \"$LFS/multi-unit-resume-log\""},
+                                     false,
+                                     "package:two"}};
+    require(run_build(options, plan).first, "The initial multi-unit package build should succeed");
+
+    const std::filesystem::path installed_file = options.rootfs_dir / "multi-unit-resume-log";
+    const auto read_installed_file = [&installed_file]
+    {
+        std::ifstream input(installed_file);
+        return std::string((std::istreambuf_iterator<char>(input)), {});
+    };
+    require(read_installed_file() == "onetwo", "Both initial package units should run");
+
+    const alfs::runner::PackageManifest manifest = alfs::runner::compute_manifest_for_paths(
+        node_id, plan.nodes.at(node_id).compute_node_hash(), options.rootfs_dir,
+        {{"/multi-unit-resume-log", false}}, {}, {});
+    require(manifest.files.size() == 1,
+            "The multi-unit fixture should record its installed output");
+    alfs::runner::save_package_manifest(
+        manifest, alfs::runner::package_manifest_path(options.rootfs_dir, node_id),
+        options.rootfs_dir);
+
+    const std::filesystem::path removal_logs = temporary.path / "removal-logs";
+    alfs::runner::RemovalOptions removal_options;
+    removal_options.rootfs_dir = options.rootfs_dir;
+    removal_options.log_dir = removal_logs;
+    const auto database = alfs::runner::load_installed_database(options.rootfs_dir);
+    const auto removal = alfs::runner::plan_package_removal(database, {node_id}, removal_options);
+    (void)alfs::runner::execute_package_removal(removal, removal_options);
+    require(!std::filesystem::exists(installed_file),
+            "Removing the package should delete the files recorded in its manifest");
+    require(!alfs::runner::load_installed_database(options.rootfs_dir).packages.contains(node_id),
+            "Removing the package should erase its installed record");
+
+    nlohmann::json stale_checkpoint;
+    {
+        std::ifstream input(options.log_dir / "build-state.json");
+        input >> stale_checkpoint;
+    }
+    const nlohmann::json &stale_package = stale_checkpoint["packages"][node_id];
+    require(stale_package["status"] == "completed" &&
+                stale_package["units"]["package:one"]["status"] == "completed" &&
+                stale_package["units"]["package:two"]["status"] == "completed",
+            "The original log directory should retain its stale completed unit checkpoint");
+
+    options.resume = true;
+    const auto resumed = run_build(options, plan);
+    require(resumed.first, "Resume should reinstall a package missing its installed record");
+    require_status(resumed.second, "REBUILD", node_id);
+    require(resumed.second.find("[SKIP]  " + node_id + "/package:one") == std::string::npos &&
+                resumed.second.find("[SKIP]  " + node_id + "/package:two") == std::string::npos,
+            "A stale completed checkpoint must not skip any unit of the removed package");
+    require(resumed.second.find("[OK]    " + node_id + "/package:one completed") !=
+                    std::string::npos &&
+                resumed.second.find("[OK]    " + node_id + "/package:two completed") !=
+                    std::string::npos,
+            "Resume should execute every unit of the removed package");
+    require(read_installed_file() == "onetwo",
+            "Re-running all package units should restore the removed files");
+    require(alfs::runner::load_installed_database(options.rootfs_dir).packages.contains(node_id),
+            "The installed record should return after the package was rebuilt");
+}
+
 /// @brief Changed system inputs stop resume without overwriting local edits; acknowledgment is
 /// explicit.
 /// @param change_fstab Whether to change file contents rather than network settings.
@@ -807,6 +953,8 @@ int main()
     test_breakpoint_node_is_not_counted();
     test_damaged_checkpoint_unit_reruns();
     test_mistyped_checkpoint_fields_rebuild();
+    test_resume_recovers_pending_removal_before_loading_checkpoint();
+    test_resume_reinstalls_completed_units_when_installed_record_is_missing();
     std::cout << "Build resume test passed!\n";
     return 0;
 }

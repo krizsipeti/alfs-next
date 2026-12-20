@@ -19,6 +19,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -876,6 +877,43 @@ PackageManifest load_package_manifest(const std::filesystem::path &manifest_path
 
 namespace
 {
+/// @brief Distinct directories that have been changed by unlinks.
+using ChangedDirectories = std::set<std::string>;
+
+/// @brief Remembers a directory until its changes are durably synced.
+/// @param directories Directories to sync before returning.
+/// @param path Relative directory path under the rootfs.
+/// @throws std::bad_alloc If the path cannot be stored.
+void remember_changed_directory(ChangedDirectories &directories, const std::string &path)
+{
+    directories.insert(path);
+}
+
+/// @brief Durably syncs and forgets all directories changed so far.
+/// @param rootfs Root directory used to resolve changed paths safely.
+/// @param directories Relative directories that need syncing.
+/// @throws std::runtime_error If a directory cannot be synced.
+void sync_changed_directories(const std::filesystem::path &rootfs, ChangedDirectories &directories)
+{
+    for (const std::string &relative_path : directories)
+    {
+        const core::FileDescriptor directory =
+            core::open_directory_in_root(rootfs, relative_path, false);
+        if (!directory)
+            continue;
+        const std::filesystem::path display_path = rootfs / relative_path;
+        int result = 0;
+        do
+        {
+            result = ::fsync(directory.get());
+        } while (result != 0 && errno == EINTR);
+        if (result != 0)
+            throw std::runtime_error("Failed to sync directory " + display_path.string() + ": " +
+                                     core::errno_text(errno));
+    }
+    directories.clear();
+}
+
 /// @brief Computes the SHA-256 of a regular file below an open directory, for removal.
 ///
 /// @details A file its owner cannot read (a rootless build's mode 0111
@@ -928,7 +966,8 @@ std::string digest_for_removal(int parent, const std::string &name,
 
 std::size_t uninstall_package_manifest(const PackageManifest &manifest,
                                        const std::filesystem::path &rootfs,
-                                       const std::set<std::string> &protected_paths)
+                                       const std::set<std::string> &protected_paths,
+                                       bool sync_directories)
 {
     const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
     std::vector<TrackedFile> sorted_files = manifest.files;
@@ -936,6 +975,7 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
                       { return lhs.path > rhs.path; });
 
     std::size_t removed_count = 0;
+    ChangedDirectories changed_directories;
     for (const TrackedFile &entry : sorted_files)
     {
         if (entry.path.empty() || entry.path == "/")
@@ -967,12 +1007,20 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
         if (!parent)
             continue;
         const std::string name = rel.filename().string();
+        const std::string parent_path = rel.parent_path().string();
         struct stat info{};
         if (::fstatat(parent.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
         {
             const int error = errno;
             if (error == ENOENT || error == ENOTDIR)
+            {
+                // A previous interrupted replay may already have unlinked this entry but not
+                // reached its directory fsync. Syncing even an absent manifest path makes that
+                // replay durable before the journal can be removed.
+                if (sync_directories)
+                    remember_changed_directory(changed_directories, parent_path);
                 continue;
+            }
             throw std::runtime_error("Failed to stat manifest target " + target.string() + ": " +
                                      core::errno_text(error));
         }
@@ -990,9 +1038,14 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
                 continue;
             if (!S_ISDIR(info.st_mode))
                 continue;
-            // Only an empty directory goes; the kernel checks that atomically.
+            // Only an empty directory goes; the kernel checks that atomically. Flush any
+            // children already unlinked before this directory entry can disappear.
+            if (sync_directories)
+                sync_changed_directories(norm_rootfs, changed_directories);
             if (::unlinkat(parent.get(), name.c_str(), AT_REMOVEDIR) == 0)
             {
+                if (sync_directories)
+                    remember_changed_directory(changed_directories, parent_path);
                 ++removed_count;
                 continue;
             }
@@ -1052,6 +1105,8 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
             }
             if (::unlinkat(parent.get(), name.c_str(), 0) == 0)
             {
+                if (sync_directories)
+                    remember_changed_directory(changed_directories, parent_path);
                 ++removed_count;
                 continue;
             }
@@ -1061,6 +1116,8 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
                                          core::errno_text(error));
         }
     }
+    if (sync_directories)
+        sync_changed_directories(norm_rootfs, changed_directories);
     return removed_count;
 }
 } // namespace alfs::runner

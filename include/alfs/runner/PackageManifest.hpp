@@ -298,9 +298,12 @@ std::size_t refresh_manifest_file_digests(const std::filesystem::path &rootfs,
 /// @param rootfs Target root filesystem directory.
 /// @param protected_paths Set of normalized in-chroot paths still owned by other packages (must not
 /// be deleted).
+/// @param sync_directories Whether to fsync directories changed by successful unlinks before
+/// returning. Package removal uses this while its durable journal is active.
 /// @return Number of filesystem entries removed.
 /// @throws std::runtime_error If a path escapes rootfs or an unrecoverable filesystem error occurs.
 [[nodiscard]] std::size_t
 uninstall_package_manifest(const PackageManifest &manifest, const std::filesystem::path &rootfs,
-                           const std::set<std::string> &protected_paths = {});
+                           const std::set<std::string> &protected_paths = {},
+                           bool sync_directories = false);
 } // namespace alfs::runner
