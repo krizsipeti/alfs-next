@@ -508,6 +508,14 @@ Executor::PlanRun::NodeOutcome Executor::PlanRun::build_node(const std::string &
     evaluate_node(run);
     const bool installed_record_present =
         opts_.dry_run || installed_database_.packages.contains(run.node_id);
+    if (opts_.resume && run.has_saved_state &&
+        core::json_string(run.previous_state, "status") == "completed" && !installed_record_present)
+    {
+        // A completed checkpoint can outlive the installed record (for example, removal was
+        // run with a different log directory). The package's files may be gone, so completed
+        // per-unit checkpoints must not make this node look like a successful no-op.
+        run.force_reinstall = true;
+    }
     if (opts_.resume && run.unchanged_completed && !run.dependency_rebuilt &&
         !run.force_reinstall && installed_record_present)
     {
