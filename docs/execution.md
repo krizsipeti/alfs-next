@@ -601,3 +601,10 @@ Keep `system_config_completed` true: clearing it would rerun setup, including th
 explicit fstab installation. This acknowledgment does not write target files;
 it records that the operator has reconciled them. Further input changes require
 another review. Missing or unreadable external inputs are errors, not cache hits.
+
+`status` uses the same input assessment as resume. Changed inputs and completed
+legacy checkpoints are shown as **blocked: reconciliation required**, not as a
+completed setup phase. Package predictions are unavailable while blocked (the
+node list is empty); JSON status includes the reconciliation instructions in
+`system_config_reconciliation`. Acknowledging the reconciled inputs restores the
+normal status preview. Historical build reports remain readable.

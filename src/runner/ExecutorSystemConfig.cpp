@@ -42,19 +42,27 @@ nlohmann::json system_configuration_inputs(const core::BuildPlan &plan)
     return inputs;
 }
 
+/// @copydoc system_configuration_reconciliation
+std::string system_configuration_reconciliation(const nlohmann::json &saved,
+                                                const nlohmann::json &current)
+{
+    if (saved == current)
+        return {};
+    return "System configuration inputs changed or are unknown in this legacy checkpoint. "
+           "No system configuration files were rewritten. Reconcile the target /etc files "
+           "with the new plan manually, preserving local edits. Then explicitly acknowledge "
+           "the reconciled configuration by setting system_config_inputs in logs/build-state.json "
+           "to the following JSON before resuming (do not clear system_config_completed):\n" +
+           current.dump(2);
+}
+
 /// @copydoc require_current_system_configuration
 void require_current_system_configuration(const nlohmann::json &saved,
                                           const nlohmann::json &current)
 {
-    if (saved == current)
-        return;
-    throw std::runtime_error(
-        "System configuration inputs changed or are unknown in this legacy checkpoint. "
-        "No system configuration files were rewritten. Reconcile the target /etc files "
-        "with the new plan manually, preserving local edits. Then explicitly acknowledge "
-        "the reconciled configuration by setting system_config_inputs in logs/build-state.json "
-        "to the following JSON before resuming (do not clear system_config_completed):\n" +
-        current.dump(2));
+    const std::string reconciliation = system_configuration_reconciliation(saved, current);
+    if (!reconciliation.empty())
+        throw std::runtime_error(reconciliation);
 }
 
 namespace

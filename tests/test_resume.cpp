@@ -7,6 +7,7 @@
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/ReportJson.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -697,6 +698,10 @@ void test_changed_system_configuration(bool change_fstab)
     std::ofstream(target) << "# local edits\n";
     options.resume = true;
     require(run_build(options, plan).first, "Unchanged inputs resume normally");
+    const auto unchanged = alfs::runner::inspect_build_status(plan, options);
+    require(unchanged.system_config_completed && unchanged.system_config_reconciliation.empty() &&
+                unchanged.skip_count == 1,
+            "Status considers unchanged completed configuration valid");
 
     std::ifstream(checkpoint_path) >> checkpoint;
 
@@ -713,6 +718,25 @@ void test_changed_system_configuration(bool change_fstab)
     const auto plan_directory = temporary.path / "plan";
     alfs::core::save_build_plan(plan, plan_directory);
     plan = alfs::core::load_build_plan(plan_directory);
+    const auto require_blocked_status = [&]()
+    {
+        const auto status = alfs::runner::inspect_build_status(plan, options);
+        require(!status.system_config_completed && !status.system_config_reconciliation.empty(),
+                "Status exposes system configuration reconciliation instead of completion");
+        require(status.nodes.empty() && status.skip_count == 0 && status.next_node_id.empty(),
+                "Blocked status does not predict skippable packages");
+        const auto text = alfs::runner::format_build_status(status, true);
+        require(text.find("[BLOCKED] System configuration: reconciliation required") !=
+                        std::string::npos &&
+                    text.find("[DONE] System configuration") == std::string::npos,
+                "Text status explains the reconciliation requirement");
+        const auto json = alfs::runner::build_status_to_json(status);
+        const auto restored = alfs::runner::build_status_from_json(json);
+        require(!restored.system_config_completed &&
+                    restored.system_config_reconciliation == status.system_config_reconciliation,
+                "JSON status preserves the reconciliation requirement");
+    };
+    require_blocked_status();
     for (const bool dry_run : {false, true})
     {
         options.dry_run = dry_run;
@@ -740,6 +764,7 @@ void test_changed_system_configuration(bool change_fstab)
     // A legacy boolean-only checkpoint must not silently adopt unknown inputs.
     after.erase("system_config_inputs");
     std::ofstream(checkpoint_path) << after.dump(2);
+    require_blocked_status();
     bool legacy_refused = false;
     try
     {
@@ -755,6 +780,10 @@ void test_changed_system_configuration(bool change_fstab)
     after["system_config_inputs"] = alfs::runner::system_configuration_inputs(plan);
     std::ofstream(checkpoint_path) << after.dump(2);
     require(run_build(options, plan).first, "Explicitly acknowledged inputs allow resume");
+    const auto acknowledged = alfs::runner::inspect_build_status(plan, options);
+    require(acknowledged.system_config_completed &&
+                acknowledged.system_config_reconciliation.empty() && acknowledged.skip_count == 1,
+            "Acknowledgment restores valid status and package predictions");
 }
 
 } // namespace

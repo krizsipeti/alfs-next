@@ -241,6 +241,7 @@ json build_status_to_json(const BuildStatusReport &report)
             {"bootstrap_completed", report.bootstrap_completed},
             {"chroot_setup_completed", report.chroot_setup_completed},
             {"system_config_completed", report.system_config_completed},
+            {"system_config_reconciliation", report.system_config_reconciliation},
             {"total", report.total},
             {"skip_count", report.skip_count},
             {"build_count", report.build_count},
@@ -269,6 +270,7 @@ BuildStatusReport build_status_from_json(const json &object)
     report.bootstrap_completed = flag_of(object, "bootstrap_completed");
     report.chroot_setup_completed = flag_of(object, "chroot_setup_completed");
     report.system_config_completed = flag_of(object, "system_config_completed");
+    report.system_config_reconciliation = text_of(object, "system_config_reconciliation");
     report.total = count_of(object, "total");
     report.skip_count = count_of(object, "skip_count");
     report.build_count = count_of(object, "build_count");

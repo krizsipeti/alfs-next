@@ -37,6 +37,13 @@ inline constexpr int kOldestBuildCheckpointVersion = 7;
 /// @throws std::runtime_error If an external input cannot be read.
 [[nodiscard]] nlohmann::json system_configuration_inputs(const core::BuildPlan &plan);
 
+/// @brief Assesses saved inputs without preventing inspection of a blocked build.
+/// @param saved Previously applied inputs (null for legacy checkpoints).
+/// @param current Current configuration inputs.
+/// @return Empty if current, otherwise the required reconciliation instructions.
+[[nodiscard]] std::string system_configuration_reconciliation(const nlohmann::json &saved,
+                                                              const nlohmann::json &current);
+
 /// @brief Refuses stale completed configuration until the operator reconciles and acknowledges it.
 /// @param saved Previously applied inputs (null for legacy checkpoints).
 /// @param current Current configuration inputs.
@@ -95,6 +102,8 @@ struct BuildStatusReport
     bool bootstrap_completed = false;
     bool chroot_setup_completed = false;
     bool system_config_completed = false;
+    /// @brief Nonempty when resume is blocked; package predictions are then unavailable.
+    std::string system_config_reconciliation;
     std::size_t total = 0;
     std::size_t skip_count = 0;
     std::size_t build_count = 0;

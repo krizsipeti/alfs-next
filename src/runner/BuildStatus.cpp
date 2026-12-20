@@ -323,6 +323,17 @@ BuildStatusReport inspect_build_status(const core::BuildPlan &plan, const BuildO
     report.total_estimated_sbu = plan.total_estimated_sbu();
     report.total_estimated_disk_mb = plan.total_estimated_disk_mb();
 
+    if (checkpoint.system_config_completed)
+    {
+        report.system_config_reconciliation = system_configuration_reconciliation(
+            checkpoint.system_config_inputs, system_configuration_inputs(plan));
+        if (!report.system_config_reconciliation.empty())
+        {
+            report.system_config_completed = false;
+            return report;
+        }
+    }
+
     std::vector<std::string> rebuilt_nodes;
     for (const std::string &node_id : plan.execution_order)
     {
@@ -475,6 +486,13 @@ std::string format_build_status(const BuildStatusReport &report, bool verbose)
     phase("Host requirements", report.host_requirements_passed);
     phase("Bootstrap layout", report.bootstrap_completed);
     phase("Chroot setup", report.chroot_setup_completed);
+    if (!report.system_config_reconciliation.empty())
+    {
+        output << "  [BLOCKED] System configuration: reconciliation required\n"
+               << report.system_config_reconciliation << "\n"
+               << "Resume blocked; package predictions unavailable until reconciliation.\n";
+        return output.str();
+    }
     phase("System configuration", report.system_config_completed);
     output << "Summary: Skip " << report.skip_count << " | Build " << report.build_count
            << " | Rebuild " << report.rebuild_count << " | Total " << report.total << "\n";
