@@ -742,10 +742,8 @@ void test_resume_recovers_pending_removal_before_loading_checkpoint()
         "The installed record should return only after the package was rebuilt");
 }
 
-} // namespace
-
 /// @brief Reinstalls completed resume units when removal used another log directory.
-static void test_resume_reinstalls_completed_units_when_installed_record_is_missing()
+void test_resume_reinstalls_completed_units_when_installed_record_is_missing()
 {
     const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
@@ -818,6 +816,8 @@ static void test_resume_reinstalls_completed_units_when_installed_record_is_miss
     require(alfs::runner::load_installed_database(options.rootfs_dir).packages.contains(node_id),
             "The installed record should return after the package was rebuilt");
 }
+
+} // namespace
 
 /// @brief Runs package-level resume and dependency-cascade tests.
 ///
