@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <climits>
 #include <cstring>
+#include <exception>
 #include <format>
 #include <fstream>
 #include <map>
@@ -287,11 +288,75 @@ void strip_overlay_attributes(const std::filesystem::path &path)
     }
 }
 
-/// @brief Synchronizes the non-overlay extended attributes of one entry.
+/// @brief Temporarily grants owner access needed to synchronize attributes.
+///
+/// @details Linux requires write permission to change or remove a user
+/// attribute, and read permission to retrieve its value. A deployed file can
+/// already have its final mode (for example 0444), including during an
+/// unchanged redeployment, so the mode must be opened up for the whole
+/// synchronization and restored afterwards. Only an entry owned by the caller
+/// (or one inspected by root) is changed; other entries retain their mode and
+/// the attribute syscalls report any permission failure themselves.
+class TemporaryAttributeAccess
+{
+public:
+    /// @brief Prepares temporary access to a regular file or directory.
+    /// @param path Entry whose attributes will be synchronized.
+    /// @throws None.
+    explicit TemporaryAttributeAccess(const std::filesystem::path &path)
+        : path_(path)
+    {
+        struct stat info{};
+        if (::lstat(path.c_str(), &info) != 0 ||
+            (!S_ISREG(info.st_mode) && !S_ISDIR(info.st_mode)) ||
+            (::geteuid() != 0 && info.st_uid != ::geteuid()))
+            return;
+
+        original_mode_ = info.st_mode & 07777U;
+        const mode_t required = S_ISDIR(info.st_mode) ? S_IRWXU : (S_IRUSR | S_IWUSR);
+        if ((info.st_mode & required) == required)
+            return;
+        // If chmod is not possible, leave the mode untouched and let the
+        // attribute operations use the permissions they already have.
+        changed_ = ::chmod(path.c_str(), original_mode_ | required) == 0;
+    }
+
+    TemporaryAttributeAccess(const TemporaryAttributeAccess &) = delete;
+    TemporaryAttributeAccess &operator=(const TemporaryAttributeAccess &) = delete;
+    TemporaryAttributeAccess(TemporaryAttributeAccess &&) = delete;
+    TemporaryAttributeAccess &operator=(TemporaryAttributeAccess &&) = delete;
+
+    /// @brief Restores the original mode, including special permission bits.
+    /// @return Zero, or the errno from a failed restoration.
+    /// @throws None.
+    int restore() noexcept
+    {
+        if (!changed_)
+            return 0;
+        if (::chmod(path_.c_str(), original_mode_) == 0)
+        {
+            changed_ = false;
+            return 0;
+        }
+        return errno;
+    }
+
+    /// @brief Makes a best-effort restoration during stack unwinding.
+    /// @throws None.
+    ~TemporaryAttributeAccess() noexcept { (void)restore(); }
+
+private:
+    std::filesystem::path path_;
+    mode_t original_mode_ = 0;
+    bool changed_ = false;
+};
+
+/// @brief Synchronizes attributes without managing destination permissions.
 /// @param source Upper-layer path; its non-overlay attributes are authoritative.
 /// @param destination Rootfs path.
 /// @throws std::runtime_error If the attribute sets cannot be read or synchronized.
-void copy_attributes(const std::filesystem::path &source, const std::filesystem::path &destination)
+void copy_attributes_impl(const std::filesystem::path &source,
+                          const std::filesystem::path &destination)
 {
     const auto source_attributes = list_attributes(source);
     const auto destination_attributes = list_attributes(destination);
@@ -336,6 +401,32 @@ void copy_attributes(const std::filesystem::path &source, const std::filesystem:
     }
 }
 
+/// @brief Synchronizes the non-overlay extended attributes of one entry.
+/// @param source Upper-layer path; its non-overlay attributes are authoritative.
+/// @param destination Rootfs path.
+/// @throws std::runtime_error If the attribute sets cannot be read or synchronized.
+void copy_attributes(const std::filesystem::path &source, const std::filesystem::path &destination)
+{
+    TemporaryAttributeAccess access(destination);
+    try
+    {
+        copy_attributes_impl(source, destination);
+    }
+    catch (...)
+    {
+        const std::exception_ptr pending = std::current_exception();
+        const int restore_error = access.restore();
+        if (restore_error != 0)
+            std::throw_with_nested(std::runtime_error("Unable to restore the mode of " +
+                                                      destination.string() + ": " +
+                                                      core::errno_text(restore_error)));
+        std::rethrow_exception(pending);
+    }
+    if (const int restore_error = access.restore(); restore_error != 0)
+        throw std::runtime_error("Unable to restore the mode of " + destination.string() + ": " +
+                                 core::errno_text(restore_error));
+}
+
 /// @brief Grants the owner rwx on a directory (we own or are root).
 /// @param path Directory.
 /// @throws None.
@@ -361,8 +452,8 @@ void apply_metadata(const std::filesystem::path &path, const struct stat &info,
         // Rootless merges cannot hand files to other users; the
         // ownership map records the intended owner instead.
     }
-    // After lchown(), which drops security.capability, and before chmod(),
-    // since a rootless owner cannot set user.* attributes on a 0444 file.
+    // After lchown(), which drops security.capability. The copier temporarily
+    // opens a read-only destination; chmod() below restores the final mode.
     if (attributes_from != nullptr)
         copy_attributes(*attributes_from, path);
     if (!S_ISLNK(info.st_mode))

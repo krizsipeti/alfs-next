@@ -166,8 +166,11 @@ void remove_tree_forcibly(const std::filesystem::path &path);
 /// support differs between the two entries, or any list, read, set, or remove
 /// operation fails unexpectedly, an exception is reported instead of silently
 /// losing security metadata. An attribute that disappears during synchronization
-/// (`ENODATA`) is handled as a race, not as a fatal error. Call this after any
-/// chown: the kernel drops `security.capability` when an owner is set.
+/// (`ENODATA`) is handled as a race, not as a fatal error. The destination is
+/// temporarily given owner access when needed, including when it is already
+/// read-only, and its original mode is restored on success or failure. Call
+/// this after any chown: the kernel drops `security.capability` when an owner
+/// is set.
 ///
 /// @param source Entry whose non-overlay attributes are authoritative.
 /// @param destination Entry to synchronize.

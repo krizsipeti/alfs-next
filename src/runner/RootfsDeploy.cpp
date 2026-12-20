@@ -216,7 +216,8 @@ private:
         const bool link = S_ISLNK(source.st_mode);
         const auto [uid, gid] = owner_of(relative);
         // chown clears set-user-ID and set-group-ID bits and security.capability,
-        // so the mode and the extended attributes come after it.
+        // so the mode and the extended attributes come after it. The attribute
+        // copier temporarily opens a read-only destination and restores this mode.
         bool chowned = false;
         if (options_.apply_owners && (current.st_uid != uid || current.st_gid != gid))
         {

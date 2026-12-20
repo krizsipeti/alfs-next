@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cerrno>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -14,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include <grp.h>
 #include <sched.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -374,6 +376,105 @@ void test_attribute_sync_failure(const fs::path &root)
     assert(failed);
 }
 
+/// @brief Deploys a read-only file with attributes twice as an unprivileged user.
+/// @throws None.
+void check_read_only_attribute_deploy()
+{
+    assert(::geteuid() != 0);
+    const alfs::test::TempDir scratch("alfs-readonly-xattr");
+    const fs::path root = scratch.path();
+    const fs::path rootfs = root / "rootfs";
+    const fs::path target = root / "target";
+    const fs::path source = rootfs / "etc" / "readonly";
+    write_file(source, "read only\n");
+    if (::setxattr(source.c_str(), "user.alfs.tag", "one", 3, 0) != 0)
+    {
+        alfs::test::skip_check("read-only attribute check needs user xattrs");
+        return;
+    }
+    assert(::chmod(source.c_str(), 0444) == 0);
+    fs::create_directories(target);
+
+    // copy_staged_rootfs(), used by image staging, deploys with these same
+    // rootless options. The copier temporarily opens the final 0444 mode for
+    // lsetxattr() and restores it before returning.
+    alfs::runner::DeployOptions options;
+    options.rootfs = rootfs;
+    options.target = target;
+    options.apply_owners = false;
+    options.force = true;
+    options.require_mount = false;
+    const auto first = alfs::runner::deploy_rootfs(options);
+    assert(first.copied_files == 1);
+    const fs::path destination = target / "etc" / "readonly";
+    assert(mode_of(destination) == 0444);
+    std::array<char, 8> value{};
+    assert(::lgetxattr(destination.c_str(), "user.alfs.tag", value.data(), value.size()) == 3 &&
+           std::string(value.data(), 3) == "one");
+
+    // Change only metadata, leaving size and mtime unchanged. Also leave a
+    // stale attribute on the already-read-only destination: the second run
+    // must temporarily open it for both setting and removing attributes.
+    assert(::chmod(source.c_str(), 0644) == 0);
+    assert(::setxattr(source.c_str(), "user.alfs.tag", "two", 3, 0) == 0);
+    assert(::chmod(source.c_str(), 0444) == 0);
+    assert(::chmod(destination.c_str(), 0644) == 0);
+    assert(::setxattr(destination.c_str(), "user.alfs.stale", "old", 3, 0) == 0);
+    assert(::chmod(destination.c_str(), 0444) == 0);
+    const auto second = alfs::runner::deploy_rootfs(options);
+    assert(second.copied_files == 0 && second.unchanged_files == 1);
+    assert(mode_of(destination) == 0444);
+    value.fill('\0');
+    assert(::lgetxattr(destination.c_str(), "user.alfs.tag", value.data(), value.size()) == 3 &&
+           std::string(value.data(), 3) == "two");
+    errno = 0;
+    assert(::lgetxattr(destination.c_str(), "user.alfs.stale", nullptr, 0) < 0 && errno == ENODATA);
+}
+
+/// @brief Runs the read-only attribute deployment check without root privileges.
+/// @throws None.
+void test_read_only_attribute_deploy()
+{
+    if (::geteuid() != 0)
+    {
+        check_read_only_attribute_deploy();
+        return;
+    }
+
+    // Root bypasses the permission check that this regression exercises.
+    // Drop to an unprivileged account in a child, which can create its own
+    // scratch directory below /tmp after the drop.
+    std::cout.flush();
+    const pid_t child = ::fork();
+    assert(child >= 0);
+    if (child == 0)
+    {
+        if (::setenv("TMPDIR", "/tmp", 1) != 0 || ::setgroups(0, nullptr) != 0 ||
+            ::setgid(65534) != 0 || ::setuid(65534) != 0)
+            ::_exit(77);
+        try
+        {
+            check_read_only_attribute_deploy();
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "read-only attribute deployment: " << error.what() << '\n';
+            ::_exit(1);
+        }
+        std::cout.flush();
+        ::_exit(0);
+    }
+    int status = 0;
+    while (::waitpid(child, &status, 0) < 0)
+        assert(errno == EINTR);
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
+    {
+        alfs::test::skip_check("read-only attribute check needs an unprivileged UID");
+        return;
+    }
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 /// @brief Checks that a dry run counts what the real run then does when a directory replaces
 /// another type.
 ///
@@ -591,6 +692,7 @@ int main()
     test_deploy(root);
     test_deploy_metadata(root);
     test_attribute_sync_failure(root);
+    test_read_only_attribute_deploy();
     test_dry_run_replacements(root);
     test_mount_boundaries(root);
     fs::remove_all(root);
