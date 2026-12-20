@@ -248,6 +248,7 @@ void test_stop()
 }
 
 /// @brief Stopping a menu job also stops an untimed run_subprocess helper.
+/// @throws std::runtime_error If a check fails.
 void test_stop_subprocess()
 {
     const alfs::test::TempDir directory("alfs-job-subprocess");
@@ -263,7 +264,8 @@ void test_stop_subprocess()
     job.stop();
     const bool finished = job.wait(5s);
     std::this_thread::sleep_for(3s);
-    assert(ready && finished && !std::filesystem::exists(directory / "survived"));
+    require(ready && finished && !std::filesystem::exists(directory / "survived"),
+            "stopping a job also stops its untimed run_subprocess() helper");
 }
 
 /// @brief Checks that only the newest `max_lines` lines are kept.
