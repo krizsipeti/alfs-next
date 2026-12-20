@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -76,6 +77,37 @@ const MergedEntry *find(const std::vector<MergedEntry> &entries, const std::stri
     const auto it =
         std::ranges::find_if(entries, [&](const MergedEntry &entry) { return entry.path == path; });
     return it == entries.end() ? nullptr : &*it;
+}
+
+/// @brief Checks that a failed attribute write is reported.
+/// @param root Scratch directory.
+/// @throws None.
+void check_attribute_sync_failure(const fs::path &root)
+{
+    const fs::path source = root / "attribute-source";
+    const fs::path destination = root / "attribute-destination";
+    write_file(source, "source");
+    write_file(root / "attribute-target", "target");
+    fs::create_symlink(root / "attribute-target", destination);
+    const bool tagged = ::setxattr(source.c_str(), "user.alfs.failure", "value", 5, 0) == 0;
+    if (!tagged)
+    {
+        alfs::test::skip_check("attribute failure check needs user xattrs");
+        return;
+    }
+
+    // lsetxattr() refuses user attributes on a symbolic link, including for
+    // root, so this exercises the error path without requiring privileges.
+    bool failed = false;
+    try
+    {
+        copy_extended_attributes(source, destination);
+    }
+    catch (const std::runtime_error &error)
+    {
+        failed = std::string(error.what()).find("user.alfs.failure") != std::string::npos;
+    }
+    require(failed, "an attribute write failure must be reported");
 }
 } // namespace
 
@@ -204,6 +236,44 @@ int main()
         require(!fs::exists(rootfs / "usr/share/demo/stale") &&
                     fs::exists(rootfs / "usr/share/demo/new"),
                 "opaque directories drop hidden rootfs children");
+
+    {
+        // Directory metadata is merged in place, so an attribute present only
+        // on the old lower directory must be removed as well as copied afresh.
+        const fs::path attribute_rootfs = root / "attribute-rootfs";
+        write_file(attribute_rootfs / "dir/file", "old");
+        OverlayStaging attributes(overlay_staging_directory(attribute_rootfs, "blfs:attributes"),
+                                  attribute_rootfs, {});
+        attributes.reset_layers();
+        const fs::path upper_directory = attributes.mounts()[0].upper / "dir";
+        fs::create_directories(upper_directory);
+        write_file(upper_directory / "file", "new");
+        const bool stale =
+            ::setxattr((attribute_rootfs / "dir").c_str(), "user.alfs.stale", "old", 3, 0) == 0;
+        const bool tagged = ::setxattr(upper_directory.c_str(), "user.alfs.tag", "new", 3, 0) == 0;
+        (void)attributes.merge();
+        if (stale)
+        {
+            errno = 0;
+            require(::lgetxattr((attribute_rootfs / "dir").c_str(), "user.alfs.stale", nullptr, 0) <
+                            0 &&
+                        errno == ENODATA,
+                    "a directory merge removes destination-only attributes");
+        }
+        else
+        {
+            alfs::test::skip_check("attribute removal check needs user xattrs");
+        }
+        if (tagged)
+        {
+            std::array<char, 8> value{};
+            require(::getxattr((attribute_rootfs / "dir").c_str(), "user.alfs.tag", value.data(),
+                               value.size()) == 3 &&
+                        std::string(value.data(), 3) == "new",
+                    "a directory merge copies source attributes");
+        }
+        attributes.discard();
+    }
 
     const MergedEntry *demo = find(merged, "/usr/bin/demo");
     const MergedEntry *old_tool = find(merged, "/usr/bin/old-tool");
@@ -353,6 +423,8 @@ int main()
                 "a file never replaces a directory that holds alfs-next state");
         replace.discard();
     }
+
+    check_attribute_sync_failure(root);
 
     // Overlay work directories are created mode 000 by the kernel.
     fs::create_directories(root / "locked/work/work");

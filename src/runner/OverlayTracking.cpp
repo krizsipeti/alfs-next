@@ -14,6 +14,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -138,27 +139,76 @@ bool is_opaque_directory(const std::filesystem::path &path)
     return false;
 }
 
+/// @brief Tells whether an error means that extended attributes are unsupported.
+/// @param error Errno from an extended-attribute syscall.
+/// @return True for `ENOTSUP` or `EOPNOTSUPP`.
+/// @throws None.
+bool unsupported_attribute_error(int error)
+{
+    return error == ENOTSUP || error == EOPNOTSUPP;
+}
+
+/// @brief Throws a descriptive error for an extended-attribute syscall failure.
+/// @param operation Operation that failed.
+/// @param path Entry on which it failed.
+/// @param name Attribute name, or empty when listing all attributes.
+/// @param error Errno saved immediately after the failed syscall.
+/// @throws std::runtime_error Always.
+[[noreturn]] void attribute_error(std::string_view operation, const std::filesystem::path &path,
+                                  std::string_view name, int error)
+{
+    if (name.empty())
+        throw std::runtime_error(std::format("Unable to {} extended attributes on {}: {}",
+                                             operation, path.string(), core::errno_text(error)));
+    throw std::runtime_error(std::format("Unable to {} extended attribute '{}' on {}: {}",
+                                         operation, name, path.string(), core::errno_text(error)));
+}
+
 /// @brief Lists the extended attribute names of a path.
 /// @param path Path (symlinks are not followed).
-/// @return Attribute names; empty when unsupported.
-/// @throws None.
-std::vector<std::string> list_attributes(const std::filesystem::path &path)
+/// @return Attribute names, or nothing when the filesystem does not support them.
+/// @throws std::runtime_error If the list cannot be read for another reason.
+std::optional<std::vector<std::string>> list_attributes(const std::filesystem::path &path)
 {
-    const ssize_t size = ::llistxattr(path.c_str(), nullptr, 0);
-    if (size <= 0)
-        return {};
-    std::string buffer(static_cast<std::size_t>(size), '\0');
-    const ssize_t read = ::llistxattr(path.c_str(), buffer.data(), buffer.size());
-    if (read <= 0)
-        return {};
-    std::vector<std::string> names;
-    for (std::size_t start = 0; std::cmp_less(start, read);)
+    for (;;)
     {
-        const std::size_t end = buffer.find('\0', start);
-        names.emplace_back(buffer.substr(start, end - start));
-        start = end + 1;
+        const ssize_t size = ::llistxattr(path.c_str(), nullptr, 0);
+        if (size < 0)
+        {
+            const int error = errno;
+            if (error == EINTR)
+                continue;
+            if (unsupported_attribute_error(error))
+                return std::nullopt;
+            attribute_error("list", path, {}, error);
+        }
+        if (size == 0)
+            return std::vector<std::string>{};
+        std::string buffer(static_cast<std::size_t>(size), '\0');
+        const ssize_t read = ::llistxattr(path.c_str(), buffer.data(), buffer.size());
+        if (read < 0)
+        {
+            const int error = errno;
+            if (error == EINTR || error == ERANGE)
+                continue;
+            if (unsupported_attribute_error(error))
+                return std::nullopt;
+            attribute_error("list", path, {}, error);
+        }
+        if (read > size)
+            continue; // The attribute list grew between the two calls.
+        std::vector<std::string> names;
+        for (std::size_t start = 0; std::cmp_less(start, read);)
+        {
+            const std::size_t end = buffer.find('\0', start);
+            if (end == std::string::npos || end == start)
+                throw std::runtime_error(
+                    std::format("Invalid extended attribute list returned for {}", path.string()));
+            names.emplace_back(buffer.substr(start, end - start));
+            start = end + 1;
+        }
+        return names;
     }
-    return names;
 }
 
 /// @brief Tells whether an attribute is overlay bookkeeping.
@@ -170,46 +220,119 @@ bool is_overlay_attribute(std::string_view name)
     return name.starts_with("trusted.overlay.") || name.starts_with("user.overlay.");
 }
 
-/// @brief Removes overlay bookkeeping attributes from a merged entry.
-/// @param path Rootfs path.
-/// @throws None.
-void strip_overlay_attributes(const std::filesystem::path &path)
+/// @brief Reads one attribute without following a final symbolic link.
+/// @param path Entry to read.
+/// @param name Attribute name.
+/// @return Its value, or nothing when it disappeared before it could be read.
+/// @throws std::runtime_error If the attribute cannot be read.
+std::optional<std::string> read_attribute(const std::filesystem::path &path,
+                                          const std::string &name)
 {
-    for (const std::string &name : list_attributes(path))
+    for (;;)
     {
-        if (is_overlay_attribute(name))
-            (void)::lremovexattr(path.c_str(), name.c_str());
+        const ssize_t size = ::lgetxattr(path.c_str(), name.c_str(), nullptr, 0);
+        if (size < 0)
+        {
+            const int error = errno;
+            if (error == EINTR)
+                continue;
+            if (error == ENODATA)
+                return std::nullopt;
+            attribute_error("read", path, name, error);
+        }
+        std::string value(static_cast<std::size_t>(size), '\0');
+        const ssize_t read = ::lgetxattr(path.c_str(), name.c_str(), value.data(), value.size());
+        if (read < 0)
+        {
+            const int error = errno;
+            if (error == EINTR || error == ERANGE)
+                continue;
+            if (error == ENODATA)
+                return std::nullopt;
+            attribute_error("read", path, name, error);
+        }
+        if (read > size)
+            continue; // The value grew between the two calls.
+        value.resize(static_cast<std::size_t>(read));
+        return value;
     }
 }
 
-/// @brief Copies the non-overlay extended attributes of one entry.
-/// @param source Upper-layer path.
+/// @brief Removes one attribute, ignoring an attribute that already vanished.
+/// @param path Entry to modify.
+/// @param name Attribute name.
+/// @throws std::runtime_error If the attribute cannot be removed.
+void remove_attribute(const std::filesystem::path &path, const std::string &name)
+{
+    if (::lremovexattr(path.c_str(), name.c_str()) == 0)
+        return;
+    const int error = errno;
+    if (error == ENODATA)
+        return;
+    attribute_error("remove", path, name, error);
+}
+
+/// @brief Removes overlay bookkeeping attributes from a merged entry.
+/// @param path Rootfs path.
+/// @throws std::runtime_error If an attribute cannot be listed or removed.
+void strip_overlay_attributes(const std::filesystem::path &path)
+{
+    const auto attributes = list_attributes(path);
+    if (!attributes)
+        return;
+    for (const std::string &name : *attributes)
+    {
+        if (is_overlay_attribute(name))
+            remove_attribute(path, name);
+    }
+}
+
+/// @brief Synchronizes the non-overlay extended attributes of one entry.
+/// @param source Upper-layer path; its non-overlay attributes are authoritative.
 /// @param destination Rootfs path.
-/// @throws None; unsupported attributes are skipped.
+/// @throws std::runtime_error If the attribute sets cannot be read or synchronized.
 void copy_attributes(const std::filesystem::path &source, const std::filesystem::path &destination)
 {
-    for (const std::string &name : list_attributes(source))
+    const auto source_attributes = list_attributes(source);
+    const auto destination_attributes = list_attributes(destination);
+    if (!source_attributes || !destination_attributes)
+    {
+        if (!source_attributes && !destination_attributes)
+            return; // Neither filesystem has extended attributes to synchronize.
+        throw std::runtime_error(
+            std::format("Unable to synchronize extended attributes between {} and {}: "
+                        "extended attribute support differs",
+                        source.string(), destination.string()));
+    }
+
+    // Only attributes successfully read from the source are retained. If one
+    // disappeared after listing, its destination copy is obsolete as well.
+    std::set<std::string> source_names;
+    for (const std::string &name : *source_attributes)
     {
         if (is_overlay_attribute(name))
             continue;
-        const ssize_t size = ::lgetxattr(source.c_str(), name.c_str(), nullptr, 0);
-        if (size < 0)
+        const auto value = read_attribute(source, name);
+        if (!value)
             continue;
-        std::string value(static_cast<std::size_t>(size), '\0');
-        const ssize_t read = ::lgetxattr(source.c_str(), name.c_str(), value.data(), value.size());
-        if (read < 0)
+        source_names.insert(name);
+        const auto current = read_attribute(destination, name);
+        if (current && *current == *value)
             continue;
-        value.resize(static_cast<std::size_t>(read));
-        const ssize_t current_size = ::lgetxattr(destination.c_str(), name.c_str(), nullptr, 0);
-        if (current_size == read)
+        if (::lsetxattr(destination.c_str(), name.c_str(), value->data(), value->size(), 0) != 0)
         {
-            std::string current(static_cast<std::size_t>(current_size), '\0');
-            if (::lgetxattr(destination.c_str(), name.c_str(), current.data(), current.size()) ==
-                    read &&
-                current == value)
-                continue;
+            const int error = errno;
+            attribute_error("set", destination, name, error);
         }
-        (void)::lsetxattr(destination.c_str(), name.c_str(), value.data(), value.size(), 0);
+    }
+
+    // The source is authoritative: a destination-only non-overlay attribute
+    // (including a capability or ACL) must not survive a redeployment.
+    // Overlay bookkeeping is excluded and is stripped by the overlay merger.
+    for (const std::string &name : *destination_attributes)
+    {
+        if (!is_overlay_attribute(name) && !source_names.contains(name))
+            remove_attribute(destination, name);
     }
 }
 
@@ -224,10 +347,12 @@ void make_directory_accessible(const std::filesystem::path &path)
         (void)::chmod(path.c_str(), (info.st_mode & 07777) | S_IRWXU);
 }
 
-/// @brief Applies mode, owner, and times of @p info to a rootfs entry.
+/// @brief Applies mode, owner, attributes, and times of @p info to a rootfs entry.
 /// @param path Rootfs path.
 /// @param info lstat() result of the upper entry.
-/// @throws None; ownership changes the caller may not make are skipped.
+/// @param attributes_from Upper-layer entry whose attributes are synchronized, if any.
+/// @throws std::runtime_error If extended attributes cannot be synchronized.
+/// @details Ownership changes the caller may not make are skipped.
 void apply_metadata(const std::filesystem::path &path, const struct stat &info,
                     const std::filesystem::path *attributes_from = nullptr)
 {
@@ -779,7 +904,7 @@ void OverlayStaging::discard()
 }
 
 void copy_extended_attributes(const std::filesystem::path &source,
-                              const std::filesystem::path &destination) noexcept
+                              const std::filesystem::path &destination)
 {
     copy_attributes(source, destination);
 }

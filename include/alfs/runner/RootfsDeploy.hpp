@@ -92,8 +92,10 @@ void check_deploy_target(const DeployOptions &options);
 ///
 /// @details Walks the rootfs in sorted path order, so a slow USB stick or
 /// disk gets sequential writes. A regular file whose size and modification
-/// time match the target's is not written again; only its owner and mode are
-/// corrected. Changed files are written to a temporary file next to the
+/// time match the target's is not written again; only its owner, mode, time,
+/// and extended attributes are corrected. Attribute synchronization failures
+/// abort the deployment instead of leaving stale security metadata behind.
+/// Changed files are written to a temporary file next to the
 /// target and renamed over it, so an interrupted run never leaves a half
 /// written file. Hard links stay hard links; symbolic links are recreated;
 /// directories get their mode, owner, and time after their contents. The

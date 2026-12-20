@@ -1,3 +1,4 @@
+#include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/RootfsDeploy.hpp"
 
 #include <algorithm>
@@ -278,6 +279,22 @@ void test_deploy_metadata(const fs::path &root)
         std::array<char, 8> value{};
         assert(::getxattr(tool.c_str(), "user.alfs.tag", value.data(), value.size()) == 4 &&
                std::string(value.data(), 4) == "kept");
+
+        // An unchanged file is still metadata-synchronized. An attribute that
+        // exists only on the target must be removed, not left behind.
+        const bool stale = ::setxattr(tool.c_str(), "user.alfs.stale", "stale", 5, 0) == 0;
+        if (!stale)
+        {
+            alfs::test::skip_check("attribute removal check needs user xattrs");
+        }
+        else
+        {
+            const auto synchronized = alfs::runner::deploy_rootfs(options);
+            assert(synchronized.copied_files == 0);
+            errno = 0;
+            assert(::lgetxattr(tool.c_str(), "user.alfs.stale", nullptr, 0) < 0 &&
+                   errno == ENODATA);
+        }
     }
 
     // chown clears set-user-ID; a redeploy that fixes the owner of an unchanged
@@ -325,6 +342,38 @@ void test_deploy_metadata(const fs::path &root)
         assert(fs::exists(target / "opt" / "secret" / "data"));
     }
 }
+
+/// @brief Checks that an attribute write failure is reported, not ignored.
+/// @param root Scratch directory.
+/// @throws None.
+void test_attribute_sync_failure(const fs::path &root)
+{
+    const fs::path source = root / "attribute-source";
+    const fs::path destination = root / "attribute-destination";
+    write_file(source, "source");
+    write_file(root / "attribute-target", "target");
+    fs::create_symlink(root / "attribute-target", destination);
+    const bool tagged = ::setxattr(source.c_str(), "user.alfs.failure", "value", 5, 0) == 0;
+    if (!tagged)
+    {
+        alfs::test::skip_check("attribute failure check needs user xattrs");
+        return;
+    }
+
+    // Linux does not permit setting user attributes on a symbolic link with
+    // lsetxattr(), even for root. This makes the write failure deterministic.
+    bool failed = false;
+    try
+    {
+        alfs::runner::copy_extended_attributes(source, destination);
+    }
+    catch (const std::runtime_error &error)
+    {
+        failed = std::string(error.what()).find("user.alfs.failure") != std::string::npos;
+    }
+    assert(failed);
+}
+
 /// @brief Checks that a dry run counts what the real run then does when a directory replaces
 /// another type.
 ///
@@ -541,6 +590,7 @@ int main()
     test_target_checks(root);
     test_deploy(root);
     test_deploy_metadata(root);
+    test_attribute_sync_failure(root);
     test_dry_run_replacements(root);
     test_mount_boundaries(root);
     fs::remove_all(root);

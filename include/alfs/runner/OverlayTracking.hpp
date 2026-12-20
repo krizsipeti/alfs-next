@@ -122,7 +122,9 @@ public:
     /// merged recursively with their mode, owner, and times, and files,
     /// symlinks, and special files replace the rootfs entry atomically by
     /// rename (or are copied, keeping hard links, owners, times, and
-    /// extended attributes, when the layer is on another filesystem).
+    /// extended attributes, when the layer is on another filesystem). Directory
+    /// attributes are synchronized too, so attributes left only on a
+    /// pre-existing lower entry are removed.
     /// Overlay bookkeeping attributes are removed from merged entries.
     ///
     /// @return Every path this package placed, including those of an
@@ -152,19 +154,26 @@ private:
 /// @throws std::runtime_error If the tree cannot be removed.
 void remove_tree_forcibly(const std::filesystem::path &path);
 
-/// @brief Copies the extended attributes of one entry to another (overlay bookkeeping excluded).
+/// @brief Synchronizes the non-overlay extended attributes of one entry.
 ///
-/// @details Symbolic links are not followed. Attributes the destination
-/// already has with the same value are left alone; ones the caller may not
-/// set (`security.capability` without CAP_SETFCAP) or the filesystem does
-/// not support are skipped. Call it after any chown: the kernel drops
-/// `security.capability` when an owner is set.
+/// @details The source is authoritative: attributes are added or updated, and
+/// destination-only non-overlay attributes are removed. Thus a capability or
+/// ACL removed from the source does not survive on the destination. Symbolic
+/// links are not followed. Overlay bookkeeping attributes are excluded from
+/// synchronization and are stripped separately by the overlay merger.
 ///
-/// @param source Entry to read the attributes from.
-/// @param destination Entry to give them to.
-/// @throws None.
+/// If neither filesystem supports extended attributes, this is a no-op. If
+/// support differs between the two entries, or any list, read, set, or remove
+/// operation fails unexpectedly, an exception is reported instead of silently
+/// losing security metadata. An attribute that disappears during synchronization
+/// (`ENODATA`) is handled as a race, not as a fatal error. Call this after any
+/// chown: the kernel drops `security.capability` when an owner is set.
+///
+/// @param source Entry whose non-overlay attributes are authoritative.
+/// @param destination Entry to synchronize.
+/// @throws std::runtime_error If the attribute sets cannot be read or synchronized.
 void copy_extended_attributes(const std::filesystem::path &source,
-                              const std::filesystem::path &destination) noexcept;
+                              const std::filesystem::path &destination);
 
 /// @brief Returns a temporary path next to @p destination for an atomic replace.
 ///
