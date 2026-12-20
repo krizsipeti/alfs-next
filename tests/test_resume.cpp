@@ -745,7 +745,7 @@ void test_resume_recovers_pending_removal_before_loading_checkpoint()
 } // namespace
 
 /// @brief Reinstalls completed resume units when removal used another log directory.
-void test_resume_reinstalls_completed_units_when_installed_record_is_missing()
+static void test_resume_reinstalls_completed_units_when_installed_record_is_missing()
 {
     const TemporaryDirectory temporary;
     auto options = make_options(temporary.path);
