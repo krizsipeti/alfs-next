@@ -1,5 +1,6 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SourceArtifact.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
@@ -92,20 +93,20 @@ select_primary_archive(const core::PackageNode &node,
 
     for (const core::SourceArtifact &artifact : artifacts)
     {
-        if (artifact.is_patch || !detail::is_archive_filename(artifact.filename))
+        if (artifact.is_patch || !is_archive_filename(artifact.filename))
             continue;
         if (fallback == nullptr)
             fallback = &artifact;
 
-        const std::string stem = normalize_primary_name(detail::archive_stem(artifact.filename));
+        const std::string stem = normalize_primary_name(archive_stem(artifact.filename));
         if (!xml_name.empty() && stem == xml_name)
             return &artifact;
     }
     for (const core::SourceArtifact &artifact : artifacts)
     {
-        if (artifact.is_patch || !detail::is_archive_filename(artifact.filename))
+        if (artifact.is_patch || !is_archive_filename(artifact.filename))
             continue;
-        const std::string stem = normalize_primary_name(detail::archive_stem(artifact.filename));
+        const std::string stem = normalize_primary_name(archive_stem(artifact.filename));
         for (const std::string &candidate : {xml_name, node_name, package_name})
         {
             if (!candidate.empty() && (stem.starts_with(candidate) || candidate.starts_with(stem)))
@@ -170,7 +171,8 @@ DownloadBatch::DownloadBatch(const core::PackageNode &batch_node, const BuildOpt
 /// @brief Groups a package's artifacts by file name and rejects unsafe names.
 /// @param node Package whose artifacts are grouped.
 /// @return Artifacts with a file name, keyed by that name.
-/// @throws std::runtime_error If a file name is not a safe single path component.
+/// @throws std::runtime_error If a file name is unsafe (is_safe_source_filename()): not a
+///         single path component, or only an archive suffix.
 ArtifactGroups collect_artifact_groups(const core::PackageNode &node)
 {
     ArtifactGroups groups;

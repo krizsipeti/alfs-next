@@ -22,6 +22,27 @@ using alfs::tui::LogViewer;
 
 using alfs::test::require;
 
+/// Whether ASan or TSan instruments this build: GCC defines `__SANITIZE_*__`, Clang answers
+/// `__has_feature`.
+constexpr bool kSanitizedBuild =
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+    true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+    true;
+#else
+    false;
+#endif
+#else
+    false;
+#endif
+
+/// Seconds a 40 MB log may take to index and search: 20, or 180 under a sanitizer. An unoptimized
+/// ASan build takes 18 s alone on an idle 6-core machine, but 33 s on a loaded one, about 60 s
+/// beside the other tests, and up to 86 s beside a compiler. Quadratic work over 400 000 lines
+/// (some 10^11 steps) still takes far longer, or reaches the 300 s ctest timeout.
+constexpr double kLargeLogSeconds = kSanitizedBuild ? 180.0 : 20.0;
+
 /// @brief Creates an empty scratch directory.
 /// @return Directory path.
 /// @throws std::filesystem::filesystem_error If it cannot be created.
@@ -231,7 +252,7 @@ void test_large_log(const fs::path &directory)
     require(viewer.visible_lines().size() == 40, "a window of a large log is read");
     const auto seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    require(seconds < 20.0, "indexing and searching 40 MB take seconds, not minutes");
+    require(seconds < kLargeLogSeconds, "indexing and searching 40 MB take seconds, not minutes");
 }
 } // namespace
 

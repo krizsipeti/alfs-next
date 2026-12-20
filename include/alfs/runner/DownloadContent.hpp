@@ -25,19 +25,13 @@ struct DownloadContentCheck
     std::string reason;
 };
 
-/// @brief Tells whether a file name names a compressed or plain archive.
-///
-/// @param filename Artifact file name (case is ignored).
-/// @return True for `.tar.xz`, `.tar.gz`, `.tar.bz2`, `.tar.zst`, `.tgz`, `.tar`, and `.zip`.
-/// @throws None.
-[[nodiscard]] bool is_archive_filename(std::string_view filename);
-
 /// @brief Tells whether the start of a file carries a known archive signature.
 ///
 /// @details Accepts xz (`FD 37 7A 58 5A 00`), gzip (`1F 8B`), bzip2 (`BZh`),
-/// zstd (`28 B5 2F FD`), zip (`PK\x03\x04`), and a plain tar header (`ustar` at
-/// offset 257). Any of them is accepted for any archive name, so a mirror that
-/// recompresses or a misnamed file is left to the extractor and the checksum.
+/// zstd (`28 B5 2F FD`), lzip (`LZIP`), zip (`PK\x03\x04`), and a plain tar
+/// header (`ustar` at offset 257). Any of them is accepted for any archive
+/// name, so a mirror that recompresses or a misnamed file is left to the
+/// extractor and the checksum.
 ///
 /// @param head The first bytes of the file (at least 262 for a plain tar).
 /// @return True when one of the signatures matches.
@@ -46,9 +40,12 @@ struct DownloadContentCheck
 
 /// @brief Tells whether the start of a file is an HTML document.
 ///
-/// @details Skips a UTF-8 byte-order mark, white space, `<?xml ...?>`
-/// declarations, and `<!-- ... -->` comments, then looks (ignoring case) for
-/// `<!doctype html`, `<html`, `<head`, or `<body` ending the tag name.
+/// @details Skips a UTF-8 byte-order mark, white space, processing
+/// instructions (any `<?...?>`: an `<?xml ...?>` declaration, but also
+/// `<?xml-stylesheet ...?>` or `<?php ... ?>`), and `<!-- ... -->` comments,
+/// then looks (ignoring case) for `<!doctype html`, `<html`, `<head`, or
+/// `<body` ending the tag name. As in HTML, one or more white space
+/// characters, line breaks included, separate `<!doctype` from `html`.
 ///
 /// @param head The first bytes of the file.
 /// @return True when an HTML start follows the skipped prologue.
@@ -64,7 +61,8 @@ struct DownloadContentCheck
 
 /// @brief Checks the bytes of a downloaded source against its file name.
 ///
-/// @details An archive name needs a known archive signature (see
+/// @details An archive name (is_archive_filename() in ArchiveIO.hpp: the
+/// names the build extracts) needs a known archive signature (see
 /// has_archive_signature()), whatever the server said its type was. Any other
 /// name (patches, scripts, fonts, ...) is rejected when the server announced
 /// HTML or the body starts like an HTML page, unless the name itself ends in

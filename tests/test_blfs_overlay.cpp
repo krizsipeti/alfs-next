@@ -4,7 +4,6 @@
 #include "alfs/parser/BookLoaderFactory.hpp"
 
 #include <algorithm>
-#include <cassert>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -17,10 +16,13 @@
 
 #include <unistd.h>
 
+#include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
 namespace
 {
+using alfs::test::require;
+
 namespace fs = std::filesystem;
 using alfs::core::PackageNode;
 
@@ -150,9 +152,11 @@ Loaded load(const fs::path &book, const std::vector<fs::path> &overlays)
 }
 
 /// @brief Returns the node with xml id @p id; asserts that exactly one exists.
+/// @throws std::runtime_error If a check fails.
 const PackageNode &node(const std::vector<PackageNode> &nodes, std::string_view id)
 {
-    assert(std::ranges::count(nodes, id, &PackageNode::xml_id) == 1);
+    require(std::ranges::count(nodes, id, &PackageNode::xml_id) == 1,
+            "exactly one node has the xml id");
     return *std::ranges::find(nodes, id, &PackageNode::xml_id);
 }
 
@@ -174,66 +178,86 @@ bool warned(const Loaded &loaded, const std::string &text)
 }
 
 /// @brief Checks the book without an overlay.
+/// @throws std::runtime_error If a check fails.
 void test_without_overlay(const fs::path &book)
 {
     const Loaded plain = load(book, {});
-    assert(plain.warnings.empty());
-    assert(commands_of(node(plain.nodes, "libbar")).find("echo build libbar 2.0") !=
-           std::string::npos);
-    assert(std::ranges::count(plain.nodes, "newpkg", &PackageNode::xml_id) == 0);
+    require(plain.warnings.empty(), "the book alone loads without warnings");
+    require(commands_of(node(plain.nodes, "libbar")).find("echo build libbar 2.0") !=
+                std::string::npos,
+            "without an overlay the book's libbar 2.0 is built");
+    require(std::ranges::count(plain.nodes, "newpkg", &PackageNode::xml_id) == 0,
+            "without an overlay there is no newpkg");
 }
 
 /// @brief Checks replacement, new pages, menu paths, entities and dependencies.
+/// @throws std::runtime_error If a check fails.
 void test_overlay_pages(const fs::path &book, const fs::path &overlay)
 {
     const Loaded loaded = load(book, {overlay});
 
     // The overlay page replaces the book's, with a warning, and its version wins.
     const PackageNode &libbar = node(loaded.nodes, "libbar");
-    assert(commands_of(libbar).find("echo build libbar 3.0") != std::string::npos);
-    assert(libbar.artifacts.size() == 1);
-    assert(libbar.artifacts.front().filename == "libbar-3.0.tar.xz");
-    assert(libbar.artifacts.front().checksum == "33333333333333333333333333333333");
-    assert(warned(loaded, "replaces the book's page 'libbar'"));
-    assert(libbar.menu_path ==
-           (std::vector<std::string>{"General Libraries and Utilities", "General Libraries"}));
+    require(commands_of(libbar).find("echo build libbar 3.0") != std::string::npos,
+            "the overlay page replaces the book's libbar with version 3.0");
+    require(libbar.artifacts.size() == 1, "the replaced page has one artifact");
+    require(libbar.artifacts.front().filename == "libbar-3.0.tar.xz",
+            "the artifact file name follows the overlay version");
+    require(libbar.artifacts.front().checksum == "33333333333333333333333333333333",
+            "the artifact checksum comes from the overlay page");
+    require(warned(loaded, "replaces the book's page 'libbar'"),
+            "replacing a book page is warned about");
+    require(libbar.menu_path ==
+                (std::vector<std::string>{"General Libraries and Utilities", "General Libraries"}),
+            "the replaced page keeps the book's menu path");
 
     // A new page: version from the overlay packages.ent, MD5 from its DOCTYPE,
     // the menu of the book's chapter for its directory, and book dependencies.
     const PackageNode &newpkg = node(loaded.nodes, "newpkg");
-    assert(newpkg.node_id == "blfs:newpkg");
-    assert(commands_of(newpkg).find("echo build newpkg 0.5") != std::string::npos);
-    assert(newpkg.artifacts.size() == 1);
-    assert(newpkg.artifacts.front().hash_algo == "md5");
-    assert(newpkg.artifacts.front().checksum == "44444444444444444444444444444444");
-    assert(newpkg.menu_path == libbar.menu_path);
-    assert(newpkg.dependencies.required == (std::vector<std::string>{"libfoo", "libbar"}));
-    assert(newpkg.buildable);
+    require(newpkg.node_id == "blfs:newpkg", "a new page gets a blfs: node id");
+    require(commands_of(newpkg).find("echo build newpkg 0.5") != std::string::npos,
+            "a new page takes its version from the overlay packages.ent");
+    require(newpkg.artifacts.size() == 1, "the new page has one artifact");
+    require(newpkg.artifacts.front().hash_algo == "md5", "the new page's checksum is an MD5");
+    require(newpkg.artifacts.front().checksum == "44444444444444444444444444444444",
+            "the new page's MD5 comes from its DOCTYPE entity");
+    require(newpkg.menu_path == libbar.menu_path,
+            "a new page in a book directory gets that chapter's menu path");
+    require(newpkg.dependencies.required == (std::vector<std::string>{"libfoo", "libbar"}),
+            "a new page's xref dependencies name book pages");
+    require(newpkg.buildable, "a new page is buildable");
 
     // A directory the book does not have: the menu comes from the directories.
     const PackageNode &extra = node(loaded.nodes, "extra");
-    assert(extra.menu_path == (std::vector<std::string>{"Overlay", "extras", "tools"}));
-    assert(extra.dependencies.required == std::vector<std::string>{"newpkg"});
-    assert(commands_of(extra).find("echo build extra 9") != std::string::npos);
+    require(extra.menu_path == (std::vector<std::string>{"Overlay", "extras", "tools"}),
+            "a directory unknown to the book gets an Overlay menu path");
+    require(extra.dependencies.required == std::vector<std::string>{"newpkg"},
+            "a page in an unknown directory keeps its dependencies");
+    require(commands_of(extra).find("echo build extra 9") != std::string::npos,
+            "the page in the unknown directory is built with its version");
 
     // The second page with the id newpkg is ignored with a warning.
-    assert(warned(loaded, "repeats the id 'newpkg'"));
-    assert(commands_of(newpkg).find("7.7") == std::string::npos);
+    require(warned(loaded, "repeats the id 'newpkg'"), "a repeated id is warned about");
+    require(commands_of(newpkg).find("7.7") == std::string::npos,
+            "the second page with a repeated id is ignored");
 
     // The book's own pages stay.
-    assert(commands_of(node(loaded.nodes, "libfoo")).find("echo build libfoo 1.0") !=
-           std::string::npos);
+    require(commands_of(node(loaded.nodes, "libfoo")).find("echo build libfoo 1.0") !=
+                std::string::npos,
+            "the book's own pages stay");
 }
 
 /// @brief Checks that a later overlay wins and that a missing overlay is an error.
+/// @throws std::runtime_error If a check fails.
 void test_overlay_order_and_errors(const fs::path &book, const fs::path &overlay,
                                    const fs::path &scratch)
 {
     const fs::path second = scratch / "second-overlay";
     write_file(second / "packages.ent", "<!ENTITY libbar-version \"4.0\">\n");
     const Loaded loaded = load(book, {overlay, second});
-    assert(commands_of(node(loaded.nodes, "libbar")).find("echo build libbar 4.0") !=
-           std::string::npos);
+    require(commands_of(node(loaded.nodes, "libbar")).find("echo build libbar 4.0") !=
+                std::string::npos,
+            "a later overlay wins");
 
     bool threw = false;
     try
@@ -244,19 +268,22 @@ void test_overlay_order_and_errors(const fs::path &book, const fs::path &overlay
     {
         threw = std::string(error.what()).find("blfs_overlay") != std::string::npos;
     }
-    assert(threw);
+    require(threw, "a missing overlay directory is an error naming blfs_overlay");
 }
 
 /// @brief Checks the configuration key and the plan staleness hash.
+/// @throws std::runtime_error If a check fails.
 void test_config(const fs::path &overlay, const fs::path &scratch)
 {
     const fs::path config_path = scratch / "distro.toml";
     write_file(config_path, "[books]\nblfs_overlay = [\"" + overlay.string() + "\"]\n");
     const alfs::core::DistroConfig config =
         alfs::core::DistroConfig::load_from_file(config_path.string());
-    assert(config.blfs_overlay == std::vector<std::string>{overlay.string()});
-    assert(config.to_toml().find("blfs_overlay") != std::string::npos);
-    assert(alfs::core::DistroConfig().to_toml().find("blfs_overlay") == std::string::npos);
+    require(config.blfs_overlay == std::vector<std::string>{overlay.string()},
+            "blfs_overlay loads as a list");
+    require(config.to_toml().find("blfs_overlay") != std::string::npos, "blfs_overlay is saved");
+    require(alfs::core::DistroConfig().to_toml().find("blfs_overlay") == std::string::npos,
+            "no overlay writes no blfs_overlay key");
 
     write_file(config_path, "[books]\nblfs_overlay = \"" + overlay.string() + "\"\n");
     bool threw = false;
@@ -268,17 +295,20 @@ void test_config(const fs::path &overlay, const fs::path &scratch)
     {
         threw = true;
     }
-    assert(threw);
+    require(threw, "a blfs_overlay that is not a list is refused");
 
     // Editing an overlay page makes a saved plan stale.
     const std::string before = alfs::core::plan_config_hash(config);
-    assert(alfs::core::plan_config_hash(config) == before);
+    require(alfs::core::plan_config_hash(config) == before,
+            "the config hash is stable while the overlay is unchanged");
     write_file(overlay / "extras" / "tools" / "extra.xml", "<sect1 id=\"extra\"/>");
-    assert(alfs::core::plan_config_hash(config) != before);
+    require(alfs::core::plan_config_hash(config) != before,
+            "editing an overlay page changes the config hash");
 }
 
 /// @brief Checks unreadable overlay entries: a closed subdirectory is skipped, an
 ///        unreadable page is an error that names it (in the hash and in the loader).
+/// @throws std::runtime_error If a check fails.
 void test_unreadable_entries(const fs::path &book, const fs::path &scratch)
 {
     if (::geteuid() == 0)
@@ -289,8 +319,9 @@ void test_unreadable_entries(const fs::path &book, const fs::path &scratch)
     alfs::core::DistroConfig config;
     config.blfs_overlay = {overlay.string()};
     const std::string hash = alfs::core::plan_config_hash(config);
-    assert(std::ranges::none_of(load(book, {overlay}).nodes, [](const PackageNode &package)
-                                { return package.xml_id == "hidden"; }));
+    require(std::ranges::none_of(load(book, {overlay}).nodes, [](const PackageNode &package)
+                                 { return package.xml_id == "hidden"; }),
+            "a page in a closed subdirectory is skipped");
 
     const fs::path page = overlay / "unreadable.xml";
     write_file(page, "<sect1 id=\"unreadable\"/>");
@@ -308,10 +339,12 @@ void test_unreadable_entries(const fs::path &book, const fs::path &scratch)
         return std::string();
     };
     const std::string hash_error = error_of([&] { (void)alfs::core::plan_config_hash(config); });
-    assert(hash_error.find(page.string()) != std::string::npos);
+    require(hash_error.find(page.string()) != std::string::npos,
+            "an unreadable page is named in the config hash error");
     const std::string load_error = error_of([&] { (void)load(book, {overlay}); });
-    assert(load_error.find(page.string()) != std::string::npos);
-    assert(!hash.empty());
+    require(load_error.find(page.string()) != std::string::npos,
+            "an unreadable page is named in the loader error");
+    require(!hash.empty(), "the overlay hashes before the page is made unreadable");
 
     fs::permissions(overlay / "closed", fs::perms::owner_all);
     fs::permissions(page, fs::perms::owner_read | fs::perms::owner_write);
@@ -320,6 +353,7 @@ void test_unreadable_entries(const fs::path &book, const fs::path &scratch)
 /// @brief Checks that make-ca gets Mozilla's CA list as a source instead of downloading it.
 /// @param book Fixture book.
 /// @param scratch Scratch directory for the overlay.
+/// @throws std::runtime_error If a check fails.
 void test_make_ca_offline(const fs::path &book, const fs::path &scratch)
 {
     const fs::path overlay = scratch / "make-ca-overlay";
@@ -329,19 +363,24 @@ void test_make_ca_offline(const fs::path &book, const fs::path &scratch)
     write_file(overlay / "general" / "genlib" / "make-ca.xml", page);
     const Loaded loaded = load(book, {overlay});
     const PackageNode &make_ca = node(loaded.nodes, "make-ca");
-    assert(commands_of(make_ca).find("/usr/sbin/make-ca -C /sources/certdata.txt") !=
-               std::string::npos &&
-           commands_of(make_ca).find("make-ca -g") == std::string::npos);
-    assert(std::ranges::count(make_ca.artifacts, std::string("certdata.txt"),
-                              &alfs::core::SourceArtifact::filename) == 1);
-    assert(make_ca.artifacts.back().url == alfs::parser::book_artifact_helpers::kCertdataUrl &&
-           make_ca.artifacts.back().checksum.empty());
-    assert(commands_of(node(loaded.nodes, "libfoo")).find("certdata") == std::string::npos);
+    require(commands_of(make_ca).find("/usr/sbin/make-ca -C /sources/certdata.txt") !=
+                    std::string::npos &&
+                commands_of(make_ca).find("make-ca -g") == std::string::npos,
+            "make-ca uses the certdata.txt source instead of downloading it");
+    require(std::ranges::count(make_ca.artifacts, std::string("certdata.txt"),
+                               &alfs::core::SourceArtifact::filename) == 1,
+            "make-ca gets certdata.txt as one artifact");
+    require(make_ca.artifacts.back().url == alfs::parser::book_artifact_helpers::kCertdataUrl &&
+                make_ca.artifacts.back().checksum.empty(),
+            "certdata.txt comes from Mozilla's URL without a checksum");
+    require(commands_of(node(loaded.nodes, "libfoo")).find("certdata") == std::string::npos,
+            "other pages are left without certdata");
 }
 
 /// @brief Checks that pages whose book needs the Internet for building get network access.
 /// @param book Fixture book.
 /// @param scratch Scratch directory for the overlay.
+/// @throws std::runtime_error If a check fails.
 void test_build_network(const fs::path &book, const fs::path &scratch)
 {
     const fs::path overlay = scratch / "network-overlay";
@@ -357,15 +396,20 @@ void test_build_network(const fs::path &book, const fs::path &scratch)
         write_file(overlay / "general" / "genlib" / (id + ".xml"), page);
     }
     const Loaded loaded = load(book, {overlay});
-    assert(node(loaded.nodes, "netpkg").needs_network);
-    assert(node(loaded.nodes, "mesapkg").needs_network);
-    assert(!node(loaded.nodes, "testnet").needs_network);
-    assert(!node(loaded.nodes, "libfoo").needs_network);
+    require(node(loaded.nodes, "netpkg").needs_network,
+            "a build-Internet note marks the page as needing the network");
+    require(node(loaded.nodes, "mesapkg").needs_network,
+            "Mesa's Nouveau Vulkan note marks the page as needing the network");
+    require(!node(loaded.nodes, "testnet").needs_network,
+            "an Internet note about the tests does not mark the page");
+    require(!node(loaded.nodes, "libfoo").needs_network,
+            "a page without a note does not need the network");
 }
 
 /// @brief Checks that a command split into revision-specific parts of one screen stays one step.
 /// @param book Fixture book.
 /// @param scratch Scratch directory for the overlay.
+/// @throws std::runtime_error If a check fails.
 void test_split_command(const fs::path &book, const fs::path &scratch)
 {
     const fs::path overlay = scratch / "split-overlay";
@@ -379,16 +423,21 @@ void test_split_command(const fs::path &book, const fs::path &scratch)
     write_file(overlay / "general" / "genlib" / "splitpkg.xml", page);
     const Loaded loaded = load(book, {overlay});
     const PackageNode &split = node(loaded.nodes, "splitpkg");
-    assert(split.steps.size() == 3);
-    assert(split.steps[0].commands.front() ==
-           "./configure --prefix=/usr \\\n    --disable-static &&\nmake");
-    assert(split.steps[1].commands.front() == "echo one" &&
-           split.steps[2].commands.front() == "echo two");
+    require(
+        split.steps.size() == 3,
+        "a command split across revision-specific parts is one step, the other parts their own");
+    require(split.steps[0].commands.front() ==
+                "./configure --prefix=/usr \\\n    --disable-static &&\nmake",
+            "the split command is merged into one step");
+    require(split.steps[1].commands.front() == "echo one" &&
+                split.steps[2].commands.front() == "echo two",
+            "the parts that do not continue stay separate");
 }
 
 /// @brief Checks that a heredoc whose body follows `<userinput>` in `<screen>` is completed.
 /// @param book Fixture book.
 /// @param scratch Scratch directory for the overlay.
+/// @throws std::runtime_error If a check fails.
 void test_screen_heredoc(const fs::path &book, const fs::path &scratch)
 {
     const fs::path overlay = scratch / "heredoc-overlay";
@@ -400,9 +449,10 @@ void test_screen_heredoc(const fs::path &book, const fs::path &scratch)
     write_file(overlay / "general" / "genlib" / "heredocpkg.xml", page);
     const Loaded loaded = load(book, {overlay});
     const PackageNode &pkg = node(loaded.nodes, "heredocpkg");
-    assert(pkg.steps.size() == 1);
-    assert(pkg.steps[0].commands.front() ==
-           "cat > /etc/heredoc.conf << \"EOF\"\n# sample\nkey=value\nEOF");
+    require(pkg.steps.size() == 1, "a here-document in a screen is one step");
+    require(pkg.steps[0].commands.front() ==
+                "cat > /etc/heredoc.conf << \"EOF\"\n# sample\nkey=value\nEOF",
+            "the here-document is completed through its delimiter");
 }
 } // namespace
 
