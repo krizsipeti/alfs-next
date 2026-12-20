@@ -91,11 +91,7 @@ jobs:
           elif [ "$EVENT" = push ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
             base=$PUSH_BEFORE
           fi
-          # CI-DIAGNOSTIC: surface tidy findings as annotations (revert before merge).
-          if ! .github/scripts/clang-tidy.sh build $base 2>&1 | tee tidy.log; then
-            grep -E ": error:" tidy.log | head -n 40 | sed 's/^/::error::/' || true
-            exit 1
-          fi
+          .github/scripts/clang-tidy.sh build $base
 
   build-and-test:
     # The weekly run is for clang-tidy only.
@@ -242,19 +238,9 @@ jobs:
           CTEST_EXCLUDE: ${{ matrix.ctest_exclude }}
         # No --timeout: tests/CMakeLists.txt bounds every test (TIMEOUT 300),
         # and ctest's --timeout applies only to tests without a TIMEOUT.
-        # CI-DIAGNOSTIC: surface failing tests as annotations (revert before merge).
-        run: |
-          set -o pipefail
-          if ! ctest --test-dir build --output-on-failure --parallel "$(nproc)" \
-              ${CTEST_EXCLUDE:+--exclude-regex "$CTEST_EXCLUDE"} 2>&1 | tee test.log; then
-            block=$( { grep -A 55 "Subprocess aborted" test.log;
-                       grep -A 40 "tests FAILED" test.log; } 2>/dev/null || true)
-            if [ -n "$block" ]; then
-              printf '%s' "$block" | sed 's/%/%25/g; s/\r/%0D/g; s/$/%0A/' | tr -d '\n' \
-                | sed 's/^/::error::/'
-            fi
-            exit 1
-          fi
+        run: >
+          ctest --test-dir build --output-on-failure --parallel "$(nproc)"
+          ${CTEST_EXCLUDE:+--exclude-regex "$CTEST_EXCLUDE"}
 
       - name: Install and run outside the source tree
         # The installed layout must work on its own: alfs-builder finds the
