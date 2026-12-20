@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cctype>
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <ctime>
@@ -228,6 +230,35 @@ void copy_member_data(struct archive *reader, struct archive *writer, const std:
             throw std::runtime_error(archive_error(writer, "Unable to write " + name));
     }
 }
+
+/// @brief Endings of source archive names, in lowercase (see is_archive_filename()).
+///
+/// @details Tar in each compression of the books' sources, the short forms
+/// `.txz` and `.tgz`, and zip. No suffix ends with another, so at most one
+/// matches a name.
+constexpr std::array<std::string_view, 9> kArchiveSuffixes = {
+    ".tar.xz", ".txz", ".tar.gz", ".tgz", ".tar.bz2", ".tar.zst", ".tar.lz", ".tar", ".zip"};
+
+/// @brief Measures the source archive suffix that ends a file name, ignoring case.
+///
+/// @param filename Artifact file name.
+/// @return Length of the matching kArchiveSuffixes entry, or 0 when none ends the name.
+/// @throws None.
+std::size_t archive_suffix_size(std::string_view filename)
+{
+    const auto ends_filename = [filename](std::string_view suffix)
+    {
+        return filename.size() >= suffix.size() &&
+               std::ranges::equal(filename.substr(filename.size() - suffix.size()), suffix,
+                                  [](char name_character, char suffix_character)
+                                  {
+                                      return std::tolower(static_cast<unsigned char>(
+                                                 name_character)) == suffix_character;
+                                  });
+    };
+    const auto *const suffix = std::ranges::find_if(kArchiveSuffixes, ends_filename);
+    return suffix == kArchiveSuffixes.end() ? 0 : suffix->size();
+}
 } // namespace
 
 int open_owned_file_for_reading(const std::filesystem::path &path)
@@ -309,6 +340,16 @@ void extract_archive(const std::filesystem::path &archive, const std::filesystem
     if (archive_write_close(writer.get()) < ARCHIVE_WARN)
         throw std::runtime_error(
             archive_error(writer.get(), "Unable to finish extracting " + archive.string()));
+}
+
+bool is_archive_filename(std::string_view filename)
+{
+    return archive_suffix_size(filename) != 0;
+}
+
+std::string archive_stem(std::string_view filename)
+{
+    return std::string(filename.substr(0, filename.size() - archive_suffix_size(filename)));
 }
 
 void read_file_chunks(const std::filesystem::path &path,

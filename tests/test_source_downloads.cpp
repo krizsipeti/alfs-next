@@ -756,6 +756,14 @@ void test_download_content_rules(const fs::path &directory)
                 verdict("PK\x03\x04rest", "a.ZIP") == DownloadContentVerdict::Ok &&
                 verdict(tar_header, "a.tar") == DownloadContentVerdict::Ok,
             "Every known archive signature should be accepted for an archive name");
+    require(verdict("LZIP\x01rest", "ed-1.20.2.tar.lz") == DownloadContentVerdict::Ok &&
+                verdict("\xFD\x37\x7A\x58\x5A\x00rest"s, "pkg-1.0.txz") ==
+                    DownloadContentVerdict::Ok &&
+                verdict("Not Found\n", "ed-1.20.2.tar.lz") == DownloadContentVerdict::NotArchive &&
+                verdict("Not Found\n", "pkg-1.0.txz") == DownloadContentVerdict::NotArchive &&
+                verdict("Not Found\n", "PKG-1.0.TAR.XZ") == DownloadContentVerdict::NotArchive,
+            "A .tar.lz, a .txz, and an upper-case name, which the build extracts, should need an "
+            "archive signature too");
     require(verdict("Not Found\n", "a.tar.xz") == DownloadContentVerdict::NotArchive &&
                 verdict("\x1F", "a.tar.gz") == DownloadContentVerdict::NotArchive,
             "An archive name without an archive signature should be rejected");

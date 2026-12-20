@@ -7,6 +7,7 @@
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/parser/HostRequirements.hpp"
 #include "alfs/runner/AccountSetup.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/EventStream.hpp"
@@ -87,7 +88,7 @@ kernel_firmware_config_path(const std::optional<std::filesystem::path> &configur
         return std::nullopt;
     }
     std::filesystem::path candidate =
-        sources_dir / detail::archive_stem(primary_archive->filename) / ".config";
+        sources_dir / archive_stem(primary_archive->filename) / ".config";
     std::error_code candidate_error;
     if (std::filesystem::is_regular_file(candidate, candidate_error) && !candidate_error)
     {

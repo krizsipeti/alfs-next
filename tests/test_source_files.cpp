@@ -1,9 +1,11 @@
 /// @file test_source_files.cpp
 /// @brief The source-file helpers (digests, safe names, artifact groups, temporary
-///        siblings, atomic copies) and the download content predicates, checked on
-///        their own with local files and byte strings instead of the network.
+///        siblings, atomic copies), the source archive names, and the download content
+///        predicates, checked on their own with local files and byte strings instead of
+///        the network.
 
 #include "alfs/core/SourceArtifact.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DownloadContent.hpp"
 #include "alfs/runner/SourceFiles.hpp"
 
@@ -26,6 +28,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <unistd.h>
@@ -39,6 +42,7 @@ namespace fs = std::filesystem;
 
 using alfs::core::SourceArtifact;
 using alfs::runner::add_artifact_groups;
+using alfs::runner::archive_stem;
 using alfs::runner::ArtifactGroup;
 using alfs::runner::ArtifactGroups;
 using alfs::runner::copy_file_atomically;
@@ -373,24 +377,52 @@ void test_copy_file_atomically(const fs::path &root)
     require(temporaries_in(directory).empty(), "a failed copy or rename leaves no temporary file");
 }
 
-/// @brief Recognizes the listed archive suffixes in any case, and no other name.
+/// @brief Recognizes the listed archive suffixes in any case, and no other name: the names
+///        that the download check holds to a signature and that the build extracts.
 /// @throws std::runtime_error If a check fails.
 void test_archive_filename()
 {
     require_answer(is_archive_filename,
-                   {"gcc-14.2.0.tar.xz", "zlib-1.3.1.tar.gz", "bzip2-1.0.8.tar.bz2",
-                    "zstd-1.5.6.tar.zst", "tzdata2024b.tgz", "plain.tar", "docbook-xml-4.5.zip"},
+                   {"gcc-14.2.0.tar.xz", "pkg-1.0.txz", "zlib-1.3.1.tar.gz", "tzdata2024b.tgz",
+                    "bzip2-1.0.8.tar.bz2", "zstd-1.5.6.tar.zst", "ed-1.20.2.tar.lz", "plain.tar",
+                    "docbook-xml-4.5.zip"},
                    true, "every listed suffix names an archive");
     require_answer(is_archive_filename,
-                   {"GCC-14.2.0.TAR.XZ", "Zlib-1.3.1.Tar.Gz", "FONTS.ZIP", "TZDATA.TGZ"}, true,
-                   "the suffix is matched in any case");
+                   {"GCC-14.2.0.TAR.XZ", "PKG-1.0.TXZ", "Zlib-1.3.1.Tar.Gz", "TZDATA.TGZ",
+                    "ED-1.20.2.TAR.LZ", "FONTS.ZIP"},
+                   true, "the suffix is matched in any case");
     require_answer(is_archive_filename, {"", "fix.patch", "certdata.txt", "gzip", "guitar"}, false,
                    "a name without an archive suffix, dot included, is no archive");
     require_answer(is_archive_filename, {"gcc-14.2.0.tar.xz.sig", "gcc-14.2.0.tar.xz.part"}, false,
                    "an archive suffix that does not end the name does not count");
-    // has_archive_signature() knows no lzip magic, so a .tar.lz is not held to a signature.
-    require_answer(is_archive_filename, {"data.xz", "data.gz", "ed-1.20.2.tar.lz"}, false,
+    require_answer(is_archive_filename,
+                   {"data.xz", "data.gz", "data.lz", "pkg.tar.lzma", "x.tar.Z"}, false,
                    "a single compressed file and an unlisted suffix are no archive");
+}
+
+/// @brief Removes exactly the suffix is_archive_filename() matches, in any case.
+/// @throws std::runtime_error If a check fails.
+void test_archive_stem()
+{
+    const std::initializer_list<std::pair<std::string_view, std::string_view>> stems = {
+        {"docbook-xml-4.5.zip", "docbook-xml-4.5"},
+        {"gcc-14.2.0.tar.xz", "gcc-14.2.0"},
+        {"pkg-1.0.txz", "pkg-1.0"},
+        {"tzdata2024b.tgz", "tzdata2024b"},
+        {"ed-1.20.2.tar.lz", "ed-1.20.2"},
+        {"plain.tar", "plain"},
+        {"FLAT-1.0.ZIP", "FLAT-1.0"},
+        {"Pkg-1.0.Tar.Gz", "Pkg-1.0"},
+        {"fix.patch", "fix.patch"},
+        {"data.xz", "data.xz"},
+        {"gcc-14.2.0.tar.xz.sig", "gcc-14.2.0.tar.xz.sig"}};
+    for (const auto &[name, stem] : stems)
+    {
+        require(archive_stem(name) == stem,
+                "the stem of " + std::string(name) + " is " + std::string(stem));
+        require(is_archive_filename(name) == (stem != name),
+                "a name loses a suffix exactly when it is an archive name: " + std::string(name));
+    }
 }
 
 /// @brief Accepts each documented magic at the very start, and `ustar` at offset 257.
@@ -398,16 +430,18 @@ void test_archive_filename()
 void test_archive_signature()
 {
     using namespace std::string_view_literals;
+    require_answer(has_archive_signature,
+                   {"\xFD\x37\x7A\x58\x5A\x00"sv, "\x1F\x8B"sv, "BZh"sv, "\x28\xB5\x2F\xFD"sv,
+                    "LZIP"sv, "PK\x03\x04"sv},
+                   true, "each magic alone is a signature");
     require_answer(
         has_archive_signature,
-        {"\xFD\x37\x7A\x58\x5A\x00"sv, "\x1F\x8B"sv, "BZh"sv, "\x28\xB5\x2F\xFD"sv, "PK\x03\x04"sv},
-        true, "each magic alone is a signature");
+        {""sv, "\xFD\x37\x7A\x58\x5A"sv, "\x1F"sv, "BZ"sv, "\x28\xB5\x2F"sv, "LZI"sv, "PK\x03"sv},
+        false, "a magic cut short is no signature");
     require_answer(has_archive_signature,
-                   {""sv, "\xFD\x37\x7A\x58\x5A"sv, "\x1F"sv, "BZ"sv, "\x28\xB5\x2F"sv, "PK\x03"sv},
-                   false, "a magic cut short is no signature");
-    require_answer(has_archive_signature,
-                   {" \x1F\x8B"sv, "xBZh91"sv, "\n\x28\xB5\x2F\xFD"sv, "<html>PK\x03\x04"sv}, false,
-                   "a magic counts only at the start");
+                   {" \x1F\x8B"sv, "xBZh91"sv, "\n\x28\xB5\x2F\xFD"sv, "xLZIP"sv, "lzip"sv,
+                    "<html>PK\x03\x04"sv},
+                   false, "a magic counts only at the start, and in its own case");
 
     std::string tar_head(262, '\0');
     tar_head.replace(257, 5, "ustar");
@@ -495,6 +529,7 @@ int main()
         test_unique_sibling_path(root.path());
         test_copy_file_atomically(root.path());
         test_archive_filename();
+        test_archive_stem();
         test_archive_signature();
         test_looks_like_html();
         test_html_content_type();

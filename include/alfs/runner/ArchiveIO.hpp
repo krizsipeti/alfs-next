@@ -28,6 +28,32 @@ namespace alfs::runner
 void extract_archive(const std::filesystem::path &archive,
                      const std::filesystem::path &destination);
 
+/// @brief Tells whether a source file name names an archive: one the build
+///        extracts itself and whose download must carry an archive signature.
+///
+/// @details The suffixes are `.tar.xz`, `.txz`, `.tar.gz`, `.tgz`, `.tar.bz2`,
+/// `.tar.zst`, `.tar.lz`, `.tar`, and `.zip`, in any case: extract_archive()
+/// detects the compression from the data, never from the name, so
+/// `GCC-14.2.0.TAR.XZ` is extracted like `gcc-14.2.0.tar.xz`. The same names
+/// are held to a signature by check_downloaded_content().
+///
+/// @param filename Artifact file name.
+/// @return True when the name ends in one of the suffixes.
+/// @throws None.
+[[nodiscard]] bool is_archive_filename(std::string_view filename);
+
+/// @brief Removes the archive suffix from a source file name.
+///
+/// @details The suffix is the one is_archive_filename() matches, in any case:
+/// an archive without a single top directory is extracted into a directory of
+/// this name, which must never be the archive's own name.
+///
+/// @param filename Artifact file name, such as `docbook-xml-4.5.zip`.
+/// @return The name without its archive suffix (`docbook-xml-4.5`), or @p filename
+///         unchanged when it has none.
+/// @throws std::bad_alloc If the result cannot be stored.
+[[nodiscard]] std::string archive_stem(std::string_view filename);
+
 /// @brief Calls @p consume with the content of a file in chunks.
 ///
 /// @details Files the owner cannot read (mode without u+r, as rootless

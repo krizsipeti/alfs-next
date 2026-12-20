@@ -1,5 +1,7 @@
 #include "alfs/runner/DownloadContent.hpp"
 
+#include "alfs/runner/ArchiveIO.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -125,19 +127,12 @@ std::string read_head(const std::filesystem::path &path)
 }
 } // namespace
 
-bool is_archive_filename(std::string_view filename)
-{
-    static constexpr std::array<std::string_view, 7> kSuffixes = {
-        ".tar.xz", ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz", ".tar", ".zip"};
-    return std::ranges::any_of(kSuffixes, [filename](std::string_view suffix)
-                               { return ends_with_ignoring_case(filename, suffix); });
-}
-
 bool has_archive_signature(std::string_view head)
 {
     using namespace std::string_view_literals;
-    static constexpr std::array<std::string_view, 5> kMagics = {
-        "\xFD\x37\x7A\x58\x5A\x00"sv, "\x1F\x8B"sv, "BZh"sv, "\x28\xB5\x2F\xFD"sv, "PK\x03\x04"sv};
+    static constexpr std::array<std::string_view, 6> kMagics = {
+        "\xFD\x37\x7A\x58\x5A\x00"sv, "\x1F\x8B"sv, "BZh"sv,
+        "\x28\xB5\x2F\xFD"sv,         "LZIP"sv,     "PK\x03\x04"sv};
     if (std::ranges::any_of(kMagics,
                             [head](std::string_view magic) { return head.starts_with(magic); }))
         return true;
@@ -180,8 +175,8 @@ DownloadContentCheck check_downloaded_content(const std::filesystem::path &path,
                     .reason =
                         "server returned an HTML challenge or landing page instead of an archive"};
         return {.verdict = DownloadContentVerdict::NotArchive,
-                .reason = "the download is not an archive (no xz, gzip, bzip2, zstd, zip, or tar "
-                          "signature)"};
+                .reason = "the download is not an archive (no xz, gzip, bzip2, zstd, lzip, zip, or "
+                          "tar signature)"};
     }
     if (ends_with_ignoring_case(filename, ".html") || ends_with_ignoring_case(filename, ".htm"))
         return {};

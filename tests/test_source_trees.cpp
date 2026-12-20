@@ -365,36 +365,43 @@ void test_kept_build_tree(const fs::path &test_root)
 ///
 /// @details Like `docbook-xml-4.5.zip`: files at the top next to one `ent/`
 /// directory. The commands must run in `sources/<archive stem>`, not in `ent/`
-/// and not in `sources/`.
+/// and not in `sources/`. An upper-case `FLAT-2.0.ZIP` is an archive too, and
+/// its directory is `sources/FLAT-2.0`, never the archive's own name.
 ///
 /// @param test_root Test scratch directory.
 /// @throws std::runtime_error If the archive is not extracted where the book expects it.
 void test_flat_zip_source(const fs::path &test_root)
 {
-    const fs::path root = test_root / "flat-zip";
-    const fs::path sources = root / "rootfs" / "sources";
-    const fs::path content = root / "content";
-    fs::create_directories(content / "ent");
-    fs::create_directories(sources);
-    std::ofstream(content / "catalog.xml") << "<catalog/>\n";
-    std::ofstream(content / "ent" / "README") << "entities\n";
-    const std::string zip_command = "cd '" + content.string() + "' && python3 -m zipfile -c '" +
-                                    (sources / "flat-1.0.zip").string() + "' catalog.xml ent";
-    // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
-    require(std::system(zip_command.c_str()) == 0, "The test zip should be created");
+    for (const auto &[archive_name, stem] :
+         {std::pair{"flat-1.0.zip", "flat-1.0"}, std::pair{"FLAT-2.0.ZIP", "FLAT-2.0"}})
+    {
+        const fs::path root = test_root / ("flat-zip-" + std::string(stem));
+        const fs::path sources = root / "rootfs" / "sources";
+        const fs::path content = root / "content";
+        fs::create_directories(content / "ent");
+        fs::create_directories(sources);
+        std::ofstream(content / "catalog.xml") << "<catalog/>\n";
+        std::ofstream(content / "ent" / "README") << "entities\n";
+        const std::string zip_command = "cd '" + content.string() + "' && python3 -m zipfile -c '" +
+                                        (sources / archive_name).string() + "' catalog.xml ent";
+        // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
+        require(std::system(zip_command.c_str()) == 0, "The test zip should be created");
 
-    auto package = make_host_package("test:flat");
-    package.artifacts.push_back({"", "flat-1.0.zip", "", "", false});
-    package.steps.push_back({alfs::core::CommandRole::Build,
-                             {"test -f catalog.xml && test -f ent/README && "
-                              "pwd > \"$LFS/flat-pwd\""},
-                             false});
-    require(run_plan(root, package), "A zip without a top directory should build");
-    std::ifstream pwd_file(root / "rootfs" / "flat-pwd");
-    std::string build_pwd;
-    std::getline(pwd_file, build_pwd);
-    require(build_pwd == (sources / "flat-1.0").string(),
-            "The commands should run in a directory named after the archive");
+        auto package = make_host_package("test:flat");
+        package.artifacts.push_back({"", archive_name, "", "", false});
+        package.steps.push_back({alfs::core::CommandRole::Build,
+                                 {"test -f catalog.xml && test -f ent/README && "
+                                  "pwd > \"$LFS/flat-pwd\""},
+                                 false});
+        require(run_plan(root, package),
+                std::string(archive_name) + ", a zip without a top directory, should build");
+        std::ifstream pwd_file(root / "rootfs" / "flat-pwd");
+        std::string build_pwd;
+        std::getline(pwd_file, build_pwd);
+        require(build_pwd == (sources / stem).string(),
+                "The commands should run in a directory named after " + std::string(archive_name) +
+                    " without its suffix");
+    }
 }
 
 /// @brief Builds an archive package with its tree in RAM and on a fast disk.
