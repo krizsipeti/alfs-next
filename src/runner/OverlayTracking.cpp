@@ -221,6 +221,28 @@ bool is_overlay_attribute(std::string_view name)
     return name.starts_with("trusted.overlay.") || name.starts_with("user.overlay.");
 }
 
+/// @brief Tells whether an attribute the destination cannot take may be left out.
+///
+/// @details Leaving one out never keeps stale metadata: the attribute is
+/// missing, not outdated. The destination's file system may not support the
+/// attribute's namespace (`security.selinux` on a FAT ESP), and an
+/// unprivileged caller may not set `security.*` or `trusted.*` attributes
+/// (`security.capability` needs CAP_SETFCAP) while staging a rootless image.
+/// Any other failure, such as a `user.*` attribute refused or no space left,
+/// is reported.
+///
+/// @param name Attribute name.
+/// @param error Errno of the failed lsetxattr().
+/// @return True when the attribute is skipped.
+/// @throws None.
+bool skippable_set_error(std::string_view name, int error)
+{
+    if (unsupported_attribute_error(error))
+        return true;
+    return error == EPERM && ::geteuid() != 0 &&
+           (name.starts_with("security.") || name.starts_with("trusted."));
+}
+
 /// @brief Reads one attribute without following a final symbolic link.
 /// @param path Entry to read.
 /// @param name Attribute name.
@@ -293,7 +315,8 @@ void strip_overlay_attributes(const std::filesystem::path &path)
 /// @details Linux requires write permission to change or remove a user
 /// attribute, and read permission to retrieve its value. A deployed file can
 /// already have its final mode (for example 0444), including during an
-/// unchanged redeployment, so the mode must be opened up for the whole
+/// unchanged redeployment, and a rootless build's source can be unreadable
+/// even to its owner (mode 0000), so the mode must be opened up for the whole
 /// synchronization and restored afterwards. Only an entry owned by the caller
 /// (or one inspected by root) is changed; other entries retain their mode and
 /// the attribute syscalls report any permission failure themselves.
@@ -302,8 +325,9 @@ class TemporaryAttributeAccess
 public:
     /// @brief Prepares temporary access to a regular file or directory.
     /// @param path Entry whose attributes will be synchronized.
+    /// @param write True for the destination (read and write), false for the source (read).
     /// @throws None.
-    explicit TemporaryAttributeAccess(const std::filesystem::path &path)
+    TemporaryAttributeAccess(const std::filesystem::path &path, bool write)
         : path_(path)
     {
         struct stat info{};
@@ -313,7 +337,9 @@ public:
             return;
 
         original_mode_ = info.st_mode & 07777U;
-        const mode_t required = S_ISDIR(info.st_mode) ? S_IRWXU : (S_IRUSR | S_IWUSR);
+        mode_t required = S_IRUSR;
+        if (write)
+            required = S_ISDIR(info.st_mode) ? S_IRWXU : (S_IRUSR | S_IWUSR);
         if ((info.st_mode & required) == required)
             return;
         // If chmod is not possible, leave the mode untouched and let the
@@ -358,22 +384,17 @@ private:
 void copy_attributes_impl(const std::filesystem::path &source,
                           const std::filesystem::path &destination)
 {
-    const auto source_attributes = list_attributes(source);
+    // A destination without extended attributes (a FAT ESP, for one) cannot
+    // keep a stale one, and a source without them has none to keep.
     const auto destination_attributes = list_attributes(destination);
-    if (!source_attributes || !destination_attributes)
-    {
-        if (!source_attributes && !destination_attributes)
-            return; // Neither filesystem has extended attributes to synchronize.
-        throw std::runtime_error(
-            std::format("Unable to synchronize extended attributes between {} and {}: "
-                        "extended attribute support differs",
-                        source.string(), destination.string()));
-    }
+    if (!destination_attributes)
+        return;
+    const auto source_attributes = list_attributes(source).value_or(std::vector<std::string>{});
 
     // Only attributes successfully read from the source are retained. If one
     // disappeared after listing, its destination copy is obsolete as well.
     std::set<std::string> source_names;
-    for (const std::string &name : *source_attributes)
+    for (const std::string &name : source_attributes)
     {
         if (is_overlay_attribute(name))
             continue;
@@ -387,7 +408,8 @@ void copy_attributes_impl(const std::filesystem::path &source,
         if (::lsetxattr(destination.c_str(), name.c_str(), value->data(), value->size(), 0) != 0)
         {
             const int error = errno;
-            attribute_error("set", destination, name, error);
+            if (!skippable_set_error(name, error))
+                attribute_error("set", destination, name, error);
         }
     }
 
@@ -407,7 +429,8 @@ void copy_attributes_impl(const std::filesystem::path &source,
 /// @throws std::runtime_error If the attribute sets cannot be read or synchronized.
 void copy_attributes(const std::filesystem::path &source, const std::filesystem::path &destination)
 {
-    TemporaryAttributeAccess access(destination);
+    TemporaryAttributeAccess source_access(source, false);
+    TemporaryAttributeAccess access(destination, true);
     try
     {
         copy_attributes_impl(source, destination);
@@ -415,6 +438,7 @@ void copy_attributes(const std::filesystem::path &source, const std::filesystem:
     catch (...)
     {
         const std::exception_ptr pending = std::current_exception();
+        (void)source_access.restore();
         const int restore_error = access.restore();
         if (restore_error != 0)
             std::throw_with_nested(std::runtime_error("Unable to restore the mode of " +
@@ -422,6 +446,9 @@ void copy_attributes(const std::filesystem::path &source, const std::filesystem:
                                                       core::errno_text(restore_error)));
         std::rethrow_exception(pending);
     }
+    if (const int restore_error = source_access.restore(); restore_error != 0)
+        throw std::runtime_error("Unable to restore the mode of " + source.string() + ": " +
+                                 core::errno_text(restore_error));
     if (const int restore_error = access.restore(); restore_error != 0)
         throw std::runtime_error("Unable to restore the mode of " + destination.string() + ": " +
                                  core::errno_text(restore_error));

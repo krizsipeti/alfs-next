@@ -162,15 +162,18 @@ void remove_tree_forcibly(const std::filesystem::path &path);
 /// links are not followed. Overlay bookkeeping attributes are excluded from
 /// synchronization and are stripped separately by the overlay merger.
 ///
-/// If neither filesystem supports extended attributes, this is a no-op. If
-/// support differs between the two entries, or any list, read, set, or remove
-/// operation fails unexpectedly, an exception is reported instead of silently
-/// losing security metadata. An attribute that disappears during synchronization
-/// (`ENODATA`) is handled as a race, not as a fatal error. The destination is
-/// temporarily given owner access when needed, including when it is already
-/// read-only, and its original mode is restored on success or failure. Call
-/// this after any chown: the kernel drops `security.capability` when an owner
-/// is set.
+/// A destination without extended attribute support is left alone (it cannot
+/// keep a stale attribute); a source without it counts as having none. An
+/// attribute the destination's file system does not support, or a
+/// `security.*`/`trusted.*` one an unprivileged caller may not set, is left
+/// out: it is missing, never stale. Any other list, read, set, or remove
+/// failure is reported instead of silently keeping outdated security
+/// metadata. An attribute that disappears during synchronization (`ENODATA`)
+/// is handled as a race, not as a fatal error. The source and destination are
+/// temporarily given owner access when needed, including when they are
+/// already read-only or unreadable, and their original modes are restored on
+/// success or failure. Call this after any chown: the kernel drops
+/// `security.capability` when an owner is set.
 ///
 /// @param source Entry whose non-overlay attributes are authoritative.
 /// @param destination Entry to synchronize.

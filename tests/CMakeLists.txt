@@ -1,4 +1,6 @@
-# Tests rely on assert(); keep it active in optimized (NDEBUG) builds.
+# Tests check with alfs::test::require() (TestSupport.hpp), which works in every
+# build type. Keep assert() active in optimized (NDEBUG) builds anyway: header-only
+# libraries the tests use, such as nlohmann::json (JSON_ASSERT), check with it.
 add_compile_options(-UNDEBUG)
 # The same warnings as the code under test. Tests build fixtures with partial
 # designated initializers ({.name = "pkr"}), so missing fields are intended.
@@ -34,9 +36,33 @@ add_executable(test_bootstrap test_bootstrap.cpp)
 target_link_libraries(test_bootstrap PRIVATE alfs_runner)
 add_test(NAME BookBootstrapTest COMMAND test_bootstrap)
 
-add_executable(test_source_lifecycle test_source_lifecycle.cpp)
-target_link_libraries(test_source_lifecycle PRIVATE alfs_runner)
-add_test(NAME SourceArtifactLifecycleTest COMMAND test_source_lifecycle)
+add_executable(test_source_downloads test_source_downloads.cpp)
+target_link_libraries(test_source_downloads PRIVATE alfs_runner)
+add_test(NAME SourceDownloadTest COMMAND test_source_downloads)
+
+add_executable(test_source_trees test_source_trees.cpp)
+target_link_libraries(test_source_trees PRIVATE alfs_runner)
+add_test(NAME SourceTreeTest COMMAND test_source_trees)
+
+add_executable(test_package_environment test_package_environment.cpp)
+target_link_libraries(test_package_environment PRIVATE alfs_runner)
+add_test(NAME PackageEnvironmentTest COMMAND test_package_environment)
+
+add_executable(test_system_config test_system_config.cpp)
+target_link_libraries(test_system_config PRIVATE alfs_runner)
+add_test(NAME SystemConfigTest COMMAND test_system_config)
+
+add_executable(test_http_download test_http_download.cpp)
+target_link_libraries(test_http_download PRIVATE alfs_runner)
+add_test(NAME HttpDownloadTest COMMAND test_http_download)
+
+add_executable(test_source_fetch test_source_fetch.cpp)
+target_link_libraries(test_source_fetch PRIVATE alfs_runner)
+add_test(NAME SourceFetchTest COMMAND test_source_fetch)
+
+add_executable(test_source_files test_source_files.cpp)
+target_link_libraries(test_source_files PRIVATE alfs_runner)
+add_test(NAME SourceFilesTest COMMAND test_source_files)
 
 add_executable(test_artifact test_artifact.cpp)
 target_link_libraries(test_artifact PRIVATE alfs_runner)
@@ -133,7 +159,14 @@ target_link_libraries(test_rootfs_deploy PRIVATE alfs_runner)
 add_test(NAME RootfsDeployTest COMMAND test_rootfs_deploy)
 
 add_executable(test_archive_io test_archive_io.cpp)
-target_link_libraries(test_archive_io PRIVATE alfs_runner)
+target_link_libraries(test_archive_io PRIVATE alfs_runner alfs_archive)
+# Wrapping libarchive's read filter registrations lets the test play a system
+# libarchive built without zlib, libbz2, liblzma or libzstd, whose filters
+# return ARCHIVE_WARN and decode with an external program.
+foreach(filter gzip bzip2 xz lzma lzip zstd compress)
+    target_link_options(test_archive_io PRIVATE
+        "LINKER:--wrap=archive_read_support_filter_${filter}")
+endforeach()
 add_test(NAME ArchiveIOTest COMMAND test_archive_io)
 
 add_executable(test_disk_image test_disk_image.cpp)
@@ -258,7 +291,7 @@ set(alfs_sandbox_tests
     AccountsTest ArtifactExportTest BuildMonitorTest HostRequirementsTest InstalledDatabaseTest
     PackageManifestTest OptionalFlagsTest OverlayTrackingTest PackageExportTest
     PackageRemovalTest BuildReportTest BuildResumeTest SandboxContainmentTest
-    SourceArtifactLifecycleTest)
+    SourceDownloadTest SourceTreeTest PackageEnvironmentTest SystemConfigTest)
 get_property(alfs_tests DIRECTORY PROPERTY TESTS)
 foreach(alfs_test IN LISTS alfs_tests)
     set(alfs_test_label unit)
