@@ -479,18 +479,21 @@ void test_looks_like_html()
     require_answer(looks_like_html,
                    {" \t\r\n<html>", "\xEF\xBB\xBF<html>", "\xEF\xBB\xBF\n<!DOCTYPE html>",
                     "<?xml version='1.0'?>\n<html xmlns='http://www.w3.org/1999/xhtml'>",
+                    "<?xml-stylesheet href='style.css'?>\n<html>",
+                    "<?php header('Status: 403'); ?>\n<!DOCTYPE html>",
                     "<!-- generated -->\n<!DOCTYPE html>",
                     "\xEF\xBB\xBF <?xml version='1.0'?>\n<!-- a --><!-- b -->\n<head>"},
                    true,
-                   "a BOM, white space, XML declarations, and comments before the start are "
-                   "skipped");
+                   "a BOM, white space, processing instructions (an XML declaration or any other "
+                   "`<?...?>`), and comments before the start are skipped");
     require_answer(looks_like_html,
                    {"", "\xEF\xBB\xBF", "Not Found\n", "diff -Naur a b\n", "text <html>"}, false,
                    "a head that does not open with an HTML start is no HTML page");
     require_answer(looks_like_html,
                    {"<!-- <html> -->\nplain text", "<!-- cut off <html>",
                     "<?xml version='1.0' <html>",
-                    "<?xml version='1.0'?>\n<svg xmlns='http://www.w3.org/2000/svg'>"},
+                    "<?xml version='1.0'?>\n<svg xmlns='http://www.w3.org/2000/svg'>",
+                    "<?xml-stylesheet href='style.css'?>\n<svg>"},
                    false,
                    "an HTML start inside a comment or after an unterminated prologue does not "
                    "count, and other XML is no HTML page");

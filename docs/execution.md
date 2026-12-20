@@ -193,7 +193,8 @@ an archive (`.tar.xz`, `.txz`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.zst`,
 start with an xz, gzip, bzip2, zstd, lzip, zip, or tar signature, and any
 other file (a patch, for example) is refused when the server says it is
 `text/html` or it starts like an HTML page (after a byte-order mark, an XML
-declaration, or comments). Such a body is a failed transfer like an empty one;
+declaration or other `<?...?>` processing instructions, or comments). Such a
+body is a failed transfer like an empty one;
 an HTML page is retried with a browser User-Agent first:
 
 ```toml

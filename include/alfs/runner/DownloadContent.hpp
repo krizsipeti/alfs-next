@@ -40,9 +40,11 @@ struct DownloadContentCheck
 
 /// @brief Tells whether the start of a file is an HTML document.
 ///
-/// @details Skips a UTF-8 byte-order mark, white space, `<?xml ...?>`
-/// declarations, and `<!-- ... -->` comments, then looks (ignoring case) for
-/// `<!doctype html`, `<html`, `<head`, or `<body` ending the tag name.
+/// @details Skips a UTF-8 byte-order mark, white space, processing
+/// instructions (any `<?...?>`: an `<?xml ...?>` declaration, but also
+/// `<?xml-stylesheet ...?>` or `<?php ... ?>`), and `<!-- ... -->` comments,
+/// then looks (ignoring case) for `<!doctype html`, `<html`, `<head`, or
+/// `<body` ending the tag name.
 ///
 /// @param head The first bytes of the file.
 /// @return True when an HTML start follows the skipped prologue.
