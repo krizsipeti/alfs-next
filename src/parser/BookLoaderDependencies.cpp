@@ -302,14 +302,47 @@ void collect_dependency_links(const pugi::xml_node &node, const pugi::xml_node &
     }
 }
 
+/// @brief Removes balanced parenthetical asides from separator prose.
+///
+/// @details A note such as “(needed for http, https, ftp or ftps)” describes
+/// the preceding link; its words do not join that link to the next one. An
+/// unbalanced parenthesis, as in “(or”, is kept, because it opens a clause
+/// that does continue into the next link.
+/// @param text Prose between consecutive dependency links.
+/// @return The prose with every closed parenthesized span removed.
+/// @throws None.
+std::string strip_parenthetical_asides(std::string_view text)
+{
+    std::string result;
+    std::vector<std::size_t> open_positions;
+    for (const char character : text)
+    {
+        if (character == '(')
+        {
+            open_positions.push_back(result.size());
+        }
+        else if (character == ')' && !open_positions.empty())
+        {
+            result.resize(open_positions.back());
+            open_positions.pop_back();
+            result += ' ';
+            continue;
+        }
+        result += character;
+    }
+    return result;
+}
+
 /// @brief Checks whether a separator connects alternative dependency choices.
 ///
 /// @param text Prose between consecutive dependency links.
-/// @return True when the separator contains “or” or “and/or”.
+/// @return True when the separator, outside parenthetical asides, contains
+///         “or” or “and/or”.
 /// @throws None.
 bool is_disjunctive_dependency_separator(std::string_view text)
 {
-    return has_dependency_phrase(text, "or") || has_dependency_phrase(text, "and/or");
+    const std::string separator = strip_parenthetical_asides(text);
+    return has_dependency_phrase(separator, "or") || has_dependency_phrase(separator, "and/or");
 }
 
 /// @brief Checks whether a separator contains only commas and whitespace.

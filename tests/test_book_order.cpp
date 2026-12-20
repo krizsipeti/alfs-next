@@ -1401,6 +1401,12 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
     <para role="recommended"><xref linkend="recommended-primary"/> and
       <xref role="nodep" linkend="recommended-nodep"/>.
     </para>
+    <para role="recommended"><xref linkend="aside-first"/> (needed for
+      http, https, ftp or ftps) and <xref linkend="aside-second"/>
+    </para>
+    <para role="recommended"><xref linkend="paren-choice-a"/> (or
+      <xref linkend="paren-choice-b"/>)
+    </para>
     <para role="optional">Either <xref linkend="alsa-lib"/> or
       <xref linkend="pulseaudio"/> (or both).</para>
     <para role="optional">At least one of <xref linkend="alternative-a"/>,
@@ -1436,8 +1442,10 @@ tar -xf ../mpc-1.4.0.tar.gz</userinput></screen>
     require(dependency_patterns->dependencies.recommended ==
                 std::vector<std::string>{"mesa-choice-a", "wlroots-item", "lxqt-item-a",
                                          "lxqt-item-b", "revision-primary", "revision-follow-up",
-                                         "dep-a", "dep-b", "dep-c", "recommended-primary"},
-            "Nested list items should be independent and conjunctive links retained");
+                                         "dep-a", "dep-b", "dep-c", "recommended-primary",
+                                         "aside-first", "aside-second", "paren-choice-a"},
+            "Nested list items should be independent, conjunctive links retained, and an "
+            "\"or\" inside a closed parenthetical aside should not make links alternatives");
     require(dependency_patterns->dependencies.optional ==
                 std::vector<std::string>{"alsa-lib", "alternative-a", "and-or-fallback",
                                          "nodep-alternative-fallback", "always-optional"},
