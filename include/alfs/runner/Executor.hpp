@@ -72,6 +72,16 @@ struct BuildOptions
     /// @brief Legacy shorthand retained for callers that enable all package tests.
     bool run_tests = false;
     bool dry_run = false;
+    /// @brief Rejects a plan whose packages need network access while building.
+    ///
+    /// The sandbox is network-isolated except for packages whose book page
+    /// says an Internet connection is needed for building (`needs_network`,
+    /// printed as `[NET]` when such a package starts). With this option,
+    /// `execute_plan` refuses such a plan before anything runs instead of
+    /// granting those steps the host network, so an offline build is
+    /// enforceable rather than assumed (the `--offline` flag of `build` and
+    /// `add`).
+    bool offline = false;
     /// @brief Streams captured package command output to the terminal.
     bool verbose = false;
     bool resume = false;

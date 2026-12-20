@@ -87,7 +87,7 @@ inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
 
 /// @brief Describes `build`.
 /// @return Static description; common options: plan, rootfs, jobs, test-level, resume,
-///         break-at, verbose.
+///         break-at, offline, verbose.
 /// @throws None.
 [[nodiscard]] const CommandSpec &build_command_spec();
 
@@ -144,7 +144,7 @@ inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
 
 /// @brief Describes `alfs-builder add`.
 /// @return Static description; common options: packages, rootfs, live, jobs, test-level,
-///         reinstall, dry-run, register, base, no-deps. Previewed with `--dry-run`.
+///         reinstall, dry-run, offline, register, base, no-deps. Previewed with `--dry-run`.
 /// @throws None.
 [[nodiscard]] const CommandSpec &add_command_spec();
 

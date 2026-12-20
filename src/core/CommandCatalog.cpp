@@ -299,7 +299,8 @@ CommandSpec make_plan_spec()
                 flag_option("fetch-books", "Clone missing XML books before resolving plan", true)}};
 }
 
-/// @brief Describes the common options of `build`: plan, target, jobs, tests, resume, breakpoint.
+/// @brief Describes the common options of `build`: plan, target, jobs, tests, resume,
+///        breakpoint, and strict offline.
 /// @return Options shown first in the menu.
 /// @throws None.
 std::vector<OptionSpec> build_common_options()
@@ -321,6 +322,9 @@ std::vector<OptionSpec> build_common_options()
                               kTestLevelKey, "Package tests to run: none, critical, or all"),
             flag_option("resume", "Resume from completed build nodes in logs/build-state.json"),
             break_at,
+            flag_option("offline",
+                        "Refuse a plan whose packages need network access while building, "
+                        "and any fetch of a missing source or firmware blob (strict offline)"),
             flag_option("verbose", "Stream full build command output to the terminal")};
 }
 

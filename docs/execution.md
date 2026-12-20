@@ -208,6 +208,60 @@ source_cache_dir = "/var/cache/alfs/prefetched"
 
 `prefetch` and `build` both apply these settings, so a plan can be staged on a
 machine with network access and built later from the local cache only.
+Staging sources, however, does not make that build offline: `build` still
+downloads any missing artifact just in time, and a package whose book page
+says an Internet connection is needed for building (`needs_network`) runs its
+steps with the host's network. Use `--offline` (see
+[Strict network denial](#strict-network-denial---offline)) to make the
+offline guarantee enforceable.
+
+## Strict network denial (`--offline`)
+
+Sandboxed package steps run without network access by default. The exception
+are packages whose book page says an Internet connection is needed for
+building: the plan marks them `needs_network` (BLFS `&build-use-internet;`:
+rust, cargo, librsvg, and others), their steps share the host's network, and
+the build prints `[NET] <node-id>` when such a package starts (documented in
+[Security](../SECURITY.md)).
+
+`build --offline` (and `add --offline`) refuse such a plan before anything
+runs, naming the packages that need the network, so an offline build can be
+enforced instead of assumed:
+
+```sh
+./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --offline
+```
+
+```text
+Fatal error: --offline refuses this plan: package(s) that need network access while building: blfs:rust. Drop --offline to let them share the host network.
+```
+
+The check is plan-level: any `needs_network` package in the plan stops the
+run, even one a `--resume` build would skip.
+
+`--offline` also stops the executor's own downloads. Sources already in the
+sources directory, the prefetch cache, or the download cache are reused as
+usual, but an artifact none of them holds fails its package at the sources
+phase before any transfer is attempted:
+
+```text
+--offline refuses this build: source file(s) are missing locally and fetching them needs the network: bash-5.3.tar.xz. Prefetch them into the sources or cache directory, or drop --offline.
+```
+
+Kernel firmware staging follows the same rule: release discovery (the
+`git ls-remote` that finds the newest release tag) is skipped — the
+configured revision, the newest verified release already in the cache, or
+the built-in fallback is used instead — and a firmware blob that is neither
+staged in the rootfs nor in the source cache fails the build rather than
+being downloaded.
+
+Together with `prefetch --verify-only` (which checks the staged sources
+without a network transfer), `--offline` makes an offline build verifiable:
+every sandboxed step keeps the sandbox's no-network default, sources come
+from the staged directory or the local cache, and nothing else reaches the
+network either. Without `--offline`, prefetching alone does not guarantee an
+offline build, because `build` downloads missing artifacts just in time and
+grants the host network to `needs_network` packages.
 
 Use `--output` to choose another `.tar.zst` artifact path. The archive includes
 
@@ -421,7 +475,10 @@ the URL when that was plain `http://` or `ftp://`, also after a redirect.
 Downloads go through HTTPS, HTTP, or FTP, as the book gives them; a file
 with a checksum is safe over any of them, since a changed file fails the
 check. This
-just-in-time preparation happens before entering the network-isolated sandbox,
+just-in-time preparation happens before entering the sandbox (which is
+network-isolated except for the `needs_network` packages described under
+[Strict network denial](#strict-network-denial---offline); with `--offline`
+a file that is missing locally is refused instead of fetched),
 and unchanged packages skipped by `--resume` do not fetch or copy artifacts.
 Grouped pages (Xorg libraries, applications, fonts, ...) download their
 tarballs with `wget` in their "Downloading" section; inside the network-less

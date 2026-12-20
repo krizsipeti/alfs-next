@@ -170,6 +170,31 @@ void Executor::validate_plan(const core::BuildPlan &plan)
         throw std::runtime_error("Breakpoint node '" + opts_.break_at +
                                  "' was not found in the build plan.");
     }
+    if (opts_.offline)
+    {
+        // The network-isolated sandbox is the default; a needs_network node
+        // would silently get the host network, so --offline refuses the plan.
+        std::string online;
+        for (const std::string &node_id : plan.execution_order)
+        {
+            const auto node = plan.nodes.find(node_id);
+            if (node != plan.nodes.end() && node->second.needs_network)
+            {
+                if (!online.empty())
+                {
+                    online += ", ";
+                }
+                online += node_id;
+            }
+        }
+        if (!online.empty())
+        {
+            throw std::runtime_error(
+                "--offline refuses this plan: package(s) that need network access while "
+                "building: " +
+                online + ". Drop --offline to let them share the host network.");
+        }
+    }
     warn_unmatched_kept_trees(plan);
     if (opts_.target_mode == TargetMode::Staged && is_host_root_directory(opts_.rootfs_dir))
     {

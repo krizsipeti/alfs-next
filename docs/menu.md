@@ -173,8 +173,8 @@ history), `l` opens it in `$PAGER`, and `Esc` returns.
 ## Build from the menu
 
 The `build` form shows the everyday options (`--plan`, `--rootfs`, `--jobs`,
-`--test-level`, `--resume`, `--break-at`, `--verbose`); the rest are under
-`Advanced options`, where `--source-cache-dir`, `--track-method`,
+`--test-level`, `--resume`, `--break-at`, `--offline`, `--verbose`); the rest
+are under `Advanced options`, where `--source-cache-dir`, `--track-method`,
 `--package-format`, and `--package-dir` (also in the `add` form) start from
 `[build]` of `distro.toml`. `Enter` on `--break-at` opens a list of the plan's
 packages: type to filter, `Enter` picks one, `Del` clears it.

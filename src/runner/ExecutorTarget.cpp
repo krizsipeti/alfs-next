@@ -369,6 +369,7 @@ void Executor::PlanRun::stage_kernel_firmware(const NodeRun &run, bool dry_run) 
     firmware_options.rootfs_dir = opts_.rootfs_dir;
     firmware_options.source_cache_dir = opts_.source_cache_dir;
     firmware_options.firmware = opts_.firmware;
+    firmware_options.offline = opts_.offline;
     if (!dry_run)
     {
         // Look up only the repositories the configured files come from.
@@ -382,8 +383,8 @@ void Executor::PlanRun::stage_kernel_firmware(const NodeRun &run, bool dry_run) 
             repos.push_back(FirmwareRepo::LinuxFirmware);
         if (needs(true))
             repos.push_back(FirmwareRepo::IntelMicrocode);
-        firmware_options.firmware =
-            resolve_firmware_settings(opts_.firmware, repos, opts_.source_cache_dir);
+        firmware_options.firmware = resolve_firmware_settings(
+            opts_.firmware, repos, opts_.source_cache_dir, {}, opts_.offline);
     }
     firmware_options.dry_run = dry_run;
     firmware_options.downloader = [this](const std::string &url,

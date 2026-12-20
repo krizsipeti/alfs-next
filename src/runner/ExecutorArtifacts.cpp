@@ -412,7 +412,8 @@ void run_download_batch(DownloadBatch &batch, const std::vector<std::string> &mi
 /// @param options Normalized source, cache, and mirror settings for this build.
 /// @return None.
 /// @throws std::runtime_error If filenames are unsafe, no candidate URL gives a
-/// usable file, or source preparation fails.
+/// usable file, source preparation fails, or `options.offline` finds an
+/// artifact that is missing locally and would need a fetch.
 void prepare_node_artifacts(const core::PackageNode &node, const BuildOptions &options)
 {
     const ArtifactGroups groups = collect_artifact_groups(node);
@@ -435,6 +436,24 @@ void prepare_node_artifacts(const core::PackageNode &node, const BuildOptions &o
     }
     if (missing_artifacts.empty())
         return;
+    if (options.offline)
+    {
+        // Everything usable locally was kept above; the rest would be a
+        // network fetch, which --offline refuses instead of attempting.
+        std::string files;
+        for (const std::string &filename : missing_artifacts)
+        {
+            if (!files.empty())
+            {
+                files += ", ";
+            }
+            files += filename;
+        }
+        throw std::runtime_error(
+            "--offline refuses this build: source file(s) are missing locally and fetching "
+            "them needs the network: " +
+            files + ". Prefetch them into the sources or cache directory, or drop --offline.");
+    }
     DownloadBatch batch(node, options, groups, missing_artifacts.size());
     run_download_batch(batch, missing_artifacts);
 }

@@ -79,8 +79,10 @@ void test_specs()
                                                                "recursive", "autoremove", "force",
                                                                "dry-run"},
             "common remove options");
-    require(common_options(add).front() == "packages" && add.options.size() == 34,
+    require(common_options(add).front() == "packages" && add.options.size() == 35,
             "add keeps all its options");
+    require(add.options[index_of(add, "offline")].type == alfs::core::OptionType::Flag,
+            "add has the --offline flag");
     require(files.options.front().picker == alfs::core::kInstalledPackagePicker &&
                 remove.options.front().picker == alfs::core::kInstalledPackagePicker,
             "installed-package pickers");
