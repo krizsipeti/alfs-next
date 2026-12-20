@@ -10,12 +10,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/openat2.h>
 #include <sys/random.h>
@@ -257,6 +260,127 @@ int write_all(int fd, std::string_view contents) noexcept
     return 0;
 }
 
+/// @brief Reads a whole file from a descriptor.
+/// @param fd Descriptor positioned at the start of the file.
+/// @param path File path for the message.
+/// @return The contents.
+/// @throws std::runtime_error If the read fails.
+std::string read_all(int fd, const std::filesystem::path &path)
+{
+    std::string contents;
+    std::array<char, 65536> buffer{};
+    while (true)
+    {
+        const ssize_t count = ::read(fd, buffer.data(), buffer.size());
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count < 0)
+            throw failure("Cannot read", path, errno);
+        if (count == 0)
+            return contents;
+        contents.append(buffer.data(), static_cast<std::size_t>(count));
+    }
+}
+
+/// @brief Removes regular files with an extension below an open directory.
+///
+/// @details Entries are inspected without following a symbolic link and
+/// subdirectories are opened with O_NOFOLLOW, so nothing below a link is
+/// touched and the tree cannot be left through one.
+///
+/// @param directory Open directory.
+/// @param relative Path of the directory below the root, for messages and the filter.
+/// @param extension File-name suffix to remove.
+/// @param keep Optional filter; a file it accepts is kept.
+/// @return Number of files removed.
+/// @throws std::runtime_error If a directory cannot be read or a file cannot be removed.
+std::size_t remove_regular_files_beneath(const FileDescriptor &directory,
+                                         const std::filesystem::path &relative,
+                                         std::string_view extension,
+                                         const std::function<bool(std::string_view)> &keep)
+{
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX fcntl.
+    const int duplicate = ::fcntl(directory.get(), F_DUPFD_CLOEXEC, 0);
+    if (duplicate < 0)
+        throw failure("Cannot list directory", relative, errno);
+    DIR *stream = ::fdopendir(duplicate);
+    if (stream == nullptr)
+    {
+        const int error = errno;
+        (void)::close(duplicate);
+        throw failure("Cannot list directory", relative, error);
+    }
+    const auto fail = [&](const std::string &what, const std::filesystem::path &path, int error)
+    {
+        (void)::closedir(stream);
+        return failure(what, path, error);
+    };
+
+    std::size_t removed = 0;
+    while (true)
+    {
+        errno = 0;
+        // The stream is private, and on Linux (glibc, musl) readdir() keeps its
+        // result in the stream's own buffer.
+        // NOLINTNEXTLINE(concurrency-mt-unsafe)
+        const dirent *entry = ::readdir(stream);
+        if (entry == nullptr)
+        {
+            if (errno != 0)
+                throw fail("Cannot list directory", relative, errno);
+            break;
+        }
+        const std::string name = entry->d_name;
+        if (name == "." || name == "..")
+            continue;
+        const std::filesystem::path child = relative / name;
+
+        struct stat info{};
+        if (::fstatat(directory.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
+        {
+            if (errno == ENOENT)
+                continue; // removed meanwhile
+            throw fail("Cannot inspect", child, errno);
+        }
+        if (S_ISDIR(info.st_mode))
+        {
+            // The entry is a directory: open it, never a link that replaced it.
+            const int child_fd = ::openat(directory.get(), name.c_str(),
+                                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (child_fd < 0)
+            {
+                if (errno == ENOENT || errno == ENOTDIR || errno == ELOOP)
+                    continue; // replaced by a link meanwhile
+                throw fail("Cannot open directory", child, errno);
+            }
+            const FileDescriptor child_directory(child_fd);
+            try
+            {
+                removed += remove_regular_files_beneath(child_directory, child, extension, keep);
+            }
+            catch (...)
+            {
+                (void)::closedir(stream);
+                throw;
+            }
+            continue;
+        }
+        if (!S_ISREG(info.st_mode) || !name.ends_with(extension))
+            continue;
+        if (keep && keep(child.string()))
+            continue;
+        if (::unlinkat(directory.get(), name.c_str(), 0) != 0)
+        {
+            if (errno == ENOENT)
+                continue;
+            throw fail("Cannot remove", child, errno);
+        }
+        ++removed;
+    }
+    (void)::closedir(stream);
+    return removed;
+}
+
 /// @brief Flushes a directory, so a rename in it survives a crash.
 /// @param fd Open directory.
 /// @param path Directory path for the message.
@@ -420,6 +544,55 @@ bool create_file_exclusively(const std::filesystem::path &path, std::string_view
 {
     const Location location = locate(path, root, true);
     return publish(location, path, contents, false, std::nullopt);
+}
+
+std::size_t remove_regular_files_in_tree(const std::filesystem::path &root,
+                                         const std::filesystem::path &relative,
+                                         std::string_view extension,
+                                         const std::function<bool(std::string_view)> &keep)
+{
+    const std::filesystem::path base = normal_path(root);
+    const std::vector<std::string> names = names_of(relative);
+    if (names.empty())
+        throw std::runtime_error("Not a directory path: " + relative.string());
+
+    const int root_fd = ::open(base.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (root_fd < 0)
+    {
+        if (errno == ENOENT || errno == ENOTDIR)
+            return 0; // no root, nothing to remove
+        throw failure("Cannot open root directory", base, errno);
+    }
+    const FileDescriptor root_directory(root_fd);
+    const int fd = open_directory_beneath(root_fd, names);
+    if (fd < 0)
+    {
+        // Nothing to prune: the directory or a parent is missing, or a component
+        // is not a directory (a link inside the root leading nowhere, for one).
+        if (errno == ENOENT || errno == ENOTDIR || errno == ELOOP)
+            return 0;
+        throw failure("Cannot open directory", base / relative, errno);
+    }
+    return remove_regular_files_beneath(
+        FileDescriptor(fd), std::filesystem::path(joined(names, names.size())), extension, keep);
+}
+
+void copy_file_atomically(const std::filesystem::path &source, const std::filesystem::path &path,
+                          const std::filesystem::path &root, std::optional<mode_t> mode)
+{
+    // The source is the caller's own file outside any target: follow a link at
+    // its name, but copy only a regular file. O_NONBLOCK: a FIFO put there must
+    // not block the open.
+    const int fd = ::open(source.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        throw failure("Cannot read", source, errno);
+    const FileDescriptor file(fd);
+    struct stat info{};
+    if (::fstat(fd, &info) != 0)
+        throw failure("Cannot inspect", source, errno);
+    if (!S_ISREG(info.st_mode))
+        throw std::runtime_error("Not a regular file: " + source.string());
+    write_file_atomically(path, read_all(fd, source), root, mode);
 }
 
 std::optional<std::string> read_regular_file(const std::filesystem::path &path,
