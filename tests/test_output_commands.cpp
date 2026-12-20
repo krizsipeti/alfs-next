@@ -420,8 +420,8 @@ void test_offline_rejects_needs_network_plan()
             "--offline accepts a plan without needs_network packages: " + offline_output);
 
     const alfs::core::CommandSpec &build_spec = alfs::core::build_command_spec();
-    const alfs::core::OptionSpec &flag = option_of(build_spec, "offline");
-    require(flag.type == alfs::core::OptionType::Flag, "--offline is a flag of build");
+    require(option_of(build_spec, "offline").type == alfs::core::OptionType::Flag,
+            "--offline is a flag of build");
     std::filesystem::remove_all(directory);
 }
 } // namespace
