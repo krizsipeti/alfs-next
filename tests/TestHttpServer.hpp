@@ -34,6 +34,9 @@ struct ScriptedResponse
 };
 
 /// @brief Answers loopback HTTP requests with a fixed list of responses, in order.
+///
+/// @details A HEAD request gets the status and headers of its response, with the
+/// Content-Length of the body, but not the body.
 class ScriptedHttpServer
 {
 public:
@@ -119,6 +122,13 @@ public:
     /// @throws None.
     [[nodiscard]] const std::vector<std::string> &paths() const { return paths_; }
 
+    /// @brief Returns the request methods observed by the server.
+    ///
+    /// @return Methods such as "GET" or "HEAD", in request order; valid to inspect after
+    ///         joining the worker.
+    /// @throws None.
+    [[nodiscard]] const std::vector<std::string> &methods() const { return methods_; }
+
     /// @brief Returns the User-Agent headers observed by the server.
     ///
     /// @return Headers in request order; valid to inspect after joining the worker.
@@ -181,6 +191,7 @@ private:
                         request.append(buffer.data(), static_cast<std::size_t>(received));
                     }
 
+                    methods_.push_back(request.substr(0, request.find(' ')));
                     const std::size_t path_start = request.find(' ') + 1;
                     paths_.push_back(
                         request.substr(path_start, request.find(' ', path_start) - path_start));
@@ -215,7 +226,10 @@ private:
                         }
                     };
                     send_all(headers);
-                    send_all(body);
+                    if (methods_.back() != "HEAD")
+                    {
+                        send_all(body);
+                    }
                 }
                 catch (...)
                 {
@@ -237,6 +251,7 @@ private:
     std::thread worker_;
     std::vector<std::string> user_agents_;
     std::vector<std::string> paths_;
+    std::vector<std::string> methods_;
     std::exception_ptr server_error_;
 };
 } // namespace alfs::test

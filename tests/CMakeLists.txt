@@ -52,6 +52,14 @@ add_executable(test_system_config test_system_config.cpp)
 target_link_libraries(test_system_config PRIVATE alfs_runner)
 add_test(NAME SystemConfigTest COMMAND test_system_config)
 
+add_executable(test_http_download test_http_download.cpp)
+target_link_libraries(test_http_download PRIVATE alfs_runner)
+add_test(NAME HttpDownloadTest COMMAND test_http_download)
+
+add_executable(test_source_fetch test_source_fetch.cpp)
+target_link_libraries(test_source_fetch PRIVATE alfs_runner)
+add_test(NAME SourceFetchTest COMMAND test_source_fetch)
+
 add_executable(test_artifact test_artifact.cpp)
 target_link_libraries(test_artifact PRIVATE alfs_runner)
 add_test(NAME ArtifactExportTest COMMAND test_artifact)
