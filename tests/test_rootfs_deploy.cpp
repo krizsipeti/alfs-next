@@ -382,7 +382,7 @@ void check_read_only_attribute_deploy()
 {
     assert(::geteuid() != 0);
     const alfs::test::TempDir scratch("alfs-readonly-xattr");
-    const fs::path root = scratch.path();
+    const fs::path &root = scratch.path();
     const fs::path rootfs = root / "rootfs";
     const fs::path target = root / "target";
     const fs::path source = rootfs / "etc" / "readonly";
