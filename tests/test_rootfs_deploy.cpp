@@ -459,6 +459,11 @@ void check_mount_boundaries(const fs::path &root)
     // The rootfs has its own loader for the ESP the target mounts at boot/efi.
     write_file(rootfs / "boot" / "efi" / "grubx64.efi", "deployed loader\n");
     fs::create_directories(rootfs / "home");
+    // The same bytes as the file another file system is bind-mounted over at
+    // opt/store, but another mode: a redeploy changes only its metadata.
+    write_file(rootfs / "opt" / "store", "stored\n");
+    fs::permissions(rootfs / "opt" / "store", fs::perms::owner_read | fs::perms::owner_write,
+                    fs::perm_options::replace);
     fs::create_directories(target);
 
     alfs::runner::DeployOptions options;
@@ -486,6 +491,16 @@ void check_mount_boundaries(const fs::path &root)
     mount_tmpfs(target / "mnt" / "extra" / "disk");
     write_file(target / "mnt" / "extra" / "disk" / "file", "other disk");
     write_file(target / "old-stuff" / "file", "stale");
+    // A regular file bind-mounted from a second file system: the deployment
+    // sees the same size and time and changes only its mode, which lands on
+    // that file system, not on the one holding the name.
+    const fs::path other = root / "bind-source";
+    mount_tmpfs(other);
+    write_file(other / "store", "stored\n");
+    fs::last_write_time(other / "store", fs::last_write_time(rootfs / "opt" / "store"));
+    const int bound_file = ::mount((other / "store").c_str(), (target / "opt" / "store").c_str(),
+                                   nullptr, MS_BIND, nullptr);
+    assert(bound_file == 0);
     const auto kept = [](const alfs::runner::DeployResult &result)
     {
         std::vector<std::string> mounts = result.kept_mounts;
@@ -509,10 +524,16 @@ void check_mount_boundaries(const fs::path &root)
     assert(device_of(target) != device_of(target / "boot" / "efi") &&
            device_of(target) != device_of(target / "mnt" / "extra" / "disk") &&
            device_of(target / "boot" / "efi") != device_of(target / "mnt" / "extra" / "disk"));
+    // The bind-mounted file lies on another file system than its name, and
+    // the deployment changed only its mode there.
+    assert(device_of(target / "opt" / "store") != device_of(target / "opt"));
+    assert(mode_of(target / "opt" / "store") == 0600);
     // Every file system the deployment wrote is flushed before it reports
-    // success: the target's own and the ESP it wrote the loader into, but
+    // success: the target's own, the ESP it wrote the loader into, and the
+    // file system of the bind-mounted file whose mode it corrected — but
     // not the disk mount it only left alone.
-    assert((result.flushed_filesystems == std::vector<std::string>{"/", "/boot/efi"}));
+    assert(
+        (result.flushed_filesystems == std::vector<std::string>{"/", "/boot/efi", "/opt/store"}));
 
     // A mounted directory the rootfs now has as a file stops the deployment
     // instead of being emptied.
