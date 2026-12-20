@@ -121,7 +121,7 @@ int main()
         write_file(checks_root / "usr/share/link-replaced-by-file", "replacement");
         fs::remove(checks_root / "usr/share/link");
         fs::create_symlink("other", checks_root / "usr/share/link");
-        std::ifstream readability_probe(checks_root / "usr/share/unreadable");
+        const std::ifstream readability_probe(checks_root / "usr/share/unreadable");
         const bool can_read_permissionless_file = static_cast<bool>(readability_probe);
 
         PackageManifest verification_manifest;
