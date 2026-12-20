@@ -6,6 +6,7 @@
 #include "alfs/runner/BuildMonitor.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/PackageManifest.hpp"
 #include "alfs/runner/PackageRemoval.hpp"
 
 #include <nlohmann/json.hpp>
@@ -679,6 +680,16 @@ void test_resume_recovers_pending_removal_before_loading_checkpoint()
     auto options = make_options(temporary.path);
     const auto plan = make_plan({{"test:removed", "printf built >> $LFS/removal-resume-log"}});
     require(run_build(options, plan).first, "The initial package build should succeed");
+
+    const std::string node_id = "test:removed";
+    const alfs::runner::PackageManifest manifest = alfs::runner::compute_manifest_for_paths(
+        node_id, plan.nodes.at(node_id).compute_node_hash(), options.rootfs_dir,
+        {{"/removal-resume-log", false}}, {}, {});
+    require(manifest.files.size() == 1,
+            "The resume-removal fixture should record its installed output");
+    alfs::runner::save_package_manifest(
+        manifest, alfs::runner::package_manifest_path(options.rootfs_dir, node_id),
+        options.rootfs_dir);
 
     alfs::runner::RemovalOptions removal_options;
     removal_options.rootfs_dir = options.rootfs_dir;
