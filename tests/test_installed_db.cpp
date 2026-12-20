@@ -311,8 +311,12 @@ fs::path write_cli_fixture(const fs::path &test_root)
                "<sect2 role=\"installation\"><screen><userinput>"
                "printf 'missing-dep\\n' >> /install-log"
                "</userinput></screen></sect2></sect1>");
+    // The build-Internet note makes blfs:addon a needs_network package, so the
+    // CLI tests cover [NET] grants and `add --offline` refusals.
     write_file(blfs_book / "addon.xml", "<sect1 id=\"addon\"><title>Add-on 3.0.0</title>"
                                         "<sect2 role=\"package\"><title>addon-3.0.0</title>"
+                                        "<note><para>An Internet connection is needed for "
+                                        "building this package.</para></note>"
                                         "<para role=\"required\"><xref linkend=\"installed-dep\"/>"
                                         "<xref linkend=\"missing-dep\"/></para></sect2>"
                                         "<sect2 role=\"installation\"><screen><userinput>"
@@ -381,6 +385,18 @@ void test_installed_and_add_cli(const fs::path &test_root, const fs::path &confi
         {"--rules", (fs::path(ALFS_SOURCE_DIR) / "rules" / "cycle_breakers.toml").string(),
          "--opt-blacklist", (fs::path(ALFS_SOURCE_DIR) / "rules" / "opt_blacklist.toml").string(),
          "--logs", logs.string(), "--jobs", "1", "--no-track-files", "--no-export"});
+    // blfs:addon needs the network while building; --offline refuses it up front.
+    {
+        std::vector<std::string> offline_arguments = add_arguments;
+        offline_arguments.push_back("--offline");
+        offline_arguments.push_back("--dry-run");
+        const CommandResult offline = run_command(offline_arguments);
+        require(offline.exit_code != 0 &&
+                    offline.output.find("--offline refuses this plan") != std::string::npos &&
+                    offline.output.find("blfs:addon") != std::string::npos,
+                "add --offline should refuse a package that needs the network: " + offline.output);
+    }
+
     const CommandResult add_result = run_command(add_arguments);
     require(add_result.exit_code == 0, "The add CLI should succeed: " + add_result.output);
     require(add_result.output.find("[ADD] blfs:missing-dep") != std::string::npos &&

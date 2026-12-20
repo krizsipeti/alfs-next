@@ -154,8 +154,8 @@ CommandSpec make_remove_spec()
             .confirm_flag = ""};
 }
 /// @brief Describes the options of `add` shown before "Advanced options".
-/// @return Packages, target, jobs, tests, the two reinstall flags, dry run, and the `--register`
-///         options.
+/// @return Packages, target, jobs, tests, the two reinstall flags, dry run, strict
+///         offline, and the `--register` options.
 /// @throws None.
 std::vector<OptionSpec> add_common_options()
 {
@@ -191,6 +191,8 @@ std::vector<OptionSpec> add_common_options()
         flag_option("reinstall", "Rebuild the named packages even if they are already installed"),
         reinstall_all,
         flag_option("dry-run", "Print planned package commands without executing"),
+        flag_option("offline",
+                    "Refuse packages that need network access while building (strict offline)"),
         flag_option("register", "Only record the packages (and their dependencies) as "
                                 "installed, without building them"),
         base,

@@ -110,6 +110,9 @@ ignored.
   prints `[NET]`) run with the host's network (`--share-net`). Whatever their
   build scripts download (Rust crates, bootstrap compilers) is not verified by
   alfs-next. Pages that need the network only for their tests stay offline.
+  Pass `build --offline` (or `add --offline`) to refuse any plan containing
+  such a package instead: the run stops before anything executes and names
+  the affected nodes, so the no-network sandbox guarantee is enforceable.
 - **The built system.** alfs-next builds what the books describe; it does not
   audit the resulting system's configuration. Review the generated accounts,
   `sudo` rules, network settings, and services before booting it.

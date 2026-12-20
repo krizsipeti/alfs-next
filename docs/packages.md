@@ -45,7 +45,11 @@ package of the resolved add-on plan instead: that plan holds every package
 recorded as explicitly installed, not only the ones named, together with their
 BLFS/GLFS/SLFS dependencies, so `add --reinstall-all blfs:ffmpeg` on a system
 with many add-ons rebuilds all of them (the LFS/MLFS base system is never
-rebuilt). The two flags exclude each other.
+rebuilt). The two flags exclude each other. Like `build`, `add --offline`
+refuses to run when a selected package's book page says an Internet
+connection is needed for building: the run stops before anything executes
+and names the affected packages (see
+[Offline optional dependency handling](offline-builds.md#enforcing-an-offline-build---offline)).
 
 ```sh
 ./build/alfs-builder add blfs:ffmpeg --config distro.toml --rootfs /mnt/lfs

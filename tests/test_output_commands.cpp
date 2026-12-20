@@ -355,6 +355,74 @@ void test_needs_network_preserves_meson_and_cmake_downloads()
             "offline flags are omitted when needs_network is true");
     std::filesystem::remove_all(directory);
 }
+
+/// @brief Checks that `build --offline` refuses a `needs_network` plan and accepts an offline one.
+/// @throws std::runtime_error If the refusal, the acceptance, or the spec is wrong.
+void test_offline_rejects_needs_network_plan()
+{
+    const std::filesystem::path directory = scratch_directory("alfs-offline-reject");
+    // Saves a one-package plan (with the host requirements `validate_plan` wants) whose
+    // only node carries the book's build-Internet marker or not.
+    const auto save_plan = [&](bool needs_network) -> std::filesystem::path
+    {
+        alfs::core::BuildPlan plan;
+        plan.target_arch = "x86_64";
+        plan.distro_name = "test";
+        plan.host_requirements_book = "lfs";
+        plan.host_requirements_script =
+            "#!/bin/bash\n"
+            "# A script to list version numbers of critical development tools\n"
+            "LC_ALL=C\n"
+            "ver_check() { printf 'OK: %s\\n' \"$1\"; }\n"
+            "ver_kernel() { printf 'OK: Linux Kernel\\n'; }\n"
+            "ver_check Coreutils sort 8.1\n"
+            "ver_check Bash bash 3.2\n";
+
+        alfs::core::PackageNode node;
+        node.node_id = "blfs:mesa";
+        node.name = "Mesa";
+        node.context = alfs::core::ExecContext::ChrootRoot;
+        node.needs_network = needs_network;
+        node.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
+        plan.execution_order.push_back(node.node_id);
+        plan.nodes.emplace(node.node_id, std::move(node));
+        const std::filesystem::path plan_path =
+            directory / (needs_network ? "online-plan.json" : "offline-plan.json");
+        alfs::core::save_build_plan(plan, plan_path);
+        return plan_path;
+    };
+    const auto run_build = [&](const std::filesystem::path &plan_path,
+                               const char *flag) -> std::pair<int, std::string>
+    {
+        const std::string command =
+            "cd '" + directory.string() + "' && '" ALFS_BUILDER_PATH "' build --plan '" +
+            plan_path.string() + "' --rootfs rootfs --dry-run " + flag + " > out.txt 2>&1";
+        // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
+        const int rc = std::system(command.c_str());
+        std::ifstream out(directory / "out.txt");
+        return {rc, std::string((std::istreambuf_iterator<char>(out)),
+                                std::istreambuf_iterator<char>())};
+    };
+
+    const auto [online_rc, online_output] = run_build(save_plan(true), "--offline");
+    require(online_rc != 0,
+            "build --offline refuses a plan with a needs_network package: " + online_output);
+    require(online_output.find("--offline refuses this plan") != std::string::npos &&
+                online_output.find("need network access while building") != std::string::npos &&
+                online_output.find("blfs:mesa") != std::string::npos,
+            "the refusal names --offline and the offending package: " + online_output);
+
+    const auto [plain_rc, plain_output] = run_build(save_plan(true), "");
+    require(plain_rc == 0, "without --offline the same plan builds: " + plain_output);
+
+    const auto [offline_rc, offline_output] = run_build(save_plan(false), "--offline");
+    require(offline_rc == 0,
+            "--offline accepts a plan without needs_network packages: " + offline_output);
+
+    const alfs::core::OptionSpec &flag = option_of(alfs::core::build_command_spec(), "offline");
+    require(flag.type == alfs::core::OptionType::Flag, "--offline is a flag of build");
+    std::filesystem::remove_all(directory);
+}
 } // namespace
 
 /// @brief Runs the prefetch, image, and pack command tests.
@@ -368,6 +436,7 @@ int main()
         test_prefetch_callback();
         test_command_events();
         test_needs_network_preserves_meson_and_cmake_downloads();
+        test_offline_rejects_needs_network_plan();
     }
     catch (const std::exception &error)
     {

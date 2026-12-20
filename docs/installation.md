@@ -115,7 +115,9 @@ glycin, wayfire, and others that download a bootstrap compiler or Rust crates
 while building): their steps share the host's network (`--share-net`), and
 chroot steps read the host's `/etc/resolv.conf` for DNS, bound into the
 sandbox without being written to the target. The build prints `[NET]` for
-such a package. Pages that need the Internet only for tests stay offline. The executor fetches and
+such a package; `build --offline` (and `add --offline`) refuse a plan that
+contains one instead of granting it the network. Pages that need the Internet
+only for tests stay offline. The executor fetches and
 checksum-verifies each package's sources just in time; unchanged packages
 skipped by `--resume` do not restore or fetch their artifacts. This is stronger
 containment than `chroot`, but it is not equivalent to a virtual machine and

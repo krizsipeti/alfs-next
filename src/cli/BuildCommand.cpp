@@ -51,6 +51,7 @@ void apply_command_line(BuildCommandOptions &options)
     build.save_temp_system = values.flag("save-temp-system");
     build.keep_build_trees = values.list("keep-build-tree");
     build.dry_run = values.flag("dry-run");
+    build.offline = values.flag("offline");
     build.verbose = values.flag("verbose");
     build.resume = values.flag("resume");
     build.cascade_rebuild = !values.flag("no-cascade");

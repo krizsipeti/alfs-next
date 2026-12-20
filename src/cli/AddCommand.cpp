@@ -120,6 +120,7 @@ AddOptions add_options_of(const core::OptionValues &values)
     options.package_format = values.text("package-format");
     options.package_dir = values.text("package-dir");
     build.dry_run = values.flag("dry-run");
+    build.offline = values.flag("offline");
     build.verbose = values.flag("verbose");
     options.no_export = values.flag("no-export");
     options.reinstall = values.flag("reinstall");
