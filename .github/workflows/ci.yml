@@ -221,11 +221,7 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          if ! cmake --build build --parallel 2>&1 | tee build.log; then
-            grep -E "error:|Error [0-9]+|FAILED" build.log | head -n 40 | sed 's/^/::error::/' || true
-            grep -m 2 -B 3 -A 10 "error:" build.log || true
-            exit 1
-          fi
+          cmake --build build --parallel 2>&1 | tee build.log
 
       - name: Test
         env:
