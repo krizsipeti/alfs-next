@@ -107,6 +107,9 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     if (request.argv.empty())
         throw std::runtime_error("No program to run.");
 
+    if (request.timeout && !request.null_stdin)
+        throw std::runtime_error("A timed subprocess cannot inherit terminal input.");
+
     // Everything is prepared before the child exists.
     std::vector<char *> argv;
     argv.reserve(request.argv.size() + 1);
@@ -155,12 +158,18 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     sigset_t no_signals;
     ::sigfillset(&all_signals);
     ::sigemptyset(&no_signals);
+    // Untimed commands stay in the caller's group so terminal and job-runner
+    // cancellation signals reach them, and inherited terminal input remains usable.
+    // A timed command needs its own group to terminate its descendants.
+    short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
+    if (request.timeout)
+    {
+        prepared = prepared && ::posix_spawnattr_setpgroup(setup.attributes(), 0) == 0;
+        flags |= POSIX_SPAWN_SETPGROUP;
+    }
     prepared = prepared && ::posix_spawnattr_setsigdefault(setup.attributes(), &all_signals) == 0 &&
                ::posix_spawnattr_setsigmask(setup.attributes(), &no_signals) == 0 &&
-               ::posix_spawnattr_setpgroup(setup.attributes(), 0) == 0 &&
-               ::posix_spawnattr_setflags(setup.attributes(), POSIX_SPAWN_SETSIGDEF |
-                                                                  POSIX_SPAWN_SETSIGMASK |
-                                                                  POSIX_SPAWN_SETPGROUP) == 0;
+               ::posix_spawnattr_setflags(setup.attributes(), flags) == 0;
     if (!prepared)
     {
         close_descriptor(pipe_fds[0]);

@@ -33,7 +33,8 @@ struct SubprocessRequest
     std::vector<std::string> environment;
     /// @brief Working directory of the child; empty keeps the parent's.
     std::filesystem::path working_directory;
-    /// @brief Kills the child (SIGKILL) when it runs longer.
+    /// @brief Kills the child process group (SIGKILL) when it runs longer.
+    /// Timed commands require null_stdin and do not receive signals sent to the caller's group.
     std::optional<std::chrono::milliseconds> timeout;
     /// @brief Most bytes of captured output kept; the rest is read and dropped.
     std::size_t output_limit = std::size_t{16} * 1024 * 1024;
@@ -63,6 +64,7 @@ struct SubprocessResult
 ///
 /// @param request Program, streams, environment, directory, and timeout.
 /// @return Exit status and captured output.
-/// @throws std::runtime_error If a pipe cannot be created or waiting fails.
+/// @throws std::runtime_error If a pipe cannot be created, waiting fails, or a timeout
+///         is combined with inherited stdin.
 [[nodiscard]] SubprocessResult run_subprocess(const SubprocessRequest &request);
 } // namespace alfs::core

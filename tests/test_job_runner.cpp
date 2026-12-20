@@ -1,3 +1,4 @@
+#include "alfs/core/Subprocess.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/JobRunner.hpp"
 
@@ -227,6 +228,25 @@ void test_stop()
     assert(term_notice);
 }
 
+/// @brief Stopping a menu job also stops an untimed run_subprocess helper.
+void test_stop_subprocess()
+{
+    alfs::test::TempDir directory("alfs-job-subprocess");
+    JobOptions options;
+    options.argv = {"/proc/self/exe", "--subprocess-helper", directory.path().string()};
+    JobRunner job(std::move(options));
+    job.start();
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (!std::filesystem::exists(directory / "ready") &&
+           std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(5ms);
+    const bool ready = std::filesystem::exists(directory / "ready");
+    job.stop();
+    const bool finished = job.wait(5s);
+    std::this_thread::sleep_for(3s);
+    assert(ready && finished && !std::filesystem::exists(directory / "survived"));
+}
+
 /// @brief Checks that only the newest `max_lines` lines are kept.
 /// @throws None.
 void test_line_limit()
@@ -343,13 +363,22 @@ void test_builder_job()
 ///
 /// @return Zero when all assertions pass.
 /// @throws None.
-int main()
+int main(int argc, char **argv)
 {
+    if (argc == 3 && std::string(argv[1]) == "--subprocess-helper")
+    {
+        alfs::core::SubprocessRequest request;
+        request.argv = {"/bin/sh", "-c", "echo ready > ready; sleep 2; echo survived > survived"};
+        request.working_directory = argv[2];
+        request.output = alfs::core::SubprocessOutput::Inherit;
+        return alfs::core::run_subprocess(request).exit_code;
+    }
     test_capture();
     test_events_pipe();
     test_start_failure();
     test_long_lines();
     test_stop();
+    test_stop_subprocess();
     test_line_limit();
     test_event_stream();
     test_live_line();
