@@ -9,7 +9,7 @@ Use this workflow when a package build fails inside `NamespaceJail`, or when `--
 ## Steps
 
 1. **Verify Context and Isolation (`src/runner/NamespaceJail.cpp`):**
-   - *HostCrossUser:* Confirm `--ro-bind / /`, writable `rootfs_dir`, exported `LFS`, and that host `/etc/profile.d/*.sh` scripts are **not** sourced.
+   - *HostCrossUser:* Confirm `--ro-bind / /`, writable `rootfs_dir`, an empty `/run` tmpfs mounted before the rootfs and working directory binds (it hides the sockets the host keeps there), exported `LFS`, and that host `/etc/profile.d/*.sh` scripts are **not** sourced.
    - *ChrootRoot (`0:0`) / ChrootUnprivileged (`65534:65534`):* Confirm `rootfs_dir` is bound to `/`, `/proc`, `/dev`, read-only `/sys`, `/tmp`, `/run`, and `/dev/shm` are mounted, and readable `/etc/profile.d/*.sh` scripts are sourced.
    - For staged targets, ensure `--unshare-all`, `--unshare-user`, `--disable-userns`, `--die-with-parent`, `--new-session`, and `--clearenv` are preserved. For live targets (`TargetMode::Live`), expect `--unshare-ipc`, `--unshare-pid`, `--unshare-net`, `--unshare-uts`, `--unshare-cgroup-try`, `--die-with-parent`, `--new-session`, and `--clearenv` without a user namespace, and `HostCrossUser` steps to be rejected.
 

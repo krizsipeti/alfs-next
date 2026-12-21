@@ -89,7 +89,9 @@ std::string read_version_check_script(const std::filesystem::path &book_root)
 /// @brief Writes the script into a temporary directory and runs it there in Bubblewrap.
 ///
 /// @details The sandbox sees the host read-only, has no network, its own /dev,
-/// /proc, and /tmp, and only @p working_directory writable.
+/// /proc, and /tmp, an empty /run (which hides the sockets the host keeps
+/// there, such as the session bus or an ssh agent), and only
+/// @p working_directory writable.
 ///
 /// @param script Script text.
 /// @param working_directory Temporary directory for the script and its output.
@@ -126,6 +128,8 @@ HostRequirementsResult execute_script(const std::string &script,
                     "/proc",
                     "--tmpfs",
                     "/tmp",
+                    "--tmpfs",
+                    "/run",
                     "--bind",
                     work,
                     work,

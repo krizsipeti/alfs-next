@@ -80,8 +80,10 @@ ignored.
   started alfs-next, with `--unshare-all` (no network), `--disable-userns`
   (no nested user namespaces), and only the target root filesystem writable:
   - host-cross-toolchain steps see the host's `/` read-only, writable `/tmp`
-    and `/dev/shm` tmpfs mounts, and the target; they start from an empty
-    environment and never source the host's `/etc/profile.d`;
+    and `/dev/shm` tmpfs mounts, an empty `/run` (which hides the sockets kept
+    there: the session bus and through it the systemd user manager, the gpg
+    and ssh agents, container engines), and the target; they start from an
+    empty environment and never source the host's `/etc/profile.d`;
   - chroot steps see only the target as `/`, with their own `/proc`, `/dev`,
     `/tmp`, `/run`, and a read-only `/sys`; "root" there is the unprivileged
     user outside. `chown` calls that cannot take effect are recorded by the
@@ -127,6 +129,11 @@ ignored.
 - **The host requirements check.** `version-check.sh` sees the host's files
   read-only (see "Trusted input"); it cannot change them or reach the
   network, but it can read what the user who runs alfs-next can read.
+- **Sockets outside `/run` and `/tmp`.** Host-cross-toolchain steps and
+  `version-check.sh` get an empty `/run` and `/tmp`, but a socket elsewhere
+  on the host that the user can reach, such as one in a home directory
+  (Docker Desktop's, or an agent configured there), still accepts their
+  connections: a read-only mount does not stop a connection.
 
 ### File tracking and removal
 

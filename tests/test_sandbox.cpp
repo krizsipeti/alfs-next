@@ -86,6 +86,17 @@ int main()
     result >> contents;
     require(contents == "isolated", "HostCrossUser rootfs write failed.");
 
+    // The host's /run holds the session bus, the systemd user manager, agent
+    // sockets, and container engines; connecting needs no write access to
+    // the mount. Only the directories leading to the rootfs may appear.
+    require(sandbox.run_in_context(alfs::core::ExecContext::HostCrossUser,
+                                   "shopt -s nullglob dotglob\n"
+                                   "for entry in /run/*; do\n"
+                                   "  case \"$LFS/\" in \"$entry\"/*) ;; *) exit 1 ;; esac\n"
+                                   "done",
+                                   {}, rootfs / "sources") == 0,
+            "HostCrossUser steps must not see the host's /run.");
+
     // wait4() reports the largest process of the sandbox tree: here bash holding 40 MB.
     require(sandbox.run_in_context(alfs::core::ExecContext::HostCrossUser,
                                    "x=$(head -c 40000000 /dev/zero | tr '\\0' a); "
@@ -466,6 +477,7 @@ int main(void)
         capture_bwrap_args(alfs::core::ExecContext::HostCrossUser, external_workdir);
     const size_t tmpfs_tmp_index = find_pair(external_workdir_args, "--tmpfs", "/tmp");
     const size_t tmpfs_shm_index = find_pair(external_workdir_args, "--tmpfs", "/dev/shm");
+    const size_t tmpfs_run_index = find_pair(external_workdir_args, "--tmpfs", "/run");
     const size_t workdir_bind_index = find_mount(
         external_workdir_args, "--bind", fs::absolute(external_workdir).lexically_normal().string(),
         fs::absolute(external_workdir).lexically_normal().string());
@@ -476,6 +488,10 @@ int main(void)
                 workdir_bind_index < rootfs_bind_index,
             "the /tmp and /dev/shm tmpfs and the outside working directory are mounted before the "
             "rootfs");
+    // A rootfs or working directory below /run (a disk mounted at /run/media)
+    // is bound after the empty /run, so it stays reachable.
+    require(tmpfs_run_index < workdir_bind_index && tmpfs_run_index < rootfs_bind_index,
+            "HostCrossUser mounts an empty /run before the working directory and the rootfs");
     const auto rootfs_workdir_args =
         capture_bwrap_args(alfs::core::ExecContext::HostCrossUser, rootfs / "sources");
     require(std::count(rootfs_workdir_args.begin(), rootfs_workdir_args.end(), "--bind") == 1,

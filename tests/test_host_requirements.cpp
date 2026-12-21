@@ -114,12 +114,20 @@ void test_sandbox()
         (home / "escaped").string() +
         "' 2>/dev/null || echo 'OK: host read-only'\n"
         "touch ./scratch && echo 'OK: workdir writable'\n"
-        "[ \"$(tail -n +3 /proc/net/dev | wc -l)\" -le 1 ] && echo 'OK: no network'\n";
+        "[ \"$(tail -n +3 /proc/net/dev | wc -l)\" -le 1 ] && echo 'OK: no network'\n"
+        // Host sockets (session bus, agents) live in /run: only the directories
+        // leading to the working directory may appear there.
+        "shopt -s nullglob dotglob\n"
+        "run_hidden=yes\n"
+        "for entry in /run/*; do\n"
+        "  case \"$PWD/\" in \"$entry\"/*) ;; *) run_hidden=no ;; esac\n"
+        "done\n"
+        "[ \"$run_hidden\" = yes ] && echo 'OK: host /run hidden'\n";
     const auto sandboxed =
         HostRequirements::run_script(script, alfs::runner::bubblewrap_program_path());
     require(sandboxed.passed, "the sandboxed script passes: " + sandboxed.output);
-    for (const char *line :
-         {"OK: host visible", "OK: host read-only", "OK: workdir writable", "OK: no network"})
+    for (const char *line : {"OK: host visible", "OK: host read-only", "OK: workdir writable",
+                             "OK: no network", "OK: host /run hidden"})
         require(sandboxed.output.find(line) != std::string::npos,
                 std::string(line) + " in: " + sandboxed.output);
     require(!std::filesystem::exists(home / "escaped"), "the script cannot write to the host");

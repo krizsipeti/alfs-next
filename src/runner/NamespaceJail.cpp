@@ -678,7 +678,8 @@ std::vector<std::string> NamespaceJail::namespace_arguments(core::ExecContext co
 /// @brief Executes commands inside a Bubblewrap namespace and captures their output.
 ///
 /// HostCrossUser mode provides writable temporary filesystems at /tmp and
-/// /dev/shm while preserving writable rootfs and external work directories.
+/// /dev/shm and an empty /run, which hides the sockets the host keeps there, while
+/// preserving writable rootfs and external work directories.
 /// ChrootRoot mode optionally preloads the prebuilt ownership recorder for rootless
 /// user namespaces. The exported LFS path is normalized without a trailing separator.
 /// The sandbox reads standard input from /dev/null, so commands that prompt get EOF.
@@ -717,8 +718,12 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     if (context == core::ExecContext::HostCrossUser)
     {
         args.insert(args.end(), {"--ro-bind", "/", "/"});
-        args.insert(args.end(),
-                    {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/dev/shm"});
+        // The host's /run holds the session bus (and through it the systemd
+        // user manager), the gpg and ssh agents, and container engines. A
+        // socket on a read-only mount still accepts connections, so /run is
+        // empty; a rootfs or working directory below it is bound again below.
+        args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs",
+                                 "/dev/shm", "--tmpfs", "/run"});
         if (!workdir.empty())
         {
             host_workdir = std::filesystem::absolute(workdir).lexically_normal();
