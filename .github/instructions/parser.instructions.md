@@ -1,5 +1,5 @@
 ---
-applyTo: "src/parser/**,include/alfs/parser/**,rules/**,src/core/PlaceholderRules.cpp,include/alfs/core/PlaceholderRules.hpp"
+applyTo: "src/parser/**,include/alfs/parser/**,rules/**,src/core/PlaceholderRules.cpp,include/alfs/core/PlaceholderRules.hpp,src/core/KernelVersion.cpp,include/alfs/core/KernelVersion.hpp,include/alfs/core/BookOverrides.hpp,src/cli/CommandSupport.cpp,src/cli/CommandSupport.hpp"
 ---
 # Parser, BookPolicy, and DependencyResolver Guidelines
 

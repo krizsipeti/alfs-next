@@ -6,17 +6,17 @@
  * ("CAP_SYS_ADMIN", "cap_sys_admin", or a number), taking the values from
  * the kernel headers, so no libcap is needed.
  */
-#include <sys/capability.h>
-
 #include <ctype.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <strings.h>
+#include <sys/capability.h>
 
 static const struct
 {
     const char *name;
     int value;
+    // NOLINTNEXTLINE(readability-identifier-naming): the C standard uses snake_case, not k.
 } alfs_capability_names[] = {
 #ifdef CAP_CHOWN
     {"cap_chown", CAP_CHOWN},
@@ -146,8 +146,6 @@ static const struct
 int cap_from_name(const char *name, cap_value_t *value)
 {
     char *end = NULL;
-    unsigned long number;
-    size_t index;
 
     if (name == NULL || value == NULL || *name == '\0')
     {
@@ -157,7 +155,7 @@ int cap_from_name(const char *name, cap_value_t *value)
     if (isdigit((unsigned char)*name))
     {
         errno = 0;
-        number = strtoul(name, &end, 0);
+        const unsigned long number = strtoul(name, &end, 0);
         if (errno != 0 || *end != '\0' || number > CAP_LAST_CAP)
         {
             errno = EINVAL;
@@ -166,7 +164,7 @@ int cap_from_name(const char *name, cap_value_t *value)
         *value = (cap_value_t)number;
         return 0;
     }
-    for (index = 0; index < sizeof(alfs_capability_names) / sizeof(alfs_capability_names[0]);
+    for (size_t index = 0; index < sizeof(alfs_capability_names) / sizeof(alfs_capability_names[0]);
          ++index)
     {
         if (strcasecmp(name, alfs_capability_names[index].name) == 0)

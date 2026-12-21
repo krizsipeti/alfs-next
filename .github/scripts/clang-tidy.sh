@@ -31,7 +31,7 @@ cd "$top"
 # Appended to the Checks of the .clang-tidy file that applies to each source.
 advisory='-readability-function-size'
 
-all_sources() { git ls-files 'src/*.cpp' 'src/*.c' 'tests/*.cpp'; }
+all_sources() { git ls-files 'src/*.cpp' 'src/*.c' 'tests/*.cpp' 'cmake/*.c'; }
 headers_re='\.(hpp|h)$'
 
 # Reads changed headers (paths relative to the top) on stdin and prints a
@@ -84,7 +84,7 @@ if [[ -n $reason ]]; then
     echo "Mode: all sources ($reason)."
     sources=$(all_sources)
 else
-    sources=$(grep -E '^(src/.*\.(cpp|c)|tests/.*\.cpp)$' <<<"$changed" || true)
+    sources=$(grep -E '^(src/.*\.(cpp|c)|tests/.*\.cpp|cmake/.*\.c)$' <<<"$changed" || true)
     headers=$(printf '%s\n%s\n' "$changed" "$deleted" | grep -E "$headers_re" | sort -u || true)
     if [[ -z $headers ]]; then
         echo "Mode: changed sources only (no header changed)."

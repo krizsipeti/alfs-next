@@ -26,6 +26,9 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # The default of 5 would hold back the 11 submodules; let one weekly run
+    # propose all of them.
+    open-pull-requests-limit: 11
     commit-message:
       prefix: third_party
     ignore:

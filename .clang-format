@@ -1,5 +1,5 @@
 # alfs-next code style (C++20 and the C17 preload shims).
-# Run: clang-format -i <files>   (clang-format 17 or newer)
+# Run: clang-format -i <files>   (clang-format 21, the version CI enforces)
 ---
 Language: Cpp
 BasedOnStyle: LLVM

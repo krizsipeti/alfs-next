@@ -21,8 +21,11 @@ on:
 permissions:
   contents: read
 
+# Push and pull_request runs cancel a superseded run of the same ref. The
+# weekly schedule and manual runs get their own group, so a push cannot
+# cancel the full-source clang-tidy run (and it cannot cancel a push's CI).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && 'change' || 'standalone' }}
   cancel-in-progress: true
 
 jobs:
@@ -36,12 +39,15 @@ jobs:
           # No job pushes; keep the token out of .git/config.
           persist-credentials: false
 
-      - name: Check the formatting of src/, include/, and tests/
-        # clang-format 21 is preinstalled on the runner image.
+      - name: Check the formatting of src/, include/, tests/, and cmake/
+        # clang-format 21 is preinstalled on the runner image. cmake/ holds the
+        # first-party C files of the bundled Bubblewrap (cap_from_name.c and
+        # its <sys/capability.h>), which no other job formats.
         run: |
           clang-format-21 --version
           git ls-files -z 'src/*.cpp' 'src/*.hpp' 'src/*.c' 'src/*.h' \
-            'include/*.hpp' 'include/*.h' 'tests/*.cpp' 'tests/*.hpp' |
+            'include/*.hpp' 'include/*.h' 'tests/*.cpp' 'tests/*.hpp' \
+            'cmake/*.c' 'cmake/*.h' |
             xargs -0 clang-format-21 --dry-run --Werror
 
   clang-tidy:
@@ -171,10 +177,15 @@ jobs:
       - name: Install build dependencies and test tools
         run: |
           sudo apt-get update
+          # e2fsprogs: the image tests (mkfs.ext4, debugfs); fdisk: partx for
+          # test_disk_image's optional cross-check; qemu-img: the optional qcow2
+          # tool doctor checks; xz-utils: tar -cJf fixture archives; git: the
+          # BookFetcher tests. Disk images never run sfdisk, mkfs.vfat, or
+          # mtools (see copilot-instructions.md), so they are not installed.
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build ${{ matrix.packages }} \
             libssl-dev libcurl4-openssl-dev libcrypt-dev \
-            e2fsprogs dosfstools mtools fdisk qemu-utils file xz-utils git
+            e2fsprogs fdisk qemu-utils xz-utils git
           ${{ matrix.cxx }} --version
 
       - name: Set up ccache
