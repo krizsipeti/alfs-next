@@ -5,9 +5,13 @@ the binding details are in [`.github/copilot-instructions.md`](.github/copilot-i
 and [`.github/instructions/`](.github/instructions/), which apply to human
 contributors as much as to coding assistants. GitHub Copilot reads them
 directly; Claude Code reads them through [`CLAUDE.md`](CLAUDE.md) and the links
-in `.claude/rules/` and `.claude/skills/`. Edit only the files under `.github/`
-and run `.github/scripts/check-agent-rules.py`, which CI runs too, to check
-that both assistants still see the same rules.
+in `.claude/rules/` and `.claude/skills/`; Codex, Cursor, and the other agents
+that follow the AGENTS.md standard read [`AGENTS.md`](AGENTS.md), a link to the
+same file, and the skill links in `.agents/skills/`. Edit only the files under
+`.github/` and run `.github/scripts/check-agent-rules.py`, which CI runs too, to
+check that every agent still sees the same rules. A service that loads no
+instruction file by itself, such as Arena's Agent Mode, needs to be told: start
+the task with "Read AGENTS.md first and follow it."
 
 ## Get the source and build
 
@@ -112,7 +116,9 @@ change does for the user, without a trailing period ("Keep deploy off mounted
 file systems and unmounted targets"); the body explains why, what was wrong
 before, and how it was tested, wrapped at about 72 columns. Keep each commit
 one logical change that builds and passes the tests. Pull requests go to
-`main`; CI must pass.
+`main`; CI must pass. A pull request says how the change was tested: the
+commands run with their results, and any check that could not run, with the
+reason.
 
 Security problems are not reported in public issues; see
 [SECURITY.md](SECURITY.md).

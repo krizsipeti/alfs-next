@@ -1,19 +1,37 @@
-# alfs-next – GitHub Copilot Project Instructions
+# alfs-next – Project Instructions for Coding Agents
 
 `alfs-next` is a C++20 command-line automation tool that resolves packages and dependencies from LFS, MLFS, BLFS, GLFS, and SLFS DocBook repositories into a content-addressed `build-plan/` directory, executes the plan inside isolated Bubblewrap (`bwrap`) namespaces, and packages the resulting root filesystem into `alfs-rootfs.tar.zst`.
 
+Every coding agent reads this file: GitHub Copilot as `.github/copilot-instructions.md`, most other agents as `AGENTS.md` (a link to it), and Claude Code through `CLAUDE.md` (section 4).
+
 ## 0. Essentials (the details follow below)
 - C++20 for GCC (and Clang) on Linux, warning-free under `-Wall -Wextra -Wpedantic`; C only for the `LD_PRELOAD` shims (C17). Never modify `third_party/`.
-- After every change: configure, build, and `ctest` (section 1); keep `clang-format` 21 and `.github/scripts/clang-tidy.sh` clean.
+- After every change: configure, build, and `ctest` (section 1; in a fresh clone or sandbox, set it up first as section 1 says); keep `clang-format` 21 and `.github/scripts/clang-tidy.sh` clean.
+- When you finish, report the verification commands you ran with their results (for `ctest`, its summary line) and every check you could not run and why, in your final message and in the pull request description; never report a check you did not run as passed.
 - Layers depend only downwards: `core` ← `parser` ← `runner` ← `tui`/`src/cli`; no library depends on `src/cli/`.
 - Every new or modified function, method, class, and non-trivial struct gets English Doxygen documentation.
 - The domain invariants of section 3 are never violated: offline sandboxed build steps, the execution contexts, a clean working directory for `version-check.sh`, the content-addressed plan and safe `--resume`, and a menu that runs commands only as child processes.
-- Area rules live in `.github/instructions/*.instructions.md` (applied by path), workflows in `.github/skills/`. Claude Code reads the same files through `CLAUDE.md` and the links in `.claude/` (section 4).
+- Area rules: before you change a file, read the rule file for its path (Copilot and Claude Code usually load it by path already):
+
+  | Paths | Rule file |
+  |---|---|
+  | `include/alfs/**/*`, `src/**/*.cpp`, `src/**/*.hpp`, `tests/**/*` | `.github/instructions/cpp-coding-standard.instructions.md` |
+  | `src/**/*.c`, `cmake/**/*.c`, `cmake/**/*.h` | `.github/instructions/c-coding-standard.instructions.md` |
+  | `src/parser/**/*`, `include/alfs/parser/**/*`, `rules/**/*`, `src/core/PlaceholderRules.cpp`, `include/alfs/core/PlaceholderRules.hpp`, `src/core/KernelVersion.cpp`, `include/alfs/core/KernelVersion.hpp`, `include/alfs/core/BookOverrides.hpp`, `src/cli/CommandSupport.cpp`, `src/cli/CommandSupport.hpp` | `.github/instructions/parser.instructions.md` |
+  | `src/runner/**/*`, `include/alfs/runner/**/*` | `.github/instructions/runner.instructions.md` |
+  | `src/tui/**/*`, `include/alfs/tui/**/*`, `src/core/Config*.cpp`, `src/core/ConfigDetail.hpp`, `include/alfs/core/Config.hpp`, `distro.example.toml` | `.github/instructions/tui-config.instructions.md` |
+  | `src/cli/**/*`, `src/main.cpp` | `.github/instructions/cli.instructions.md` |
+  | `tests/**/*` | `.github/instructions/tests.instructions.md` |
+- Workflows (Agent Skills, also linked from `.agents/skills/` and `.claude/skills/`): when a task matches one, open its `SKILL.md` and follow it.
+  - `.github/skills/add-config-option/SKILL.md`: a new `distro.toml` option, end to end through `DistroConfig`, `distro.example.toml`, the menu, and the tests.
+  - `.github/skills/break-dependency-cycle/SKILL.md`: a dependency cycle that `plan` reports, broken by a two-pass rule in `rules/cycle_breakers.toml`.
+  - `.github/skills/executor-sandbox/SKILL.md`: a build failing inside `NamespaceJail`, the chroot setup, the source archive lifecycle, or `--resume`.
 
 ## 1. Technology Stack, GCC, and Build System
 - **Compiler & Standard:** **GCC (`g++`, C++20 mode: `-std=c++20`)** on Linux. Do not use MSVC- or Clang-specific extensions (`#pragma comment`, `__declspec`, etc.); rely strictly on standard C++20 and POSIX APIs.
 - **Warnings & Code Quality:** All code must compile cleanly under **GCC with `-Wall -Wextra -Wpedantic`** without warnings. Avoid unused parameters, signed/unsigned comparison mismatches (`-Wsign-compare`), or missing return paths.
 - **Build System:** CMake 3.20+ (`cmake_minimum_required`; the presets in `CMakePresets.json` and `cmake --workflow` need 3.25+). **Never modify** vendored dependencies in `third_party/` (FTXUI, nlohmann/json, toml++, pugixml, CLI11, libarchive, zlib, bzip2, xz, zstd, bubblewrap); they are pinned git submodules built by CMake.
+- **Fresh Clone or Sandbox:** if `third_party/` is empty, run `git submodule update --init --recursive` (it needs network; the build and the tests do not). On Ubuntu, install what CI installs: `sudo apt-get install build-essential cmake ninja-build libssl-dev libcurl4-openssl-dev libcrypt-dev e2fsprogs qemu-utils xz-utils git` (GCC 13 or newer; `docs/installation.md` has the details). A cold build compiles about 560 files, the bundled libraries included: about 12 minutes with GCC on a 4-core GitHub runner (about 8 with Clang), while the tests take under a minute. So give the build a timeout of 20 minutes or more, or run it in the background, and pass a job count (`cmake --build build --parallel "$(nproc)"`): with the default Makefile generator, `--parallel` alone starts every compile job at once, dozens of compilers that can exhaust a small sandbox's memory. The sandbox tests need unprivileged user namespaces (`build/alfs-builder doctor` tells whether the host allows them); where a container forbids them, their checks print `[SKIP]` or CTest reports them as skipped, and `ctest --test-dir build -LE sandbox` runs the rest. That is the environment, not a bug: never weaken the Bubblewrap flags of section 3 or drop a check to make a test pass; report the skipped tests instead.
 - **Mandatory Verification Commands** after every code change:
   ```bash
   cmake -S . -B build -DCMAKE_CXX_COMPILER=g++
@@ -44,8 +62,14 @@ Each layer is its own static library (`alfs_core`, `alfs_parser`, `alfs_runner`,
    - `logs/build-state.json` (schema v8, `kBuildCheckpointVersion`; v7 is still read) tracks per-package and grouped-subpackage SHA-256 hashes, status, `run_tests` settings, and the measured time, disk delta, and peak memory (`peak_rss_kb`). Global `rootfs_dir`, `sources_dir`, `profile`, `target_arch`, and `init_system` must match to resume; changed packages and their transitive dependents rebuild by default unless `--no-cascade` is set.
 5. **Menu Runs Commands as Child Processes:** The menu never re-implements or calls a subcommand in-process. Its Commands tab builds the argument vector from the command's `CommandSpec` form and starts `alfs-builder --events fd:3 <command> ...` through `runner::JobRunner` (no shell, own process group, standard input from `/dev/null`); Stop sends `SIGINT` to the process group, then `SIGTERM` after the timeout. `build` is the one command started detached instead (`runner::start_detached`, its own session, `--events logs/events.jsonl`, output in `logs/build-output.log`) so that it survives the menu; the menu follows it only through that event file (`runner::BuildMonitor`) and controls it only with signals to its process group (`SIGINT` stop and `SIGTERM` force go to its process group; `SIGUSR1` stop after the package goes to the `alfs-builder` process only, so no package command sees it). Before a command that reads the menu's `distro.toml` runs, the menu's edits are applied and, if the file differs, the user chooses to save them or run with the file as it is; the menu never writes the file unasked ("Save as default" writes it only after listing the values and asking). The menu's own state (run history, run logs, saved form defaults) lives in `.alfs-menu/` next to that `distro.toml`, which `.gitignore` excludes. Event types and fields (`runner::EventStream`, docs/events.md "Machine-readable events") only grow: readers ignore unknown ones, and `kEventSchemaVersion` changes only for incompatible changes.
 
-## 4. Agent Rules for Copilot and Claude Code
-The rules have one source: the files under `.github/`. Copilot reads them directly; Claude Code reads `CLAUDE.md` (which imports this file), `.claude/rules/<name>.md` (links to `.github/instructions/<name>.instructions.md`, path-scoped by the `paths` list), and `.claude/skills/<name>` (links to `.github/skills/<name>`).
-- Edit only the files under `.github/`, never through a link. A new instruction file needs both `applyTo` (Copilot, comma-separated) and `paths` (Claude Code, a YAML list of the same globs, in the same order) plus its link in `.claude/rules/`; a new skill needs its link in `.claude/skills/`.
-- `.github/scripts/check-agent-rules.py` (run by CI) checks the links, the frontmatter, and that every repository path a rule names exists.
+## 4. Agent Rules for All Coding Agents
+The rules have one source: the files under `.github/`. Each agent reaches them from its own entry point:
+- GitHub Copilot reads `.github/copilot-instructions.md`, the files in `.github/instructions/` (by their `applyTo`), and `.github/skills/`.
+- Agents that follow the AGENTS.md standard (Codex, Cursor, Windsurf, Devin, Jules, Antigravity, and others) read `AGENTS.md`, a link to this file, find the skills through `.agents/skills/<name>` (links to `.github/skills/<name>`), and the area rules through the table of section 0.
+- Claude Code reads `CLAUDE.md` (which imports this file; because `CLAUDE.md` exists, Claude Code does not load `AGENTS.md` as well), `.claude/rules/<name>.md` (links to `.github/instructions/<name>.instructions.md`, path-scoped by the `paths` list), and `.claude/skills/<name>` (links to `.github/skills/<name>`; it does not read `.agents/skills/`).
+
+When you change the rules:
+- Edit only the files under `.github/`, never through a link. A new instruction file needs both `applyTo` (Copilot, comma-separated) and `paths` (Claude Code, a YAML list of the same globs, in the same order), its link in `.claude/rules/`, and its row in the table of section 0; a new skill needs its links in `.agents/skills/` and `.claude/skills/` and its entry in the workflow list of section 0.
+- Add no copy of the rules for a single tool (`GEMINI.md`, `.cursorrules`, `.cursor/rules/`, `.windsurfrules`, `.clinerules`, and the like): those tools read `AGENTS.md`, and copies drift apart. Add no `AGENTS.md` below the repository root either: in some agents the nearest one takes precedence over this file.
+- `.github/scripts/check-agent-rules.py` (run by CI; run it after changing any of these files) checks the links, the frontmatter, the table and the workflow list of section 0, and that every repository path a rule names exists.
 - Keep each file short and its essentials first: long instruction files may have instructions overlooked. Catalogs and background belong in `docs/` (for example the test catalog, `docs/tests.md`).

@@ -1,6 +1,6 @@
 # Builds alfs-next and runs the CTest suite on every push to main and every
 # pull request, checks the formatting, lints the workflows (actionlint, zizmor),
-# checks that Copilot and Claude Code read the same agent rules
+# checks that every coding agent reads the same agent rules
 # (.github/scripts/check-agent-rules.py), and runs the clang-tidy profile (all of
 # .clang-tidy but the advisory function-size check) on the changed sources (on
 # all of them weekly and when started by hand). The tests start real sandboxes
