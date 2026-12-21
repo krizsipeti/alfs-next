@@ -500,9 +500,12 @@ int main()
     pkg_a.book = alfs::core::BookSource::LFS;
     pkg_a.context = alfs::core::ExecContext::ChrootRoot;
     pkg_a.buildable = true;
+    pkg_a.version = "1.0";
+    // A first install gets no reinstall variables (see the same-version rebuild below).
     pkg_a.steps = {alfs::core::BuildStep{
         .role = alfs::core::CommandRole::Install,
-        .commands = {"echo v1 > /usr/bin/v1-only && echo common-a > /usr/bin/common"},
+        .commands = {"[[ -z ${PIP_FORCE_REINSTALL+set} ]]",
+                     "echo v1 > /usr/bin/v1-only && echo common-a > /usr/bin/common"},
         .allow_failure = false,
         .resume_unit = {}}};
 
@@ -533,6 +536,7 @@ int main()
     require(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"),
             "the first version installs the common file");
 
+    pkg_a.version = "2.0";
     pkg_a.steps = {alfs::core::BuildStep{
         .role = alfs::core::CommandRole::Install,
         .commands = {"echo v2 > /usr/bin/v2-only && echo common-a > /usr/bin/common"},
@@ -633,6 +637,85 @@ int main()
                 "a file the reinstall copied with its old time is not preexisting");
         require(find_entry(reinstalled, "/usr/bin/common") != nullptr,
                 "the reinstall records the common file");
+    }
+
+    // A same-version rebuild whose installer leaves files in place (CMake's
+    // "Up-to-date", pip's "Requirement already satisfied", a configuration
+    // file installed only when missing) keeps them, on disk and in its
+    // manifest, and its installers are told to write every file.
+    fs::create_directories(rebuild_rootfs / "var" / "lib" / "pkg-a");
+    pkg_a.steps = {alfs::core::BuildStep{
+        .role = alfs::core::CommandRole::Install,
+        .commands =
+            {"[[ $CMAKE_INSTALL_ALWAYS$EU_INSTALL_ALWAYS_COPY == 11 ]]",
+             "[[ $PIP_FORCE_REINSTALL$PIP_NO_DEPS == 11 ]]",
+             "[[ \"$(< /usr/bin/common)\" == common-a ]] || echo common-a > /usr/bin/common",
+             "[[ -e /etc/pkg-a.conf ]] || echo conf > /etc/pkg-a.conf",
+             "[[ -e /var/lib/pkg-a/seed ]] || echo seed > /var/lib/pkg-a/seed",
+             "echo old > /var/lib/pkg-a/old-state && echo extra > /usr/bin/v2-extra",
+             "echo v2 > /usr/bin/v2-only"},
+        .allow_failure = false,
+        .resume_unit = {}}};
+    alfs::core::BuildPlan plan_a5;
+    init_test_plan(plan_a5);
+    plan_a5.nodes[pkg_a.node_id] = pkg_a;
+    plan_a5.execution_order = {pkg_a.node_id};
+    if (!Executor(rebuild_opts).execute_plan(plan_a5))
+        throw std::runtime_error("plan_a5 execution failed");
+    require(fs::exists(rebuild_rootfs / "usr" / "bin" / "common"),
+            "a same-version rebuild keeps a file its installer left in place");
+    {
+        const PackageManifest same_version =
+            load_package_manifest(package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
+        require(find_entry(same_version, "/usr/bin/common") != nullptr,
+                "the kept file stays in the rebuild's manifest");
+        require(find_entry(same_version, "/etc/pkg-a.conf") != nullptr &&
+                    find_entry(same_version, "/var/lib/pkg-a/seed") != nullptr,
+                "the files the rebuild created are recorded");
+        const std::ifstream log_file(rebuild_logs / "packages" / "lfs-pkg-a.log");
+        std::ostringstream log_text;
+        log_text << log_file.rdbuf();
+        const std::string log = log_text.str();
+        require(log.find("kept from the previous install") != std::string::npos &&
+                    log.find("/usr/bin/common") != std::string::npos,
+                "the package log lists the kept file: " + log);
+    }
+
+    // A new version drops the files it did not write, except configuration
+    // and state below /etc and /var, which installers create only when
+    // missing; an entry that is gone is not kept. (The `files` and `owner`
+    // checks below expect /usr/bin/v2-only and /usr/bin/common afterwards.)
+    pkg_a.version = "2.1";
+    pkg_a.steps = {alfs::core::BuildStep{
+        .role = alfs::core::CommandRole::Install,
+        .commands = {"[[ -e /etc/pkg-a.conf ]] || echo conf > /etc/pkg-a.conf",
+                     "[[ -e /var/lib/pkg-a/seed ]] || echo seed > /var/lib/pkg-a/seed",
+                     "rm /var/lib/pkg-a/old-state",
+                     "echo common-a > /usr/bin/common && echo v2 > /usr/bin/v2-only"},
+        .allow_failure = false,
+        .resume_unit = {}}};
+    alfs::core::BuildPlan plan_a6;
+    init_test_plan(plan_a6);
+    plan_a6.nodes[pkg_a.node_id] = pkg_a;
+    plan_a6.execution_order = {pkg_a.node_id};
+    if (!Executor(rebuild_opts).execute_plan(plan_a6))
+        throw std::runtime_error("plan_a6 execution failed");
+    require(!fs::exists(rebuild_rootfs / "usr" / "bin" / "v2-extra"),
+            "a new version removes a file it no longer installs");
+    require(fs::exists(rebuild_rootfs / "etc" / "pkg-a.conf") &&
+                fs::exists(rebuild_rootfs / "var" / "lib" / "pkg-a" / "seed"),
+            "a new version keeps configuration and state it did not write again");
+    {
+        const PackageManifest new_version =
+            load_package_manifest(package_manifest_path(rebuild_rootfs, "lfs:pkg-a"));
+        require(find_entry(new_version, "/etc/pkg-a.conf") != nullptr &&
+                    find_entry(new_version, "/var/lib/pkg-a/seed") != nullptr,
+                "the kept configuration and state stay in the manifest");
+        require(find_entry(new_version, "/var/lib/pkg-a/old-state") == nullptr,
+                "a file the new version deleted is not kept in the manifest");
+        require(find_entry(new_version, "/usr/bin/v2-extra") == nullptr &&
+                    find_entry(new_version, "/usr/bin/v2-only") != nullptr,
+                "the manifest lists the new version's files only");
     }
 
     alfs::core::PackageNode pkg_b;

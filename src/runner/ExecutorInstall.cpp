@@ -2,6 +2,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/JsonValues.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/core/SafeFile.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
@@ -11,6 +12,7 @@
 #include "alfs/runner/BuildTreeKeeper.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/HostResources.hpp"
+#include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
 #include "alfs/runner/PackageExporter.hpp"
@@ -39,6 +41,9 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #include "ExecutorDetail.hpp"
 
@@ -118,25 +123,125 @@ private:
     bool keep_ = false;
 };
 
-/// @brief Removes what a rebuilt package's previous install had but the new one lacks.
+/// @brief Makes the installers of a rebuild write every file, as a first install does.
+///
+/// @details Without these variables CMake skips "Up-to-date" files,
+/// ExtUtils::Install identical ones, and pip a module that is installed
+/// already ("Requirement already satisfied"), even an older version. Such a
+/// file is missing from the rebuild's manifest. pip gets `--no-deps` with
+/// `--force-reinstall`, as the books advise for reinstalling a module: they
+/// install each module from its own wheel with `--no-index`, so a forced
+/// reinstall of its dependencies would not find them. Values the package
+/// sets itself win.
+///
+/// @param env Package environment; receives the variables.
+/// @throws std::bad_alloc If a variable cannot be stored.
+void set_reinstall_environment(std::map<std::string, std::string> &env)
+{
+    for (const char *name :
+         {"CMAKE_INSTALL_ALWAYS", "EU_INSTALL_ALWAYS_COPY", "PIP_FORCE_REINSTALL", "PIP_NO_DEPS"})
+        env.try_emplace(name, "1");
+}
+
+/// @brief Tells whether a rebuild installs another version than the installed one.
+///
+/// @details Both versions come from infer_node_version(), as the database
+/// records them. A version that is not known counts as unchanged, which
+/// keeps files.
+///
+/// @param database Installed-package database as read when the run started.
+/// @param node Package being rebuilt.
+/// @return True only when the database records the package with a known
+///     version and the node has another known one.
+/// @throws std::bad_alloc If memory runs out.
+bool installs_other_version(const InstalledDatabase &database, const core::PackageNode &node)
+{
+    const auto record = database.packages.find(node.node_id);
+    if (record == database.packages.end() || record->second.version.empty())
+        return false;
+    const std::string version = infer_node_version(node);
+    return !version.empty() && version != record->second.version;
+}
+
+/// @brief Tells whether a rebuild keeps a file of its previous install that it did not write.
+///
+/// @details Installers leave files alone that are in place already: CMake
+/// and ExtUtils::Install skip unchanged ones, pip a whole installed module,
+/// and many packages install a configuration file only when it is missing
+/// (OpenSSH's `sshd_config`, sudo's `sudoers`) or create state only once
+/// (`dbus-uuidgen --ensure`). Removing such a file would break the package.
+/// A rebuild of the same version therefore keeps every file it did not
+/// write; a new version drops them, except below `/etc` and `/var` (dpkg
+/// keeps obsolete configuration files the same way).
+///
+/// @param path In-root path of the previous manifest's entry.
+/// @param version_changed Whether the rebuild installs another version.
+/// @return True when the entry stays, on disk and in the new manifest.
+/// @throws None.
+bool keeps_unwritten_entry(const std::string &path, bool version_changed)
+{
+    return !version_changed || core::is_same_or_below(path, "/etc") ||
+           core::is_same_or_below(path, "/var");
+}
+
+/// @brief Tells whether a manifest path still exists in the target.
+///
+/// @details The parent is resolved inside the target, as the chroot would
+/// resolve it, and the entry itself is not followed, so a link a package
+/// planted never leads the lookup onto the host.
+///
+/// @param rootfs Target root filesystem.
+/// @param path In-root path of a manifest entry.
+/// @return True when an entry of any type exists at @p path.
+/// @throws std::runtime_error If a directory on the way cannot be looked up,
+///     as uninstall_package_manifest() would fail on it (one that is no
+///     longer a directory included).
+bool present_in_target(const std::filesystem::path &rootfs, const std::string &path)
+{
+    const std::filesystem::path relative = core::normal_path(path).relative_path();
+    if (relative.empty() || *relative.begin() == "..")
+        return false;
+    const core::FileDescriptor parent =
+        core::open_directory_in_root(rootfs, relative.parent_path(), false);
+    struct stat info{};
+    return parent &&
+           ::fstatat(parent.get(), relative.filename().c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0;
+}
+
+/// @brief What replacing a rebuilt package's previous install did.
+struct ReplacedInstall
+{
+    /// @brief Number of entries of the previous install removed from the target.
+    std::size_t removed = 0;
+    /// @brief In-root paths of the previous install kept although the rebuild did not write them.
+    std::vector<std::string> kept;
+};
+
+/// @brief Replaces a rebuilt package's previous install by its new one.
 ///
 /// @details Runs after the new version is installed and its manifest is
 /// computed, so a failed rebuild leaves the old version in place and a
 /// rebuild of a tool the build itself needs (bash, make, gcc on a live
 /// system) keeps working. Entries the new install wrote again keep the old
 /// manifest's `preexisting` flag: the old files were the package's own, not
-/// another package's. Paths of the new install and of other packages are
-/// never removed.
+/// another package's. An entry the new install did not write either stays
+/// (keeps_unwritten_entry(); it is added to @p fresh while it still exists)
+/// or is removed. Paths of the new install and of other packages are never
+/// removed.
 ///
 /// @param rootfs Target root filesystem.
 /// @param log_dir Build log directory holding legacy manifests.
 /// @param replaced Manifest of the previous install.
-/// @param fresh Manifest of the new install; its `preexisting` flags are corrected.
-/// @return Number of entries removed.
-/// @throws std::runtime_error If a manifest cannot be read or a file cannot be removed.
-std::size_t remove_replaced_files(const std::filesystem::path &rootfs,
-                                  const std::filesystem::path &log_dir,
-                                  const PackageManifest &replaced, PackageManifest &fresh)
+/// @param fresh Manifest of the new install; its `preexisting` flags are
+///     corrected and the kept entries added.
+/// @param version_changed Whether the rebuild installs another version.
+/// @return The number of removed entries and the kept paths.
+/// @throws std::runtime_error If a manifest cannot be read or a file cannot
+///     be looked up or removed.
+ReplacedInstall replace_previous_install(const std::filesystem::path &rootfs,
+                                         const std::filesystem::path &log_dir,
+                                         const PackageManifest &replaced, PackageManifest &fresh,
+                                         bool version_changed)
 {
     std::map<std::string, const TrackedFile *> old_entries;
     for (const TrackedFile &tracked : replaced.files)
@@ -158,16 +263,50 @@ std::size_t remove_replaced_files(const std::filesystem::path &rootfs,
             protected_paths.insert(tracked.path);
     }
 
+    ReplacedInstall result;
     PackageManifest obsolete;
     obsolete.node_id = replaced.node_id;
     obsolete.node_hash = replaced.node_hash;
     for (const TrackedFile &tracked : replaced.files)
     {
-        if (!protected_paths.contains(tracked.path))
+        if (protected_paths.contains(tracked.path))
+            continue;
+        if (!keeps_unwritten_entry(tracked.path, version_changed))
+        {
             obsolete.files.push_back(tracked);
+        }
+        else if (present_in_target(rootfs, tracked.path))
+        {
+            fresh.files.push_back(tracked);
+            result.kept.push_back(tracked.path);
+        }
     }
-    return obsolete.files.empty() ? 0
-                                  : uninstall_package_manifest(obsolete, rootfs, protected_paths);
+    if (!result.kept.empty())
+        std::ranges::sort(fresh.files, {}, &TrackedFile::path);
+    if (!obsolete.files.empty())
+        result.removed = uninstall_package_manifest(obsolete, rootfs, protected_paths);
+    return result;
+}
+
+/// @brief Reports the files a rebuild kept from its previous install.
+///
+/// @param node_id Rebuilt package.
+/// @param kept In-root paths of the kept entries; nothing is reported when empty.
+/// @param package_log_path Package log that receives the list.
+/// @throws None (a log that cannot be opened only loses the list).
+void report_kept_files(const std::string &node_id, const std::vector<std::string> &kept,
+                       const std::filesystem::path &package_log_path)
+{
+    if (kept.empty())
+        return;
+    std::cout << "[KEEP]  " << node_id << ": kept " << kept.size()
+              << (kept.size() == 1 ? " file" : " files")
+              << " of the previous install that the rebuild did not write again"
+              << " (listed in its log)\n";
+    std::ofstream log(package_log_path, std::ios::app);
+    log << "alfs-next: kept from the previous install (not written again by this one):\n";
+    for (const std::string &path : kept)
+        log << "  " << path << '\n';
 }
 
 /// @brief Warns about files of a new manifest that another package installed before.
@@ -261,7 +400,7 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     const std::filesystem::path previous_manifest_path =
         find_package_manifest(opts_.rootfs_dir, opts_.log_dir, node.node_id);
     // A full rebuild replaces the previous install: its files stay in place
-    // until the new version is installed (see remove_replaced_files).
+    // until the new version is installed (see replace_previous_install).
     std::optional<PackageManifest> replaced_manifest;
     if ((!run.has_resume_units || run.first_invalid_step == 0) && !previous_manifest_path.empty())
     {
@@ -304,6 +443,10 @@ bool Executor::PlanRun::install_node(NodeRun &run)
         persist_node_state(run);
         return false;
     }
+    // Installers that skip files already in place would leave them out of
+    // the rebuild's manifest.
+    if (replaced_manifest)
+        set_reinstall_environment(run.env);
 
     const bool persist_environment = run.has_resume_units && node.steps.size() > 1;
     std::optional<ScopedEnvStateFile> env_state_cleanup_guard;
@@ -335,18 +478,20 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     }
     if (manifest)
     {
-        std::size_t replaced_removed = 0;
+        ReplacedInstall replaced;
         if (replaced_manifest)
         {
-            replaced_removed = remove_replaced_files(opts_.rootfs_dir, opts_.log_dir,
-                                                     *replaced_manifest, *manifest);
+            replaced = replace_previous_install(opts_.rootfs_dir, opts_.log_dir, *replaced_manifest,
+                                                *manifest,
+                                                installs_other_version(installed_database_, node));
         }
         store_manifest(run, *manifest, previous_manifest_path);
-        if (replaced_removed > 0)
+        if (replaced.removed > 0)
         {
-            std::cout << "[CLEAN] Removed " << replaced_removed << " files the previous install of "
+            std::cout << "[CLEAN] Removed " << replaced.removed << " files the previous install of "
                       << node.node_id << " had and this one does not\n";
         }
+        report_kept_files(node.node_id, replaced.kept, run.package_log_path);
         // The manifest is saved; the journal is no longer needed.
         if (run.overlay_staging)
         {

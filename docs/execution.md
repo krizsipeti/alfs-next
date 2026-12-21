@@ -372,12 +372,20 @@ the installed files are found:
 
 A full `[REBUILD]` keeps the previous install in place while the new version
 builds, so rebuilding a tool the build itself uses (bash, make, gcc on a live
-system) works, and a failed rebuild leaves the old version installed. Once the
-new version is installed, files the previous manifest lists but the new one
-does not are removed (preserving paths still owned by other packages). With
-file tracking off, files of the previous install are kept. `[WARN] File
-conflict` diagnostics are emitted to `stderr` if a package overwrites a file
-tracked by another package:
+system) works, and a failed rebuild leaves the old version installed. Its
+commands get `CMAKE_INSTALL_ALWAYS=1`, `EU_INSTALL_ALWAYS_COPY=1`,
+`PIP_FORCE_REINSTALL=1`, and `PIP_NO_DEPS=1` (unless the package sets them),
+so CMake, Perl's ExtUtils::Install, and pip write every file again instead of
+skipping the ones already in place. Once the new version is installed, files
+the previous manifest lists but the new one does not are removed (preserving
+paths still owned by other packages), except files the rebuild left alone:
+with the same version all of them are kept, with a new one those below `/etc`
+and `/var`, where packages install configuration only when it is missing
+(OpenSSH's `sshd_config`, sudo's `sudoers`) or create state once (the D-Bus
+machine ID). Kept files stay in the new manifest, and the package log lists
+them (`[KEEP]`). With file tracking off, files of the previous install are
+kept. `[WARN] File conflict` diagnostics are emitted to `stderr` if a package
+overwrites a file tracked by another package:
 
 ```sh
 ./build/alfs-builder files <node_id> --rootfs /mnt/lfs [--json]
