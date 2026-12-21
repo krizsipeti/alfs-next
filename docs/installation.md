@@ -144,8 +144,12 @@ The archive libraries are pinned submodules under `third_party/`:
 `libarchive` (v3.8.11), `zlib` (v1.4), `bzip2` (bzip2-1.0.8, from
 sourceware.org; it ships only a Makefile, so `cmake/bzip2/CMakeLists.txt`
 builds its library), `xz` (v5.8.5), and `zstd` (v1.6.0).
-When updating one, check its release notes and keep the versions in this
-README and in `cmake/BundledArchive.cmake` in sync.
+Every submodule is pinned to an upstream release tag. Each Monday the
+`submodule-releases` workflow looks for newer release tags and opens one pull
+request per new release, which moves the submodule to the tag and updates the
+versions on this page; check the release notes for build changes before
+merging it. `.github/scripts/submodule-releases.py` without options lists the
+pinned and the newest releases locally.
 
 Bubblewrap is a pinned submodule too: `third_party/bubblewrap` (v0.13.1,
 https://github.com/containers/bubblewrap). `cmake/Bubblewrap.cmake` builds it

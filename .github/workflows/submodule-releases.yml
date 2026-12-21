@@ -1,0 +1,48 @@
+# Weekly check of the third_party/ submodules against their upstream release
+# tags (.github/scripts/submodule-releases.py). For each new release it opens
+# one pull request that pins the submodule to the release tag's commit and
+# updates the versions in docs/installation.md, then starts CI on its branch
+# (a pull request opened with GITHUB_TOKEN starts no workflow by itself). A
+# release whose pull request exists or was closed is not proposed again.
+# Dependabot (.github/dependabot.yml) covers only the pinned actions: it would
+# move a submodule to the newest commit of a branch, not to a release.
+#
+# Needs the repository setting "Allow GitHub Actions to create and approve
+# pull requests" (Settings > Actions > General > Workflow permissions).
+name: Submodule releases
+
+on:
+  schedule:
+    # Mondays 04:41 UTC, after the weekly CI clang-tidy run.
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  releases:
+    name: new release tags
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      # Create the branch and its commit through the API.
+      contents: write
+      # Open the pull request and set its labels.
+      pull-requests: write
+      # Start CI on the new branch (workflow_dispatch).
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Commits are made through the API; git itself never pushes.
+          persist-credentials: false
+
+      - name: Open pull requests for new release tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.ref_name }}
+        run: .github/scripts/submodule-releases.py --open-prs

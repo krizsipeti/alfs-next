@@ -1,11 +1,10 @@
-# Weekly update pull requests for the pinned GitHub Actions (ci.yml pins each
-# to a commit with its tag as a comment, which Dependabot keeps in step) and
-# for the vendored git submodules under third_party/.
+# Weekly update pull requests for the pinned GitHub Actions: ci.yml and
+# submodule-releases.yml pin each to a commit with its tag as a comment, which
+# Dependabot keeps in step.
 #
-# Dependabot moves a submodule to the newest commit of its default branch, not
-# to a release tag: treat such a pull request as a notice, and pin the
-# submodule to the matching release tag by hand when taking the update.
-# bzip2 is not checked (see below).
+# The third_party/ submodules are not Dependabot's: it would move them to the
+# newest commit of a branch, not to a release tag. The weekly
+# .github/workflows/submodule-releases.yml proposes their new releases instead.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -22,22 +21,3 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
-
-  # One pull request per submodule: Dependabot's grouped submodule update
-  # commits the first submodule and then fails on an empty commit for the next.
-  - package-ecosystem: gitsubmodule
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-    # The default of 5 would hold back some of the 10 checked submodules (11
-    # without bzip2); let one weekly run propose all of them.
-    open-pull-requests-limit: 10
-    cooldown:
-      default-days: 7
-    commit-message:
-      prefix: third_party
-    ignore:
-      # sourceware.org answers Dependabot's clone with HTTP 403; follow bzip2
-      # releases (https://sourceware.org/bzip2/) by hand.
-      - dependency-name: third_party/bzip2

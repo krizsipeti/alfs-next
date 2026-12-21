@@ -22,7 +22,7 @@ if(NOT EXISTS ${ALFS_BWRAP_SOURCE_DIR}/bubblewrap.c)
         "system bwrap.")
 endif()
 
-# Version from upstream's meson.build ("version : '0.13.1'").
+# Version from upstream's meson.build (a line "version : 'X.Y.Z'").
 file(STRINGS ${ALFS_BWRAP_SOURCE_DIR}/meson.build ALFS_BWRAP_VERSION_LINE
      REGEX "^[ \t]*version[ \t]*:[ \t]*'[0-9.]+'" LIMIT_COUNT 1)
 string(REGEX MATCH "[0-9]+(\\.[0-9]+)+" ALFS_BWRAP_VERSION "${ALFS_BWRAP_VERSION_LINE}")
