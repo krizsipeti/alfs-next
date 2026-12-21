@@ -4,7 +4,7 @@ description: Add a new configuration option end-to-end across DistroConfig, dist
 ---
 # Adding a New Configuration Option (End-to-End)
 
-Use this workflow when introducing a new setting to any section of `distro.toml` (`[distro]`, `[books]`, `[dependencies]`, `[build]`, `[system]`, `[selection]`, `[image]`, `[mirrors]`, or `[replaceables]`). Follow `.github/instructions/tui-config.instructions.md` for the section-specific rules.
+Use this workflow when introducing a new setting to any section of `distro.toml` (`[distro]`, `[books]`, `[dependencies]`, `[build]`, `[system]`, `[selection]`, `[image]`, `[mirrors]`, `[firmware]`, or `[replaceables]`). Follow `.github/instructions/tui-config.instructions.md` for the section-specific rules.
 
 ## Steps
 

@@ -1,4 +1,5 @@
-# alfs-next static analysis profile (clang-tidy 19 or newer).
+# alfs-next static analysis profile (clang-tidy 21, the version CI enforces;
+# older versions may report differently).
 # Run: clang-tidy -p build <files>   (needs CMAKE_EXPORT_COMPILE_COMMANDS=ON)
 #
 # Checks turned off, and why (YAML comments cannot go inside the list below:

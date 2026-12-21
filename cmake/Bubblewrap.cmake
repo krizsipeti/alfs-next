@@ -53,6 +53,10 @@ target_include_directories(alfs_bwrap PRIVATE
 target_compile_definitions(alfs_bwrap PRIVATE _GNU_SOURCE)
 # Upstream builds with warning_level=2; keep its sources quiet otherwise.
 target_compile_options(alfs_bwrap PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+# cap_from_name.c is ours, not vendored: hold it to the project's own warning
+# flags, -Werror among them when ALFS_WARNINGS_AS_ERRORS is ON (CI).
+set_source_files_properties(${PROJECT_SOURCE_DIR}/cmake/bubblewrap/cap_from_name.c
+    PROPERTIES COMPILE_OPTIONS "${ALFS_WARNING_FLAGS}")
 
 install(TARGETS alfs_bwrap
         RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next

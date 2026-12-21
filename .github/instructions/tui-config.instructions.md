@@ -1,7 +1,22 @@
 ---
-applyTo: "src/tui/**,include/alfs/tui/**,src/core/Config*.cpp,src/core/ConfigDetail.hpp,include/alfs/core/Config.hpp,distro.example.toml"
+applyTo: "src/tui/**/*,include/alfs/tui/**/*,src/core/Config*.cpp,src/core/ConfigDetail.hpp,include/alfs/core/Config.hpp,distro.example.toml"
+paths:
+  - "src/tui/**/*"
+  - "include/alfs/tui/**/*"
+  - "src/core/Config*.cpp"
+  - "src/core/ConfigDetail.hpp"
+  - "include/alfs/core/Config.hpp"
+  - "distro.example.toml"
 ---
 # DistroConfig and FTXUI ConfigMenu Guidelines
+
+## Essentials (the details follow below)
+- **A new option is end to end:** `DistroConfig` (load, `to_toml`), `distro.example.toml`, `known_config_keys()`, the `ConfigMenu::Session` page with validation and copying in `ConfigMenuSave.cpp`, and tests (see the `add-config-option` skill). `[mirrors]` is never a TUI field; `[selection]` and `[replaceables]` have their own pages.
+- **Values:** every scalar goes through `read_value`, which throws for a mistyped value; never fall back silently. Save only through `core::write_file_atomically`, mode 0600 when secrets are present. Never commit `distro.toml`.
+- **UI:** settings rows are `ValueSetting` value rows, never an inline `Input`. Logic lives in FTXUI-free, tested headers (`PackageBrowserState`, `CommandForm`, `ReportViews`, ...); `ConfigMenu*.cpp` only render and route input. Keep the Midnight Commander palette.
+- **Commands tab:** every form comes from a `core::CommandSpec` of the catalog, never a hand-written form. Commands run as child processes through `runner::JobRunner` (`build` detached and followed through its event file); the menu reads events, never the commands' text output.
+
+## Details
 
 - **End-to-End Synchronization:** Whenever adding or modifying a configuration option, update all of the following together:
   1. `core::DistroConfig` (`include/alfs/core/Config.hpp`, `src/core/Config.cpp` for loading, and `src/core/ConfigSave.cpp` for `to_toml`/`save_to_file`) with English Doxygen comments.

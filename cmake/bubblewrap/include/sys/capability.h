@@ -12,6 +12,9 @@
 
 #include <linux/capability.h>
 
+/* The conventional system-header layout: clang-format's Allman style would
+   break `extern "C" {` and indent the declarations it wraps. */
+// clang-format off
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -28,5 +31,6 @@ int cap_from_name(const char *name, cap_value_t *value);
 #ifdef __cplusplus
 }
 #endif
+// clang-format on
 
 #endif

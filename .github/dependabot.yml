@@ -13,6 +13,10 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # A release is proposed only after a week, so a compromised or withdrawn
+    # one is usually caught upstream before it reaches CI.
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: ci
     groups:
@@ -26,6 +30,11 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # The default of 5 would hold back some of the 10 checked submodules (11
+    # without bzip2); let one weekly run propose all of them.
+    open-pull-requests-limit: 10
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: third_party
     ignore:

@@ -1,0 +1,1 @@
+../../.github/instructions/cli.instructions.md

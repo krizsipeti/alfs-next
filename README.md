@@ -104,6 +104,7 @@ Settings -> Users & Passwords in the menu. `./build/alfs-builder --help` and
 | [Inspect, add, and remove installed packages](docs/packages.md) | `installed`, `files`, `owner`, `add`, `remove`, staged versus live targets, `deploy` |
 | [Machine-readable events](docs/events.md) | The `--events` JSON-lines format |
 | [Offline optional dependency handling](docs/offline-builds.md) | Meson/CMake offline flags, `build --offline` enforcement, make-ca, cycle-breaker and optional-flag rules |
+| [Test catalog](docs/tests.md) | Which test file covers what |
 | [Security](SECURITY.md) | Threat model and how to report a vulnerability |
 | [Contributing](CONTRIBUTING.md) | Development workflow, coding standards, tests |
 

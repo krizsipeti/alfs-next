@@ -1,5 +1,7 @@
 # Builds alfs-next and runs the CTest suite on every push to main and every
-# pull request, checks the formatting, and runs the clang-tidy profile (all of
+# pull request, checks the formatting, lints the workflows (actionlint, zizmor),
+# checks that Copilot and Claude Code read the same agent rules
+# (.github/scripts/check-agent-rules.py), and runs the clang-tidy profile (all of
 # .clang-tidy but the advisory function-size check) on the changed sources (on
 # all of them weekly and when started by hand). The tests start real sandboxes
 # (the bundled bwrap in unprivileged user namespaces) and build disk images, so
@@ -21,9 +23,12 @@ on:
 permissions:
   contents: read
 
+# A pull request cancels its superseded runs. Every push to main finishes, so
+# each commit there keeps its own result. The weekly schedule and manual runs
+# get their own group, so a push cannot cancel the full-source clang-tidy run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && 'change' || 'standalone' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   format:
@@ -36,13 +41,52 @@ jobs:
           # No job pushes; keep the token out of .git/config.
           persist-credentials: false
 
-      - name: Check the formatting of src/, include/, and tests/
-        # clang-format 21 is preinstalled on the runner image.
+      - name: Check the formatting of src/, include/, tests/, and cmake/
+        # clang-format 21 is preinstalled on the runner image. cmake/ holds the
+        # first-party C files of the bundled Bubblewrap (cap_from_name.c and
+        # its <sys/capability.h>), which no other job formats.
         run: |
           clang-format-21 --version
           git ls-files -z 'src/*.cpp' 'src/*.hpp' 'src/*.c' 'src/*.h' \
-            'include/*.hpp' 'include/*.h' 'tests/*.cpp' 'tests/*.hpp' |
+            'include/*.hpp' 'include/*.h' 'tests/*.cpp' 'tests/*.hpp' \
+            'cmake/*.c' 'cmake/*.h' |
             xargs -0 clang-format-21 --dry-run --Werror
+
+  lint:
+    name: workflows and agent rules
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that Copilot and Claude Code see the same rules
+        run: .github/scripts/check-agent-rules.py
+
+      - name: Lint the workflows with actionlint
+        # A fixed release, checked against its published SHA-256 (update both
+        # together); actionlint also runs the preinstalled shellcheck on every
+        # run: script.
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$archive"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+      - name: Audit the workflows and Dependabot with zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: 1.33.1
+          # Findings fail the job as annotations; no code-scanning upload,
+          # which would need security-events: write.
+          advanced-security: false
+          annotations: true
 
   clang-tidy:
     name: clang-tidy
@@ -91,7 +135,7 @@ jobs:
           elif [ "$EVENT" = push ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
             base=$PUSH_BEFORE
           fi
-          .github/scripts/clang-tidy.sh build $base
+          .github/scripts/clang-tidy.sh build ${base:+"$base"}
 
   build-and-test:
     # The weekly run is for clang-tidy only.
@@ -171,10 +215,17 @@ jobs:
       - name: Install build dependencies and test tools
         run: |
           sudo apt-get update
+          # e2fsprogs: the image tests (mkfs.ext4, debugfs); qemu-utils:
+          # qemu-img, the optional qcow2 tool doctor checks; xz-utils: tar -cJf
+          # fixture archives; git: the BookFetcher tests. blkid and partx (the
+          # optional cross-checks of test_disk_image) come with util-linux,
+          # which every Ubuntu system has. Disk images never run sfdisk,
+          # mkfs.vfat, or mtools (see copilot-instructions.md), so fdisk,
+          # dosfstools, and mtools are not installed.
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build ${{ matrix.packages }} \
             libssl-dev libcurl4-openssl-dev libcrypt-dev \
-            e2fsprogs dosfstools mtools fdisk qemu-utils file xz-utils git
+            e2fsprogs qemu-utils xz-utils git
           ${{ matrix.cxx }} --version
 
       - name: Set up ccache

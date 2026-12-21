@@ -1,0 +1,6 @@
+# actionlint configuration (the lint job of .github/workflows/ci.yml).
+self-hosted-runner:
+  # GitHub-hosted, but newer than the label list of actionlint 1.7.12; drop it
+  # once the pinned actionlint knows the label.
+  labels:
+    - ubuntu-26.04
