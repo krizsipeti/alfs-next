@@ -120,6 +120,12 @@ struct BuildStatusReport
 
 /// @brief Normalizes build paths using the executor's rootfs and sources rules.
 ///
+/// @details The rootfs, the sources directory, and the build tree directories
+/// (`build_tree_dir`, `ram_tree_dir`) also have their symbolic links resolved,
+/// because libarchive refuses to extract through a link anywhere in the
+/// destination path. The part of a path inside the rootfs, where build steps
+/// can plant links, stays as written, except in live mode.
+///
 /// @param opts Build options whose paths may be relative or use default sources.
 /// @return Copy of the options with absolute, normalized paths.
 /// @throws std::filesystem::filesystem_error If path normalization fails.

@@ -10,12 +10,14 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 
 namespace alfs::runner
@@ -140,6 +142,67 @@ std::string join_reasons(const std::vector<std::string> &reasons)
     }
     return output.str();
 }
+
+/// @brief Resolves the symbolic links of a host path, as far as it exists.
+///
+/// @param path Absolute, normalized path.
+/// @return @p path with the links of its existing components resolved
+///     (std::filesystem::weakly_canonical()), or @p path itself when that fails.
+/// @throws std::bad_alloc If memory runs out.
+std::filesystem::path resolve_host_links(const std::filesystem::path &path)
+{
+    std::error_code error;
+    const std::filesystem::path resolved = std::filesystem::weakly_canonical(path, error);
+    return error ? path : core::normal_path(resolved);
+}
+
+/// @brief Resolves the links of a build path, except for its part inside the rootfs.
+///
+/// @details Build steps can replace a directory inside the rootfs by a link,
+/// and following it would lead host-side work out of the target (libarchive
+/// refuses to extract through it, as it should). So the shortest leading
+/// part of @p path that names the rootfs, however it is spelled, is replaced
+/// by @p resolved_rootfs and the rest stays as written. Any other path, and
+/// every path of a live build, whose rootfs is the host's `/`, is resolved
+/// fully.
+///
+/// @param path Absolute, normalized path.
+/// @param resolved_rootfs The rootfs with its links resolved.
+/// @return The path to use.
+/// @throws std::bad_alloc If memory runs out.
+std::filesystem::path resolve_beside_rootfs(const std::filesystem::path &path,
+                                            const std::filesystem::path &resolved_rootfs)
+{
+    if (resolved_rootfs != resolved_rootfs.root_path())
+    {
+        std::filesystem::path leading;
+        for (const std::filesystem::path &component : path)
+        {
+            leading /= component;
+            if (resolve_host_links(leading) == resolved_rootfs)
+                return core::normal_path(resolved_rootfs / path.lexically_relative(leading));
+        }
+    }
+    return resolve_host_links(path);
+}
+
+/// @brief Tells whether a directory recorded in a checkpoint is this run's.
+///
+/// @details Checkpoints written before normalize_build_options() resolved
+/// links hold the paths as they were typed, links included; such a path is
+/// still this run's when its links resolve to the same directory.
+///
+/// @param recorded Path from the checkpoint.
+/// @param current Normalized path of this run.
+/// @return True when both paths name the same directory.
+/// @throws std::filesystem::filesystem_error If a relative path cannot be made absolute.
+bool names_build_directory(const std::filesystem::path &recorded,
+                           const std::filesystem::path &current)
+{
+    return core::normal_path(recorded) == core::normal_path(current) ||
+           resolve_host_links(core::absolute_normal_path(recorded)) ==
+               resolve_host_links(core::absolute_normal_path(current));
+}
 } // namespace
 
 /// @brief Selects test commands according to the package's book and XML identifier.
@@ -184,12 +247,19 @@ bool should_run_tests_for_node(const core::PackageNode &node, std::string_view t
 
 /// @brief Normalizes build paths using the executor's rootfs and sources rules.
 ///
+/// @details libarchive refuses to extract through a symbolic link anywhere in
+/// the destination path (`/home -> var/home` on Fedora Atomic, a linked
+/// `/mnt/lfs`), so the rootfs and the directories that sources are extracted
+/// into have their links resolved here, before any build step runs; a part
+/// of them inside the rootfs stays as written (resolve_beside_rootfs()).
+///
 /// @param opts Build options whose paths may be relative or use default sources.
 /// @return Copy of the options with absolute, normalized paths.
 /// @throws std::filesystem::filesystem_error If path normalization fails.
 BuildOptions normalize_build_options(BuildOptions opts)
 {
-    opts.rootfs_dir = core::absolute_normal_path(opts.rootfs_dir);
+    const std::filesystem::path written_rootfs = core::absolute_normal_path(opts.rootfs_dir);
+    opts.rootfs_dir = written_rootfs;
     const std::filesystem::path default_sources("/mnt/lfs/sources");
     if (core::normal_path(opts.sources_dir) == default_sources &&
         opts.target_mode == TargetMode::Live)
@@ -214,6 +284,13 @@ BuildOptions normalize_build_options(BuildOptions opts)
     {
         if (!optional->empty())
             *optional = core::absolute_normal_path(*optional);
+    }
+    opts.rootfs_dir = resolve_host_links(written_rootfs);
+    opts.sources_dir = resolve_beside_rootfs(opts.sources_dir, opts.rootfs_dir);
+    for (std::filesystem::path *tree_root : {&opts.build_tree_dir, &opts.ram_tree_dir})
+    {
+        if (!tree_root->empty())
+            *tree_root = resolve_beside_rootfs(*tree_root, opts.rootfs_dir);
     }
     return opts;
 }
@@ -253,13 +330,11 @@ BuildCheckpoint load_build_checkpoint(const std::filesystem::path &checkpoint_pa
             throw std::runtime_error("Unsupported build checkpoint version in " +
                                      checkpoint_path.string());
         }
-        if (core::normal_path(checkpoint.at("rootfs").get<std::string>()) !=
-            core::normal_path(rootfs))
+        if (!names_build_directory(checkpoint.at("rootfs").get<std::string>(), rootfs))
         {
             throw std::runtime_error("Build checkpoint belongs to a different root filesystem.");
         }
-        if (core::normal_path(checkpoint.at("sources").get<std::string>()) !=
-            core::normal_path(sources))
+        if (!names_build_directory(checkpoint.at("sources").get<std::string>(), sources))
         {
             throw std::runtime_error("Build checkpoint belongs to a different sources directory.");
         }

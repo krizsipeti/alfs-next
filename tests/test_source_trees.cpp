@@ -84,6 +84,38 @@ void test_archive_extraction(const fs::path &test_root)
     }
 }
 
+/// @brief Builds from an archive when the path to the rootfs goes through a symbolic link.
+///
+/// @details libarchive refuses to extract through a link anywhere in the
+/// destination path, so the executor resolves the links leading to the
+/// rootfs (`/home -> var/home` on Fedora Atomic, a linked `/mnt/lfs`).
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If a check fails.
+void test_linked_rootfs_path(const fs::path &test_root)
+{
+    const fs::path real_root = test_root / "linked-target";
+    const fs::path linked_root = test_root / "link-to-target";
+    fs::create_directories(real_root / "rootfs" / "sources");
+    fs::create_directory_symlink(real_root, linked_root);
+    create_source_archive(linked_root / "rootfs" / "sources", "linked-source",
+                          "linked-source.tar.gz", "-czf");
+
+    auto package = make_host_package("test:linked-source");
+    package.artifacts.push_back({"", "linked-source.tar.gz", "", "", false});
+    package.steps.push_back({alfs::core::CommandRole::Build, {"pwd > \"$LFS/build-pwd\""}, false});
+    require(run_plan(linked_root, package),
+            "A rootfs reached through a symbolic link should build from its archive");
+    const fs::path real_sources = fs::canonical(real_root) / "rootfs" / "sources";
+    require(!fs::exists(real_sources / "linked-source"),
+            "The extracted tree should be removed after success");
+    std::ifstream pwd_file(real_root / "rootfs" / "build-pwd");
+    std::string build_pwd;
+    std::getline(pwd_file, build_pwd);
+    require(build_pwd == (real_sources / "linked-source").string(),
+            "Package commands should run in the extracted tree: " + build_pwd);
+}
+
 /// @brief Runs a chroot package in /sources/<directory> of its extracted archive.
 ///
 /// @param test_root Test scratch directory.
@@ -616,6 +648,7 @@ int main()
 {
     const fs::path temp_root = alfs::test::make_temp_dir("alfs-next-source-trees");
     test_archive_extraction(temp_root);
+    test_linked_rootfs_path(temp_root);
     test_chroot_source_directory(temp_root);
     test_mismatched_archive_stem(temp_root);
     test_resume_keeps_source_tree(temp_root);

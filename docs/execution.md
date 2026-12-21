@@ -10,6 +10,15 @@ installable artifact `alfs-rootfs.tar.zst`:
 ./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs
 ```
 
+The root filesystem may be reached through symbolic links (`/home -> var/home`
+on Fedora Atomic, a `/mnt/lfs` that links to another disk): the links leading
+to it, to the sources directory, and to the build tree directories are
+resolved before the first step, so `LFS` and the logs show the resolved path,
+and a checkpoint written through the link still resumes. A link inside the
+root filesystem is never followed, since a build step could have planted it,
+and libarchive refuses to extract through one: give a sources directory that
+lives elsewhere with `--sources` instead of linking `<rootfs>/sources` to it.
+
 Downloaded source archives and patches can be reused across clean rootfs builds
 with `--cache-dir`. The directory is optional; when omitted, sources are fetched
 as needed. The same setting can be saved as `[build].cache_dir` in

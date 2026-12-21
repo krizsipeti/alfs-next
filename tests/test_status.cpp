@@ -390,6 +390,64 @@ void test_checkpoint_environment_mismatch()
     require(profile_rejected, "Profile mismatch must reject the checkpoint.");
 }
 
+/// @brief Checks that build paths resolve the links leading to the rootfs, never one inside it.
+///
+/// @details libarchive refuses to extract through a symbolic link anywhere in
+/// the destination path (`/home -> var/home` on Fedora Atomic, a linked
+/// `/mnt/lfs`), so the rootfs path is resolved; a link a build step planted
+/// inside the rootfs must not be followed.
+///
+/// @return No value.
+/// @throws std::runtime_error If a status assertion fails.
+void test_linked_rootfs_paths()
+{
+    namespace fs = std::filesystem;
+    const TemporaryDirectory temporary;
+    const fs::path real = fs::canonical(temporary.path) / "real";
+    const fs::path linked = temporary.path / "linked";
+    fs::create_directories(real / "rootfs");
+    fs::create_directories(temporary.path / "elsewhere");
+    fs::create_directory_symlink(real, linked);
+    fs::create_directory_symlink(temporary.path / "elsewhere", real / "rootfs" / "sources");
+
+    auto options = make_options(linked);
+    auto normalized = alfs::runner::normalize_build_options(options);
+    require(normalized.rootfs_dir == real / "rootfs",
+            "a rootfs reached through a link is resolved: " + normalized.rootfs_dir.string());
+    require(normalized.sources_dir == real / "rootfs" / "sources",
+            "a link inside the rootfs is not followed: " + normalized.sources_dir.string());
+    for (const fs::path &sources : {linked / "rootfs" / "sources", real / "rootfs" / "sources"})
+    {
+        options.sources_dir = sources;
+        require(alfs::runner::normalize_build_options(options).sources_dir ==
+                    real / "rootfs" / "sources",
+                "sources inside the rootfs keep their in-root part however the rootfs is spelled");
+    }
+    options.build_tree_dir = linked / "trees";
+    require(alfs::runner::normalize_build_options(options).build_tree_dir == real / "trees",
+            "a build tree directory outside the rootfs is resolved");
+
+    // Earlier versions recorded the paths as typed, links included.
+    const auto plan = make_plan({{"node", {}}});
+    options = make_options(linked);
+    write_checkpoint(options, plan, {{"node", package_state(plan.nodes.at("node"))}});
+    const fs::path checkpoint_path = real / "logs" / "build-state.json";
+    nlohmann::json checkpoint;
+    {
+        std::ifstream input(checkpoint_path);
+        checkpoint = nlohmann::json::parse(input);
+    }
+    checkpoint["rootfs"] = (linked / "rootfs").string();
+    checkpoint["sources"] = (linked / "rootfs" / "sources").string();
+    {
+        std::ofstream output(checkpoint_path);
+        output << checkpoint.dump(2);
+    }
+    const auto report = alfs::runner::inspect_build_status(plan, options);
+    require(find_node(report, "node").action == alfs::runner::BuildNodeAction::Skip,
+            "a checkpoint that names the rootfs through a link still belongs to it");
+}
+
 /// @brief Checks optimization changes rebuild only eligible chroot package nodes.
 ///
 /// @return No value.
@@ -439,6 +497,7 @@ int main()
     test_critical_test_level_selects_toolchain_packages();
     test_grouped_recipe_unit_progress();
     test_checkpoint_environment_mismatch();
+    test_linked_rootfs_paths();
     test_optimization_flags_hash_only_eligible_packages();
     std::cout << "Build status test passed!\n";
     return 0;
