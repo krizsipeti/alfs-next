@@ -16,6 +16,8 @@
 #                nothing. A deleted or renamed-away header selects the sources that
 #                still read it in the last build; those that stopped including it
 #                changed and are checked anyway.
+#                A cmake/ source the compile database lacks (not built with this
+#                tree's options) is skipped with a note.
 # Environment: CLANG_TIDY (default clang-tidy), JOBS (default nproc),
 #              LIST_ONLY (if non-empty, print the selected files and exit 0
 #              without running clang-tidy).
@@ -75,7 +77,10 @@ else
     # --no-renames: a renamed header counts as deleted at the old path.
     changed=$(git diff --name-only --no-renames --diff-filter=d "$base_ref"...HEAD)
     deleted=$(git diff --name-only --no-renames --diff-filter=D "$base_ref"...HEAD)
-    if grep -qE '(^|/)\.clang-tidy$|^\.github/scripts/clang-tidy\.sh$' <<<"$changed$deleted"; then
+    # One path per line: "$changed$deleted" would join the last changed path
+    # and the first deleted one into a single line.
+    if printf '%s\n%s\n' "$changed" "$deleted" |
+        grep -qE '(^|/)\.clang-tidy$|^\.github/scripts/clang-tidy\.sh$'; then
         reason="a .clang-tidy file or this script changed"
     fi
 fi
@@ -101,6 +106,22 @@ else
         echo "Mode: all sources (a header changed, and $build_dir has no readable Ninja deps log)."
         sources=$(all_sources)
     fi
+fi
+
+# cmake/ sources are built only with some options (cap_from_name.c only with
+# ALFS_BUNDLED_BWRAP=ON). One that the compile database lacks is skipped:
+# clang-tidy would otherwise guess its flags from another file.
+if [[ -n $sources ]]; then
+    kept=""
+    while IFS= read -r source; do
+        if [[ $source == cmake/* ]] &&
+            ! grep -qF "\"$top/$source\"" "$build_dir/compile_commands.json" 2>/dev/null; then
+            echo "  $source is not in $build_dir/compile_commands.json (not built); skipped."
+            continue
+        fi
+        kept+="$source"$'\n'
+    done <<<"$sources"
+    sources=${kept%$'\n'}
 fi
 
 if [[ -z $sources ]]; then

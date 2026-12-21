@@ -16,7 +16,6 @@ static const struct
 {
     const char *name;
     int value;
-    // NOLINTNEXTLINE(readability-identifier-naming): the C standard uses snake_case, not k.
 } alfs_capability_names[] = {
 #ifdef CAP_CHOWN
     {"cap_chown", CAP_CHOWN},

@@ -3,7 +3,11 @@
 Thank you for helping. This page is the short version of the project's rules;
 the binding details are in [`.github/copilot-instructions.md`](.github/copilot-instructions.md)
 and [`.github/instructions/`](.github/instructions/), which apply to human
-contributors as much as to coding assistants.
+contributors as much as to coding assistants. GitHub Copilot reads them
+directly; Claude Code reads them through [`CLAUDE.md`](CLAUDE.md) and the links
+in `.claude/rules/` and `.claude/skills/`. Edit only the files under `.github/`
+and run `.github/scripts/check-agent-rules.py`, which CI runs too, to check
+that both assistants still see the same rules.
 
 ## Get the source and build
 
@@ -20,7 +24,8 @@ Clang 21), CMake 3.20 or newer, and the OpenSSL, libcurl, and libxcrypt
 development files; see [docs/installation.md](docs/installation.md). The
 libraries in `third_party/` are pinned submodules: never change them in this
 repository. Use a separate build directory for each other configuration (the
-CI configurations are also CMake presets, see [Tests](#tests)), for example:
+CI configurations are also CMake presets, which need CMake 3.25 or newer, see
+[Tests](#tests)), for example:
 
 ```sh
 cmake --workflow --preset debug-asan-ubsan
@@ -36,7 +41,8 @@ tree path out of the binaries (see
 ## Tests
 
 Every new feature and every regression fix gets a test in `tests/`,
-registered in `tests/CMakeLists.txt`, and listed in the test inventory of
+registered in `tests/CMakeLists.txt`, and listed in the test catalog,
+[`docs/tests.md`](docs/tests.md); the rules for writing tests are in
 [`.github/instructions/tests.instructions.md`](.github/instructions/tests.instructions.md).
 Tests run offline, inside temporary directories from `tests/TestTempDir.hpp`,
 and leave nothing behind. The sandbox tests need unprivileged user namespaces;
@@ -94,6 +100,7 @@ naming. A `NOLINT` names its check and says why.
 - Module-specific rules: [parser](.github/instructions/parser.instructions.md),
   [runner](.github/instructions/runner.instructions.md),
   [menu and configuration](.github/instructions/tui-config.instructions.md),
+  [CLI](.github/instructions/cli.instructions.md),
   and the task guides in [`.github/skills/`](.github/skills/).
 - Keep the documentation in step: `README.md` and `docs/*.md` for users,
   the instruction files for the design.

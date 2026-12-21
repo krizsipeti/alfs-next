@@ -1,0 +1,1 @@
+../../.github/instructions/tui-config.instructions.md

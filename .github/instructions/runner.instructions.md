@@ -1,7 +1,21 @@
 ---
-applyTo: "src/runner/**,include/alfs/runner/**,src/cli/*.cpp"
+applyTo: "src/runner/**/*,include/alfs/runner/**/*"
+paths:
+  - "src/runner/**/*"
+  - "include/alfs/runner/**/*"
 ---
 # Executor and NamespaceJail (Bubblewrap) Guidelines
+
+## Essentials (the details follow below)
+- **Sandbox flags:** staged targets always get `--unshare-all --unshare-user --disable-userns --die-with-parent --new-session --clearenv`; live targets get no user namespace, keep `--unshare-net`, and reject `HostCrossUser` steps.
+- **Offline builds:** build steps have no network; only a `needs_network` node gets `--share-net`. Never add a general network switch. `--offline` refuses such nodes and every missing download instead.
+- **Sources:** prepare and checksum-verify a package's artifacts right before it enters the sandbox, never for a node `--resume` skips. Every download goes through `HttpDownload` → `SourceFiles` → `SourceFetch` (http, https, ftp only); never configure libcurl or hash a source anywhere else. A source failure fails the node (`failed` checkpoint, `package_failed` with `"phase": "sources"`), never an escaping exception.
+- **Host safety:** a path inside a target rootfs resolves inside it (`openat2` `RESOLVE_IN_ROOT`, `core::open_directory_in_root`); a planted link must never lead a host-side read, write, or removal onto the host. Compare paths with `core::normal_path`/`is_same_or_below`.
+- **Programs and archives:** run programs through `core::run_subprocess` (never `system()`/`popen()`), archives through `ArchiveIO` (never spawn `tar`/`zstd`/`xz`, never `archive_read_support_*_all`).
+- **State:** checkpoint fields are read tolerantly (`core::json_*`); a dry run changes nothing; events only gain fields; password hashes never reach a script, command line, log, or plan.
+- **Locks:** `build`/`add`/`remove` lock the rootfs directory itself exclusively, `deploy`/`image`/`pack` shared.
+
+## Details
 
 - **Rootless Disk Images (`ImageBuilder`):** Stage rootfs data in an RAII `mkdtemp` directory with the deploy copier (`deploy_rootfs` with `apply_owners = false`: same excludes as `deploy`, modes, hard links, xattrs, an empty `/tmp`), use stable RFC-4122 partition identifiers, and invoke host tools only through explicit argv (never `system()`/`popen()`). Keep GPT/ext4/ESP work on image files without loop devices or elevated privileges; set the owner of every inode in one `debugfs -w -f` script (`apply_image_ownership`: the `detail::load_rootfs_ownership` owner or 0:0, a hard-linked inode once with the owner recorded for any of its names; the map is a copy of `logs/ownership-map.tsv` in the staging directory, which an in-root dracut/mkinitfs also records into, so `image` never writes the build's map under its shared lock; paths quoted with doubled `"`, line breaks rejected, and any debugfs error line is fatal because debugfs exits 0). Write the image through `PendingOutput` (a uniquely created, inode-owned sibling temporary file renamed at the end). The fallback initramfs (`create_newc_initramfs`) resolves rootfs symlinks inside the rootfs (`resolve_in_root`), copies only the interpreter and DT_NEEDED closure of its programs into `/lib` (with `lib64`, `usr/lib`, `usr/lib64` links), copies every top-level `modules.*` index (kmod's modprobe reads the `.bin` ones), creates `/dev`, `/proc`, `/sys`, `/run`, `/newroot`, and throws when `sh`, `mount`, `switch_root`, `blkid`, or `sleep` is missing. Write the partition table with `write_gpt` and the ESP with `FatImageBuilder` (`DiskImage.hpp`) directly into the raw image (FAT32 needs an ESP of at least 33 MiB); do not reintroduce `sfdisk`, `mkfs.vfat`, or mtools. For BIOS boot, build `core.img` with `grub-mkimage` and embed it and `boot.img` with `install_grub_bios`; never call `grub-bios-setup` or `grub-install`, which probe the host device of their directories and fail on tmpfs. `write_newc` counts its bytes for the four-byte padding (never `tellp()`, which is -1 after a failed write), refuses special files, and checks the stream after `close()`. The FAT32 reader (`DiskImageFatReader.cpp`) bounds every cluster chain by the volume's cluster count and refuses a chain that visits a cluster twice. Stage `/boot/grub/grub.cfg` before `mkfs.ext4` so it is part of the root file system. `image --dry-run` must not mutate the rootfs, logs, or output image.
 

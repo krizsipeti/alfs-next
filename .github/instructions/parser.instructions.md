@@ -1,7 +1,27 @@
 ---
-applyTo: "src/parser/**,include/alfs/parser/**,rules/**,src/core/PlaceholderRules.cpp,include/alfs/core/PlaceholderRules.hpp,src/core/KernelVersion.cpp,include/alfs/core/KernelVersion.hpp,include/alfs/core/BookOverrides.hpp,src/cli/CommandSupport.cpp,src/cli/CommandSupport.hpp"
+applyTo: "src/parser/**/*,include/alfs/parser/**/*,rules/**/*,src/core/PlaceholderRules.cpp,include/alfs/core/PlaceholderRules.hpp,src/core/KernelVersion.cpp,include/alfs/core/KernelVersion.hpp,include/alfs/core/BookOverrides.hpp,src/cli/CommandSupport.cpp,src/cli/CommandSupport.hpp"
+paths:
+  - "src/parser/**/*"
+  - "include/alfs/parser/**/*"
+  - "rules/**/*"
+  - "src/core/PlaceholderRules.cpp"
+  - "include/alfs/core/PlaceholderRules.hpp"
+  - "src/core/KernelVersion.cpp"
+  - "include/alfs/core/KernelVersion.hpp"
+  - "include/alfs/core/BookOverrides.hpp"
+  - "src/cli/CommandSupport.cpp"
+  - "src/cli/CommandSupport.hpp"
 ---
 # Parser, BookPolicy, and DependencyResolver Guidelines
+
+## Essentials (the details follow below)
+- **Graph:** every reference resolves to a book-prefixed node ID; a missing or ambiguous required dependency aborts planning. Book-specific behavior lives in `BookPolicy` subclasses, never in central `if/else` chains, and graph traversal never names packages.
+- **Book data, not code:** cycles are broken only by `rules/cycle_breakers.toml`, book corrections are `[[require]]` rules in `rules/optional_flags.toml`; dependencies come only from `required`/`recommended`/`optional` paras of the package overview.
+- **Commands:** a command runs only when every placeholder has a value; never invent a user, host, or interface name. Prompted `<userinput>` becomes a here-document.
+- **Safety:** `version-check.sh` runs only through `HostRequirements::run_script` in Bubblewrap; Git arguments come after `--` and revisions pass `core::is_valid_book_revision`; `plan` never resolves a kernel keyword over the network.
+- **Performance:** read and expand each book page once; no `std::regex` in per-page or per-command code without a cheap guard.
+
+## Details
 
 - **Profiles and Multilib Base:** Support all 7 profiles (`lfs`, `mlfs`, `blfs-lfs`, `blfs-mlfs`, `glfs`, `slfs-lfs`, `slfs-mlfs`). Profiles `mlfs`, `glfs`, and `*-mlfs` must use the dedicated `books/mlfs` (`--branch multilib`) checkout for the base system.
 - **Book-Prefixed Node IDs:** Every package reference must resolve to a book-prefixed identifier (e.g., `blfs:mesa`, `glfs:mesa`, `lfs:gcc`).

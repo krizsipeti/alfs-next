@@ -1,7 +1,19 @@
 ---
-applyTo: "include/alfs/**,src/**/*.cpp,src/**/*.hpp,tests/**"
+applyTo: "include/alfs/**/*,src/**/*.cpp,src/**/*.hpp,tests/**/*"
+paths:
+  - "include/alfs/**/*"
+  - "src/**/*.cpp"
+  - "src/**/*.hpp"
+  - "tests/**/*"
 ---
 # C++20 Coding Standard & Documentation Rules (`alfs-next`)
+
+## Essentials (the details follow below)
+- `clang-format` 21 and `.github/scripts/clang-tidy.sh build` must be clean; a `NOLINT` names its check and says why.
+- Every new or modified function, method, class, and non-trivial struct has English Doxygen (`/// @brief`, `@param`, `@return`, `@throws`).
+- Naming: types `PascalCase`, functions and variables `snake_case`, private members `snake_case_`, constants `kPascalCase`; `#pragma once`; file-local helpers in an anonymous namespace.
+- Strict RAII, no raw `new`/`delete`; child processes through `core::run_subprocess`; state files through `core::write_file_atomically`.
+- Functions aim at ~60 lines (100 is a refactoring task), `.cpp` files stay under ~1,000 lines.
 
 Strictly adhere to the following formatting, naming, language, and documentation standards in all new or modified C++ header (`.hpp`) and source (`.cpp`) files. C sources (`src/**/*.c`) follow `c-coding-standard.instructions.md` instead.
 

@@ -1,0 +1,9 @@
+# First-party C under cmake/ (cap_from_name.c of the bundled Bubblewrap): the
+# root profile with the C naming rules of
+# .github/instructions/c-coding-standard.instructions.md, where a constant is
+# snake_case like any other variable (the k prefix is the C++ rule).
+---
+InheritParentConfig: true
+CheckOptions:
+  - { key: readability-identifier-naming.GlobalConstantCase,   value: lower_case }
+  - { key: readability-identifier-naming.GlobalConstantPrefix, value: '' }

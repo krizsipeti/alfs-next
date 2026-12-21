@@ -1,9 +1,13 @@
 ---
-applyTo: "src/**/*.c,src/**/*.h"
+applyTo: "src/**/*.c,cmake/**/*.c,cmake/**/*.h"
+paths:
+  - "src/**/*.c"
+  - "cmake/**/*.c"
+  - "cmake/**/*.h"
 ---
 # C17 Coding Standard for Preloaded Shims (`alfs-next`)
 
-C code in this project is limited to small `LD_PRELOAD` libraries that run inside every sandboxed build process (today only `src/runner/chown_shim.c` → `libalfs_chown_shim.so`). They must be tiny, dependency-free, and invisible to the program they are loaded into. The one other C file, `cmake/bubblewrap/cap_from_name.c` (the `cap_from_name()` replacement the bundled Bubblewrap links instead of libcap), is not a shim and stays outside this file's `applyTo`, but CI holds it to the same clang-format 21, clang-tidy, and `-Wall -Wextra -Wpedantic` checks (with `-Werror` under `ALFS_WARNINGS_AS_ERRORS`), so it must follow the naming, formatting, warning, and documentation sections here. Everything else is C++20 (see `cpp-coding-standard.instructions.md`). The rules follow the SEI CERT C Coding Standard and the GCC hardening guidance.
+C code in this project is limited to small `LD_PRELOAD` libraries that run inside every sandboxed build process (today only `src/runner/chown_shim.c` → `libalfs_chown_shim.so`). They must be tiny, dependency-free, and invisible to the program they are loaded into. The one other C file, `cmake/bubblewrap/cap_from_name.c` (the `cap_from_name()` replacement the bundled Bubblewrap links instead of libcap), is not a shim: it runs inside the host-built `bwrap`, not preloaded, so only the **Standard** and **Warnings** points of section 1 and sections 2 and 5 bind it (its `_GNU_SOURCE` comes from the `alfs_bwrap` target; the interposer contract and the shim's memory and I/O limits do not apply). CI holds it to the same clang-format 21, clang-tidy (`cmake/.clang-tidy` keeps the C naming rules), and `-Wall -Wextra -Wpedantic` checks (with `-Werror` under `ALFS_WARNINGS_AS_ERRORS`). Everything else is C++20 (see `cpp-coding-standard.instructions.md`). The rules follow the SEI CERT C Coding Standard and the GCC hardening guidance.
 
 ## 1. Language, Compiler, and Build
 - **Standard:** ISO C17 (`C_STANDARD 17`, `C_STANDARD_REQUIRED ON`, no GNU dialect). C23 features (`nullptr`, `[[nodiscard]]`, `constexpr`, `bool` keyword) may be adopted only once the minimum supported GCC is 14 or newer.
