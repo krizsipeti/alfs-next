@@ -409,8 +409,11 @@ builds another one:
 
 `alfs-builder fetch` (and `plan --fetch-books`) resolves the value: it reads
 `https://www.kernel.org/releases.json` for `latest` and `latest-lts`, and takes
-the tarball's SHA-256 from the series' `sha256sums.asc`. The result goes to
-`alfs-versions.lock` next to `distro.toml`:
+the tarball's SHA-256 from the series' `sha256sums.asc`. The PGP signature of
+that file is not checked: the checksum is only as trustworthy as the HTTPS
+connection to kernel.org, so compare the recorded `sha256` with the signed
+file yourself when that matters. The result goes to `alfs-versions.lock` next
+to `distro.toml`:
 
 ```text
 Kernel latest resolved to 7.3.9; recorded in alfs-versions.lock
