@@ -264,6 +264,12 @@ void test_rejected_rules()
     rejected(gcc + "flags = [\"--with-arch={march\"]\n", "unbalanced brace");
     rejected(gcc + "flags = [\"--with-arch=march}\"]\n", "unbalanced brace");
     rejected(gcc + "flags = [\"--a\"]\n" + gcc + "flags = [1]\n", "[[configure]] 2: flags");
+    rejected(gcc + "archs = [\"arm64\"]\nflags = [\"--a\"]\n",
+             "[[configure]] 1: archs entry 'arm64'");
+    rejected(gcc + "archs = []\nflags = [\"--a\"]\n", "archs must be a non-empty array");
+    rejected("[[replace]]\npackages = [\"lfs:ch-system-libffi\"]\narchs = [\"i386\"]\n"
+             "old = \"a\"\nnew = \"b\"\n",
+             "[[replace]] 1: archs entry 'i386'");
     rejected("[[replace]]\npackages = [\"lfs:ch-system-libffi\"]\nold = \"native\"\n",
              "new must be a string");
     rejected("[[replace]]\npackages = [\"lfs:ch-system-libffi\"]\nold = \"\"\nnew = \"x\"\n",
@@ -322,15 +328,17 @@ void test_shipped_rules_without_cpu()
     for (const std::string id : {"lfs:ch-tools-gcc-pass1", "lfs:ch-system-gcc"})
     {
         const std::string configure = command_of(plan, id, id.ends_with("pass1") ? 2 : 1);
-        require(occurrences(configure, "--with-arch=i686") == 1,
+        require(occurrences(configure, "--with-arch-32=i686") == 1,
                 std::format("{} defaults to the target architecture once: {}", id, configure));
+        require(!contains(configure, "--with-arch="),
+                id + " keeps GCC's default for 64-bit code (GRUB's 64-bit UEFI build)");
         require(!contains(configure, "--with-tune"), id + " has no tuning without a preset");
     }
     require(command_of(plan, "lfs:ch-tools-gcc-pass1", 2)
                     .ends_with("--disable-multilib \\\n"
-                               "    --with-arch=i686") ||
+                               "    --with-arch-32=i686") ||
                 contains(command_of(plan, "lfs:ch-tools-gcc-pass1", 2),
-                         "--disable-multilib --with-arch=i686"),
+                         "--disable-multilib --with-arch-32=i686"),
             "the flag joins the configure call: " + command_of(plan, "lfs:ch-tools-gcc-pass1", 2));
     require(command_of(plan, "lfs:ch-system-gmp", 0) ==
                 original.nodes.at("lfs:ch-system-gmp").steps[0].commands[0],
@@ -360,6 +368,8 @@ void test_shipped_rules_with_cpu()
     require(contains(command_of(plan, "lfs:ch-system-gcc", 1), "--with-arch=alderlake") &&
                 !contains(command_of(plan, "lfs:ch-system-gcc", 1), "raptorlake"),
             "GCC's configure gets the name it takes: " + command_of(plan, "lfs:ch-system-gcc", 1));
+    require(!contains(command_of(plan, "lfs:ch-system-gcc", 1), "--with-arch-32"),
+            "an x86_64 target sets GCC's default for every mode, not only for 32-bit code");
     require(contains(command_of(plan, "lfs:ch-system-libffi", 0), "--with-gcc-arch=raptorlake"),
             "libffi gets the preset's -march");
 
@@ -367,7 +377,7 @@ void test_shipped_rules_with_cpu()
     core::BuildPlan tuned = sample_plan();
     rules.apply(tuned, core::make_arch_target("i686", &yonah));
     require(contains(command_of(tuned, "lfs:ch-tools-gcc-pass1", 2),
-                     "--with-arch=prescott --with-tune=pentium-m"),
+                     "--with-arch-32=prescott --with-tune-32=pentium-m"),
             "GCC is tuned like the preset: " + command_of(tuned, "lfs:ch-tools-gcc-pass1", 2));
 
     core::BuildPlan changed = sample_plan();
@@ -381,11 +391,12 @@ void test_shipped_rules_with_cpu()
     };
     require(warned("lfs:ch-system-libffi has no '--with-gcc-arch=native' to replace"),
             "a replacement the book no longer needs is reported");
-    require(warned("lfs:ch-system-gcc has no ./configure call for --with-arch=i686"),
+    require(warned("lfs:ch-system-gcc has no ./configure call for --with-arch-32=i686"),
             "a configure rule without a configure call is reported");
 }
 
-/// @brief Checks placeholders and replacements of a rules file written for the test.
+/// @brief Checks placeholders, replacements, and rules for some target architectures
+///        (`archs`) of rules files written for the test.
 /// @throws std::runtime_error If a check fails.
 void test_custom_rules()
 {
@@ -408,6 +419,38 @@ void test_custom_rules()
             "flags without a value are left out: " + command_of(plan, "lfs:pkg", 0));
     require(command_of(plan, "lfs:pkg", 1) == "echo i586 i586", "every occurrence is replaced");
     require(plan.warnings.empty(), "a replacement without a value is no warning");
+
+    write_text(file, "[[configure]]\npackages = [\"lfs:pkg\"]\narchs = [\"x86_64\"]\n"
+                     "flags = [\"--sixty-four\"]\n"
+                     "[[configure]]\npackages = [\"lfs:pkg\"]\narchs = [\"i586\", \"i686\"]\n"
+                     "flags = [\"--thirty-two={arch}\"]\n"
+                     "[[replace]]\npackages = [\"lfs:pkg\"]\narchs = [\"i686\"]\n"
+                     "old = \"@I686@\"\nnew = \"pentiumpro\"\n");
+    const core::ArchRules per_arch = core::ArchRules::load_from_file(file);
+    const auto planned = [&](const core::ArchTarget &target)
+    {
+        core::BuildPlan result;
+        result.execution_order = {"lfs:pkg"};
+        result.nodes.emplace("lfs:pkg", make_node("lfs:pkg", core::ExecContext::ChrootRoot,
+                                                  {"./configure", "echo @I686@"}));
+        per_arch.apply(result, target);
+        return result;
+    };
+    const core::BuildPlan i586 = planned(core::make_arch_target("i586", nullptr));
+    require(command_of(i586, "lfs:pkg", 0) == "./configure --thirty-two=i586",
+            "only the rules for the target's architecture add flags: " +
+                command_of(i586, "lfs:pkg", 0));
+    require(command_of(i586, "lfs:pkg", 1) == "echo @I686@" && i586.warnings.empty(),
+            "a replacement for another architecture is neither made nor reported");
+    const core::BuildPlan i686 = planned(core::make_arch_target("i686", nullptr));
+    require(command_of(i686, "lfs:pkg", 0) == "./configure --thirty-two=i686" &&
+                command_of(i686, "lfs:pkg", 1) == "echo pentiumpro",
+            "the rules naming i686 apply to an i686 target");
+    const core::CpuPreset haswell = make_cpu("intel-haswell", "haswell", "", {"x86_64"});
+    const core::BuildPlan x86_64 = planned(core::make_arch_target("x86_64", &haswell));
+    require(command_of(x86_64, "lfs:pkg", 0) == "./configure --sixty-four" &&
+                command_of(x86_64, "lfs:pkg", 1) == "echo @I686@",
+            "an x86_64 target gets only the x86_64 rule: " + command_of(x86_64, "lfs:pkg", 0));
 }
 
 /// @brief Makes the packages of the resolver checks: one LFS package that runs on the build
@@ -498,7 +541,7 @@ void test_resolver_only_packages()
                                     "blfs:cycle-c, which needs blfs:apache-ant"),
             "the left-out dependencies are reported with the package that stops them");
     require(command_of(viewer, "lfs:ch-tools-gcc-pass1", 0).starts_with("case i686 in") &&
-                contains(command_of(viewer, "lfs:ch-tools-gcc-pass1", 1), "--with-arch=i686"),
+                contains(command_of(viewer, "lfs:ch-tools-gcc-pass1", 1), "--with-arch-32=i686"),
             "resolve() applies the arch rules");
 }
 
@@ -542,7 +585,7 @@ void test_resolver_targets()
         make_cpu("intel-pentium4-northwood", "pentium4", "", {"i686"});
     resolver.set_arch_target(core::make_arch_target("i686", &northwood));
     const core::BuildPlan tuned = resolve();
-    require(contains(command_of(tuned, "lfs:ch-tools-gcc-pass1", 1), "--with-arch=pentium4"),
+    require(contains(command_of(tuned, "lfs:ch-tools-gcc-pass1", 1), "--with-arch-32=pentium4"),
             "the preset set with set_arch_target() reaches the plan");
     config.target_cpu.clear();
     require_throws<std::invalid_argument>([&] { (void)resolve(); }, "does not match",

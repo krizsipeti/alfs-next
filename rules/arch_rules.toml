@@ -12,7 +12,9 @@
 #   {mtune}      the preset's -mtune
 #   {gcc_march}  {march} as GCC's configure takes it ([gcc_configure_names])
 #   {gcc_mtune}  {mtune} as GCC's configure takes it
-# A flag or replacement whose placeholder has no value is left out.
+# A flag or replacement whose placeholder has no value is left out. A
+# [[configure]] or [[replace]] rule with archs = [...] applies only to plans for
+# those target architectures; without archs it applies to every one.
 # [[only]] names packages that build only for the listed architectures; a
 # package whose required dependency is one of them cannot be built either.
 
@@ -28,7 +30,18 @@ packages = [
     "mlfs:ch-tools-gcc-pass2",
     "mlfs:ch-system-gcc",
 ]
+archs = ["x86_64"]
 flags = ["--with-arch={gcc_march}", "--with-tune={gcc_mtune}"]
+
+# On a 32-bit target the chapter 8 GCC also generates 64-bit code
+# (--enable-targets=all, for GRUB's 64-bit UEFI build), and many 32-bit
+# processors have no 64-bit mode: there the processor is GCC's default only for
+# 32-bit code, and -m64 code keeps GCC's x86-64 default. The cross compilers of
+# chapters 5 and 6 generate only 32-bit code. MLFS is x86_64 only.
+[[configure]]
+packages = ["lfs:ch-tools-gcc-pass1", "lfs:ch-tools-gcc-pass2", "lfs:ch-system-gcc"]
+archs = ["i686", "i586"]
+flags = ["--with-arch-32={gcc_march}", "--with-tune-32={gcc_mtune}"]
 
 # GMP's configure tunes for the processor it runs on, the build host's. The
 # book's advice for libraries that suit less capable processors.

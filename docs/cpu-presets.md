@@ -23,8 +23,9 @@ Without a target CPU, the system is built for the generic processor of
   (the build host's processor) is refused together with a target CPU. The
   flags apply only to the chroot packages that are not in
   `rules/opt_blacklist.toml`, like every optimization preset.
-- **Book commands:** the book's GCC defaults to the CPU (`--with-arch`,
-  `--with-tune`), and the few commands that would tune for the build host's
+- **Book commands:** the book's GCC defaults to the CPU (`--with-arch` and
+  `--with-tune`, on a 32-bit target `--with-arch-32` and `--with-tune-32`),
+  and the few commands that would tune for the build host's
   processor are changed; see
   [Building for another processor](#building-for-another-processor).
 - **Plan and resume:** `target_cpu` is part of the plan's configuration hash,
@@ -67,8 +68,13 @@ a target CPU keeps the books' commands unchanged.
   `--with-tune=<mtune>`; without a preset the target architecture is the
   `-march`. So the temporary tools, which are built without the optimization
   flags, and the programs compiled later on the finished system default to
-  the target processor. GCC's configure takes fewer names than `-march`:
-  `[gcc_configure_names]` passes `alderlake` for `raptorlake` and
+  the target processor. On a 32-bit target the flags are `--with-arch-32` and
+  `--with-tune-32`, which set the default for 32-bit code only: there the
+  final GCC also generates 64-bit code (the book's `--enable-targets=all`,
+  for GRUB's 64-bit UEFI build), and a processor without a 64-bit mode, such
+  as the Pentium 4 Northwood, would make every `-m64` compile fail, so 64-bit
+  code keeps GCC's `x86-64` default. GCC's configure takes fewer names than
+  `-march`: `[gcc_configure_names]` passes `alderlake` for `raptorlake` and
   `meteorlake`, and `arrowlake-s` for `lunarlake`, which make the same code.
 - **GMP:** its configure tunes for the processor it runs on, the build
   host's, so it gets `--host=none-linux-gnu`, the book's advice for libraries
@@ -93,8 +99,8 @@ entries:
 
 | Entry | Keys | Effect |
 |---|---|---|
-| `[[configure]]` | `packages`, `flags` | adds the flags to the first `./configure` call of each package, skipping flags it already has |
-| `[[replace]]` | `packages`, `old`, `new` | replaces `old` with `new` in every command of each package |
+| `[[configure]]` | `packages`, `flags`, optional `archs` | adds the flags to the first `./configure` call of each package, skipping flags it already has |
+| `[[replace]]` | `packages`, `old`, `new`, optional `archs` | replaces `old` with `new` in every command of each package |
 | `[[only]]` | `packages`, `archs`, `reason` | the packages build only for these architectures, and so does every package whose required dependencies lead to one; checked for every plan |
 | `[gcc_configure_names]` | `<name> = "<name>"` | a `-march` or `-mtune` name GCC's configure does not take, and the name to pass instead |
 
@@ -103,7 +109,8 @@ entries:
 preset), and `{gcc_march}` and `{gcc_mtune}` (the same, translated through
 `[gcc_configure_names]`). A flag or replacement whose placeholder has no
 value is left out. `[[configure]]` and `[[replace]]` apply only to a plan
-for another processor, and `plan` warns when a planned package no longer has
+for another processor and, with `archs`, only when it names the plan's target
+architecture; `plan` warns when a planned package no longer has
 what a rule changes, so a changed book page shows up. An unknown key,
 placeholder, or architecture is an error.
 

@@ -81,6 +81,11 @@ struct ArchTarget
 /// - `[[replace]]` replaces text in every command of each package;
 /// - `[[only]]` names packages that build only for some architectures.
 ///
+/// A `[[configure]]` or `[[replace]]` rule with `archs` applies only to plans for
+/// those target architectures (on a 32-bit target the book's GCC also makes
+/// 64-bit code, so it is configured differently than on x86_64); without `archs`
+/// it applies to every one.
+///
 /// Flags and replacement texts may hold `{arch}`, `{march}`, `{mtune}`,
 /// `{gcc_march}`, and `{gcc_mtune}` (the last two translated through
 /// `[gcc_configure_names]`); a flag or replacement whose placeholder has no value
@@ -118,8 +123,9 @@ public:
     /// @details Does nothing unless @p target is a cross target. Then replaces the
     /// machine name in every step of the build-host (`HostCrossUser`) packages
     /// when the architecture is not x86_64, applies the `[[configure]]` and
-    /// `[[replace]]` rules, and adds a plan warning for each planned package a rule
-    /// names whose commands it no longer matches (the book changed).
+    /// `[[replace]]` rules for the target's architecture, and adds a plan warning
+    /// for each planned package such a rule names whose commands it no longer
+    /// matches (the book changed).
     ///
     /// @param plan Resolved plan to change.
     /// @param target Processor the plan builds for.
@@ -132,6 +138,8 @@ private:
     {
         /// @brief Node IDs the rule applies to.
         std::vector<std::string> packages;
+        /// @brief Target architectures the rule applies to; empty for every one.
+        std::vector<std::string> archs;
         /// @brief Flags with placeholders.
         std::vector<std::string> flags;
     };
@@ -141,6 +149,8 @@ private:
     {
         /// @brief Node IDs the rule applies to.
         std::vector<std::string> packages;
+        /// @brief Target architectures the rule applies to; empty for every one.
+        std::vector<std::string> archs;
         /// @brief Text to find, without placeholders.
         std::string old_text;
         /// @brief Replacement with placeholders.

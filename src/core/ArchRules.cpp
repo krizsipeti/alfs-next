@@ -152,6 +152,28 @@ std::vector<std::string> read_packages(const toml::table &table, const std::stri
     return packages;
 }
 
+/// @brief Reads the target architectures a rule names.
+/// @param table Rules table.
+/// @param label Table name for messages.
+/// @param required True for `[[only]]`, which needs `archs`; the other rules may leave it out.
+/// @return The architectures in file order; empty when an optional `archs` is missing.
+/// @throws std::runtime_error If `archs` is required but missing, malformed, or names an
+///         architecture alfs-next does not build.
+std::vector<std::string> read_archs(const toml::table &table, const std::string &label,
+                                    bool required)
+{
+    if (!required && !table.contains("archs"))
+        return {};
+    std::vector<std::string> archs = read_texts(table, "archs", label);
+    for (const std::string &arch : archs)
+    {
+        if (!is_cpu_preset_arch(arch))
+            throw std::runtime_error(
+                std::format("{}: archs entry '{}' is not one of i586, i686, x86_64", label, arch));
+    }
+    return archs;
+}
+
 /// @brief Checks that every `{...}` of a text names a placeholder.
 /// @param text Flag or replacement text.
 /// @param label Table name for messages.
@@ -256,6 +278,16 @@ bool names_package(const std::vector<std::string> &packages, std::string_view id
 {
     return std::ranges::find(packages, id) != packages.end();
 }
+
+/// @brief Tells whether a `[[configure]]` or `[[replace]]` rule applies to a target.
+/// @param archs Target architectures of the rule; empty for every one.
+/// @param target Processor the plan builds for.
+/// @return True when @p archs is empty or names the target's architecture.
+/// @throws None.
+bool applies_to_arch(const std::vector<std::string> &archs, const ArchTarget &target)
+{
+    return archs.empty() || std::ranges::find(archs, target.arch) != archs.end();
+}
 } // namespace
 
 bool ArchTarget::is_cross() const
@@ -334,8 +366,9 @@ ArchRules ArchRules::load_from_file(const std::filesystem::path &toml_path)
     for (const toml::table *table : rule_tables(document, "configure", toml_path))
     {
         const std::string label = file + ": [[configure]] " + std::to_string(++number);
-        require_known_keys(*table, {"packages", "flags"}, label);
+        require_known_keys(*table, {"packages", "archs", "flags"}, label);
         ConfigureRule rule{.packages = read_packages(*table, label),
+                           .archs = read_archs(*table, label, false),
                            .flags = read_texts(*table, "flags", label)};
         for (const std::string &flag : rule.flags)
             require_known_placeholders(flag, label);
@@ -345,11 +378,12 @@ ArchRules ArchRules::load_from_file(const std::filesystem::path &toml_path)
     for (const toml::table *table : rule_tables(document, "replace", toml_path))
     {
         const std::string label = file + ": [[replace]] " + std::to_string(++number);
-        require_known_keys(*table, {"packages", "old", "new"}, label);
+        require_known_keys(*table, {"packages", "archs", "old", "new"}, label);
         const std::optional<std::string> new_text = (*table)["new"].value<std::string>();
         if (!new_text)
             throw std::runtime_error(label + ": new must be a string");
         ReplaceRule rule{.packages = read_packages(*table, label),
+                         .archs = read_archs(*table, label, false),
                          .old_text = read_text(*table, "old", label),
                          .new_text = *new_text};
         require_known_placeholders(rule.new_text, label);
@@ -361,14 +395,8 @@ ArchRules ArchRules::load_from_file(const std::filesystem::path &toml_path)
         const std::string label = file + ": [[only]] " + std::to_string(++number);
         require_known_keys(*table, {"packages", "archs", "reason"}, label);
         OnlyRule rule{.packages = read_packages(*table, label),
-                      .archs = read_texts(*table, "archs", label),
+                      .archs = read_archs(*table, label, true),
                       .reason = read_text(*table, "reason", label)};
-        for (const std::string &arch : rule.archs)
-        {
-            if (!is_cpu_preset_arch(arch))
-                throw std::runtime_error(std::format(
-                    "{}: archs entry '{}' is not one of i586, i686, x86_64", label, arch));
-        }
         rules.only_.push_back(std::move(rule));
     }
     rules.gcc_configure_names_ = read_gcc_configure_names(document, toml_path);
@@ -494,12 +522,12 @@ void ArchRules::apply(BuildPlan &plan, const ArchTarget &target) const
         }
         for (const ConfigureRule &rule : configure_)
         {
-            if (names_package(rule.packages, id))
+            if (names_package(rule.packages, id) && applies_to_arch(rule.archs, target))
                 apply_configure(node, rule, target, plan.warnings);
         }
         for (const ReplaceRule &rule : replace_)
         {
-            if (names_package(rule.packages, id))
+            if (names_package(rule.packages, id) && applies_to_arch(rule.archs, target))
                 apply_replace(node, rule, target, plan.warnings);
         }
     }
