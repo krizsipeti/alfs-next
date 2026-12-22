@@ -15,6 +15,12 @@ public:
     [[nodiscard]] bool strict_configuration() const override;
     [[nodiscard]] bool runner_fills_placeholder(std::string_view placeholder) const override;
 
+    /// @brief Builds the book's "Cleaning up" pages with the base system.
+    /// @param page_id `id` of the page's top-level section.
+    /// @return True for `ch-tools-cleanup` (Chapter 7) and `ch-system-cleanup` (Chapter 8).
+    /// @throws None.
+    [[nodiscard]] bool auto_schedules_page(std::string_view page_id) const override;
+
     /// @brief Lists the `multilib` and `ml-<version>` branches and the multilib release tags.
     /// @param kind Branch or tag.
     /// @param name Branch or tag name.

@@ -279,7 +279,11 @@ includes all profile-selected LFS or MLFS base steps in book order, records
 checked-out book revisions, and resolves selected add-on packages and their dependencies. Missing required
 dependencies and ambiguous references stop planning with an error. Identified
 non-package sections with executable commands are scheduled when selected or
-referenced by a package. References to sections without executable commands
+referenced by a package. The LFS and MLFS "Cleaning up" pages
+(`ch-tools-cleanup` after Chapter 7 and `ch-system-cleanup` after Chapter 8)
+are the exception: they are part of the base system (see
+[Optimization, chroot setup, and resume](execution.md#optimization-chroot-setup-and-resume)).
+References to sections without executable commands
 are reported as warnings and are not scheduled.
 Package dependencies come only from `required`, `recommended`, and `optional`
 paragraphs in the package overview. Links marked `role="runtime"` (the books'

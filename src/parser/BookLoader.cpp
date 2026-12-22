@@ -49,6 +49,22 @@ using docbook_xml::expand_installation_xincludes;
 using docbook_xml::is_in_admonition;
 using docbook_xml::matches_revision;
 
+/// @brief Lets the account removals of a page's steps run a second time.
+///
+/// @details Applies command_markup::guard_account_removal() to every command,
+/// so `userdel -r tester` no longer fails once the account is gone.
+///
+/// @param steps Steps of a page the base system runs without a package section.
+/// @throws None.
+void guard_account_removals(std::vector<BuildStep> &steps)
+{
+    for (BuildStep &step : steps)
+    {
+        for (std::string &command : step.commands)
+            command = command_markup::guard_account_removal(command);
+    }
+}
+
 } // namespace
 
 using namespace detail;
@@ -167,10 +183,18 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
         if (!pkg_sect && section_name != "sect1")
             pkg_sect = section.select_node(".//*[@role='package']").node();
     }
-    node.auto_schedule = static_cast<bool>(pkg_sect);
+    node.auto_schedule = static_cast<bool>(pkg_sect) || policy_->auto_schedules_page(node.xml_id);
+    // A page the base system runs without a package (BookPolicy::auto_schedules_page())
+    // builds and installs nothing of its own, and it runs again on a finished system
+    // whenever an earlier base package is rebuilt.
+    const bool base_page_without_package = !pkg_sect && node.auto_schedule;
     const pugi::xml_node dependency_sect = pkg_sect ? pkg_sect : section;
-    node.estimated_sbu = extract_estimated_sbu(dependency_sect, init_system_);
-    node.estimated_disk_mb = extract_estimated_disk_mb(dependency_sect, init_system_);
+    // Sizes in such a page's text describe the whole system (LFS 7.13: "about 3 GB").
+    if (!base_page_without_package)
+    {
+        node.estimated_sbu = extract_estimated_sbu(dependency_sect, init_system_);
+        node.estimated_disk_mb = extract_estimated_disk_mb(dependency_sect, init_system_);
+    }
     node.needs_network = needs_internet_for_build(dependency_sect, init_system_);
     extract_kernel_options(section, init_system_, node.kernel_options, node.kernel_option_refs);
     const bool include_external_links =
@@ -539,6 +563,8 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
             }
         }
     }
+    if (base_page_without_package)
+        guard_account_removals(node.steps);
     // `role="dummy"` pages only hold a link target for the book's navigation.
     if (std::string_view(section.attribute("role").as_string()) == "dummy")
         node.steps.clear();

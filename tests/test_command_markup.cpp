@@ -244,6 +244,35 @@ void test_password_prompts()
     require(!prompts_for_password("cat > /tmp/x << \"EOF\"\nkdb5_util create -s\nEOF"),
             "a command in a here-document body does not prompt");
 }
+
+/// @brief Checks that an account removal becomes safe to run a second time.
+///
+/// @details The LFS Chapter 8 cleanup page runs `userdel -r tester`; a cascade
+/// rebuild runs the page again after the account is gone.
+///
+/// @throws std::runtime_error If a check fails.
+void test_account_removal_guard()
+{
+    require(guard_account_removal("userdel -r tester") ==
+                "if id -u tester >/dev/null 2>&1; then userdel -r tester; fi",
+            "the book's tester removal runs only while the account exists");
+    require(guard_account_removal("  userdel tester \n") ==
+                "if id -u tester >/dev/null 2>&1; then userdel tester; fi",
+            "surrounding white space is dropped from a guarded removal");
+    require(guard_account_removal("/usr/sbin/userdel --remove --force build_user.2") ==
+                "if id -u build_user.2 >/dev/null 2>&1; then "
+                "/usr/sbin/userdel --remove --force build_user.2; fi",
+            "a removal by path with long flags is guarded");
+
+    for (const std::string command :
+         {"userdel", "userdel -r", "userdel -R /mnt/lfs tester", "userdel --root=/mnt tester",
+          "userdel -r tester && echo removed", "userdel -r tester; userdel -r other",
+          "userdel -r \"$USER\"", "userdel -r tester\nuserdel -r other", "userdel -r 1tester",
+          "useradd -m tester", "groupdel dummy", "echo userdel -r tester",
+          "userdel -r tester > /dev/null"})
+        require(guard_account_removal(command) == command,
+                "a command that is not a plain account removal is kept: " + command);
+}
 } // namespace
 
 int main()
@@ -254,6 +283,7 @@ int main()
     test_placeholders();
     test_user_values();
     test_password_prompts();
+    test_account_removal_guard();
     std::cout << "All command markup tests passed!\n";
     return 0;
 }

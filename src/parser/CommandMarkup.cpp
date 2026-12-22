@@ -267,6 +267,42 @@ bool line_needs_running_system(std::string_view line)
     return false;
 }
 
+/// @brief Tells whether a word is a plain account name.
+///
+/// @param word Shell word.
+/// @return True for letters, digits, `_`, `.`, and `-`, starting with a letter or `_`.
+/// @throws None.
+bool is_account_name(std::string_view word)
+{
+    if (word.empty() ||
+        (std::isalpha(static_cast<unsigned char>(word.front())) == 0 && word.front() != '_'))
+        return false;
+    return std::ranges::all_of(word,
+                               [](char character)
+                               {
+                                   return std::isalnum(static_cast<unsigned char>(character)) !=
+                                              0 ||
+                                          character == '_' || character == '.' || character == '-';
+                               });
+}
+
+/// @brief Tells whether a word is an option flag without a value, such as `-r` or `--remove`.
+///
+/// @param word Shell word.
+/// @return True for a dash followed only by letters and dashes.
+/// @throws None.
+bool is_flag_word(std::string_view word)
+{
+    return word.size() > 1 && word.front() == '-' &&
+           std::ranges::all_of(word.substr(1),
+                               [](char character)
+                               {
+                                   return std::isalpha(static_cast<unsigned char>(character)) !=
+                                              0 ||
+                                          character == '-';
+                               });
+}
+
 } // namespace
 
 /// @brief Expands a DocBook <replaceable> placeholder into a safe shell value.
@@ -440,6 +476,32 @@ bool installs_init_unit(std::string_view command)
                                    return words.size() >= 2 && words[0] == "make" &&
                                           words[1].starts_with("install-");
                                });
+}
+
+/// @brief Lets an account removal run again once the account is gone.
+///
+/// @details Only a command of plain words is rewritten: any quote, operator,
+/// expansion, redirection, or second line keeps the command as the book
+/// wrote it, and so does an option with a value.
+///
+/// @param command Rendered command block.
+/// @return The guarded command, or `command` as it is.
+/// @throws None.
+std::string guard_account_removal(std::string_view command)
+{
+    const std::string trimmed = trim_copy(command);
+    if (trimmed.find_first_of("\n;&|<>$`'\"\\(){}[]*?#~=") != std::string::npos)
+        return std::string(command);
+    const std::vector<std::string> words = shell_words(trimmed);
+    if (words.size() < 2 || program_name(words.front()) != "userdel" ||
+        !is_account_name(words.back()))
+        return std::string(command);
+    for (std::size_t index = 1; index + 1 < words.size(); ++index)
+    {
+        if (!is_flag_word(words[index]))
+            return std::string(command);
+    }
+    return "if id -u " + words.back() + " >/dev/null 2>&1; then " + trimmed + "; fi";
 }
 
 /// @brief Tells whether a `<screen>` command is never part of a build.

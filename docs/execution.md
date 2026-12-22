@@ -540,6 +540,21 @@ packages find `cargo`. After the `profile.d` scripts the locale variables
 locale although the book's `i18n.sh` sets the configured locale for login
 shells.
 
+The book's two "Cleaning up" pages are base-system nodes of the plan,
+although they have no package: `ch-tools-cleanup` (7.13) runs after the last
+Chapter 7 package and removes the temporary system's documentation, its
+libtool archives, and `/tools` (its backup and restore steps run outside the
+chroot and stay out); `ch-system-cleanup` runs after the last Chapter 8
+package, empties `/tmp`, and removes the libtool archives, the cross-toolchain
+leftovers (`/usr/<triple>-lfs-linux-gnu` and `/usr/bin/<triple>-lfs-linux-gnu-*`),
+and the `tester` account. The Stripping page is not a node: `--strip` does its
+work. Like every base node, each cleanup page follows the node before it and
+the next base node depends on it, so a rebuild of an earlier base package
+runs the page again. Its `userdel -r tester` therefore runs only while the
+account exists. After that, the test suites of rebuilt Chapter 8 packages
+that switch to `tester` fail, which does not stop the build: test steps are
+failure-tolerant.
+
 When the plan has any package beyond the base system and the BLFS book is
 loaded, the book's "The Bash Shell Startup Files" page
 (`blfs:postlfs-config-profile`) is scheduled right after the base system: it
@@ -643,6 +658,14 @@ settings must still match:
 ```sh
 ./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --resume
 ```
+
+Plans made before the "Cleaning up" pages became nodes have neither of them.
+A regenerated plan adds both, and `--resume` then rebuilds everything after
+Chapter 7: the first Chapter 8 package and the first node after Chapter 8 now
+follow a cleanup page, so their hashes change. `status` shows this before
+anything runs. Do not pass `--no-cascade` for that run: the Chapter 7 cleanup
+would remove the documentation of the finished packages, and nothing would
+install it again.
 
 To stop cleanly before a specific package and continue later, pass
 `--break-at <node_id>`. All earlier package progress is checkpointed; the

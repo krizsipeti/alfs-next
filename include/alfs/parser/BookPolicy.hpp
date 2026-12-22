@@ -28,6 +28,24 @@ public:
     virtual bool include_external_dependency_links(bool has_package_section) const = 0;
     virtual bool uses_material_artifact_pages() const = 0;
 
+    /// @brief Tells whether the base system runs a page that has no package section.
+    ///
+    /// @details A base-book page is built with the base system when it has a
+    /// package section (core::PackageNode::auto_schedule); any other page with
+    /// commands runs only when it is selected or referenced. A policy names the
+    /// pages without a package that the book still has every reader run, such
+    /// as the LFS "Cleaning up" pages. Their commands must work on a finished
+    /// system too: a rebuilt earlier base package (`--resume` cascade) runs
+    /// them again.
+    ///
+    /// @param page_id `id` of the page's top-level section.
+    /// @return True when the page is built with the base system.
+    /// @throws None.
+    [[nodiscard]] virtual bool auto_schedules_page([[maybe_unused]] std::string_view page_id) const
+    {
+        return false;
+    }
+
     /// @brief Tells whether a failing configuration command fails its package.
     ///
     /// @details Every book's `role="configuration"` package sections are built

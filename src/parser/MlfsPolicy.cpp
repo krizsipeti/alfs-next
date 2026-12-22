@@ -53,6 +53,23 @@ bool MlfsPolicy::runner_fills_placeholder(std::string_view placeholder) const
     return placeholder == "<xxx>";
 }
 
+/// @brief Builds the book's "Cleaning up" pages with the base system.
+///
+/// @details Chapter 7's page removes the temporary system's documentation,
+/// its libtool archives, and `/tools` (its backup and restore commands run
+/// outside the chroot and are `role="nodump"`, so they stay out). Chapter 8's
+/// page empties `/tmp`, removes the libtool archives and the cross-toolchain
+/// leftovers, and deletes the `tester` account. The Stripping page stays out:
+/// `build --strip` replaces it.
+///
+/// @param page_id `id` of the page's top-level section.
+/// @return True for `ch-tools-cleanup` and `ch-system-cleanup`.
+/// @throws None.
+bool MlfsPolicy::auto_schedules_page(std::string_view page_id) const
+{
+    return page_id == "ch-tools-cleanup" || page_id == "ch-system-cleanup";
+}
+
 /// @brief Lists the `multilib` and `ml-<version>` branches and the multilib release tags.
 /// @param kind Branch or tag.
 /// @param name Branch or tag name.
