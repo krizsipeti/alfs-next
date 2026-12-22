@@ -3,6 +3,7 @@
 /// @file
 /// @brief Internal declarations shared by the ImageBuilder*.cpp files; not installed.
 
+#include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
@@ -17,10 +18,12 @@
 #include <array>
 #include <cerrno>
 #include <charconv>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -48,6 +51,127 @@
 /// @brief Helpers shared between the ImageBuilder implementation files.
 namespace alfs::runner::detail
 {
+
+/// @brief Bytes per sector of a disk image.
+inline constexpr std::uint64_t kSectorBytes = 512;
+
+/// @brief One mebibyte in bytes.
+inline constexpr std::uint64_t kMiB = 1024ULL * 1024ULL;
+
+/// @brief One gibibyte in bytes.
+inline constexpr std::uint64_t kGiB = 1024ULL * 1024ULL * 1024ULL;
+
+/// @brief Architecture family and boot partitions of one disk image.
+struct ImageBoot
+{
+    /// @brief The image is for an x86_64 system.
+    bool x86_64 = false;
+    /// @brief The image is for a 32-bit x86 system, which boots through the BIOS only.
+    bool x86_32 = false;
+    /// @brief The image gets a BIOS boot partition and GRUB's BIOS boot loader.
+    bool has_bios = false;
+    /// @brief The image gets an EFI system partition.
+    bool has_esp = false;
+};
+
+/// @brief Partition positions, image size, and stable identifiers of one disk image.
+struct ImageLayout
+{
+    /// @brief Architecture family and boot partitions.
+    ImageBoot boot;
+    /// @brief Absolute output path plus distribution name; seeds every identifier.
+    std::string seed;
+    /// @brief GPT disk identifier.
+    std::string disk_uuid;
+    /// @brief BIOS boot partition identifier.
+    std::string bios_uuid;
+    /// @brief EFI system partition identifier.
+    std::string esp_uuid;
+    /// @brief Root partition identifier (PARTUUID).
+    std::string root_uuid;
+    /// @brief Root file system identifier (UUID).
+    std::string fs_uuid;
+    /// @brief First sector of the BIOS boot partition.
+    std::uint64_t bios_start = 0;
+    /// @brief Sectors of the BIOS boot partition.
+    std::uint64_t bios_size = 0;
+    /// @brief First sector of the EFI system partition.
+    std::uint64_t esp_start = 0;
+    /// @brief Sectors of the EFI system partition; 0 without one.
+    std::uint64_t esp_size = 0;
+    /// @brief First sector of the root partition.
+    std::uint64_t root_start = 0;
+    /// @brief Sectors of the root partition.
+    std::uint64_t root_size = 0;
+    /// @brief Size of the whole image in bytes.
+    std::uint64_t disk_bytes = 0;
+    /// @brief GPT number of the root partition, counted from 1.
+    int root_partition_number = 0;
+};
+
+/// @brief Kernel, initramfs, and kernel release an image boots.
+struct BootFiles
+{
+    /// @brief Kernel image (`vmlinuz*` or `bzImage*` in `/boot`).
+    std::filesystem::path kernel;
+    /// @brief Initramfs (`initrd*` or `initramfs*` in `/boot`); empty without one.
+    std::filesystem::path initramfs;
+    /// @brief Kernel release, or `unknown`.
+    std::string kernel_version;
+};
+
+/// @brief Produces a stable UUID-shaped identifier for one image component.
+/// @param seed Stable image identity string.
+/// @param label Component discriminator.
+/// @return RFC-4122 version-4 and variant-formatted UUID text.
+/// @throws None.
+std::string stable_uuid(std::string_view seed, std::string_view label);
+
+/// @brief Decides the image's boot partitions and refuses unsupported image options.
+///
+/// @param opts Image options: root file system type, target architecture, boot mode, ESP size,
+///        and kernel command line.
+/// @return The architecture family and the boot partitions the image gets.
+/// @throws std::runtime_error If the file system type, architecture, boot mode, ESP size, or
+///         kernel command line is unsupported.
+ImageBoot checked_image_boot(const ImageBuildOptions &opts);
+
+/// @brief Computes the partition positions, the image size, and the stable identifiers.
+///
+/// @param plan Plan whose distribution name seeds the identifiers with the output path.
+/// @param opts Image options: output file, disk size, ESP size, rootfs, and sources directory.
+/// @param boot Architecture family and boot partitions from checked_image_boot().
+/// @return The layout. An `auto` disk size is the rootfs size (without the sources directory)
+///         plus a quarter and 512 MiB, at least 2 GiB.
+/// @throws std::runtime_error If a size is malformed, overflows, or leaves no room for the
+///         partitions.
+ImageLayout plan_image_layout(const core::BuildPlan &plan, const ImageBuildOptions &opts,
+                              const ImageBoot &boot);
+
+/// @brief Finds the kernel, the initramfs, and the kernel release in a root filesystem.
+///
+/// @details Of several matching names in `/boot`, the last in sorted order wins. The release is
+/// the kernel file name after its first `-`; when `/lib/modules` holds no tree of that name but
+/// exactly one tree, that tree's name is the release.
+///
+/// @param rootfs Root filesystem whose `/boot` and `/lib/modules` are read.
+/// @return The kernel, the initramfs (empty without one), and the release (`unknown` when
+///         neither source names one).
+/// @throws std::runtime_error If `/boot` holds no kernel image.
+/// @throws std::filesystem::filesystem_error If a directory cannot be read.
+BootFiles find_boot_files(const std::filesystem::path &rootfs);
+
+/// @brief Prints the `[IMAGE]` lines of a dry run: format, boot mode, size, partitions,
+/// initramfs, and the host tools a real run would use.
+///
+/// @param opts Image options: boot mode, initramfs generation, and the rootfs.
+/// @param format Output format.
+/// @param layout Image layout.
+/// @param boot_files Boot files found in the rootfs.
+/// @return None.
+/// @throws None.
+void print_image_preview(const ImageBuildOptions &opts, ImageFormat format,
+                         const ImageLayout &layout, const BootFiles &boot_files);
 
 /// @brief Removes a temporary directory after the image build completes.
 class TemporaryDirectory

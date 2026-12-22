@@ -362,6 +362,7 @@ add_library(alfs_runner STATIC
     src/runner/PackageExporter.cpp
     src/runner/SourcePrefetcher.cpp
     src/runner/ImageBuilder.cpp
+    src/runner/ImageBuilderLayout.cpp
     src/runner/ImageBuilderInitramfs.cpp
     src/runner/ImageBuilderRootfs.cpp
     src/runner/FirmwareRefs.cpp
