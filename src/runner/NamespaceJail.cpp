@@ -283,6 +283,7 @@ void kill_reparented_children() noexcept
         _exit(127);
     }
     int sandbox_status = 0;
+    bool sandbox_reaped = false;
     bool stop_requested = false;
     bool sandbox_killed = false;
     while (true)
@@ -296,7 +297,10 @@ void kill_reparented_children() noexcept
             if (reaped > 0)
             {
                 if (reaped == sandbox)
+                {
                     sandbox_status = status;
+                    sandbox_reaped = true;
+                }
                 continue;
             }
             if (reaped < 0 && errno == EINTR)
@@ -308,7 +312,10 @@ void kill_reparented_children() noexcept
             break;
         if (stop_requested && !sandbox_killed)
         {
-            (void)::kill(sandbox, SIGKILL);
+            // A reaped PID may already belong to another process: signal bwrap only while it is
+            // unreaped, but still kill what was reparented to the launcher.
+            if (!sandbox_reaped)
+                (void)::kill(sandbox, SIGKILL);
             sandbox_killed = true;
         }
         if (sandbox_killed)
