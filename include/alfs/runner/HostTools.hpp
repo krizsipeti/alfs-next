@@ -131,6 +131,11 @@ struct HostCheckOptions
     ///        no machine name shim, another 32-bit x86 architecture fails without it; empty
     ///        (`doctor`): a missing shim is only a warning.
     std::string target_arch;
+    /// @brief With ToolFeature::Core, also report whether Landlock keeps the steps of
+    ///        packages that need the network off the host's abstract UNIX sockets
+    ///        (`doctor`); without it that is a warning. The build pre-flight leaves it out:
+    ///        most plans have no such package, and the build warns when one starts.
+    bool network_sandbox = false;
 };
 
 /// @brief Minimum kernel for the rootless sandbox (bwrap --disable-userns).

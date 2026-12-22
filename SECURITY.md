@@ -125,7 +125,8 @@ ignored.
   Bubblewrap starts: they can connect, or send a datagram, only to abstract
   sockets created inside their own sandbox. On an older kernel, or with
   Landlock turned off, they can connect to every abstract socket of the host,
-  and the build prints a warning when the first such package starts.
+  and the build prints a warning when the first such package starts;
+  `alfs-builder doctor` shows which of the two applies ("Landlock ABI").
   Pages that need the network only for their tests stay offline.
   Pass `build --offline` (or `add --offline`) to refuse any plan containing
   such a package instead: the run stops before anything executes and names

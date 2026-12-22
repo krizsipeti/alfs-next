@@ -80,6 +80,7 @@ Storage speed (build writes):
 | core | libarchive (linked) | gzip, bzip2, xz, zstd built in | reported by `doctor` as "Archive library" |
 | core | `bash` | 3.2 | the book's host-requirement script, host-side build steps |
 | core (recommended) | `libalfs_chown_shim.so` | built with alfs-next | rootless ownership recorder, found next to `alfs-builder`, in `../libexec/alfs-next/`, or via `ALFS_CHOWN_SHIM`; without it staged files are owned by root |
+| core (recommended) | Linux kernel (Landlock) | 6.12 (Landlock ABI 6) | keeps the steps of packages that need the network off the host's abstract UNIX sockets; only `doctor` reports it ("Landlock ABI"), and without it a build warns when its first such package starts |
 | overlay (recommended) | Linux kernel | 5.11 | overlay mounts in user namespaces |
 | overlay (recommended) | `bwrap` | 0.10.0 | `--overlay` for precise file tracking (snapshots otherwise); the bundled one has it |
 | fetch | `git` | 2.23 | cloning and updating the books |

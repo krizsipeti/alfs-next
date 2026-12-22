@@ -47,6 +47,8 @@ runner::HostCheckOptions make_check_options(const core::OptionValues &options)
     runner::HostCheckOptions check_options;
     check_options.rootless = !live;
     check_options.functional = !options.flag("no-probe");
+    // Unlike the build pre-flight, doctor reports what packages that need the network rely on.
+    check_options.network_sandbox = true;
     if (options.flag("all"))
     {
         check_options.features = {runner::ToolFeature::Core, runner::ToolFeature::Overlay,

@@ -154,11 +154,10 @@ void check_ia32_feature(const fs::path &bin)
     }
     require(real.found == "run", "the built test program runs");
 }
-} // namespace
 
 /// @brief Verifies version parsing and the host tool checks with fake programs.
-/// @return Zero on success.
-int main()
+/// @throws std::runtime_error If a check fails.
+void test_host_checks()
 {
     // Version strings as the real tools print them.
     const std::vector<std::pair<std::string, std::string>> samples = {
@@ -310,6 +309,45 @@ int main()
 
     check_ia32_feature(bin);
     fs::remove_all(bin);
-    std::cout << "Host tools test passed!\n";
-    return 0;
+}
+
+/// @brief Checks the doctor note on the Landlock scope of the steps that use the network.
+///
+/// @details Only `doctor` asks for it (HostCheckOptions::network_sandbox), and a
+/// kernel without Landlock ABI 6 is a warning, never a failure.
+/// @throws std::runtime_error If a check fails.
+void test_landlock_note()
+{
+    HostCheckOptions options;
+    options.functional = false;
+    options.features = {ToolFeature::Core};
+    require(std::ranges::none_of(run_host_checks(options), [](const HostCheckResult &result)
+                                 { return result.label == "Landlock ABI"; }),
+            "the build pre-flight leaves the Landlock scope out");
+    options.network_sandbox = true;
+    const std::vector<HostCheckResult> results = run_host_checks(options);
+    const HostCheckResult &landlock = result_for(results, "Landlock ABI", ToolFeature::Core);
+    const int abi = landlock_abi_version();
+    const bool scoped = abi >= kAbstractSocketScopeLandlockAbi;
+    require(landlock.status == (scoped ? CheckStatus::Ok : CheckStatus::Warning) &&
+                landlock.minimum == std::to_string(kAbstractSocketScopeLandlockAbi) &&
+                landlock.version == (abi > 0 ? std::to_string(abi) : std::string()),
+            "the note shows the kernel's Landlock ABI and warns below ABI 6");
+    require(format_host_checks(results).find(std::string(scoped ? "OK  " : "WARN") +
+                                             "  Landlock ABI") != std::string::npos,
+            "doctor prints the note");
+}
+} // namespace
+
+/// @brief Runs the host tool cases.
+///
+/// @param argc Argument count.
+/// @param argv Case filters (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes.
+int main(int argc, char **argv)
+{
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("host checks", test_host_checks);
+    cases.run("landlock note", test_landlock_note);
+    return cases.finish();
 }

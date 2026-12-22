@@ -457,6 +457,40 @@ HostCheckResult check_ownership_recorder()
     return result;
 }
 
+/// @brief Tells whether Landlock keeps the steps of packages that need the network off the
+///        host's abstract UNIX sockets.
+///
+/// @details Such steps share the host's network namespace and with it its abstract
+/// UNIX sockets, which no mount hides; the sandbox scopes them from Landlock ABI
+/// kAbstractSocketScopeLandlockAbi (Linux 6.12) on. Without it builds still run, so
+/// this is a warning, never a failure.
+///
+/// @return The result, labeled "Landlock ABI".
+/// @throws None.
+HostCheckResult check_abstract_socket_scope()
+{
+    HostCheckResult result;
+    result.label = "Landlock ABI";
+    result.feature = ToolFeature::Core;
+    result.minimum = std::to_string(kAbstractSocketScopeLandlockAbi);
+    const int abi = landlock_abi_version();
+    if (abi > 0)
+        result.version = std::to_string(abi);
+    if (abi >= kAbstractSocketScopeLandlockAbi)
+    {
+        result.found = "abstract sockets scoped";
+        result.detail = "keeps the steps of packages that need the network off the host's "
+                        "abstract UNIX sockets";
+        return result;
+    }
+    result.status = CheckStatus::Warning;
+    result.found = abi > 0 ? "no abstract socket scope" : "not available";
+    result.detail = "the steps of packages that need the network can connect to the host's "
+                    "abstract UNIX sockets, such as an X server's; Landlock ABI 6 (Linux 6.12) "
+                    "keeps them off ('build --offline' refuses such packages)";
+    return result;
+}
+
 /// @brief What to do when alfs-next was built without its 32-bit x86 files.
 constexpr std::string_view kIa32BuildHint =
     "alfs-next builds it only when its C compiler links 32-bit x86 programs: install "
@@ -778,6 +812,8 @@ std::vector<HostCheckResult> run_host_checks(const HostCheckOptions &options)
             results.push_back(check_archive_library());
         if (feature == ToolFeature::Core && options.rootless)
             results.push_back(check_ownership_recorder());
+        if (feature == ToolFeature::Core && options.network_sandbox)
+            results.push_back(check_abstract_socket_scope());
         if (feature == ToolFeature::Ia32)
             add_ia32_checks(results, search_path, options.target_arch);
         if (!options.functional || !bubblewrap.has_parent_path())
