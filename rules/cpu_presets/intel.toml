@@ -1,0 +1,629 @@
+# Intel CPU presets: the processors from the Pentium (1993) on, after
+# https://en.wikipedia.org/wiki/List_of_Intel_processors. Select one with
+# [distro].target_cpu.
+#
+# docs/cpu-presets.md describes the [[cpu]] entries. `march` and `mtune` are
+# processor names GCC 15 and Clang 21 know; `archs` lists the preferred
+# architecture first. `isa` lists, in /proc/cpuinfo names, the extensions GCC
+# enables for these flags; docs/cpu-presets.md says which ones are left out
+# (TSX, SGX, AMX, and system instructions) and why.
+#
+# The Pentium and Celeron models of the Sandy Bridge to Comet Lake generations
+# have no AVX: their presets build for the Nehalem instruction set and tune
+# for their generation.
+
+[[cpu]]
+id = "intel-pentium"
+name = "Pentium (P5, P54C)"
+vendor = "Intel"
+family = "P5"
+year = 1993
+archs = ["i586"]
+isa = ["fpu", "tsc", "cx8"]
+march = "pentium"
+
+[[cpu]]
+id = "intel-pentium-mmx"
+name = "Pentium MMX (P55C, Tillamook)"
+vendor = "Intel"
+family = "P5"
+year = 1997
+archs = ["i586"]
+isa = ["fpu", "tsc", "cx8", "mmx"]
+march = "pentium-mmx"
+
+[[cpu]]
+id = "intel-pentium-pro"
+name = "Pentium Pro"
+vendor = "Intel"
+family = "P6"
+year = 1995
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov"]
+march = "pentiumpro"
+
+[[cpu]]
+id = "intel-pentium2"
+name = "Pentium II, Celeron (Klamath, Deschutes, Mendocino)"
+vendor = "Intel"
+family = "P6"
+year = 1997
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr"]
+march = "pentium2"
+
+[[cpu]]
+id = "intel-pentium3"
+name = "Pentium III, Celeron (Katmai, Coppermine, Tualatin)"
+vendor = "Intel"
+family = "P6"
+year = 1999
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse"]
+march = "pentium3"
+
+[[cpu]]
+id = "intel-pentium4-willamette"
+name = "Pentium 4, Celeron (Willamette)"
+vendor = "Intel"
+family = "NetBurst"
+year = 2000
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
+march = "pentium4"
+
+[[cpu]]
+id = "intel-pentium4-northwood"
+name = "Pentium 4, Celeron, Pentium 4-M (Northwood)"
+vendor = "Intel"
+family = "NetBurst"
+year = 2002
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
+march = "pentium4"
+
+[[cpu]]
+id = "intel-pentium4-prescott"
+name = "Pentium 4, Celeron D without Intel 64 (Prescott)"
+vendor = "Intel"
+family = "NetBurst"
+year = 2004
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "pni"]
+march = "prescott"
+
+[[cpu]]
+id = "intel-pentium4-64bit"
+name = "Pentium 4, Pentium D with Intel 64 (Prescott, Cedar Mill, Presler)"
+vendor = "Intel"
+family = "NetBurst"
+year = 2004
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16"]
+march = "nocona"
+
+[[cpu]]
+id = "intel-pentium-m"
+name = "Pentium M, Celeron M (Banias, Dothan)"
+vendor = "Intel"
+family = "Pentium M"
+year = 2003
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
+march = "pentium-m"
+
+[[cpu]]
+id = "intel-core-yonah"
+name = "Core Solo, Core Duo (Yonah)"
+vendor = "Intel"
+family = "Pentium M"
+year = 2006
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "pni"]
+march = "prescott"
+mtune = "pentium-m"
+llvm_cpu = "yonah"
+
+[[cpu]]
+id = "intel-core2"
+name = "Core 2, Pentium Dual-Core, Celeron (Conroe, Merom, Allendale)"
+vendor = "Intel"
+family = "Core"
+year = 2006
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3"]
+march = "core2"
+
+[[cpu]]
+id = "intel-core2-penryn"
+name = "Core 2 Duo, Core 2 Quad (Penryn, Wolfdale, Yorkfield)"
+vendor = "Intel"
+family = "Core"
+year = 2007
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1"]
+march = "core2"
+extra_flags = "-msse4.1"
+llvm_cpu = "penryn"
+
+[[cpu]]
+id = "intel-nehalem"
+name = "Core i5, Core i7, Xeon 5500 (Nehalem)"
+vendor = "Intel"
+family = "Nehalem"
+year = 2008
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt"]
+march = "nehalem"
+
+[[cpu]]
+id = "intel-westmere"
+name = "Core i5, Core i7, Xeon 5600 (Westmere)"
+vendor = "Intel"
+family = "Nehalem"
+year = 2010
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "pclmulqdq"]
+march = "westmere"
+
+[[cpu]]
+id = "intel-westmere-noaes"
+name = "Core i3, Pentium, Celeron (Westmere, without AES-NI)"
+vendor = "Intel"
+family = "Nehalem"
+year = 2010
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt"]
+march = "nehalem"
+mtune = "westmere"
+
+[[cpu]]
+id = "intel-sandybridge"
+name = "Core 2nd gen, Xeon E3/E5 (Sandy Bridge)"
+vendor = "Intel"
+family = "Sandy Bridge"
+year = 2011
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "pclmulqdq", "xsave",
+       "avx"]
+march = "sandybridge"
+
+[[cpu]]
+id = "intel-ivybridge"
+name = "Core 3rd gen, Xeon E3/E5 v2 (Ivy Bridge)"
+vendor = "Intel"
+family = "Sandy Bridge"
+year = 2012
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "pclmulqdq", "xsave",
+       "avx", "rdrand", "f16c"]
+march = "ivybridge"
+
+[[cpu]]
+id = "intel-sandybridge-noavx"
+name = "Pentium, Celeron (Sandy Bridge, Ivy Bridge, without AVX)"
+vendor = "Intel"
+family = "Sandy Bridge"
+year = 2011
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt"]
+march = "nehalem"
+mtune = "sandybridge"
+
+[[cpu]]
+id = "intel-haswell"
+name = "Core 4th gen, Xeon E3/E5 v3 (Haswell)"
+vendor = "Intel"
+family = "Haswell"
+year = 2013
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2"]
+march = "haswell"
+
+[[cpu]]
+id = "intel-broadwell"
+name = "Core 5th gen, Core M, Xeon E5 v4 (Broadwell)"
+vendor = "Intel"
+family = "Haswell"
+year = 2014
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx"]
+march = "broadwell"
+
+[[cpu]]
+id = "intel-haswell-noavx"
+name = "Pentium, Celeron (Haswell, Broadwell, without AVX)"
+vendor = "Intel"
+family = "Haswell"
+year = 2013
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt"]
+march = "nehalem"
+mtune = "haswell"
+
+[[cpu]]
+id = "intel-skylake"
+name = "Core 6th to 10th gen (Skylake, Kaby Lake, Coffee Lake, Comet Lake)"
+vendor = "Intel"
+family = "Skylake"
+year = 2015
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx"]
+march = "skylake"
+
+[[cpu]]
+id = "intel-skylake-noavx"
+name = "Pentium Gold, Celeron (Skylake to Comet Lake, without AVX)"
+vendor = "Intel"
+family = "Skylake"
+year = 2015
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt"]
+march = "nehalem"
+mtune = "skylake"
+
+[[cpu]]
+id = "intel-skylake-avx512"
+name = "Xeon Scalable 1st gen, Core X (Skylake-SP, Skylake-X)"
+vendor = "Intel"
+family = "Skylake"
+year = 2017
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl"]
+march = "skylake-avx512"
+
+[[cpu]]
+id = "intel-cascadelake"
+name = "Xeon Scalable 2nd gen, Core X 10th gen (Cascade Lake)"
+vendor = "Intel"
+family = "Skylake"
+year = 2019
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
+       "avx512_vnni"]
+march = "cascadelake"
+
+[[cpu]]
+id = "intel-cooperlake"
+name = "Xeon Scalable 3rd gen for 4 and 8 sockets (Cooper Lake)"
+vendor = "Intel"
+family = "Skylake"
+year = 2020
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
+       "avx512_vnni", "avx512_bf16"]
+march = "cooperlake"
+
+[[cpu]]
+id = "intel-cannonlake"
+name = "Core i3-8121U (Cannon Lake)"
+vendor = "Intel"
+family = "Cannon Lake"
+year = 2018
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
+       "avx512ifma", "avx512vbmi"]
+march = "cannonlake"
+
+[[cpu]]
+id = "intel-icelake"
+name = "Core 10th gen G series (Ice Lake)"
+vendor = "Intel"
+family = "Ice Lake"
+year = 2019
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
+       "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
+       "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq"]
+march = "icelake-client"
+
+[[cpu]]
+id = "intel-icelake-server"
+name = "Xeon Scalable 3rd gen, Xeon W-3300 (Ice Lake-SP)"
+vendor = "Intel"
+family = "Ice Lake"
+year = 2021
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
+       "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
+       "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq"]
+march = "icelake-server"
+
+[[cpu]]
+id = "intel-tigerlake"
+name = "Core 11th gen for laptops (Tiger Lake)"
+vendor = "Intel"
+family = "Tiger Lake"
+year = 2020
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
+       "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
+       "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq", "avx512_vp2intersect"]
+march = "tigerlake"
+
+[[cpu]]
+id = "intel-rocketlake"
+name = "Core 11th gen for desktops (Rocket Lake)"
+vendor = "Intel"
+family = "Rocket Lake"
+year = 2021
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
+       "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
+       "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq"]
+march = "rocketlake"
+
+[[cpu]]
+id = "intel-alderlake"
+name = "Core 12th gen (Alder Lake)"
+vendor = "Intel"
+family = "Alder Lake"
+year = 2021
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
+march = "alderlake"
+
+[[cpu]]
+id = "intel-raptorlake"
+name = "Core 13th and 14th gen, Core 100U, 200U, 200H (Raptor Lake)"
+vendor = "Intel"
+family = "Raptor Lake"
+year = 2022
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
+march = "raptorlake"
+
+[[cpu]]
+id = "intel-meteorlake"
+name = "Core Ultra Series 1, Core Ultra 200U (Meteor Lake, Arrow Lake-U)"
+vendor = "Intel"
+family = "Meteor Lake"
+year = 2023
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
+march = "meteorlake"
+
+[[cpu]]
+id = "intel-arrowlake-s"
+name = "Core Ultra 200S and 200HX (Arrow Lake-S)"
+vendor = "Intel"
+family = "Arrow Lake"
+year = 2024
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
+march = "arrowlake-s"
+
+[[cpu]]
+id = "intel-arrowlake"
+name = "Core Ultra 200H (Arrow Lake-H)"
+vendor = "Intel"
+family = "Arrow Lake"
+year = 2025
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
+march = "arrowlake"
+
+[[cpu]]
+id = "intel-lunarlake"
+name = "Core Ultra 200V (Lunar Lake)"
+vendor = "Intel"
+family = "Lunar Lake"
+year = 2024
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
+march = "lunarlake"
+
+[[cpu]]
+id = "intel-pantherlake"
+name = "Core Ultra Series 3 (Panther Lake)"
+vendor = "Intel"
+family = "Panther Lake"
+year = 2026
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
+march = "pantherlake"
+
+[[cpu]]
+id = "intel-sapphirerapids"
+name = "Xeon Scalable 4th and 5th gen (Sapphire Rapids, Emerald Rapids)"
+vendor = "Intel"
+family = "Sapphire Rapids"
+year = 2023
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
+       "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
+       "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq", "avx512_bf16", "avx_vnni",
+       "avx512_fp16"]
+march = "sapphirerapids"
+
+[[cpu]]
+id = "intel-graniterapids"
+name = "Xeon 6 with P-cores (Granite Rapids)"
+vendor = "Intel"
+family = "Granite Rapids"
+year = 2024
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
+       "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
+       "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq", "avx512_bf16", "avx_vnni",
+       "avx512_fp16"]
+march = "graniterapids"
+
+[[cpu]]
+id = "intel-sierraforest"
+name = "Xeon 6 with E-cores (Sierra Forest)"
+vendor = "Intel"
+family = "Sierra Forest"
+year = 2024
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
+march = "sierraforest"
+
+[[cpu]]
+id = "intel-clearwaterforest"
+name = "Xeon 6+ with E-cores (Clearwater Forest)"
+vendor = "Intel"
+family = "Clearwater Forest"
+year = 2026
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
+march = "clearwaterforest"
+
+[[cpu]]
+id = "intel-atom-bonnell-32bit"
+name = "Atom N270, N280, Z500 series (Bonnell, 32-bit only)"
+vendor = "Intel"
+family = "Bonnell"
+year = 2008
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "pni", "ssse3", "movbe"]
+march = "bonnell"
+
+[[cpu]]
+id = "intel-atom-bonnell"
+name = "Atom 330, N450, D510, N2000, D2000 (Bonnell, Saltwell)"
+vendor = "Intel"
+family = "Bonnell"
+year = 2008
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "movbe"]
+march = "bonnell"
+
+[[cpu]]
+id = "intel-atom-silvermont"
+name = "Atom, Celeron, Pentium (Bay Trail, Avoton, Cherry Trail, Braswell)"
+vendor = "Intel"
+family = "Silvermont"
+year = 2013
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "movbe", "pclmulqdq",
+       "rdrand"]
+march = "silvermont"
+
+[[cpu]]
+id = "intel-atom-goldmont"
+name = "Atom, Celeron, Pentium (Apollo Lake, Denverton)"
+vendor = "Intel"
+family = "Goldmont"
+year = 2016
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "movbe", "aes",
+       "pclmulqdq", "xsave", "rdrand", "rdseed", "sha_ni"]
+march = "goldmont"
+
+[[cpu]]
+id = "intel-atom-goldmont-plus"
+name = "Celeron, Pentium Silver (Gemini Lake)"
+vendor = "Intel"
+family = "Goldmont Plus"
+year = 2017
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "movbe", "aes",
+       "pclmulqdq", "xsave", "rdrand", "rdseed", "sha_ni"]
+march = "goldmont-plus"
+
+[[cpu]]
+id = "intel-atom-tremont"
+name = "Celeron, Pentium Silver, Atom x6000 (Jasper Lake, Elkhart Lake)"
+vendor = "Intel"
+family = "Tremont"
+year = 2020
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "movbe", "aes",
+       "pclmulqdq", "xsave", "rdrand", "rdseed", "sha_ni", "gfni"]
+march = "tremont"
+
+[[cpu]]
+id = "intel-alderlake-n"
+name = "Processor N100, N200, N150, N250, Core i3-N305 (Alder Lake-N, Twin Lake)"
+vendor = "Intel"
+family = "Gracemont"
+year = 2023
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe", "aes",
+       "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
+march = "alderlake"
+llvm_cpu = "gracemont"

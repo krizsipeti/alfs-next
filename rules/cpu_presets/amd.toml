@@ -1,0 +1,272 @@
+# AMD CPU presets: the processors from the K5 (1996) on, after
+# https://en.wikipedia.org/wiki/List_of_AMD_processors. Select one with
+# [distro].target_cpu.
+#
+# docs/cpu-presets.md describes the [[cpu]] entries. `march` is a processor
+# name GCC 15 and Clang 21 know; `archs` lists the preferred architecture
+# first. `isa` lists, in /proc/cpuinfo names, the extensions GCC enables for
+# `march`; docs/cpu-presets.md says which ones are left out (3DNow! and system
+# instructions) and why.
+
+[[cpu]]
+id = "amd-k5"
+name = "K5 (SSA/5, 5k86)"
+vendor = "AMD"
+family = "K5"
+year = 1996
+archs = ["i586"]
+isa = ["fpu", "tsc", "cx8"]
+march = "i586"
+
+[[cpu]]
+id = "amd-k6"
+name = "K6 (Model 6, Little Foot)"
+vendor = "AMD"
+family = "K6"
+year = 1997
+archs = ["i586"]
+isa = ["fpu", "tsc", "cx8", "mmx"]
+march = "k6"
+
+[[cpu]]
+id = "amd-k6-2"
+name = "K6-2 (Chomper, Chomper Extended)"
+vendor = "AMD"
+family = "K6"
+year = 1998
+archs = ["i586"]
+isa = ["fpu", "tsc", "cx8", "mmx"]
+march = "k6-2"
+
+[[cpu]]
+id = "amd-k6-3"
+name = "K6-III, K6-2+, K6-III+ (Sharptooth)"
+vendor = "AMD"
+family = "K6"
+year = 1999
+archs = ["i586"]
+isa = ["fpu", "tsc", "cx8", "mmx"]
+march = "k6-3"
+
+[[cpu]]
+id = "amd-athlon"
+name = "Athlon (Argon, Pluto, Orion)"
+vendor = "AMD"
+family = "K7"
+year = 1999
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx"]
+march = "athlon"
+
+[[cpu]]
+id = "amd-athlon-tbird"
+name = "Athlon, Duron (Thunderbird, Spitfire)"
+vendor = "AMD"
+family = "K7"
+year = 2000
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx"]
+march = "athlon-tbird"
+
+[[cpu]]
+id = "amd-athlon-xp"
+name = "Athlon XP/MP, Duron, Sempron (Palomino, Thoroughbred, Barton)"
+vendor = "AMD"
+family = "K7"
+year = 2001
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse"]
+march = "athlon-xp"
+
+[[cpu]]
+id = "amd-k8-32bit"
+name = "Sempron, Athlon XP-M without AMD64 (Paris, Dublin)"
+vendor = "AMD"
+family = "K8"
+year = 2004
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
+march = "k8"
+
+[[cpu]]
+id = "amd-k8"
+name = "Athlon 64, Athlon 64 FX, Opteron, Sempron (K8 before revision E)"
+vendor = "AMD"
+family = "K8"
+year = 2003
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm"]
+march = "k8"
+
+[[cpu]]
+id = "amd-k8-sse3"
+name = "Athlon 64 X2, Athlon 64, Opteron, Turion 64 (K8 with SSE3)"
+vendor = "AMD"
+family = "K8"
+year = 2005
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni"]
+march = "k8-sse3"
+
+[[cpu]]
+id = "amd-k10"
+name = "Phenom, Phenom II, Athlon II, Opteron, A-Series Llano (K10)"
+vendor = "AMD"
+family = "K10"
+year = 2007
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "popcnt", "sse4a", "abm"]
+march = "amdfam10"
+
+[[cpu]]
+id = "amd-bobcat"
+name = "E-Series, C-Series, G-Series (Bobcat: Ontario, Zacate)"
+vendor = "AMD"
+family = "Bobcat"
+year = 2011
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "popcnt", "sse4a", "abm", "xsave"]
+march = "btver1"
+
+[[cpu]]
+id = "amd-jaguar"
+name = "A-Series, E-Series, Athlon (Jaguar, Puma: Kabini, Beema, Mullins)"
+vendor = "AMD"
+family = "Jaguar"
+year = 2013
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "sse4a", "abm", "movbe",
+       "aes", "pclmulqdq", "xsave", "avx", "f16c", "bmi1"]
+march = "btver2"
+
+[[cpu]]
+id = "amd-bulldozer"
+name = "FX-4100 to FX-8150, Opteron 4200/6200 (Bulldozer)"
+vendor = "AMD"
+family = "Bulldozer"
+year = 2011
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "sse4a", "abm", "aes",
+       "pclmulqdq", "xsave", "avx", "fma4", "xop"]
+march = "bdver1"
+
+[[cpu]]
+id = "amd-piledriver"
+name = "FX-4300 to FX-9590, A-Series (Piledriver: Vishera, Trinity)"
+vendor = "AMD"
+family = "Bulldozer"
+year = 2012
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "sse4a", "abm", "aes",
+       "pclmulqdq", "xsave", "avx", "f16c", "fma", "fma4", "xop", "tbm", "bmi1"]
+march = "bdver2"
+
+[[cpu]]
+id = "amd-steamroller"
+name = "A-Series, Athlon X4 (Steamroller: Kaveri, Godavari)"
+vendor = "AMD"
+family = "Bulldozer"
+year = 2014
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "sse4a", "abm", "aes",
+       "pclmulqdq", "xsave", "avx", "f16c", "fma", "fma4", "xop", "tbm", "bmi1"]
+march = "bdver3"
+
+[[cpu]]
+id = "amd-excavator"
+name = "A-Series, Athlon X4 (Excavator: Carrizo, Bristol Ridge)"
+vendor = "AMD"
+family = "Bulldozer"
+year = 2015
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "sse4a", "abm", "movbe",
+       "aes", "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "fma4", "xop", "tbm",
+       "avx2", "bmi1", "bmi2"]
+march = "bdver4"
+
+[[cpu]]
+id = "amd-zen"
+name = "Ryzen 1000/2000, Threadripper 1000/2000, EPYC 7001 (Zen, Zen+)"
+vendor = "AMD"
+family = "Zen"
+year = 2017
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "sse4a", "abm", "movbe",
+       "aes", "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni"]
+march = "znver1"
+
+[[cpu]]
+id = "amd-zen2"
+name = "Ryzen 3000, Threadripper 3000, EPYC 7002 (Zen 2: Matisse, Renoir, Lucienne)"
+vendor = "AMD"
+family = "Zen"
+year = 2019
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "sse4a", "abm", "movbe",
+       "aes", "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni"]
+march = "znver2"
+
+[[cpu]]
+id = "amd-zen3"
+name = "Ryzen 5000/6000, Threadripper 5000, EPYC 7003 (Zen 3, Zen 3+)"
+vendor = "AMD"
+family = "Zen"
+year = 2020
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "sse4a", "abm", "movbe",
+       "aes", "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "vaes", "vpclmulqdq"]
+march = "znver3"
+
+[[cpu]]
+id = "amd-zen4"
+name = "Ryzen 7000/8000, Threadripper 7000, EPYC 9004 (Zen 4)"
+vendor = "AMD"
+family = "Zen"
+year = 2022
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "sse4a", "abm", "movbe",
+       "aes", "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
+       "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
+       "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq", "avx512_bf16"]
+march = "znver4"
+
+[[cpu]]
+id = "amd-zen5"
+name = "Ryzen 9000, Ryzen AI 300, EPYC 9005 (Zen 5)"
+vendor = "AMD"
+family = "Zen"
+year = 2024
+archs = ["x86_64", "i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
+       "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "sse4a", "abm", "movbe",
+       "aes", "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
+       "rdseed", "adx", "sha_ni", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
+       "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
+       "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq", "avx512_bf16",
+       "avx512_vp2intersect", "avx_vnni"]
+march = "znver5"
+
+[[cpu]]
+id = "amd-geode-lx"
+name = "Geode LX"
+vendor = "AMD"
+family = "Geode"
+year = 2005
+archs = ["i586"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx"]
+march = "geode"

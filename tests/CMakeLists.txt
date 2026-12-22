@@ -202,7 +202,8 @@ add_test(NAME PlanInputsTest COMMAND test_plan_inputs)
 
 add_executable(test_cpu_presets test_cpu_presets.cpp)
 target_link_libraries(test_cpu_presets PRIVATE alfs_runner)
-target_compile_definitions(test_cpu_presets PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
+target_compile_definitions(test_cpu_presets PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>"
+                                                    ALFS_TEST_C_COMPILER="${CMAKE_C_COMPILER}")
 add_test(NAME CpuPresetTest COMMAND test_cpu_presets)
 
 add_executable(test_build_monitor test_build_monitor.cpp)

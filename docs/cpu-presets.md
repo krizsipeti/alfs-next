@@ -36,7 +36,16 @@ is combined with `native`.
 ## Shipped presets
 
 `rules/cpu_presets/*.toml` (installed with the other rules) holds the
-presets alfs-next ships:
+presets alfs-next ships: the x86-64 levels and generic 32-bit classes of
+`generic.toml`, the Intel processors from the Pentium (1993) on in
+`intel.toml`, and the AMD processors from the K5 (1996) on in `amd.toml`,
+after Wikipedia's lists of [Intel](https://en.wikipedia.org/wiki/List_of_Intel_processors)
+and [AMD](https://en.wikipedia.org/wiki/List_of_AMD_processors) processors.
+Model numbers mix generations (a Ryzen 5 5500U is Zen 2, a Ryzen 7 7735U
+Zen 3+, a Ryzen 5 7520U Zen 2), so look up your processor's codename when
+its model is not named.
+
+### Generic
 
 | ID | Processor | Architectures | GCC flags |
 |---|---|---|---|
@@ -47,6 +56,133 @@ presets alfs-next ships:
 | `generic-i686-sse2` | Pentium 4 class | i686 | `-march=pentium4 -mtune=generic` |
 | `generic-i686` | Pentium Pro class | i686 | `-march=i686 -mtune=generic` |
 | `generic-i586` | Pentium class | i586 | `-march=i586` |
+
+### Intel
+
+| ID | Processors | Architectures | GCC flags |
+|---|---|---|---|
+| `intel-pentium` | Pentium (P5, P54C) | i586 | `-march=pentium` |
+| `intel-pentium-mmx` | Pentium MMX (P55C, Tillamook) | i586 | `-march=pentium-mmx` |
+| `intel-pentium-pro` | Pentium Pro | i686 | `-march=pentiumpro` |
+| `intel-pentium2` | Pentium II, Celeron (Klamath, Deschutes, Mendocino) | i686 | `-march=pentium2` |
+| `intel-pentium3` | Pentium III, Celeron (Katmai, Coppermine, Tualatin) | i686 | `-march=pentium3` |
+| `intel-pentium4-willamette` | Pentium 4, Celeron (Willamette) | i686 | `-march=pentium4` |
+| `intel-pentium4-northwood` | Pentium 4, Celeron, Pentium 4-M (Northwood) | i686 | `-march=pentium4` |
+| `intel-pentium4-prescott` | Pentium 4, Celeron D without Intel 64 (Prescott) | i686 | `-march=prescott` |
+| `intel-pentium4-64bit` | Pentium 4, Pentium D with Intel 64 (Prescott, Cedar Mill, Presler) | x86_64, i686 | `-march=nocona` |
+| `intel-pentium-m` | Pentium M, Celeron M (Banias, Dothan) | i686 | `-march=pentium-m` |
+| `intel-core-yonah` | Core Solo, Core Duo (Yonah) | i686 | `-march=prescott -mtune=pentium-m` |
+| `intel-core2` | Core 2, Pentium Dual-Core, Celeron (Conroe, Merom, Allendale) | x86_64, i686 | `-march=core2` |
+| `intel-core2-penryn` | Core 2 Duo, Core 2 Quad (Penryn, Wolfdale, Yorkfield) | x86_64, i686 | `-march=core2 -msse4.1` |
+| `intel-nehalem` | Core i5, Core i7, Xeon 5500 (Nehalem) | x86_64, i686 | `-march=nehalem` |
+| `intel-westmere` | Core i5, Core i7, Xeon 5600 (Westmere) | x86_64, i686 | `-march=westmere` |
+| `intel-westmere-noaes` | Core i3, Pentium, Celeron (Westmere, without AES-NI) | x86_64, i686 | `-march=nehalem -mtune=westmere` |
+| `intel-sandybridge` | Core 2nd gen, Xeon E3/E5 (Sandy Bridge) | x86_64, i686 | `-march=sandybridge` |
+| `intel-ivybridge` | Core 3rd gen, Xeon E3/E5 v2 (Ivy Bridge) | x86_64, i686 | `-march=ivybridge` |
+| `intel-sandybridge-noavx` | Pentium, Celeron (Sandy Bridge, Ivy Bridge, without AVX) | x86_64, i686 | `-march=nehalem -mtune=sandybridge` |
+| `intel-haswell` | Core 4th gen, Xeon E3/E5 v3 (Haswell) | x86_64, i686 | `-march=haswell` |
+| `intel-broadwell` | Core 5th gen, Core M, Xeon E5 v4 (Broadwell) | x86_64, i686 | `-march=broadwell` |
+| `intel-haswell-noavx` | Pentium, Celeron (Haswell, Broadwell, without AVX) | x86_64, i686 | `-march=nehalem -mtune=haswell` |
+| `intel-skylake` | Core 6th to 10th gen (Skylake, Kaby Lake, Coffee Lake, Comet Lake) | x86_64, i686 | `-march=skylake` |
+| `intel-skylake-noavx` | Pentium Gold, Celeron (Skylake to Comet Lake, without AVX) | x86_64, i686 | `-march=nehalem -mtune=skylake` |
+| `intel-skylake-avx512` | Xeon Scalable 1st gen, Core X (Skylake-SP, Skylake-X) | x86_64, i686 | `-march=skylake-avx512` |
+| `intel-cascadelake` | Xeon Scalable 2nd gen, Core X 10th gen (Cascade Lake) | x86_64, i686 | `-march=cascadelake` |
+| `intel-cooperlake` | Xeon Scalable 3rd gen for 4 and 8 sockets (Cooper Lake) | x86_64, i686 | `-march=cooperlake` |
+| `intel-cannonlake` | Core i3-8121U (Cannon Lake) | x86_64, i686 | `-march=cannonlake` |
+| `intel-icelake` | Core 10th gen G series (Ice Lake) | x86_64, i686 | `-march=icelake-client` |
+| `intel-icelake-server` | Xeon Scalable 3rd gen, Xeon W-3300 (Ice Lake-SP) | x86_64, i686 | `-march=icelake-server` |
+| `intel-tigerlake` | Core 11th gen for laptops (Tiger Lake) | x86_64, i686 | `-march=tigerlake` |
+| `intel-rocketlake` | Core 11th gen for desktops (Rocket Lake) | x86_64, i686 | `-march=rocketlake` |
+| `intel-alderlake` | Core 12th gen (Alder Lake) | x86_64, i686 | `-march=alderlake` |
+| `intel-raptorlake` | Core 13th and 14th gen, Core 100U, 200U, 200H (Raptor Lake) | x86_64, i686 | `-march=raptorlake` |
+| `intel-meteorlake` | Core Ultra Series 1, Core Ultra 200U (Meteor Lake, Arrow Lake-U) | x86_64, i686 | `-march=meteorlake` |
+| `intel-arrowlake-s` | Core Ultra 200S and 200HX (Arrow Lake-S) | x86_64, i686 | `-march=arrowlake-s` |
+| `intel-arrowlake` | Core Ultra 200H (Arrow Lake-H) | x86_64, i686 | `-march=arrowlake` |
+| `intel-lunarlake` | Core Ultra 200V (Lunar Lake) | x86_64, i686 | `-march=lunarlake` |
+| `intel-pantherlake` | Core Ultra Series 3 (Panther Lake) | x86_64, i686 | `-march=pantherlake` |
+| `intel-sapphirerapids` | Xeon Scalable 4th and 5th gen (Sapphire Rapids, Emerald Rapids) | x86_64, i686 | `-march=sapphirerapids` |
+| `intel-graniterapids` | Xeon 6 with P-cores (Granite Rapids) | x86_64, i686 | `-march=graniterapids` |
+| `intel-sierraforest` | Xeon 6 with E-cores (Sierra Forest) | x86_64, i686 | `-march=sierraforest` |
+| `intel-clearwaterforest` | Xeon 6+ with E-cores (Clearwater Forest) | x86_64, i686 | `-march=clearwaterforest` |
+| `intel-atom-bonnell-32bit` | Atom N270, N280, Z500 series (Bonnell, 32-bit only) | i686 | `-march=bonnell` |
+| `intel-atom-bonnell` | Atom 330, N450, D510, N2000, D2000 (Bonnell, Saltwell) | x86_64, i686 | `-march=bonnell` |
+| `intel-atom-silvermont` | Atom, Celeron, Pentium (Bay Trail, Avoton, Cherry Trail, Braswell) | x86_64, i686 | `-march=silvermont` |
+| `intel-atom-goldmont` | Atom, Celeron, Pentium (Apollo Lake, Denverton) | x86_64, i686 | `-march=goldmont` |
+| `intel-atom-goldmont-plus` | Celeron, Pentium Silver (Gemini Lake) | x86_64, i686 | `-march=goldmont-plus` |
+| `intel-atom-tremont` | Celeron, Pentium Silver, Atom x6000 (Jasper Lake, Elkhart Lake) | x86_64, i686 | `-march=tremont` |
+| `intel-alderlake-n` | Processor N100, N200, N150, N250, Core i3-N305 (Alder Lake-N, Twin Lake) | x86_64, i686 | `-march=alderlake` |
+
+### AMD
+
+| ID | Processors | Architectures | GCC flags |
+|---|---|---|---|
+| `amd-k5` | K5 (SSA/5, 5k86) | i586 | `-march=i586` |
+| `amd-k6` | K6 (Model 6, Little Foot) | i586 | `-march=k6` |
+| `amd-k6-2` | K6-2 (Chomper, Chomper Extended) | i586 | `-march=k6-2` |
+| `amd-k6-3` | K6-III, K6-2+, K6-III+ (Sharptooth) | i586 | `-march=k6-3` |
+| `amd-athlon` | Athlon (Argon, Pluto, Orion) | i686 | `-march=athlon` |
+| `amd-athlon-tbird` | Athlon, Duron (Thunderbird, Spitfire) | i686 | `-march=athlon-tbird` |
+| `amd-athlon-xp` | Athlon XP/MP, Duron, Sempron (Palomino, Thoroughbred, Barton) | i686 | `-march=athlon-xp` |
+| `amd-k8-32bit` | Sempron, Athlon XP-M without AMD64 (Paris, Dublin) | i686 | `-march=k8` |
+| `amd-k8` | Athlon 64, Athlon 64 FX, Opteron, Sempron (K8 before revision E) | x86_64, i686 | `-march=k8` |
+| `amd-k8-sse3` | Athlon 64 X2, Athlon 64, Opteron, Turion 64 (K8 with SSE3) | x86_64, i686 | `-march=k8-sse3` |
+| `amd-k10` | Phenom, Phenom II, Athlon II, Opteron, A-Series Llano (K10) | x86_64, i686 | `-march=amdfam10` |
+| `amd-bobcat` | E-Series, C-Series, G-Series (Bobcat: Ontario, Zacate) | x86_64, i686 | `-march=btver1` |
+| `amd-jaguar` | A-Series, E-Series, Athlon (Jaguar, Puma: Kabini, Beema, Mullins) | x86_64, i686 | `-march=btver2` |
+| `amd-bulldozer` | FX-4100 to FX-8150, Opteron 4200/6200 (Bulldozer) | x86_64, i686 | `-march=bdver1` |
+| `amd-piledriver` | FX-4300 to FX-9590, A-Series (Piledriver: Vishera, Trinity) | x86_64, i686 | `-march=bdver2` |
+| `amd-steamroller` | A-Series, Athlon X4 (Steamroller: Kaveri, Godavari) | x86_64, i686 | `-march=bdver3` |
+| `amd-excavator` | A-Series, Athlon X4 (Excavator: Carrizo, Bristol Ridge) | x86_64, i686 | `-march=bdver4` |
+| `amd-zen` | Ryzen 1000/2000, Threadripper 1000/2000, EPYC 7001 (Zen, Zen+) | x86_64, i686 | `-march=znver1` |
+| `amd-zen2` | Ryzen 3000, Threadripper 3000, EPYC 7002 (Zen 2: Matisse, Renoir, Lucienne) | x86_64, i686 | `-march=znver2` |
+| `amd-zen3` | Ryzen 5000/6000, Threadripper 5000, EPYC 7003 (Zen 3, Zen 3+) | x86_64, i686 | `-march=znver3` |
+| `amd-zen4` | Ryzen 7000/8000, Threadripper 7000, EPYC 9004 (Zen 4) | x86_64, i686 | `-march=znver4` |
+| `amd-zen5` | Ryzen 9000, Ryzen AI 300, EPYC 9005 (Zen 5) | x86_64, i686 | `-march=znver5` |
+| `amd-geode-lx` | Geode LX | i586 | `-march=geode` |
+
+### How the shipped presets are chosen
+
+- **Flags:** `march` is GCC's name of the processor, one GCC 15 and Clang 21
+  both know, because packages built with Clang read the same `CFLAGS`
+  (`test_cpu_presets` compiles every preset's flags with the compiler
+  alfs-next is built with). Where GCC has no name of its own, a preset uses
+  the closest one: the K5 builds for `i586`, Yonah for `prescott` tuned for
+  `pentium-m`, Penryn for `core2` plus `-msse4.1`, Alder Lake-N for
+  `alderlake`, and Arrow Lake-H for `arrowlake`, without the extensions
+  GCC's `arrowlake-s` adds.
+- **Without AVX:** Intel's Pentium and Celeron models of the Sandy Bridge to
+  Comet Lake generations have no AVX, and the Core i3, Pentium, and Celeron
+  models of Westmere no AES-NI; their `-noavx` and `-noaes` presets build for
+  the Nehalem instruction set and tune for their generation.
+- **32-bit only:** a processor without x86-64 lists only `i586` or `i686`
+  (the Pentium 4 Northwood, the Atom N270, the Sempron Paris), so
+  `target_arch` cannot be `x86_64` with it.
+- **GCC version:** the flags reach only the chroot steps, where the book's
+  GCC compiles, so that GCC must know the processor name; with a book whose
+  GCC is older than 15, the first package built for a recent processor may
+  fail with GCC's "bad value" error.
+- **`isa`:** the extensions GCC enables for the preset's flags, named as
+  `/proc/cpuinfo` names them, except:
+  - 3DNow! (`3dnow`, `3dnowext`) and `3dnowprefetch`: of these GCC
+    generates only the `prefetch` and `prefetchw` hints, which also run on
+    processors that do not show the flags, and no processor since AMD's
+    Bulldozer and Bobcat (2011) has 3DNow!, so listing it would refuse
+    every current build host;
+  - TSX (`hle`, `rtm`) and SGX, which microcode, firmware, or the kernel
+    often turn off, so `/proc/cpuinfo` hides them on processors that have
+    them;
+  - system instructions and AMX, which compilers never generate on their
+    own and programs normally use only after a run-time check (`xsaveopt`,
+    `xsavec`, `xsaves`, `fsgsbase`, `clflushopt`, `clwb`, `pku`, `rdpid`,
+    `waitpkg`, `movdiri`, `serialize`, `amx_tile`, and the like);
+  - extensions the kernel has no `/proc/cpuinfo` name for (AVX-IFMA,
+    CMPccXADD, SHA512, and the like).
+
+  `build` therefore never refuses a host for lacking one of these. The
+  extensions only intrinsics produce, but code uses without a check once
+  the compiler defines their macro (`__AES__`, `__SHA__`, `__RDSEED__`),
+  stay in the list: `aes`, `pclmulqdq`, `sha_ni`, `rdrand`, `rdseed`, and
+  `adx`.
 
 ## Your own presets
 
@@ -86,15 +222,15 @@ extra_flags = "-mfpmath=sse"
 | `vendor`, `family` | no | Manufacturer and microarchitecture, shown in the menu |
 | `year` | no | Year of the first release (1970 to 2100) |
 | `archs` | yes | Architectures the processor runs (`i586`, `i686`, `x86_64`), the preferred one first |
-| `isa` | no | Instruction-set extensions the preset's code may use, named like the `flags` of `/proc/cpuinfo` (`sse2`, `pni` for SSE3, `avx2`); list every one, not only the new ones |
-| `march` | yes | GCC's `-march` value |
+| `isa` | no | Instruction-set extensions the preset's code may use, named like the `flags` of `/proc/cpuinfo` (`sse2`, `pni` for SSE3, `avx2`); list every one, not only the new ones, but none `/proc/cpuinfo` may hide ([how the shipped presets are chosen](#how-the-shipped-presets-are-chosen)), because `build` refuses a host that lacks one |
+| `march` | yes | GCC's `-march` value; packages built with Clang read the same flags, so use a name both compilers know |
 | `mtune` | no | GCC's `-mtune` value; left out, GCC tunes for `march` |
 | `extra_flags` | no | More C and C++ compiler flags, separated by spaces or tabs |
-| `llvm_cpu` | no | LLVM's name of the processor, for Clang and Rust's `-C target-cpu`, when it differs from `march` |
+| `llvm_cpu` | no | LLVM's name of the processor, for Rust's `-C target-cpu`, when it differs from `march` |
 
 Processor names (`march`, `mtune`, `llvm_cpu`) are lowercase letters, digits,
 `.`, `_`, `+`, and `-`. Each word of `extra_flags` starts with `-` and holds
 only letters, digits, and `=,._+:/-`, so a preset can never add shell syntax
-to a build. Other keys are reported as warnings and ignored. GCC refuses the
-`x86-64-v2` to `x86-64-v4` levels in 32-bit mode, so presets that use them
-list only `x86_64`.
+to a build. Other keys are reported as warnings and ignored. The x86-64
+psABI defines the `x86-64-v2` to `x86-64-v4` levels for 64-bit code, so the
+presets that use them list only `x86_64`.

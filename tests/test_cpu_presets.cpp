@@ -4,6 +4,7 @@
 #include "alfs/core/Subprocess.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -380,7 +381,7 @@ void test_shipped_presets()
     for (const std::string_view id : {"x86-64-v1", "x86-64-v2", "x86-64-v3", "x86-64-v4"})
     {
         const core::CpuPreset &level = *catalog.find(id);
-        // GCC refuses -march=x86-64-v2 and later in 32-bit mode.
+        // The x86-64 psABI defines its levels for 64-bit code only.
         require(level.archs == std::vector<std::string>{"x86_64"},
                 std::string(id) + " runs only x86_64");
         if (previous != nullptr)
@@ -395,6 +396,259 @@ void test_shipped_presets()
             "the SSE2 class builds for the Pentium 4 and tunes generically");
     require(catalog.find("generic-i586")->archs == std::vector<std::string>{"i586"},
             "the Pentium class runs only i586");
+}
+
+/// @brief Tells whether a preset lists an instruction-set extension.
+/// @param preset CPU preset.
+/// @param extension /proc/cpuinfo name of the extension.
+/// @return True when @p extension is in the preset's `isa` list.
+/// @throws None.
+bool lists(const core::CpuPreset &preset, std::string_view extension)
+{
+    return std::ranges::find(preset.isa, extension) != preset.isa.end();
+}
+
+/// @brief Tells whether a preset lists every extension of another, such as an x86-64 level.
+/// @param preset CPU preset.
+/// @param level Preset whose extensions @p preset must list.
+/// @return True when every `isa` entry of @p level is in the list of @p preset.
+/// @throws None.
+bool covers(const core::CpuPreset &preset, const core::CpuPreset &level)
+{
+    return std::ranges::all_of(level.isa, [&](const std::string &extension)
+                               { return lists(preset, extension); });
+}
+
+/// @brief Joins what a check is about and what it expects into a message for require().
+/// @param subject File, preset, or both.
+/// @param statement What the check expects of @p subject.
+/// @return `<subject> <statement>`.
+/// @throws std::bad_alloc If memory runs out.
+std::string check_message(std::string_view subject, std::string_view statement)
+{
+    std::string message(subject);
+    message += ' ';
+    message += statement;
+    return message;
+}
+
+/// @brief What every entry of a shipped vendor preset file shares.
+struct VendorFile
+{
+    /// @brief File name in `rules/cpu_presets/`.
+    std::string_view file;
+    /// @brief `vendor` of every entry.
+    std::string_view vendor;
+    /// @brief Start of every preset ID.
+    std::string_view id_prefix;
+    /// @brief ID of the first entry: the oldest processor the file covers.
+    std::string_view first_id;
+    /// @brief Release year of that processor, the earliest an entry may name.
+    int first_year = 0;
+};
+
+/// @brief The shipped vendor files: Intel from the Pentium (1993), AMD from the K5 (1996).
+constexpr std::array kVendorFiles = {VendorFile{.file = "intel.toml",
+                                                .vendor = "Intel",
+                                                .id_prefix = "intel-",
+                                                .first_id = "intel-pentium",
+                                                .first_year = 1993},
+                                     VendorFile{.file = "amd.toml",
+                                                .vendor = "AMD",
+                                                .id_prefix = "amd-",
+                                                .first_id = "amd-k5",
+                                                .first_year = 1996}};
+
+/// @brief Checks one entry of a vendor file: its vendor, ID, family, and year, and the
+///        extensions its architectures imply.
+/// @param preset Entry to check.
+/// @param expected What the entries of its file share.
+/// @param baseline_64 The x86-64-v1 level, whose extensions every 64-bit processor has.
+/// @throws std::runtime_error If a check fails.
+void check_vendor_entry(const core::CpuPreset &preset, const VendorFile &expected,
+                        const core::CpuPreset &baseline_64)
+{
+    std::string where(expected.file);
+    where += ": ";
+    where += preset.id;
+    require(preset.vendor == expected.vendor && preset.id.starts_with(expected.id_prefix),
+            check_message(where, "names its vendor"));
+    require(!preset.family.empty() && preset.year >= expected.first_year,
+            check_message(where, "names its family and a year since the first processor"));
+    require(lists(preset, "fpu") && lists(preset, "tsc") && lists(preset, "cx8"),
+            check_message(where, "lists the extensions of the Pentium"));
+    require(!(preset.supports_arch("i586") && preset.supports_arch("i686")),
+            check_message(where, "runs one 32-bit architecture, the one its -march builds for"));
+    if (preset.supports_arch("i686"))
+        require(lists(preset, "cmov"), check_message(where, "lists cmov, which i686 code uses"));
+    if (preset.supports_arch("x86_64"))
+    {
+        require(preset.archs.front() == "x86_64" && covers(preset, baseline_64),
+                check_message(where, "prefers x86_64 and lists every x86-64 baseline extension"));
+    }
+    // docs/cpu-presets.md: no build host has 3DNow!, and /proc/cpuinfo often hides the others.
+    for (const std::string_view left_out :
+         {"3dnow", "3dnowext", "3dnowprefetch", "hle", "rtm", "sgx", "xsaves"})
+    {
+        require(!lists(preset, left_out),
+                check_message(where, check_message("does not list", left_out)));
+    }
+}
+
+/// @brief Checks the Intel and AMD preset files: each loads on its own without warnings and
+///        starts with the oldest processor of its vendor list, every entry passes
+///        check_vendor_entry(), the newer processors cover the x86-64 levels, and the
+///        presets docs/cpu-presets.md describes hold what it says.
+/// @throws std::runtime_error If a check fails.
+void test_vendor_presets()
+{
+    const std::filesystem::path shipped =
+        core::locate_rules_directory(std::string(core::kCpuPresetDirectory));
+    const core::CpuPresetCatalog catalog = core::load_cpu_presets(core::DistroConfig{});
+    const core::CpuPreset &baseline_64 = *catalog.find("x86-64-v1");
+    for (const VendorFile &expected : kVendorFiles)
+    {
+        const std::filesystem::path path = shipped / expected.file;
+        core::CpuPresetCatalog single;
+        single.add_file(path, core::CpuPresetOrigin::Builtin);
+        require(single.warnings().empty(), check_message(path.string(), "loads without warnings"));
+        require(single.presets().front().id == expected.first_id,
+                check_message(path.string(), "starts with the oldest processor"));
+        for (const core::CpuPreset &preset : single.presets())
+            check_vendor_entry(preset, expected, baseline_64);
+    }
+
+    const std::vector<std::pair<std::string_view, std::string_view>> levels = {
+        {"intel-nehalem", "x86-64-v2"},
+        {"intel-sandybridge-noavx", "x86-64-v2"},
+        {"intel-haswell", "x86-64-v3"},
+        {"intel-alderlake", "x86-64-v3"},
+        {"intel-skylake-avx512", "x86-64-v4"},
+        {"amd-jaguar", "x86-64-v2"},
+        {"amd-excavator", "x86-64-v3"},
+        {"amd-zen", "x86-64-v3"},
+        {"amd-zen4", "x86-64-v4"}};
+    for (const auto &[id, level] : levels)
+    {
+        const core::CpuPreset *preset = catalog.find(id);
+        const core::CpuPreset *level_preset = catalog.find(level);
+        require(preset != nullptr && level_preset != nullptr && covers(*preset, *level_preset),
+                check_message(id, check_message("lists every extension of", level)));
+    }
+    for (const std::string_view id :
+         {"intel-sandybridge-noavx", "intel-haswell-noavx", "intel-skylake-noavx"})
+    {
+        const core::CpuPreset *preset = catalog.find(id);
+        require(preset != nullptr && preset->march == "nehalem" && !lists(*preset, "avx"),
+                check_message(id, "builds for the Nehalem instruction set, without AVX"));
+    }
+    const core::CpuPreset *northwood = catalog.find("intel-pentium4-northwood");
+    require(northwood != nullptr && northwood->archs == std::vector<std::string>{"i686"} &&
+                northwood->compiler_flags() == "-march=pentium4",
+            "the Pentium 4 (Northwood) runs only i686 and builds with -march=pentium4");
+    const core::CpuPreset *penryn = catalog.find("intel-core2-penryn");
+    require(penryn != nullptr && penryn->compiler_flags() == "-march=core2 -msse4.1" &&
+                penryn->rust_target_cpu() == "penryn",
+            "the Penryn adds SSE4.1 to GCC's core2 and names LLVM's penryn for Rust");
+}
+
+/// @brief A C compiler for x86 and its major version.
+struct CompilerVersion
+{
+    /// @brief `gcc` or `clang`; empty for another compiler or one that does not target x86.
+    std::string name;
+    /// @brief Major version; 0 when @ref name is empty.
+    int major_version = 0;
+};
+
+/// @brief Identifies a C compiler for x86 from the macros it predefines.
+/// @param compiler Program to run.
+/// @return Its name and major version; an empty name when it cannot be run, is neither GCC
+///         nor Clang, or does not target x86.
+/// @throws std::runtime_error If waiting for the compiler fails.
+CompilerVersion x86_compiler_version(const std::string &compiler)
+{
+    core::SubprocessRequest request;
+    request.argv = {compiler, "-dM", "-E", "-x", "c", "/dev/null"};
+    request.timeout = std::chrono::minutes(1);
+    const core::SubprocessResult result = core::run_subprocess(request);
+    bool x86 = false;
+    int gnuc = 0;
+    int clang = 0;
+    std::istringstream lines(result.output);
+    for (std::string line; std::getline(lines, line);)
+    {
+        std::istringstream words(line);
+        std::string directive;
+        std::string macro;
+        words >> directive >> macro;
+        if (macro == "__x86_64__" || macro == "__i386__")
+            x86 = true;
+        else if (macro == "__clang_major__")
+            words >> clang;
+        else if (macro == "__GNUC__")
+            words >> gnuc;
+    }
+    if (result.exit_code != 0 || !x86)
+        return {};
+    if (clang > 0)
+        return {.name = "clang", .major_version = clang};
+    return gnuc > 0 ? CompilerVersion{.name = "gcc", .major_version = gnuc} : CompilerVersion{};
+}
+
+/// @brief Builds the command that compiles an empty file with a preset's flags.
+/// @param compiler C compiler.
+/// @param preset CPU preset.
+/// @param arch Architecture the preset runs: `x86_64` compiles 64-bit code, the others 32-bit.
+/// @return Argument vector; warnings are errors, so a deprecated processor name fails too.
+/// @throws std::bad_alloc If memory runs out.
+std::vector<std::string> preset_compile_command(const std::string &compiler,
+                                                const core::CpuPreset &preset,
+                                                std::string_view arch)
+{
+    std::vector<std::string> argv = {compiler, arch == "x86_64" ? "-m64" : "-m32"};
+    std::istringstream flags(preset.compiler_flags());
+    for (std::string flag; flags >> flag;)
+        argv.push_back(flag);
+    argv.insert(argv.end(), {"-Werror", "-S", "-o", "/dev/null", "-x", "c", "/dev/null"});
+    return argv;
+}
+
+/// @brief Checks that the C compiler alfs-next was built with accepts the flags of every
+///        shipped preset for each architecture the preset runs.
+///
+/// @details CI builds with GCC 15 and 16 and Clang 21, so every name is checked by both
+/// compilers there. An older compiler does not know the newest processors and skips the check.
+/// @throws std::runtime_error If a check fails.
+void test_shipped_flags_compile()
+{
+    const std::string compiler = ALFS_TEST_C_COMPILER;
+    const CompilerVersion version = x86_compiler_version(compiler);
+    if ((version.name != "gcc" || version.major_version < 15) &&
+        (version.name != "clang" || version.major_version < 21))
+    {
+        alfs::test::skip_check(compiler + " is not GCC 15, Clang 21, or newer for x86, which "
+                                          "know every shipped processor name");
+        return;
+    }
+    const core::CpuPresetCatalog catalog = core::load_cpu_presets(core::DistroConfig{});
+    for (const core::CpuPreset &preset : catalog.presets())
+    {
+        for (const std::string &arch : preset.archs)
+        {
+            core::SubprocessRequest request;
+            request.argv = preset_compile_command(compiler, preset, arch);
+            request.timeout = std::chrono::minutes(1);
+            const core::SubprocessResult result = core::run_subprocess(request);
+            std::string statement = "accepts the flags of ";
+            statement += preset.id;
+            statement += " for ";
+            statement += arch;
+            statement += ": ";
+            statement += result.output;
+            require(result.exit_code == 0, check_message(compiler, statement));
+        }
+    }
 }
 
 /// @brief Checks resolve_target_cpu() and load_cpu_presets() with user paths.
@@ -618,6 +872,8 @@ int main()
         test_rejected_presets();
         test_catalog_merging();
         test_shipped_presets();
+        test_vendor_presets();
+        test_shipped_flags_compile();
         test_resolve_target_cpu();
         test_optimization_flags();
         test_cpuinfo();
