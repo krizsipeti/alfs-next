@@ -187,7 +187,7 @@ again):
 | Build plan | the plan directory is missing or unreadable | the plan is stale or has no input hashes |
 | Other build | another build holds the rootfs lock, or the menu's build is running | |
 | Root password | the plan builds a base system and `[system].root_password_hash` is empty | (a dry run only warns) |
-| Host tools | `doctor` (run in the background) reports a missing tool | `doctor` warns, or it failed and `--skip-tool-check` is set |
+| Host tools | `doctor` (run in the background; for a plan of a 32-bit system, `i686` or `i586`, with its `ia32` checks too) reports a missing tool | `doctor` warns, or it failed and `--skip-tool-check` is set |
 | Disk space | | the rootfs filesystem has less free space than the packages still to build need (estimate) |
 | Sources | | source files are in neither the rootfs `sources`, `--cache-dir`, nor the configured caches (run `prefetch`, or let the build download them) |
 

@@ -116,6 +116,7 @@ PreflightInputs CommandsPage::gather_preflight() const
     try
     {
         const core::BuildPlan plan = core::load_build_plan(value("plan"));
+        inputs.target_arch = plan.target_arch;
         std::string config_error;
         const core::DistroConfig config = file_config(config_error);
         inputs.root_password_problem =
@@ -145,22 +146,37 @@ PreflightInputs CommandsPage::gather_preflight() const
 }
 
 /// @brief Recomputes the pre-flight checks and starts `doctor` when it has not run yet.
+///
+/// @details A `doctor` run (or result) for other checks than the plan needs, because the
+/// form now names a plan for another architecture, is dropped and started again.
+///
 /// @throws None.
 void CommandsPage::refresh_preflight()
 {
+    PreflightInputs inputs = gather_preflight();
+    std::vector<std::string> arguments = preflight_doctor_arguments(inputs.target_arch);
+    if (arguments != doctor_arguments_)
+    {
+        doctor_job_.reset();
+        doctor_ = DoctorResult{};
+    }
     if (!doctor_job_ && !doctor_.finished)
     {
-        start_doctor_check();
+        start_doctor_check(std::move(arguments));
     }
-    preflight_ = evaluate_preflight(gather_preflight());
+    inputs.doctor = doctor_;
+    preflight_ = evaluate_preflight(inputs);
 }
 
 /// @brief Runs `alfs-builder --events fd:3 doctor` in the background for the pre-flight.
+/// @param arguments `doctor` and its options (preflight_doctor_arguments()).
 /// @throws None. A start failure counts as a finished doctor run with one failure.
-void CommandsPage::start_doctor_check()
+void CommandsPage::start_doctor_check(std::vector<std::string> arguments)
 {
+    doctor_arguments_ = std::move(arguments);
     runner::JobOptions options;
-    options.argv = {program_, "--events", "fd:" + std::to_string(kDoctorEventsFd), "doctor"};
+    options.argv = {program_, "--events", "fd:" + std::to_string(kDoctorEventsFd)};
+    options.argv.insert(options.argv.end(), doctor_arguments_.begin(), doctor_arguments_.end());
     options.events_fd = kDoctorEventsFd;
     options.on_update = [this]
     {

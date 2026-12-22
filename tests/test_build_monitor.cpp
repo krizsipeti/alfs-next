@@ -9,6 +9,7 @@
 #include "alfs/runner/DetachedProcess.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/TargetSystem.hpp"
 #include "alfs/tui/BuildPreflight.hpp"
 
@@ -436,6 +437,29 @@ void test_preflight_levels()
         "a dry run needs no doctor, disk, or sources");
 }
 
+/// @brief Checks the `doctor` arguments of the pre-flight: the `ia32` checks join doctor's
+///        default features for a plan of 32-bit x86 programs only.
+/// @throws std::runtime_error If the arguments are wrong.
+void test_preflight_doctor_arguments()
+{
+    const std::vector<std::string> plain = {"doctor"};
+    require(alfs::tui::preflight_doctor_arguments("x86_64") == plain,
+            "an x86_64 plan gets the plain doctor run");
+    require(alfs::tui::preflight_doctor_arguments("") == plain,
+            "an unreadable plan gets the plain doctor run");
+    const std::vector<std::string> ia32 = {"doctor",    "--feature", "core",
+                                           "--feature", "overlay",   "--feature",
+                                           "fetch",     "--feature", "ia32"};
+    for (const char *arch : {"i686", "i586"})
+    {
+        const bool runs_ia32 =
+            alfs::runner::target_abi_for_arch(arch) == alfs::runner::TargetAbi::Ia32;
+        require(alfs::tui::preflight_doctor_arguments(arch) == (runs_ia32 ? ia32 : plain),
+                std::string(arch) + " adds the ia32 checks to the default features when "
+                                    "alfs-builder runs 32-bit chroot steps");
+    }
+}
+
 /// @brief Checks the plan helpers of the pre-flight and the picker.
 /// @throws std::runtime_error If a result is wrong.
 void test_plan_helpers()
@@ -726,6 +750,7 @@ int main()
         test_monitor_end_states();
         test_failure_description();
         test_preflight_levels();
+        test_preflight_doctor_arguments();
         test_plan_helpers();
         test_resume_arguments();
         test_lock_holder();

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <sys/types.h>
@@ -59,6 +60,8 @@ struct PreflightInputs
 {
     /// @brief Freshness of the plan the form names.
     core::PlanFreshness plan;
+    /// @brief `target_arch` of that plan; empty when it cannot be read.
+    std::string target_arch;
     /// @brief Free bytes where the rootfs lives, when known.
     std::optional<std::uintmax_t> free_bytes;
     /// @brief Installed size still to come (MiB): the estimate of the packages not completed.
@@ -93,6 +96,18 @@ struct PreflightInputs
 ///         space, sources.
 /// @throws None.
 [[nodiscard]] std::vector<PreflightCheck> evaluate_preflight(const PreflightInputs &inputs);
+
+/// @brief Builds the arguments of the `doctor` run the pre-flight starts for a plan.
+///
+/// @details `build` runs the `ia32` host checks for a plan whose chroot steps run 32-bit
+/// x86 programs (`runner::target_abi_for_arch` gives `TargetAbi::Ia32`), so for such a
+/// plan the `ia32` feature joins doctor's default features; any other plan, or an
+/// unreadable one, gets the plain `doctor` run.
+///
+/// @param target_arch `target_arch` of the plan the form names; empty when unknown.
+/// @return Arguments after the global options: `doctor` and its `--feature` options.
+/// @throws std::bad_alloc If the arguments cannot be allocated.
+[[nodiscard]] std::vector<std::string> preflight_doctor_arguments(std::string_view target_arch);
 
 /// @brief Returns the first blocking check.
 /// @param checks Evaluated checks.

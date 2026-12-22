@@ -1,6 +1,8 @@
 #include "alfs/tui/BuildPreflight.hpp"
 
 #include "alfs/core/JsonValues.hpp"
+#include "alfs/runner/HostTools.hpp"
+#include "alfs/runner/NamespaceJail.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -194,6 +196,23 @@ std::vector<PreflightCheck> evaluate_preflight(const PreflightInputs &inputs)
     checks.push_back(disk_check(inputs));
     checks.push_back(sources_check(inputs));
     return checks;
+}
+
+std::vector<std::string> preflight_doctor_arguments(std::string_view target_arch)
+{
+    std::vector<std::string> arguments = {"doctor"};
+    if (target_arch.empty() || runner::target_abi_for_arch(target_arch) != runner::TargetAbi::Ia32)
+    {
+        return arguments;
+    }
+    std::set<runner::ToolFeature> features = runner::HostCheckOptions{}.features;
+    features.insert(runner::ToolFeature::Ia32);
+    for (const runner::ToolFeature feature : features)
+    {
+        arguments.emplace_back("--feature");
+        arguments.emplace_back(runner::tool_feature_name(feature));
+    }
+    return arguments;
 }
 
 std::optional<PreflightCheck> first_blocking_check(const std::vector<PreflightCheck> &checks)

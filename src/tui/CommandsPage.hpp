@@ -191,7 +191,7 @@ private:
     void open_in_pager(const std::filesystem::path &path) const;
     void refresh_preflight();
     [[nodiscard]] PreflightInputs gather_preflight() const;
-    void start_doctor_check();
+    void start_doctor_check(std::vector<std::string> arguments);
     void collect_doctor_result();
     void poll_build();
     void open_picker(std::size_t option);
@@ -316,6 +316,8 @@ private:
     std::optional<std::vector<PreflightCheck>> preflight_;
     std::unique_ptr<runner::JobRunner> doctor_job_;
     DoctorResult doctor_;
+    /// @brief `doctor` arguments of `doctor_job_` (preflight_doctor_arguments()).
+    std::vector<std::string> doctor_arguments_;
 
     /// @brief Changes "Save as default" asks about.
     std::vector<DefaultChange> pending_defaults_;
