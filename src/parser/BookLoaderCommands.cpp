@@ -133,30 +133,27 @@ void collect_userinput_text(const pugi::xml_node &node, const std::string &init_
         collect_userinput_text(child, init_system, values, out);
     }
 }
-} // namespace
 
-namespace detail
+/// @brief A `<userinput>` with prompts: the command before them and the answers typed.
+struct PromptedUserinput
 {
-std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::string &init_system,
-                                      const PlaceholderValues &values)
-{
-    bool has_prompt = false;
-    for (const pugi::xpath_node &p : ui_node.select_nodes(".//prompt"))
-    {
-        if (matches_revision(p.node(), init_system) &&
-            !docbook_xml::is_in_admonition(p.node(), ui_node))
-        {
-            has_prompt = true;
-            break;
-        }
-    }
-    if (!has_prompt)
-    {
-        std::string cmd_block;
-        collect_userinput_text(ui_node, init_system, values, cmd_block);
-        return cmd_block;
-    }
+    /// @brief Text before the first prompt.
+    std::string command_part;
+    /// @brief Each prompt's text with the response that follows it.
+    std::vector<std::pair<std::string, std::string>> prompt_responses;
+};
 
+/// @brief Splits a `<userinput>` with prompts into its command and the responses to each prompt.
+///
+/// @param ui_node `<userinput>` element with at least one active prompt.
+/// @param init_system Active init system filter.
+/// @param values Configured paper size, locale, and user placeholder values.
+/// @return The text before the first prompt and every prompt with the text after it.
+/// @throws std::bad_alloc If the text cannot grow.
+PromptedUserinput split_prompted_userinput(const pugi::xml_node &ui_node,
+                                           const std::string &init_system,
+                                           const PlaceholderValues &values)
+{
     std::string command_part;
     std::vector<std::pair<std::string, std::string>> prompt_responses;
     bool seen_prompt = false;
@@ -203,17 +200,25 @@ std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::
                 prompt_responses.back().second += piece;
         }
     }
+    return PromptedUserinput{.command_part = std::move(command_part),
+                             .prompt_responses = std::move(prompt_responses)};
+}
 
-    while (!command_part.empty() && (command_part.back() == '\n' || command_part.back() == '\r' ||
-                                     command_part.back() == ' ' || command_part.back() == '\t'))
-    {
-        command_part.pop_back();
-    }
-    // Prompts without a command before them continue an interactive program
-    // started in an earlier screen (`kadmin.local`); alone they run nothing.
-    if (trim_copy(command_part).empty())
-        return "";
-
+/// @brief Writes a prompted command as a here-document that answers its prompts.
+///
+/// @details An empty response to a password or passphrase prompt is the
+/// `<password>` placeholder's value (or the default placeholder password).
+///
+/// @param command_part The command, without trailing white space.
+/// @param prompt_responses Each prompt's text with the response that follows it.
+/// @param values Configured placeholder values.
+/// @return `command << "ALFS_PROMPT_EOF"` with one line per response.
+/// @throws std::bad_alloc If the text cannot grow.
+std::string
+prompt_here_document(const std::string &command_part,
+                     const std::vector<std::pair<std::string, std::string>> &prompt_responses,
+                     const PlaceholderValues &values)
+{
     std::string out = command_part + " << \"ALFS_PROMPT_EOF\"\n";
     for (const auto &[prompt_text, raw_resp] : prompt_responses)
     {
@@ -238,6 +243,43 @@ std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::
     }
     out += "ALFS_PROMPT_EOF";
     return out;
+}
+} // namespace
+
+namespace detail
+{
+std::string render_userinput_commands(const pugi::xml_node &ui_node, const std::string &init_system,
+                                      const PlaceholderValues &values)
+{
+    bool has_prompt = false;
+    for (const pugi::xpath_node &p : ui_node.select_nodes(".//prompt"))
+    {
+        if (matches_revision(p.node(), init_system) &&
+            !docbook_xml::is_in_admonition(p.node(), ui_node))
+        {
+            has_prompt = true;
+            break;
+        }
+    }
+    if (!has_prompt)
+    {
+        std::string cmd_block;
+        collect_userinput_text(ui_node, init_system, values, cmd_block);
+        return cmd_block;
+    }
+
+    auto [command_part, prompt_responses] = split_prompted_userinput(ui_node, init_system, values);
+    while (!command_part.empty() && (command_part.back() == '\n' || command_part.back() == '\r' ||
+                                     command_part.back() == ' ' || command_part.back() == '\t'))
+    {
+        command_part.pop_back();
+    }
+    // Prompts without a command before them continue an interactive program
+    // started in an earlier screen (`kadmin.local`); alone they run nothing.
+    if (trim_copy(command_part).empty())
+        return "";
+
+    return prompt_here_document(command_part, prompt_responses, values);
 }
 } // namespace detail
 
