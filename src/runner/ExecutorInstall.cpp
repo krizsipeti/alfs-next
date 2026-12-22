@@ -397,22 +397,7 @@ void Executor::PlanRun::fail_source_tree(NodeRun &run, std::string_view what, st
 bool Executor::PlanRun::install_node(NodeRun &run)
 {
     const core::PackageNode &node = run.node;
-    run.rootfs_bytes_before =
-        rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope_);
-    run.start = std::chrono::steady_clock::now();
-    run.package_log_path = package_log_path(opts_.log_dir, node.node_id);
-    {
-        const std::ofstream package_log(run.package_log_path, std::ios::trunc);
-        if (!package_log)
-        {
-            throw std::runtime_error("Unable to create package log " +
-                                     run.package_log_path.string() + ".");
-        }
-    }
-    emit_package_started(run);
-    run.workdir = node.context == core::ExecContext::HostCrossUser
-                      ? opts_.sources_dir
-                      : std::filesystem::path("/sources");
+    start_package(run);
     const std::filesystem::path previous_manifest_path =
         find_package_manifest(opts_.rootfs_dir, opts_.log_dir, node.node_id);
     // A full rebuild replaces the previous install: its files stay in place
@@ -455,7 +440,56 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     // the rebuild's manifest.
     if (replaced_manifest)
         set_reinstall_environment(run.env);
+    // The sandbox mounts are reset only after the build and its cleanup.
+    return build_and_record(run, previous_manifest_path, replaced_manifest);
+}
 
+/// @brief Starts a node's installation: its measurements, package log, and event.
+///
+/// @details Measures the rootfs and records the start time, creates (or
+/// truncates) the package log, writes the `package_started` event, and
+/// chooses the working directory of the package's commands.
+///
+/// @param run Node state; receives the rootfs size, start time, log path, and working
+///        directory.
+/// @throws std::runtime_error If the package log cannot be created.
+void Executor::PlanRun::start_package(NodeRun &run) const
+{
+    const core::PackageNode &node = run.node;
+    run.rootfs_bytes_before =
+        rootfs_used_bytes(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope_);
+    run.start = std::chrono::steady_clock::now();
+    run.package_log_path = package_log_path(opts_.log_dir, node.node_id);
+    {
+        const std::ofstream package_log(run.package_log_path, std::ios::trunc);
+        if (!package_log)
+        {
+            throw std::runtime_error("Unable to create package log " +
+                                     run.package_log_path.string() + ".");
+        }
+    }
+    emit_package_started(run);
+    run.workdir = node.context == core::ExecContext::HostCrossUser
+                      ? opts_.sources_dir
+                      : std::filesystem::path("/sources");
+}
+
+/// @brief Runs a node's commands, then cleans up and records the finished install.
+///
+/// @details A multi-unit package's environment state file is removed when
+/// this returns after a successful build and kept for `--resume` after a
+/// failure.
+///
+/// @param run Node state with the prepared source tree.
+/// @param previous_manifest_path Manifest of the previous install, or empty.
+/// @param replaced_manifest The previous install that a full rebuild replaces, if any.
+/// @return False when a package command fails or a link replaced the sources directory.
+/// @throws std::runtime_error If a filesystem, tracking, or export operation fails.
+bool Executor::PlanRun::build_and_record(NodeRun &run,
+                                         const std::filesystem::path &previous_manifest_path,
+                                         const std::optional<PackageManifest> &replaced_manifest)
+{
+    const core::PackageNode &node = run.node;
     const bool persist_environment = run.has_resume_units && node.steps.size() > 1;
     std::optional<ScopedEnvStateFile> env_state_cleanup_guard;
     if (persist_environment)
@@ -482,6 +516,31 @@ bool Executor::PlanRun::install_node(NodeRun &run)
         return false;
     }
 
+    std::optional<PackageManifest> manifest = finish_tree_and_tracking(run);
+    if (manifest)
+    {
+        commit_manifest(run, *manifest, previous_manifest_path, replaced_manifest);
+    }
+    else if (replaced_manifest)
+    {
+        std::cout << "[NOTE]  " << node.node_id
+                  << ": file tracking is off, so files of the previous install were kept\n";
+    }
+    complete_node(run);
+    return true;
+}
+
+/// @brief Removes or keeps the node's tree around the end of its file tracking.
+///
+/// @details The tree's size is recorded for the next placement decision. A
+/// tree that is not kept is removed before the tracking ends; a kept tree is
+/// moved to /usr/src after it, so it is not part of the package's files.
+///
+/// @param run Node state after its commands succeeded.
+/// @return The package's manifest, or nothing when files are not tracked.
+/// @throws std::runtime_error If the tree cannot be removed or moved, or the tracking fails.
+std::optional<PackageManifest> Executor::PlanRun::finish_tree_and_tracking(NodeRun &run)
+{
     const bool keep_tree = run.extracted_source_dir && keeps_build_tree(run);
     if (run.extracted_source_dir)
         record_build_tree_size(run);
@@ -493,33 +552,55 @@ bool Executor::PlanRun::install_node(NodeRun &run)
         // After tracking: the kept tree is not part of the package's files.
         keep_source_tree(run, manifest);
     }
-    if (manifest)
+    return manifest;
+}
+
+/// @brief Makes a tracked install final: replaces the previous one and stores the manifest.
+///
+/// @details On a full rebuild the previous install's files that the new one
+/// lacks are removed or kept (replace_previous_install()), and both are
+/// reported. The overlay journal is discarded once the manifest is saved.
+///
+/// @param run Node state.
+/// @param manifest The new install's manifest; a rebuild corrects its `preexisting` flags and
+///        adds the kept entries.
+/// @param previous_manifest_path Manifest of the previous install, or empty.
+/// @param replaced_manifest The previous install that a full rebuild replaces, if any.
+/// @throws std::runtime_error If a manifest cannot be read or written, or a file cannot be
+///         looked up or removed.
+void Executor::PlanRun::commit_manifest(
+    NodeRun &run, PackageManifest &manifest, const std::filesystem::path &previous_manifest_path,
+    const std::optional<PackageManifest> &replaced_manifest) const
+{
+    const core::PackageNode &node = run.node;
+    ReplacedInstall replaced;
+    if (replaced_manifest)
     {
-        ReplacedInstall replaced;
-        if (replaced_manifest)
-        {
-            replaced = replace_previous_install(opts_.rootfs_dir, opts_.log_dir, *replaced_manifest,
-                                                *manifest,
-                                                installs_other_version(installed_database_, node));
-        }
-        store_manifest(run, *manifest, previous_manifest_path);
-        if (replaced.removed > 0)
-        {
-            std::cout << "[CLEAN] Removed " << replaced.removed << " files the previous install of "
-                      << node.node_id << " had and this one does not\n";
-        }
-        report_kept_files(node.node_id, replaced.kept, run.package_log_path);
-        // The manifest is saved; the journal is no longer needed.
-        if (run.overlay_staging)
-        {
-            run.overlay_staging->discard();
-        }
+        replaced =
+            replace_previous_install(opts_.rootfs_dir, opts_.log_dir, *replaced_manifest, manifest,
+                                     installs_other_version(installed_database_, node));
     }
-    else if (replaced_manifest)
+    store_manifest(run, manifest, previous_manifest_path);
+    if (replaced.removed > 0)
     {
-        std::cout << "[NOTE]  " << node.node_id
-                  << ": file tracking is off, so files of the previous install were kept\n";
+        std::cout << "[CLEAN] Removed " << replaced.removed << " files the previous install of "
+                  << node.node_id << " had and this one does not\n";
     }
+    report_kept_files(node.node_id, replaced.kept, run.package_log_path);
+    // The manifest is saved; the journal is no longer needed.
+    if (run.overlay_staging)
+    {
+        run.overlay_staging->discard();
+    }
+}
+
+/// @brief Records a node as built: its measurements, `[OK]` line, checkpoint, and database entry.
+/// @param run Node state after its install was recorded.
+/// @throws std::runtime_error If the checkpoint or the installed-package database cannot be
+///         written.
+void Executor::PlanRun::complete_node(NodeRun &run)
+{
+    const core::PackageNode &node = run.node;
     const auto elapsed_seconds = record_package_metrics(run);
     std::cout << "[OK]    " << node.node_id << " finished in " << elapsed_seconds << "s";
     // A checkpoint written by hand or by another version may hold anything here.
@@ -530,7 +611,6 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     persist_node_state(run);
     detail::record_installed_package(opts_.rootfs_dir, installed_database_, plan_, run.effective(),
                                      run.node_hash, opts_.explicit_install_packages, false);
-    return true;
 }
 
 /// @brief Tells whether the node's extracted tree is to be kept after the build.

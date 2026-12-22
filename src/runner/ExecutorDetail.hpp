@@ -412,6 +412,14 @@ private:
     void print_dry_run_node(const NodeRun &run) const;
     void stage_kernel_firmware(const NodeRun &run, bool dry_run) const;
     bool install_node(NodeRun &run);
+    void start_package(NodeRun &run) const;
+    bool build_and_record(NodeRun &run, const std::filesystem::path &previous_manifest_path,
+                          const std::optional<PackageManifest> &replaced_manifest);
+    std::optional<PackageManifest> finish_tree_and_tracking(NodeRun &run);
+    void commit_manifest(NodeRun &run, PackageManifest &manifest,
+                         const std::filesystem::path &previous_manifest_path,
+                         const std::optional<PackageManifest> &replaced_manifest) const;
+    void complete_node(NodeRun &run);
     /// @brief Verifies, restores, or downloads a node's sources; a failure fails the node.
     /// @param run Node state; its package log receives the failure.
     /// @return False when the sources could not be prepared.
