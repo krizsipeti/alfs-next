@@ -1,6 +1,7 @@
 #include "alfs/runner/PackageManifest.hpp"
 
 #include "alfs/core/ErrnoText.hpp"
+#include "alfs/core/JsonValues.hpp"
 #include "alfs/core/Paths.hpp"
 #include "alfs/core/SafeFile.hpp"
 
@@ -851,6 +852,36 @@ PackageManifest compute_manifest_for_paths(std::string_view node_id, std::string
     std::ranges::sort(manifest.files, [](const TrackedFile &lhs, const TrackedFile &rhs)
                       { return lhs.path < rhs.path; });
     return manifest;
+}
+
+void to_json(nlohmann::json &json, const TrackedFile &file)
+{
+    json = nlohmann::json::object();
+    core::set_json_bytes(json, "path", file.path);
+    json["type"] = file.type;
+    json["size"] = file.size;
+    json["mode"] = file.mode;
+    json["uid"] = file.uid;
+    json["gid"] = file.gid;
+    json["sha256"] = file.sha256;
+    core::set_json_bytes(json, "symlink_target", file.symlink_target);
+    json["preexisting"] = file.preexisting;
+}
+
+void from_json(const nlohmann::json &json, TrackedFile &file)
+{
+    const TrackedFile defaults;
+    // value() keeps the strict type checks of the earlier generated reader.
+    file.path = core::json_bytes(json, "path", json.value("path", defaults.path));
+    file.type = json.value("type", defaults.type);
+    file.size = json.value("size", defaults.size);
+    file.mode = json.value("mode", defaults.mode);
+    file.uid = json.value("uid", defaults.uid);
+    file.gid = json.value("gid", defaults.gid);
+    file.sha256 = json.value("sha256", defaults.sha256);
+    file.symlink_target = core::json_bytes(json, "symlink_target",
+                                           json.value("symlink_target", defaults.symlink_target));
+    file.preexisting = json.value("preexisting", defaults.preexisting);
 }
 
 void save_package_manifest(const PackageManifest &manifest,

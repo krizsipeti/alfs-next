@@ -1,6 +1,7 @@
 #include "alfs/runner/OverlayTracking.hpp"
 
 #include "alfs/core/ErrnoText.hpp"
+#include "alfs/core/JsonValues.hpp"
 #include "alfs/core/Paths.hpp"
 #include "alfs/core/SafeFile.hpp"
 #include "alfs/runner/PackageManifest.hpp"
@@ -700,11 +701,17 @@ public:
 
 private:
     /// @brief Journals a path before it is merged.
+    /// @details A file name that is not UTF-8 is journaled exactly (core::set_json_bytes), so
+    /// the manifest built from the journal still finds the file.
+    /// @param path In-root path.
+    /// @param preexisting Whether the path existed in the rootfs before the merge.
+    /// @throws std::runtime_error If the journal cannot be written.
     void record(const std::string &path, bool preexisting)
     {
-        journal_ << nlohmann::json{{"p", path}, {"e", preexisting}}.dump(
-                        -1, ' ', false, nlohmann::json::error_handler_t::replace)
-                 << '\n';
+        nlohmann::json entry = nlohmann::json::object();
+        core::set_json_bytes(entry, "p", path);
+        entry["e"] = preexisting;
+        journal_ << entry.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
         journal_.flush();
         if (!journal_)
             throw std::runtime_error("Unable to write the overlay merge journal.");
@@ -1005,7 +1012,7 @@ std::vector<MergedEntry> OverlayStaging::merge()
         }
         if (!record.is_object() || !record.contains("p") || !record["p"].is_string())
             continue;
-        const std::string path = record["p"].get<std::string>();
+        const std::string path = core::json_bytes(record, "p");
         if (path.empty() || !seen.insert(path).second)
             continue;
         const auto existed = record.find("e");

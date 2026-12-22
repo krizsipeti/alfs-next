@@ -31,9 +31,22 @@ struct TrackedFile
     ///        are never deleted on uninstall because other software owns them.
     bool preexisting = false;
 };
-// NOLINTNEXTLINE(modernize-use-constraints): enable_if inside nlohmann's macro.
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TrackedFile, path, type, size, mode, uid, gid,
-                                                sha256, symlink_target, preexisting)
+
+/// @brief Serializes a manifest entry.
+/// @details A path or link target that is not UTF-8 (a file name in another encoding) is kept
+/// exactly through core::set_json_bytes() (`path_hex`, `symlink_target_hex`), so it never stops
+/// a manifest from being written; valid UTF-8 is written as before.
+/// @param json Set to the entry's JSON object.
+/// @param file Entry to serialize.
+/// @throws std::bad_alloc If memory runs out.
+void to_json(nlohmann::json &json, const TrackedFile &file);
+
+/// @brief Reads a manifest entry; a missing member keeps its default.
+/// @details Restores the exact bytes of a path or link target that to_json() stored as hex.
+/// @param json Entry's JSON object.
+/// @param file Set to the entry.
+/// @throws nlohmann::json::exception If @p json is not an object or a member has the wrong type.
+void from_json(const nlohmann::json &json, TrackedFile &file);
 
 /// @brief Manifest of all files added or modified by a package build.
 struct PackageManifest

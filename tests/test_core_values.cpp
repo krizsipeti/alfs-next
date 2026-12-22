@@ -86,6 +86,43 @@ void test_json_values()
     require(json_int64(nlohmann::json(nullptr), "number", 7) == 7, "null is no object");
     require(alfs::core::json_text(object, 2) == object.dump(2), "json_text is dump(indent)");
 }
+
+/// @brief Checks is_valid_utf8(), set_json_bytes(), and json_bytes() with file names that are
+///        not UTF-8.
+/// @throws std::runtime_error If a result is wrong.
+void test_exact_bytes()
+{
+    using alfs::core::is_valid_utf8;
+    using alfs::core::json_bytes;
+    require(is_valid_utf8("") && is_valid_utf8("plain") && is_valid_utf8("caf\xc3\xa9") &&
+                is_valid_utf8("\xf0\x9f\x93\xa6") && is_valid_utf8("\xef\xbf\xbd"),
+            "ASCII and well-formed sequences are UTF-8");
+    require(!is_valid_utf8("caf\xe9") && !is_valid_utf8("\xc3") && !is_valid_utf8("\x80") &&
+                !is_valid_utf8("\xff"),
+            "Latin-1, a cut-short sequence, a lone continuation byte, and 0xff are not UTF-8");
+    require(!is_valid_utf8("\xc0\xaf") && !is_valid_utf8("\xe0\x80\xaf") &&
+                !is_valid_utf8("\xed\xa0\x80") && !is_valid_utf8("\xf4\x90\x80\x80"),
+            "overlong forms, surrogates, and code points above U+10FFFF are not UTF-8");
+
+    nlohmann::json object = nlohmann::json::object();
+    alfs::core::set_json_bytes(object, "path", "/usr/bin/plain");
+    require(object == nlohmann::json{{"path", "/usr/bin/plain"}}, "UTF-8 is stored as it is");
+    const std::string latin1 = "/usr/share/caf\xe9";
+    alfs::core::set_json_bytes(object, "path", latin1);
+    require(object["path"] == "/usr/share/caf\xef\xbf\xbd" &&
+                object["path_hex"] == "2f7573722f73686172652f636166e9",
+            "other bytes are stored as readable text and as exact hex");
+    require(json_bytes(object, "path") == latin1 &&
+                json_bytes(nlohmann::json::parse(object.dump()), "path") == latin1,
+            "the exact bytes are read back, also from the serialized text");
+    object["path_hex"] = "2f7";
+    require(json_bytes(object, "path") == "/usr/share/caf\xef\xbf\xbd",
+            "an odd number of hex digits falls back to the text");
+    object["path_hex"] = "zz";
+    require(json_bytes(object, "path") == "/usr/share/caf\xef\xbf\xbd",
+            "a non-digit falls back to the text");
+    require(json_bytes(object, "missing", "fallback") == "fallback", "a missing member");
+}
 } // namespace
 
 /// @brief Runs the core value tests.
@@ -97,6 +134,7 @@ int main()
         test_normal_path();
         test_is_same_or_below();
         test_json_values();
+        test_exact_bytes();
     }
     catch (const std::exception &error)
     {

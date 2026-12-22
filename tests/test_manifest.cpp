@@ -6,6 +6,8 @@
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -186,6 +188,9 @@ int main()
 
     write_text_file(rootfs / "usr" / "bin" / "hello", "hello\n");
     fs::create_symlink("hello", rootfs / "usr" / "bin" / "hi");
+    // A file name in another encoding (Latin-1) and a link to it.
+    write_text_file(rootfs / "usr" / "share" / "caf\xe9", "latin1\n");
+    fs::create_symlink("caf\xe9", rootfs / "usr" / "share" / "cafe-link");
     fs::create_directories(rootfs / "usr" / "share" / "doc" / "hello");
     write_text_file(rootfs / "etc" / "existing", "after-modified\n");
     write_text_file(sources / "ignored", "ignored\n");
@@ -280,9 +285,26 @@ int main()
     require(doc_dir->size == 0, "a directory has size 0");
     require(doc_dir->sha256.empty(), "a directory has no digest");
 
-    // JSON round-trip
+    const TrackedFile *latin1 = find_entry(manifest, "/usr/share/caf\xe9");
+    const TrackedFile *latin1_link = find_entry(manifest, "/usr/share/cafe-link");
+    require(latin1 != nullptr && latin1->type == "file" && latin1_link != nullptr &&
+                latin1_link->symlink_target == "caf\xe9",
+            "a file name that is not UTF-8 and a link to it are recorded");
+
+    // JSON round-trip; the loop below checks that every byte of those names survives.
     const fs::path manifest_path = logs / "manifests" / "lfs-hello.json";
     save_package_manifest(manifest, manifest_path);
+    {
+        nlohmann::json saved;
+        std::ifstream(manifest_path) >> saved;
+        bool exact = false;
+        for (const nlohmann::json &file : saved["files"])
+        {
+            if (file.value("path", std::string()) == "/usr/share/caf\xef\xbf\xbd")
+                exact = file.value("path_hex", std::string()) == "2f7573722f73686172652f636166e9";
+        }
+        require(exact, "the manifest keeps the exact bytes of the name beside readable text");
+    }
     const PackageManifest loaded = load_package_manifest(manifest_path);
     require(loaded.node_id == manifest.node_id, "the loaded manifest keeps its node");
     require(loaded.node_hash == manifest.node_hash, "the loaded manifest keeps its node hash");

@@ -202,6 +202,9 @@ int main()
     write_file(boot_upper / "vmlinuz-demo", "kernel");
     fs::create_directories(upper / "usr/share/demo");
     write_file(upper / "usr/share/demo/new", "new");
+    // A file name in another encoding (Latin-1) and a link to it.
+    write_file(upper / "usr/bin/caf\xe9", "latin1");
+    fs::create_symlink("caf\xe9", upper / "usr/bin/cafe-link");
     const bool whiteouts = make_whiteout(upper / "usr/lib/libgone.la");
     const bool opaque =
         ::setxattr((upper / "usr/share/demo").c_str(), "user.overlay.opaque", "y", 1, 0) == 0;
@@ -313,6 +316,21 @@ int main()
             "replaced files stay marked as pre-existing");
     require(tracked("/usr/bin/demo-hard") == nullptr && tracked("/sources/build/junk") == nullptr,
             "vanished and excluded paths are skipped");
+    require(find(merged, "/usr/bin/caf\xe9") != nullptr && tracked("/usr/bin/caf\xe9") != nullptr &&
+                tracked("/usr/bin/cafe-link") != nullptr &&
+                tracked("/usr/bin/cafe-link")->symlink_target == "caf\xe9",
+            "the journal keeps a file name that is not UTF-8 exactly, so it is tracked");
+    {
+        const fs::path saved = root / "latin1-manifest.json";
+        save_package_manifest(manifest, saved);
+        const PackageManifest loaded = load_package_manifest(saved);
+        const auto loaded_link =
+            std::ranges::find(loaded.files, std::string("/usr/bin/cafe-link"), &TrackedFile::path);
+        require(std::ranges::find(loaded.files, std::string("/usr/bin/caf\xe9"),
+                                  &TrackedFile::path) != loaded.files.end() &&
+                    loaded_link != loaded.files.end() && loaded_link->symlink_target == "caf\xe9",
+                "the saved manifest keeps the name and the link target exactly");
+    }
 
     // An interrupted merge is finished, and both attempts stay attributed.
     staging.reset_layers();
