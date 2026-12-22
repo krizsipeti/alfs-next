@@ -297,6 +297,10 @@ public:
     [[nodiscard]] std::int64_t last_peak_rss_kb() const { return last_peak_rss_kb_; }
 
 private:
+    /// @brief One run_in_context() call, defined in NamespaceJail.cpp: its bwrap arguments
+    ///        and the mount points it creates in the rootfs.
+    class SandboxRun;
+
     std::filesystem::path rootfs_dir_;
     std::filesystem::path ownership_log_path_;
     std::filesystem::path sources_dir_;

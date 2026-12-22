@@ -325,6 +325,7 @@ target_compile_definitions(alfs_parser PRIVATE ALFS_BUILD_YEAR="${ALFS_BUILD_YEA
 add_library(alfs_runner STATIC
     src/runner/NamespaceJail.cpp
     src/runner/NamespaceJailLauncher.cpp
+    src/runner/NamespaceJailProcess.cpp
     src/runner/NamespaceJailPrograms.cpp
     src/runner/Optimization.cpp
     src/runner/BuildStatus.cpp

@@ -6,10 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
-#include <chrono>
-#include <cstddef>
-#include <cstdint>
-#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -21,9 +17,7 @@
 #include <vector>
 
 #include <fcntl.h>
-#include <poll.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include "NamespaceJailDetail.hpp"
@@ -139,28 +133,6 @@ const std::optional<std::filesystem::path> &cached_machine_name_shim()
         std::string("Machine name shim ") + kLib32Directory + "/" + kMachineNameShimName,
         "chroot steps see the machine name i686");
     return library;
-}
-
-/// @brief Writes a complete buffer to a file descriptor.
-///
-/// @param descriptor Open file descriptor receiving the bytes.
-/// @param buffer Data to write.
-/// @param size Number of bytes to write.
-/// @throws std::runtime_error If writing fails.
-void write_all(int descriptor, const char *buffer, size_t size)
-{
-    size_t written = 0;
-    while (written < size)
-    {
-        const ssize_t count = ::write(descriptor, buffer + written, size - written);
-        if (count < 0)
-        {
-            if (errno == EINTR)
-                continue;
-            throw std::runtime_error("Unable to write captured build output.");
-        }
-        written += static_cast<size_t>(count);
-    }
 }
 
 /// @brief Prepares a private regular file for chroot ownership records.
@@ -441,6 +413,329 @@ std::vector<std::string> NamespaceJail::namespace_arguments(core::ExecContext co
     return args;
 }
 
+/// @brief One run_in_context() call: its bwrap arguments and the mount points it creates in
+///        the rootfs.
+///
+/// @details The phases append the arguments in the order bwrap applies them: namespaces and
+/// the root file system, the build tree, the chroot's own mounts and preload libraries, the
+/// resolver, the environment, the working directory and user, and the command. The mount
+/// points created for the run are members, so they are removed when the run ends, also when a
+/// phase throws.
+class NamespaceJail::SandboxRun
+{
+public:
+    /// @brief Starts a run with the normalized rootfs path, without a trailing separator.
+    /// @param jail Sandbox whose settings the run uses; its peak memory is recorded there.
+    /// @param context Execution context of the run.
+    /// @throws std::bad_alloc If the path cannot be built.
+    SandboxRun(const NamespaceJail &jail, core::ExecContext context)
+        : jail_(jail)
+        , context_(context)
+        , rootfs_(std::filesystem::absolute(jail.rootfs_dir_).lexically_normal())
+        , chroot_(context != core::ExecContext::HostCrossUser)
+    {
+        while (rootfs_ != rootfs_.root_path() && rootfs_.filename().empty())
+        {
+            rootfs_ = rootfs_.parent_path();
+        }
+    }
+
+    /// @brief Prepares the ownership log and finds the preload libraries of the run.
+    ///
+    /// @details Rootless ChrootRoot steps with an ownership map load the recorder, and chroot
+    /// steps of a plan for another 32-bit machine than i686 the machine name shim; neither is
+    /// loaded into a chroot without a dynamic loader.
+    /// @throws std::runtime_error If the ownership log cannot be prepared.
+    void find_preload_libraries()
+    {
+        const bool records_ownership = context_ == core::ExecContext::ChrootRoot &&
+                                       !jail_.live_system_ && !jail_.ownership_log_path_.empty();
+        const bool renames_machine = chroot_ && !jail_.live_system_ && !jail_.machine_name_.empty();
+        if (records_ownership)
+            ownership_log_ = prepare_ownership_log(jail_.ownership_log_path_);
+        if ((records_ownership || renames_machine) && supports_dynamic_preload(rootfs_))
+        {
+            if (records_ownership)
+                preload_.ownership = cached_chown_shim(jail_.target_abi_);
+            if (renames_machine)
+                preload_.machine_name = cached_machine_name_shim();
+        }
+    }
+
+    /// @brief Starts the arguments with the namespace options and the root file system.
+    ///
+    /// @details HostCrossUser mounts the host read-only with private /proc, /dev, /tmp,
+    /// /dev/shm, and an empty /run, then binds an external working directory and the rootfs.
+    /// Chroot contexts mount the rootfs (or its overlays) as / with a read-only /sys and bind
+    /// the sources directory at /sources when it is elsewhere or overlays capture the rootfs.
+    /// @param workdir Working directory inside the sandbox; empty for none.
+    /// @throws std::runtime_error For a host-cross context on a live system.
+    /// @throws std::filesystem::filesystem_error If a mount point cannot be created.
+    void add_root_mounts(const std::filesystem::path &workdir)
+    {
+        args_ = jail_.namespace_arguments(context_);
+        if (context_ == core::ExecContext::HostCrossUser)
+        {
+            args_.insert(args_.end(), {"--ro-bind", "/", "/"});
+            // The host's /run holds the session bus (and through it the systemd
+            // user manager), the gpg and ssh agents, and container engines. A
+            // socket on a read-only mount still accepts connections, so /run is
+            // empty; a rootfs or working directory below it is bound again below.
+            args_.insert(args_.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+                                       "--tmpfs", "/dev/shm", "--tmpfs", "/run"});
+            if (!workdir.empty())
+            {
+                host_workdir_ = std::filesystem::absolute(workdir).lexically_normal();
+                const std::filesystem::path relative_workdir =
+                    host_workdir_.lexically_relative(rootfs_);
+                const bool workdir_inside_rootfs =
+                    !relative_workdir.empty() && *relative_workdir.begin() != "..";
+                if (!workdir_inside_rootfs)
+                    args_.insert(args_.end(),
+                                 {"--bind", host_workdir_.string(), host_workdir_.string()});
+            }
+            args_.insert(args_.end(), {"--bind", rootfs_.string(), rootfs_.string()});
+        }
+        else
+        {
+            std::filesystem::create_directories(rootfs_ / "proc");
+            std::filesystem::create_directories(rootfs_ / "dev" / "shm");
+            std::filesystem::create_directories(rootfs_ / "tmp");
+            std::filesystem::create_directories(rootfs_ / "run");
+            if (std::filesystem::exists("/sys"))
+                std::filesystem::create_directories(rootfs_ / "sys");
+
+            const std::vector<std::string> root_mount = jail_.root_mount_arguments(rootfs_);
+            args_.insert(args_.end(), root_mount.begin(), root_mount.end());
+            if (std::filesystem::exists("/sys"))
+                args_.insert(args_.end(), {"--ro-bind", "/sys", "/sys"});
+            // Build steps always see their sources at /sources; with overlays
+            // the build trees must bypass the capture, so bind them directly.
+            if (!jail_.sources_dir_.empty())
+            {
+                const std::filesystem::path sources =
+                    std::filesystem::absolute(jail_.sources_dir_).lexically_normal();
+                if (!jail_.overlay_mounts_.empty() ||
+                    sources != (rootfs_ / "sources").lexically_normal())
+                {
+                    std::filesystem::create_directories(sources);
+                    args_.insert(args_.end(), {"--bind", sources.string(), "/sources"});
+                }
+            }
+        }
+    }
+
+    /// @brief Binds the package's build tree kept outside the sources directory at its place there.
+    /// @throws std::filesystem::filesystem_error If the mount point cannot be created.
+    void add_build_tree_mount()
+    {
+        if (!jail_.build_tree_mount_.empty() && !jail_.sources_dir_.empty())
+        {
+            const std::filesystem::path sources =
+                std::filesystem::absolute(jail_.sources_dir_).lexically_normal();
+            const std::filesystem::path name = jail_.build_tree_mount_.filename();
+            std::filesystem::create_directories(sources / name);
+            const std::filesystem::path destination =
+                context_ == core::ExecContext::HostCrossUser
+                    ? sources / name
+                    : std::filesystem::path("/sources") / name;
+            args_.insert(args_.end(),
+                         {"--bind", jail_.build_tree_mount_.string(), destination.string()});
+        }
+    }
+
+    /// @brief Mounts a chroot's /proc, /dev, and temporary file systems and binds its preload
+    ///        libraries and ownership log.
+    /// @throws std::bad_alloc If the arguments cannot be built.
+    void add_chroot_mounts()
+    {
+        if (chroot_)
+        {
+            args_.insert(args_.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+                                       "--tmpfs", "/run", "--tmpfs", "/dev/shm"});
+            if (preload_.ownership)
+            {
+                preload_paths_.push_back(ownership_shim_destination(rootfs_, shim_mount_point_));
+                args_.insert(args_.end(),
+                             {"--ro-bind", preload_.ownership->string(), preload_paths_.back()});
+            }
+            if (preload_.machine_name)
+            {
+                preload_paths_.push_back(
+                    machine_name_shim_destination(rootfs_, machine_shim_mount_point_));
+                args_.insert(args_.end(),
+                             {"--ro-bind", preload_.machine_name->string(), preload_paths_.back()});
+            }
+            if (ownership_log_)
+            {
+                // Below /run, not /tmp: book commands empty /tmp (LFS's Cleaning Up page runs
+                // rm -rf /tmp/{*,.*}), and a mount point there cannot be removed.
+                args_.insert(args_.end(),
+                             {"--bind", ownership_log_->string(), "/run/.alfs-ownership.tsv"});
+            }
+        }
+    }
+
+    /// @brief Gives a networked chroot run the host's DNS settings (see resolver_bind()).
+    /// @throws std::runtime_error If the resolver mount point cannot be created.
+    void add_resolver_mount()
+    {
+        if (jail_.network_ && !jail_.live_system_ && context_ != core::ExecContext::HostCrossUser)
+        {
+            ResolverBind resolver = resolver_bind(rootfs_);
+            if (resolver.created)
+                resolver_mount_point_.emplace(*resolver.created);
+            args_.insert(args_.end(), resolver.args.begin(), resolver.args.end());
+        }
+    }
+
+    /// @brief Replaces the environment with the context's base variables and @p env.
+    ///
+    /// @details The preload libraries are prepended to `LD_PRELOAD`, the recorder and the
+    /// machine name shim get their variables, and `LFS` loses its trailing separators.
+    /// @param env Environment variables for the commands.
+    /// @throws std::bad_alloc If the arguments cannot be built.
+    void add_environment(const std::map<std::string, std::string> &env)
+    {
+        args_.insert(args_.end(), {"--clearenv"});
+        if (context_ == core::ExecContext::HostCrossUser)
+        {
+            args_.insert(args_.end(), {"--setenv", "PATH", "/usr/bin:/usr/sbin:/bin:/sbin"});
+            args_.insert(args_.end(), {"--setenv", "HOME", "/root"});
+            args_.insert(args_.end(), {"--setenv", "LFS", rootfs_.string()});
+        }
+        else
+        {
+            args_.insert(args_.end(),
+                         {"--setenv", "PATH",
+                          "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                          "--setenv", "HOME", "/root", "--setenv", "TERM", "xterm-256color",
+                          "--setenv", "PS1", R"((lfs chroot) \u:\w\$ )"});
+        }
+        std::map<std::string, std::string> sandbox_env = env;
+        prepend_preload(sandbox_env, preload_paths_);
+        if (ownership_log_)
+            sandbox_env["ALFS_OWNERSHIP_LOG"] = "/run/.alfs-ownership.tsv";
+        if (preload_.machine_name)
+            sandbox_env["ALFS_UNAME_MACHINE"] = jail_.machine_name_;
+        for (const auto &[key, value] : sandbox_env)
+        {
+            std::string environment_value = value;
+            if (key == "LFS")
+            {
+                while (environment_value.size() > 1 && environment_value.back() == '/')
+                {
+                    environment_value.pop_back();
+                }
+            }
+            args_.insert(args_.end(), {"--setenv", key, environment_value});
+        }
+    }
+
+    /// @brief Sets the working directory and the user and capabilities of the commands.
+    /// @param workdir Working directory inside the sandbox; empty for none.
+    /// @throws std::bad_alloc If the arguments cannot be built.
+    void add_workdir_and_user(const std::filesystem::path &workdir)
+    {
+        if (!workdir.empty())
+            args_.insert(args_.end(), {"--chdir", context_ == core::ExecContext::HostCrossUser
+                                                      ? host_workdir_.string()
+                                                      : workdir.string()});
+        // Live mode has no user namespace, so --uid/--gid are unavailable:
+        // root steps already run as root, unprivileged ones drop privileges.
+        // Root of a rootless chroot also bypasses file permissions like real root
+        // (`groupadd` rewrites the 0400 /etc/gshadow). Only the caller's own UID
+        // is mapped, so this grants nothing beyond the caller's own files.
+        if (!jail_.live_system_ && context_ == core::ExecContext::ChrootRoot)
+            args_.insert(args_.end(),
+                         {"--uid", "0", "--gid", "0", "--cap-add", "CAP_DAC_OVERRIDE", "--cap-add",
+                          "CAP_DAC_READ_SEARCH", "--cap-add", "CAP_FOWNER"});
+        else if (!jail_.live_system_ && context_ == core::ExecContext::ChrootUnprivileged)
+            args_.insert(args_.end(), {"--uid", "65534", "--gid", "65534"});
+    }
+
+    /// @brief Ends the arguments with the bash command line running @p script.
+    ///
+    /// @details The script runs under `set -e`; chroot steps first define the profile PATH
+    /// helpers and source the readable `/etc/profile.d` scripts, host-cross steps run the
+    /// environment preamble. A live unprivileged step drops to UID/GID 65534 with setpriv.
+    /// @param script Commands to execute with bash.
+    /// @param env_preamble Optional host-cross environment setup.
+    /// @throws std::bad_alloc If the command cannot be built.
+    void add_command(const std::string &script, const std::string &env_preamble)
+    {
+        std::string command = "set -e\n";
+        if (context_ == core::ExecContext::ChrootRoot ||
+            context_ == core::ExecContext::ChrootUnprivileged)
+        {
+            command += std::string(kProfilePathFunctions);
+            command += "if [ -d /etc/profile.d ]; then\n"
+                       "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
+                       "    if [ -r \"$_alfs_profile\" ]; then\n"
+                       "      . \"$_alfs_profile\" || true\n"
+                       "    fi\n"
+                       "  done\n"
+                       "  unset _alfs_profile\n"
+                       "fi\n"
+                       // Builds run in the C locale; i18n.sh is for login shells.
+                       "unset LANG LANGUAGE ${!LC_@}\n"
+                       "set -e\n";
+        }
+        if (context_ == core::ExecContext::HostCrossUser && !env_preamble.empty())
+            command += "export LFS\n" + env_preamble + "\n";
+        command += script;
+        args_.emplace_back("--");
+        if (jail_.live_system_ && context_ == core::ExecContext::ChrootUnprivileged)
+            args_.insert(args_.end(),
+                         {"setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"});
+        args_.insert(args_.end(), {"/bin/bash", "--noprofile", "--norc", "-c", std::move(command)});
+    }
+
+    /// @brief Runs the finished arguments (see detail::run_sandbox()) and records the peak memory.
+    ///
+    /// @details A networked run gets its abstract socket scope right before the fork.
+    /// @param log_file Optional file receiving combined command output.
+    /// @param verbose Whether command output is also streamed to the terminal.
+    /// @return Process exit status, or -1 if the process did not exit normally.
+    /// @throws std::runtime_error If the log cannot be opened, or process creation, output
+    ///         capture, or waiting fails.
+    int execute(const std::filesystem::path &log_file, bool verbose)
+    {
+        // A 32-bit x86 plan's chroot steps see the machine of a 32-bit system.
+        const detail::SandboxPersonality persona = chroot_ && jail_.target_abi_ == TargetAbi::Ia32
+                                                       ? detail::SandboxPersonality::Linux32
+                                                       : detail::SandboxPersonality::Native;
+        return detail::run_sandbox(args_, log_file, verbose, persona, jail_.network_,
+                                   jail_.last_peak_rss_kb_);
+    }
+
+private:
+    /// @brief Sandbox whose settings the run uses.
+    const NamespaceJail &jail_;
+    /// @brief Execution context of the run.
+    core::ExecContext context_;
+    /// @brief Normalized rootfs path without a trailing separator.
+    std::filesystem::path rootfs_;
+    /// @brief Whether the context is a chroot one.
+    bool chroot_ = false;
+    /// @brief Prepared host ownership log, bound for the recorder.
+    std::optional<std::filesystem::path> ownership_log_;
+    /// @brief Host paths of the preload libraries.
+    PreloadLibraries preload_;
+    /// @brief bwrap argument vector, program name first.
+    std::vector<std::string> args_;
+    /// @brief Absolute host path of a host-cross working directory.
+    std::filesystem::path host_workdir_;
+    /// @brief In-chroot paths of the preload libraries, in preload order.
+    std::vector<std::string> preload_paths_;
+    /// @brief Mount point of the ownership recorder, removed after the run.
+    std::optional<ScopedMountPoint> shim_mount_point_;
+    /// @brief Mount point of the machine name shim, removed after the run.
+    std::optional<ScopedMountPoint> machine_shim_mount_point_;
+    /// @brief Mount point of the resolver file, removed after the run.
+    std::optional<ScopedMountPoint> resolver_mount_point_;
+};
+
 /// @brief Executes commands inside a Bubblewrap namespace and captures their output.
 ///
 /// HostCrossUser mode provides writable temporary filesystems at /tmp and
@@ -469,332 +764,15 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
                                   const std::string &env_preamble,
                                   const std::filesystem::path &log_file, bool verbose) const
 {
-    std::filesystem::path rootfs = std::filesystem::absolute(rootfs_dir_).lexically_normal();
-    while (rootfs != rootfs.root_path() && rootfs.filename().empty())
-    {
-        rootfs = rootfs.parent_path();
-    }
-    const bool chroot = context != core::ExecContext::HostCrossUser;
-    const bool records_ownership =
-        context == core::ExecContext::ChrootRoot && !live_system_ && !ownership_log_path_.empty();
-    const bool renames_machine = chroot && !live_system_ && !machine_name_.empty();
-    std::optional<std::filesystem::path> ownership_log;
-    if (records_ownership)
-        ownership_log = prepare_ownership_log(ownership_log_path_);
-    PreloadLibraries preload;
-    if ((records_ownership || renames_machine) && supports_dynamic_preload(rootfs))
-    {
-        if (records_ownership)
-            preload.ownership = cached_chown_shim(target_abi_);
-        if (renames_machine)
-            preload.machine_name = cached_machine_name_shim();
-    }
-    std::vector<std::string> args = namespace_arguments(context);
-    std::filesystem::path host_workdir;
-
-    if (context == core::ExecContext::HostCrossUser)
-    {
-        args.insert(args.end(), {"--ro-bind", "/", "/"});
-        // The host's /run holds the session bus (and through it the systemd
-        // user manager), the gpg and ssh agents, and container engines. A
-        // socket on a read-only mount still accepts connections, so /run is
-        // empty; a rootfs or working directory below it is bound again below.
-        args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs",
-                                 "/dev/shm", "--tmpfs", "/run"});
-        if (!workdir.empty())
-        {
-            host_workdir = std::filesystem::absolute(workdir).lexically_normal();
-            const std::filesystem::path relative_workdir = host_workdir.lexically_relative(rootfs);
-            const bool workdir_inside_rootfs =
-                !relative_workdir.empty() && *relative_workdir.begin() != "..";
-            if (!workdir_inside_rootfs)
-                args.insert(args.end(), {"--bind", host_workdir.string(), host_workdir.string()});
-        }
-        args.insert(args.end(), {"--bind", rootfs.string(), rootfs.string()});
-    }
-    else
-    {
-        std::filesystem::create_directories(rootfs / "proc");
-        std::filesystem::create_directories(rootfs / "dev" / "shm");
-        std::filesystem::create_directories(rootfs / "tmp");
-        std::filesystem::create_directories(rootfs / "run");
-        if (std::filesystem::exists("/sys"))
-            std::filesystem::create_directories(rootfs / "sys");
-
-        const std::vector<std::string> root_mount = root_mount_arguments(rootfs);
-        args.insert(args.end(), root_mount.begin(), root_mount.end());
-        if (std::filesystem::exists("/sys"))
-            args.insert(args.end(), {"--ro-bind", "/sys", "/sys"});
-        // Build steps always see their sources at /sources; with overlays
-        // the build trees must bypass the capture, so bind them directly.
-        if (!sources_dir_.empty())
-        {
-            const std::filesystem::path sources =
-                std::filesystem::absolute(sources_dir_).lexically_normal();
-            if (!overlay_mounts_.empty() || sources != (rootfs / "sources").lexically_normal())
-            {
-                std::filesystem::create_directories(sources);
-                args.insert(args.end(), {"--bind", sources.string(), "/sources"});
-            }
-        }
-    }
-
-    if (!build_tree_mount_.empty() && !sources_dir_.empty())
-    {
-        const std::filesystem::path sources =
-            std::filesystem::absolute(sources_dir_).lexically_normal();
-        const std::filesystem::path name = build_tree_mount_.filename();
-        std::filesystem::create_directories(sources / name);
-        const std::filesystem::path destination = context == core::ExecContext::HostCrossUser
-                                                      ? sources / name
-                                                      : std::filesystem::path("/sources") / name;
-        args.insert(args.end(), {"--bind", build_tree_mount_.string(), destination.string()});
-    }
-
-    std::vector<std::string> preload_paths;
-    std::optional<ScopedMountPoint> shim_mount_point;
-    std::optional<ScopedMountPoint> machine_shim_mount_point;
-    if (chroot)
-    {
-        args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs",
-                                 "/run", "--tmpfs", "/dev/shm"});
-        if (preload.ownership)
-        {
-            preload_paths.push_back(ownership_shim_destination(rootfs, shim_mount_point));
-            args.insert(args.end(),
-                        {"--ro-bind", preload.ownership->string(), preload_paths.back()});
-        }
-        if (preload.machine_name)
-        {
-            preload_paths.push_back(
-                machine_name_shim_destination(rootfs, machine_shim_mount_point));
-            args.insert(args.end(),
-                        {"--ro-bind", preload.machine_name->string(), preload_paths.back()});
-        }
-        if (ownership_log)
-        {
-            // Below /run, not /tmp: book commands empty /tmp (LFS's Cleaning Up page runs
-            // rm -rf /tmp/{*,.*}), and a mount point there cannot be removed.
-            args.insert(args.end(),
-                        {"--bind", ownership_log->string(), "/run/.alfs-ownership.tsv"});
-        }
-    }
-    std::optional<ScopedMountPoint> resolver_mount_point;
-    if (network_ && !live_system_ && context != core::ExecContext::HostCrossUser)
-    {
-        ResolverBind resolver = resolver_bind(rootfs);
-        if (resolver.created)
-            resolver_mount_point.emplace(*resolver.created);
-        args.insert(args.end(), resolver.args.begin(), resolver.args.end());
-    }
-
-    args.insert(args.end(), {"--clearenv"});
-    if (context == core::ExecContext::HostCrossUser)
-    {
-        args.insert(args.end(), {"--setenv", "PATH", "/usr/bin:/usr/sbin:/bin:/sbin"});
-        args.insert(args.end(), {"--setenv", "HOME", "/root"});
-        args.insert(args.end(), {"--setenv", "LFS", rootfs.string()});
-    }
-    else
-    {
-        args.insert(args.end(), {"--setenv", "PATH",
-                                 "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-                                 "--setenv", "HOME", "/root", "--setenv", "TERM", "xterm-256color",
-                                 "--setenv", "PS1", R"((lfs chroot) \u:\w\$ )"});
-    }
-    std::map<std::string, std::string> sandbox_env = env;
-    prepend_preload(sandbox_env, preload_paths);
-    if (ownership_log)
-        sandbox_env["ALFS_OWNERSHIP_LOG"] = "/run/.alfs-ownership.tsv";
-    if (preload.machine_name)
-        sandbox_env["ALFS_UNAME_MACHINE"] = machine_name_;
-    for (const auto &[key, value] : sandbox_env)
-    {
-        std::string environment_value = value;
-        if (key == "LFS")
-        {
-            while (environment_value.size() > 1 && environment_value.back() == '/')
-            {
-                environment_value.pop_back();
-            }
-        }
-        args.insert(args.end(), {"--setenv", key, environment_value});
-    }
-    if (!workdir.empty())
-        args.insert(args.end(),
-                    {"--chdir", context == core::ExecContext::HostCrossUser ? host_workdir.string()
-                                                                            : workdir.string()});
-    // Live mode has no user namespace, so --uid/--gid are unavailable:
-    // root steps already run as root, unprivileged ones drop privileges.
-    // Root of a rootless chroot also bypasses file permissions like real root
-    // (`groupadd` rewrites the 0400 /etc/gshadow). Only the caller's own UID
-    // is mapped, so this grants nothing beyond the caller's own files.
-    if (!live_system_ && context == core::ExecContext::ChrootRoot)
-        args.insert(args.end(), {"--uid", "0", "--gid", "0", "--cap-add", "CAP_DAC_OVERRIDE",
-                                 "--cap-add", "CAP_DAC_READ_SEARCH", "--cap-add", "CAP_FOWNER"});
-    else if (!live_system_ && context == core::ExecContext::ChrootUnprivileged)
-        args.insert(args.end(), {"--uid", "65534", "--gid", "65534"});
-    std::string command = "set -e\n";
-    if (context == core::ExecContext::ChrootRoot ||
-        context == core::ExecContext::ChrootUnprivileged)
-    {
-        command += std::string(kProfilePathFunctions);
-        command += "if [ -d /etc/profile.d ]; then\n"
-                   "  for _alfs_profile in /etc/profile.d/*.sh; do\n"
-                   "    if [ -r \"$_alfs_profile\" ]; then\n"
-                   "      . \"$_alfs_profile\" || true\n"
-                   "    fi\n"
-                   "  done\n"
-                   "  unset _alfs_profile\n"
-                   "fi\n"
-                   // Builds run in the C locale; i18n.sh is for login shells.
-                   "unset LANG LANGUAGE ${!LC_@}\n"
-                   "set -e\n";
-    }
-    if (context == core::ExecContext::HostCrossUser && !env_preamble.empty())
-        command += "export LFS\n" + env_preamble + "\n";
-    command += script;
-    args.emplace_back("--");
-    if (live_system_ && context == core::ExecContext::ChrootUnprivileged)
-        args.insert(args.end(), {"setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"});
-    args.insert(args.end(), {"/bin/bash", "--noprofile", "--norc", "-c", std::move(command)});
-
-    int log_descriptor = -1;
-    std::array<int, 2> output_pipe{-1, -1};
-    if (!log_file.empty())
-    {
-        log_descriptor =
-            ::open(log_file.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0666);
-        if (log_descriptor < 0)
-            throw std::runtime_error("Unable to open package log " + log_file.string() + ".");
-        if (verbose && pipe2(output_pipe.data(), O_CLOEXEC) != 0)
-        {
-            ::close(log_descriptor);
-            throw std::runtime_error("Unable to create build output pipe.");
-        }
-    }
-
-    // Built before fork(): the child may only make async-signal-safe calls,
-    // and another thread (the progress display) may hold the allocator lock.
-    std::vector<char *> argv;
-    argv.reserve(args.size() + 1);
-    for (auto &arg : args)
-        argv.push_back(arg.data());
-    argv.push_back(nullptr);
-
-    // A 32-bit x86 plan's chroot steps see the machine of a 32-bit system.
-    const detail::SandboxPersonality persona = chroot && target_abi_ == TargetAbi::Ia32
-                                                   ? detail::SandboxPersonality::Linux32
-                                                   : detail::SandboxPersonality::Native;
-    // The host's network namespace holds its abstract UNIX sockets too.
-    const detail::AbstractSocketScope sockets = detail::abstract_socket_scope(network_);
-    const pid_t parent_pid = ::getpid();
-    const pid_t pid = fork();
-    if (pid < 0)
-    {
-        if (log_descriptor >= 0)
-            ::close(log_descriptor);
-        if (output_pipe[0] >= 0)
-        {
-            ::close(output_pipe[0]);
-            ::close(output_pipe[1]);
-        }
-        throw std::runtime_error("fork() failed in build sandbox");
-    }
-    if (pid == 0)
-    {
-        // Book commands run unattended: a prompt or `read` must see EOF instead of
-        // waiting on the terminal of alfs-builder. Heredocs still supply their own stdin.
-        const int null_descriptor = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
-        if (null_descriptor < 0 || dup2(null_descriptor, STDIN_FILENO) < 0)
-            _exit(126);
-        if (null_descriptor != STDIN_FILENO)
-            ::close(null_descriptor);
-        if (log_descriptor >= 0)
-        {
-            if (verbose)
-            {
-                ::close(output_pipe[0]);
-                if (dup2(output_pipe[1], STDOUT_FILENO) < 0 ||
-                    dup2(output_pipe[1], STDERR_FILENO) < 0)
-                    _exit(126);
-                ::close(output_pipe[1]);
-            }
-            else if (dup2(log_descriptor, STDOUT_FILENO) < 0 ||
-                     dup2(log_descriptor, STDERR_FILENO) < 0)
-            {
-                _exit(126);
-            }
-            ::close(log_descriptor);
-        }
-        // Book commands expect umask 022, which LFS sets for the lfs user. A
-        // host login umask of 002 (Ubuntu, Fedora) would otherwise leave
-        // /etc/passwd, /usr/bin programs and /boot group-writable.
-        (void)::umask(S_IWGRP | S_IWOTH);
-        // bwrap hands every open descriptor on into the sandbox, and the
-        // launcher below stays alive for the whole build: keep nothing but
-        // the standard three, whatever another thread opened meanwhile.
-        core::close_descriptors_from(3);
-        detail::reset_signals_for_sandbox();
-        detail::run_reaping_sandbox(argv.data(), parent_pid, persona, sockets);
-    }
-    if (log_descriptor >= 0 && !verbose)
-        ::close(log_descriptor);
-    std::exception_ptr capture_failure;
-    std::optional<std::chrono::steady_clock::time_point> stop_sent;
-    if (verbose && output_pipe[1] >= 0)
-    {
-        ::close(output_pipe[1]);
-        std::array<char, 4096> buffer{};
-        while (true)
-        {
-            // Checked on every pass: a command that prints without pause
-            // keeps poll() ready and must still see a stop request.
-            detail::terminate_sandbox_on_stop(pid, stop_sent);
-            // poll() is never restarted by SA_RESTART, so a stop request is seen here.
-            pollfd readable{.fd = output_pipe[0], .events = POLLIN, .revents = 0};
-            const int ready = ::poll(&readable, 1, 200);
-            if (ready <= 0)
-            {
-                if (ready < 0 && errno != EINTR)
-                {
-                    capture_failure = std::make_exception_ptr(
-                        std::runtime_error("Unable to capture build command output."));
-                    break;
-                }
-                continue;
-            }
-            const ssize_t count = ::read(output_pipe[0], buffer.data(), buffer.size());
-            if (count == 0)
-                break;
-            if (count < 0)
-            {
-                if (errno == EINTR)
-                    continue;
-                capture_failure = std::make_exception_ptr(
-                    std::runtime_error("Unable to capture build command output."));
-                break;
-            }
-            const auto byte_count = static_cast<size_t>(count);
-            if (!capture_failure)
-            {
-                try
-                {
-                    write_all(log_descriptor, buffer.data(), byte_count);
-                    write_all(STDOUT_FILENO, buffer.data(), byte_count);
-                }
-                catch (...)
-                {
-                    capture_failure = std::current_exception();
-                }
-            }
-        }
-        ::close(output_pipe[0]);
-        ::close(log_descriptor);
-    }
-    const int status = detail::wait_for_sandbox(pid, last_peak_rss_kb_, stop_sent);
-    if (capture_failure)
-        std::rethrow_exception(capture_failure);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    SandboxRun run(*this, context);
+    run.find_preload_libraries();
+    run.add_root_mounts(workdir);
+    run.add_build_tree_mount();
+    run.add_chroot_mounts();
+    run.add_resolver_mount();
+    run.add_environment(env);
+    run.add_workdir_and_user(workdir);
+    run.add_command(script, env_preamble);
+    return run.execute(log_file, verbose);
 }
 } // namespace alfs::runner

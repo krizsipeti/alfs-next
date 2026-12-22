@@ -5,7 +5,10 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include <sys/types.h>
 
@@ -124,5 +127,29 @@ void terminate_sandbox_on_stop(pid_t pid,
 /// @throws std::runtime_error If waiting fails.
 int wait_for_sandbox(pid_t pid, std::int64_t &peak_rss_kb,
                      std::optional<std::chrono::steady_clock::time_point> &stop_sent);
+
+/// @brief Runs a finished bwrap argument vector below the reaping launcher and waits for it.
+///
+/// @details Opens @p log_file for appending and, for a verbose run, a pipe, and builds `argv`
+/// from @p args before `fork()`, since the child may only make async-signal-safe calls. Right
+/// before the fork it chooses the abstract socket scope (abstract_socket_scope()). The child
+/// reads /dev/null, writes its output to the log (or the pipe), sets umask 022, keeps only the
+/// standard descriptors, resets its signals, and runs run_reaping_sandbox(). The parent of a
+/// verbose run copies the output to the log and the terminal, ending the sandbox when a stop
+/// is requested (terminate_sandbox_on_stop()), and then waits with wait_for_sandbox().
+/// Defined in NamespaceJailProcess.cpp.
+///
+/// @param args bwrap argument vector, program name first; its strings back `argv`.
+/// @param log_file Optional file receiving combined command output.
+/// @param verbose Whether command output is also streamed to the terminal.
+/// @param persona Personality of bwrap and the sandbox's programs.
+/// @param network True when the run shares the host's network namespace.
+/// @param peak_rss_kb Receives the peak memory of the run (see wait_for_sandbox()).
+/// @return Process exit status, or -1 if the process did not exit normally.
+/// @throws std::runtime_error If the log or the pipe cannot be opened, or process creation,
+///         output capture, or waiting fails.
+[[nodiscard]] int run_sandbox(std::vector<std::string> &args, const std::filesystem::path &log_file,
+                              bool verbose, SandboxPersonality persona, bool network,
+                              std::int64_t &peak_rss_kb);
 
 } // namespace alfs::runner::detail
