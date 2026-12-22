@@ -123,6 +123,78 @@ private:
     parse_package_xml_impl(const std::string &resolved_xml_content,
                            core::ExecContext default_context) const;
 
+    /// @brief One load_book_directory() call (defined in BookLoader.cpp).
+    class DirectoryLoad;
+
+    /// @brief Reads what a page's package overview says: size estimates, the build network
+    /// note, kernel options, dependency links, and source artifacts.
+    /// @param section Page section.
+    /// @param pkg_sect Package overview section (`role="package"`), or an empty node.
+    /// @param base_page_without_package True for a page the base system runs without a
+    ///        package; the sizes in its text describe the whole system and are not read.
+    /// @param node Package being parsed.
+    /// @throws None.
+    void read_package_overview(const pugi::xml_node &section, const pugi::xml_node &pkg_sect,
+                               bool base_page_without_package, core::PackageNode &node) const;
+
+    /// @brief Finds a page's "Downloading ..." section, whose commands become download steps.
+    /// @param section Page section.
+    /// @return The first such subsection, or an empty node.
+    /// @throws None.
+    [[nodiscard]] pugi::xml_node find_download_section(const pugi::xml_node &section) const;
+
+    /// @brief Finds the sections whose commands build and install a page's package.
+    /// @details The page itself when it is an installation section; on a `sect1` page what
+    /// sect1_installation_sections() finds; on other pages every active `role="installation"`
+    /// element. Without any, the first active untyped subsection titled "Installation..." or
+    /// "Installing...".
+    /// @param section Page section.
+    /// @param pkg_sect Package overview section, or an empty node.
+    /// @param download_sect Download section, which is never an installation section.
+    /// @return The sections in book order; empty when the page has none.
+    /// @throws None.
+    [[nodiscard]] std::vector<pugi::xml_node>
+    find_installation_sections(const pugi::xml_node &section, const pugi::xml_node &pkg_sect,
+                               const pugi::xml_node &download_sect) const;
+
+    /// @brief Finds the installation sections among the subsections of a `sect1` page.
+    /// @param section `sect1` page section.
+    /// @param pkg_sect Package overview section, or an empty node.
+    /// @param download_sect Download section, which is skipped.
+    /// @return Installation, Qt prefix, and (on package pages) configuration sections and
+    ///         untyped sections with active commands, in book order; without any, every active
+    ///         `role="installation"` element.
+    /// @throws None.
+    [[nodiscard]] std::vector<pugi::xml_node>
+    sect1_installation_sections(const pugi::xml_node &section, const pugi::xml_node &pkg_sect,
+                                const pugi::xml_node &download_sect) const;
+
+    /// @brief Collects the steps of a page's installation sections.
+    /// @param section Page section; a page without package overview and installation
+    ///        sections has its commands collected from it.
+    /// @param pkg_sect Package overview section, or an empty node.
+    /// @param installation_sections Sections find_installation_sections() found.
+    /// @param download_directory Directory the download commands create, which every
+    ///        installation command enters first; empty for none.
+    /// @param node Package being parsed; receives placeholders that need the user.
+    /// @return Steps in document order, without non-interactive shell wrappers.
+    /// @throws std::runtime_error If a command contains an unexpanded entity.
+    [[nodiscard]] std::vector<core::BuildStep>
+    collect_installation_steps(const pugi::xml_node &section, const pugi::xml_node &pkg_sect,
+                               std::vector<pugi::xml_node> installation_sections,
+                               const std::string &download_directory,
+                               core::PackageNode &node) const;
+
+    /// @brief Adds the boot-script and systemd-unit commands of a package's configuration text.
+    /// @details Boot scripts / systemd units installed from the shared BLFS tarball inside the
+    /// package's configuration text (no own subsection id), e.g. `make install-kea-dhcpd` next
+    /// to a link to the units page, become `init:` post-install steps, replacing an identical
+    /// earlier step. Subsections with an id are merged by load_book_directory().
+    /// @param section Page section.
+    /// @param node Package being parsed, whose steps are collected.
+    /// @throws None.
+    void add_init_script_steps(const pugi::xml_node &section, core::PackageNode &node) const;
+
     /// @brief Collects the build steps of one installation, prefix, or configuration section.
     /// @param scope Section whose `<screen><userinput>` commands are read.
     /// @param command_prefix Text put before every command (such as a `cd`).

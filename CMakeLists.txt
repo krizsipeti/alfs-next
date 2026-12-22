@@ -290,6 +290,7 @@ add_library(alfs_parser STATIC
     src/parser/BookLoaderFiles.cpp
     src/parser/BookLoaderMaterials.cpp
     src/parser/BookLoaderPackageInfo.cpp
+    src/parser/BookLoaderPage.cpp
     src/parser/BookLoaderFactory.cpp
     src/parser/LfsPolicy.cpp
     src/parser/MlfsPolicy.cpp
