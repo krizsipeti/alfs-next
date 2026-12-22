@@ -368,6 +368,279 @@ BuildCheckpoint load_build_checkpoint(const std::filesystem::path &checkpoint_pa
     return progress;
 }
 
+namespace
+{
+/// @brief One inspect_build_status() call: the normalized options, the checkpoint, and the
+/// report built node by node.
+class StatusInspection
+{
+public:
+    /// @brief Normalizes the options and loads the checkpoint.
+    /// @param plan Build plan to inspect; must outlive the inspection.
+    /// @param opts Rootfs, sources, logs, test, and cascade options for the preview.
+    /// @throws std::runtime_error If the checkpoint is invalid or belongs to another
+    ///         environment, or the optimization blacklist cannot be loaded.
+    StatusInspection(const core::BuildPlan &plan, const BuildOptions &opts);
+
+    /// @brief Builds the report: the summary, then each node's action in execution order.
+    /// @return The report; without nodes while the system configuration needs reconciling.
+    /// @throws std::runtime_error If a step hash cannot be computed.
+    BuildStatusReport run();
+
+private:
+    /// @brief A node's current inputs compared with its checkpoint entry.
+    struct NodeComparison
+    {
+        /// @brief Whether the node's tests run with the effective test level.
+        bool run_tests_for_node = false;
+        /// @brief Checkpoint entry of the node, or an empty object.
+        nlohmann::json previous_state;
+        /// @brief Whether the checkpoint has an entry for the node.
+        bool has_saved_node = false;
+        /// @brief Environment preamble of a host step, part of its hashes.
+        std::string inherited_env;
+        /// @brief Current content hash of the node.
+        std::string node_hash;
+        /// @brief Whether a dependency is rebuilt and cascading is on.
+        bool dependency_rebuilt = false;
+        /// @brief Whether the tests were off for the saved build and are on now.
+        bool run_tests_enabled = false;
+        /// @brief Whether the saved build completed with the same hash and tests.
+        bool unchanged_completed = false;
+    };
+
+    /// @brief Copies the plan's and the checkpoint's summary into the report.
+    /// @throws std::bad_alloc If the names cannot be copied.
+    void fill_summary();
+
+    /// @brief Compares a node's current inputs with its checkpoint entry.
+    /// @param node_id Node identifier.
+    /// @param node Node of the plan.
+    /// @param effective_node The node with its optimization flags, which are hashed.
+    /// @return The comparison.
+    /// @throws std::runtime_error If the node hash cannot be computed.
+    [[nodiscard]] NodeComparison compare_node(const std::string &node_id,
+                                              const core::PackageNode &node,
+                                              const core::PackageNode &effective_node) const;
+
+    /// @brief Explains a rebuild: changed inputs or test setting, an unfinished build, and
+    /// the rebuilt dependencies.
+    /// @param node Node of the plan.
+    /// @param comparison Comparison with the checkpoint.
+    /// @param node_status Receives the reasons.
+    /// @throws std::bad_alloc If the reasons cannot be stored.
+    void add_rebuild_reasons(const core::PackageNode &node, const NodeComparison &comparison,
+                             BuildNodeStatus &node_status) const;
+
+    /// @brief Chooses whether a node is skipped, built, or rebuilt, and counts it.
+    /// @param node_id Node identifier.
+    /// @param node Node of the plan.
+    /// @param comparison Comparison with the checkpoint.
+    /// @param node_status Receives the action, the reasons, and the completed units of a skip.
+    /// @throws std::bad_alloc If the lists cannot grow.
+    void choose_action(const std::string &node_id, const core::PackageNode &node,
+                       const NodeComparison &comparison, BuildNodeStatus &node_status);
+
+    /// @brief Adds a node's status to the report.
+    /// @param node_id Node identifier.
+    /// @throws std::runtime_error If a hash cannot be computed.
+    void inspect_node(const std::string &node_id);
+
+    const core::BuildPlan &plan_;
+    BuildOptions normalized_;
+    BuildCheckpoint checkpoint_;
+    OptimizationPolicy optimization_policy_;
+    std::string effective_test_level_;
+    BuildStatusReport report_;
+    /// @brief Nodes built or rebuilt so far, in execution order.
+    std::vector<std::string> rebuilt_nodes_;
+};
+
+StatusInspection::StatusInspection(const core::BuildPlan &plan, const BuildOptions &opts)
+    : plan_(plan)
+    , normalized_(normalize_build_options(opts))
+    , checkpoint_(load_build_checkpoint(normalized_.log_dir / "build-state.json",
+                                        normalized_.rootfs_dir, normalized_.sources_dir, plan))
+    , optimization_policy_(normalized_)
+    , effective_test_level_(normalized_.test_level == "none" && normalized_.run_tests
+                                ? "all"
+                                : normalized_.test_level)
+{
+}
+
+BuildStatusReport StatusInspection::run()
+{
+    fill_summary();
+    if (checkpoint_.system_config_completed)
+    {
+        report_.system_config_reconciliation = system_configuration_reconciliation(
+            checkpoint_.system_config_inputs, system_configuration_inputs(plan_));
+        if (!report_.system_config_reconciliation.empty())
+        {
+            report_.system_config_completed = false;
+            return std::move(report_);
+        }
+    }
+
+    for (const std::string &node_id : plan_.execution_order)
+        inspect_node(node_id);
+    return std::move(report_);
+}
+
+void StatusInspection::fill_summary()
+{
+    report_.distro_name = plan_.distro_name;
+    report_.profile = plan_.profile;
+    report_.target_arch = plan_.target_arch;
+    report_.init_system = plan_.init_system;
+    report_.checkpoint_exists = checkpoint_.exists;
+    report_.host_requirements_passed = checkpoint_.host_requirements_passed;
+    report_.bootstrap_completed = checkpoint_.bootstrap_completed;
+    report_.chroot_setup_completed = checkpoint_.chroot_setup_completed;
+    report_.system_config_completed = checkpoint_.system_config_completed;
+    report_.total = plan_.execution_order.size();
+    report_.total_estimated_sbu = plan_.total_estimated_sbu();
+    report_.total_estimated_disk_mb = plan_.total_estimated_disk_mb();
+}
+
+StatusInspection::NodeComparison
+StatusInspection::compare_node(const std::string &node_id, const core::PackageNode &node,
+                               const core::PackageNode &effective_node) const
+{
+    const bool run_tests_for_node =
+        should_run_tests_for_node(effective_node, effective_test_level_);
+    const nlohmann::json previous_state = saved_node_state(checkpoint_.packages, node_id);
+    const bool has_saved_node = checkpoint_.packages.contains(node_id);
+    const std::string effective_env_preamble =
+        node.env_preamble.empty() ? plan_.host_cross_env_script : node.env_preamble;
+    const std::string inherited_env =
+        node.context == core::ExecContext::HostCrossUser ? effective_env_preamble : std::string{};
+    const std::string node_hash = effective_node.compute_node_hash(inherited_env);
+    const bool dependency_rebuilt =
+        normalized_.cascade_rebuild &&
+        std::ranges::any_of(
+            node.resolved_dependencies, [&](const std::string &dependency)
+            { return std::ranges::find(rebuilt_nodes_, dependency) != rebuilt_nodes_.end(); });
+    const bool run_tests_enabled =
+        has_saved_node && !core::json_bool(previous_state, "run_tests") && run_tests_for_node;
+    const bool unchanged_completed =
+        has_saved_node && is_unchanged_completed(previous_state, node_hash, run_tests_for_node);
+    return NodeComparison{.run_tests_for_node = run_tests_for_node,
+                          .previous_state = previous_state,
+                          .has_saved_node = has_saved_node,
+                          .inherited_env = inherited_env,
+                          .node_hash = node_hash,
+                          .dependency_rebuilt = dependency_rebuilt,
+                          .run_tests_enabled = run_tests_enabled,
+                          .unchanged_completed = unchanged_completed};
+}
+
+void StatusInspection::add_rebuild_reasons(const core::PackageNode &node,
+                                           const NodeComparison &comparison,
+                                           BuildNodeStatus &node_status) const
+{
+    if (core::json_string(comparison.previous_state, "node_hash") != comparison.node_hash)
+    {
+        node_status.reasons.emplace_back("build inputs changed");
+    }
+    if (comparison.run_tests_enabled)
+    {
+        node_status.reasons.emplace_back("tests enabled");
+    }
+    else if (core::json_bool(comparison.previous_state, "run_tests") !=
+             comparison.run_tests_for_node)
+    {
+        node_status.reasons.emplace_back("test setting changed");
+    }
+    if (core::json_string(comparison.previous_state, "status") != "completed")
+    {
+        node_status.reasons.emplace_back("previous build incomplete/failed");
+    }
+    if (comparison.dependency_rebuilt)
+    {
+        for (const std::string &dependency : node.resolved_dependencies)
+        {
+            if (std::ranges::find(rebuilt_nodes_, dependency) != rebuilt_nodes_.end())
+            {
+                node_status.reasons.emplace_back("dependency " + dependency + " changed");
+            }
+        }
+    }
+}
+
+void StatusInspection::choose_action(const std::string &node_id, const core::PackageNode &node,
+                                     const NodeComparison &comparison, BuildNodeStatus &node_status)
+{
+    if (comparison.unchanged_completed && !comparison.dependency_rebuilt)
+    {
+        node_status.action = BuildNodeAction::Skip;
+        node_status.completed_units = node_status.total_units;
+        ++report_.skip_count;
+    }
+    else if (!comparison.has_saved_node)
+    {
+        node_status.action = BuildNodeAction::Build;
+        ++report_.build_count;
+        rebuilt_nodes_.push_back(node_id);
+    }
+    else
+    {
+        node_status.action = BuildNodeAction::Rebuild;
+        add_rebuild_reasons(node, comparison, node_status);
+        ++report_.rebuild_count;
+        rebuilt_nodes_.push_back(node_id);
+    }
+}
+
+void StatusInspection::inspect_node(const std::string &node_id)
+{
+    const core::PackageNode &node = plan_.nodes.at(node_id);
+    const std::optional<core::PackageNode> optimized_node = optimization_policy_.apply(node);
+    const core::PackageNode &effective_node = optimized_node ? *optimized_node : node;
+    const NodeComparison comparison = compare_node(node_id, node, effective_node);
+
+    BuildNodeStatus node_status;
+    node_status.node_id = node_id;
+    node_status.name = node.name;
+    for (const core::BuildStep &step : node.steps)
+    {
+        if (!step.resume_unit.empty())
+        {
+            node_status.has_resume_units = true;
+        }
+    }
+    if (node_status.has_resume_units)
+    {
+        node_status.total_units = static_cast<std::size_t>(
+            std::count_if(node.steps.begin(), node.steps.end(),
+                          [](const core::BuildStep &step) { return !step.resume_unit.empty(); }));
+    }
+
+    choose_action(node_id, node, comparison, node_status);
+
+    if (node_status.has_resume_units && node_status.action != BuildNodeAction::Skip)
+    {
+        node_status.completed_units = completed_unit_prefix(
+            effective_node, comparison.previous_state, comparison.inherited_env);
+        if (comparison.dependency_rebuilt || comparison.run_tests_enabled)
+        {
+            node_status.completed_units = 0;
+        }
+    }
+
+    if (node_status.action != BuildNodeAction::Skip)
+    {
+        report_.remaining_estimated_sbu += node.estimated_sbu;
+        report_.remaining_estimated_disk_mb += node.estimated_disk_mb;
+    }
+    if (report_.next_node_id.empty() && node_status.action != BuildNodeAction::Skip)
+    {
+        report_.next_node_id = node_id;
+    }
+    report_.nodes.push_back(std::move(node_status));
+}
+} // namespace
+
 /// @brief Inspects checkpoint state and predicts each node's resume action.
 ///
 /// @param plan Build plan to inspect in execution order.
@@ -376,149 +649,8 @@ BuildCheckpoint load_build_checkpoint(const std::filesystem::path &checkpoint_pa
 /// @throws std::runtime_error If a checkpoint is invalid or belongs to another environment.
 BuildStatusReport inspect_build_status(const core::BuildPlan &plan, const BuildOptions &opts)
 {
-    const BuildOptions normalized = normalize_build_options(opts);
-    const BuildCheckpoint checkpoint =
-        load_build_checkpoint(normalized.log_dir / "build-state.json", normalized.rootfs_dir,
-                              normalized.sources_dir, plan);
-    const OptimizationPolicy optimization_policy(normalized);
-    const std::string effective_test_level =
-        normalized.test_level == "none" && normalized.run_tests ? "all" : normalized.test_level;
-
-    BuildStatusReport report;
-    report.distro_name = plan.distro_name;
-    report.profile = plan.profile;
-    report.target_arch = plan.target_arch;
-    report.init_system = plan.init_system;
-    report.checkpoint_exists = checkpoint.exists;
-    report.host_requirements_passed = checkpoint.host_requirements_passed;
-    report.bootstrap_completed = checkpoint.bootstrap_completed;
-    report.chroot_setup_completed = checkpoint.chroot_setup_completed;
-    report.system_config_completed = checkpoint.system_config_completed;
-    report.total = plan.execution_order.size();
-    report.total_estimated_sbu = plan.total_estimated_sbu();
-    report.total_estimated_disk_mb = plan.total_estimated_disk_mb();
-
-    if (checkpoint.system_config_completed)
-    {
-        report.system_config_reconciliation = system_configuration_reconciliation(
-            checkpoint.system_config_inputs, system_configuration_inputs(plan));
-        if (!report.system_config_reconciliation.empty())
-        {
-            report.system_config_completed = false;
-            return report;
-        }
-    }
-
-    std::vector<std::string> rebuilt_nodes;
-    for (const std::string &node_id : plan.execution_order)
-    {
-        const core::PackageNode &node = plan.nodes.at(node_id);
-        const std::optional<core::PackageNode> optimized_node = optimization_policy.apply(node);
-        const core::PackageNode &effective_node = optimized_node ? *optimized_node : node;
-        const bool run_tests_for_node =
-            should_run_tests_for_node(effective_node, effective_test_level);
-        const nlohmann::json previous_state = saved_node_state(checkpoint.packages, node_id);
-        const bool has_saved_node = checkpoint.packages.contains(node_id);
-        const std::string effective_env_preamble =
-            node.env_preamble.empty() ? plan.host_cross_env_script : node.env_preamble;
-        const std::string inherited_env = node.context == core::ExecContext::HostCrossUser
-                                              ? effective_env_preamble
-                                              : std::string{};
-        const std::string node_hash = effective_node.compute_node_hash(inherited_env);
-        const bool dependency_rebuilt =
-            normalized.cascade_rebuild &&
-            std::ranges::any_of(
-                node.resolved_dependencies, [&](const std::string &dependency)
-                { return std::ranges::find(rebuilt_nodes, dependency) != rebuilt_nodes.end(); });
-        const bool run_tests_enabled =
-            has_saved_node && !core::json_bool(previous_state, "run_tests") && run_tests_for_node;
-        const bool unchanged_completed =
-            has_saved_node && is_unchanged_completed(previous_state, node_hash, run_tests_for_node);
-
-        BuildNodeStatus node_status;
-        node_status.node_id = node_id;
-        node_status.name = node.name;
-        for (const core::BuildStep &step : node.steps)
-        {
-            if (!step.resume_unit.empty())
-            {
-                node_status.has_resume_units = true;
-            }
-        }
-        if (node_status.has_resume_units)
-        {
-            node_status.total_units = static_cast<std::size_t>(
-                std::count_if(node.steps.begin(), node.steps.end(), [](const core::BuildStep &step)
-                              { return !step.resume_unit.empty(); }));
-        }
-
-        if (unchanged_completed && !dependency_rebuilt)
-        {
-            node_status.action = BuildNodeAction::Skip;
-            node_status.completed_units = node_status.total_units;
-            ++report.skip_count;
-        }
-        else if (!has_saved_node)
-        {
-            node_status.action = BuildNodeAction::Build;
-            ++report.build_count;
-            rebuilt_nodes.push_back(node_id);
-        }
-        else
-        {
-            node_status.action = BuildNodeAction::Rebuild;
-            if (core::json_string(previous_state, "node_hash") != node_hash)
-            {
-                node_status.reasons.emplace_back("build inputs changed");
-            }
-            if (run_tests_enabled)
-            {
-                node_status.reasons.emplace_back("tests enabled");
-            }
-            else if (core::json_bool(previous_state, "run_tests") != run_tests_for_node)
-            {
-                node_status.reasons.emplace_back("test setting changed");
-            }
-            if (core::json_string(previous_state, "status") != "completed")
-            {
-                node_status.reasons.emplace_back("previous build incomplete/failed");
-            }
-            if (dependency_rebuilt)
-            {
-                for (const std::string &dependency : node.resolved_dependencies)
-                {
-                    if (std::ranges::find(rebuilt_nodes, dependency) != rebuilt_nodes.end())
-                    {
-                        node_status.reasons.emplace_back("dependency " + dependency + " changed");
-                    }
-                }
-            }
-            ++report.rebuild_count;
-            rebuilt_nodes.push_back(node_id);
-        }
-
-        if (node_status.has_resume_units && node_status.action != BuildNodeAction::Skip)
-        {
-            node_status.completed_units =
-                completed_unit_prefix(effective_node, previous_state, inherited_env);
-            if (dependency_rebuilt || run_tests_enabled)
-            {
-                node_status.completed_units = 0;
-            }
-        }
-
-        if (node_status.action != BuildNodeAction::Skip)
-        {
-            report.remaining_estimated_sbu += node.estimated_sbu;
-            report.remaining_estimated_disk_mb += node.estimated_disk_mb;
-        }
-        if (report.next_node_id.empty() && node_status.action != BuildNodeAction::Skip)
-        {
-            report.next_node_id = node_id;
-        }
-        report.nodes.push_back(std::move(node_status));
-    }
-    return report;
+    StatusInspection inspection(plan, opts);
+    return inspection.run();
 }
 
 /// @brief Formats a build-status report for terminal output.
