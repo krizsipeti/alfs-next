@@ -366,16 +366,18 @@ void inject_failure_after(const RemovalOptions &options, RemovalUpdate update)
     if (options.after_update_for_testing)
         options.after_update_for_testing(update);
 }
-} // namespace
 
-RemovalPlan plan_package_removal(const InstalledDatabase &database,
-                                 const std::vector<std::string> &requested,
-                                 const RemovalOptions &options)
+/// @brief Checks the requested packages and starts the removal set with them.
+/// @param database Installed packages.
+/// @param requested Node IDs to remove.
+/// @param options Rootfs, named in the error, and `force`.
+/// @return The requested node IDs.
+/// @throws std::runtime_error If a package is not installed, or is a base-system package and
+///         `force` is not set.
+std::set<std::string> requested_removal(const InstalledDatabase &database,
+                                        const std::vector<std::string> &requested,
+                                        const RemovalOptions &options)
 {
-    RemovalPlan plan;
-    if (requested.empty())
-        throw std::runtime_error("No packages were given to remove.");
-
     std::set<std::string> removal;
     for (const std::string &node_id : requested)
     {
@@ -388,14 +390,20 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
                                      "; pass --force if you really mean it.");
         removal.insert(node_id);
     }
+    return removal;
+}
 
-    const bool legacy_records = std::ranges::any_of(
-        database.packages, [](const auto &entry) { return !entry.second.dependencies_recorded; });
-    if (legacy_records)
-        plan.warnings.emplace_back("Some installed records predate dependency tracking; reverse "
-                                   "dependencies of those packages cannot be checked.");
-
-    // Reverse dependencies: add them (recursive) or report them as blockers.
+/// @brief Adds the installed packages that need a package of the removal set to the set
+/// (`recursive`; base-system packages only with `force`), or records them as blockers.
+/// @details Blockers found before the set last grew are dropped.
+/// @param database Installed packages.
+/// @param options `recursive` and `force`.
+/// @param removal Removal set; grows.
+/// @param plan Receives `cascaded` and `blockers`.
+/// @throws std::bad_alloc If the lists cannot grow.
+void add_reverse_dependencies(const InstalledDatabase &database, const RemovalOptions &options,
+                              std::set<std::string> &removal, RemovalPlan &plan)
+{
     for (bool grew = true; grew;)
     {
         grew = false;
@@ -423,6 +431,14 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
         if (grew)
             plan.blockers.clear();
     }
+}
+
+/// @brief Refuses a removal that other installed packages still need, unless `force` is set.
+/// @param plan Plan with its blockers.
+/// @param options `force`.
+/// @throws std::runtime_error Listing the blockers, when there are any and `force` is not set.
+void require_no_blockers(const RemovalPlan &plan, const RemovalOptions &options)
+{
     if (!plan.blockers.empty() && !options.force)
     {
         std::string message = "Other installed packages still need the packages to remove:";
@@ -435,51 +451,58 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
         message += "\nRemove them too (--recursive) or override the check (--force).";
         throw std::runtime_error(message);
     }
+}
 
-    // Orphaned implicit dependencies.
-    if (options.autoremove)
+/// @brief Adds the implicitly installed packages that no package left installed needs and a
+/// package of the removal set used.
+/// @param database Installed packages, with complete dependency records.
+/// @param removal Removal set; grows.
+/// @param plan Receives `orphans`.
+/// @throws std::bad_alloc If the lists cannot grow.
+void add_orphans(const InstalledDatabase &database, std::set<std::string> &removal,
+                 RemovalPlan &plan)
+{
+    for (bool grew = true; grew;)
     {
-        if (legacy_records)
+        grew = false;
+        for (const auto &[candidate_id, candidate] : database.packages)
         {
-            plan.warnings.emplace_back(
-                "--autoremove skipped: dependency information is incomplete.");
-        }
-        else
-        {
-            for (bool grew = true; grew;)
+            if (removal.contains(candidate_id) || candidate.explicit_install ||
+                is_base_record(candidate))
+                continue;
+            const bool needed =
+                std::ranges::any_of(database.packages,
+                                    [&](const auto &entry)
+                                    {
+                                        return entry.first != candidate_id &&
+                                               !removal.contains(entry.first) &&
+                                               record_needs(entry.second, candidate_id);
+                                    });
+            // Only treat it as an orphan when a removed package used it.
+            const bool used_by_removed = std::ranges::any_of(
+                removal, [&](const std::string &removed)
+                { return record_needs(database.packages.at(removed), candidate_id); });
+            if (!needed && used_by_removed)
             {
-                grew = false;
-                for (const auto &[candidate_id, candidate] : database.packages)
-                {
-                    if (removal.contains(candidate_id) || candidate.explicit_install ||
-                        is_base_record(candidate))
-                        continue;
-                    const bool needed =
-                        std::ranges::any_of(database.packages,
-                                            [&](const auto &entry)
-                                            {
-                                                return entry.first != candidate_id &&
-                                                       !removal.contains(entry.first) &&
-                                                       record_needs(entry.second, candidate_id);
-                                            });
-                    // Only treat it as an orphan when a removed package used it.
-                    const bool used_by_removed = std::ranges::any_of(
-                        removal, [&](const std::string &removed)
-                        { return record_needs(database.packages.at(removed), candidate_id); });
-                    if (!needed && used_by_removed)
-                    {
-                        removal.insert(candidate_id);
-                        plan.orphans.push_back(candidate_id);
-                        grew = true;
-                    }
-                }
+                removal.insert(candidate_id);
+                plan.orphans.push_back(candidate_id);
+                grew = true;
             }
         }
     }
+}
 
-    // Order: a package is removed only after every package in the set
-    // that depends on it, so a failure never leaves a dependent without
-    // its dependency.
+/// @brief Orders the removal set into `plan.packages`.
+/// @details A package is removed only after every package in the set that depends on it, so
+/// a failure never leaves a dependent without its dependency; a dependency cycle is broken
+/// at its first package in name order.
+/// @param database Installed packages.
+/// @param removal Removal set.
+/// @param plan Receives `packages`.
+/// @throws std::bad_alloc If the lists cannot grow.
+void order_removal(const InstalledDatabase &database, const std::set<std::string> &removal,
+                   RemovalPlan &plan)
+{
     std::set<std::string> pending = removal;
     while (!pending.empty())
     {
@@ -500,7 +523,15 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
             pending.erase(node_id);
         }
     }
+}
 
+/// @brief Records the packages that have no file manifest, and refuses them unless `force`
+/// is set.
+/// @param options Rootfs, log directory, and `force`.
+/// @param plan Plan whose packages are checked; receives `missing_manifests`.
+/// @throws std::runtime_error Listing the packages, when there are any and `force` is not set.
+void record_missing_manifests(const RemovalOptions &options, RemovalPlan &plan)
+{
     for (const std::string &node_id : plan.packages)
     {
         if (find_package_manifest(options.rootfs_dir, options.log_dir, node_id).empty())
@@ -514,6 +545,43 @@ RemovalPlan plan_package_removal(const InstalledDatabase &database,
         message += "\nPass --force to drop only their database records.";
         throw std::runtime_error(message);
     }
+}
+} // namespace
+
+RemovalPlan plan_package_removal(const InstalledDatabase &database,
+                                 const std::vector<std::string> &requested,
+                                 const RemovalOptions &options)
+{
+    RemovalPlan plan;
+    if (requested.empty())
+        throw std::runtime_error("No packages were given to remove.");
+
+    std::set<std::string> removal = requested_removal(database, requested, options);
+
+    const bool legacy_records = std::ranges::any_of(
+        database.packages, [](const auto &entry) { return !entry.second.dependencies_recorded; });
+    if (legacy_records)
+        plan.warnings.emplace_back("Some installed records predate dependency tracking; reverse "
+                                   "dependencies of those packages cannot be checked.");
+
+    // Reverse dependencies: add them (recursive) or report them as blockers.
+    add_reverse_dependencies(database, options, removal, plan);
+    require_no_blockers(plan, options);
+
+    // Orphaned implicit dependencies.
+    if (options.autoremove)
+    {
+        if (legacy_records)
+        {
+            plan.warnings.emplace_back(
+                "--autoremove skipped: dependency information is incomplete.");
+        }
+        else
+            add_orphans(database, removal, plan);
+    }
+
+    order_removal(database, removal, plan);
+    record_missing_manifests(options, plan);
     return plan;
 }
 
