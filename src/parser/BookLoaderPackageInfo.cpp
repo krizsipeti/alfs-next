@@ -47,14 +47,153 @@ using docbook_xml::matches_revision;
 } // namespace
 using namespace detail;
 
+namespace
+{
+/// @brief Tells whether a URL links a web page (`.html`, `.htm`, `.php`, ignoring the query
+/// and case) rather than a download.
+/// @param url Link target.
+/// @return True for a link to a page.
+/// @throws std::bad_alloc If the URL cannot be copied.
+bool is_book_page_link(const std::string &url)
+{
+    std::string lowered = url;
+    if (const std::size_t query = lowered.find_first_of("?#"); query != std::string::npos)
+        lowered.resize(query);
+    std::ranges::transform(lowered, lowered.begin(), [](unsigned char character)
+                           { return static_cast<char>(std::tolower(character)); });
+    return lowered.ends_with(".html") || lowered.ends_with(".htm") || lowered.ends_with(".php");
+}
+
+/// @brief Takes the SHA-256 sum, or else the MD5 sum, that a text gives for an artifact.
+/// @param text Text that may hold "SHA256 sum: ..." or "MD5 sum: ...".
+/// @param artifact Receives the algorithm and the checksum.
+/// @return Whether a checksum was found.
+/// @throws std::regex_error If a checksum expression cannot be compiled.
+bool attach_checksum(std::string_view text, SourceArtifact &artifact)
+{
+    static const std::regex sha256_expression(R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))",
+                                              std::regex::icase);
+    static const std::regex md5_expression(R"(MD5\s+sum:\s*([a-fA-F0-9]{32}))", std::regex::icase);
+    const std::string owned_text(text);
+    std::smatch match;
+    if (std::regex_search(owned_text, match, sha256_expression))
+    {
+        artifact.hash_algo = "sha256";
+        artifact.checksum = match[1].str();
+        return true;
+    }
+    if (std::regex_search(owned_text, match, md5_expression))
+    {
+        artifact.hash_algo = "md5";
+        artifact.checksum = match[1].str();
+        return true;
+    }
+    return false;
+}
+
+/// @brief Looks for an artifact's checksum in the other active paragraphs of its list item.
+/// @param download_item List item of the download.
+/// @param para Paragraph with the download link, which was searched already.
+/// @param pkg_sect Package section, whose admonitions are skipped.
+/// @param init_system Init-system revision used to filter XML content.
+/// @param artifact Receives the checksum.
+/// @return Whether a checksum was found.
+/// @throws std::regex_error If a checksum expression cannot be compiled.
+bool attach_sibling_para_checksum(const pugi::xml_node &download_item, const pugi::xml_node &para,
+                                  const pugi::xml_node &pkg_sect, std::string_view init_system,
+                                  SourceArtifact &artifact)
+{
+    for (const pugi::xml_node sibling_para : download_item.children("para"))
+    {
+        if (sibling_para == para || !matches_revision(sibling_para, init_system) ||
+            is_in_admonition(sibling_para, pkg_sect))
+        {
+            continue;
+        }
+        std::string sibling_para_text;
+        collect_text_recursive(sibling_para, init_system, sibling_para_text, true);
+        if (attach_checksum(sibling_para_text, artifact))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// @brief Tells whether a list item holds an active download link of its own.
+/// @param sibling List item.
+/// @param pkg_sect Package section, whose admonitions are skipped.
+/// @param init_system Init-system revision used to filter XML content.
+/// @return True when a link's URL is neither empty nor ends in `/`.
+/// @throws std::bad_alloc If a URL cannot be copied.
+bool has_download_link(const pugi::xml_node &sibling, const pugi::xml_node &pkg_sect,
+                       std::string_view init_system)
+{
+    bool contains_download_link = false;
+    for (const pugi::xpath_node sibling_link_match : sibling.select_nodes(".//ulink"))
+    {
+        const pugi::xml_node sibling_link = sibling_link_match.node();
+        if (!matches_revision(sibling_link, init_system) ||
+            is_in_admonition(sibling_link, pkg_sect))
+        {
+            continue;
+        }
+        const std::string sibling_url = trim_text(sibling_link.attribute("url").as_string());
+        if (!sibling_url.empty() && !sibling_url.ends_with('/'))
+        {
+            contains_download_link = true;
+            break;
+        }
+    }
+    return contains_download_link;
+}
+
+/// @brief Looks for an artifact's checksum in the active list items after its own, up to the
+/// next item with a download link of its own.
+/// @param download_item List item of the download.
+/// @param pkg_sect Package section, whose admonitions are skipped.
+/// @param init_system Init-system revision used to filter XML content.
+/// @param artifact Receives the checksum.
+/// @throws std::regex_error If a checksum expression cannot be compiled.
+void attach_following_item_checksum(const pugi::xml_node &download_item,
+                                    const pugi::xml_node &pkg_sect, std::string_view init_system,
+                                    SourceArtifact &artifact)
+{
+    const pugi::xml_node itemizedlist = download_item.parent();
+    bool passed_download_item = false;
+    for (const pugi::xml_node sibling : itemizedlist.children("listitem"))
+    {
+        if (sibling == download_item)
+        {
+            passed_download_item = true;
+            continue;
+        }
+        if (!passed_download_item || !matches_revision(sibling, init_system) ||
+            is_in_admonition(sibling, pkg_sect))
+        {
+            continue;
+        }
+
+        if (has_download_link(sibling, pkg_sect, init_system))
+        {
+            break;
+        }
+
+        std::string sibling_text;
+        collect_text_recursive(sibling, init_system, sibling_text, true);
+        if (attach_checksum(sibling_text, artifact))
+        {
+            break;
+        }
+    }
+}
+} // namespace
+
 namespace detail
 {
 std::vector<SourceArtifact> extract_artifacts(const pugi::xml_node &pkg_sect,
                                               std::string_view init_system)
 {
-    static const std::regex sha256_expression(R"(SHA256\s+sum:\s*([a-fA-F0-9]{64}))",
-                                              std::regex::icase);
-    static const std::regex md5_expression(R"(MD5\s+sum:\s*([a-fA-F0-9]{32}))", std::regex::icase);
     std::vector<SourceArtifact> artifacts;
     for (const pugi::xpath_node item_match : pkg_sect.select_nodes(".//itemizedlist/listitem"))
     {
@@ -88,17 +227,8 @@ std::vector<SourceArtifact> extract_artifacts(const pugi::xml_node &pkg_sect,
             }
             // Links to other book pages (e.g. GLFS' "BLFS Equivalent
             // Packages" list) are references, not downloads.
-            {
-                std::string lowered = artifact.url;
-                if (const std::size_t query = lowered.find_first_of("?#");
-                    query != std::string::npos)
-                    lowered.resize(query);
-                std::ranges::transform(lowered, lowered.begin(), [](unsigned char character)
-                                       { return static_cast<char>(std::tolower(character)); });
-                if (lowered.ends_with(".html") || lowered.ends_with(".htm") ||
-                    lowered.ends_with(".php"))
-                    continue;
-            }
+            if (is_book_page_link(artifact.url))
+                continue;
 
             if (const std::size_t slash = artifact.url.find_last_of('/');
                 slash != std::string::npos)
@@ -107,95 +237,14 @@ std::vector<SourceArtifact> extract_artifacts(const pugi::xml_node &pkg_sect,
             }
             artifact.is_patch = artifact.filename.find(".patch") != std::string::npos;
 
-            const auto attach_checksum = [&](std::string_view text)
-            {
-                const std::string owned_text(text);
-                std::smatch match;
-                if (std::regex_search(owned_text, match, sha256_expression))
-                {
-                    artifact.hash_algo = "sha256";
-                    artifact.checksum = match[1].str();
-                    return true;
-                }
-                if (std::regex_search(owned_text, match, md5_expression))
-                {
-                    artifact.hash_algo = "md5";
-                    artifact.checksum = match[1].str();
-                    return true;
-                }
-                return false;
-            };
-
             std::string full_para;
             collect_text_recursive(para, init_system, full_para, true);
-            bool checksum_found = attach_checksum(full_para);
+            bool checksum_found = attach_checksum(full_para, artifact);
             if (!checksum_found)
-            {
-                for (const pugi::xml_node sibling_para : download_item.children("para"))
-                {
-                    if (sibling_para == para || !matches_revision(sibling_para, init_system) ||
-                        is_in_admonition(sibling_para, pkg_sect))
-                    {
-                        continue;
-                    }
-                    std::string sibling_para_text;
-                    collect_text_recursive(sibling_para, init_system, sibling_para_text, true);
-                    if (attach_checksum(sibling_para_text))
-                    {
-                        checksum_found = true;
-                        break;
-                    }
-                }
-            }
-
+                checksum_found = attach_sibling_para_checksum(download_item, para, pkg_sect,
+                                                              init_system, artifact);
             if (!checksum_found)
-            {
-                const pugi::xml_node itemizedlist = download_item.parent();
-                bool passed_download_item = false;
-                for (const pugi::xml_node sibling : itemizedlist.children("listitem"))
-                {
-                    if (sibling == download_item)
-                    {
-                        passed_download_item = true;
-                        continue;
-                    }
-                    if (!passed_download_item || !matches_revision(sibling, init_system) ||
-                        is_in_admonition(sibling, pkg_sect))
-                    {
-                        continue;
-                    }
-
-                    bool contains_download_link = false;
-                    for (const pugi::xpath_node sibling_link_match :
-                         sibling.select_nodes(".//ulink"))
-                    {
-                        const pugi::xml_node sibling_link = sibling_link_match.node();
-                        if (!matches_revision(sibling_link, init_system) ||
-                            is_in_admonition(sibling_link, pkg_sect))
-                        {
-                            continue;
-                        }
-                        const std::string sibling_url =
-                            trim_text(sibling_link.attribute("url").as_string());
-                        if (!sibling_url.empty() && !sibling_url.ends_with('/'))
-                        {
-                            contains_download_link = true;
-                            break;
-                        }
-                    }
-                    if (contains_download_link)
-                    {
-                        break;
-                    }
-
-                    std::string sibling_text;
-                    collect_text_recursive(sibling, init_system, sibling_text, true);
-                    if (attach_checksum(sibling_text))
-                    {
-                        break;
-                    }
-                }
-            }
+                attach_following_item_checksum(download_item, pkg_sect, init_system, artifact);
 
             artifacts.push_back(std::move(artifact));
         }
@@ -244,25 +293,60 @@ std::optional<double> parse_sbu_value(std::string_view text)
     }
     return value;
 }
-} // namespace
 
-namespace detail
+/// @brief Lower-cases ASCII letters.
+/// @param text Text.
+/// @return Lower-case copy.
+/// @throws None.
+std::string lowercase(std::string text)
 {
-double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_view init_system)
-{
-    const auto lowercase = [](std::string text)
-    {
-        std::ranges::transform(text, text.begin(), [](unsigned char character)
-                               { return static_cast<char>(std::tolower(character)); });
-        return text;
-    };
-    const auto read_text = [init_system](const pugi::xml_node &element)
-    {
-        std::string text;
-        collect_text_recursive(element, init_system, text, true);
-        return trim_text(text);
-    };
+    std::ranges::transform(text, text.begin(), [](unsigned char character)
+                           { return static_cast<char>(std::tolower(character)); });
+    return text;
+}
 
+/// @brief Reads the active text of an element, with its white space trimmed.
+/// @param element Element.
+/// @param init_system Active init-system revision.
+/// @return Trimmed text.
+/// @throws std::bad_alloc If the text cannot be allocated.
+std::string read_text(const pugi::xml_node &element, std::string_view init_system)
+{
+    std::string text;
+    collect_text_recursive(element, init_system, text, true);
+    return trim_text(text);
+}
+
+/// @brief Reads the texts of a table row's active cells.
+/// @param row Table row (`row` or `tr`).
+/// @param package_info Section whose admonitions are skipped.
+/// @param init_system Active init-system revision.
+/// @return Trimmed cell texts in row order.
+/// @throws std::bad_alloc If the texts cannot be allocated.
+std::vector<std::string> active_cell_texts(const pugi::xml_node &row,
+                                           const pugi::xml_node &package_info,
+                                           std::string_view init_system)
+{
+    std::vector<std::string> cells;
+    for (const pugi::xpath_node cell_match : row.select_nodes("./entry | ./td | ./th"))
+    {
+        const pugi::xml_node cell = cell_match.node();
+        if (matches_revision(cell, init_system) && !is_in_admonition(cell, package_info))
+        {
+            cells.push_back(read_text(cell, init_system));
+        }
+    }
+    return cells;
+}
+
+/// @brief Reads an SBU estimate from the build time column of a segmented list.
+/// @param package_info Package information section.
+/// @param init_system Active init-system revision.
+/// @return The estimate of the first active item whose build time segment has one.
+/// @throws None.
+std::optional<double> sbu_from_segmented_lists(const pugi::xml_node &package_info,
+                                               std::string_view init_system)
+{
     for (const pugi::xpath_node list_match : package_info.select_nodes(".//segmentedlist"))
     {
         const pugi::xml_node list = list_match.node();
@@ -275,7 +359,7 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
         bool found_estimated_title = false;
         for (const pugi::xml_node title : list.children("segtitle"))
         {
-            const std::string title_text = lowercase(read_text(title));
+            const std::string title_text = lowercase(read_text(title, init_system));
             if (title_text.find("estimated build time") != std::string::npos ||
                 title_text.find("build time") != std::string::npos)
             {
@@ -302,15 +386,26 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
                 {
                     continue;
                 }
-                if (const auto estimate = parse_sbu_value(read_text(segment)))
+                if (const auto estimate = parse_sbu_value(read_text(segment, init_system)))
                 {
-                    return *estimate;
+                    return estimate;
                 }
                 break;
             }
         }
     }
+    return std::nullopt;
+}
 
+/// @brief Reads an SBU estimate from a table: any cell of a row with a build time label, or
+/// the labeled column of a later row.
+/// @param package_info Package information section.
+/// @param init_system Active init-system revision.
+/// @return The first estimate found.
+/// @throws None.
+std::optional<double> sbu_from_tables(const pugi::xml_node &package_info,
+                                      std::string_view init_system)
+{
     for (const pugi::xpath_node table_match :
          package_info.select_nodes(".//table | .//informaltable"))
     {
@@ -329,15 +424,8 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
                 continue;
             }
 
-            std::vector<std::string> cells;
-            for (const pugi::xpath_node cell_match : row.select_nodes("./entry | ./td | ./th"))
-            {
-                const pugi::xml_node cell = cell_match.node();
-                if (matches_revision(cell, init_system) && !is_in_admonition(cell, package_info))
-                {
-                    cells.push_back(read_text(cell));
-                }
-            }
+            const std::vector<std::string> cells =
+                active_cell_texts(row, package_info, init_system);
 
             bool found_estimated_label = false;
             for (std::size_t index = 0; index < cells.size(); ++index)
@@ -357,7 +445,7 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
                 {
                     if (const auto estimate = parse_sbu_value(cell))
                     {
-                        return *estimate;
+                        return estimate;
                     }
                 }
             }
@@ -365,12 +453,23 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
             {
                 if (const auto estimate = parse_sbu_value(cells[*estimated_column]))
                 {
-                    return *estimate;
+                    return estimate;
                 }
             }
         }
     }
+    return std::nullopt;
+}
 
+/// @brief Reads an SBU estimate from prose: the first active paragraph that mentions an
+/// estimate or the build time, else the first active paragraph with an SBU figure.
+/// @param package_info Package information section.
+/// @param init_system Active init-system revision.
+/// @return The estimate found.
+/// @throws None.
+std::optional<double> sbu_from_paragraphs(const pugi::xml_node &package_info,
+                                          std::string_view init_system)
+{
     const auto paragraphs = package_info.select_nodes(".//para");
     for (const pugi::xpath_node paragraph_match : paragraphs)
     {
@@ -379,7 +478,7 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
         {
             continue;
         }
-        const std::string paragraph_text = read_text(paragraph);
+        const std::string paragraph_text = read_text(paragraph, init_system);
         const std::string normalized_text = lowercase(paragraph_text);
         const auto estimate = parse_sbu_value(paragraph_text);
         if (!estimate)
@@ -389,7 +488,7 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
         if (normalized_text.find("estimated") != std::string::npos ||
             normalized_text.find("build time") != std::string::npos)
         {
-            return *estimate;
+            return estimate;
         }
     }
     for (const pugi::xpath_node paragraph_match : paragraphs)
@@ -399,11 +498,25 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
         {
             continue;
         }
-        if (const auto estimate = parse_sbu_value(read_text(paragraph)))
+        if (const auto estimate = parse_sbu_value(read_text(paragraph, init_system)))
         {
-            return *estimate;
+            return estimate;
         }
     }
+    return std::nullopt;
+}
+} // namespace
+
+namespace detail
+{
+double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_view init_system)
+{
+    if (const auto estimate = sbu_from_segmented_lists(package_info, init_system))
+        return *estimate;
+    if (const auto estimate = sbu_from_tables(package_info, init_system))
+        return *estimate;
+    if (const auto estimate = sbu_from_paragraphs(package_info, init_system))
+        return *estimate;
     return 0.0;
 }
 } // namespace detail
@@ -586,45 +699,23 @@ std::optional<double> parse_disk_space_value(std::string_view text)
     }
     return std::nullopt;
 }
-} // namespace
-
-namespace detail
+/// @brief Tells whether a text mentions disk space, in any case.
+/// @param text Title, cell, or paragraph text.
+/// @return True when it contains "disk space".
+/// @throws None.
+bool has_disk_space_label(const std::string &text)
 {
-bool needs_internet_for_build(const pugi::xml_node &package_info, std::string_view init_system)
-{
-    for (const pugi::xpath_node &found : package_info.select_nodes(".//note"))
-    {
-        std::string text;
-        collect_text_recursive(found.node(), init_system, text);
-        std::string words;
-        std::istringstream stream(text);
-        for (std::string word; stream >> word;)
-            words += (words.empty() ? "" : " ") + word;
-        if (words.find("Internet connection is needed for building") != std::string::npos)
-            return true;
-    }
-    return false;
+    return lowercase(text).find("disk space") != std::string::npos;
 }
 
-double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string_view init_system)
+/// @brief Reads a disk-space estimate from the disk space column of a segmented list.
+/// @param package_info Package information section.
+/// @param init_system Active init-system revision.
+/// @return The estimate of the first active item whose disk space segment has one.
+/// @throws None.
+std::optional<double> disk_mb_from_segmented_lists(const pugi::xml_node &package_info,
+                                                   std::string_view init_system)
 {
-    const auto lowercase = [](std::string text)
-    {
-        std::ranges::transform(text, text.begin(), [](unsigned char character)
-                               { return static_cast<char>(std::tolower(character)); });
-        return text;
-    };
-    const auto read_text = [init_system](const pugi::xml_node &element)
-    {
-        std::string text;
-        collect_text_recursive(element, init_system, text, true);
-        return trim_text(text);
-    };
-    const auto has_disk_space_label = [&lowercase](const std::string &text)
-    {
-        return lowercase(text).find("disk space") != std::string::npos;
-    };
-
     for (const pugi::xpath_node list_match : package_info.select_nodes(".//segmentedlist"))
     {
         const pugi::xml_node list = list_match.node();
@@ -637,7 +728,7 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
         bool found_disk_space_title = false;
         for (const pugi::xml_node title : list.children("segtitle"))
         {
-            if (has_disk_space_label(read_text(title)))
+            if (has_disk_space_label(read_text(title, init_system)))
             {
                 found_disk_space_title = true;
                 break;
@@ -662,15 +753,26 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
                 {
                     continue;
                 }
-                if (const auto estimate = parse_disk_space_value(read_text(segment)))
+                if (const auto estimate = parse_disk_space_value(read_text(segment, init_system)))
                 {
-                    return *estimate;
+                    return estimate;
                 }
                 break;
             }
         }
     }
+    return std::nullopt;
+}
 
+/// @brief Reads a disk-space estimate from a table: the disk space column, labeled in this
+/// row or an earlier one, else another cell of the row.
+/// @param package_info Package information section.
+/// @param init_system Active init-system revision.
+/// @return The first estimate found.
+/// @throws None.
+std::optional<double> disk_mb_from_tables(const pugi::xml_node &package_info,
+                                          std::string_view init_system)
+{
     for (const pugi::xpath_node table_match :
          package_info.select_nodes(".//table | .//informaltable"))
     {
@@ -689,15 +791,8 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
                 continue;
             }
 
-            std::vector<std::string> cells;
-            for (const pugi::xpath_node cell_match : row.select_nodes("./entry | ./td | ./th"))
-            {
-                const pugi::xml_node cell = cell_match.node();
-                if (matches_revision(cell, init_system) && !is_in_admonition(cell, package_info))
-                {
-                    cells.push_back(read_text(cell));
-                }
-            }
+            const std::vector<std::string> cells =
+                active_cell_texts(row, package_info, init_system);
 
             for (std::size_t index = 0; index < cells.size(); ++index)
             {
@@ -711,7 +806,7 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
             {
                 if (const auto estimate = parse_disk_space_value(cells[*disk_space_column]))
                 {
-                    return *estimate;
+                    return estimate;
                 }
             }
             if (disk_space_column && *disk_space_column < cells.size())
@@ -722,14 +817,25 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
                     {
                         if (const auto estimate = parse_disk_space_value(cells[index]))
                         {
-                            return *estimate;
+                            return estimate;
                         }
                     }
                 }
             }
         }
     }
+    return std::nullopt;
+}
 
+/// @brief Reads a disk-space estimate from the first active paragraph that mentions disk
+/// space and gives an amount.
+/// @param package_info Package information section.
+/// @param init_system Active init-system revision.
+/// @return The estimate found.
+/// @throws None.
+std::optional<double> disk_mb_from_paragraphs(const pugi::xml_node &package_info,
+                                              std::string_view init_system)
+{
     for (const pugi::xpath_node paragraph_match : package_info.select_nodes(".//para"))
     {
         const pugi::xml_node paragraph = paragraph_match.node();
@@ -737,16 +843,46 @@ double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string
         {
             continue;
         }
-        const std::string paragraph_text = read_text(paragraph);
+        const std::string paragraph_text = read_text(paragraph, init_system);
         if (!has_disk_space_label(paragraph_text))
         {
             continue;
         }
         if (const auto estimate = parse_disk_space_value(paragraph_text))
         {
-            return *estimate;
+            return estimate;
         }
     }
+    return std::nullopt;
+}
+} // namespace
+
+namespace detail
+{
+bool needs_internet_for_build(const pugi::xml_node &package_info, std::string_view init_system)
+{
+    for (const pugi::xpath_node &found : package_info.select_nodes(".//note"))
+    {
+        std::string text;
+        collect_text_recursive(found.node(), init_system, text);
+        std::string words;
+        std::istringstream stream(text);
+        for (std::string word; stream >> word;)
+            words += (words.empty() ? "" : " ") + word;
+        if (words.find("Internet connection is needed for building") != std::string::npos)
+            return true;
+    }
+    return false;
+}
+
+double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string_view init_system)
+{
+    if (const auto estimate = disk_mb_from_segmented_lists(package_info, init_system))
+        return *estimate;
+    if (const auto estimate = disk_mb_from_tables(package_info, init_system))
+        return *estimate;
+    if (const auto estimate = disk_mb_from_paragraphs(package_info, init_system))
+        return *estimate;
     return 0.0;
 }
 } // namespace detail

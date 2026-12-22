@@ -170,15 +170,6 @@ std::vector<core::SourceArtifact> extract_artifacts(const pugi::xml_node &pkg_se
 /// @throws None.
 double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_view init_system);
 
-/// @brief Extracts an estimated disk-space value from DocBook package information.
-///
-/// Ranges use their upper bound. Admonitions and revision-inactive content
-/// are ignored; an omitted estimate defaults to zero.
-///
-/// @param package_info Package information section or containing book section.
-/// @param init_system Active init-system revision.
-/// @return Estimated installed disk space in megabytes, or 0.0 if absent.
-/// @throws None.
 /// @brief Tells whether a page says building the package needs an Internet connection.
 ///
 /// @details BLFS marks such pages with the `&build-use-internet;` note
@@ -191,6 +182,16 @@ double extract_estimated_sbu(const pugi::xml_node &package_info, std::string_vie
 /// @throws None.
 bool needs_internet_for_build(const pugi::xml_node &package_info, std::string_view init_system);
 
+/// @brief Extracts an estimated disk-space value from DocBook package information.
+///
+/// Segmented lists come first, then tables, then prose. Ranges use their upper
+/// bound. Admonitions and revision-inactive content are ignored; an omitted
+/// estimate defaults to zero.
+///
+/// @param package_info Package information section or containing book section.
+/// @param init_system Active init-system revision.
+/// @return Estimated installed disk space in megabytes, or 0.0 if absent.
+/// @throws None.
 double extract_estimated_disk_mb(const pugi::xml_node &package_info, std::string_view init_system);
 
 /// @brief Removes standalone shell wrappers from a collection of build steps.
