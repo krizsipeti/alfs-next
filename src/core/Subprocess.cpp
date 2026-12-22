@@ -212,25 +212,22 @@ std::vector<std::string> child_environment(const std::vector<std::string> &overr
     entries.insert(entries.end(), overrides.begin(), overrides.end());
     return entries;
 }
-} // namespace
 
-SubprocessResult run_subprocess(const SubprocessRequest &request)
+/// @brief Builds the child's argument and environment vectors.
+/// @param request Program, arguments, and environment overrides.
+/// @param argv Receives pointers into the request's arguments, ending with a null pointer.
+/// @param environment_entries Receives the child's environment when the request overrides
+///        any of it; must outlive @p envp.
+/// @param envp Receives pointers into @p environment_entries, ending with a null pointer;
+///        stays empty when the child gets the parent's environment.
+/// @throws std::bad_alloc If the vectors cannot be allocated.
+void build_child_vectors(const SubprocessRequest &request, std::vector<char *> &argv,
+                         std::vector<std::string> &environment_entries, std::vector<char *> &envp)
 {
-    SubprocessResult result;
-    if (request.argv.empty())
-        throw std::runtime_error("No program to run.");
-
-    if (request.timeout && !request.null_stdin)
-        throw std::runtime_error("A timed subprocess cannot inherit terminal input.");
-
-    // Everything is prepared before the child exists.
-    std::vector<char *> argv;
     argv.reserve(request.argv.size() + 1);
     for (const std::string &argument : request.argv)
         argv.push_back(const_cast<char *>(argument.c_str()));
     argv.push_back(nullptr);
-    std::vector<std::string> environment_entries;
-    std::vector<char *> envp;
     if (!request.environment.empty())
     {
         environment_entries = child_environment(request.environment);
@@ -239,12 +236,19 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
             envp.push_back(entry.data());
         envp.push_back(nullptr);
     }
+}
 
-    SpawnSetup setup;
-    std::array<int, 2> pipe_fds{-1, -1};
-    const bool capture = request.output == SubprocessOutput::Capture;
-    if (capture && ::pipe2(pipe_fds.data(), O_CLOEXEC) != 0)
-        throw std::runtime_error(std::string("Unable to create a pipe: ") + errno_text(errno));
+/// @brief Adds the child's file actions: its standard streams, the closing of every
+/// inherited descriptor above them, and its working directory.
+/// @param request Streams and working directory.
+/// @param capture Whether the output goes into the capture pipe.
+/// @param pipe_fds Capture pipe (read end, write end); used only when capturing.
+/// @param setup Receives the file actions.
+/// @return Whether every action could be added.
+/// @throws None.
+[[nodiscard]] bool add_file_actions(const SubprocessRequest &request, bool capture,
+                                    const std::array<int, 2> &pipe_fds, SpawnSetup &setup)
+{
     // posix_spawn's dup2 clears O_CLOEXEC on the target only.
     bool prepared = true;
     if (request.null_stdin)
@@ -267,6 +271,22 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     if (!request.working_directory.empty())
         prepared = prepared && ::posix_spawn_file_actions_addchdir_np(
                                    setup.actions(), request.working_directory.c_str()) == 0;
+    return prepared;
+}
+
+/// @brief Sets the child's signal attributes (every signal at its default and unblocked)
+/// and, for a timed command, starts the guard whose process group it joins.
+/// @param request Timeout.
+/// @param pipe_fds Capture pipe; both ends are closed when the guard cannot be started.
+/// @param setup Receives the attributes.
+/// @param guard Receives the process group guard of a timed command.
+/// @return Whether every attribute could be set.
+/// @throws std::runtime_error If the guard cannot be started.
+[[nodiscard]] bool set_spawn_attributes(const SubprocessRequest &request,
+                                        std::array<int, 2> &pipe_fds, SpawnSetup &setup,
+                                        std::optional<GroupGuard> &guard)
+{
+    bool prepared = true;
     sigset_t all_signals;
     sigset_t no_signals;
     ::sigfillset(&all_signals);
@@ -276,8 +296,7 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     // A timed command needs its own group to terminate its descendants; the
     // guard leading that group kills it if the caller ends first.
     short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
-    std::optional<GroupGuard> guard;
-    if (request.timeout && prepared)
+    if (request.timeout)
     {
         try
         {
@@ -295,6 +314,125 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
     prepared = prepared && ::posix_spawnattr_setsigdefault(setup.attributes(), &all_signals) == 0 &&
                ::posix_spawnattr_setsigmask(setup.attributes(), &no_signals) == 0 &&
                ::posix_spawnattr_setflags(setup.attributes(), flags) == 0;
+    return prepared;
+}
+
+/// @brief Reads the child's output until the pipe closes, reading fails, or the deadline
+/// passes.
+/// @param request Output limit.
+/// @param read_end Read end of the capture pipe.
+/// @param deadline End of the timeout, if there is one.
+/// @param result Receives the output up to the limit, and `timed_out` when the deadline
+///        passed.
+/// @throws std::bad_alloc If the output cannot be stored.
+void read_captured_output(const SubprocessRequest &request, int read_end,
+                          const std::optional<std::chrono::steady_clock::time_point> &deadline,
+                          SubprocessResult &result)
+{
+    std::array<char, 8192> buffer{};
+    for (;;)
+    {
+        int wait_ms = -1;
+        if (deadline)
+        {
+            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                *deadline - std::chrono::steady_clock::now());
+            if (remaining.count() <= 0)
+            {
+                result.timed_out = true;
+                break;
+            }
+            wait_ms = static_cast<int>(remaining.count());
+        }
+        pollfd descriptor{.fd = read_end, .events = POLLIN, .revents = 0};
+        const int ready = ::poll(&descriptor, 1, wait_ms);
+        if (ready < 0 && errno == EINTR)
+            continue;
+        if (ready < 0)
+            break;
+        if (ready == 0)
+        {
+            result.timed_out = true;
+            break;
+        }
+        const ssize_t count = ::read(read_end, buffer.data(), buffer.size());
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            break;
+        const std::size_t room = request.output_limit > result.output.size()
+                                     ? request.output_limit - result.output.size()
+                                     : 0;
+        result.output.append(buffer.data(), std::min(room, static_cast<std::size_t>(count)));
+    }
+}
+
+/// @brief Reaps the command, killing its process group after a timeout first, and when the
+/// deadline passes while waiting.
+/// @param request Program, named in the error.
+/// @param child Process of the command.
+/// @param group Process group to kill: the guard's, or the command's own pid.
+/// @param deadline End of the timeout, if there is one.
+/// @param result Its `timed_out` is read, and set when the deadline passes while waiting.
+/// @return Wait status of the command.
+/// @throws std::runtime_error If waiting fails.
+[[nodiscard]] int reap_child(const SubprocessRequest &request, pid_t child, pid_t group,
+                             const std::optional<std::chrono::steady_clock::time_point> &deadline,
+                             SubprocessResult &result)
+{
+    // Kill the entire group before reaping the command, even if it has
+    // already exited and a descendant is keeping the capture pipe open.
+    // Descendants are reaped by their own parent (or the system reaper).
+    if (result.timed_out)
+        ::kill(-group, SIGKILL);
+    int status = 0;
+    for (;;)
+    {
+        const bool poll_child = deadline && !result.timed_out;
+        const pid_t waited = ::waitpid(child, &status, poll_child ? WNOHANG : 0);
+        if (waited == child)
+            break;
+        if (waited < 0 && errno == EINTR)
+            continue;
+        if (waited < 0)
+            throw std::runtime_error(std::string("Unable to wait for ") + request.argv.front() +
+                                     ": " + errno_text(errno));
+        // Still running, with a timeout and no captured output to watch.
+        if (deadline && std::chrono::steady_clock::now() >= *deadline)
+        {
+            result.timed_out = true;
+            ::kill(-group, SIGKILL);
+        }
+        else
+            ::usleep(10000);
+    }
+    return status;
+}
+} // namespace
+
+SubprocessResult run_subprocess(const SubprocessRequest &request)
+{
+    SubprocessResult result;
+    if (request.argv.empty())
+        throw std::runtime_error("No program to run.");
+
+    if (request.timeout && !request.null_stdin)
+        throw std::runtime_error("A timed subprocess cannot inherit terminal input.");
+
+    // Everything is prepared before the child exists.
+    std::vector<char *> argv;
+    std::vector<std::string> environment_entries;
+    std::vector<char *> envp;
+    build_child_vectors(request, argv, environment_entries, envp);
+
+    SpawnSetup setup;
+    std::array<int, 2> pipe_fds{-1, -1};
+    const bool capture = request.output == SubprocessOutput::Capture;
+    if (capture && ::pipe2(pipe_fds.data(), O_CLOEXEC) != 0)
+        throw std::runtime_error(std::string("Unable to create a pipe: ") + errno_text(errno));
+    bool prepared = add_file_actions(request, capture, pipe_fds, setup);
+    std::optional<GroupGuard> guard;
+    prepared = prepared && set_spawn_attributes(request, pipe_fds, setup, guard);
     if (!prepared)
     {
         close_descriptor(pipe_fds[0]);
@@ -325,72 +463,12 @@ SubprocessResult run_subprocess(const SubprocessRequest &request)
                               : std::nullopt;
     if (capture)
     {
-        std::array<char, 8192> buffer{};
-        for (;;)
-        {
-            int wait_ms = -1;
-            if (deadline)
-            {
-                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    *deadline - std::chrono::steady_clock::now());
-                if (remaining.count() <= 0)
-                {
-                    result.timed_out = true;
-                    break;
-                }
-                wait_ms = static_cast<int>(remaining.count());
-            }
-            pollfd descriptor{.fd = pipe_fds[0], .events = POLLIN, .revents = 0};
-            const int ready = ::poll(&descriptor, 1, wait_ms);
-            if (ready < 0 && errno == EINTR)
-                continue;
-            if (ready < 0)
-                break;
-            if (ready == 0)
-            {
-                result.timed_out = true;
-                break;
-            }
-            const ssize_t count = ::read(pipe_fds[0], buffer.data(), buffer.size());
-            if (count < 0 && errno == EINTR)
-                continue;
-            if (count <= 0)
-                break;
-            const std::size_t room = request.output_limit > result.output.size()
-                                         ? request.output_limit - result.output.size()
-                                         : 0;
-            result.output.append(buffer.data(), std::min(room, static_cast<std::size_t>(count)));
-        }
+        read_captured_output(request, pipe_fds[0], deadline, result);
         close_descriptor(pipe_fds[0]);
     }
 
-    // Kill the entire group before reaping the command, even if it has
-    // already exited and a descendant is keeping the capture pipe open.
-    // Descendants are reaped by their own parent (or the system reaper).
     const pid_t group = guard ? guard->group() : child;
-    if (result.timed_out)
-        ::kill(-group, SIGKILL);
-    int status = 0;
-    for (;;)
-    {
-        const bool poll_child = deadline && !result.timed_out;
-        const pid_t waited = ::waitpid(child, &status, poll_child ? WNOHANG : 0);
-        if (waited == child)
-            break;
-        if (waited < 0 && errno == EINTR)
-            continue;
-        if (waited < 0)
-            throw std::runtime_error(std::string("Unable to wait for ") + request.argv.front() +
-                                     ": " + errno_text(errno));
-        // Still running, with a timeout and no captured output to watch.
-        if (deadline && std::chrono::steady_clock::now() >= *deadline)
-        {
-            result.timed_out = true;
-            ::kill(-group, SIGKILL);
-        }
-        else
-            ::usleep(10000);
-    }
+    const int status = reap_child(request, child, group, deadline, result);
     if (result.timed_out)
     {
         result.exit_code = -1;
