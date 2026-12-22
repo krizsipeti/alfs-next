@@ -81,35 +81,16 @@ DependencyStatus classify_dependency(const PackageBrowserState &browser,
     return {.marker = "[ ] ", .label = label, .color = kMcLightCyan};
 }
 
-/// @brief Builds readable package metadata and dependency details for the info overlay.
-///
-/// @param browser Current package selection and dependency-closure state.
-/// @param package Package whose symbol and source details are displayed.
-/// @return Scrollable lines describing the package and its dependencies.
-/// @throws None.
-std::vector<std::string> format_package_info_lines(const PackageBrowserState &browser,
-                                                   const core::PackageNode &package)
+namespace
 {
-    std::vector<std::string> lines = {
-        PackageBrowserState::package_title(package), "Node ID: " + package.node_id,
-        "Menu path: " + (PackageBrowserState::package_path(package).empty()
-                             ? std::string("(root)")
-                             : PackageBrowserState::package_path(package))};
-    switch (package.context)
-    {
-    case core::ExecContext::HostCrossUser:
-        lines.emplace_back("Execution context: HostCrossUser");
-        break;
-    case core::ExecContext::ChrootRoot:
-        lines.emplace_back("Execution context: ChrootRoot");
-        break;
-    case core::ExecContext::ChrootUnprivileged:
-        lines.emplace_back("Execution context: ChrootUnprivileged");
-        break;
-    }
-    lines.push_back("Estimated build time: " + format_sbu_estimate(package.estimated_sbu) + " SBU");
-    lines.push_back("Estimated disk space: " + format_disk_estimate(package.estimated_disk_mb));
-
+/// @brief Appends a package's selection state and the dependency chains that pull it in.
+/// @param browser Current package selection and dependency-closure state.
+/// @param package Package being described.
+/// @param lines Info lines that receive the entries.
+/// @throws None.
+void append_selection_lines(const PackageBrowserState &browser, const core::PackageNode &package,
+                            std::vector<std::string> &lines)
+{
     if (PackageBrowserState::is_base_package(package))
         lines.emplace_back("Selection: [BASE] included by profile");
     else if (browser.is_explicitly_selected(package.node_id))
@@ -139,43 +120,42 @@ std::vector<std::string> format_package_info_lines(const PackageBrowserState &br
             lines.push_back("  " + chain);
         }
     }
+}
 
-    /// @brief Appends one direct-dependency category to the package details.
-    ///
-    /// @param label Category heading.
-    /// @param dependencies Direct dependency references to display.
-    /// @return None.
-    /// @throws None.
-    const auto append_dependency_group = [&](std::string_view label,
-                                             const std::vector<std::string> &dependencies,
-                                             bool show_when_empty)
+/// @brief Appends one direct-dependency category to the package details.
+///
+/// @param lines Info lines that receive the category.
+/// @param browser Current package selection and dependency-closure state.
+/// @param package Package that declares the dependencies.
+/// @param label Category heading.
+/// @param dependencies Direct dependency references to display.
+/// @param show_when_empty Whether an empty category is shown as `(none)` rather than left out.
+/// @throws None.
+void append_dependency_group(std::vector<std::string> &lines, const PackageBrowserState &browser,
+                             const core::PackageNode &package, std::string_view label,
+                             const std::vector<std::string> &dependencies, bool show_when_empty)
+{
+    if (dependencies.empty() && !show_when_empty)
+        return;
+    lines.push_back(std::string(label) + ":");
+    if (dependencies.empty())
     {
-        if (dependencies.empty() && !show_when_empty)
-            return;
-        lines.push_back(std::string(label) + ":");
-        if (dependencies.empty())
-        {
-            lines.emplace_back("  (none)");
-            return;
-        }
-        for (const std::string &dependency : dependencies)
-        {
-            const DependencyStatus status = classify_dependency(browser, dependency, package);
-            lines.push_back("  " + status.marker + status.label);
-        }
-    };
-    lines.emplace_back(
-        "Legend: [X] selected  [D] pulled in  [B] base  [ ] not selected  [?] unresolved");
-    append_dependency_group("Required", package.dependencies.required, true);
-    append_dependency_group("Recommended", package.dependencies.recommended, true);
-    append_dependency_group("Optional", package.dependencies.optional, true);
-    append_dependency_group("Runtime (install afterwards), required",
-                            package.dependencies.runtime_required, false);
-    append_dependency_group("Runtime (install afterwards), recommended",
-                            package.dependencies.runtime_recommended, false);
-    append_dependency_group("Runtime (install afterwards), optional",
-                            package.dependencies.runtime_optional, false);
+        lines.emplace_back("  (none)");
+        return;
+    }
+    for (const std::string &dependency : dependencies)
+    {
+        const DependencyStatus status = classify_dependency(browser, dependency, package);
+        lines.push_back("  " + status.marker + status.label);
+    }
+}
 
+/// @brief Appends a package's source archives and patches with their URLs.
+/// @param package Package being described.
+/// @param lines Info lines that receive the entries.
+/// @throws None.
+void append_source_lines(const core::PackageNode &package, std::vector<std::string> &lines)
+{
     lines.emplace_back("Sources and patches:");
     if (package.artifacts.empty())
     {
@@ -191,6 +171,54 @@ std::vector<std::string> format_package_info_lines(const PackageBrowserState &br
                             (artifact.url.empty() ? std::string("(none)") : artifact.url));
         }
     }
+}
+} // namespace
+
+/// @brief Builds readable package metadata and dependency details for the info overlay.
+///
+/// @param browser Current package selection and dependency-closure state.
+/// @param package Package whose symbol and source details are displayed.
+/// @return Scrollable lines describing the package and its dependencies.
+/// @throws None.
+std::vector<std::string> format_package_info_lines(const PackageBrowserState &browser,
+                                                   const core::PackageNode &package)
+{
+    std::vector<std::string> lines = {
+        PackageBrowserState::package_title(package), "Node ID: " + package.node_id,
+        "Menu path: " + (PackageBrowserState::package_path(package).empty()
+                             ? std::string("(root)")
+                             : PackageBrowserState::package_path(package))};
+    switch (package.context)
+    {
+    case core::ExecContext::HostCrossUser:
+        lines.emplace_back("Execution context: HostCrossUser");
+        break;
+    case core::ExecContext::ChrootRoot:
+        lines.emplace_back("Execution context: ChrootRoot");
+        break;
+    case core::ExecContext::ChrootUnprivileged:
+        lines.emplace_back("Execution context: ChrootUnprivileged");
+        break;
+    }
+    lines.push_back("Estimated build time: " + format_sbu_estimate(package.estimated_sbu) + " SBU");
+    lines.push_back("Estimated disk space: " + format_disk_estimate(package.estimated_disk_mb));
+    append_selection_lines(browser, package, lines);
+
+    lines.emplace_back(
+        "Legend: [X] selected  [D] pulled in  [B] base  [ ] not selected  [?] unresolved");
+    append_dependency_group(lines, browser, package, "Required", package.dependencies.required,
+                            true);
+    append_dependency_group(lines, browser, package, "Recommended",
+                            package.dependencies.recommended, true);
+    append_dependency_group(lines, browser, package, "Optional", package.dependencies.optional,
+                            true);
+    append_dependency_group(lines, browser, package, "Runtime (install afterwards), required",
+                            package.dependencies.runtime_required, false);
+    append_dependency_group(lines, browser, package, "Runtime (install afterwards), recommended",
+                            package.dependencies.runtime_recommended, false);
+    append_dependency_group(lines, browser, package, "Runtime (install afterwards), optional",
+                            package.dependencies.runtime_optional, false);
+    append_source_lines(package, lines);
     return lines;
 }
 
