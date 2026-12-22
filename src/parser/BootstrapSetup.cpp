@@ -288,6 +288,239 @@ std::string for_build_host(std::string command, const core::BuildPlan &plan)
         return command;
     return core::replace_machine_name(command, plan.target_arch);
 }
+
+/// @brief Adds the Chapter 4 commands that create the minimal directory layout.
+/// @details Their `chown` lines are left out; the commands run on the build host.
+/// @param layout_path The book's page creating the layout; a missing page adds nothing.
+/// @param entities Book-level entity resolver.
+/// @param init_system Init system used to filter revision-specific XML.
+/// @param plan Plan receiving `bootstrap_layout_commands`.
+/// @throws std::runtime_error If the page exists but cannot be parsed.
+void add_layout_commands(const std::filesystem::path &layout_path, const EntityResolver &entities,
+                         std::string_view init_system, core::BuildPlan &plan)
+{
+    pugi::xml_document layout_document;
+    if (!load_document(layout_path, entities, layout_document))
+        return;
+    for (const pugi::xpath_node screen_node : layout_document.select_nodes(".//screen"))
+    {
+        const pugi::xml_node screen = screen_node.node();
+        if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
+            !docbook_xml::matches_revision(screen, init_system))
+            continue;
+        for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
+        {
+            const pugi::xml_node userinput = input_node.node();
+            if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
+                !docbook_xml::matches_revision(userinput, init_system))
+                continue;
+            std::string command;
+            docbook_xml::collect_text_recursive(userinput, init_system, command);
+            command = book_artifact_helpers::trim_text(command);
+            std::istringstream command_lines(command);
+            std::ostringstream filtered_command;
+            std::string line;
+            bool has_filtered_line = false;
+            while (std::getline(command_lines, line))
+            {
+                const std::string trimmed_line = book_artifact_helpers::trim_text(line);
+                if (trimmed_line.starts_with("chown") ||
+                    line.find("chown -R root:root") != std::string::npos)
+                    continue;
+                if (has_filtered_line)
+                    filtered_command << '\n';
+                filtered_command << line;
+                has_filtered_line = true;
+            }
+            command = book_artifact_helpers::trim_text(filtered_command.str());
+            if (!command.empty())
+                plan.bootstrap_layout_commands.push_back(for_build_host(std::move(command), plan));
+        }
+    }
+}
+
+/// @brief Reads the environment script of a command writing `~/.bashrc` with a
+/// `<< "EOF"` here-document.
+/// @details `LFS=` gets the caller's `$LFS`, and a `CONFIG_SITE` that is set but not
+/// exported is exported.
+/// @param command Text of one userinput.
+/// @return The script, or nothing when the command writes no such here-document.
+/// @throws std::bad_alloc If the script cannot be allocated.
+std::optional<std::string> bashrc_environment_script(const std::string &command)
+{
+    const std::size_t bashrc = command.find("cat > ~/.bashrc");
+    if (bashrc == std::string::npos)
+        return std::nullopt;
+    const std::size_t heredoc = command.find("<< \"EOF\"", bashrc);
+    if (heredoc == std::string::npos)
+        return std::nullopt;
+    std::size_t body_start = heredoc + std::string_view("<< \"EOF\"").size();
+    while (body_start < command.size() &&
+           (command[body_start] == '\r' || command[body_start] == '\n'))
+        ++body_start;
+    const std::size_t body_end = command.find("\nEOF", body_start);
+    if (body_end == std::string::npos)
+        return std::nullopt;
+    const std::string body = command.substr(body_start, body_end - body_start);
+    std::istringstream lines(body);
+    std::string line;
+    std::string normalized_script;
+    bool sets_config_site = false;
+    bool exports_config_site = false;
+    while (std::getline(lines, line))
+    {
+        const std::string trimmed = book_artifact_helpers::trim_text(line);
+        if (trimmed.starts_with("LFS=") && !trimmed.starts_with("LFS_TGT"))
+            line = "LFS=$LFS";
+        sets_config_site = sets_config_site || trimmed.starts_with("CONFIG_SITE=");
+        exports_config_site =
+            exports_config_site ||
+            (trimmed.starts_with("export ") && trimmed.find("CONFIG_SITE") != std::string::npos);
+        if (!normalized_script.empty())
+            normalized_script.push_back('\n');
+        normalized_script += line;
+    }
+    // MLFS sets CONFIG_SITE but leaves it out of its export line (LFS
+    // exports it): unexported, configure would still read a host
+    // /usr/share/config.site (Fedora, openSUSE), which it is meant to stop.
+    if (sets_config_site && !exports_config_site)
+        normalized_script += "\nexport CONFIG_SITE";
+    return normalized_script;
+}
+
+/// @brief Sets the Chapter 4 environment script from the first command writing `~/.bashrc`.
+/// @details The script runs on the build host.
+/// @param environment_path The book's page setting up the environment; a missing page sets
+///        nothing.
+/// @param entities Book-level entity resolver.
+/// @param init_system Init system used to filter revision-specific XML.
+/// @param plan Plan receiving `host_cross_env_script`.
+/// @throws std::runtime_error If the page exists but cannot be parsed.
+void set_environment_script(const std::filesystem::path &environment_path,
+                            const EntityResolver &entities, std::string_view init_system,
+                            core::BuildPlan &plan)
+{
+    pugi::xml_document environment_document;
+    if (!load_document(environment_path, entities, environment_document))
+        return;
+    bool environment_found = false;
+    for (const pugi::xpath_node screen_node : environment_document.select_nodes(".//screen"))
+    {
+        if (environment_found)
+            break;
+        const pugi::xml_node screen = screen_node.node();
+        if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
+            !docbook_xml::matches_revision(screen, init_system))
+            continue;
+        for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
+        {
+            const pugi::xml_node userinput = input_node.node();
+            if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
+                !docbook_xml::matches_revision(userinput, init_system))
+                continue;
+            std::string command;
+            docbook_xml::collect_text_recursive(userinput, init_system, command);
+            const std::optional<std::string> normalized_script = bashrc_environment_script(command);
+            if (!normalized_script)
+                continue;
+            plan.host_cross_env_script =
+                for_build_host(book_artifact_helpers::trim_text(*normalized_script), plan);
+            environment_found = true;
+            break;
+        }
+    }
+}
+
+/// @brief Filters the lines of a Chapter 7 setup command.
+/// @details Leaves out `exec /usr/bin/bash --login` and `passwd`, rewrites `chgrp` and
+/// `chown` lines with normalize_ownership_command() (dropping those it returns empty for),
+/// and every other line with normalize_install_directory_command().
+/// @param command Setup command.
+/// @return The filtered lines, trimmed; empty when none is left.
+/// @throws std::bad_alloc If the result cannot be allocated.
+std::string filtered_chroot_setup_command(const std::string &command)
+{
+    std::istringstream lines(book_artifact_helpers::trim_text(command));
+    std::ostringstream filtered_command;
+    std::string line;
+    bool has_command = false;
+    while (std::getline(lines, line))
+    {
+        const std::string trimmed_line = book_artifact_helpers::trim_text(line);
+        const std::size_t command_end = trimmed_line.find_first_of(" \t");
+        const std::string_view trimmed_view(trimmed_line);
+        const std::string_view command_name = trimmed_view.substr(0, command_end);
+        if (trimmed_line.starts_with("exec /usr/bin/bash --login") ||
+            trimmed_line.starts_with("passwd"))
+            continue;
+        if (command_name == "chgrp" || command_name == "chown")
+        {
+            const std::string ownership_command = normalize_ownership_command(trimmed_line);
+            if (!ownership_command.empty())
+            {
+                if (has_command)
+                    filtered_command << '\n';
+                filtered_command << ownership_command;
+                has_command = true;
+            }
+            continue;
+        }
+        if (has_command)
+            filtered_command << '\n';
+        filtered_command << normalize_install_directory_command(line);
+        has_command = true;
+    }
+    return book_artifact_helpers::trim_text(filtered_command.str());
+}
+
+/// @brief Adds the commands of a Chapter 7 page that set up the chroot.
+/// @details `ln -sv` becomes `ln -snfv`, and in a command writing `/etc/hosts`,
+/// `$(hostname)` becomes the configured hostname (`lfs` when none is set).
+/// @param path Page file; a missing page adds nothing.
+/// @param entities Book-level entity resolver.
+/// @param init_system Init system used to filter revision-specific XML.
+/// @param plan Plan receiving `chroot_setup_commands`; its hostname is read.
+/// @throws std::runtime_error If the page exists but cannot be parsed, or the hostname has
+///         characters other than letters, digits, dots, and hyphens.
+void append_chroot_setup(const std::filesystem::path &path, const EntityResolver &entities,
+                         std::string_view init_system, core::BuildPlan &plan)
+{
+    pugi::xml_document document;
+    if (!load_document(path, entities, document))
+        return;
+    for (const pugi::xpath_node screen_node : document.select_nodes(".//screen"))
+    {
+        const pugi::xml_node screen = screen_node.node();
+        if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
+            !docbook_xml::matches_revision(screen, init_system))
+            continue;
+        for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
+        {
+            const pugi::xml_node userinput = input_node.node();
+            if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
+                !docbook_xml::matches_revision(userinput, init_system))
+                continue;
+            std::string command;
+            docbook_xml::collect_text_recursive(userinput, init_system, command);
+            replace_all(command, "ln -sv ", "ln -snfv ");
+            if (command.find("/etc/hosts") != std::string::npos)
+            {
+                const std::string hostname =
+                    plan.system.hostname.empty() ? "lfs" : plan.system.hostname;
+                if (std::ranges::any_of(hostname, [](unsigned char ch)
+                                        { return !std::isalnum(ch) && ch != '-' && ch != '.'; }))
+                {
+                    throw std::runtime_error("Configured hostname must contain only letters, "
+                                             "digits, dots, and hyphens.");
+                }
+                replace_all(command, "$(hostname)", hostname);
+            }
+            std::string filtered = filtered_chroot_setup_command(command);
+            if (!filtered.empty())
+                plan.chroot_setup_commands.push_back(std::move(filtered));
+        }
+    }
+}
 } // namespace
 
 /// @brief Extracts Chapter 4 and Chapter 7 setup commands into the build plan.
@@ -308,187 +541,12 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
     entities.set_init_system(init_system);
     entities.load_book_entities(book_root);
 
-    pugi::xml_document layout_document;
     const fs::path layout_path = book_root / "chapter04" / "creatingminlayout.xml";
-    if (load_document(layout_path, entities, layout_document))
-    {
-        for (const pugi::xpath_node screen_node : layout_document.select_nodes(".//screen"))
-        {
-            const pugi::xml_node screen = screen_node.node();
-            if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
-                !docbook_xml::matches_revision(screen, init_system))
-                continue;
-            for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
-            {
-                const pugi::xml_node userinput = input_node.node();
-                if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
-                    !docbook_xml::matches_revision(userinput, init_system))
-                    continue;
-                std::string command;
-                docbook_xml::collect_text_recursive(userinput, init_system, command);
-                command = book_artifact_helpers::trim_text(command);
-                std::istringstream command_lines(command);
-                std::ostringstream filtered_command;
-                std::string line;
-                bool has_filtered_line = false;
-                while (std::getline(command_lines, line))
-                {
-                    const std::string trimmed_line = book_artifact_helpers::trim_text(line);
-                    if (trimmed_line.starts_with("chown") ||
-                        line.find("chown -R root:root") != std::string::npos)
-                        continue;
-                    if (has_filtered_line)
-                        filtered_command << '\n';
-                    filtered_command << line;
-                    has_filtered_line = true;
-                }
-                command = book_artifact_helpers::trim_text(filtered_command.str());
-                if (!command.empty())
-                    plan.bootstrap_layout_commands.push_back(
-                        for_build_host(std::move(command), plan));
-            }
-        }
-    }
-
-    pugi::xml_document environment_document;
+    add_layout_commands(layout_path, entities, init_system, plan);
     const fs::path environment_path = book_root / "chapter04" / "settingenviron.xml";
-    if (load_document(environment_path, entities, environment_document))
-    {
-        bool environment_found = false;
-        for (const pugi::xpath_node screen_node : environment_document.select_nodes(".//screen"))
-        {
-            if (environment_found)
-                break;
-            const pugi::xml_node screen = screen_node.node();
-            if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
-                !docbook_xml::matches_revision(screen, init_system))
-                continue;
-            for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
-            {
-                const pugi::xml_node userinput = input_node.node();
-                if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
-                    !docbook_xml::matches_revision(userinput, init_system))
-                    continue;
-                std::string command;
-                docbook_xml::collect_text_recursive(userinput, init_system, command);
-                const std::size_t bashrc = command.find("cat > ~/.bashrc");
-                if (bashrc == std::string::npos)
-                    continue;
-                const std::size_t heredoc = command.find("<< \"EOF\"", bashrc);
-                if (heredoc == std::string::npos)
-                    continue;
-                std::size_t body_start = heredoc + std::string_view("<< \"EOF\"").size();
-                while (body_start < command.size() &&
-                       (command[body_start] == '\r' || command[body_start] == '\n'))
-                    ++body_start;
-                const std::size_t body_end = command.find("\nEOF", body_start);
-                if (body_end == std::string::npos)
-                    continue;
-                const std::string body = command.substr(body_start, body_end - body_start);
-                std::istringstream lines(body);
-                std::string line;
-                std::string normalized_script;
-                bool sets_config_site = false;
-                bool exports_config_site = false;
-                while (std::getline(lines, line))
-                {
-                    const std::string trimmed = book_artifact_helpers::trim_text(line);
-                    if (trimmed.starts_with("LFS=") && !trimmed.starts_with("LFS_TGT"))
-                        line = "LFS=$LFS";
-                    sets_config_site = sets_config_site || trimmed.starts_with("CONFIG_SITE=");
-                    exports_config_site =
-                        exports_config_site || (trimmed.starts_with("export ") &&
-                                                trimmed.find("CONFIG_SITE") != std::string::npos);
-                    if (!normalized_script.empty())
-                        normalized_script.push_back('\n');
-                    normalized_script += line;
-                }
-                // MLFS sets CONFIG_SITE but leaves it out of its export line (LFS
-                // exports it): unexported, configure would still read a host
-                // /usr/share/config.site (Fedora, openSUSE), which it is meant to stop.
-                if (sets_config_site && !exports_config_site)
-                    normalized_script += "\nexport CONFIG_SITE";
-                plan.host_cross_env_script =
-                    for_build_host(book_artifact_helpers::trim_text(normalized_script), plan);
-                environment_found = true;
-                break;
-            }
-        }
-    }
-
-    const auto append_chroot_setup = [&](const fs::path &path)
-    {
-        pugi::xml_document document;
-        if (!load_document(path, entities, document))
-            return;
-        for (const pugi::xpath_node screen_node : document.select_nodes(".//screen"))
-        {
-            const pugi::xml_node screen = screen_node.node();
-            if (std::string_view(screen.attribute("role").as_string()) == "nodump" ||
-                !docbook_xml::matches_revision(screen, init_system))
-                continue;
-            for (const pugi::xpath_node input_node : screen.select_nodes(".//userinput"))
-            {
-                const pugi::xml_node userinput = input_node.node();
-                if (std::string_view(userinput.attribute("role").as_string()) == "nodump" ||
-                    !docbook_xml::matches_revision(userinput, init_system))
-                    continue;
-                std::string command;
-                docbook_xml::collect_text_recursive(userinput, init_system, command);
-                replace_all(command, "ln -sv ", "ln -snfv ");
-                if (command.find("/etc/hosts") != std::string::npos)
-                {
-                    const std::string hostname =
-                        plan.system.hostname.empty() ? "lfs" : plan.system.hostname;
-                    if (std::ranges::any_of(
-                            hostname, [](unsigned char ch)
-                            { return !std::isalnum(ch) && ch != '-' && ch != '.'; }))
-                    {
-                        throw std::runtime_error("Configured hostname must contain only letters, "
-                                                 "digits, dots, and hyphens.");
-                    }
-                    replace_all(command, "$(hostname)", hostname);
-                }
-                std::istringstream lines(book_artifact_helpers::trim_text(command));
-                std::ostringstream filtered_command;
-                std::string line;
-                bool has_command = false;
-                while (std::getline(lines, line))
-                {
-                    const std::string trimmed_line = book_artifact_helpers::trim_text(line);
-                    const std::size_t command_end = trimmed_line.find_first_of(" \t");
-                    const std::string_view trimmed_view(trimmed_line);
-                    const std::string_view command_name = trimmed_view.substr(0, command_end);
-                    if (trimmed_line.starts_with("exec /usr/bin/bash --login") ||
-                        trimmed_line.starts_with("passwd"))
-                        continue;
-                    if (command_name == "chgrp" || command_name == "chown")
-                    {
-                        const std::string ownership_command =
-                            normalize_ownership_command(trimmed_line);
-                        if (!ownership_command.empty())
-                        {
-                            if (has_command)
-                                filtered_command << '\n';
-                            filtered_command << ownership_command;
-                            has_command = true;
-                        }
-                        continue;
-                    }
-                    if (has_command)
-                        filtered_command << '\n';
-                    filtered_command << normalize_install_directory_command(line);
-                    has_command = true;
-                }
-                std::string filtered = book_artifact_helpers::trim_text(filtered_command.str());
-                if (!filtered.empty())
-                    plan.chroot_setup_commands.push_back(std::move(filtered));
-            }
-        }
-    };
-
-    append_chroot_setup(book_root / "chapter07" / "creatingdirs.xml");
-    append_chroot_setup(book_root / "chapter07" / "createfiles.xml");
+    set_environment_script(environment_path, entities, init_system, plan);
+    append_chroot_setup(book_root / "chapter07" / "creatingdirs.xml", entities, init_system, plan);
+    append_chroot_setup(book_root / "chapter07" / "createfiles.xml", entities, init_system, plan);
 }
 
 } // namespace alfs::parser::bootstrap_setup
