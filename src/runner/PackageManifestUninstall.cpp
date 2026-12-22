@@ -9,6 +9,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -115,6 +116,224 @@ std::string digest_for_removal(int parent, const std::string &name,
     }
 }
 
+/// @brief Progress of one uninstall: the rootfs, the directories to sync, and the count.
+struct UninstallState
+{
+    /// @brief Normalized rootfs.
+    std::filesystem::path norm_rootfs;
+    /// @brief Whether changed directories are synced before the uninstall returns.
+    bool sync_directories = false;
+    /// @brief Directories changed by unlinks and not synced yet.
+    ChangedDirectories changed_directories;
+    /// @brief Entries removed so far.
+    std::size_t removed_count = 0;
+};
+
+/// @brief A manifest entry found in the rootfs.
+struct FoundEntry
+{
+    /// @brief Parent directory, opened inside the rootfs.
+    core::FileDescriptor parent;
+    /// @brief Name of the entry in its parent directory.
+    std::string name;
+    /// @brief Parent directory relative to the rootfs root.
+    std::string parent_path;
+    /// @brief Full path of the entry, for messages.
+    std::filesystem::path target;
+    /// @brief Status of the entry itself, from fstatat() without following a link.
+    struct stat info{};
+};
+
+/// @brief Tells whether an uninstall leaves a manifest entry alone without looking at the
+/// rootfs: the root, `/sources`, `/tmp`, protected paths, and preexisting entries other than
+/// directories.
+/// @param entry Manifest entry.
+/// @param protected_paths Paths that must be kept.
+/// @return True when the entry stays.
+/// @throws None.
+bool skips_entry(const TrackedFile &entry, const std::set<std::string> &protected_paths)
+{
+    if (entry.path.empty() || entry.path == "/")
+        return true;
+    if (entry.path == "/sources" || entry.path.starts_with("/sources/") || entry.path == "/tmp" ||
+        entry.path.starts_with("/tmp/"))
+        return true;
+    if (protected_paths.contains(entry.path))
+        return true;
+    if (entry.preexisting && entry.type != "dir")
+        return true;
+    return false;
+}
+
+/// @brief Finds a manifest entry in the rootfs, resolving its parent inside the rootfs.
+/// @details A missing entry has nothing to remove, but with `sync_directories` its
+/// directory is still synced: an interrupted replay may have unlinked it already.
+/// @param entry Manifest entry.
+/// @param state Rootfs and the directories to sync.
+/// @return The entry, or nothing when it or its parent directory is missing.
+/// @throws std::runtime_error If the path escapes the rootfs or the entry cannot be inspected.
+std::optional<FoundEntry> find_entry(const TrackedFile &entry, UninstallState &state)
+{
+    const std::string rel_str = entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
+    std::filesystem::path rel = std::filesystem::path(rel_str).lexically_normal();
+    if (!rel.has_filename() && rel.has_parent_path())
+        rel = rel.parent_path();
+    if (rel.empty() || rel == "." || rel.is_absolute() || *rel.begin() == "..")
+        throw std::runtime_error("Manifest path escapes rootfs: " + entry.path);
+
+    const std::filesystem::path target = (state.norm_rootfs / rel).lexically_normal();
+    if (!is_same_or_under(target, state.norm_rootfs))
+        throw std::runtime_error("Resolved manifest path escapes rootfs: " + target.string());
+
+    // Resolve the parent inside the target, as the chroot would: a link
+    // that a package planted on the way (even an absolute one) never
+    // leads a removal onto the host.
+    core::FileDescriptor parent =
+        core::open_directory_in_root(state.norm_rootfs, rel.parent_path(), false);
+    if (!parent)
+        return std::nullopt;
+    const std::string name = rel.filename().string();
+    const std::string parent_path = rel.parent_path().string();
+    struct stat info{};
+    if (::fstatat(parent.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
+    {
+        const int error = errno;
+        if (error == ENOENT || error == ENOTDIR)
+        {
+            // A previous interrupted replay may already have unlinked this entry but not
+            // reached its directory fsync. Syncing even an absent manifest path makes that
+            // replay durable before the journal can be removed.
+            if (state.sync_directories)
+                remember_changed_directory(state.changed_directories, parent_path);
+            return std::nullopt;
+        }
+        throw std::runtime_error("Failed to stat manifest target " + target.string() + ": " +
+                                 core::errno_text(error));
+    }
+    return FoundEntry{.parent = std::move(parent),
+                      .name = name,
+                      .parent_path = parent_path,
+                      .target = target,
+                      .info = info};
+}
+
+/// @brief Removes a directory entry when it is empty and not a standard system directory.
+/// @param entry Manifest entry of type `dir`.
+/// @param found The entry in the rootfs.
+/// @param state Rootfs, the directories to sync, and the count.
+/// @throws std::runtime_error If syncing fails, or removing fails for another reason than
+///         the directory not being empty or gone.
+void remove_directory_entry(const TrackedFile &entry, const FoundEntry &found,
+                            UninstallState &state)
+{
+    static const std::set<std::string> protected_system_dirs = {
+        "/bin",           "/boot",     "/dev",       "/etc",       "/home",      "/lib",
+        "/lib32",         "/lib64",    "/mnt",       "/opt",       "/proc",      "/root",
+        "/run",           "/sbin",     "/srv",       "/sys",       "/usr",       "/usr/bin",
+        "/usr/include",   "/usr/lib",  "/usr/lib32", "/usr/lib64", "/usr/local", "/usr/local/bin",
+        "/usr/local/lib", "/usr/sbin", "/usr/share", "/var",       "/var/lib",   "/var/log"};
+    if (protected_system_dirs.contains(entry.path))
+        return;
+    if (!S_ISDIR(found.info.st_mode))
+        return;
+    // Only an empty directory goes; the kernel checks that atomically. Flush any
+    // children already unlinked before this directory entry can disappear.
+    if (state.sync_directories)
+        sync_changed_directories(state.norm_rootfs, state.changed_directories);
+    if (::unlinkat(found.parent.get(), found.name.c_str(), AT_REMOVEDIR) == 0)
+    {
+        if (state.sync_directories)
+            remember_changed_directory(state.changed_directories, found.parent_path);
+        ++state.removed_count;
+        return;
+    }
+    const int error = errno;
+    if (error == ENOTEMPTY || error == EEXIST || error == ENOENT)
+        return;
+    throw std::runtime_error("Failed to remove directory " + found.target.string() + ": " +
+                             core::errno_text(error));
+}
+
+/// @brief Tells whether a file or symbolic link is still what the manifest recorded: the
+/// same type, and the same SHA-256 or link target.
+/// @details Prints a `[KEEP]` line saying why when it is not.
+/// @param entry Manifest entry.
+/// @param found The entry in the rootfs.
+/// @return True when the entry may be removed.
+/// @throws None.
+bool is_recorded_file(const TrackedFile &entry, const FoundEntry &found)
+{
+    // Keep any replacement whose type differs from the manifest entry.
+    const bool regular_file = S_ISREG(found.info.st_mode);
+    const bool symbolic_link = S_ISLNK(found.info.st_mode);
+    if ((entry.type == "file" && !regular_file) || (entry.type == "symlink" && !symbolic_link) ||
+        (entry.type != "file" && entry.type != "symlink"))
+    {
+        std::cerr << "[KEEP] " << entry.path
+                  << " has a different file type than recorded; not removed\n";
+        return false;
+    }
+
+    if (entry.type == "file")
+    {
+        const bool real_digest =
+            entry.sha256.size() == 64 &&
+            entry.sha256.find_first_not_of("0123456789abcdef") == std::string::npos;
+        if (!real_digest)
+        {
+            std::cerr << "[KEEP] " << entry.path
+                      << " has no verifiable recorded digest; not removed\n";
+            return false;
+        }
+        const std::string current_digest =
+            digest_for_removal(found.parent.get(), found.name, found.info);
+        if (current_digest.empty() || current_digest != entry.sha256)
+        {
+            std::cerr << "[KEEP] " << entry.path
+                      << " could not be verified unchanged; not removed\n";
+            return false;
+        }
+    }
+    else
+    {
+        std::vector<char> target_buffer(entry.symlink_target.size() + 1);
+        const ssize_t target_size = ::readlinkat(found.parent.get(), found.name.c_str(),
+                                                 target_buffer.data(), target_buffer.size());
+        if (target_size < 0 ||
+            static_cast<std::size_t>(target_size) != entry.symlink_target.size() ||
+            std::string_view(target_buffer.data(), static_cast<std::size_t>(target_size)) !=
+                entry.symlink_target)
+        {
+            std::cerr << "[KEEP] " << entry.path
+                      << " has a different or unverifiable symlink target; not removed\n";
+            return false;
+        }
+    }
+    return true;
+}
+
+/// @brief Removes a file or symbolic link entry when it is still what the manifest recorded.
+/// @param entry Manifest entry.
+/// @param found The entry in the rootfs.
+/// @param state The directories to sync, and the count.
+/// @throws std::runtime_error If removing fails for another reason than the entry being gone.
+void remove_file_entry(const TrackedFile &entry, const FoundEntry &found, UninstallState &state)
+{
+    if (!is_recorded_file(entry, found))
+        return;
+    if (::unlinkat(found.parent.get(), found.name.c_str(), 0) == 0)
+    {
+        if (state.sync_directories)
+            remember_changed_directory(state.changed_directories, found.parent_path);
+        ++state.removed_count;
+        return;
+    }
+    const int error = errno;
+    if (error != ENOENT)
+        throw std::runtime_error("Failed to remove file " + found.target.string() + ": " +
+                                 core::errno_text(error));
+}
+
 } // namespace
 
 std::size_t uninstall_package_manifest(const PackageManifest &manifest,
@@ -127,151 +346,25 @@ std::size_t uninstall_package_manifest(const PackageManifest &manifest,
     std::ranges::sort(sorted_files, [](const TrackedFile &lhs, const TrackedFile &rhs)
                       { return lhs.path > rhs.path; });
 
-    std::size_t removed_count = 0;
-    ChangedDirectories changed_directories;
+    UninstallState state{.norm_rootfs = norm_rootfs,
+                         .sync_directories = sync_directories,
+                         .changed_directories = {},
+                         .removed_count = 0};
     for (const TrackedFile &entry : sorted_files)
     {
-        if (entry.path.empty() || entry.path == "/")
+        if (skips_entry(entry, protected_paths))
             continue;
-        if (entry.path == "/sources" || entry.path.starts_with("/sources/") ||
-            entry.path == "/tmp" || entry.path.starts_with("/tmp/"))
+        const std::optional<FoundEntry> found = find_entry(entry, state);
+        if (!found)
             continue;
-        if (protected_paths.contains(entry.path))
-            continue;
-        if (entry.preexisting && entry.type != "dir")
-            continue;
-
-        const std::string rel_str = entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
-        std::filesystem::path rel = std::filesystem::path(rel_str).lexically_normal();
-        if (!rel.has_filename() && rel.has_parent_path())
-            rel = rel.parent_path();
-        if (rel.empty() || rel == "." || rel.is_absolute() || *rel.begin() == "..")
-            throw std::runtime_error("Manifest path escapes rootfs: " + entry.path);
-
-        const std::filesystem::path target = (norm_rootfs / rel).lexically_normal();
-        if (!is_same_or_under(target, norm_rootfs))
-            throw std::runtime_error("Resolved manifest path escapes rootfs: " + target.string());
-
-        // Resolve the parent inside the target, as the chroot would: a link
-        // that a package planted on the way (even an absolute one) never
-        // leads a removal onto the host.
-        const core::FileDescriptor parent =
-            core::open_directory_in_root(norm_rootfs, rel.parent_path(), false);
-        if (!parent)
-            continue;
-        const std::string name = rel.filename().string();
-        const std::string parent_path = rel.parent_path().string();
-        struct stat info{};
-        if (::fstatat(parent.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
-        {
-            const int error = errno;
-            if (error == ENOENT || error == ENOTDIR)
-            {
-                // A previous interrupted replay may already have unlinked this entry but not
-                // reached its directory fsync. Syncing even an absent manifest path makes that
-                // replay durable before the journal can be removed.
-                if (sync_directories)
-                    remember_changed_directory(changed_directories, parent_path);
-                continue;
-            }
-            throw std::runtime_error("Failed to stat manifest target " + target.string() + ": " +
-                                     core::errno_text(error));
-        }
-
         if (entry.type == "dir")
-        {
-            static const std::set<std::string> protected_system_dirs = {
-                "/bin",       "/boot",      "/dev",       "/etc",           "/home",
-                "/lib",       "/lib32",     "/lib64",     "/mnt",           "/opt",
-                "/proc",      "/root",      "/run",       "/sbin",          "/srv",
-                "/sys",       "/usr",       "/usr/bin",   "/usr/include",   "/usr/lib",
-                "/usr/lib32", "/usr/lib64", "/usr/local", "/usr/local/bin", "/usr/local/lib",
-                "/usr/sbin",  "/usr/share", "/var",       "/var/lib",       "/var/log"};
-            if (protected_system_dirs.contains(entry.path))
-                continue;
-            if (!S_ISDIR(info.st_mode))
-                continue;
-            // Only an empty directory goes; the kernel checks that atomically. Flush any
-            // children already unlinked before this directory entry can disappear.
-            if (sync_directories)
-                sync_changed_directories(norm_rootfs, changed_directories);
-            if (::unlinkat(parent.get(), name.c_str(), AT_REMOVEDIR) == 0)
-            {
-                if (sync_directories)
-                    remember_changed_directory(changed_directories, parent_path);
-                ++removed_count;
-                continue;
-            }
-            const int error = errno;
-            if (error == ENOTEMPTY || error == EEXIST || error == ENOENT)
-                continue;
-            throw std::runtime_error("Failed to remove directory " + target.string() + ": " +
-                                     core::errno_text(error));
-        }
-        // A file or a symbolic link (the directory branch always continues or throws).
-        {
-            // Keep any replacement whose type differs from the manifest entry.
-            const bool regular_file = S_ISREG(info.st_mode);
-            const bool symbolic_link = S_ISLNK(info.st_mode);
-            if ((entry.type == "file" && !regular_file) ||
-                (entry.type == "symlink" && !symbolic_link) ||
-                (entry.type != "file" && entry.type != "symlink"))
-            {
-                std::cerr << "[KEEP] " << entry.path
-                          << " has a different file type than recorded; not removed\n";
-                continue;
-            }
-
-            if (entry.type == "file")
-            {
-                const bool real_digest =
-                    entry.sha256.size() == 64 &&
-                    entry.sha256.find_first_not_of("0123456789abcdef") == std::string::npos;
-                if (!real_digest)
-                {
-                    std::cerr << "[KEEP] " << entry.path
-                              << " has no verifiable recorded digest; not removed\n";
-                    continue;
-                }
-                const std::string current_digest = digest_for_removal(parent.get(), name, info);
-                if (current_digest.empty() || current_digest != entry.sha256)
-                {
-                    std::cerr << "[KEEP] " << entry.path
-                              << " could not be verified unchanged; not removed\n";
-                    continue;
-                }
-            }
-            else
-            {
-                std::vector<char> target_buffer(entry.symlink_target.size() + 1);
-                const ssize_t target_size = ::readlinkat(
-                    parent.get(), name.c_str(), target_buffer.data(), target_buffer.size());
-                if (target_size < 0 ||
-                    static_cast<std::size_t>(target_size) != entry.symlink_target.size() ||
-                    std::string_view(target_buffer.data(), static_cast<std::size_t>(target_size)) !=
-                        entry.symlink_target)
-                {
-                    std::cerr << "[KEEP] " << entry.path
-                              << " has a different or unverifiable symlink target; not removed\n";
-                    continue;
-                }
-            }
-            if (::unlinkat(parent.get(), name.c_str(), 0) == 0)
-            {
-                if (sync_directories)
-                    remember_changed_directory(changed_directories, parent_path);
-                ++removed_count;
-                continue;
-            }
-            const int error = errno;
-            if (error != ENOENT)
-                throw std::runtime_error("Failed to remove file " + target.string() + ": " +
-                                         core::errno_text(error));
-        }
+            remove_directory_entry(entry, *found, state);
+        else // A file or a symbolic link.
+            remove_file_entry(entry, *found, state);
     }
     if (sync_directories)
-        sync_changed_directories(norm_rootfs, changed_directories);
-    return removed_count;
+        sync_changed_directories(norm_rootfs, state.changed_directories);
+    return state.removed_count;
 }
 
 } // namespace alfs::runner
