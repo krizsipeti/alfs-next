@@ -28,6 +28,6 @@ Use this workflow when a package build fails inside `NamespaceJail`, or when `--
    - Reproduce and validate the behavior in `tests/test_sandbox.cpp`, `tests/test_source_trees.cpp`, `tests/test_package_environment.cpp`, `tests/test_system_config.cpp`, or `tests/test_resume.cpp`.
    - Build and run CTest:
      ```bash
-     cmake --build build --parallel && ctest --test-dir build --output-on-failure
+     cmake --build build --parallel "$(nproc)" && ctest --test-dir build --output-on-failure
      ```
      Run the configure step from `.github/copilot-instructions.md` first if `build/` is not configured or CMake files changed.

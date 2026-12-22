@@ -62,7 +62,7 @@ optional image tools and the AppArmor note for Ubuntu 23.10 and newer, is in
 git clone --recurse-submodules https://github.com/krizsipeti/alfs-next.git
 cd alfs-next
 cmake -S . -B build
-cmake --build build --parallel
+cmake --build build --parallel "$(nproc)"
 ctest --test-dir build --output-on-failure
 ```
 

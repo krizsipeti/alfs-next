@@ -37,6 +37,6 @@ Use this workflow when `./build/alfs-builder plan` fails with a hard dependency 
    - Add a test case covering the cycle rule in `tests/test_resolver.cpp`.
    - Build and run the full test suite:
      ```bash
-     cmake --build build --parallel && ctest --test-dir build --output-on-failure
+     cmake --build build --parallel "$(nproc)" && ctest --test-dir build --output-on-failure
      ```
      Run the configure step from `.github/copilot-instructions.md` first if `build/` is not configured or CMake files changed.

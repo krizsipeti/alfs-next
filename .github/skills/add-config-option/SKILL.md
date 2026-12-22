@@ -31,6 +31,6 @@ Use this workflow when introducing a new setting to any section of `distro.toml`
    - Cover new presets or validators of a value row in `tests/test_value_setting.cpp`.
    - Build and run CTest:
      ```bash
-     cmake --build build --parallel && ctest --test-dir build --output-on-failure
+     cmake --build build --parallel "$(nproc)" && ctest --test-dir build --output-on-failure
      ```
      Run the configure step from `.github/copilot-instructions.md` first if `build/` is not configured or CMake files changed.

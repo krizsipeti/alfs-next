@@ -179,7 +179,7 @@ unprivileged user namespaces another way, as CI does.
 
 ```sh
 cmake -S . -B build
-cmake --build build --parallel
+cmake --build build --parallel "$(nproc)"
 ctest --test-dir build --output-on-failure
 ```
 

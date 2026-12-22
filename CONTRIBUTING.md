@@ -19,7 +19,7 @@ the task with "Read AGENTS.md first and follow it."
 git clone --recurse-submodules https://github.com/krizsipeti/alfs-next.git
 cd alfs-next
 cmake -S . -B build                 # RelWithDebInfo unless you choose otherwise
-cmake --build build --parallel
+cmake --build build --parallel "$(nproc)"
 ctest --test-dir build --output-on-failure
 ```
 
@@ -61,6 +61,11 @@ The CI configurations are also CMake presets (CMake 3.25 or newer):
 ```sh
 cmake --workflow --preset relwithdebinfo   # also: debug-asan-ubsan, tsan, clang, system-libs
 ```
+
+The presets leave the generator to CMake. With its default, Unix Makefiles,
+their build step compiles one file at a time; set `CMAKE_GENERATOR=Ninja` (as
+CI builds) or `CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)"` in the environment for a
+parallel build.
 
 ## Formatting and static analysis
 
