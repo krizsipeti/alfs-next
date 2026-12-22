@@ -1,6 +1,7 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/CommandSpec.hpp"
+#include "alfs/core/CpuPreset.hpp"
 #include "alfs/core/Paths.hpp"
 #include "alfs/runner/BuildReport.hpp"
 #include "alfs/runner/EventStream.hpp"
@@ -9,6 +10,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -63,6 +65,14 @@ runner::ImageBuildOptions make_image_options(const core::OptionValues &values,
     }
     image.kernel_cmdline = text_or("cmdline", config.image_kernel_cmdline);
     image.target_arch = plan.target_arch.empty() ? config.target_arch : plan.target_arch;
+    if (core::is_x86_32_arch(image.target_arch) && image.boot_mode == runner::BootMode::Hybrid)
+    {
+        // The x86_64 EFI loader cannot start a 32-bit kernel; --boot uefi is refused.
+        std::cout << "[NOTE]  A 32-bit x86 system (target_arch " << image.target_arch
+                  << ") boots through the BIOS only: building a BIOS image without an EFI "
+                     "system partition.\n";
+        image.boot_mode = runner::BootMode::Bios;
+    }
     // The plan carries the system settings; [system].root_fstype overrides them
     // only when the file sets it, as for build.
     image.root_fstype =

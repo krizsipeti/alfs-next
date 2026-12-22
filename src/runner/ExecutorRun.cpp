@@ -3,6 +3,7 @@
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/JsonValues.hpp"
+#include "alfs/core/KernelOptions.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/SafeFile.hpp"
 #include "alfs/core/SourceArtifact.hpp"
@@ -753,8 +754,12 @@ void Executor::PlanRun::print_dry_run_node(const NodeRun &run) const
         }
         if (!node.kernel_settings.empty())
         {
+            // A 32-bit x86 plan's kernel also gets its processor family.
+            const bool family = !core::kernel_cpu_setting_family(node.kernel_settings).empty();
             std::cout << "[DRY-RUN KERNEL-OPTIONS] Apply " << node.kernel_settings.size()
-                      << " kernel options of the planned packages:";
+                      << (family ? " kernel settings (the planned packages' options and the "
+                                   "processor family):"
+                                 : " kernel options of the planned packages:");
             const char *separator = " ";
             for (const std::string &setting : node.kernel_settings)
             {

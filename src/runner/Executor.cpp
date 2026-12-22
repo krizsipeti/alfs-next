@@ -210,6 +210,47 @@ void Executor::warn_unmatched_kept_trees(const core::BuildPlan &plan) const
     }
 }
 
+namespace
+{
+/// @brief Refuses a plan for a 32-bit x86 system that this alfs-next cannot build.
+///
+/// @details Its chroot steps run 32-bit programs, which load only 32-bit preload
+/// libraries (NamespaceJail::set_target_arch()); alfs-next builds them only when its
+/// C compiler links 32-bit programs. A dry run runs nothing, so it needs none.
+///
+/// @param plan Build plan to check.
+/// @param options Build options with the target mode and the dry-run flag.
+/// @throws std::runtime_error For a live target, or when a library the plan needs is missing.
+void check_target_architecture(const core::BuildPlan &plan, const BuildOptions &options)
+{
+    if (target_abi_for_arch(plan.target_arch) != TargetAbi::Ia32)
+        return;
+    if (options.target_mode == TargetMode::Live)
+        throw std::runtime_error("Live mode installs into the running x86_64 system; this plan "
+                                 "builds a 32-bit x86 system (target_arch " +
+                                 plan.target_arch + ").");
+    if (options.dry_run)
+        return;
+    const auto refuse = [&plan](std::string_view library)
+    {
+        return std::runtime_error(
+            "This plan builds a 32-bit x86 system (target_arch " + plan.target_arch +
+            "), but this alfs-next has no " + std::string(library) +
+            ": it builds the 32-bit preload libraries only when its C compiler links 32-bit "
+            "programs. Install gcc-multilib (Debian, Ubuntu) or the 32-bit glibc development "
+            "files and build alfs-next again ('alfs-builder doctor --feature ia32' checks).");
+    };
+    if (ownership_recorder_path(TargetAbi::Ia32).empty())
+        throw refuse(std::string("32-bit ownership recorder (") + kLib32Directory + "/" +
+                     kOwnershipRecorderName + ")");
+    // PER_LINUX32 reports i686; another machine name needs the shim.
+    if (plan.target_arch != "i686" && machine_name_shim_path().empty())
+        throw refuse(std::string("machine name shim (") + kLib32Directory + "/" +
+                     kMachineNameShimName + "), which shows the build steps the machine " +
+                     plan.target_arch);
+}
+} // namespace
+
 /// @brief Checks a plan against the options and the target before anything runs.
 ///
 /// @details Live mode also turns off exporting, the temporary snapshot, and
@@ -253,6 +294,7 @@ void Executor::validate_plan(const core::BuildPlan &plan)
     }
     warn_unmatched_kept_trees(plan);
     check_directories_outside_sources(opts_);
+    check_target_architecture(plan, opts_);
     if (opts_.target_mode == TargetMode::Staged && is_host_root_directory(opts_.rootfs_dir))
     {
         throw std::runtime_error(
@@ -325,6 +367,8 @@ bool Executor::execute_plan(const core::BuildPlan &plan)
     // units, directories) get the modes the book's own commands get.
     const ScopedUmask target_umask(S_IWGRP | S_IWOTH);
     validate_plan(plan);
+    // Chroot steps of a 32-bit x86 plan run as 32-bit programs (PER_LINUX32).
+    jail_.set_target_arch(plan.target_arch);
     PlanRun run(*this, plan);
     return run.execute();
 }

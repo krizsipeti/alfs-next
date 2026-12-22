@@ -102,10 +102,12 @@ jobs:
           fetch-depth: 0
 
       - name: Install build dependencies
+        # gcc-multilib: the 32-bit preload libraries (src/runner/uname_shim.c) are
+        # built, and so in the compile database, only when C links 32-bit programs.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build libssl-dev libcurl4-openssl-dev libcrypt-dev
+            cmake ninja-build libssl-dev libcurl4-openssl-dev libcrypt-dev gcc-multilib
 
       - name: Set up ccache
         uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
@@ -183,7 +185,8 @@ jobs:
             id: gcc16-relwithdebinfo
             cc: gcc-16
             cxx: g++-16
-            packages: gcc-16 g++-16
+            # gcc-multilib below is the default GCC's; GCC 16 needs its own.
+            packages: gcc-16 g++-16 gcc-16-multilib
             build_type: RelWithDebInfo
           # A second compiler family: other diagnostics, other bugs found.
           # Preinstalled on the runner image.
@@ -221,10 +224,12 @@ jobs:
           # optional cross-checks of test_disk_image) come with util-linux,
           # which every Ubuntu system has. Disk images never run sfdisk,
           # mkfs.vfat, or mtools (see copilot-instructions.md), so fdisk,
-          # dosfstools, and mtools are not installed.
+          # dosfstools, and mtools are not installed. gcc-multilib: the 32-bit
+          # preload libraries of i686 and i586 builds and their tests (Clang
+          # links 32-bit programs with the GCC's files too).
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build ${{ matrix.packages }} \
-            libssl-dev libcurl4-openssl-dev libcrypt-dev \
+            libssl-dev libcurl4-openssl-dev libcrypt-dev gcc-multilib \
             e2fsprogs qemu-utils xz-utils git
           ${{ matrix.cxx }} --version
 
@@ -295,8 +300,9 @@ jobs:
 
       - name: Install and run outside the source tree
         # The installed layout must work on its own: alfs-builder finds the
-        # chown shim and the bundled bwrap relative to itself (doctor reports
-        # where), and rules/*.toml are installed under share/alfs-next.
+        # chown shim, the bundled bwrap, the 32-bit preload libraries (lib32/),
+        # and the IA32 probe relative to itself (doctor reports where), and
+        # rules/*.toml are installed under share/alfs-next.
         env:
           SYSTEM_LIBS: ${{ matrix.system_libs }}
         run: |
@@ -304,6 +310,9 @@ jobs:
           cmake --install build --prefix "$prefix"
           test -x "$prefix/bin/alfs-builder"
           test -f "$prefix/libexec/alfs-next/libalfs_chown_shim.so"
+          test -f "$prefix/libexec/alfs-next/lib32/libalfs_chown_shim.so"
+          test -f "$prefix/libexec/alfs-next/lib32/libalfs_uname_shim.so"
+          test -x "$prefix/libexec/alfs-next/alfs-ia32-probe"
           for rules in rules/*.toml; do
             cmp "$rules" "$prefix/share/alfs-next/$rules"
           done
@@ -316,6 +325,12 @@ jobs:
           if [ "$SYSTEM_LIBS" != true ]; then
             grep -E "^ +OK +Bubblewrap \[bundled\] .*$prefix/libexec/alfs-next/bwrap$" doctor.txt
           fi
+          # The runner's kernel runs 32-bit programs (IA32 emulation).
+          "$prefix/bin/alfs-builder" doctor --no-probe --feature ia32 > doctor-ia32.txt 2>&1 || true
+          cat doctor-ia32.txt
+          grep -E "^ +OK +32-bit programs " doctor-ia32.txt
+          grep -E "^ +OK +Ownership recorder \(32-bit\) .*$prefix/libexec/alfs-next/lib32/libalfs_chown_shim\.so$" doctor-ia32.txt
+          grep -E "^ +OK +Machine name shim \(32-bit\) .*$prefix/libexec/alfs-next/lib32/libalfs_uname_shim\.so$" doctor-ia32.txt
 
       - name: Upload test logs
         if: failure()

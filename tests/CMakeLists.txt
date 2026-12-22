@@ -195,6 +195,13 @@ target_compile_definitions(test_chown_shim PRIVATE
 add_dependencies(test_chown_shim alfs_chown_shim)
 add_test(NAME ChownShimTest COMMAND test_chown_shim)
 
+# 32-bit x86 builds: a fake Bubblewrap for the sandbox arguments, then real
+# sandboxes (--real-sandbox) with the 32-bit preload libraries.
+add_executable(test_ia32_builds test_ia32_builds.cpp)
+target_link_libraries(test_ia32_builds PRIVATE alfs_runner)
+add_test(NAME Ia32BuildTest COMMAND test_ia32_builds)
+add_test(NAME Ia32SandboxTest COMMAND test_ia32_builds --real-sandbox)
+
 add_executable(test_command_spec test_command_spec.cpp)
 target_link_libraries(test_command_spec PRIVATE alfs_tui)
 target_compile_definitions(test_command_spec PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
@@ -309,9 +316,9 @@ endforeach()
 # skipped. Tests that start Bubblewrap sandboxes carry the "sandbox" label
 # (`ctest -LE sandbox` runs the rest on hosts without user namespaces).
 set(alfs_sandbox_tests
-    AccountsTest ArtifactExportTest BuildMonitorTest HostRequirementsTest InstalledDatabaseTest
-    PackageManifestTest OptionalFlagsTest OverlayTrackingTest PackageExportTest
-    PackageRemovalTest BuildReportTest BuildResumeTest SandboxContainmentTest
+    AccountsTest ArtifactExportTest BuildMonitorTest HostRequirementsTest Ia32SandboxTest
+    InstalledDatabaseTest PackageManifestTest OptionalFlagsTest OverlayTrackingTest
+    PackageExportTest PackageRemovalTest BuildReportTest BuildResumeTest SandboxContainmentTest
     SourceDownloadTest SourceTreeTest PackageEnvironmentTest SystemConfigTest)
 get_property(alfs_tests DIRECTORY PROPERTY TESTS)
 foreach(alfs_test IN LISTS alfs_tests)

@@ -1,15 +1,19 @@
 #include "alfs/core/KernelOptions.hpp"
 
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/CpuPreset.hpp"
 #include "alfs/core/PackageNode.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <format>
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace alfs::core
 {
@@ -17,6 +21,63 @@ namespace
 {
 /// @brief Delimiter of the here-document that feeds the settings to the shell loops.
 constexpr std::string_view kSettingsDelimiter = "ALFS_KERNEL_OPTIONS_EOF";
+
+/// @brief One processor family of the 32-bit x86 kernel ("Processor family" choice).
+struct X86KernelCpu
+{
+    /// @brief Kconfig symbol without `CONFIG_`.
+    std::string_view symbol;
+    /// @brief Whether its kernel needs an i686 (`X86_MINIMUM_CPU_FAMILY` 6).
+    bool needs_i686;
+};
+
+/// @brief The families of `arch/x86/Kconfig.cpu` since Linux 6.15, in Kconfig order.
+constexpr std::array<X86KernelCpu, 17> kX86KernelCpus = {{
+    {.symbol = "M586TSC", .needs_i686 = false},
+    {.symbol = "M586MMX", .needs_i686 = false},
+    {.symbol = "M686", .needs_i686 = true},
+    {.symbol = "MPENTIUMII", .needs_i686 = true},
+    {.symbol = "MPENTIUMIII", .needs_i686 = true},
+    {.symbol = "MPENTIUMM", .needs_i686 = true},
+    {.symbol = "MPENTIUM4", .needs_i686 = true},
+    {.symbol = "MK6", .needs_i686 = false},
+    {.symbol = "MK7", .needs_i686 = true},
+    {.symbol = "MCRUSOE", .needs_i686 = false},
+    {.symbol = "MEFFICEON", .needs_i686 = true},
+    {.symbol = "MGEODEGX1", .needs_i686 = false},
+    {.symbol = "MGEODE_LX", .needs_i686 = false},
+    {.symbol = "MCYRIXIII", .needs_i686 = false},
+    {.symbol = "MVIAC3_2", .needs_i686 = true},
+    {.symbol = "MVIAC7", .needs_i686 = true},
+    {.symbol = "MATOM", .needs_i686 = true},
+}};
+
+/// @brief Families that Linux 6.15 removed from the choice. They are switched off too,
+///        so that an older kernel version cannot keep one of them on.
+constexpr std::array<std::string_view, 8> kRemovedX86KernelCpus = {
+    "M486SX", "M486", "M586", "MELAN", "MWINCHIPC6", "MWINCHIP3D", "MK8", "MCORE2"};
+
+/// @brief Kconfig symbol of the 64-bit x86 kernel.
+constexpr std::string_view k64BitSymbol = "64BIT";
+
+/// @brief Returns the symbol of a settings line (its first word).
+/// @param setting `SYMBOL action [parent]` line.
+/// @return The symbol.
+/// @throws None.
+std::string_view setting_symbol(std::string_view setting)
+{
+    return setting.substr(0, setting.find(' '));
+}
+
+/// @brief Tells whether a symbol is a current or removed 32-bit processor family.
+/// @param symbol Kconfig symbol without `CONFIG_`.
+/// @return True for a member of the processor family choice of any kernel version.
+/// @throws None.
+bool is_any_x86_32_kernel_cpu(std::string_view symbol)
+{
+    return is_x86_32_kernel_cpu(symbol) ||
+           std::ranges::find(kRemovedX86KernelCpus, symbol) != kRemovedX86KernelCpus.end();
+}
 
 /// @brief Names a set of accepted states for a conflict message, such as `y or m`.
 ///
@@ -453,6 +514,76 @@ std::size_t apply_kernel_package_options(BuildPlan &plan)
     }
     kernel->second.kernel_settings = std::move(settings);
     return kernel->second.kernel_settings.size();
+}
+
+bool is_x86_32_kernel_cpu(std::string_view symbol)
+{
+    return std::ranges::find(kX86KernelCpus, symbol, &X86KernelCpu::symbol) != kX86KernelCpus.end();
+}
+
+bool x86_32_kernel_cpu_needs_i686(std::string_view symbol)
+{
+    const auto *const found = std::ranges::find(kX86KernelCpus, symbol, &X86KernelCpu::symbol);
+    return found != kX86KernelCpus.end() && found->needs_i686;
+}
+
+std::string kernel_cpu_family(std::string_view target_arch, std::string_view preset_kernel_cpu)
+{
+    if (!is_x86_32_arch(target_arch))
+        return {};
+    if (!preset_kernel_cpu.empty())
+        return std::string(preset_kernel_cpu);
+    return target_arch == "i686" ? "M686" : "M586TSC";
+}
+
+std::vector<std::string> kernel_cpu_settings(std::string_view family)
+{
+    std::vector<std::string> settings;
+    if (family.empty())
+        return settings;
+    settings.push_back(std::string(k64BitSymbol) + " n");
+    const auto switch_off = [&](std::string_view symbol)
+    {
+        if (symbol != family)
+            settings.push_back(std::string(symbol) + " n");
+    };
+    for (const X86KernelCpu &cpu : kX86KernelCpus)
+        switch_off(cpu.symbol);
+    for (const std::string_view symbol : kRemovedX86KernelCpus)
+        switch_off(symbol);
+    settings.push_back(std::string(family) + " y");
+    return settings;
+}
+
+bool is_kernel_cpu_setting(std::string_view setting)
+{
+    const std::string_view symbol = setting_symbol(setting);
+    return symbol == k64BitSymbol || is_any_x86_32_kernel_cpu(symbol);
+}
+
+std::string kernel_cpu_setting_family(const std::vector<std::string> &settings)
+{
+    for (const std::string &setting : settings)
+    {
+        const std::string_view symbol = setting_symbol(setting);
+        if (is_any_x86_32_kernel_cpu(symbol) && setting == std::string(symbol) + " y")
+            return std::string(symbol);
+    }
+    return {};
+}
+
+std::size_t apply_kernel_cpu_settings(BuildPlan &plan, std::string_view family)
+{
+    std::vector<std::string> settings = kernel_cpu_settings(family);
+    const auto kernel = std::ranges::find_if(plan.nodes, [](const auto &entry)
+                                             { return is_kernel_node(entry.second); });
+    if (settings.empty() || kernel == plan.nodes.end())
+        return 0;
+    std::vector<std::string> &kernel_settings = kernel->second.kernel_settings;
+    std::erase_if(kernel_settings,
+                  [](const std::string &setting) { return is_kernel_cpu_setting(setting); });
+    kernel_settings.insert(kernel_settings.end(), settings.begin(), settings.end());
+    return settings.size();
 }
 
 } // namespace alfs::core

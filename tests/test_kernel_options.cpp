@@ -334,6 +334,140 @@ mv .config.new .config
     require(alfs::core::kernel_options_script({}).empty(), "no settings, no script");
 }
 
+/// @brief The processor family of a 32-bit x86 kernel: symbols, defaults, settings, and the
+///        kernel node of a plan.
+/// @throws std::runtime_error If a family, a setting, or the kernel node is wrong.
+void test_kernel_cpu_family()
+{
+    using namespace alfs::core;
+    require(is_x86_32_kernel_cpu("M586TSC") && is_x86_32_kernel_cpu("MPENTIUMM") &&
+                is_x86_32_kernel_cpu("MGEODE_LX") && is_x86_32_kernel_cpu("MATOM"),
+            "the families of the 32-bit kernel are known");
+    require(!is_x86_32_kernel_cpu("MCORE2") && !is_x86_32_kernel_cpu("M486") &&
+                !is_x86_32_kernel_cpu("GENERIC_CPU") && !is_x86_32_kernel_cpu("m686") &&
+                !is_x86_32_kernel_cpu(""),
+            "families Linux 6.15 removed, 64-bit choices, and other spellings are not");
+    require(x86_32_kernel_cpu_needs_i686("M686") && x86_32_kernel_cpu_needs_i686("MK7") &&
+                x86_32_kernel_cpu_needs_i686("MPENTIUMM") &&
+                !x86_32_kernel_cpu_needs_i686("M586MMX") &&
+                !x86_32_kernel_cpu_needs_i686("MGEODE_LX") && !x86_32_kernel_cpu_needs_i686("NOPE"),
+            "only the kernels of family 6 processors need an i686");
+    require(kernel_cpu_family("i686", "") == "M686" && kernel_cpu_family("i586", "") == "M586TSC" &&
+                kernel_cpu_family("i586", "MK6") == "MK6" &&
+                kernel_cpu_family("x86_64", "MK7").empty() &&
+                kernel_cpu_family("aarch64", "").empty() && kernel_cpu_family("", "").empty(),
+            "the preset's family or the architecture's default, for 32-bit x86 only");
+
+    const std::vector<std::string> settings = kernel_cpu_settings("MPENTIUMM");
+    require(!settings.empty() && settings.front() == "64BIT n" && settings.back() == "MPENTIUMM y",
+            "the 64-bit kernel off first, the family on last");
+    require(std::ranges::count(settings, "M686 n") == 1 &&
+                std::ranges::count(settings, "MCORE2 n") == 1 &&
+                std::ranges::count(settings, "M486 n") == 1 &&
+                std::ranges::count(settings, "MPENTIUMM n") == 0,
+            "every other family is switched off, the removed ones too");
+    require(settings.size() == 26, "64BIT, 16 other families, 8 removed ones, and the family");
+    require(std::ranges::all_of(settings, [](const std::string &setting)
+                                { return is_kernel_cpu_setting(setting); }),
+            "each line is recognized as a processor setting");
+    require(!is_kernel_cpu_setting("KVM y") && !is_kernel_cpu_setting("64BITS y") &&
+                !is_kernel_cpu_setting("M686X n"),
+            "package options are not processor settings");
+    require(kernel_cpu_settings("").empty(), "no family, no settings");
+    require(kernel_cpu_setting_family(settings) == "MPENTIUMM" &&
+                kernel_cpu_setting_family({"KVM y", "M686 n"}).empty(),
+            "the family a node's settings turn on is found");
+
+    BuildPlan plan;
+    PackageNode kernel{.node_id = "lfs:ch-bootable-kernel", .xml_id = "ch-bootable-kernel"};
+    kernel.kernel_settings = {"KVM ym", "M686 y"};
+    plan.nodes[kernel.node_id] = kernel;
+    plan.execution_order = {kernel.node_id};
+    const PackageNode &planned = plan.nodes.at(kernel.node_id);
+    const std::string package_hash = planned.compute_node_hash();
+    require(apply_kernel_cpu_settings(plan, "") == 0 && planned.kernel_settings.size() == 2,
+            "an empty family changes nothing");
+    require(apply_kernel_cpu_settings(plan, "M586TSC") == 26, "the family's settings are added");
+    std::vector<std::string> expected = {"KVM ym"};
+    const std::vector<std::string> family = kernel_cpu_settings("M586TSC");
+    expected.insert(expected.end(), family.begin(), family.end());
+    require(planned.kernel_settings == expected,
+            "a package's processor setting gives way, its other options stay");
+    const std::string family_hash = planned.compute_node_hash();
+    require(family_hash != package_hash, "the family is part of the kernel's hash");
+    static_cast<void>(apply_kernel_cpu_settings(plan, "M586TSC"));
+    require(planned.kernel_settings == expected && planned.compute_node_hash() == family_hash,
+            "applying the family again changes nothing");
+    static_cast<void>(apply_kernel_cpu_settings(plan, "MK6"));
+    require(planned.compute_node_hash() != family_hash &&
+                kernel_cpu_setting_family(planned.kernel_settings) == "MK6",
+            "another family rebuilds the kernel");
+
+    BuildPlan without_kernel;
+    without_kernel.nodes["blfs:qemu"] = PackageNode{.node_id = "blfs:qemu", .xml_id = "qemu"};
+    without_kernel.execution_order = {"blfs:qemu"};
+    require(apply_kernel_cpu_settings(without_kernel, "M686") == 0 &&
+                without_kernel.nodes.at("blfs:qemu").kernel_settings.empty() &&
+                without_kernel.warnings.empty(),
+            "a plan without a kernel gets nothing");
+}
+
+/// @brief Runs the processor family settings against a fake kernel whose processor choice,
+///        like older kernels, keeps the first member that is on and switches off the others.
+/// @throws std::runtime_error If the family does not win or a warning is wrong.
+void test_kernel_cpu_script()
+{
+    const alfs::test::TempDir directory("alfs-kernel-cpu");
+    const fs::path &tree = directory.path();
+    write_file(tree / "scripts" / "config", R"(#!/bin/bash
+set -e
+file=.config
+state() { grep -m1 "^$1=" "$file" | cut -d= -f2 || true; }
+set_state() { grep -v "^$1=" "$file" > "$file.new" || true; echo "$1=$2" >> "$file.new"; mv "$file.new" "$file"; }
+case "$1" in
+  --state) s=$(state "$2"); echo "${s:-undef}" ;;
+  --enable) set_state "$2" y ;;
+  --module) set_state "$2" m ;;
+  --disable) set_state "$2" n ;;
+esac
+)");
+    // Every symbol of this fake kernel that starts with M is a processor family.
+    write_file(tree / "bin" / "make", R"(#!/bin/bash
+kept=
+while IFS= read -r line; do
+  case "$line" in
+    M*=y) if [ -z "$kept" ]; then kept=$line; echo "$line"; else echo "${line%=y}=n"; fi ;;
+    *) echo "$line" ;;
+  esac
+done < .config > .config.new
+mv .config.new .config
+)");
+    ::chmod((tree / "scripts" / "config").c_str(), 0755);
+    ::chmod((tree / "bin" / "make").c_str(), 0755);
+    const auto apply = [&tree](const std::vector<std::string> &settings)
+    {
+        // A 64-bit configuration of a kernel that still has the K8 family.
+        write_file(tree / ".config", "64BIT=y\nM686=y\nMK8=y\n");
+        write_file(tree / "apply.sh", alfs::core::kernel_options_script(settings));
+        const std::string command = "cd '" + tree.string() + "' && PATH='" +
+                                    (tree / "bin").string() +
+                                    ":/usr/bin:/bin' bash apply.sh 2> warnings.txt";
+        // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
+        require(std::system(command.c_str()) == 0, "the script runs");
+    };
+    apply(alfs::core::kernel_cpu_settings("M586TSC"));
+    const std::string config = read_file(tree / ".config");
+    for (const std::string expected : {"64BIT=n", "M686=n", "MK8=n", "M586TSC=y"})
+    {
+        require(config.find(expected) != std::string::npos, ".config has " + expected);
+    }
+    require(read_file(tree / "warnings.txt").empty(), "every processor setting holds");
+    // Turning on the family alone would leave an earlier member on, which wins.
+    apply({"M586TSC y"});
+    require(read_file(tree / "warnings.txt") == "[KERNEL-OPTIONS] CONFIG_M586TSC is n, wanted y\n",
+            "without the other families off, the choice keeps M686");
+}
+
 /// @brief Loads a fixture BLFS book with an included kernel screen and a reference.
 /// @throws std::runtime_error If the loaded options are wrong.
 void test_book_loading()
@@ -459,6 +593,20 @@ void test_config_and_command()
         summary = summary || event.value("event", "") == "summary";
     }
     require(summary, "a summary event is written");
+
+    // A 32-bit plan's processor family is listed apart from the packages' options.
+    alfs::core::apply_kernel_cpu_settings(plan, "MPENTIUMM");
+    alfs::core::save_build_plan(plan, directory.path() / "plan32");
+    const std::string command32 = "cd '" + directory.path().string() +
+                                  "' && '" ALFS_BUILDER_PATH
+                                  "' kernel-options --plan plan32 > out32.txt 2>&1";
+    // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
+    require(std::system(command32.c_str()) == 0, "kernel-options succeeds on a 32-bit plan");
+    const std::string output32 = read_file(directory.path() / "out32.txt");
+    require(output32.find("Kernel build: 1 applied by the kernel build") != std::string::npos,
+            "the processor settings are not counted as package options: " + output32);
+    require(output32.find("Kernel processor family: CONFIG_MPENTIUMM") != std::string::npos,
+            "the processor family is named: " + output32);
 }
 } // namespace
 
@@ -470,6 +618,8 @@ int main()
         test_consolidation();
         test_plan_application();
         test_script();
+        test_kernel_cpu_family();
+        test_kernel_cpu_script();
         test_book_loading();
         test_config_and_command();
     }

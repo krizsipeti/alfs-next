@@ -179,10 +179,10 @@ enum class TargetCpuCheck : std::uint8_t
 ///
 /// @details `build`, `status`, and `add` must compute the same flags, because they are part
 /// of every eligible node hash. The CPU presets are read only when a target CPU is set; their
-/// warnings go to stderr. Until cross-building is supported, the host check requires
-/// `target_arch` to be this host's architecture and its processor to have every
-/// instruction-set extension of the preset (a build runs what it compiles: configure checks
-/// and test suites).
+/// warnings go to stderr. The books build for the host's architecture, so the host check
+/// requires `target_arch` to be this host's architecture (or, on an x86_64 host, i686 or
+/// i586) and its processor to have every instruction-set extension of the preset (a build
+/// runs what it compiles: configure checks and test suites).
 ///
 /// @param config Loaded configuration.
 /// @param check Whether to refuse, warn about, or ignore a target CPU this host cannot build.
@@ -192,6 +192,22 @@ enum class TargetCpuCheck : std::uint8_t
 ///         CPU, or (with TargetCpuCheck::Host) this host cannot build for the target CPU.
 [[nodiscard]] core::OptimizationFlags
 configured_optimization_flags(const core::DistroConfig &config, TargetCpuCheck check);
+
+/// @brief Refuses to build a plan for an architecture this host cannot build.
+///
+/// @details The books build for the host's architecture, so `target_arch` must be this
+/// host's (`uname -m`); an x86_64 alfs-builder also builds 32-bit x86 systems (i686, i586),
+/// whose chroot steps run as 32-bit programs, but not in live mode. For such a plan,
+/// @p check_tools runs the `ia32` checks of `doctor`: the kernel runs 32-bit programs (IA32
+/// emulation), and alfs-next was built with its 32-bit preload libraries. An empty
+/// `target_arch` (a plan of an older alfs-next) is not checked.
+///
+/// @param target_arch `target_arch` of the plan.
+/// @param live True for live mode (the running system is the target).
+/// @param check_tools False with `--skip-tool-check`: only the architecture is checked.
+/// @throws std::runtime_error If this host does not build for @p target_arch, live mode
+///         gets a 32-bit plan, or a required `ia32` check fails.
+void require_host_builds_arch(const std::string &target_arch, bool live, bool check_tools);
 
 /// @brief Refuses to start a build when required host programs are missing.
 ///

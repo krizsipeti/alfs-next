@@ -65,12 +65,17 @@ int run_kernel_options(const core::OptionValues &values)
         core::consolidate_kernel_options(plan);
     std::size_t applied = 0;
     bool has_kernel = false;
+    std::string processor_family;
     for (const auto &[node_id, node] : plan.nodes)
     {
         if (core::is_kernel_node(node))
         {
             has_kernel = true;
-            applied = node.kernel_settings.size();
+            // The processor family settings of a 32-bit plan are not package options.
+            applied = static_cast<std::size_t>(
+                std::ranges::count_if(node.kernel_settings, [](const std::string &setting)
+                                      { return !core::is_kernel_cpu_setting(setting); }));
+            processor_family = core::kernel_cpu_setting_family(node.kernel_settings);
         }
     }
     std::cout << core::format_kernel_requirements(requirements);
@@ -79,6 +84,11 @@ int run_kernel_options(const core::OptionValues &values)
         : applied == 0 ? "not applied (set [system].kernel_package_options and plan again)"
                        : std::to_string(applied) + " applied by the kernel build";
     std::cout << "\nKernel build: " << status << "\n";
+    if (!processor_family.empty())
+    {
+        std::cout << "Kernel processor family: CONFIG_" << processor_family
+                  << " (32-bit kernel, CONFIG_64BIT off)\n";
+    }
     const std::string fragment = values.text("fragment");
     if (!fragment.empty())
     {

@@ -225,4 +225,73 @@ format_kernel_requirements(const std::vector<KernelRequirement> &requirements);
 /// @throws None.
 std::size_t apply_kernel_package_options(BuildPlan &plan);
 
+/// @brief Tells whether a symbol is a processor family of the 32-bit x86 kernel.
+///
+/// @details The "Processor family" choice of `arch/x86/Kconfig.cpu` since Linux 6.15:
+/// M586TSC, M586MMX, M686, MPENTIUMII, MPENTIUMIII, MPENTIUMM, MPENTIUM4, MK6, MK7,
+/// MCRUSOE, MEFFICEON, MGEODEGX1, MGEODE_LX, MCYRIXIII, MVIAC3_2, MVIAC7, and MATOM.
+///
+/// @param symbol Kconfig symbol without `CONFIG_`.
+/// @return True for one of those families.
+/// @throws None.
+[[nodiscard]] bool is_x86_32_kernel_cpu(std::string_view symbol);
+
+/// @brief Tells whether the kernel of a 32-bit x86 processor family needs an i686.
+///
+/// @param symbol Family from is_x86_32_kernel_cpu().
+/// @return True for the families whose kernel needs a processor of family 6 or newer
+///         (`X86_MINIMUM_CPU_FAMILY` 6), false for the others and for unknown symbols.
+/// @throws None.
+[[nodiscard]] bool x86_32_kernel_cpu_needs_i686(std::string_view symbol);
+
+/// @brief Chooses the processor family of a plan's kernel.
+///
+/// @param target_arch Plan architecture, such as `i586`.
+/// @param preset_kernel_cpu `kernel_cpu` of the target CPU preset, or empty.
+/// @return For a 32-bit x86 architecture the preset's family, else `M686` for `i686` and
+///         `M586TSC` for the others; empty for any other architecture (its kernel keeps
+///         the book's processor settings).
+/// @throws None.
+[[nodiscard]] std::string kernel_cpu_family(std::string_view target_arch,
+                                            std::string_view preset_kernel_cpu);
+
+/// @brief Encodes the kernel settings that build a 32-bit x86 kernel for a processor family.
+///
+/// @details `64BIT n` (a 64-bit `[system].kernel_config` would otherwise keep the kernel
+/// 64-bit), every other family of the choice `n`, families older kernels have too (M486,
+/// MK8, MCORE2, ...), and @p family `y`: only when the other members of a Kconfig choice
+/// are off does the wanted one win.
+///
+/// @param family Processor family from kernel_cpu_family().
+/// @return Lines in the format of kernel_option_settings(); empty for an empty family.
+/// @throws None.
+[[nodiscard]] std::vector<std::string> kernel_cpu_settings(std::string_view family);
+
+/// @brief Tells whether a settings line is one of kernel_cpu_settings().
+///
+/// @param setting Line of `PackageNode::kernel_settings`.
+/// @return True when its symbol is `64BIT` or a processor family of the 32-bit kernel.
+/// @throws None.
+[[nodiscard]] bool is_kernel_cpu_setting(std::string_view setting);
+
+/// @brief Finds the processor family that a kernel node's settings select.
+///
+/// @param settings `PackageNode::kernel_settings` of the kernel node.
+/// @return The family kernel_cpu_settings() turned on, or empty when there is none.
+/// @throws None.
+[[nodiscard]] std::string kernel_cpu_setting_family(const std::vector<std::string> &settings);
+
+/// @brief Gives the plan's kernel node the settings of a 32-bit x86 processor family.
+///
+/// @details Replaces the settings of the same symbols that apply_kernel_package_options()
+/// gave it (a package never chooses the processor) and appends kernel_cpu_settings(). The
+/// settings are part of the kernel node's hash, so another family rebuilds the kernel.
+/// Nothing changes for an empty family or a plan without a kernel node.
+///
+/// @param plan Resolved plan to update.
+/// @param family Processor family from kernel_cpu_family().
+/// @return Number of settings added.
+/// @throws None.
+std::size_t apply_kernel_cpu_settings(BuildPlan &plan, std::string_view family);
+
 } // namespace alfs::core

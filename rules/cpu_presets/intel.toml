@@ -6,7 +6,10 @@
 # processor names GCC 15 and Clang 21 know; `archs` lists the preferred
 # architecture first. `isa` lists, in /proc/cpuinfo names, the extensions GCC
 # enables for these flags; docs/cpu-presets.md says which ones are left out
-# (TSX, SGX, AMX, and system instructions) and why.
+# (TSX, SGX, AMX, and system instructions) and why. `kernel_cpu` is the
+# processor family of the kernel a 32-bit (i686, i586) system gets: since
+# Linux 6.15 the 32-bit kernel has no Core 2 family, and its Pentium M family
+# (64-byte cache lines, P6 instructions) suits the later cores and Atoms too.
 #
 # The Pentium and Celeron models of the Sandy Bridge to Comet Lake generations
 # have no AVX: their presets build for the Nehalem instruction set and tune
@@ -21,6 +24,7 @@ year = 1993
 archs = ["i586"]
 isa = ["fpu", "tsc", "cx8"]
 march = "pentium"
+kernel_cpu = "M586TSC"
 
 [[cpu]]
 id = "intel-pentium-mmx"
@@ -31,6 +35,7 @@ year = 1997
 archs = ["i586"]
 isa = ["fpu", "tsc", "cx8", "mmx"]
 march = "pentium-mmx"
+kernel_cpu = "M586MMX"
 
 [[cpu]]
 id = "intel-pentium-pro"
@@ -41,6 +46,7 @@ year = 1995
 archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov"]
 march = "pentiumpro"
+kernel_cpu = "M686"
 
 [[cpu]]
 id = "intel-pentium2"
@@ -51,6 +57,7 @@ year = 1997
 archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr"]
 march = "pentium2"
+kernel_cpu = "MPENTIUMII"
 
 [[cpu]]
 id = "intel-pentium3"
@@ -61,6 +68,7 @@ year = 1999
 archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse"]
 march = "pentium3"
+kernel_cpu = "MPENTIUMIII"
 
 [[cpu]]
 id = "intel-pentium4-willamette"
@@ -71,6 +79,7 @@ year = 2000
 archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
 march = "pentium4"
+kernel_cpu = "MPENTIUM4"
 
 [[cpu]]
 id = "intel-pentium4-northwood"
@@ -81,6 +90,7 @@ year = 2002
 archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
 march = "pentium4"
+kernel_cpu = "MPENTIUM4"
 
 [[cpu]]
 id = "intel-pentium4-prescott"
@@ -91,6 +101,7 @@ year = 2004
 archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "pni"]
 march = "prescott"
+kernel_cpu = "MPENTIUM4"
 
 [[cpu]]
 id = "intel-pentium4-64bit"
@@ -102,6 +113,7 @@ archs = ["x86_64", "i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
        "cx16"]
 march = "nocona"
+kernel_cpu = "MPENTIUM4"
 
 [[cpu]]
 id = "intel-pentium-m"
@@ -112,6 +124,7 @@ year = 2003
 archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
 march = "pentium-m"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-core-yonah"
@@ -122,6 +135,7 @@ year = 2006
 archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "pni"]
 march = "prescott"
+kernel_cpu = "MPENTIUMM"
 mtune = "pentium-m"
 llvm_cpu = "yonah"
 
@@ -135,6 +149,7 @@ archs = ["x86_64", "i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
        "cx16", "lahf_lm", "ssse3"]
 march = "core2"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-core2-penryn"
@@ -146,6 +161,7 @@ archs = ["x86_64", "i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
        "cx16", "lahf_lm", "ssse3", "sse4_1"]
 march = "core2"
+kernel_cpu = "MPENTIUMM"
 extra_flags = "-msse4.1"
 llvm_cpu = "penryn"
 
@@ -159,6 +175,7 @@ archs = ["x86_64", "i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt"]
 march = "nehalem"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-westmere"
@@ -170,6 +187,7 @@ archs = ["x86_64", "i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "pclmulqdq"]
 march = "westmere"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-westmere-noaes"
@@ -181,6 +199,7 @@ archs = ["x86_64", "i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt"]
 march = "nehalem"
+kernel_cpu = "MPENTIUMM"
 mtune = "westmere"
 
 [[cpu]]
@@ -194,6 +213,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "pclmulqdq", "xsave",
        "avx"]
 march = "sandybridge"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-ivybridge"
@@ -206,6 +226,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "pclmulqdq", "xsave",
        "avx", "rdrand", "f16c"]
 march = "ivybridge"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-sandybridge-noavx"
@@ -217,6 +238,7 @@ archs = ["x86_64", "i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt"]
 march = "nehalem"
+kernel_cpu = "MPENTIUMM"
 mtune = "sandybridge"
 
 [[cpu]]
@@ -230,6 +252,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "abm", "movbe",
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2"]
 march = "haswell"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-broadwell"
@@ -243,6 +266,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx"]
 march = "broadwell"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-haswell-noavx"
@@ -254,6 +278,7 @@ archs = ["x86_64", "i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt"]
 march = "nehalem"
+kernel_cpu = "MPENTIUMM"
 mtune = "haswell"
 
 [[cpu]]
@@ -268,6 +293,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx"]
 march = "skylake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-skylake-noavx"
@@ -279,6 +305,7 @@ archs = ["x86_64", "i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt"]
 march = "nehalem"
+kernel_cpu = "MPENTIUMM"
 mtune = "skylake"
 
 [[cpu]]
@@ -293,6 +320,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl"]
 march = "skylake-avx512"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-cascadelake"
@@ -307,6 +335,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "rdseed", "adx", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
        "avx512_vnni"]
 march = "cascadelake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-cooperlake"
@@ -321,6 +350,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "rdseed", "adx", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
        "avx512_vnni", "avx512_bf16"]
 march = "cooperlake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-cannonlake"
@@ -335,6 +365,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "rdseed", "adx", "sha_ni", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl",
        "avx512ifma", "avx512vbmi"]
 march = "cannonlake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-icelake"
@@ -350,6 +381,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
        "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq"]
 march = "icelake-client"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-icelake-server"
@@ -365,6 +397,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
        "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq"]
 march = "icelake-server"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-tigerlake"
@@ -380,6 +413,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
        "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq", "avx512_vp2intersect"]
 march = "tigerlake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-rocketlake"
@@ -395,6 +429,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "avx512ifma", "avx512vbmi", "avx512_vbmi2", "avx512_vnni", "avx512_bitalg",
        "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq"]
 march = "rocketlake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-alderlake"
@@ -408,6 +443,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
 march = "alderlake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-raptorlake"
@@ -421,6 +457,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
 march = "raptorlake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-meteorlake"
@@ -434,6 +471,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
 march = "meteorlake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-arrowlake-s"
@@ -447,6 +485,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
 march = "arrowlake-s"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-arrowlake"
@@ -460,6 +499,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
 march = "arrowlake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-lunarlake"
@@ -473,6 +513,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
 march = "lunarlake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-pantherlake"
@@ -486,6 +527,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
 march = "pantherlake"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-sapphirerapids"
@@ -502,6 +544,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq", "avx512_bf16", "avx_vnni",
        "avx512_fp16"]
 march = "sapphirerapids"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-graniterapids"
@@ -518,6 +561,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "avx512_vpopcntdq", "gfni", "vaes", "vpclmulqdq", "avx512_bf16", "avx_vnni",
        "avx512_fp16"]
 march = "graniterapids"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-sierraforest"
@@ -531,6 +575,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
 march = "sierraforest"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-clearwaterforest"
@@ -544,6 +589,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
 march = "clearwaterforest"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-atom-bonnell-32bit"
@@ -554,6 +600,7 @@ year = 2008
 archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "pni", "ssse3", "movbe"]
 march = "bonnell"
+kernel_cpu = "MATOM"
 
 [[cpu]]
 id = "intel-atom-bonnell"
@@ -565,6 +612,7 @@ archs = ["x86_64", "i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm", "pni",
        "cx16", "lahf_lm", "ssse3", "movbe"]
 march = "bonnell"
+kernel_cpu = "MATOM"
 
 [[cpu]]
 id = "intel-atom-silvermont"
@@ -577,6 +625,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "movbe", "pclmulqdq",
        "rdrand"]
 march = "silvermont"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-atom-goldmont"
@@ -589,6 +638,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "movbe", "aes",
        "pclmulqdq", "xsave", "rdrand", "rdseed", "sha_ni"]
 march = "goldmont"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-atom-goldmont-plus"
@@ -601,6 +651,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "movbe", "aes",
        "pclmulqdq", "xsave", "rdrand", "rdseed", "sha_ni"]
 march = "goldmont-plus"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-atom-tremont"
@@ -613,6 +664,7 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "cx16", "lahf_lm", "ssse3", "sse4_1", "sse4_2", "popcnt", "movbe", "aes",
        "pclmulqdq", "xsave", "rdrand", "rdseed", "sha_ni", "gfni"]
 march = "tremont"
+kernel_cpu = "MPENTIUMM"
 
 [[cpu]]
 id = "intel-alderlake-n"
@@ -626,4 +678,5 @@ isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm
        "pclmulqdq", "xsave", "avx", "rdrand", "f16c", "fma", "avx2", "bmi1", "bmi2",
        "rdseed", "adx", "sha_ni", "gfni", "vaes", "vpclmulqdq", "avx_vnni"]
 march = "alderlake"
+kernel_cpu = "MPENTIUMM"
 llvm_cpu = "gracemont"

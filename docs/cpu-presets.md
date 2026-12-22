@@ -31,15 +31,15 @@ Without a target CPU, the system is built for the generic processor of
   so a saved plan becomes stale when it changes. The flags are part of the
   node hashes, so `build --resume` rebuilds the affected packages.
 
-`plan` already adapts the books to another processor (below), but until the
-build itself supports it, `build` and `add` refuse a target CPU this host
-cannot build for: `target_arch` must be the host's architecture
-(`uname -m`), and the host processor must have every extension in the
-preset's `isa` list, because configure checks and test suites run the code a
-build compiles. A dry run and `add --register` skip that check, and `plan`
-only warns, because its plan may be built on another host. `plan` and
-`status` refuse a preset that does not exist, does not run `target_arch`, or
-is combined with `native`.
+`plan` adapts the books to another processor (below), and `build` and `add`
+build a plan only for a system this host can build: its `target_arch` must be
+the host's architecture (`uname -m`), or `i686` or `i586` on an x86_64 host
+([32-bit systems](#32-bit-systems)), and the host processor must have every
+extension in the target CPU's `isa` list, because configure checks and test
+suites run the code a build compiles. A dry run and `add --register` skip
+these checks, and `plan` only warns, because its plan may be built on another
+host. `plan` and `status` refuse a preset that does not exist, does not run
+`target_arch`, or is combined with `native`.
 
 ## Building for another processor
 
@@ -106,6 +106,53 @@ value is left out. `[[configure]]` and `[[replace]]` apply only to a plan
 for another processor, and `plan` warns when a planned package no longer has
 what a rule changes, so a changed book page shows up. An unknown key,
 placeholder, or architecture is an error.
+
+## 32-bit systems
+
+An x86_64 host builds `i686` and `i586` systems: the cross-toolchain steps of
+Chapters 5 and 6 run as x86_64 programs, the chroot steps from Chapter 7 on
+as the target's 32-bit programs. A host of another architecture builds only
+systems of its own.
+
+- **Host:** the kernel must run 32-bit x86 programs (IA32 emulation:
+  `CONFIG_IA32_EMULATION`, not turned off with the boot parameter
+  `ia32_emulation=0`), and alfs-next must have been built with a C compiler
+  that links 32-bit programs (`gcc-multilib` on Debian and Ubuntu;
+  [installation](installation.md#requirements)), which builds the 32-bit
+  preload libraries below. `alfs-builder doctor --feature ia32` checks both.
+  `build` and `add` run the same checks for a 32-bit plan before they change
+  anything (`--skip-tool-check` skips them) and refuse it in live mode, which
+  would install into the running x86_64 system.
+- **Personality:** chroot steps start with the `PER_LINUX32` personality, set
+  right before Bubblewrap starts, so `uname -m`, `config.guess`, and the
+  kernel's `make defconfig` see `i686`, as on a 32-bit machine. The sandbox
+  is the same as for any staged build.
+- **Ownership:** the rootless ownership recorder is loaded into the chroot's
+  32-bit programs, so `ChrootRoot` steps of a 32-bit plan preload its 32-bit
+  build, `lib32/libalfs_chown_shim.so`.
+- **i586:** `PER_LINUX32` always reports `i686`, and glibc's configure picks
+  its i686 code from that machine name. So the chroot steps of an `i586` plan
+  also preload `lib32/libalfs_uname_shim.so`, which makes `uname()` report
+  `i586` (from `ALFS_UNAME_MACHINE`). It reaches only programs that call
+  `uname()` through the C library and keep the environment: a static
+  program, a raw system call, or a command started with `env -i` still sees
+  `i686`.
+- **Kernel:** `plan` turns on the processor family of the target CPU's
+  `kernel_cpu` key in the kernel's configuration, or `M686` for `i686` and
+  `M586TSC` for `i586` without a target CPU, and turns off `CONFIG_64BIT` and
+  every other family. These are kernel settings like the
+  [options the packages ask for](configuration.md#kernel-options-the-packages-ask-for):
+  the kernel build applies them after `make defconfig` or your
+  `[system].kernel_config`, and `kernel-options` names the family. Linux 6.15
+  removed the 486, generic 586, Core 2, and K8 families, so the Core
+  processors get the Pentium M family and the AMD64 processors the Athlon's
+  (`MK7`).
+- **Images and packages:** `image` makes a BIOS image (GRUB `i386-pc`) of a
+  32-bit system, because the x86_64 EFI loader cannot start a 32-bit kernel:
+  the default hybrid layout becomes a BIOS one without an EFI system
+  partition (with a note), and `--boot uefi` is refused. The root partition
+  gets the x86 type of the Discoverable Partitions Specification. Binary
+  `.deb` packages carry Debian's architecture `i386`.
 
 ## Shipped presets
 
@@ -289,6 +336,7 @@ archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
 march = "pentium4"
 extra_flags = "-mfpmath=sse"
+kernel_cpu = "MPENTIUM4"
 ```
 
 | Key | Required | Meaning |
@@ -303,6 +351,7 @@ extra_flags = "-mfpmath=sse"
 | `mtune` | no | GCC's `-mtune` value; left out, GCC tunes for `march` |
 | `extra_flags` | no | More C and C++ compiler flags, separated by spaces or tabs |
 | `llvm_cpu` | no | LLVM's name of the processor, for Rust's `-C target-cpu`, when it differs from `march` |
+| `kernel_cpu` | no | Processor family of the 32-bit x86 kernel, its `CONFIG_` symbol without the prefix (`M586TSC`, `M586MMX`, `M686`, `MPENTIUMII`, `MPENTIUMIII`, `MPENTIUMM`, `MPENTIUM4`, `MK6`, `MK7`, `MCRUSOE`, `MEFFICEON`, `MGEODEGX1`, `MGEODE_LX`, `MCYRIXIII`, `MVIAC3_2`, `MVIAC7`, `MATOM`); only for a processor that runs `i586` or `i686`, and a family the kernel builds for i686 or later needs `i686` in `archs`. Left out, a 32-bit kernel gets `M686` (i686) or `M586TSC` (i586) |
 
 Processor names (`march`, `mtune`, `llvm_cpu`) are lowercase letters, digits,
 `.`, `_`, `+`, and `-`. Each word of `extra_flags` starts with `-` and holds

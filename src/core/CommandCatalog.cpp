@@ -222,7 +222,7 @@ CommandSpec make_doctor_spec()
     feature.name = "feature";
     feature.type = OptionType::List;
     feature.default_value = "core,overlay,fetch";
-    feature.choices = {"core", "overlay", "fetch", "image", "live"};
+    feature.choices = {"core", "overlay", "fetch", "image", "live", "ia32"};
     feature.help = "Feature to check";
     feature.value_name = "FEATURE";
     OptionSpec path;

@@ -1,5 +1,6 @@
 #include "alfs/runner/PackageExporter.hpp"
 
+#include "alfs/core/CpuPreset.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 
 #include <openssl/evp.h>
@@ -18,6 +19,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -190,6 +192,9 @@ std::string map_deb_arch(std::string_view target_arch)
         return "amd64";
     if (target_arch == "aarch64")
         return "arm64";
+    // Debian's one 32-bit x86 architecture covers every processor class.
+    if (core::is_x86_32_arch(target_arch))
+        return "i386";
     return std::string(target_arch);
 }
 

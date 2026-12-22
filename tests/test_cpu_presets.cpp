@@ -1,3 +1,4 @@
+#include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/CpuPreset.hpp"
 #include "alfs/core/PlanInputs.hpp"
@@ -6,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -41,6 +43,7 @@ march = "pentium4"
 mtune = "generic"
 extra_flags = "  -mfpmath=sse   -malign-data=cacheline "
 llvm_cpu = "pentium4"
+kernel_cpu = "MPENTIUM4"
 )toml";
 
 /// @brief Writes a text file, creating its directory.
@@ -165,7 +168,7 @@ void test_preset_fields()
                 preset->isa.back() == "sse2",
             "the architectures and extensions are read in order");
     require(preset->march == "pentium4" && preset->mtune == "generic" &&
-                preset->llvm_cpu == "pentium4",
+                preset->llvm_cpu == "pentium4" && preset->kernel_cpu == "MPENTIUM4",
             "the processor names are read");
     require(preset->extra_flags == "-mfpmath=sse -malign-data=cacheline",
             "extra flags are separated by single spaces");
@@ -185,7 +188,8 @@ void test_preset_fields()
     catalog.add_file(directory / "minimal.toml", core::CpuPresetOrigin::Builtin);
     const core::CpuPreset *minimal = catalog.find("k6-2");
     require(minimal != nullptr && minimal->year == 0 && minimal->vendor.empty() &&
-                minimal->family.empty() && minimal->isa.empty() && minimal->llvm_cpu.empty(),
+                minimal->family.empty() && minimal->isa.empty() && minimal->llvm_cpu.empty() &&
+                minimal->kernel_cpu.empty(),
             "the optional keys default to empty");
     require(minimal->compiler_flags() == "-march=k6-2 -mno-3dnow -m80387",
             "an -mtune equal to -march is left out and tabs separate flags");
@@ -234,7 +238,15 @@ void test_rejected_presets()
         {changed_entry("extra_flags", R"x("-march=$(id)")x"), "extra_flags word '-march=$(id)'"},
         {changed_entry("extra_flags", R"("-")"), "extra_flags word '-'"},
         {changed_entry("extra_flags", R"("-mfpmath=sse\n-O3")"),
-         "extra_flags must not contain control characters"}};
+         "extra_flags must not contain control characters"},
+        {changed_entry("kernel_cpu", "5"), "kernel_cpu must be a string"},
+        {changed_entry("kernel_cpu", R"("MCORE2")"),
+         "kernel_cpu 'MCORE2' is not a processor family of the 32-bit x86 kernel"},
+        {changed_entry("kernel_cpu", R"("m686")"), "kernel_cpu 'm686' is not a processor family"},
+        {preset_entry("test-cpu", "Test CPU", R"(["x86_64"])", "x86-64") + "kernel_cpu = \"MK7\"\n",
+         "kernel_cpu is for processors that run i586 or i686"},
+        {preset_entry("test-cpu", "Test CPU", R"(["i586"])", "pentium") + "kernel_cpu = \"M686\"\n",
+         "kernel_cpu M686 needs an i686, but archs does not list i686"}};
     for (const auto &[text, fragment] : entry_cases)
     {
         write_text(file, text);
@@ -396,6 +408,42 @@ void test_shipped_presets()
             "the SSE2 class builds for the Pentium 4 and tunes generically");
     require(catalog.find("generic-i586")->archs == std::vector<std::string>{"i586"},
             "the Pentium class runs only i586");
+}
+
+/// @brief Checks the kernel processor family of the shipped presets: every preset that runs
+///        a 32-bit architecture names one, and the 64-bit-only presets none.
+/// @throws std::runtime_error If a check fails.
+void test_shipped_kernel_families()
+{
+    const core::CpuPresetCatalog catalog = core::load_cpu_presets(core::DistroConfig{});
+    for (const core::CpuPreset &preset : catalog.presets())
+    {
+        const bool runs_32_bit = preset.supports_arch("i586") || preset.supports_arch("i686");
+        require(runs_32_bit != preset.kernel_cpu.empty(),
+                preset.id + (runs_32_bit ? " names the family of its 32-bit kernel"
+                                         : " runs only x86_64 and names no 32-bit kernel"));
+    }
+    const std::vector<std::pair<std::string_view, std::string_view>> families = {
+        {"generic-i686", "M686"},
+        {"generic-i586", "M586TSC"},
+        {"intel-pentium", "M586TSC"},
+        {"intel-pentium-mmx", "M586MMX"},
+        {"intel-pentium3", "MPENTIUMIII"},
+        {"intel-pentium4-northwood", "MPENTIUM4"},
+        {"intel-core2", "MPENTIUMM"},
+        {"intel-skylake", "MPENTIUMM"},
+        {"intel-atom-bonnell", "MATOM"},
+        {"intel-atom-silvermont", "MPENTIUMM"},
+        {"amd-k6-2", "MK6"},
+        {"amd-athlon-xp", "MK7"},
+        {"amd-zen4", "MK7"},
+        {"amd-geode-lx", "MGEODE_LX"}};
+    for (const auto &[id, family] : families)
+    {
+        const core::CpuPreset *preset = catalog.find(id);
+        require(preset != nullptr && preset->kernel_cpu == family,
+                std::string(id) + " gets a " + std::string(family) + " kernel");
+    }
 }
 
 /// @brief Tells whether a preset lists an instruction-set extension.
@@ -789,8 +837,9 @@ core::SubprocessResult run_builder(const std::vector<std::string> &arguments)
     return core::run_subprocess(request);
 }
 
-/// @brief Checks that `plan` refuses an invalid target CPU before reading any book, and that
-///        `build` refuses one this host cannot build (but a dry run does not).
+/// @brief Checks that `plan` refuses an invalid target CPU before reading any book, that an
+///        x86_64 host builds an i686 target CPU, and that `build` refuses a target CPU this
+///        host cannot build (but `plan` only warns and a dry run does not check the host).
 /// @throws std::runtime_error If a check fails.
 void test_commands_check_target_cpu()
 {
@@ -819,8 +868,6 @@ void test_commands_check_target_cpu()
     const std::string machine = host_machine();
     const bool host_64 = machine == "x86_64";
     config.optimize_preset = "safe";
-    config.target_cpu = host_64 ? "generic-i686" : "x86-64-v1";
-    config.target_arch = host_64 ? "i686" : "x86_64";
     const std::vector<std::string> build = {"build",
                                             "--config",
                                             config_path,
@@ -828,17 +875,17 @@ void test_commands_check_target_cpu()
                                             plan_dir,
                                             "--rootfs",
                                             (directory / "rootfs").string()};
-    const std::string host_refusal = "cannot be built on this " + machine + " host yet";
-    refused(build, host_refusal);
-    const core::SubprocessResult planned = run_builder(plan);
-    require(contains(planned.output, "[WARN] target_arch") &&
-                contains(planned.output, host_refusal),
-            "plan only warns about a target this host cannot build: " + planned.output);
-    std::vector<std::string> dry_run = build;
-    dry_run.emplace_back("--dry-run");
-    const core::SubprocessResult dry = run_builder(dry_run);
-    require(!contains(dry.output, "cannot be built"),
-            "a dry run does not check the host: " + dry.output);
+    // An x86_64 host builds i686 systems too; another host only its own architecture.
+    config.target_cpu = host_64 ? "generic-i686" : "x86-64-v1";
+    config.target_arch = host_64 ? "i686" : "x86_64";
+    config.save_to_file(config_path);
+    const core::SubprocessResult other_arch = run_builder(build);
+    if (host_64)
+        require(!contains(other_arch.output, "cannot be built"),
+                "an x86_64 host builds for an i686 target CPU: " + other_arch.output);
+    else
+        require(other_arch.exit_code != 0 && contains(other_arch.output, "cannot be built here"),
+                "a host builds no other architecture: " + other_arch.output);
 
     std::ifstream cpuinfo_file("/proc/cpuinfo");
     const std::string cpuinfo((std::istreambuf_iterator<char>(cpuinfo_file)),
@@ -856,6 +903,63 @@ void test_commands_check_target_cpu()
     config.target_cpu = "test-missing-isa";
     config.target_arch = machine;
     refused(build, "lacks alfs_missing_extension");
+    const core::SubprocessResult planned = run_builder(plan);
+    require(contains(planned.output, "[WARN] This host's processor lacks alfs_missing_extension"),
+            "plan only warns about a target this host cannot build: " + planned.output);
+    std::vector<std::string> dry_run = build;
+    dry_run.emplace_back("--dry-run");
+    const core::SubprocessResult dry = run_builder(dry_run);
+    require(!contains(dry.output, "alfs_missing_extension"),
+            "a dry run does not check the host: " + dry.output);
+}
+
+/// @brief Checks that `build` refuses a plan for an architecture this host does not build,
+///        and on an x86_64 host runs the `ia32` host checks for an i686 plan, before it
+///        touches the root filesystem.
+/// @throws std::runtime_error If a check fails.
+void test_build_checks_plan_architecture()
+{
+    const alfs::test::TempDir directory("alfs-cpu-presets-plan-arch");
+    const std::string machine = host_machine();
+    const auto build_plan_for = [&](const std::string &arch, std::vector<std::string> extra)
+    {
+        core::BuildPlan plan;
+        plan.target_arch = arch;
+        core::save_build_plan(plan, directory / "plan");
+        std::vector<std::string> arguments = {"build",
+                                              "--config",
+                                              (directory / "none.toml").string(),
+                                              "--plan",
+                                              (directory / "plan").string(),
+                                              "--rootfs",
+                                              (directory / "rootfs").string()};
+        arguments.insert(arguments.end(), extra.begin(), extra.end());
+        return run_builder(arguments);
+    };
+    write_text(directory / "none.toml", "");
+    const std::string other = machine == "aarch64" ? "riscv64" : "aarch64";
+    const core::SubprocessResult foreign = build_plan_for(other, {"--skip-tool-check"});
+    require(
+        foreign.exit_code != 0 &&
+            contains(foreign.output, "The plan builds a system for target_arch '" + other + "'"),
+        "a plan for another architecture is refused: " + foreign.output);
+    require(!std::filesystem::exists(directory / "rootfs"), "a refused build touches nothing");
+    const core::SubprocessResult dry = build_plan_for(other, {"--dry-run"});
+    require(!contains(dry.output, "The plan builds a system for target_arch"),
+            "a dry run does not check the plan's architecture: " + dry.output);
+    if (machine != "x86_64")
+        return;
+    // A kernel without IA32 emulation: the test program does not run.
+    write_text(directory / "probe", "#!/bin/sh\nexit 1\n");
+    std::filesystem::permissions(directory / "probe", std::filesystem::perms::owner_all);
+    ::setenv("ALFS_IA32_PROBE", (directory / "probe").c_str(), 1);
+    const core::SubprocessResult no_ia32 = build_plan_for("i686", {});
+    ::unsetenv("ALFS_IA32_PROBE");
+    require(no_ia32.exit_code != 0 && contains(no_ia32.output, "[ERROR] 32-bit programs: ") &&
+                contains(no_ia32.output, "IA32 emulation") &&
+                contains(no_ia32.output, "cannot build the plan's 32-bit x86 system"),
+            "an i686 plan needs a kernel that runs 32-bit programs: " + no_ia32.output);
+    require(!std::filesystem::exists(directory / "rootfs"), "a refused i686 build touches nothing");
 }
 } // namespace
 
@@ -873,11 +977,13 @@ int main()
         test_catalog_merging();
         test_shipped_presets();
         test_vendor_presets();
+        test_shipped_kernel_families();
         test_shipped_flags_compile();
         test_resolve_target_cpu();
         test_optimization_flags();
         test_cpuinfo();
         test_commands_check_target_cpu();
+        test_build_checks_plan_architecture();
     }
     catch (const std::exception &error)
     {

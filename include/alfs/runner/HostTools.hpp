@@ -20,10 +20,13 @@ enum class ToolFeature
     /// @brief image: bootable disk images.
     Image,
     /// @brief add/remove --live on the running system.
-    Live
+    Live,
+    /// @brief build/add of a plan for a 32-bit x86 system (i686, i586) on an x86_64 host:
+    ///        the kernel runs 32-bit programs, and the 32-bit preload libraries were built.
+    Ia32
 };
 
-/// @brief Parses a feature name (core, overlay, fetch, image, live).
+/// @brief Parses a feature name (core, overlay, fetch, image, live, ia32).
 /// @param name Feature name.
 /// @return Parsed feature.
 /// @throws std::runtime_error For an unknown name.
@@ -124,12 +127,22 @@ struct HostCheckOptions
     std::filesystem::path bubblewrap;
     /// @brief Directory for the overlay probe (empty: the system temp directory).
     std::filesystem::path scratch_directory;
+    /// @brief `target_arch` of the plan the ToolFeature::Ia32 checks are for: `i686` needs
+    ///        no machine name shim, another 32-bit x86 architecture fails without it; empty
+    ///        (`doctor`): a missing shim is only a warning.
+    std::string target_arch;
 };
 
 /// @brief Minimum kernel for the rootless sandbox (bwrap --disable-userns).
 inline constexpr std::string_view kMinimumKernel = "4.9";
 /// @brief Minimum kernel for overlay mounts inside user namespaces.
 inline constexpr std::string_view kMinimumOverlayKernel = "5.11";
+
+/// @brief Tells whether this alfs-builder can build 32-bit x86 systems at all.
+/// @return True when it is an x86_64 program (target_abi_for_arch() gives TargetAbi::Ia32
+///         for `i686`); the host checks of ToolFeature::Ia32 then tell whether this host can.
+/// @throws None.
+[[nodiscard]] bool builds_ia32_systems();
 
 /// @brief Runs the selected checks.
 /// @param options Selection and environment.

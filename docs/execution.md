@@ -10,6 +10,14 @@ installable artifact `alfs-rootfs.tar.zst`:
 ./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs
 ```
 
+A plan for a 32-bit x86 system (`target_arch` `i686` or `i586`) is built on an
+x86_64 host: its chroot steps run as 32-bit programs, with the `PER_LINUX32`
+personality and the 32-bit builds of the preload libraries, and its
+cross-toolchain steps as x86_64 programs. Before anything changes, `build`
+and `add` check that the kernel runs 32-bit programs and that this alfs-next
+has its 32-bit libraries, and refuse a plan for any other architecture than
+the host's ([32-bit systems](cpu-presets.md#32-bit-systems)).
+
 The root filesystem may be reached through symbolic links (`/home -> var/home`
 on Fedora Atomic, a `/mnt/lfs` that links to another disk): the links leading
 to it, to the sources directory, and to the build tree directories are

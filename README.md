@@ -32,7 +32,8 @@ dependencies into a build plan, and executing that plan.
   and AMD's from the K5 on, the x86-64 levels, generic 32-bit classes, or
   presets of your own): it limits the target architecture to what the CPU
   runs, adds its `-march` flags to the optimization presets, and makes the
-  book's GCC default to it ([CPU presets](docs/cpu-presets.md)).
+  book's GCC default to it; an x86_64 host also builds `i686` and `i586`
+  systems ([CPU presets](docs/cpu-presets.md)).
 - **An interactive menu.** `alfs-builder menu` selects packages, edits
   `distro.toml`, and runs every subcommand from generated forms, with a live
   build dashboard and log viewer.
@@ -49,10 +50,12 @@ Building alfs-next needs Linux, a C17 and C++20 compiler with C++20
 libc++ 17 (CMake stops early with an older one). CI tests GCC 15 and 16 and
 Clang 21, and only those are kept free of warnings; older compilers within the
 minimums may warn. It also needs CMake 3.20 or newer, and the OpenSSL (libcrypto), libcurl, and libxcrypt
-(`crypt.h`, `libcrypt`) development files. Every other library, and
-Bubblewrap, is bundled in `third_party/` as a Git submodule. At run time the
-host needs unprivileged user namespaces, `bash`, and `git`; `alfs-builder
-doctor` checks everything alfs-next needs, and `alfs-builder check --book lfs`
+(`crypt.h`, `libcrypt`) development files, and for building 32-bit x86
+systems a C compiler that links 32-bit programs (`gcc-multilib`). Every other
+library, and Bubblewrap, is bundled in `third_party/` as a Git submodule. At
+run time the host needs unprivileged user namespaces, `bash`, and `git`
+(and IA32 emulation for 32-bit systems); `alfs-builder doctor` checks
+everything alfs-next needs, and `alfs-builder check --book lfs`
 runs the book's own host requirements script. The full list, with the
 optional image tools and the AppArmor note for Ubuntu 23.10 and newer, is in
 [docs/installation.md](docs/installation.md#requirements).

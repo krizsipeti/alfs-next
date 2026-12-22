@@ -452,6 +452,48 @@ int main()
             require(!std::filesystem::exists(options.output_file), "the dry run writes no image");
         }
 
+        // A 32-bit x86 system boots through the BIOS only: no ESP, and UEFI is refused.
+        for (const std::string arch : {"i686", "i586"})
+        {
+            for (const BootMode mode : {BootMode::Hybrid, BootMode::Bios, BootMode::Uefi})
+            {
+                ImageBuildOptions options;
+                options.rootfs_dir = rootfs;
+                options.sources_dir = custom_sources;
+                options.output_file = temporary / "x86-32.img";
+                options.disk_size = "4G";
+                options.boot_mode = mode;
+                options.target_arch = arch;
+                options.dry_run = true;
+                const std::ostringstream output;
+                auto *previous = std::cout.rdbuf(output.rdbuf());
+                std::string refusal;
+                try
+                {
+                    ImageBuilder::build(plan, options);
+                }
+                catch (const std::runtime_error &error)
+                {
+                    refusal = error.what();
+                }
+                std::cout.rdbuf(previous);
+                if (mode == BootMode::Uefi)
+                {
+                    require(refusal.find("boots through the BIOS only") != std::string::npos &&
+                                refusal.find("target_arch " + arch) != std::string::npos,
+                            "a UEFI image of a 32-bit x86 system is refused: " + refusal);
+                    continue;
+                }
+                require(refusal.empty(),
+                        "a BIOS image of a 32-bit x86 system is built: " + refusal);
+                require(output.str().find("[IMAGE] BIOS partition: start=") != std::string::npos &&
+                            output.str().find("[IMAGE] ESP partition: none") != std::string::npos,
+                        "a 32-bit x86 image has a BIOS boot partition and no ESP");
+                require(output.str().find("grub-mkstandalone") == std::string::npos,
+                        "a 32-bit x86 image needs no EFI loader");
+            }
+        }
+
         ImageBuildOptions automatic_size_options;
         automatic_size_options.rootfs_dir = rootfs;
         automatic_size_options.sources_dir = custom_sources;
@@ -502,6 +544,32 @@ int main()
         require(cli_output.find("Format: qcow2") != std::string::npos,
                 "image takes the format from the .qcow2 suffix");
         require(!std::filesystem::exists(inferred_qcow_output), "image --dry-run writes no image");
+
+        // The plan's 32-bit architecture turns the default hybrid layout into a BIOS image.
+        alfs::core::BuildPlan plan32 = plan;
+        plan32.target_arch = "i686";
+        alfs::core::save_build_plan(plan32, temporary / "plan32");
+        cli_output.clear();
+        require(
+            run_tool({ALFS_BUILDER_PATH, "image", "--plan", (temporary / "plan32").string(),
+                      "--config", (temporary / "empty.toml").string(), "--rootfs", rootfs.string(),
+                      "--output", (temporary / "i686.img").string(), "--size", "4G", "--dry-run"},
+                     cli_output) == 0,
+            "image --dry-run of an i686 plan succeeds");
+        require(cli_output.find("[NOTE]  A 32-bit x86 system (target_arch i686) boots through "
+                                "the BIOS only") != std::string::npos &&
+                    cli_output.find("Boot mode: bios") != std::string::npos &&
+                    cli_output.find("ESP partition: none") != std::string::npos,
+                "an i686 plan gets a BIOS image without an ESP: " + cli_output);
+        // The refusal itself (on stderr) is checked with ImageBuilder above.
+        cli_output.clear();
+        require(run_tool({ALFS_BUILDER_PATH, "image", "--plan", (temporary / "plan32").string(),
+                          "--config", (temporary / "empty.toml").string(), "--rootfs",
+                          rootfs.string(), "--output", (temporary / "i686.img").string(), "--size",
+                          "4G", "--boot", "uefi", "--dry-run"},
+                         cli_output) != 0 &&
+                    cli_output.find("[IMAGE]") == std::string::npos,
+                "image --boot uefi of an i686 plan is refused: " + cli_output);
 
         // The root file system type comes from the plan unless the configuration sets it.
         alfs::core::BuildPlan xfs_plan = plan;
@@ -658,6 +726,28 @@ int main()
                 require(output.find("Inode:") == std::string::npos,
                         "the prefetched sources are left out of the image");
                 std::filesystem::remove(root_partition);
+            }
+
+            if (bios_tools)
+            {
+                // A 32-bit x86 image: the BIOS boot partition and the x86 root type, no ESP.
+                ImageBuildOptions options;
+                options.rootfs_dir = rootfs;
+                options.sources_dir = custom_sources;
+                options.log_dir = logs;
+                options.output_file = temporary / "i686.img";
+                options.disk_size = "512M";
+                options.boot_mode = BootMode::Bios;
+                options.target_arch = "i686";
+                options.generate_initramfs = false;
+                ImageBuilder::build(plan, options);
+                const GptTable table = read_gpt(options.output_file);
+                require(table.partitions.size() == 2 &&
+                            table.partitions[0].type_guid ==
+                                "21686148-6449-6E6F-744E-656564454649" &&
+                            table.partitions[1].type_guid == "44479540-F297-41B2-9AF7-D131D5F0458A",
+                        "an i686 image has the BIOS boot partition and an x86 root partition");
+                std::filesystem::remove(options.output_file);
             }
 
             // A failing build leaves an existing image alone and no partial file behind.

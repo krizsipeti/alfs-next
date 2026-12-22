@@ -58,15 +58,74 @@ struct OverlayMount
 /// @brief File name of the prebuilt rootless ownership recorder (LD_PRELOAD library).
 inline constexpr const char *kOwnershipRecorderName = "libalfs_chown_shim.so";
 
-/// @brief Finds the prebuilt ownership recorder library.
+/// @brief File name of the prebuilt machine name shim of 32-bit chroot steps (LD_PRELOAD
+///        library, only in kLib32Directory).
+inline constexpr const char *kMachineNameShimName = "libalfs_uname_shim.so";
+
+/// @brief Directory beside the native preload libraries that holds their 32-bit x86 builds.
+inline constexpr const char *kLib32Directory = "lib32";
+
+/// @brief File name of the 32-bit x86 test program in `libexec/alfs-next`.
+inline constexpr const char *kIa32ProbeName = "alfs-ia32-probe";
+
+/// @brief Instruction set of the programs a plan's chroot steps run, as alfs-builder sees it.
+enum class TargetAbi : std::uint8_t
+{
+    /// @brief alfs-builder's own: the plan builds for the build host's architecture.
+    Native,
+    /// @brief 32-bit x86 (`i686`, `i586`) while alfs-builder is an x86_64 program: chroot
+    ///        steps run with `personality(PER_LINUX32)` and load the 32-bit preload
+    ///        libraries of kLib32Directory.
+    Ia32,
+};
+
+/// @brief Tells which programs the chroot steps of a plan for an architecture run.
+///
+/// @param target_arch The plan's `target_arch`.
+/// @return TargetAbi::Ia32 for `i386` to `i686` when alfs-builder is an x86_64 program,
+///         otherwise TargetAbi::Native (a plan for another architecture than the host's
+///         is refused by the host checks, not here).
+/// @throws None.
+[[nodiscard]] TargetAbi target_abi_for_arch(std::string_view target_arch);
+
+/// @brief Finds the prebuilt ownership recorder library for the programs of a plan.
 ///
 /// @details Looks at $ALFS_CHOWN_SHIM, next to the running executable, in
 /// `../libexec/alfs-next/` and `../lib/alfs-next/` relative to it, at the
-/// configured install location, and in the build tree.
+/// configured install location, and in the build tree. For TargetAbi::Ia32 it
+/// looks at $ALFS_CHOWN_SHIM32 and in the kLib32Directory of each of those
+/// directories instead, and takes only a 32-bit x86 ELF library: alfs-next
+/// builds it only when its C compiler can link 32-bit programs (gcc-multilib).
+///
+/// @param abi Programs the library is loaded into.
+/// @return Absolute library path, or an empty path when none exists.
+/// @throws None.
+[[nodiscard]] std::filesystem::path ownership_recorder_path(TargetAbi abi = TargetAbi::Native);
+
+/// @brief Finds the prebuilt 32-bit machine name shim.
+///
+/// @details Chroot steps of an `i586` plan load it: under `PER_LINUX32`
+/// `uname()` reports `i686`, and the shim replaces the machine name with
+/// `$ALFS_UNAME_MACHINE`. Looks at $ALFS_UNAME_SHIM32 and in the
+/// kLib32Directory of the directories ownership_recorder_path() searches;
+/// only a 32-bit x86 ELF library is taken.
 ///
 /// @return Absolute library path, or an empty path when none exists.
 /// @throws None.
-[[nodiscard]] std::filesystem::path ownership_recorder_path();
+[[nodiscard]] std::filesystem::path machine_name_shim_path();
+
+/// @brief Finds the 32-bit x86 test program built with alfs-next.
+///
+/// @details A static program without libc that only exits through the
+/// 32-bit system call gate: it runs when the kernel runs 32-bit x86 programs
+/// (IA32 emulation). Looks at $ALFS_IA32_PROBE, in `libexec/alfs-next/` next
+/// to the running executable (build tree), in `../libexec/alfs-next/` and
+/// `../lib/alfs-next/` relative to it, at the configured install location,
+/// and in the build tree.
+///
+/// @return Absolute path of an executable file, or an empty path when none exists.
+/// @throws None.
+[[nodiscard]] std::filesystem::path ia32_probe_path();
 
 /// @brief Finds the Bubblewrap built with alfs-next (libexec/alfs-next/bwrap).
 ///
@@ -154,6 +213,30 @@ public:
     /// @throws None.
     [[nodiscard]] bool network() const { return network_; }
 
+    /// @brief Sets the architecture of the plan whose steps the following runs execute.
+    ///
+    /// @details For a 32-bit x86 plan (`i686`, `i586`) on an x86_64 alfs-builder
+    /// (target_abi_for_arch()), chroot steps run with `personality(PER_LINUX32)`,
+    /// so `uname -m` reports `i686` as on a 32-bit system, and preload the 32-bit
+    /// ownership recorder. A plan for another 32-bit machine than `i686` also
+    /// preloads the machine name shim with `ALFS_UNAME_MACHINE` set to it, so
+    /// `uname()` reports, for example, `i586`. Host-cross steps stay 64-bit
+    /// programs of the build host.
+    ///
+    /// @param target_arch The plan's `target_arch`; empty or the host's for a native plan.
+    /// @throws std::bad_alloc If the machine name cannot be copied.
+    void set_target_arch(std::string_view target_arch);
+
+    /// @brief Returns the instruction set of the programs chroot steps run.
+    /// @return The ABI @ref set_target_arch chose; TargetAbi::Native before.
+    /// @throws None.
+    [[nodiscard]] TargetAbi target_abi() const { return target_abi_; }
+
+    /// @brief Returns the machine name chroot steps get from the machine name shim.
+    /// @return Such as `i586`; empty when they see the personality's own machine name.
+    /// @throws None.
+    [[nodiscard]] const std::string &machine_name() const { return machine_name_; }
+
     /// @brief Returns the Bubblewrap arguments that mount the chroot root.
     ///
     /// @param rootfs Normalized rootfs path.
@@ -202,6 +285,10 @@ private:
     std::vector<OverlayMount> overlay_mounts_;
     std::filesystem::path build_tree_mount_;
     bool network_ = false;
+    /// @brief Programs of chroot steps (see @ref set_target_arch).
+    TargetAbi target_abi_ = TargetAbi::Native;
+    /// @brief Machine name the machine name shim reports; empty without the shim.
+    std::string machine_name_;
     /// @brief Peak RSS of the last sandbox run, in KiB (see @ref last_peak_rss_kb).
     mutable std::int64_t last_peak_rss_kb_ = 0;
 };

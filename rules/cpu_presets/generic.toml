@@ -4,7 +4,8 @@
 # docs/cpu-presets.md describes the [[cpu]] entries. `archs` lists the target
 # architectures a processor runs, the preferred one first; `isa` names the
 # /proc/cpuinfo flags the preset's code may use (every one, not only the new
-# ones); `march` and `mtune` are GCC's processor names.
+# ones); `march` and `mtune` are GCC's processor names; `kernel_cpu` is the
+# processor family of the kernel a 32-bit (i686, i586) system gets.
 
 [[cpu]]
 id = "x86-64-v1"
@@ -56,6 +57,7 @@ family = "i686"
 archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
 march = "pentium4"
+kernel_cpu = "M686"
 mtune = "generic"
 
 [[cpu]]
@@ -66,6 +68,7 @@ family = "i686"
 archs = ["i686"]
 isa = ["fpu", "tsc", "cx8", "cmov"]
 march = "i686"
+kernel_cpu = "M686"
 mtune = "generic"
 
 [[cpu]]
@@ -76,3 +79,4 @@ family = "i586"
 archs = ["i586"]
 isa = ["fpu", "tsc", "cx8"]
 march = "i586"
+kernel_cpu = "M586TSC"

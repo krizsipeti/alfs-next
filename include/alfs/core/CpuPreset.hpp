@@ -52,6 +52,10 @@ struct CpuPreset
     /// @brief LLVM name of the processor (Clang's `-march`, Rust's `-C target-cpu`);
     ///        empty when it equals `march`.
     std::string llvm_cpu;
+    /// @brief Processor family of a 32-bit x86 kernel for this processor, such as
+    ///        `MPENTIUMM` (see core::is_x86_32_kernel_cpu()); empty: the architecture's
+    ///        default (core::kernel_cpu_family()).
+    std::string kernel_cpu;
     /// @brief File the preset was read from.
     std::filesystem::path source;
     /// @brief Shipped or user preset.
@@ -79,6 +83,12 @@ struct CpuPreset
 /// @return True for `i586`, `i686`, and `x86_64`.
 /// @throws None.
 [[nodiscard]] bool is_cpu_preset_arch(std::string_view arch);
+
+/// @brief Checks whether a target architecture is 32-bit x86.
+/// @param arch Architecture name, such as `i686`.
+/// @return True for `i386`, `i486`, `i586`, and `i686`.
+/// @throws None.
+[[nodiscard]] bool is_x86_32_arch(std::string_view arch);
 
 /// @brief Checks the spelling of a CPU preset ID (`[distro].target_cpu`).
 /// @param id Preset ID.

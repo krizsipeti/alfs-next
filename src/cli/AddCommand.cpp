@@ -650,6 +650,10 @@ int run_add(AddOptions &options)
     }
     const runner::BuildOptions &build = options.build;
     core::BuildPlan &plan = context.plan;
+    if (!build.dry_run)
+    {
+        require_host_builds_arch(plan.target_arch, options.live, !options.skip_tool_check);
+    }
     AddSelection selection = select_nodes_to_build(plan, context.database, options);
     plan.execution_order = std::move(selection.to_build);
     for (const std::string &node_id : plan.execution_order)

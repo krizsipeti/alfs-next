@@ -1,6 +1,7 @@
 #include "alfs/core/CpuPreset.hpp"
 
 #include "alfs/core/Config.hpp"
+#include "alfs/core/KernelOptions.hpp"
 #include "alfs/core/PlanInputs.hpp"
 
 #include <toml++/toml.hpp>
@@ -25,9 +26,9 @@ namespace alfs::core
 namespace
 {
 /// @brief Keys a `[[cpu]]` entry may have; any other draws a warning.
-constexpr std::array<std::string_view, 11> kPresetKeys = {
-    "id",  "name",  "vendor", "family",      "year",    "archs",
-    "isa", "march", "mtune",  "extra_flags", "llvm_cpu"};
+constexpr std::array<std::string_view, 12> kPresetKeys = {
+    "id",  "name",  "vendor", "family",      "year",     "archs",
+    "isa", "march", "mtune",  "extra_flags", "llvm_cpu", "kernel_cpu"};
 
 /// @brief Longest preset ID accepted.
 constexpr std::size_t kMaxPresetIdLength = 64;
@@ -279,6 +280,32 @@ std::string read_extra_flags(const toml::table &entry, const std::string &label)
     return flags;
 }
 
+/// @brief Reads the processor family of a 32-bit x86 kernel (`kernel_cpu`).
+/// @param entry `[[cpu]]` table.
+/// @param preset The entry's preset, with its `archs` read.
+/// @param label Entry name for messages.
+/// @return The family, or an empty string when the key is missing.
+/// @throws std::runtime_error If the value is not a family of the 32-bit kernel, the
+///         preset runs neither i586 nor i686, or the family needs an i686 the preset does
+///         not run.
+std::string read_kernel_cpu(const toml::table &entry, const CpuPreset &preset,
+                            const std::string &label)
+{
+    std::string family = read_text(entry, "kernel_cpu", label);
+    if (family.empty())
+        return family;
+    if (!is_x86_32_kernel_cpu(family))
+        throw std::runtime_error(label + ": kernel_cpu '" + family +
+                                 "' is not a processor family of the 32-bit x86 kernel (such "
+                                 "as M586TSC, M686, MPENTIUMM, MK7)");
+    if (!preset.supports_arch("i586") && !preset.supports_arch("i686"))
+        throw std::runtime_error(label + ": kernel_cpu is for processors that run i586 or i686");
+    if (x86_32_kernel_cpu_needs_i686(family) && !preset.supports_arch("i686"))
+        throw std::runtime_error(label + ": kernel_cpu " + family +
+                                 " needs an i686, but archs does not list i686");
+    return family;
+}
+
 /// @brief Reads and checks one `[[cpu]]` entry.
 /// @param entry `[[cpu]]` table.
 /// @param file Preset file, for messages and `CpuPreset::source`.
@@ -307,6 +334,7 @@ CpuPreset read_preset(const toml::table &entry, const std::filesystem::path &fil
     preset.mtune = read_processor_name(entry, "mtune", false, label);
     preset.llvm_cpu = read_processor_name(entry, "llvm_cpu", false, label);
     preset.extra_flags = read_extra_flags(entry, label);
+    preset.kernel_cpu = read_kernel_cpu(entry, preset, label);
     preset.source = file;
     preset.origin = origin;
     return preset;
@@ -370,6 +398,11 @@ std::string CpuPreset::rust_target_cpu() const
 bool is_cpu_preset_arch(std::string_view arch)
 {
     return arch == "i586" || arch == "i686" || arch == "x86_64";
+}
+
+bool is_x86_32_arch(std::string_view arch)
+{
+    return arch == "i386" || arch == "i486" || arch == "i586" || arch == "i686";
 }
 
 bool is_valid_cpu_preset_id(std::string_view id)

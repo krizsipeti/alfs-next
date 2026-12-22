@@ -52,6 +52,9 @@ runner::HostCheckOptions make_check_options(const core::OptionValues &options)
         check_options.features = {runner::ToolFeature::Core, runner::ToolFeature::Overlay,
                                   runner::ToolFeature::Fetch, runner::ToolFeature::Image,
                                   runner::ToolFeature::Live};
+        // Every feature this alfs-builder offers: 32-bit x86 systems only from x86_64.
+        if (runner::builds_ia32_systems())
+            check_options.features.insert(runner::ToolFeature::Ia32);
     }
     else if (const std::vector<std::string> features = options.list("feature"); !features.empty())
     {

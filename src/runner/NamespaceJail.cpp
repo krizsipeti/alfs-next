@@ -2,23 +2,17 @@
 
 #include "alfs/core/ChildDescriptors.hpp"
 #include "alfs/core/ErrnoText.hpp"
-#include "alfs/runner/BuildControl.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
-#include <csignal>
+#include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <ctime>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -28,11 +22,11 @@
 
 #include <fcntl.h>
 #include <poll.h>
-#include <sys/prctl.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "NamespaceJailDetail.hpp"
 
 namespace alfs::runner
 {
@@ -92,23 +86,58 @@ bool supports_dynamic_preload(const std::filesystem::path &rootfs)
     return false;
 }
 
-/// @brief Returns the per-process ownership recorder, warning once when missing.
+/// @brief Keeps a looked-up preload library, warning when it is missing.
 ///
+/// @param path Result of the lookup; empty when nothing was found.
+/// @param description What is missing, such as `Rootless ownership recorder <name>`.
+/// @param consequence What the build does without it.
+/// @return @p path, or no value when it is empty.
+/// @throws None; a missing library falls back to running without it.
+std::optional<std::filesystem::path> found_or_warn(std::filesystem::path path,
+                                                   std::string_view description,
+                                                   std::string_view consequence)
+{
+    if (!path.empty())
+        return path;
+    std::cerr << "[WARN] " << description
+              << " was not found next to alfs-builder or in its install directory; " << consequence
+              << ".\n";
+    return std::nullopt;
+}
+
+/// @brief Returns the per-process ownership recorder for an ABI, warning once when missing.
+///
+/// @param abi Programs of the chroot steps.
 /// @return The prebuilt library path, or no value when it cannot be found.
 /// @throws None; a missing recorder falls back to running without LD_PRELOAD.
-const std::optional<std::filesystem::path> &cached_chown_shim()
+const std::optional<std::filesystem::path> &cached_chown_shim(TargetAbi abi)
 {
-    static const std::optional<std::filesystem::path> library =
-        []() -> std::optional<std::filesystem::path>
+    if (abi == TargetAbi::Ia32)
     {
-        std::filesystem::path path = ownership_recorder_path();
-        if (!path.empty())
-            return path;
-        std::cerr << "[WARN] Rootless ownership recorder " << kOwnershipRecorderName
-                  << " was not found next to alfs-builder or in its install "
-                     "directory; staged files will be owned by root.\n";
-        return std::nullopt;
-    }();
+        static const std::optional<std::filesystem::path> x86_32 =
+            found_or_warn(ownership_recorder_path(TargetAbi::Ia32),
+                          std::string("32-bit rootless ownership recorder ") + kLib32Directory +
+                              "/" + kOwnershipRecorderName,
+                          "staged files will be owned by root");
+        return x86_32;
+    }
+    static const std::optional<std::filesystem::path> native =
+        found_or_warn(ownership_recorder_path(),
+                      std::string("Rootless ownership recorder ") + kOwnershipRecorderName,
+                      "staged files will be owned by root");
+    return native;
+}
+
+/// @brief Returns the per-process 32-bit machine name shim, warning once when missing.
+///
+/// @return The prebuilt library path, or no value when it cannot be found.
+/// @throws None; without the shim, chroot steps see the personality's machine name.
+const std::optional<std::filesystem::path> &cached_machine_name_shim()
+{
+    static const std::optional<std::filesystem::path> library = found_or_warn(
+        machine_name_shim_path(),
+        std::string("Machine name shim ") + kLib32Directory + "/" + kMachineNameShimName,
+        "chroot steps see the machine name i686");
     return library;
 }
 
@@ -161,241 +190,6 @@ std::filesystem::path prepare_ownership_log(const std::filesystem::path &path)
     }
     return absolute_path;
 }
-/// @brief Gives the forked sandbox launcher default signal handling.
-///
-/// @details alfs-builder catches `SIGINT` and `SIGUSR1` and, with `--events`,
-/// ignores `SIGPIPE`. A caught handler would keep the launcher alive on
-/// Ctrl+C, and an ignored signal stays ignored across `execve`, so every
-/// book command (`cmd | head`, test suites expecting `SIGPIPE`) would run
-/// with it. Every signal is reset to its default action and unblocked.
-/// Called in the forked child: only async-signal-safe calls.
-/// @throws None.
-void reset_signals_for_sandbox() noexcept
-{
-    struct sigaction action = {};
-    action.sa_handler = SIG_DFL;
-    sigemptyset(&action.sa_mask);
-    for (int signal_number = 1; signal_number < NSIG; ++signal_number)
-    {
-        if (signal_number != SIGKILL && signal_number != SIGSTOP)
-            (void)::sigaction(signal_number, &action, nullptr);
-    }
-    sigset_t unblocked;
-    sigemptyset(&unblocked);
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): the forked child has one thread.
-    (void)::sigprocmask(SIG_SETMASK, &unblocked, nullptr);
-}
-
-/// @brief Kills every process that is currently a child of the calling process.
-///
-/// @details After a stop, processes bwrap left behind are reparented to the
-/// subreaper; one that had not yet armed `--die-with-parent` would otherwise
-/// keep running. Reads `/proc/thread-self/children`; without it the caller
-/// just waits for them. Only async-signal-safe calls.
-/// @throws None.
-void kill_reparented_children() noexcept
-{
-    const int descriptor = ::open("/proc/thread-self/children", O_RDONLY | O_CLOEXEC);
-    if (descriptor < 0)
-        return;
-    std::array<char, 4096> buffer{};
-    pid_t child = 0;
-    bool in_number = false;
-    while (true)
-    {
-        const ssize_t count = ::read(descriptor, buffer.data(), buffer.size());
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count <= 0)
-            break;
-        for (ssize_t index = 0; index < count; ++index)
-        {
-            const char character = buffer[static_cast<std::size_t>(index)];
-            if (character >= '0' && character <= '9')
-            {
-                child = child * 10 + (character - '0');
-                in_number = true;
-            }
-            else if (in_number)
-            {
-                (void)::kill(child, SIGKILL);
-                child = 0;
-                in_number = false;
-            }
-        }
-    }
-    if (in_number)
-        (void)::kill(child, SIGKILL);
-    ::close(descriptor);
-}
-
-/// @brief Starts bwrap below a subreaper that reaps the whole sandbox tree, then exits like bwrap.
-///
-/// @details With `--unshare-pid`, bwrap's own parent process does not reap
-/// the namespace's init, so the init's memory would be lost to `wait4` of
-/// bwrap. This process becomes a child subreaper, runs bwrap as its child,
-/// and reaps every orphaned descendant before it exits, so its `ru_maxrss`
-/// covers all commands. It exits with bwrap's status, or dies by bwrap's
-/// signal. Called in the forked child: only async-signal-safe calls.
-///
-/// On `SIGINT` or `SIGTERM` it kills bwrap, then kills and reaps whatever
-/// was reparented to it, and exits. It does not just die: bwrap might not
-/// have armed its `--die-with-parent` yet, and the sandbox would then
-/// outlive the build.
-///
-/// The launcher keeps `SIGINT`, `SIGTERM` and `SIGCHLD` blocked and takes
-/// them with `sigwaitinfo()` after reaping what has exited. A handler that
-/// sets a flag checked before a blocking `wait()` loses a signal that arrives
-/// between the check and the call: the stop then waited for the package to
-/// finish. A blocked signal stays pending until `sigwaitinfo()` takes it, so
-/// none is lost, also before bwrap is started.
-///
-/// @param argv Null-terminated bwrap argument vector.
-/// @param parent Process ID of alfs-next, taken before the fork.
-/// @throws None (does not return).
-[[noreturn]] void run_reaping_sandbox(char *const *argv, pid_t parent)
-{
-    // Follow alfs-next if it dies, as bwrap's --die-with-parent does.
-    if (::prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || ::getppid() != parent ||
-        ::prctl(PR_SET_CHILD_SUBREAPER, 1) != 0)
-        _exit(126);
-    sigset_t awaited;
-    sigemptyset(&awaited);
-    sigaddset(&awaited, SIGINT);
-    sigaddset(&awaited, SIGTERM);
-    sigaddset(&awaited, SIGCHLD);
-    sigset_t unblocked;
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): the forked launcher has one thread.
-    if (::sigprocmask(SIG_BLOCK, &awaited, &unblocked) != 0)
-        _exit(126);
-    const pid_t sandbox = ::fork();
-    if (sandbox < 0)
-        _exit(126);
-    if (sandbox == 0)
-    {
-        // A blocked signal mask survives execve: bwrap and the book commands
-        // get the launcher's original (empty) mask back.
-        // NOLINTNEXTLINE(concurrency-mt-unsafe): the forked child has one thread.
-        (void)::sigprocmask(SIG_SETMASK, &unblocked, nullptr);
-        execvp(argv[0], argv);
-        constexpr std::string_view kExecFailed = "bwrap: unable to execute the sandbox\n";
-        (void)(::write(STDERR_FILENO, kExecFailed.data(), kExecFailed.size()) == 0);
-        _exit(127);
-    }
-    int sandbox_status = 0;
-    bool sandbox_reaped = false;
-    bool stop_requested = false;
-    bool sandbox_killed = false;
-    while (true)
-    {
-        // Reap everything that has exited; done once no child is left.
-        bool children_left = true;
-        while (true)
-        {
-            int status = 0;
-            const pid_t reaped = ::waitpid(-1, &status, WNOHANG);
-            if (reaped > 0)
-            {
-                if (reaped == sandbox)
-                {
-                    sandbox_status = status;
-                    sandbox_reaped = true;
-                }
-                continue;
-            }
-            if (reaped < 0 && errno == EINTR)
-                continue;
-            children_left = reaped == 0;
-            break;
-        }
-        if (!children_left)
-            break;
-        if (stop_requested && !sandbox_killed)
-        {
-            // A reaped PID may already belong to another process: signal bwrap only while it is
-            // unreaped, but still kill what was reparented to the launcher.
-            if (!sandbox_reaped)
-                (void)::kill(sandbox, SIGKILL);
-            sandbox_killed = true;
-        }
-        if (sandbox_killed)
-            kill_reparented_children();
-        // Pending since the reaping above if anything happened meanwhile.
-        const int received = ::sigwaitinfo(&awaited, nullptr);
-        if (received == SIGINT || received == SIGTERM)
-            stop_requested = true;
-    }
-    if (WIFSIGNALED(sandbox_status))
-    {
-        (void)std::signal(WTERMSIG(sandbox_status), SIG_DFL);
-        (void)std::raise(WTERMSIG(sandbox_status));
-    }
-    _exit(WIFEXITED(sandbox_status) ? WEXITSTATUS(sandbox_status) : 126);
-}
-
-/// @brief Ends a running sandbox once a build stop was requested.
-///
-/// @details A `SIGINT` sent only to alfs-builder (not to its process group)
-/// would otherwise leave the package running until it finishes. The
-/// launcher kills bwrap when it gets `SIGTERM`; the signal is repeated about
-/// once a second in case it arrived just before the launcher began waiting.
-/// @param pid Sandbox launcher process.
-/// @param last_sent When the signal was last sent; empty before the first.
-/// @throws None.
-void terminate_sandbox_on_stop(pid_t pid,
-                               std::optional<std::chrono::steady_clock::time_point> &last_sent)
-{
-    if (!build_stop_requested())
-        return;
-    const auto now = std::chrono::steady_clock::now();
-    if (last_sent && now - *last_sent < std::chrono::seconds(1))
-        return;
-    (void)::kill(pid, SIGTERM);
-    last_sent = now;
-}
-
-/// @brief Waits for the sandbox process and reads its peak memory.
-///
-/// @details Polls with a short, growing interval instead of blocking, so a
-/// stop request is noticed even though alfs-builder's handlers restart
-/// interrupted system calls; quick commands still return within about a
-/// millisecond.
-///
-/// @param pid Sandbox process.
-/// @param peak_rss_kb Receives `ru_maxrss` (KiB) of the process and its reaped descendants.
-/// @param stop_sent When the sandbox was last told to stop, if it was.
-/// @return Raw wait status.
-/// @throws std::runtime_error If waiting fails.
-int wait_for_sandbox(pid_t pid, std::int64_t &peak_rss_kb,
-                     std::optional<std::chrono::steady_clock::time_point> &stop_sent)
-{
-    constexpr long kFirstPollNs = 1'000'000L;
-    constexpr long kLongestPollNs = 100'000'000L;
-    int status = 0;
-    rusage usage{};
-    long interval_ns = kFirstPollNs;
-    while (true)
-    {
-        const pid_t reaped = ::wait4(pid, &status, WNOHANG, &usage);
-        if (reaped == pid)
-            break;
-        if (reaped < 0)
-        {
-            if (errno == EINTR)
-                continue;
-            throw std::runtime_error("waitpid() failed for build sandbox");
-        }
-        terminate_sandbox_on_stop(pid, stop_sent);
-        const timespec pause{.tv_sec = 0, .tv_nsec = interval_ns};
-        (void)::nanosleep(&pause, nullptr);
-        interval_ns = std::min(interval_ns * 2, kLongestPollNs);
-    }
-    // glibc declares ru_maxrss inside a union (for x32); it is a plain field.
-    peak_rss_kb = static_cast<std::int64_t>(
-        usage.ru_maxrss); // NOLINT(cppcoreguidelines-pro-type-union-access)
-    return status;
-}
-
 /// @brief Removes an empty mount point created in the rootfs for one run.
 class ScopedMountPoint
 {
@@ -426,45 +220,100 @@ private:
     std::filesystem::path path_;
 };
 
-/// @brief Chooses where the chroot sees the ownership recorder.
+/// @brief Chooses where the chroot sees a preload library.
 ///
 /// @details Host AppArmor profiles that attach by path (Ubuntu's `locale`
 /// and `hostname`) also confine the target's programs of that name in the
 /// sandbox; they may map libraries from `/usr/lib/**.so*`, not from `/tmp`.
-/// So the recorder goes to `/usr/lib/.alfs-chown-shim.so` (ldconfig ignores
-/// names without `lib`) on an empty mount point created for the run and
-/// removed afterwards, as is an empty one a crashed run left behind. Without
-/// a real `/usr/lib` directory, or when a non-empty file has that name, it
-/// stays in the sandbox's `/tmp`.
+/// So the library goes to `/usr/lib/<file_name>` (ldconfig ignores names
+/// without `lib`) on an empty mount point created for the run and removed
+/// afterwards, as is an empty one a crashed run left behind. Without a real
+/// `/usr/lib` directory, or when a non-empty file has that name, it stays in
+/// the sandbox's `/tmp`.
 ///
 /// @param rootfs Normalized rootfs path.
+/// @param file_name Hidden file name, such as `.alfs-chown-shim.so`.
 /// @param mount_point Receives the mount point to remove after the run.
-/// @return In-chroot path of the recorder; `/tmp/.alfs-chown-shim.so` when the
-///         mount point cannot be created (for example a read-only `/usr/lib`).
+/// @return In-chroot path of the library; `/tmp/<file_name>` when the mount
+///         point cannot be created (for example a read-only `/usr/lib`).
 /// @throws None.
-std::string ownership_shim_destination(const std::filesystem::path &rootfs,
-                                       std::optional<ScopedMountPoint> &mount_point)
+std::string preload_destination(const std::filesystem::path &rootfs, std::string_view file_name,
+                                std::optional<ScopedMountPoint> &mount_point)
 {
-    std::string library_path = "/usr/lib/.alfs-chown-shim.so";
+    std::string fallback = "/tmp/" + std::string(file_name);
     std::error_code error;
     if (!std::filesystem::is_directory(
             std::filesystem::symlink_status(rootfs / "usr" / "lib", error)))
-        return "/tmp/.alfs-chown-shim.so";
-    const std::filesystem::path target = rootfs / "usr" / "lib" / ".alfs-chown-shim.so";
+        return fallback;
+    const std::filesystem::path target = rootfs / "usr" / "lib" / file_name;
     const std::filesystem::file_status status = std::filesystem::symlink_status(target, error);
     if (!std::filesystem::exists(status))
     {
         const int descriptor =
             ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (descriptor < 0)
-            return "/tmp/.alfs-chown-shim.so";
+            return fallback;
         ::close(descriptor);
     }
     else if (!std::filesystem::is_regular_file(status) ||
              std::filesystem::file_size(target, error) != 0 || error)
-        return "/tmp/.alfs-chown-shim.so";
+        return fallback;
     mount_point.emplace(target);
-    return library_path;
+    return "/usr/lib/" + std::string(file_name);
+}
+
+/// @brief Chooses where the chroot sees the ownership recorder.
+///
+/// @param rootfs Normalized rootfs path.
+/// @param mount_point Receives the mount point to remove after the run.
+/// @return `/usr/lib/.alfs-chown-shim.so`, or `/tmp/.alfs-chown-shim.so` (see
+///         preload_destination()).
+/// @throws None.
+std::string ownership_shim_destination(const std::filesystem::path &rootfs,
+                                       std::optional<ScopedMountPoint> &mount_point)
+{
+    return preload_destination(rootfs, ".alfs-chown-shim.so", mount_point);
+}
+
+/// @brief Chooses where the chroot sees the machine name shim.
+///
+/// @param rootfs Normalized rootfs path.
+/// @param mount_point Receives the mount point to remove after the run.
+/// @return `/usr/lib/.alfs-uname-shim.so`, or `/tmp/.alfs-uname-shim.so` (see
+///         preload_destination()).
+/// @throws None.
+std::string machine_name_shim_destination(const std::filesystem::path &rootfs,
+                                          std::optional<ScopedMountPoint> &mount_point)
+{
+    return preload_destination(rootfs, ".alfs-uname-shim.so", mount_point);
+}
+
+/// @brief The preload libraries of one chroot run, as host paths.
+struct PreloadLibraries
+{
+    /// @brief Ownership recorder (rootless ChrootRoot steps with an ownership map).
+    std::optional<std::filesystem::path> ownership;
+    /// @brief Machine name shim (chroot steps of a plan for another 32-bit machine than i686).
+    std::optional<std::filesystem::path> machine_name;
+};
+
+/// @brief Prepends libraries to the commands' `LD_PRELOAD`.
+/// @param env Environment of the commands.
+/// @param libraries In-chroot paths, in preload order.
+/// @throws std::bad_alloc If the value cannot be built.
+void prepend_preload(std::map<std::string, std::string> &env,
+                     const std::vector<std::string> &libraries)
+{
+    if (libraries.empty())
+        return;
+    std::string preload;
+    for (const std::string &library : libraries)
+        preload += (preload.empty() ? "" : ":") + library;
+    const auto existing = env.find("LD_PRELOAD");
+    if (existing == env.end() || existing->second.empty())
+        env["LD_PRELOAD"] = preload;
+    else
+        existing->second = preload + ":" + existing->second;
 }
 
 /// @brief Bubblewrap arguments that give a networked chroot run the host's DNS settings.
@@ -525,105 +374,6 @@ ResolverBind resolver_bind(const std::filesystem::path &rootfs)
 }
 } // namespace
 
-/// @brief Stores the target root filesystem path used by the sandbox.
-///
-/// @param rootfs_dir Target filesystem writable by the build.
-/// @param ownership_log_path Host file receiving in-chroot ownership updates.
-std::filesystem::path ownership_recorder_path()
-{
-    std::vector<std::filesystem::path> candidates;
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): alfs-builder never changes its environment.
-    if (const char *override_path = std::getenv("ALFS_CHOWN_SHIM");
-        override_path != nullptr && *override_path != '\0')
-        candidates.emplace_back(override_path);
-    std::error_code error;
-    const std::filesystem::path executable = std::filesystem::read_symlink("/proc/self/exe", error);
-    if (!error)
-    {
-        const std::filesystem::path directory = executable.parent_path();
-        candidates.push_back(directory / kOwnershipRecorderName);
-        candidates.push_back(directory / ".." / "libexec" / "alfs-next" / kOwnershipRecorderName);
-        candidates.push_back(directory / ".." / "lib" / "alfs-next" / kOwnershipRecorderName);
-    }
-#ifdef ALFS_CHOWN_SHIM_INSTALL_PATH
-    candidates.emplace_back(ALFS_CHOWN_SHIM_INSTALL_PATH);
-#endif
-#ifdef ALFS_CHOWN_SHIM_BUILD_PATH
-    candidates.emplace_back(ALFS_CHOWN_SHIM_BUILD_PATH);
-#endif
-    for (const std::filesystem::path &candidate : candidates)
-    {
-        std::error_code status_error;
-        if (std::filesystem::is_regular_file(candidate, status_error))
-            return std::filesystem::absolute(candidate).lexically_normal();
-    }
-    return {};
-}
-
-std::filesystem::path bundled_bubblewrap_path()
-{
-    std::vector<std::filesystem::path> candidates;
-    std::error_code error;
-    const std::filesystem::path executable = std::filesystem::read_symlink("/proc/self/exe", error);
-    if (!error)
-    {
-        const std::filesystem::path directory = executable.parent_path();
-        candidates.push_back(directory / "libexec" / "alfs-next" / "bwrap");
-        candidates.push_back(directory / ".." / "libexec" / "alfs-next" / "bwrap");
-        candidates.push_back(directory / ".." / "lib" / "alfs-next" / "bwrap");
-    }
-#ifdef ALFS_BWRAP_INSTALL_PATH
-    candidates.emplace_back(ALFS_BWRAP_INSTALL_PATH);
-#endif
-#ifdef ALFS_BWRAP_BUILD_PATH
-    candidates.emplace_back(ALFS_BWRAP_BUILD_PATH);
-#endif
-    for (const std::filesystem::path &candidate : candidates)
-    {
-        struct stat info{};
-        if (::stat(candidate.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
-            (info.st_mode & S_ISUID) == 0 && ::access(candidate.c_str(), X_OK) == 0)
-            return std::filesystem::absolute(candidate).lexically_normal();
-    }
-    return {};
-}
-
-std::filesystem::path bubblewrap_program_path(std::string_view search_path)
-{
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): alfs-builder never changes its environment.
-    if (const char *override_path = std::getenv("ALFS_BWRAP");
-        override_path != nullptr && *override_path != '\0')
-        return override_path;
-    if (std::filesystem::path bundled = bundled_bubblewrap_path(); !bundled.empty())
-        return bundled;
-    std::string path_list(search_path);
-    if (path_list.empty())
-    {
-        // NOLINTNEXTLINE(concurrency-mt-unsafe): alfs-builder never changes its environment.
-        const char *path = std::getenv("PATH");
-        path_list = path != nullptr ? path : "/usr/local/bin:/usr/bin:/bin";
-    }
-    std::size_t start = 0;
-    while (start <= path_list.size())
-    {
-        std::size_t end = path_list.find(':', start);
-        if (end == std::string::npos)
-            end = path_list.size();
-        if (end > start)
-        {
-            const std::filesystem::path candidate =
-                std::filesystem::path(path_list.substr(start, end - start)) / "bwrap";
-            struct stat info{};
-            // A directory named bwrap passes X_OK too.
-            if (::stat(candidate.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
-                ::access(candidate.c_str(), X_OK) == 0)
-                return candidate;
-        }
-        start = end + 1;
-    }
-    return "bwrap";
-}
-
 NamespaceJail::NamespaceJail(std::filesystem::path rootfs_dir,
                              std::filesystem::path ownership_log_path,
                              std::filesystem::path sources_dir, bool live_system)
@@ -637,6 +387,15 @@ NamespaceJail::NamespaceJail(std::filesystem::path rootfs_dir,
 void NamespaceJail::set_overlay_mounts(std::vector<OverlayMount> mounts)
 {
     overlay_mounts_ = std::move(mounts);
+}
+
+void NamespaceJail::set_target_arch(std::string_view target_arch)
+{
+    target_abi_ = target_abi_for_arch(target_arch);
+    machine_name_.clear();
+    // PER_LINUX32 reports i686 by itself; another machine needs the shim.
+    if (target_abi_ == TargetAbi::Ia32 && target_arch != "i686")
+        machine_name_ = std::string(target_arch);
 }
 
 std::vector<std::string>
@@ -690,6 +449,8 @@ std::vector<std::string> NamespaceJail::namespace_arguments(core::ExecContext co
 /// ChrootRoot mode optionally preloads the prebuilt ownership recorder for rootless
 /// user namespaces. The exported LFS path is normalized without a trailing separator.
 /// The sandbox reads standard input from /dev/null, so commands that prompt get EOF.
+/// Chroot steps of a 32-bit x86 plan (set_target_arch()) run with `PER_LINUX32`, load
+/// the 32-bit recorder, and for another machine than `i686` the machine name shim.
 ///
 /// @param context Host-cross-user or chroot execution context.
 /// @param script Commands to execute with bash.
@@ -711,13 +472,20 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     {
         rootfs = rootfs.parent_path();
     }
-    std::optional<std::filesystem::path> ownership_shim;
+    const bool chroot = context != core::ExecContext::HostCrossUser;
+    const bool records_ownership =
+        context == core::ExecContext::ChrootRoot && !live_system_ && !ownership_log_path_.empty();
+    const bool renames_machine = chroot && !live_system_ && !machine_name_.empty();
     std::optional<std::filesystem::path> ownership_log;
-    if (context == core::ExecContext::ChrootRoot && !live_system_ && !ownership_log_path_.empty())
-    {
+    if (records_ownership)
         ownership_log = prepare_ownership_log(ownership_log_path_);
-        if (supports_dynamic_preload(rootfs))
-            ownership_shim = cached_chown_shim();
+    PreloadLibraries preload;
+    if ((records_ownership || renames_machine) && supports_dynamic_preload(rootfs))
+    {
+        if (records_ownership)
+            preload.ownership = cached_chown_shim(target_abi_);
+        if (renames_machine)
+            preload.machine_name = cached_machine_name_shim();
     }
     std::vector<std::string> args = namespace_arguments(context);
     std::filesystem::path host_workdir;
@@ -781,16 +549,25 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         args.insert(args.end(), {"--bind", build_tree_mount_.string(), destination.string()});
     }
 
-    std::string shim_path;
+    std::vector<std::string> preload_paths;
     std::optional<ScopedMountPoint> shim_mount_point;
-    if (context != core::ExecContext::HostCrossUser)
+    std::optional<ScopedMountPoint> machine_shim_mount_point;
+    if (chroot)
     {
         args.insert(args.end(), {"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs",
                                  "/run", "--tmpfs", "/dev/shm"});
-        if (ownership_shim)
+        if (preload.ownership)
         {
-            shim_path = ownership_shim_destination(rootfs, shim_mount_point);
-            args.insert(args.end(), {"--ro-bind", ownership_shim->string(), shim_path});
+            preload_paths.push_back(ownership_shim_destination(rootfs, shim_mount_point));
+            args.insert(args.end(),
+                        {"--ro-bind", preload.ownership->string(), preload_paths.back()});
+        }
+        if (preload.machine_name)
+        {
+            preload_paths.push_back(
+                machine_name_shim_destination(rootfs, machine_shim_mount_point));
+            args.insert(args.end(),
+                        {"--ro-bind", preload.machine_name->string(), preload_paths.back()});
         }
         if (ownership_log)
         {
@@ -822,16 +599,11 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
                                  "--setenv", "PS1", R"((lfs chroot) \u:\w\$ )"});
     }
     std::map<std::string, std::string> sandbox_env = env;
-    if (ownership_shim)
-    {
-        const auto preload = sandbox_env.find("LD_PRELOAD");
-        if (preload == sandbox_env.end() || preload->second.empty())
-            sandbox_env["LD_PRELOAD"] = shim_path;
-        else
-            preload->second = shim_path + ":" + preload->second;
-    }
+    prepend_preload(sandbox_env, preload_paths);
     if (ownership_log)
         sandbox_env["ALFS_OWNERSHIP_LOG"] = "/tmp/.alfs-ownership.tsv";
+    if (preload.machine_name)
+        sandbox_env["ALFS_UNAME_MACHINE"] = machine_name_;
     for (const auto &[key, value] : sandbox_env)
     {
         std::string environment_value = value;
@@ -906,6 +678,10 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         argv.push_back(arg.data());
     argv.push_back(nullptr);
 
+    // A 32-bit x86 plan's chroot steps see the machine of a 32-bit system.
+    const detail::SandboxPersonality persona = chroot && target_abi_ == TargetAbi::Ia32
+                                                   ? detail::SandboxPersonality::Linux32
+                                                   : detail::SandboxPersonality::Native;
     const pid_t parent_pid = ::getpid();
     const pid_t pid = fork();
     if (pid < 0)
@@ -953,8 +729,8 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         // launcher below stays alive for the whole build: keep nothing but
         // the standard three, whatever another thread opened meanwhile.
         core::close_descriptors_from(3);
-        reset_signals_for_sandbox();
-        run_reaping_sandbox(argv.data(), parent_pid);
+        detail::reset_signals_for_sandbox();
+        detail::run_reaping_sandbox(argv.data(), parent_pid, persona);
     }
     if (log_descriptor >= 0 && !verbose)
         ::close(log_descriptor);
@@ -968,7 +744,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         {
             // Checked on every pass: a command that prints without pause
             // keeps poll() ready and must still see a stop request.
-            terminate_sandbox_on_stop(pid, stop_sent);
+            detail::terminate_sandbox_on_stop(pid, stop_sent);
             // poll() is never restarted by SA_RESTART, so a stop request is seen here.
             pollfd readable{.fd = output_pipe[0], .events = POLLIN, .revents = 0};
             const int ready = ::poll(&readable, 1, 200);
@@ -1010,7 +786,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         ::close(output_pipe[0]);
         ::close(log_descriptor);
     }
-    const int status = wait_for_sandbox(pid, last_peak_rss_kb_, stop_sent);
+    const int status = detail::wait_for_sandbox(pid, last_peak_rss_kb_, stop_sent);
     if (capture_failure)
         std::rethrow_exception(capture_failure);
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;

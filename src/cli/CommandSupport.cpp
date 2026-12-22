@@ -15,6 +15,7 @@
 #include "alfs/runner/HostTools.hpp"
 #include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/KernelRelease.hpp"
+#include "alfs/runner/NamespaceJail.hpp"
 
 #include <exception>
 #include <filesystem>
@@ -25,6 +26,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -34,27 +36,57 @@ namespace alfs::cli
 {
 namespace
 {
-/// @brief Refuses a target CPU this host cannot build for yet.
+/// @brief Names this host's architecture.
+/// @return The machine field of uname() (`x86_64`, `aarch64`, ...), or empty when it fails.
+/// @throws None.
+std::string host_machine()
+{
+    struct utsname name{};
+    return ::uname(&name) == 0 ? std::string(name.machine) : std::string();
+}
+
+/// @brief Tells whether this host builds systems for an architecture.
+/// @details The books build for the host's architecture; an x86_64 alfs-builder also builds
+/// 32-bit x86 systems (i686, i586), whose chroot steps run as 32-bit programs.
+/// @param target_arch Plan or configuration `target_arch`.
+/// @param machine This host's architecture (host_machine()).
+/// @return True for the host's own architecture and for a 32-bit x86 one on x86_64.
+/// @throws None.
+bool host_builds_arch(std::string_view target_arch, std::string_view machine)
+{
+    return target_arch == machine ||
+           runner::target_abi_for_arch(target_arch) == runner::TargetAbi::Ia32;
+}
+
+/// @brief Explains which architectures this host builds.
+/// @param machine This host's architecture (host_machine()).
+/// @return Sentence part for error messages.
+/// @throws None.
+std::string buildable_archs_text(std::string_view machine)
+{
+    const std::string host = machine.empty() ? std::string("its own") : std::string(machine);
+    return runner::builds_ia32_systems()
+               ? "this host builds " + host + " systems and 32-bit x86 ones (i686, i586)"
+               : "this host builds only " + host + " systems";
+}
+
+/// @brief Refuses a target CPU this host cannot build for.
 ///
-/// @details Without cross-building, the books build for the host's architecture, and
-/// configure checks and test suites run the code they compile, so the host processor needs
-/// every extension the preset's code may use. A host whose /proc/cpuinfo lists no flags is
-/// only warned about.
+/// @details The books build for the host's architecture (on an x86_64 host also for i686 and
+/// i586), and configure checks and test suites run the code they compile, so the host
+/// processor needs every extension the preset's code may use. A host whose /proc/cpuinfo
+/// lists no flags is only warned about.
 ///
 /// @param config Configuration with `target_arch`.
 /// @param cpu The preset `target_cpu` names.
-/// @throws std::runtime_error If `target_arch` is not the host's architecture or the host
+/// @throws std::runtime_error If this host does not build for `target_arch` or the host
 ///         processor lacks an extension of the preset.
 void require_host_builds_cpu(const core::DistroConfig &config, const core::CpuPreset &cpu)
 {
-    struct utsname name{};
-    const std::string machine = ::uname(&name) == 0 ? std::string(name.machine) : std::string();
-    if (config.target_arch != machine)
-        throw std::runtime_error(
-            "target_arch '" + config.target_arch + "' (CPU preset " + cpu.id +
-            ") cannot be built on this " + (machine.empty() ? std::string("unknown") : machine) +
-            " host yet: until cross-building is supported, a target CPU needs target_arch to "
-            "be the host's architecture");
+    const std::string machine = host_machine();
+    if (!host_builds_arch(config.target_arch, machine))
+        throw std::runtime_error("target_arch '" + config.target_arch + "' (CPU preset " + cpu.id +
+                                 ") cannot be built here: " + buildable_archs_text(machine));
     const std::ifstream cpuinfo_file("/proc/cpuinfo");
     std::ostringstream cpuinfo;
     cpuinfo << cpuinfo_file.rdbuf();
@@ -252,17 +284,20 @@ std::vector<core::PackageNode> load_book(const core::DistroConfig &config,
     return nodes;
 }
 
-/// @brief Describes the processor a configuration builds for.
-/// @param config Distribution settings with `target_arch` and `target_cpu`.
-/// @return Target with the preset's compiler names when a target CPU is configured.
-/// @throws std::runtime_error If the preset files cannot be read, the CPU is unknown, or
-///         it does not run the target architecture.
-core::ArchTarget configured_arch_target(const core::DistroConfig &config)
+/// @brief Prints the failed checks as `[ERROR]` and the warnings as `[WARN]` lines.
+/// @param results Host check results.
+/// @throws None.
+void print_host_check_problems(const std::vector<runner::HostCheckResult> &results)
 {
-    if (config.target_cpu.empty())
-        return core::make_arch_target(config.target_arch, nullptr);
-    const core::CpuPresetCatalog catalog = core::load_cpu_presets(config);
-    return core::make_arch_target(config.target_arch, core::resolve_target_cpu(config, catalog));
+    for (const auto &result : results)
+    {
+        if (result.status == runner::CheckStatus::Ok)
+        {
+            continue;
+        }
+        std::cerr << (result.status == runner::CheckStatus::Failed ? "[ERROR] " : "[WARN] ")
+                  << result.label << ": " << result.detail << '\n';
+    }
 }
 } // namespace
 
@@ -311,12 +346,23 @@ core::BuildPlan resolve_plan(const std::vector<core::PackageNode> &packages,
             : std::filesystem::path(optional_flags_path);
     resolver.load_optional_flag_rules(effective_optional_flags);
     resolver.load_arch_rules(std::filesystem::path(rules_path).parent_path() / "arch_rules.toml");
-    resolver.set_arch_target(configured_arch_target(config));
+    // The preset points into the catalog, so the catalog lives until the plan is resolved.
+    std::optional<core::CpuPresetCatalog> catalog;
+    const core::CpuPreset *cpu = nullptr;
+    if (!config.target_cpu.empty())
+    {
+        catalog.emplace(core::load_cpu_presets(config));
+        cpu = core::resolve_target_cpu(config, *catalog);
+    }
+    resolver.set_arch_target(core::make_arch_target(config.target_arch, cpu));
     core::BuildPlan plan = resolver.resolve(packages, config);
     if (config.kernel_package_options)
     {
         core::apply_kernel_package_options(plan);
     }
+    // A 32-bit x86 plan builds an i386 kernel for the target processor.
+    core::apply_kernel_cpu_settings(
+        plan, core::kernel_cpu_family(plan.target_arch, cpu != nullptr ? cpu->kernel_cpu : ""));
     return plan;
 }
 
@@ -363,6 +409,33 @@ core::OptimizationFlags configured_optimization_flags(const core::DistroConfig &
     return config.effective_optimization_flags(cpu);
 }
 
+void require_host_builds_arch(const std::string &target_arch, bool live, bool check_tools)
+{
+    const std::string machine = host_machine();
+    if (target_arch.empty() || target_arch == machine)
+        return;
+    if (!host_builds_arch(target_arch, machine))
+        throw std::runtime_error("The plan builds a system for target_arch '" + target_arch +
+                                 "', but " + buildable_archs_text(machine) + ".");
+    if (live)
+        throw std::runtime_error("Live mode installs into this running " + machine +
+                                 " system, but the plan builds a 32-bit x86 system "
+                                 "(target_arch " +
+                                 target_arch + ").");
+    if (!check_tools)
+        return;
+    runner::HostCheckOptions options;
+    options.features = {runner::ToolFeature::Ia32};
+    options.target_arch = target_arch;
+    const auto results = runner::run_host_checks(options);
+    print_host_check_problems(results);
+    if (!runner::host_checks_passed(results))
+        throw std::runtime_error(
+            "This host cannot build the plan's 32-bit x86 system (target_arch " + target_arch +
+            "); run 'alfs-builder doctor --feature ia32' for details (or "
+            "pass --skip-tool-check).");
+}
+
 void require_host_tools(bool live)
 {
     runner::HostCheckOptions options;
@@ -373,15 +446,7 @@ void require_host_tools(bool live)
     }
     options.rootless = !live;
     const auto results = runner::run_host_checks(options);
-    for (const auto &result : results)
-    {
-        if (result.status == runner::CheckStatus::Ok)
-        {
-            continue;
-        }
-        std::cerr << (result.status == runner::CheckStatus::Failed ? "[ERROR] " : "[WARN] ")
-                  << result.label << ": " << result.detail << '\n';
-    }
+    print_host_check_problems(results);
     if (!runner::host_checks_passed(results))
     {
         throw std::runtime_error(

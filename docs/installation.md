@@ -32,11 +32,24 @@ that name, and they may load libraries from `/usr/lib` but not from `/tmp`
 (where the recorder was before, which logged `ld.so: object ... cannot be
 preloaded` for every such call).
 
+Building 32-bit x86 systems (`target_arch` `i686` or `i586`, see
+[CPU presets](cpu-presets.md#32-bit-systems)) also needs a C compiler that
+links 32-bit programs, because the recorder must be loaded into 32-bit
+programs too: `gcc-multilib` on Debian and Ubuntu (`gcc-16-multilib` for
+GCC 16), `glibc-devel.i686` and `libgcc.i686` on Fedora, `lib32-glibc` and
+`lib32-gcc-libs` from Arch Linux's multilib repository. CMake then builds the
+32-bit recorder and the i586 machine name shim (`libalfs_uname_shim.so`)
+into `lib32/`; without such a compiler it says so, alfs-next still builds,
+and `build` and `add` refuse 32-bit plans. The IA32 emulation test program
+(`alfs-ia32-probe`, a static program without the C library) needs no 32-bit
+libraries, so an x86_64 build always has it.
+
 At run time alfs-next uses these host programs; `alfs-builder doctor` checks
 them, their versions, and the kernel features (`--all` for every feature,
 `--feature image` etc. for one, `--live` for live mode, `--no-probe` to skip
 the test sandboxes). `build` and `add` run the core checks automatically
-before they change anything (`--skip-tool-check` skips them).
+before they change anything, and the `ia32` checks for a 32-bit plan
+(`--skip-tool-check` skips them).
 
 `doctor` also reports the hardware a build gets: the processors it may use
 (affinity mask and cgroup `cpu.max` quota), the memory (`MemAvailable`, a
@@ -74,6 +87,9 @@ Storage speed (build writes):
 | image (recommended) | `grub-mkstandalone`, `grub-mkimage` (with the i386-pc `boot.img`) | 2.02 | EFI loader when the rootfs brings none; BIOS core image |
 | image (recommended) | `qemu-img` | any | qcow2 output |
 | live | `setpriv` (util-linux) | 2.24 | unprivileged steps on the running system |
+| ia32 | Linux kernel | IA32 emulation | chroot steps of an `i686` or `i586` plan run as 32-bit programs (`CONFIG_IA32_EMULATION`, not turned off with the boot parameter `ia32_emulation=0`); checked by running `alfs-ia32-probe` (`libexec/alfs-next/`, or `ALFS_IA32_PROBE`) |
+| ia32 | `lib32/libalfs_chown_shim.so` | built with alfs-next by a C compiler that links 32-bit programs | the ownership recorder of 32-bit programs, found in `lib32/` next to `alfs-builder`, in `../libexec/alfs-next/lib32/`, or via `ALFS_CHOWN_SHIM32` |
+| ia32 | `lib32/libalfs_uname_shim.so` | built like the 32-bit recorder | makes `uname()` report `i586` in the chroot steps of an `i586` plan; found like the 32-bit recorder, or via `ALFS_UNAME_SHIM32` |
 
 The LFS/MLFS host requirements of the books themselves (compiler, binutils,
 coreutils, `tar` and `xz` for the cross-toolchain chapters, and so on, and the
@@ -211,10 +227,16 @@ same project rules. Run the same clang-tidy checks locally with
 `.github/scripts/clang-tidy.sh <build-dir> [<base-ref>]` on a build configured
 with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`.
 The CLI executable is `build/alfs-builder`, with the ownership recorder
-`build/libalfs_chown_shim.so` and the bundled `build/libexec/alfs-next/bwrap`
-next to it. `cmake --install build` installs `bin/alfs-builder`,
-`libexec/alfs-next/libalfs_chown_shim.so`, `libexec/alfs-next/bwrap`, the
-rule files as `share/alfs-next/rules/*.toml`, and `LICENSE`, `README.md`,
+`build/libalfs_chown_shim.so`, the 32-bit preload libraries in `build/lib32/`
+(when the C compiler links 32-bit programs), the bundled
+`build/libexec/alfs-next/bwrap`, and `build/libexec/alfs-next/alfs-ia32-probe`
+next to it.
+`cmake --install build` installs `bin/alfs-builder`,
+`libexec/alfs-next/libalfs_chown_shim.so`, `libexec/alfs-next/bwrap`,
+`libexec/alfs-next/alfs-ia32-probe`, the 32-bit
+`libexec/alfs-next/lib32/libalfs_chown_shim.so` and `libalfs_uname_shim.so`
+(when built), the rule files as `share/alfs-next/rules/*.toml`, and
+`LICENSE`, `README.md`,
 `SECURITY.md`, `CONTRIBUTING.md`, and these `docs/*.md` pages in
 `share/doc/alfs-next/` under the install prefix (`--prefix`
 or `CMAKE_INSTALL_PREFIX`); keep them together when copying the program

@@ -14,6 +14,7 @@
 #include <array>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -289,6 +290,31 @@ int main()
                 "the deb has a control.tar.zst member");
         require(ar_res.stdout_text.find("data.tar.zst") != std::string::npos,
                 "the deb has a data.tar.zst member");
+    }
+
+    // 2a. A 32-bit x86 system's packages carry Debian's architecture name i386.
+    for (const std::string arch : {"i686", "i586"})
+    {
+        PackageExportOptions opts;
+        opts.format = PackageFormat::Deb;
+        opts.output_dir = out_dir / ("deb-" + arch);
+        opts.target_arch = arch;
+        const fs::path deb_file = export_binary_package(node, manifest, rootfs, opts);
+        require(deb_file.filename() == "blfs-demo_1.2.3_i386.deb",
+                "a " + arch + " deb package is named for i386");
+        const fs::path unpacked = root / ("deb32-" + arch);
+        fs::create_directories(unpacked);
+        require(run_cmd({"sh", "-c", R"(cd "$1" && ar x "$2")", "sh", unpacked.string(),
+                         deb_file.string()})
+                        .exit_code == 0,
+                "ar unpacks the " + arch + " deb");
+        fs::create_directories(unpacked / "control");
+        extract_archive(unpacked / "control.tar.zst", unpacked / "control");
+        std::ifstream control_file(unpacked / "control" / "control");
+        const std::string control((std::istreambuf_iterator<char>(control_file)),
+                                  std::istreambuf_iterator<char>());
+        require(control.find("\nArchitecture: i386\n") != std::string::npos,
+                std::format("the {} deb's control file names i386: {}", arch, control));
     }
 
     // 2b. The .deb members come out whole (the payload is streamed into the

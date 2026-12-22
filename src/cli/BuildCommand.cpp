@@ -206,6 +206,11 @@ int run_build(BuildCommandOptions &options)
             throw std::runtime_error(*problem);
         std::cerr << "Warning: " << *problem << "\n";
     }
+    if (!build.dry_run)
+    {
+        // A plan for another architecture would fail at its first step.
+        require_host_builds_arch(plan.target_arch, false, !options.values.flag("skip-tool-check"));
+    }
     if (!build.dry_run && !options.values.flag("skip-tool-check"))
     {
         require_host_tools(false);

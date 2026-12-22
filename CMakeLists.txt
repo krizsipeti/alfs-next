@@ -133,6 +133,94 @@ set_target_properties(alfs_chown_shim PROPERTIES
 target_compile_options(alfs_chown_shim PRIVATE ${ALFS_WARNING_FLAGS})
 target_link_libraries(alfs_chown_shim PRIVATE ${CMAKE_DL_LIBS})
 
+# --- 3a. 32-bit x86 Preload Libraries and Probe ---
+# A plan for a 32-bit x86 system (target_arch i686 or i586) built on an x86_64
+# host runs its chroot steps as 32-bit programs, which load only 32-bit
+# preload libraries: the ownership recorder, and the machine name shim that
+# shows an i586 system's steps the machine i586. They go to lib32/ in the
+# build tree and in ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next and need a C
+# compiler that links 32-bit programs (gcc-multilib on Debian and Ubuntu);
+# without one alfs-next still builds and refuses plans for 32-bit systems.
+# alfs-ia32-probe, a static 32-bit program without libc, tells whether the
+# kernel runs 32-bit programs (IA32 emulation); it needs no 32-bit libraries.
+# -fno-sanitize=all: the sanitizer builds of CI put their flags into the
+# linker flags of every executable, these checks and the probe included.
+set(ALFS_X86_32_PRELOAD OFF)
+set(ALFS_IA32_PROBE OFF)
+if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    include(CheckCSourceCompiles)
+    include(CMakePushCheckState)
+    set(ALFS_IA32_PROBE_COMPILE_OPTIONS -m32 -ffreestanding -fno-pie -fno-stack-protector
+        -fno-sanitize=all)
+    # -static links without PIE (Clang warns that -no-pie would be unused).
+    set(ALFS_IA32_PROBE_LINK_OPTIONS -m32 -nostdlib -static -fno-sanitize=all
+        -Wl,--entry=alfs_ia32_probe_start)
+    cmake_push_check_state(RESET)
+    set(CMAKE_REQUIRED_FLAGS "-m32")
+    set(CMAKE_REQUIRED_LINK_OPTIONS -m32 -fno-sanitize=all)
+    set(CMAKE_REQUIRED_LIBRARIES ${CMAKE_DL_LIBS})
+    check_c_source_compiles([=[
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <sys/utsname.h>
+int main(void)
+{
+    struct utsname name;
+    return dlsym(RTLD_NEXT, "uname") == 0 || uname(&name) != 0;
+}
+]=] ALFS_C_COMPILER_LINKS_M32)
+    cmake_reset_check_state()
+    list(JOIN ALFS_IA32_PROBE_COMPILE_OPTIONS " " CMAKE_REQUIRED_FLAGS)
+    set(CMAKE_REQUIRED_LINK_OPTIONS ${ALFS_IA32_PROBE_LINK_OPTIONS})
+    check_c_source_compiles([=[
+void alfs_ia32_probe_start(void);
+void alfs_ia32_probe_start(void)
+{
+    __asm__ volatile("int $0x80" : : "a"(1), "b"(0));
+    for (;;)
+    {
+    }
+}
+]=] ALFS_C_COMPILER_BUILDS_IA32_PROBE)
+    cmake_pop_check_state()
+    set(ALFS_X86_32_PRELOAD ${ALFS_C_COMPILER_LINKS_M32})
+    set(ALFS_IA32_PROBE ${ALFS_C_COMPILER_BUILDS_IA32_PROBE})
+    if(NOT ALFS_X86_32_PRELOAD)
+        message(STATUS "The C compiler cannot link 32-bit x86 programs (gcc-multilib): "
+                       "alfs-next will refuse plans for i686 and i586 systems.")
+    endif()
+endif()
+if(ALFS_X86_32_PRELOAD)
+    foreach(alfs_shim chown uname)
+        add_library(alfs_${alfs_shim}_shim32 SHARED src/runner/${alfs_shim}_shim.c)
+        set_target_properties(alfs_${alfs_shim}_shim32 PROPERTIES
+            OUTPUT_NAME alfs_${alfs_shim}_shim
+            C_STANDARD 17
+            C_STANDARD_REQUIRED ON
+            C_EXTENSIONS OFF
+            C_VISIBILITY_PRESET hidden
+            LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib32)
+        # 64-bit file offsets and inode numbers in 32-bit programs too.
+        target_compile_definitions(alfs_${alfs_shim}_shim32 PRIVATE _FILE_OFFSET_BITS=64)
+        target_compile_options(alfs_${alfs_shim}_shim32 PRIVATE ${ALFS_WARNING_FLAGS} -m32)
+        target_link_options(alfs_${alfs_shim}_shim32 PRIVATE -m32)
+        target_link_libraries(alfs_${alfs_shim}_shim32 PRIVATE ${CMAKE_DL_LIBS})
+    endforeach()
+endif()
+if(ALFS_IA32_PROBE)
+    add_executable(alfs_ia32_probe src/runner/ia32_probe.c)
+    set_target_properties(alfs_ia32_probe PROPERTIES
+        OUTPUT_NAME alfs-ia32-probe
+        C_STANDARD 17
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+        POSITION_INDEPENDENT_CODE OFF
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/libexec/alfs-next)
+    target_compile_options(alfs_ia32_probe PRIVATE ${ALFS_WARNING_FLAGS}
+        ${ALFS_IA32_PROBE_COMPILE_OPTIONS})
+    target_link_options(alfs_ia32_probe PRIVATE ${ALFS_IA32_PROBE_LINK_OPTIONS})
+endif()
+
 # --- 4. Engine Libraries ---
 # One static library per layer, so the documented direction
 # core <- parser <- runner <- tui/cli is enforced by the linker.
@@ -234,6 +322,8 @@ target_compile_definitions(alfs_parser PRIVATE ALFS_BUILD_YEAR="${ALFS_BUILD_YEA
 
 add_library(alfs_runner STATIC
     src/runner/NamespaceJail.cpp
+    src/runner/NamespaceJailLauncher.cpp
+    src/runner/NamespaceJailPrograms.cpp
     src/runner/Optimization.cpp
     src/runner/BuildStatus.cpp
     src/runner/BuildReport.cpp
@@ -302,6 +392,20 @@ target_compile_definitions(alfs_runner PRIVATE
     ALFS_CHOWN_SHIM_BUILD_PATH="$<TARGET_FILE:alfs_chown_shim>"
     ALFS_CHOWN_SHIM_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/libalfs_chown_shim.so")
 add_dependencies(alfs_runner alfs_chown_shim)
+if(ALFS_X86_32_PRELOAD)
+    target_compile_definitions(alfs_runner PRIVATE
+        ALFS_CHOWN_SHIM32_BUILD_PATH="$<TARGET_FILE:alfs_chown_shim32>"
+        ALFS_CHOWN_SHIM32_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/lib32/libalfs_chown_shim.so"
+        ALFS_UNAME_SHIM32_BUILD_PATH="$<TARGET_FILE:alfs_uname_shim32>"
+        ALFS_UNAME_SHIM32_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/lib32/libalfs_uname_shim.so")
+    add_dependencies(alfs_runner alfs_chown_shim32 alfs_uname_shim32)
+endif()
+if(ALFS_IA32_PROBE)
+    target_compile_definitions(alfs_runner PRIVATE
+        ALFS_IA32_PROBE_BUILD_PATH="$<TARGET_FILE:alfs_ia32_probe>"
+        ALFS_IA32_PROBE_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/alfs-next/alfs-ia32-probe")
+    add_dependencies(alfs_runner alfs_ia32_probe)
+endif()
 if(TARGET alfs_bwrap)
     target_compile_definitions(alfs_runner PRIVATE
         ALFS_BWRAP_BUILD_PATH="$<TARGET_FILE:alfs_bwrap>"
@@ -392,6 +496,13 @@ target_compile_options(alfs-builder PRIVATE ${ALFS_WARNING_FLAGS})
 
 install(TARGETS alfs-builder RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS alfs_chown_shim LIBRARY DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next)
+if(ALFS_X86_32_PRELOAD)
+    install(TARGETS alfs_chown_shim32 alfs_uname_shim32
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next/lib32)
+endif()
+if(ALFS_IA32_PROBE)
+    install(TARGETS alfs_ia32_probe RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/alfs-next)
+endif()
 install(DIRECTORY rules DESTINATION ${CMAKE_INSTALL_DATADIR}/alfs-next)
 install(FILES LICENSE README.md SECURITY.md CONTRIBUTING.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
 # README.md links to docs/*.md; keep the relative links working in the installed copy.

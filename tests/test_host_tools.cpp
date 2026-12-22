@@ -1,7 +1,9 @@
 #include "alfs/runner/HostTools.hpp"
+#include "alfs/runner/NamespaceJail.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -11,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "TestElfFile.hpp"
 #include "TestSupport.hpp"
 #include "TestTempDir.hpp"
 
@@ -54,6 +57,102 @@ const HostCheckResult &result_for(const std::vector<HostCheckResult> &results,
     if (found == results.end())
         throw std::runtime_error("no result for " + std::string(label));
     return *found;
+}
+
+/// @brief Checks the `ia32` feature: its name, the 32-bit test program, and the 32-bit
+///        preload libraries, with fake ones and with the ones built with alfs-next.
+/// @param bin Directory of fake programs, used as PATH.
+/// @throws std::runtime_error If a check fails.
+void check_ia32_feature(const fs::path &bin)
+{
+    require(parse_tool_feature("ia32") == ToolFeature::Ia32 &&
+                tool_feature_name(ToolFeature::Ia32) == "ia32",
+            "the ia32 feature has a name");
+    HostCheckOptions options;
+    options.features = {ToolFeature::Ia32};
+    options.search_path = bin.string();
+    if (!builds_ia32_systems())
+    {
+        const auto results = run_host_checks(options);
+        require(results.size() == 1 && results.front().status == CheckStatus::Failed,
+                "only an x86_64 alfs-builder builds 32-bit x86 systems");
+        return;
+    }
+    const alfs::test::TempDir directory("alfs-host-tools-ia32");
+    fake_program(directory.path(), "probe-ok", "");
+    {
+        std::ofstream failing(directory / "probe-fails");
+        failing << "#!/bin/sh\nexit 3\n";
+    }
+    fs::permissions(directory / "probe-fails", fs::perms::owner_all);
+    alfs::test::write_elf_library_header(directory / "chown32.so", true);
+    alfs::test::write_elf_library_header(directory / "uname32.so", true);
+    alfs::test::write_elf_library_header(directory / "uname64.so", false);
+    // The libraries and the program alfs-next built, if any, before the overrides.
+    const fs::path built_machine_shim = machine_name_shim_path();
+    const fs::path built_probe = ia32_probe_path();
+
+    ::setenv("ALFS_IA32_PROBE", (directory / "probe-ok").c_str(), 1);
+    ::setenv("ALFS_CHOWN_SHIM32", (directory / "chown32.so").c_str(), 1);
+    ::setenv("ALFS_UNAME_SHIM32", (directory / "uname32.so").c_str(), 1);
+    auto results = run_host_checks(options);
+    require(results.size() == 3 &&
+                std::ranges::all_of(results, [](const HostCheckResult &result)
+                                    { return result.status == CheckStatus::Ok; }),
+            "the test program runs and both 32-bit libraries are found");
+    require(result_for(results, "Ownership recorder (32-bit)", ToolFeature::Ia32).found ==
+                    (directory / "chown32.so").string() &&
+                result_for(results, "Machine name shim (32-bit)", ToolFeature::Ia32).found ==
+                    (directory / "uname32.so").string(),
+            "the overrides name the libraries");
+    options.target_arch = "i686";
+    results = run_host_checks(options);
+    require(results.size() == 2 &&
+                std::ranges::none_of(results, [](const HostCheckResult &result)
+                                     { return result.label == "Machine name shim (32-bit)"; }),
+            "an i686 plan needs no machine name shim");
+
+    // A 64-bit library is passed over: the shim alfs-next built is found, or none.
+    ::setenv("ALFS_UNAME_SHIM32", (directory / "uname64.so").c_str(), 1);
+    for (const std::string_view arch : {"", "i586"})
+    {
+        options.target_arch = arch;
+        const HostCheckResult shim =
+            result_for(run_host_checks(options), "Machine name shim (32-bit)", ToolFeature::Ia32);
+        if (!built_machine_shim.empty())
+            require(shim.status == CheckStatus::Ok && shim.found == built_machine_shim.string(),
+                    "a 64-bit machine name shim is passed over for the built one");
+        else
+            require(shim.status == (arch.empty() ? CheckStatus::Warning : CheckStatus::Failed),
+                    "a missing machine name shim fails an i586 plan and only warns in doctor");
+    }
+
+    ::setenv("ALFS_IA32_PROBE", (directory / "probe-fails").c_str(), 1);
+    options.target_arch.clear();
+    const HostCheckResult failed =
+        result_for(run_host_checks(options), "32-bit programs", ToolFeature::Ia32);
+    require(failed.status == CheckStatus::Failed &&
+                failed.detail.find("exited with 3") != std::string::npos &&
+                failed.detail.find("IA32 emulation") != std::string::npos,
+            "a test program that fails names IA32 emulation: " + failed.detail);
+
+    ::unsetenv("ALFS_IA32_PROBE");
+    ::unsetenv("ALFS_CHOWN_SHIM32");
+    ::unsetenv("ALFS_UNAME_SHIM32");
+    if (built_probe.empty())
+    {
+        alfs::test::skip_check("alfs-ia32-probe, which a C compiler that builds freestanding "
+                               "32-bit x86 programs builds");
+        return;
+    }
+    const HostCheckResult real =
+        result_for(run_host_checks(options), "32-bit programs", ToolFeature::Ia32);
+    if (real.status != CheckStatus::Ok)
+    {
+        alfs::test::skip_check("a kernel that runs 32-bit x86 programs: " + real.detail);
+        return;
+    }
+    require(real.found == "run", "the built test program runs");
 }
 } // namespace
 
@@ -209,6 +308,7 @@ int main()
                 CheckStatus::Failed,
             "live mode needs setpriv");
 
+    check_ia32_feature(bin);
     fs::remove_all(bin);
     std::cout << "Host tools test passed!\n";
     return 0;

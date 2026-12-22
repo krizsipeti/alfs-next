@@ -1,5 +1,6 @@
 #include "alfs/runner/ImageBuilder.hpp"
 
+#include "alfs/core/CpuPreset.hpp"
 #include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
@@ -452,16 +453,24 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
             ? opts.format
             : (opts.output_file.extension() == ".qcow2" ? ImageFormat::Qcow2 : opts.format);
     const bool x86_64 = opts.target_arch == "x86_64" || opts.target_arch == "x86-64";
-    const bool has_bios =
-        x86_64 && (opts.boot_mode == BootMode::Hybrid || opts.boot_mode == BootMode::Bios);
-    const bool has_esp = opts.boot_mode == BootMode::Hybrid || opts.boot_mode == BootMode::Uefi;
+    // A 32-bit x86 system boots through the BIOS only: the x86_64 EFI loader cannot
+    // start its kernel, so its hybrid image has no EFI system partition.
+    const bool x86_32 = core::is_x86_32_arch(opts.target_arch);
+    const bool has_bios = (x86_64 || x86_32) &&
+                          (opts.boot_mode == BootMode::Hybrid || opts.boot_mode == BootMode::Bios);
+    const bool has_esp =
+        !x86_32 && (opts.boot_mode == BootMode::Hybrid || opts.boot_mode == BootMode::Uefi);
     if (opts.root_fstype != "ext4")
         throw std::runtime_error("ImageBuilder currently supports ext4 root filesystems only.");
-    if (opts.target_arch != "x86_64" && opts.target_arch != "x86-64" &&
-        opts.target_arch != "aarch64")
-        throw std::runtime_error("ImageBuilder supports x86_64 and aarch64 targets only.");
-    if (opts.boot_mode == BootMode::Bios && !x86_64)
-        throw std::runtime_error("Legacy BIOS boot is available only for x86_64 images.");
+    if (!x86_64 && !x86_32 && opts.target_arch != "aarch64")
+        throw std::runtime_error(
+            "ImageBuilder supports x86_64, 32-bit x86 (i686, i586), and aarch64 targets only.");
+    if (opts.boot_mode == BootMode::Bios && !x86_64 && !x86_32)
+        throw std::runtime_error("Legacy BIOS boot is available only for x86 images.");
+    if (opts.boot_mode == BootMode::Uefi && x86_32)
+        throw std::runtime_error("A 32-bit x86 image (target_arch " + opts.target_arch +
+                                 ") boots through the BIOS only: the x86_64 EFI loader cannot "
+                                 "start its kernel. Use --boot bios.");
     // FAT32 needs at least 65525 clusters; with one-sector clusters that is ~33 MiB.
     if (has_esp && opts.esp_size_mb < 33)
         throw std::runtime_error("ESP size must be at least 33 MiB (FAT32 minimum).");
@@ -618,7 +627,9 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
         const auto mkinitfs = find_rootfs_executable(staged_rootfs, "mkinitfs");
         if (!dracut.empty() || !mkinitfs.empty())
         {
-            const NamespaceJail jail(staged_rootfs, ownership_map);
+            NamespaceJail jail(staged_rootfs, ownership_map);
+            // A 32-bit system's dracut runs as a 32-bit program, like its build steps.
+            jail.set_target_arch(opts.target_arch);
             const std::string command =
                 !dracut.empty()
                     ? "dracut --force " + shell_quote("/boot/" + generated.filename().string()) +
@@ -647,8 +658,10 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     if (has_esp)
         partitions.push_back({"C12A7328-F81F-11D2-BA4B-00A0C93EC93B", esp_uuid, esp_start,
                               esp_start + esp_size - 1, "EFI System", 0});
-    const std::string root_type =
-        x86_64 ? "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709" : "B921B045-1DF0-41C3-AF44-04C6F280D3FA";
+    // Discoverable Partitions Specification: root partition of x86-64, x86, or ARM64.
+    const std::string root_type = x86_64   ? "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709"
+                                  : x86_32 ? "44479540-F297-41B2-9AF7-D131D5F0458A"
+                                           : "B921B045-1DF0-41C3-AF44-04C6F280D3FA";
     partitions.push_back(
         {root_type, root_uuid, root_start, root_start + root_size - 1, "alfs-root", 0});
     write_gpt(raw_image, disk_bytes / kSectorBytes, disk_uuid, partitions);

@@ -29,15 +29,13 @@ namespace alfs::runner
 ToolFeature parse_tool_feature(std::string_view name)
 {
     static const std::map<std::string_view, ToolFeature> features = {
-        {"core", ToolFeature::Core},
-        {"overlay", ToolFeature::Overlay},
-        {"fetch", ToolFeature::Fetch},
-        {"image", ToolFeature::Image},
-        {"live", ToolFeature::Live}};
+        {"core", ToolFeature::Core},   {"overlay", ToolFeature::Overlay},
+        {"fetch", ToolFeature::Fetch}, {"image", ToolFeature::Image},
+        {"live", ToolFeature::Live},   {"ia32", ToolFeature::Ia32}};
     const auto found = features.find(name);
     if (found == features.end())
         throw std::runtime_error("Unknown tool feature '" + std::string(name) +
-                                 "'; expected core, overlay, fetch, image, or live.");
+                                 "'; expected core, overlay, fetch, image, live, or ia32.");
     return found->second;
 }
 
@@ -55,6 +53,8 @@ std::string_view tool_feature_name(ToolFeature feature)
         return "image";
     case ToolFeature::Live:
         return "live";
+    case ToolFeature::Ia32:
+        return "ia32";
     }
     return "core";
 }
@@ -457,6 +457,125 @@ HostCheckResult check_ownership_recorder()
     return result;
 }
 
+/// @brief What to do when alfs-next was built without its 32-bit x86 files.
+constexpr std::string_view kIa32BuildHint =
+    "alfs-next builds it only when its C compiler links 32-bit x86 programs: install "
+    "gcc-multilib (Debian, Ubuntu) or the 32-bit glibc development files, then build and "
+    "install alfs-next again";
+
+/// @brief Runs the 32-bit test program: does the kernel run 32-bit x86 programs?
+/// @details The program is run directly, not in a sandbox: it is built with alfs-next,
+/// makes one system call (exit), and reads nothing.
+/// @param search_path PATH for the program.
+/// @return Ok when the program ran and exited with 0, otherwise Failed with the reason.
+/// @throws None.
+HostCheckResult check_ia32_programs(const std::string &search_path)
+{
+    HostCheckResult result;
+    result.label = "32-bit programs";
+    result.feature = ToolFeature::Ia32;
+    const std::filesystem::path probe = ia32_probe_path();
+    if (probe.empty())
+    {
+        result.status = CheckStatus::Failed;
+        result.detail = std::string("cannot check: ") + std::string(kIa32ProbeName) +
+                        " was not found next to alfs-builder or in libexec/alfs-next (set "
+                        "ALFS_IA32_PROBE); " +
+                        std::string(kIa32BuildHint);
+        return result;
+    }
+    core::SubprocessRequest request;
+    request.argv = {probe.string()};
+    request.environment = {"PATH=" + search_path, "LC_ALL=C"};
+    request.timeout = std::chrono::seconds(15);
+    request.output_limit = 4096;
+    core::SubprocessResult run;
+    try
+    {
+        run = core::run_subprocess(request);
+    }
+    catch (const std::exception &error)
+    {
+        run.start_error = error.what();
+    }
+    if (run.exit_code == 0)
+    {
+        result.found = "run";
+        result.detail = "the kernel runs 32-bit x86 programs (IA32 emulation)";
+        return result;
+    }
+    result.status = CheckStatus::Failed;
+    std::string reason = run.start_error;
+    if (reason.empty())
+        reason = probe.string() + (run.timed_out ? std::string(" timed out")
+                                                 : " exited with " + std::to_string(run.exit_code));
+    result.detail = reason +
+                    ": the kernel needs IA32 emulation (CONFIG_IA32_EMULATION, not turned off "
+                    "with the boot parameter ia32_emulation=0) to run a 32-bit system's programs";
+    return result;
+}
+
+/// @brief Checks one 32-bit preload library built with alfs-next.
+/// @param label Display name.
+/// @param path Result of its lookup; empty when it was not found.
+/// @param file Its name below kLib32Directory.
+/// @param variable Environment variable that names it.
+/// @param missing Status when it is missing.
+/// @param purpose What it does, shown when it was found.
+/// @return The check result.
+/// @throws None.
+HostCheckResult check_ia32_library(std::string label, const std::filesystem::path &path,
+                                   std::string_view file, std::string_view variable,
+                                   CheckStatus missing, std::string purpose)
+{
+    HostCheckResult result;
+    result.label = std::move(label);
+    result.feature = ToolFeature::Ia32;
+    if (path.empty())
+    {
+        result.status = missing;
+        result.detail = std::string(kLib32Directory) + "/" + std::string(file) +
+                        " was not found next to alfs-builder or in libexec/alfs-next (set " +
+                        std::string(variable) + "); " + std::string(kIa32BuildHint);
+        return result;
+    }
+    result.found = path.string();
+    result.detail = std::move(purpose);
+    return result;
+}
+
+/// @brief Adds the checks of a build for a 32-bit x86 system.
+/// @param results Results to extend.
+/// @param search_path PATH for the test program.
+/// @param target_arch Plan architecture (see HostCheckOptions::target_arch).
+/// @throws None.
+void add_ia32_checks(std::vector<HostCheckResult> &results, const std::string &search_path,
+                     std::string_view target_arch)
+{
+    if (!builds_ia32_systems())
+    {
+        HostCheckResult result;
+        result.label = "32-bit x86 builds";
+        result.feature = ToolFeature::Ia32;
+        result.status = CheckStatus::Failed;
+        result.detail = "only an x86_64 alfs-builder builds 32-bit x86 systems";
+        results.push_back(std::move(result));
+        return;
+    }
+    results.push_back(check_ia32_programs(search_path));
+    results.push_back(
+        check_ia32_library("Ownership recorder (32-bit)", ownership_recorder_path(TargetAbi::Ia32),
+                           kOwnershipRecorderName, "ALFS_CHOWN_SHIM32", CheckStatus::Failed,
+                           "records chown calls of 32-bit rootless builds"));
+    // PER_LINUX32 already reports i686; any other machine name needs the shim.
+    if (target_arch == "i686")
+        return;
+    results.push_back(check_ia32_library(
+        "Machine name shim (32-bit)", machine_name_shim_path(), kMachineNameShimName,
+        "ALFS_UNAME_SHIM32", target_arch.empty() ? CheckStatus::Warning : CheckStatus::Failed,
+        "shows the steps of an i586 build the machine i586; needed by i586 plans only"));
+}
+
 /// @brief Explains common reasons why unprivileged user namespaces fail.
 std::string user_namespace_hints(const std::filesystem::path &bwrap)
 {
@@ -609,6 +728,11 @@ HostCheckResult probe_overlay(const std::filesystem::path &bwrap, const std::str
 }
 } // namespace
 
+bool builds_ia32_systems()
+{
+    return target_abi_for_arch("i686") == TargetAbi::Ia32;
+}
+
 std::vector<HostCheckResult> run_host_checks(const HostCheckOptions &options)
 {
     std::string search_path = options.search_path;
@@ -634,7 +758,7 @@ std::vector<HostCheckResult> run_host_checks(const HostCheckOptions &options)
         return options.features.contains(feature);
     };
     for (const ToolFeature feature : {ToolFeature::Core, ToolFeature::Overlay, ToolFeature::Fetch,
-                                      ToolFeature::Image, ToolFeature::Live})
+                                      ToolFeature::Image, ToolFeature::Live, ToolFeature::Ia32})
     {
         if (!selected(feature))
             continue;
@@ -654,6 +778,8 @@ std::vector<HostCheckResult> run_host_checks(const HostCheckOptions &options)
             results.push_back(check_archive_library());
         if (feature == ToolFeature::Core && options.rootless)
             results.push_back(check_ownership_recorder());
+        if (feature == ToolFeature::Ia32)
+            add_ia32_checks(results, search_path, options.target_arch);
         if (!options.functional || !bubblewrap.has_parent_path())
             continue;
         if (feature == ToolFeature::Core && options.rootless)
