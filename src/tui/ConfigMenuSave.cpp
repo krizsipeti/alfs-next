@@ -1,3 +1,4 @@
+#include "alfs/core/ArchRules.hpp"
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/core/KernelVersion.hpp"
 
@@ -328,16 +329,27 @@ bool ConfigMenu::Session::validate_selection_settings(int &jobs)
     return true;
 }
 
-/// @brief Checks the target CPU against the presets, the architecture, and the optimization
-///        preset.
+/// @brief Checks the target architecture and CPU against the profile, the presets, and the
+///        optimization preset.
 ///
-/// @details The same combinations `plan` and `build` refuse: unreadable user preset files,
-/// an unknown CPU, an architecture it does not run, and `native` with a target CPU.
+/// @details The same combinations `plan` and `build` refuse: a 32-bit architecture on the
+/// MLFS base (core::target_arch_problem()), unreadable user preset files, an unknown CPU,
+/// an architecture it does not run, and `native` with a target CPU.
 ///
 /// @return False with `config_error_` set when the combination is invalid.
 /// @throws None.
 bool ConfigMenu::Session::validate_target_cpu()
 {
+    const std::string profile =
+        compose_profile(base_system_values_[static_cast<std::size_t>(selected_base_system_)],
+                        book_focus_values_[static_cast<std::size_t>(selected_book_focus_)]);
+    if (std::string problem = core::target_arch_problem(profile, target_arch_); !problem.empty())
+    {
+        if (problem.ends_with('.'))
+            problem.pop_back();
+        config_error_ = problem + " (Settings -> Profile & Books).";
+        return false;
+    }
     if (!cpu_presets_.error.empty())
     {
         config_error_ =

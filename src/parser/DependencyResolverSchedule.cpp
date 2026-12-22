@@ -66,6 +66,8 @@ void DependencyResolver::Resolution::enqueue_dependencies(const PackageNode &nod
                     " points to a non-buildable book section and was not scheduled.");
                 continue;
             }
+            if (skips_unsupported(node, resolved, kind, required))
+                continue;
             if (!needed_.contains(resolved))
             {
                 queue.push(resolved);
@@ -92,6 +94,75 @@ void DependencyResolver::Resolution::enqueue_dependencies(const PackageNode &nod
     {
         enqueue_list(node.dependencies.runtime_optional, "optional runtime dependency", false);
     }
+}
+
+/// @brief Leaves out a dependency that cannot be built for the target architecture.
+///
+/// @param node Node whose reference is followed.
+/// @param resolved Node ID of the dependency.
+/// @param kind Dependency class for the messages, such as `recommended dependency`.
+/// @param required Whether @p node cannot be built without the dependency.
+/// @return True when the dependency is left out, with a warning; false when it can be
+///         built for the target.
+/// @throws std::runtime_error If a required dependency cannot be built for the target, or
+///         a required reference on its way is ambiguous.
+bool DependencyResolver::Resolution::skips_unsupported(const PackageNode &node,
+                                                       const std::string &resolved,
+                                                       const std::string &kind, bool required)
+{
+    const std::string unsupported = unsupported_reason(resolved);
+    if (unsupported.empty())
+        return false;
+    if (required)
+    {
+        throw std::runtime_error(
+            std::format("{} needs {} ({}), which {}.", node.node_id, resolved, kind, unsupported));
+    }
+    plan_.warnings.push_back(std::format("Not scheduling {} {} of {}: it {}.", kind, resolved,
+                                         node.node_id, unsupported));
+    return true;
+}
+
+/// @brief Tells why a package cannot be built for the target architecture.
+///
+/// @details A package cannot be built when an `[[only]]` arch rule leaves the target
+/// out, or when one of its required dependencies cannot be built. The answers are
+/// kept. A package on a cycle of required dependencies counts as buildable while it is
+/// being worked out; an answer that relied on that is not kept, so a later question
+/// sees the finished answers. Nothing is checked when no `[[only]]` rule leaves the
+/// target's architecture out.
+///
+/// @param id Node ID of a loaded package.
+/// @return Empty when the package can be built, otherwise a sentence part without its
+///         subject, such as `needs blfs:java-bin, which builds only for x86_64, ...`.
+/// @throws std::runtime_error If a required reference of a package is ambiguous.
+std::string DependencyResolver::Resolution::unsupported_reason(const std::string &id)
+{
+    if (!resolver_.arch_rules_.restricts(target_))
+        return {};
+    if (const auto known = unsupported_.find(id); known != unsupported_.end())
+        return known->second;
+    if (!checking_.insert(id).second)
+    {
+        ++provisional_answers_;
+        return {};
+    }
+    const std::size_t provisional_before = provisional_answers_;
+    std::string reason = resolver_.arch_rules_.unsupported_reason(id, target_);
+    const PackageNode &node = plan_.nodes.at(id);
+    for (auto dep = node.dependencies.required.begin();
+         reason.empty() && dep != node.dependencies.required.end(); ++dep)
+    {
+        const std::string resolved = resolve_id(*dep, &node);
+        if (resolved.empty() || !plan_.nodes.at(resolved).buildable)
+            continue;
+        if (const std::string inner = unsupported_reason(resolved); !inner.empty())
+            reason = std::format("needs {}, which {}", resolved, inner);
+    }
+    checking_.erase(id);
+    if (!reason.empty() || provisional_answers_ == provisional_before)
+        unsupported_.emplace(id, reason);
+    return reason;
 }
 
 /// @brief Queues every auto-scheduled buildable node of the active base book.
@@ -135,6 +206,11 @@ void DependencyResolver::Resolution::schedule_selections()
         {
             throw std::runtime_error("Selected section '" + selection +
                                      "' has no executable build steps.");
+        }
+        if (const std::string unsupported = unsupported_reason(resolved); !unsupported.empty())
+        {
+            throw std::runtime_error(
+                std::format("Selected package '{}' {}.", selection, unsupported));
         }
         if ((node.book == BookSource::LFS || node.book == BookSource::MLFS) &&
             node.book != base_book_)

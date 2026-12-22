@@ -1,0 +1,65 @@
+# Book changes for a system built for another processor than the build host's:
+# a [distro].target_cpu preset or a 32-bit [distro].target_arch (docs/cpu-presets.md,
+# "Building for another processor"). An x86_64 plan without a target CPU is built
+# as the books describe, and these rules leave it unchanged; only [[only]] applies
+# to every plan.
+#
+# [[configure]] adds flags to the first ./configure call of each package and
+# [[replace]] replaces text in every command of each package. Flags and
+# replacement texts may hold placeholders:
+#   {arch}       the target architecture (x86_64, i686, i586)
+#   {march}      the preset's -march; the target architecture without a preset
+#   {mtune}      the preset's -mtune
+#   {gcc_march}  {march} as GCC's configure takes it ([gcc_configure_names])
+#   {gcc_mtune}  {mtune} as GCC's configure takes it
+# A flag or replacement whose placeholder has no value is left out.
+# [[only]] names packages that build only for the listed architectures; a
+# package whose required dependency is one of them cannot be built either.
+
+# The book's GCC generates code for the target processor by default, so the
+# packages built without the optimization flags (the temporary tools of
+# chapters 5 and 6) and the programs compiled on the finished system suit it.
+[[configure]]
+packages = [
+    "lfs:ch-tools-gcc-pass1",
+    "lfs:ch-tools-gcc-pass2",
+    "lfs:ch-system-gcc",
+    "mlfs:ch-tools-gcc-pass1",
+    "mlfs:ch-tools-gcc-pass2",
+    "mlfs:ch-system-gcc",
+]
+flags = ["--with-arch={gcc_march}", "--with-tune={gcc_mtune}"]
+
+# GMP's configure tunes for the processor it runs on, the build host's. The
+# book's advice for libraries that suit less capable processors.
+[[configure]]
+packages = ["lfs:ch-system-gmp", "mlfs:ch-system-gmp"]
+flags = ["--host=none-linux-gnu"]
+
+# libffi would be compiled for the build host's processor (-march=native).
+[[replace]]
+packages = ["lfs:ch-system-libffi", "mlfs:ch-system-libffi"]
+old = "--with-gcc-arch=native"
+new = "--with-gcc-arch={march}"
+
+[[only]]
+packages = ["blfs:java", "blfs:java-bin"]
+archs = ["x86_64"]
+reason = "the book's binary JDK has had no 32-bit build since OpenJDK 25"
+
+[[only]]
+packages = ["blfs:openjdk"]
+archs = ["x86_64"]
+reason = "OpenJDK 25 dropped its 32-bit server and client JVM, and the book builds it with the binary JDK, which has no 32-bit build"
+
+[[only]]
+packages = ["slfs:obs-studio"]
+archs = ["x86_64"]
+reason = "the book builds the browser plugin (-D ENABLE_BROWSER=ON) with the prebuilt Chromium Embedded Framework, which is an x86_64 binary"
+
+# GCC's configure checks --with-arch and --with-tune against its own list
+# (gcc/config.gcc), which lacks these -march names; each pair makes the same code.
+[gcc_configure_names]
+lunarlake = "arrowlake-s"
+meteorlake = "alderlake"
+raptorlake = "alderlake"

@@ -20,18 +20,87 @@ the generic processor of `target_arch`, as before.
   (the build host's processor) is refused together with a target CPU. The
   flags apply only to the chroot packages that are not in
   `rules/opt_blacklist.toml`, like every optimization preset.
+- **Book commands:** the book's GCC defaults to the CPU (`--with-arch`,
+  `--with-tune`), and the few commands that would tune for the build host's
+  processor are changed; see
+  [Building for another processor](#building-for-another-processor).
 - **Plan and resume:** `target_cpu` is part of the plan's configuration hash,
   so a saved plan becomes stale when it changes. The flags are part of the
   node hashes, so `build --resume` rebuilds the affected packages.
 
-Until cross-building is supported, `build` and `add` refuse a target CPU this
-host cannot build for: `target_arch` must be the host's architecture
+`plan` already adapts the books to another processor (below), but until the
+build itself supports it, `build` and `add` refuse a target CPU this host
+cannot build for: `target_arch` must be the host's architecture
 (`uname -m`), and the host processor must have every extension in the
 preset's `isa` list, because configure checks and test suites run the code a
 build compiles. A dry run and `add --register` skip that check, and `plan`
 only warns, because its plan may be built on another host. `plan` and
 `status` refuse a preset that does not exist, does not run `target_arch`, or
 is combined with `native`.
+
+## Building for another processor
+
+A plan with a target CPU or a 32-bit `target_arch` (`i686`, `i586`) is built
+for another processor than the build host's, so `plan` changes the few book
+commands that would otherwise depend on the build host's processor. The
+changes are rules in `rules/arch_rules.toml` (below); an x86_64 plan without
+a target CPU keeps the books' commands unchanged.
+
+- **Target architecture and profile:** `target_arch` is `x86_64`, `i686`, or
+  `i586`. MLFS is an x86_64 multilib book, so a 32-bit target needs a profile
+  on the LFS base (`lfs`, `blfs-lfs`, or `slfs-lfs`); `plan` and the menu
+  refuse the MLFS profiles with one.
+- **Machine name on the build host:** the Chapter 4 to 6 commands run on the
+  build host, whose `uname -m` reports `x86_64`. For a 32-bit target,
+  `$(uname -m)` and `` `uname -m` `` in them become the target architecture:
+  `LFS_TGT=i686-lfs-linux-gnu`, no `$LFS/lib64`, and the 32-bit branches of
+  the book's `case` statements. Text in single quotes, comments, and
+  here-documents stays as written, and the chroot commands keep
+  `$(uname -m)`.
+- **GCC:** the book's GCC (passes 1 and 2 and the final one) is configured
+  with `--with-arch=<march>` and, when the preset sets `mtune`,
+  `--with-tune=<mtune>`; without a preset the target architecture is the
+  `-march`. So the temporary tools, which are built without the optimization
+  flags, and the programs compiled later on the finished system default to
+  the target processor. GCC's configure takes fewer names than `-march`:
+  `[gcc_configure_names]` passes `alderlake` for `raptorlake` and
+  `meteorlake`, and `arrowlake-s` for `lunarlake`, which make the same code.
+- **GMP:** its configure tunes for the processor it runs on, the build
+  host's, so it gets `--host=none-linux-gnu`, the book's advice for libraries
+  that suit less capable processors. That builds GMP's generic C code, which
+  is slower than its assembly; MPFR follows GMP's flags.
+- **libffi:** the book's `--with-gcc-arch=native` becomes the target's
+  `-march`.
+- **x86_64-only packages:** the binary JDK (`blfs:java`, `blfs:java-bin`) and
+  `blfs:openjdk` build only for x86_64 (OpenJDK 25 has no 32-bit server or
+  client JVM, and the book's binary JDK has no 32-bit build), and so does
+  `slfs:obs-studio` (its browser plugin links the prebuilt x86_64 Chromium
+  Embedded Framework). A package whose required dependencies lead to one
+  cannot be built either, such as Apache Ant and FOP, which need a JDK.
+  Selecting such a package, or one that requires it, stops `plan`; a
+  recommended or optional dependency that is one is left out with a warning
+  naming the package that stops it (for i686, LibreOffice is planned without
+  its recommended Apache Ant).
+
+`rules/arch_rules.toml` is read from the directory of the cycle-breaker rules
+(`--rules`) and is part of the plan's rules hash. It holds four kinds of
+entries:
+
+| Entry | Keys | Effect |
+|---|---|---|
+| `[[configure]]` | `packages`, `flags` | adds the flags to the first `./configure` call of each package, skipping flags it already has |
+| `[[replace]]` | `packages`, `old`, `new` | replaces `old` with `new` in every command of each package |
+| `[[only]]` | `packages`, `archs`, `reason` | the packages build only for these architectures, and so does every package whose required dependencies lead to one; checked for every plan |
+| `[gcc_configure_names]` | `<name> = "<name>"` | a `-march` or `-mtune` name GCC's configure does not take, and the name to pass instead |
+
+`flags` and `new` may hold `{arch}` (the target architecture), `{march}` and
+`{mtune}` (the preset's; `{march}` is the target architecture without a
+preset), and `{gcc_march}` and `{gcc_mtune}` (the same, translated through
+`[gcc_configure_names]`). A flag or replacement whose placeholder has no
+value is left out. `[[configure]]` and `[[replace]]` apply only to a plan
+for another processor, and `plan` warns when a planned package no longer has
+what a rule changes, so a changed book page shows up. An unknown key,
+placeholder, or architecture is an error.
 
 ## Shipped presets
 

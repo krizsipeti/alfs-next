@@ -113,7 +113,7 @@ void run_phase(std::string_view id, std::string_view label,
 
 /// @brief Lists the rule files a plan is resolved with, in hashing order.
 /// @param options Parsed options.
-/// @return Cycle breakers, placeholders, and optional-flag rules.
+/// @return Cycle breakers, placeholders, optional-flag rules, and arch rules.
 /// @throws None.
 std::vector<std::filesystem::path> plan_rule_files(const core::OptionValues &options)
 {
@@ -121,7 +121,8 @@ std::vector<std::filesystem::path> plan_rule_files(const core::OptionValues &opt
     const std::string optional_flags = options.text("optional-flags");
     return {rules, rules.parent_path() / "placeholders.toml",
             optional_flags.empty() ? rules.parent_path() / "optional_flags.toml"
-                                   : std::filesystem::path(optional_flags)};
+                                   : std::filesystem::path(optional_flags),
+            rules.parent_path() / "arch_rules.toml"};
 }
 
 /// @brief Records the inputs a plan is made from, so the menu can tell when it is stale.

@@ -1,5 +1,6 @@
 #include "CommandSupport.hpp"
 
+#include "alfs/core/ArchRules.hpp"
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/CpuPreset.hpp"
 #include "alfs/core/ExecContext.hpp"
@@ -250,6 +251,19 @@ std::vector<core::PackageNode> load_book(const core::DistroConfig &config,
     }
     return nodes;
 }
+
+/// @brief Describes the processor a configuration builds for.
+/// @param config Distribution settings with `target_arch` and `target_cpu`.
+/// @return Target with the preset's compiler names when a target CPU is configured.
+/// @throws std::runtime_error If the preset files cannot be read, the CPU is unknown, or
+///         it does not run the target architecture.
+core::ArchTarget configured_arch_target(const core::DistroConfig &config)
+{
+    if (config.target_cpu.empty())
+        return core::make_arch_target(config.target_arch, nullptr);
+    const core::CpuPresetCatalog catalog = core::load_cpu_presets(config);
+    return core::make_arch_target(config.target_arch, core::resolve_target_cpu(config, catalog));
+}
 } // namespace
 
 std::vector<core::PackageNode> load_base_book(const core::DistroConfig &config,
@@ -296,6 +310,8 @@ core::BuildPlan resolve_plan(const std::vector<core::PackageNode> &packages,
             ? std::filesystem::path(rules_path).parent_path() / "optional_flags.toml"
             : std::filesystem::path(optional_flags_path);
     resolver.load_optional_flag_rules(effective_optional_flags);
+    resolver.load_arch_rules(std::filesystem::path(rules_path).parent_path() / "arch_rules.toml");
+    resolver.set_arch_target(configured_arch_target(config));
     core::BuildPlan plan = resolver.resolve(packages, config);
     if (config.kernel_package_options)
     {

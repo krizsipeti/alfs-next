@@ -1,4 +1,5 @@
 #pragma once
+#include "alfs/core/ArchRules.hpp"
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/OptionalFlagRules.hpp"
@@ -6,6 +7,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -56,13 +58,31 @@ public:
     /// @throws std::runtime_error If the file contains invalid TOML or settings.
     void load_optional_flag_rules(const std::filesystem::path &toml_path);
 
+    /// @brief Loads the book changes for a system built for another processor.
+    /// @param toml_path `arch_rules.toml`; a missing file means no rules.
+    /// @throws std::runtime_error If the file is not valid TOML or a rule is malformed.
+    void load_arch_rules(const std::filesystem::path &toml_path);
+
+    /// @brief Sets the processor the plans are built for.
+    ///
+    /// @details Without it, resolve() builds for `[distro].target_arch` without a
+    /// target CPU and refuses a configuration that names one.
+    ///
+    /// @param target Target from core::make_arch_target() for the configuration.
+    /// @throws None.
+    void set_arch_target(core::ArchTarget target);
+
     /// @brief Resolves dependencies and produces a topological build plan.
     ///
     /// @param all_nodes Package nodes loaded from the books.
     /// @param config Profile and package-selection settings.
-    /// @return Plan containing selected packages and their resolved direct dependencies.
-    /// @throws std::runtime_error If a dependency is missing, the profile is invalid, or a hard
+    /// @return Plan containing selected packages and their resolved direct dependencies,
+    ///         changed by the optional-flag and arch rules.
+    /// @throws std::runtime_error If a dependency is missing, the profile or target
+    /// architecture is invalid, a package cannot be built for the target, or a hard
     /// cycle exists.
+    /// @throws std::invalid_argument If the target set with set_arch_target() does not
+    /// match the configuration's `target_arch` and `target_cpu`.
     core::BuildPlan resolve(const std::vector<core::PackageNode> &all_nodes,
                             const core::DistroConfig &config) const;
 
@@ -72,6 +92,8 @@ private:
 
     std::vector<CycleBreakRule> cycle_rules_;
     alfs::core::OptionalFlagRules optional_flag_rules_;
+    alfs::core::ArchRules arch_rules_;
+    std::optional<alfs::core::ArchTarget> arch_target_;
 };
 
 } // namespace alfs::parser

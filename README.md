@@ -31,8 +31,8 @@ dependencies into a build plan, and executing that plan.
 - **CPU presets.** `target_cpu` picks a processor (Intel's from the Pentium
   and AMD's from the K5 on, the x86-64 levels, generic 32-bit classes, or
   presets of your own): it limits the target architecture to what the CPU
-  runs and adds its `-march` flags to the optimization presets
-  ([CPU presets](docs/cpu-presets.md)).
+  runs, adds its `-march` flags to the optimization presets, and makes the
+  book's GCC default to it ([CPU presets](docs/cpu-presets.md)).
 - **An interactive menu.** `alfs-builder menu` selects packages, edits
   `distro.toml`, and runs every subcommand from generated forms, with a live
   build dashboard and log viewer.

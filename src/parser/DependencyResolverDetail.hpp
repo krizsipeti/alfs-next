@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <functional>
 #include <limits>
 #include <map>
@@ -102,10 +103,12 @@ class DependencyResolver::Resolution
 {
 public:
     /// @brief Prepares a resolution for validated settings.
-    /// @param resolver Resolver holding the cycle-breaker rules.
+    /// @param resolver Resolver holding the cycle-breaker, optional-flag, and arch rules.
     /// @param config Profile and package-selection settings.
+    /// @param target Processor the plan builds for; must outlive the resolution.
     /// @throws None.
-    Resolution(const DependencyResolver &resolver, const core::DistroConfig &config);
+    Resolution(const DependencyResolver &resolver, const core::DistroConfig &config,
+               const core::ArchTarget &target);
 
     /// @brief Runs every phase.
     /// @param all_nodes Package nodes loaded from the configured books.
@@ -127,6 +130,9 @@ private:
     void apply_cycle_breakers();
     void apply_cycle_breaker(const CycleBreakRule &rule);
     void enqueue_dependencies(const core::PackageNode &node, std::queue<std::string> &queue);
+    std::string unsupported_reason(const std::string &id);
+    bool skips_unsupported(const core::PackageNode &node, const std::string &resolved,
+                           const std::string &kind, bool required);
     void schedule_base_system(const std::vector<core::PackageNode> &all_nodes);
     void schedule_selections();
     void drain_worklist();
@@ -145,6 +151,7 @@ private:
 
     const DependencyResolver &resolver_;
     const core::DistroConfig &config_;
+    const core::ArchTarget &target_;
     core::BookSource base_book_;
     core::BuildPlan plan_;
 
@@ -155,6 +162,12 @@ private:
     /// @brief Reduced pass-1 nodes and the full node that must follow them.
     std::vector<std::pair<std::string, std::string>> active_cycle_splits_;
 
+    /// @brief Why a package cannot be built for the target (empty: it can), by node ID.
+    std::unordered_map<std::string, std::string> unsupported_;
+    /// @brief Packages whose `unsupported_reason` is being worked out.
+    std::unordered_set<std::string> checking_;
+    /// @brief How often `unsupported_reason` answered for a package still being worked out.
+    std::size_t provisional_answers_ = 0;
     std::unordered_set<std::string> needed_;
     std::queue<std::string> worklist_;
     std::unordered_set<std::string> selected_packages_;

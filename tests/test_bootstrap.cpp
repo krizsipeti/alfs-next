@@ -117,6 +117,7 @@ int main()
     const fs::path temp_root = alfs::test::make_temp_dir("alfs-next-bootstrap");
     const fs::path lfs_root = temp_root / "lfs";
     const fs::path mlfs_root = temp_root / "mlfs";
+    const fs::path i686_root = temp_root / "lfs-i686";
 
     write_book(lfs_root, layout_xml("mkdir -pv $LFS/{etc,var}", "mkdir -pv $LFS/tools"),
                environment_xml("LFS_TGT=$(uname -m)-lfs-linux-gnu",
@@ -130,6 +131,32 @@ int main()
                         "export LFS LC_ALL LFS_TGT LFS_TGT32 LFS_TGTX32 PATH"));
     write_chroot_setup(lfs_root);
     write_chroot_setup(mlfs_root);
+    write_book(i686_root,
+               layout_xml("mkdir -pv $LFS/tools",
+                          "case $(uname -m) in\n  x86_64) mkdir -pv $LFS/lib64 ;;\nesac"),
+               environment_xml("LFS_TGT=$(uname -m)-lfs-linux-gnu",
+                               "export LFS LC_ALL LFS_TGT PATH CONFIG_SITE"));
+    write_chroot_setup(i686_root);
+
+    // Chapter 4 runs on the build host, where uname -m reports x86_64: a 32-bit
+    // plan gets its own architecture, an x86_64 plan the book's text.
+    alfs::core::BuildPlan i686_plan;
+    i686_plan.system.hostname = "test-host";
+    i686_plan.target_arch = "i686";
+    alfs::parser::BookLoader::extract_bootstrap_setup(i686_root, "systemd", i686_plan);
+    require(i686_plan.host_cross_env_script.find("\nLFS_TGT=i686-lfs-linux-gnu\n") !=
+                std::string::npos,
+            "an i686 plan cross-compiles for i686-lfs-linux-gnu");
+    require(i686_plan.bootstrap_layout_commands.size() == 2 &&
+                i686_plan.bootstrap_layout_commands[1] ==
+                    "case i686 in\n  x86_64) mkdir -pv $LFS/lib64 ;;\nesac",
+            "an i686 plan creates no $LFS/lib64");
+    alfs::core::BuildPlan x86_64_plan;
+    x86_64_plan.system.hostname = "test-host";
+    alfs::parser::BookLoader::extract_bootstrap_setup(i686_root, "systemd", x86_64_plan);
+    require(x86_64_plan.bootstrap_layout_commands.size() == 2 &&
+                x86_64_plan.bootstrap_layout_commands[1].starts_with("case $(uname -m) in"),
+            "an x86_64 plan keeps the book's layout commands");
 
     alfs::core::BuildPlan lfs_plan;
     lfs_plan.system.hostname = "test-host";

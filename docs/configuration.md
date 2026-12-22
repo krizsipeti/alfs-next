@@ -260,12 +260,16 @@ without regenerating the plan. `paper_size` and `locale_set` are different: they
 change parsed package command strings during planning, so regenerate the plan
 after changing them.
 
-`[distro].target_cpu` names a CPU preset (Settings -> Profile & Books ->
-Target CPU): the menu then offers only the target architectures that processor
-runs, and the `safe` and `aggressive` optimization presets add its `-march`
-flags. `[distro].cpu_preset_paths` adds preset files of your own. See
-[CPU presets](cpu-presets.md) for the shipped presets, the file format, and
-what `build` checks on the host.
+`[distro].target_arch` is `x86_64`, `i686`, or `i586`; a 32-bit target needs
+a profile on the LFS base (`lfs`, `blfs-lfs`, or `slfs-lfs`), because MLFS is
+x86_64 only. `[distro].target_cpu` names a CPU preset (Settings -> Profile &
+Books -> Target CPU): the menu then offers only the target architectures that
+processor runs, and the `safe` and `aggressive` optimization presets add its
+`-march` flags. `[distro].cpu_preset_paths` adds preset files of your own.
+With a target CPU or a 32-bit architecture, `plan` also adapts a few book
+commands to the target processor (`rules/arch_rules.toml`). See
+[CPU presets](cpu-presets.md) for the shipped presets, the file format, those
+book changes, and what `build` checks on the host.
 
 Generate a plan directory (the default output is `build-plan/`). It contains a
 

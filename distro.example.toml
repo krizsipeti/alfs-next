@@ -1,7 +1,7 @@
 [distro]
 name = "custom-lfs"
 profile = "glfs" # lfs, mlfs, blfs-lfs, blfs-mlfs, glfs, slfs-lfs, or slfs-mlfs
-target_arch = "x86_64" # x86_64, or i686 (LFS only); a target_cpu limits it to what the CPU runs
+target_arch = "x86_64" # x86_64, i686, or i586 (the 32-bit ones need an LFS-based profile); a target_cpu limits it to what the CPU runs
 target_cpu = "" # CPU preset ID (docs/cpu-presets.md), e.g. "x86-64-v3"; empty: the architecture's generic processor
 cpu_preset_paths = [] # Extra preset files or directories, e.g. ["./cpu-presets"]
 init_system = "systemd" # "systemd" or "sysv"

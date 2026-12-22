@@ -148,6 +148,7 @@ add_library(alfs_core STATIC
     src/core/PackageNode.cpp
     src/core/BuildPlan.cpp
     src/core/OptionalFlagRules.cpp
+    src/core/ArchRules.cpp
     src/core/PlaceholderRules.cpp
     src/core/CommandSpec.cpp
     src/core/CommandCatalog.cpp

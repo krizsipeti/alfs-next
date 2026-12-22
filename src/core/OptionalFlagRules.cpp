@@ -494,6 +494,11 @@ void OptionalFlagRules::require_dependencies(std::map<std::string, PackageNode> 
     }
 }
 
+bool add_configure_flags(std::string &command, const std::vector<std::string> &flags)
+{
+    return inject(command, "./configure", flags);
+}
+
 /// @brief Applies active rules to matching planned nodes without duplicate flags.
 /// @param plan Plan to update.
 /// @return None.

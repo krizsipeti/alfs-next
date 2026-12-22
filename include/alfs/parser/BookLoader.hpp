@@ -65,9 +65,13 @@ public:
 
     /// @brief Extracts Chapter 4 and Chapter 7 setup commands into a build plan.
     ///
+    /// @details The Chapter 4 commands run on the build host: for a 32-bit
+    /// `plan.target_arch` their `$(uname -m)` becomes it.
+    ///
     /// @param book_root Root directory of the base book checkout.
     /// @param init_system Init system used to filter book revisions.
-    /// @param plan Plan receiving the extracted setup commands and environment.
+    /// @param plan Plan receiving the extracted setup commands and environment; its
+    ///        `target_arch` is set.
     /// @throws std::runtime_error If required setup content cannot be read.
     static void extract_bootstrap_setup(const std::filesystem::path &book_root,
                                         std::string_view init_system, core::BuildPlan &plan);

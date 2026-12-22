@@ -1,5 +1,6 @@
 #include "alfs/parser/BootstrapSetup.hpp"
 
+#include "alfs/core/ArchRules.hpp"
 #include "alfs/parser/BookArtifactHelpers.hpp"
 #include "alfs/parser/DocBookXml.hpp"
 #include "alfs/parser/EntityResolver.hpp"
@@ -271,13 +272,32 @@ bool load_document(const std::filesystem::path &path, const EntityResolver &enti
     }
     return true;
 }
+
+/// @brief Puts the target architecture into a command that runs on the build host.
+///
+/// @details There `uname -m` reports the host's x86_64, so a 32-bit plan gets
+/// its own architecture (`LFS_TGT=i686-lfs-linux-gnu`, no `$LFS/lib64`).
+///
+/// @param command Chapter 4 command or environment script.
+/// @param plan Plan whose `target_arch` the command is for.
+/// @return @p command, with `$(uname -m)` replaced unless the target is x86_64.
+/// @throws std::bad_alloc If the result cannot be allocated.
+std::string for_build_host(std::string command, const core::BuildPlan &plan)
+{
+    if (plan.target_arch == "x86_64")
+        return command;
+    return core::replace_machine_name(command, plan.target_arch);
+}
 } // namespace
 
 /// @brief Extracts Chapter 4 and Chapter 7 setup commands into the build plan.
 ///
+/// @details The Chapter 4 layout commands and environment script run on the build
+/// host: for a 32-bit `plan.target_arch` their `$(uname -m)` becomes it.
+///
 /// @param book_root Root directory of the selected base book.
 /// @param init_system Init system used to filter revision-specific XML.
-/// @param plan Build plan receiving bootstrap and chroot setup.
+/// @param plan Build plan receiving bootstrap and chroot setup; its `target_arch` is set.
 /// @return None.
 /// @throws std::runtime_error If XML parsing or hostname validation fails.
 void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string_view init_system,
@@ -324,7 +344,8 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                 }
                 command = book_artifact_helpers::trim_text(filtered_command.str());
                 if (!command.empty())
-                    plan.bootstrap_layout_commands.push_back(std::move(command));
+                    plan.bootstrap_layout_commands.push_back(
+                        for_build_host(std::move(command), plan));
             }
         }
     }
@@ -387,7 +408,8 @@ void extract_bootstrap_setup(const std::filesystem::path &book_root, std::string
                 // /usr/share/config.site (Fedora, openSUSE), which it is meant to stop.
                 if (sets_config_site && !exports_config_site)
                     normalized_script += "\nexport CONFIG_SITE";
-                plan.host_cross_env_script = book_artifact_helpers::trim_text(normalized_script);
+                plan.host_cross_env_script =
+                    for_build_host(book_artifact_helpers::trim_text(normalized_script), plan);
                 environment_found = true;
                 break;
             }

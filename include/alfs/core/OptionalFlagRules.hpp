@@ -11,6 +11,19 @@
 
 namespace alfs::core
 {
+/// @brief Adds flags to the first `./configure` call of a shell command block.
+///
+/// @details Matches `./configure` also inside `../configure`. Flags the call
+/// already holds are skipped; the rest go at the end of the call's simple
+/// command, before a trailing line continuation's newline. The optional-flag
+/// rules and the arch rules (ArchRules) share it.
+///
+/// @param command Shell command block to change.
+/// @param flags Flags to add.
+/// @return True when @p command changed.
+/// @throws std::bad_alloc If the command cannot grow.
+[[nodiscard]] bool add_configure_flags(std::string &command, const std::vector<std::string> &flags);
+
 /// @brief Tells whether a `cmake` call configures a project (and so may download).
 ///
 /// @details Reads the arguments of the simple command that follows the `cmake`

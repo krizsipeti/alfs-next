@@ -138,6 +138,11 @@ target_link_libraries(test_optional_flags PRIVATE alfs_runner)
 target_compile_definitions(test_optional_flags PRIVATE ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME OptionalFlagsTest COMMAND test_optional_flags)
 
+add_executable(test_arch_rules test_arch_rules.cpp)
+target_link_libraries(test_arch_rules PRIVATE alfs_runner)
+target_compile_definitions(test_arch_rules PRIVATE ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME ArchRulesTest COMMAND test_arch_rules)
+
 add_executable(test_kernel_firmware test_kernel_firmware.cpp)
 target_link_libraries(test_kernel_firmware PRIVATE alfs_runner)
 add_test(NAME KernelFirmwareTest COMMAND test_kernel_firmware)

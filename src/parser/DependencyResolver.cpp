@@ -145,6 +145,11 @@ void validate_config(const DistroConfig &config)
     {
         throw std::runtime_error("Distribution name and target architecture must not be empty.");
     }
+    if (const std::string problem = target_arch_problem(config.profile, config.target_arch);
+        !problem.empty())
+    {
+        throw std::runtime_error(problem);
+    }
     if (config.init_system != "systemd" && config.init_system != "sysv")
     {
         throw std::runtime_error("Init system must be either systemd or sysv.");
@@ -250,9 +255,10 @@ void keep_group_members(PackageNode &group, const std::set<std::string> &chosen)
 } // namespace detail
 
 DependencyResolver::Resolution::Resolution(const DependencyResolver &resolver,
-                                           const DistroConfig &config)
+                                           const DistroConfig &config, const ArchTarget &target)
     : resolver_(resolver)
     , config_(config)
+    , target_(target)
     , base_book_(profile_uses_mlfs_base(config.profile) ? BookSource::MLFS : BookSource::LFS)
 {
     plan_.distro_name = config.name;
@@ -650,12 +656,26 @@ bool DependencyResolver::Resolution::references_with_classes(const PackageNode &
 /// @param config Profile, dependency, and package-selection settings.
 /// @return A build plan containing scheduled nodes and resolved direct dependencies.
 /// @throws std::runtime_error If the profile is invalid or a dependency cannot be resolved.
+void DependencyResolver::set_arch_target(ArchTarget target)
+{
+    arch_target_ = std::move(target);
+}
+
 BuildPlan DependencyResolver::resolve(const std::vector<PackageNode> &all_nodes,
                                       const DistroConfig &config) const
 {
     validate_config(config);
-    BuildPlan plan = Resolution(*this, config).run(all_nodes);
+    const ArchTarget target =
+        arch_target_ ? *arch_target_ : make_arch_target(config.target_arch, nullptr);
+    if (target.arch != config.target_arch || target.cpu != config.target_cpu)
+    {
+        throw std::invalid_argument("The arch target (" + target.arch + ", CPU '" + target.cpu +
+                                    "') does not match target_arch " + config.target_arch +
+                                    " and target_cpu '" + config.target_cpu + "'.");
+    }
+    BuildPlan plan = Resolution(*this, config, target).run(all_nodes);
     optional_flag_rules_.apply(plan);
+    arch_rules_.apply(plan, target);
     return plan;
 }
 } // namespace alfs::parser

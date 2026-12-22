@@ -281,6 +281,14 @@ void DependencyResolver::load_optional_flag_rules(const std::filesystem::path &t
     optional_flag_rules_ = core::OptionalFlagRules::load_from_file(toml_path);
 }
 
+/// @brief Loads the book changes for a system built for another processor.
+/// @param toml_path `arch_rules.toml`; a missing file means no rules.
+/// @throws std::runtime_error If the file is not valid TOML or a rule is malformed.
+void DependencyResolver::load_arch_rules(const std::filesystem::path &toml_path)
+{
+    arch_rules_ = core::ArchRules::load_from_file(toml_path);
+}
+
 /// @brief Loads two-pass dependency rules from a TOML file.
 ///
 /// @param toml_path Path to the cycle-breaker rules file.

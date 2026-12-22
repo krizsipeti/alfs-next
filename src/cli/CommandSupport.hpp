@@ -135,10 +135,13 @@ load_configured_packages(const core::DistroConfig &config,
 /// @param rules_path Cycle-breaker rules file.
 /// @param optional_flags_path Optional-dependency flag rules; empty selects
 ///        `optional_flags.toml` next to @p rules_path.
+/// @details The arch rules (`arch_rules.toml` next to @p rules_path) adapt the plan
+/// to `[distro].target_arch` and the `target_cpu` preset (core::ArchRules).
 /// @return Resolved plan in execution order; with `[system].kernel_package_options`
 ///         its kernel node carries the packages' kernel settings
 ///         (core::apply_kernel_package_options()).
-/// @throws std::runtime_error If a rule file is invalid or resolution fails.
+/// @throws std::runtime_error If a rule file or a CPU preset file is invalid, the target
+///         CPU is unknown, or resolution fails.
 [[nodiscard]] core::BuildPlan resolve_plan(const std::vector<core::PackageNode> &packages,
                                            const core::DistroConfig &config,
                                            const std::string &rules_path,
