@@ -177,9 +177,12 @@ sticky `/tmp`), hard links, symbolic links, times, and extended attributes are
 kept, and `/tmp` is created empty. A rootless build owns every staged file
 itself, so after `mkfs.ext4 -d` one `debugfs` run gives each inode of the root
 file system its owner: the one recorded in `logs/ownership-map.tsv`, or root
-(0:0) for everything else. The image is written under a temporary name next to
-`--output` and renamed into place only when it is complete, so a failed build
-leaves an existing image untouched.
+(0:0) for everything else. When the rootfs holds alfs-next's package database,
+a `--logs` directory with neither that map nor the build's `build-state.json`
+(such as the default `./logs` of another working directory) is refused, even
+by `--dry-run`, because the recorded owners would be lost. The image is
+written under a temporary name next to `--output` and renamed into place only
+when it is complete, so a failed build leaves an existing image untouched.
 
 When the rootfs has no `dracut` or `mkinitfs`, alfs-next builds a small
 initramfs itself: busybox (or `sh`, `mount`, `switch_root`, `blkid`, and
@@ -231,7 +234,9 @@ file system the deployment wrote — the target's own and any mounted below it,
 such as an ESP at `/boot/efi` — is flushed (`syncfs`) before `deploy` ends, so
 the stick can be unmounted right away. The owners recorded while building
 (`logs/ownership-map.tsv`, `--logs`) are applied, everything else belongs to
-root, which is why `deploy` needs root unless `--dry-run` is given. The mode
+root, which is why `deploy` needs root unless `--dry-run` is given. Like
+`image`, it refuses a `--logs` directory with neither the map nor the build's
+`build-state.json` when the rootfs holds alfs-next's package database. The mode
 is set again after every owner change, so set-user-ID programs (`sudo`,
 `passwd`) keep their bits, and extended attributes such as the file
 capabilities of `ping` are copied after it. A rootfs directory `deploy`

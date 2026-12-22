@@ -442,7 +442,9 @@ std::uint64_t parse_disk_size_bytes(std::string_view value)
 /// @param plan Loaded plan supplying the target architecture and rootfs metadata.
 /// @param opts Image paths, layout, boot, and dry-run options.
 /// @return None.
-/// @throws std::runtime_error If validation, staging, or a host tool fails.
+/// @throws std::runtime_error If validation, staging, or a host tool fails, or if the logs
+///         directory holds neither `ownership-map.tsv` nor `build-state.json` next to a
+///         rootfs alfs-next built (the recorded owners would be lost).
 void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &opts)
 {
     const ImageFormat format =
@@ -466,6 +468,8 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     if (opts.kernel_cmdline.find_first_of("\r\n") != std::string::npos ||
         opts.kernel_cmdline.find('\0') != std::string::npos)
         throw std::runtime_error("Kernel command line must not contain newline or NUL characters.");
+    // Before the dry run returns, so a preview also names logs that would lose the owners.
+    detail::require_ownership_logs(opts.log_dir, opts.rootfs_dir);
     const auto excluded_sources = sources_path_relative_to_root(opts.rootfs_dir, opts.sources_dir);
     const std::uint64_t requested_size = parse_disk_size_bytes(opts.disk_size);
     const std::string seed =

@@ -464,6 +464,27 @@ int main()
         require(automatic_size_output.str().find("Size: 2147483648 bytes") != std::string::npos,
                 "an automatic size gives a 2 GiB image");
 
+        // A rootfs alfs-next built is not imaged without the owners its build recorded; the
+        // dry run already refuses logs that hold neither the map nor the checkpoint.
+        require(!std::filesystem::exists(rootfs / "var"), "the image fixture has no /var");
+        std::filesystem::create_directories(rootfs / "var/lib/alfs");
+        std::ofstream(rootfs / "var/lib/alfs/installed.json") << "{}";
+        ImageBuildOptions ownerless_options = automatic_size_options;
+        ownerless_options.log_dir = temporary / "missing-logs";
+        std::string refusal;
+        try
+        {
+            ImageBuilder::build(plan, ownerless_options);
+        }
+        catch (const std::runtime_error &error)
+        {
+            refusal = error.what();
+        }
+        std::filesystem::remove_all(rootfs / "var");
+        require(refusal.find("missing-logs holds no ownership-map.tsv and no build-state.json") !=
+                    std::string::npos,
+                "an image of a rootfs alfs-next built needs the logs of its build");
+
         const auto plan_directory = temporary / "plan";
         alfs::core::save_build_plan(plan, plan_directory);
         std::string cli_output;

@@ -260,6 +260,20 @@ parse_ownership_log(const std::filesystem::path &ownership_log);
 load_rootfs_ownership(const std::filesystem::path &ownership_log,
                       const std::filesystem::path &rootfs);
 
+/// @brief Refuses a logs directory that cannot give the owners a rootless build recorded.
+///
+/// @details `deploy` and `image` call it before reading `<log_dir>/ownership-map.tsv`.
+/// Without the map every file gets root as owner, which is right only when the build's chroot
+/// steps recorded none; such a build's logs directory still holds its `build-state.json`.
+///
+/// @param log_dir Logs directory expected to hold `ownership-map.tsv`; empty reads no map.
+/// @param rootfs Root filesystem whose owners the map records.
+/// @throws std::runtime_error If @p log_dir holds neither `ownership-map.tsv` nor
+///         `build-state.json` while @p rootfs holds `var/lib/alfs/installed.json` (a rootfs
+///         alfs-next built), or one of these files cannot be inspected.
+void require_ownership_logs(const std::filesystem::path &log_dir,
+                            const std::filesystem::path &rootfs);
+
 } // namespace detail
 
 /// @brief Per-node state of one `execute_plan` run.

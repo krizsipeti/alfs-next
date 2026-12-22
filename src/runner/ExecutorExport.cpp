@@ -1,6 +1,8 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/JsonValues.hpp"
+#include "alfs/core/Paths.hpp"
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/core/Version.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/Executor.hpp"
@@ -23,6 +25,7 @@
 #include <system_error>
 #include <vector>
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -252,6 +255,57 @@ load_rootfs_ownership(const std::filesystem::path &ownership_log,
             ownership.insert_or_assign(key, entry);
     }
     return ownership;
+}
+
+/// @brief Refuses a logs directory that cannot give the owners a rootless build recorded.
+///
+/// @details A staged build creates `ownership-map.tsv` in its logs directory with its first
+/// chroot step, next to its checkpoint `build-state.json`. Without the map, `deploy` and
+/// `image` make root the owner of every file, which is right only when no chroot step
+/// recorded an owner. A logs directory holding neither file (such as the default `./logs` of
+/// another working directory) next to a rootfs that alfs-next built would silently give root
+/// the home directories and the files of service accounts, so it is refused.
+///
+/// @param log_dir Logs directory expected to hold `ownership-map.tsv`; empty reads no map.
+/// @param rootfs Root filesystem whose owners the map records.
+/// @throws std::runtime_error If @p log_dir holds neither file while @p rootfs holds
+///         `var/lib/alfs/installed.json`, or one of these files cannot be inspected.
+void require_ownership_logs(const std::filesystem::path &log_dir,
+                            const std::filesystem::path &rootfs)
+{
+    if (log_dir.empty())
+        return;
+    for (const char *name : {"ownership-map.tsv", "build-state.json"})
+    {
+        std::error_code error;
+        const std::filesystem::file_status status =
+            std::filesystem::symlink_status(log_dir / name, error);
+        if (status.type() == std::filesystem::file_type::not_found)
+            continue;
+        if (error)
+            throw std::runtime_error("Unable to inspect " + (log_dir / name).string() + ": " +
+                                     error.message());
+        return;
+    }
+    // Build commands may have planted links in the rootfs: look inside it.
+    const core::FileDescriptor state = core::open_directory_in_root(rootfs, "var/lib/alfs", false);
+    if (!state)
+        return;
+    struct stat database{};
+    if (::fstatat(state.get(), "installed.json", &database, AT_SYMLINK_NOFOLLOW) != 0)
+    {
+        if (errno == ENOENT)
+            return;
+        throw std::runtime_error("Unable to inspect " +
+                                 (rootfs / "var/lib/alfs/installed.json").string() + ": " +
+                                 core::errno_text(errno));
+    }
+    throw std::runtime_error(core::absolute_normal_path(log_dir).string() +
+                             " holds no ownership-map.tsv and no build-state.json, so the owners "
+                             "the build of " +
+                             rootfs.string() +
+                             " recorded are unknown and every file would belong to root. Pass "
+                             "--logs with the logs directory of that build.");
 }
 
 /// @brief Packages rootfs and rewrites archive owners from the rootless ownership map.

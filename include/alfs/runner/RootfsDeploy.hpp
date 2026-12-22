@@ -116,7 +116,10 @@ void check_deploy_target(const DeployOptions &options);
 ///
 /// @param options Deployment settings (check_deploy_target is applied first).
 /// @return Counts of the changes.
-/// @throws std::runtime_error If the target is refused or a file cannot be read or written.
+/// @throws std::runtime_error If the target is refused, a file cannot be read or written, or
+///         the owners are applied from a @ref DeployOptions::log_dir that holds neither
+///         `ownership-map.tsv` nor `build-state.json` while the rootfs holds alfs-next's
+///         `var/lib/alfs/installed.json` (every recorded owner would be lost).
 [[nodiscard]] DeployResult deploy_rootfs(const DeployOptions &options);
 
 /// @brief Tells whether a path is the root of a mount.

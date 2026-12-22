@@ -83,7 +83,9 @@ public:
     /// @param plan Loaded plan supplying the target architecture and rootfs metadata.
     /// @param opts Image paths, layout, boot, and dry-run options.
     /// @return None.
-    /// @throws std::runtime_error If validation, staging, or a host tool fails.
+    /// @throws std::runtime_error If validation, staging, or a host tool fails, or if the logs
+    ///         directory holds neither `ownership-map.tsv` nor `build-state.json` next to a
+    ///         rootfs alfs-next built (the recorded owners would be lost).
     static void build(const core::BuildPlan &plan, const ImageBuildOptions &opts);
 
     /// @brief Writes a CPIO newc archive of a minimal initramfs tree.

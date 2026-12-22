@@ -279,6 +279,72 @@ void test_deploy(const fs::path &root)
                     fs::perm_options::replace);
 }
 
+/// @brief Returns the message of the error a deployment throws.
+/// @param options Deployment settings.
+/// @return The message, empty when the deployment succeeds.
+/// @throws None beyond those of other exception types.
+std::string deploy_error(const alfs::runner::DeployOptions &options)
+{
+    try
+    {
+        (void)alfs::runner::deploy_rootfs(options);
+    }
+    catch (const std::runtime_error &error)
+    {
+        return error.what();
+    }
+    return {};
+}
+
+/// @brief Checks that a deployment refuses logs that cannot give the build's recorded owners.
+/// @param root Scratch directory.
+/// @throws std::runtime_error If a check fails.
+void test_missing_ownership_logs(const fs::path &root)
+{
+    const fs::path rootfs = root / "owned-rootfs";
+    const fs::path logs = root / "owned-logs";
+    write_file(rootfs / "etc" / "passwd", "root:x:0:0::/root:/bin/bash\n");
+    write_file(rootfs / "var" / "lib" / "alfs" / "installed.json", "{}");
+    fs::create_directories(root / "owned-target");
+    alfs::runner::DeployOptions options;
+    options.rootfs = rootfs;
+    options.target = root / "owned-target";
+    options.log_dir = logs;
+    options.require_mount = false;
+    options.dry_run = true;
+    options.default_uid = ::getuid();
+    options.default_gid = ::getgid();
+
+    // The default ./logs of another working directory holds nothing of the build.
+    const std::string refusal = deploy_error(options);
+    require(refusal.find(logs.string() + " holds no ownership-map.tsv and no build-state.json") !=
+                    std::string::npos &&
+                refusal.find("--logs") != std::string::npos,
+            "a rootfs alfs-next built is not deployed without the owners its build recorded");
+
+    // The logs of a build whose chroot steps recorded no owner, or an empty map.
+    write_file(logs / "build-state.json", "{}");
+    require(deploy_error(options).empty(), "the logs of a build without a map are accepted");
+    fs::remove(logs / "build-state.json");
+    write_file(logs / "ownership-map.tsv", "");
+    require(deploy_error(options).empty(), "an empty ownership map is accepted");
+    fs::remove(logs / "ownership-map.tsv");
+
+    // No owners applied, or a rootfs alfs-next did not build: nothing to lose.
+    alfs::runner::DeployOptions ownerless = options;
+    ownerless.apply_owners = false;
+    require(deploy_error(ownerless).empty(), "a deployment without owners reads no logs");
+    fs::remove(rootfs / "var" / "lib" / "alfs" / "installed.json");
+    require(deploy_error(options).empty(), "a rootfs without alfs-next's database is deployed");
+
+    // A link planted in the rootfs is resolved inside it, never on the host.
+    write_file(root / "host-state" / "lib" / "alfs" / "installed.json", "{}");
+    fs::remove_all(rootfs / "var");
+    fs::create_directory_symlink(root / "host-state", rootfs / "var");
+    require(deploy_error(options).empty(),
+            "the database check does not follow a link out of the rootfs");
+}
+
 /// @brief Returns the permission bits of a path.
 /// @param path Path to inspect.
 /// @return `st_mode & 07777`.
@@ -945,6 +1011,7 @@ int main()
     test_target_checks(root);
     test_deploy(root);
     test_deploy_metadata(root);
+    test_missing_ownership_logs(root);
     test_attribute_sync_failure(root);
     test_read_only_attribute_deploy();
     test_dry_run_replacements(root);
