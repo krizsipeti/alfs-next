@@ -76,7 +76,7 @@ public:
 
 private:
     /// @brief One parsed entity-file statement (declaration, external reference,
-    /// or conditional section); defined in EntityResolver.cpp.
+    /// or conditional section); defined in the internal EntityResolverDetail.hpp.
     struct Statement;
 
     /// @brief Per-file cache of parsed statements shared by copies of a resolver.

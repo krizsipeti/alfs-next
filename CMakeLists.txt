@@ -280,6 +280,7 @@ endif()
 
 add_library(alfs_parser STATIC
     src/parser/EntityResolver.cpp
+    src/parser/EntityResolverStatements.cpp
     src/parser/BookFetcher.cpp
     src/parser/BookRefs.cpp
     src/parser/HostRequirements.cpp
