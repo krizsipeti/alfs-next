@@ -18,6 +18,9 @@ and a checkpoint written through the link still resumes. A link inside the
 root filesystem is never followed, since a build step could have planted it,
 and libarchive refuses to extract through one: give a sources directory that
 lives elsewhere with `--sources` instead of linking `<rootfs>/sources` to it.
+A link found in place of `<rootfs>/sources` (or of a directory leading to a
+sources directory inside the rootfs) before a package's sources are prepared,
+or after its commands ran, fails that package instead of being followed.
 
 Downloaded source archives and patches can be reused across clean rootfs builds
 with `--cache-dir`. The directory is optional; when omitted, sources are fetched
@@ -509,7 +512,12 @@ directory and return to `sources/` before successful cleanup. An archive
 without a single top directory, such as `docbook-xml-4.5.zip`, is extracted
 into a directory named after it (`sources/docbook-xml-4.5`), as the book's
 note on unzipping asks. A failed package keeps its extracted
-tree for inspection. When a package lists multiple source archives,
+tree for inspection. Before a package is extracted, every directory in the
+sources directory is removed: stale trees of failed packages, the members a
+group recipe unpacked, and directories such as the `../build-tests` of the SDL
+pages. So give `--sources` a directory that holds nothing but sources; a
+download cache, source cache, logs, package, or build tree directory inside it
+is refused when the build starts. When a package lists multiple source archives,
 the executor prefers the non-patch archive whose filename or extracted-name
 stem matches the package XML ID or normalized package name rather than always
 choosing the first archive entry.

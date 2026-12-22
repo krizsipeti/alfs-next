@@ -583,6 +583,9 @@ bool Executor::PlanRun::prepare_sources(NodeRun &run)
 {
     try
     {
+        // A step of an earlier package may have replaced the sources directory with a link.
+        if (const std::string problem = detail::sources_directory_problem(opts_); !problem.empty())
+            throw std::runtime_error(problem);
         detail::prepare_node_artifacts(run.node, opts_);
         return true;
     }

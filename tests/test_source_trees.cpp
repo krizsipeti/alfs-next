@@ -4,6 +4,7 @@
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
+#include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/BuildTreeKeeper.hpp"
 #include "alfs/runner/BuildTreePlacement.hpp"
 #include "alfs/runner/Executor.hpp"
@@ -114,6 +115,90 @@ void test_linked_rootfs_path(const fs::path &test_root)
     std::getline(pwd_file, build_pwd);
     require(build_pwd == (real_sources / "linked-source").string(),
             "Package commands should run in the extracted tree: " + build_pwd);
+}
+
+/// @brief Refuses a sources directory replaced by a link, and caches kept inside it.
+///
+/// @details Before each package is extracted, every directory in the sources directory is
+/// removed, and a finished tree is removed after the build: through a link put in place of
+/// `<rootfs>/sources` both would delete directories on the host.
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If a check fails.
+void test_sources_directory_guards(const fs::path &test_root)
+{
+    const fs::path victim = test_root / "victim";
+    fs::create_directories(victim / "keep-me");
+    fs::create_directories(victim / "planter-source");
+
+    // A link left by a step of an earlier run: the node fails before its sources are touched,
+    // so the cleanup before its extraction removes no directory the link leads to.
+    const fs::path before_root = test_root / "planted-before";
+    fs::create_directories(before_root / "rootfs");
+    fs::create_directory_symlink(victim, before_root / "rootfs" / "sources");
+    create_source_archive(victim, "planted-before-source", "planted-before-source.tar.gz", "-czf");
+    auto refused = make_host_package("test:planted-before");
+    refused.artifacts.push_back({"", "planted-before-source.tar.gz", "", "", false});
+    refused.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
+    require(!run_plan(before_root, refused), "A sources directory replaced by a link is refused");
+    require(fs::exists(victim / "keep-me"),
+            "The stale-tree cleanup does not follow a link out of the rootfs");
+    require(read_text(alfs::runner::package_log_path(before_root / "logs", refused.node_id))
+                    .find("is a symbolic link") != std::string::npos,
+            "The package log says why the sources were refused");
+
+    // A link put in place by the package itself: its tree is not removed through the link. The
+    // link leads to another directory of the rootfs because the sandbox hides this test's /tmp
+    // directories (an empty tmpfs): the package's commands must still find the sources through
+    // it, as they would through a link to any host directory outside /tmp.
+    const fs::path during_root = test_root / "planted-during";
+    const fs::path elsewhere = during_root / "rootfs" / "elsewhere";
+    fs::create_directories(during_root / "rootfs" / "sources");
+    fs::create_directories(elsewhere / "planter-source");
+    create_source_archive(during_root / "rootfs" / "sources", "planter-source",
+                          "planter-source.tar.gz", "-czf");
+    auto planter = make_host_package("test:planted-during");
+    planter.artifacts.push_back({"", "planter-source.tar.gz", "", "", false});
+    planter.steps.push_back(
+        {alfs::core::CommandRole::Build,
+         {R"(mv "$LFS/sources" "$LFS/sources.real" && ln -s "$LFS/elsewhere" "$LFS/sources")"},
+         false});
+    require(!run_plan(during_root, planter),
+            "A package that replaced the sources directory with a link fails");
+    require(fs::exists(elsewhere / "planter-source"),
+            "The finished tree is not removed through a link the package planted");
+    require(read_text(alfs::runner::package_log_path(during_root / "logs", planter.node_id))
+                    .find("Refusing to clean up after") != std::string::npos,
+            "The package log says why the package failed");
+
+    // Caches and logs kept across packages are never inside the sources directory.
+    const fs::path cache_root = test_root / "cache-in-sources";
+    const fs::path cache_sources = cache_root / "rootfs" / "sources";
+    fs::create_directories(cache_sources / "cache" / "kept");
+    auto cached = make_host_package("test:cache-in-sources");
+    cached.steps.push_back({alfs::core::CommandRole::Build, {"true"}, false});
+    for (const bool source_cache : {false, true})
+    {
+        alfs::runner::BuildOptions options;
+        if (source_cache)
+            options.source_cache_dir = cache_sources;
+        else
+            options.cache_dir = cache_sources / "cache";
+        std::string error;
+        try
+        {
+            (void)run_plan_with_options(cache_root, make_plan(cached), options);
+        }
+        catch (const std::runtime_error &failure)
+        {
+            error = failure.what();
+        }
+        require(error.find(source_cache ? "--source-cache-dir" : "--cache-dir") !=
+                        std::string::npos &&
+                    error.find("is inside the sources directory") != std::string::npos,
+                "A cache inside the sources directory is refused before anything runs: " + error);
+    }
+    require(fs::exists(cache_sources / "cache" / "kept"), "A refused build removes nothing");
 }
 
 /// @brief Runs a chroot package in /sources/<directory> of its extracted archive.
@@ -649,6 +734,7 @@ int main()
     const fs::path temp_root = alfs::test::make_temp_dir("alfs-next-source-trees");
     test_archive_extraction(temp_root);
     test_linked_rootfs_path(temp_root);
+    test_sources_directory_guards(temp_root);
     test_chroot_source_directory(temp_root);
     test_mismatched_archive_stem(temp_root);
     test_resume_keeps_source_tree(temp_root);

@@ -214,6 +214,21 @@ select_primary_archive(const core::PackageNode &node,
 /// preparation fails.
 void prepare_node_artifacts(const core::PackageNode &node, const BuildOptions &options);
 
+/// @brief Tells why the sources directory cannot be used from the host.
+///
+/// @details A sources directory inside the rootfs is a directory build steps can replace:
+/// chroot steps run as root with the rootfs as `/`. A symbolic link put there would lead
+/// alfs-next's own work in it (downloads, the cleanup of stale trees, removing a finished
+/// tree) onto the host, so every component from the rootfs down to the sources directory
+/// must be a directory. A sources directory outside the rootfs is bound into the sandbox as a
+/// mount point, which build steps cannot replace, and is not checked; a missing one is
+/// created later.
+///
+/// @param options Normalized build options.
+/// @return Empty when the directory may be used, else the reason.
+/// @throws std::bad_alloc If memory runs out.
+[[nodiscard]] std::string sources_directory_problem(const BuildOptions &options);
+
 /// @brief Creates missing Chapter 9-10 files and applies configured systemd network values.
 ///
 /// @param rootfs Target root filesystem being prepared.
@@ -395,6 +410,17 @@ private:
     bool prepare_sources(NodeRun &run);
     void begin_file_tracking(NodeRun &run);
     void prepare_source_tree(NodeRun &run) const;
+    /// @brief Fails a node whose source tree cannot be prepared or cleaned up.
+    ///
+    /// @details Like a failed command: the reason goes to the package log and the terminal,
+    /// the checkpoint says failed (never left at "building"), and build_node gives the node's
+    /// `package_failed` event `"phase": "sources"` and the error.
+    ///
+    /// @param run Node state; receives the reason.
+    /// @param what What failed; the node ID follows it in the messages.
+    /// @param reason Why it failed.
+    /// @throws std::runtime_error If the checkpoint cannot be written.
+    void fail_source_tree(NodeRun &run, std::string_view what, std::string reason);
     void set_test_switches(NodeRun &run) const;
     /// @brief Finds the tree an interrupted build of the node left, to resume in it.
     /// @param run Node state.

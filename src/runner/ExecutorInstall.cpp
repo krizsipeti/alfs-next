@@ -374,9 +374,25 @@ struct SandboxMountReset
 };
 } // namespace
 
+/// @details See the declaration: the reason goes to the package log and the
+/// terminal, and the checkpoint marks the node failed.
+void Executor::PlanRun::fail_source_tree(NodeRun &run, std::string_view what, std::string reason)
+{
+    run.source_tree_error = std::move(reason);
+    std::ofstream(run.package_log_path, std::ios::app)
+        << "[SOURCES] " << what << ' ' << run.node.node_id << ":\n"
+        << run.source_tree_error << '\n';
+    std::cerr << "[ERROR] " << what << ' ' << run.node.node_id << ": " << run.source_tree_error
+              << '\n';
+    run.state["status"] = "failed";
+    record_package_metrics(run);
+    persist_node_state(run);
+}
+
 /// @brief Builds and installs one node, tracking its files and recording the result.
 /// @param run Evaluated node state.
-/// @return False when a package command fails.
+/// @return False when a package command fails, or the node's source tree cannot be prepared
+///         or (a link in place of the sources directory) cleaned up.
 /// @throws std::runtime_error If a filesystem, tracking, or export operation fails.
 bool Executor::PlanRun::install_node(NodeRun &run)
 {
@@ -432,15 +448,7 @@ bool Executor::PlanRun::install_node(NodeRun &run)
         // Like a failed command: the checkpoint says failed (not "building")
         // and the node gets a package_failed event, so resume and the
         // dashboard see where the build stopped.
-        run.source_tree_error = error.what();
-        std::ofstream(run.package_log_path, std::ios::app)
-            << "[SOURCES] Failed preparing the source tree of " << node.node_id << ":\n"
-            << run.source_tree_error << '\n';
-        std::cerr << "[ERROR] Failed preparing the source tree of " << node.node_id << ": "
-                  << run.source_tree_error << '\n';
-        run.state["status"] = "failed";
-        record_package_metrics(run);
-        persist_node_state(run);
+        fail_source_tree(run, "Failed preparing the source tree of", error.what());
         return false;
     }
     // Installers that skip files already in place would leave them out of
@@ -462,6 +470,15 @@ bool Executor::PlanRun::install_node(NodeRun &run)
     {
         if (env_state_cleanup_guard)
             env_state_cleanup_guard->keep();
+        return false;
+    }
+    // A command of this package may have replaced the sources directory with a link, which
+    // removing the tree or the environment file would follow onto the host.
+    if (std::string problem = detail::sources_directory_problem(opts_); !problem.empty())
+    {
+        if (env_state_cleanup_guard)
+            env_state_cleanup_guard->keep();
+        fail_source_tree(run, "Refusing to clean up after", std::move(problem));
         return false;
     }
 

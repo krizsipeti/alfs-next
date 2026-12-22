@@ -3,6 +3,7 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/BuildStatus.hpp"
 #include "alfs/runner/BuildTreeKeeper.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
@@ -10,12 +11,14 @@
 #include "alfs/runner/TargetSystem.hpp"
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -29,6 +32,58 @@ namespace alfs::runner
 
 namespace
 {
+/// @brief Tells whether a directory is another one or lies below it, also through links.
+/// @param path Directory to test.
+/// @param base Directory that may contain it.
+/// @return True when @p path is @p base or below it, as written or with links resolved.
+/// @throws std::bad_alloc If memory runs out.
+bool same_or_below_resolved(const std::filesystem::path &path, const std::filesystem::path &base)
+{
+    if (core::is_same_or_below(path, base))
+        return true;
+    std::error_code path_error;
+    std::error_code base_error;
+    const std::filesystem::path resolved_path = std::filesystem::weakly_canonical(path, path_error);
+    const std::filesystem::path resolved_base = std::filesystem::weakly_canonical(base, base_error);
+    return !path_error && !base_error && core::is_same_or_below(resolved_path, resolved_base);
+}
+
+/// @brief Refuses a directory the build keeps across packages inside the sources directory.
+///
+/// @details Before each package is extracted, every directory in the sources directory is
+/// removed: stale trees, the members a group recipe unpacked, or the `../build-tests`
+/// directory the SDL pages create beside their tree. A cache, log, package, or build tree
+/// directory there would be wiped with them. A directory the options do not use (the build
+/// tree directories while trees stay in sources, the package directory without export) is
+/// not checked.
+///
+/// @param options Normalized build options.
+/// @throws std::runtime_error If such a directory is the sources directory or lies below it,
+///         as written or with symbolic links resolved.
+void check_directories_outside_sources(const BuildOptions &options)
+{
+    const bool trees_elsewhere = options.build_tree_placement != BuildTreePlacement::Sources;
+    const std::array<std::pair<std::string_view, const std::filesystem::path *>, 6> directories{{
+        {"--cache-dir", &options.cache_dir},
+        {"--source-cache-dir", &options.source_cache_dir},
+        {"--build-tree-dir", trees_elsewhere ? &options.build_tree_dir : nullptr},
+        {"The RAM tree directory", trees_elsewhere ? &options.ram_tree_dir : nullptr},
+        {"The logs directory", &options.log_dir},
+        {"--package-dir",
+         options.package_format != PackageFormat::None ? &options.package_dir : nullptr},
+    }};
+    for (const auto &[name, directory] : directories)
+    {
+        if (directory == nullptr || directory->empty() ||
+            !same_or_below_resolved(*directory, options.sources_dir))
+            continue;
+        throw std::runtime_error(std::string(name) + " (" + directory->string() +
+                                 ") is inside the sources directory " +
+                                 options.sources_dir.string() +
+                                 ", whose subdirectories are removed before each package is "
+                                 "extracted. Choose a directory outside it.");
+    }
+}
 
 /// @brief Sets the process umask and restores the previous one on scope exit.
 class ScopedUmask
@@ -161,7 +216,8 @@ void Executor::warn_unmatched_kept_trees(const core::BuildPlan &plan) const
 /// stripping, which make no sense on the running system.
 ///
 /// @param plan Build plan to check.
-/// @throws std::runtime_error If the plan cannot run with these options.
+/// @throws std::runtime_error If the plan cannot run with these options, or a directory the
+///         build keeps across packages lies in the sources directory.
 void Executor::validate_plan(const core::BuildPlan &plan)
 {
     if (!opts_.break_at.empty() &&
@@ -196,6 +252,7 @@ void Executor::validate_plan(const core::BuildPlan &plan)
         }
     }
     warn_unmatched_kept_trees(plan);
+    check_directories_outside_sources(opts_);
     if (opts_.target_mode == TargetMode::Staged && is_host_root_directory(opts_.rootfs_dir))
     {
         throw std::runtime_error(
