@@ -329,6 +329,16 @@ bool ConfigMenu::Session::validate_selection_settings(int &jobs)
     return true;
 }
 
+/// @brief Names the profile the edited base system and book focus make.
+///
+/// @return Profile such as `blfs-mlfs`.
+/// @throws None.
+std::string ConfigMenu::Session::edited_profile() const
+{
+    return compose_profile(base_system_values_[static_cast<std::size_t>(selected_base_system_)],
+                           book_focus_values_[static_cast<std::size_t>(selected_book_focus_)]);
+}
+
 /// @brief Checks the target architecture and CPU against the profile, the presets, and the
 ///        optimization preset.
 ///
@@ -340,10 +350,8 @@ bool ConfigMenu::Session::validate_selection_settings(int &jobs)
 /// @throws None.
 bool ConfigMenu::Session::validate_target_cpu()
 {
-    const std::string profile =
-        compose_profile(base_system_values_[static_cast<std::size_t>(selected_base_system_)],
-                        book_focus_values_[static_cast<std::size_t>(selected_book_focus_)]);
-    if (std::string problem = core::target_arch_problem(profile, target_arch_); !problem.empty())
+    if (std::string problem = core::target_arch_problem(edited_profile(), target_arch_);
+        !problem.empty())
     {
         if (problem.ends_with('.'))
             problem.pop_back();

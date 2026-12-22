@@ -4,6 +4,7 @@
 #include "alfs/core/CpuPreset.hpp"
 #include "alfs/tui/ValueSetting.hpp"
 
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,26 +18,22 @@ struct MenuCpuPresets
     core::CpuPresetCatalog catalog;
     /// @brief Why the user's preset files were left out; empty when they were all read.
     std::string error;
+    /// @brief IDs of the user presets that replace a shipped preset of the same ID.
+    std::set<std::string> replaced_ids;
 };
 
 /// @brief Loads the CPU presets for the menu without throwing.
 ///
 /// @details A missing user path or a rejected preset file leaves out every user
 /// preset and keeps the reason in `error`, so the menu stays usable while the
-/// path is corrected.
+/// path is corrected. The shipped presets are read once more on their own to
+/// tell which user presets replace one of them (`replaced_ids`).
 ///
 /// @param paths `[distro].cpu_preset_paths`.
-/// @return The presets and the reason user presets are missing, if any.
+/// @return The presets, the user presets that replace shipped ones, and the reason user
+///         presets are missing, if any.
 /// @throws None.
 [[nodiscard]] MenuCpuPresets load_menu_cpu_presets(const std::vector<std::string> &paths);
-
-/// @brief Builds the choices of the Target CPU row: one per preset, in catalog order.
-///
-/// @param catalog Presets to offer.
-/// @return The ID with the name, vendor, family, year, and architectures; user presets are
-///         marked `user`.
-/// @throws None.
-[[nodiscard]] std::vector<ValueChoice> cpu_preset_choices(const core::CpuPresetCatalog &catalog);
 
 /// @brief Builds the choices of the Target architecture row.
 ///
@@ -45,6 +42,15 @@ struct MenuCpuPresets
 ///         preferred one first.
 /// @throws None.
 [[nodiscard]] std::vector<ValueChoice> target_arch_choices(const core::CpuPreset *cpu);
+
+/// @brief Returns the target architecture the menu keeps after a target CPU is chosen.
+///
+/// @param cpu Chosen target CPU, or nullptr for the generic processor.
+/// @param target_arch Edited `[distro].target_arch`.
+/// @return @p target_arch when @p cpu is nullptr or runs it, otherwise the CPU's preferred
+///         architecture.
+/// @throws None.
+[[nodiscard]] std::string arch_for_cpu(const core::CpuPreset *cpu, std::string_view target_arch);
 
 /// @brief Describes the selected target CPU next to its row.
 ///
@@ -80,4 +86,16 @@ struct MenuCpuPresets
 /// @throws std::runtime_error If the optimization preset is not supported.
 [[nodiscard]] core::OptimizationFlags
 menu_optimization_flags(core::DistroConfig config, const core::CpuPresetCatalog &catalog);
+
+/// @brief Resolves the flags the menu shows for an optimization preset and a given CPU.
+///
+/// @details `config.target_cpu` is replaced by @p cpu's ID; `native` combined with
+/// a CPU gives the flags without it, as in the catalog overload.
+///
+/// @param config Configuration with the optimization preset (and custom flags) to show.
+/// @param cpu Target CPU, or nullptr for the generic processor.
+/// @return Flags as `build` would use them with @p cpu as `[distro].target_cpu`.
+/// @throws std::runtime_error If the optimization preset is not supported.
+[[nodiscard]] core::OptimizationFlags menu_optimization_flags(core::DistroConfig config,
+                                                              const core::CpuPreset *cpu);
 } // namespace alfs::tui

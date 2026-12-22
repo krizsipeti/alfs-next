@@ -352,6 +352,8 @@ add_library(alfs_tui STATIC
     src/tui/KernelOptionList.cpp
     src/tui/ValueSetting.cpp
     src/tui/CpuPresetChoices.cpp
+    src/tui/CpuPresetPicker.cpp
+    src/tui/ConfigMenuCpuPicker.cpp
 )
 target_include_directories(alfs_tui PUBLIC include)
 target_link_libraries(alfs_tui

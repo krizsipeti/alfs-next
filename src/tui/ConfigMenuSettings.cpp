@@ -472,25 +472,18 @@ bool ConfigMenu::Session::custom_optimization_selected() const
 
 /// @brief Creates the Target CPU, Target architecture, and CPU preset files rows.
 ///
-/// @details The CPU list and the architectures follow the presets loaded from the
-/// shipped directory and the edited preset paths; a CPU narrows the architectures to
-/// those it runs.
+/// @details The Target CPU row opens the grouped picker (make_target_cpu_row()); the
+/// presets come from the shipped directory and the edited preset paths, and a CPU
+/// narrows the architectures to those it runs.
 ///
 /// @throws None.
 void ConfigMenu::Session::build_target_cpu_controls()
 {
-    target_cpu_row_ = make_value_setting(
-        {.label = "Target CPU",
-         .title = "SELECT TARGET CPU",
-         .value = &target_cpu_,
-         .empty_text = "generic",
-         .empty_description = "The generic processor of the target architecture",
-         .choices_source = [this] { return cpu_preset_choices(cpu_presets_.catalog); },
-         .allow_custom = false,
-         .hint = "CPU preset (docs/cpu-presets.md).",
-         .on_change = [this] { apply_target_cpu(); },
-         .status = [this]
-         { return target_cpu_status(cpu_presets_.catalog, target_cpu_, target_arch_); }});
+    target_cpu_row_ = make_target_cpu_row();
+    InputOption filter_option = mc_input_option();
+    filter_option.multiline = false;
+    cpu_picker_filter_input_ =
+        Input(&cpu_picker_filter_, "ID, name, vendor, family, march, or year", filter_option);
     architecture_row_ = make_value_setting(
         {.label = "Target architecture",
          .title = "SELECT TARGET ARCHITECTURE",
@@ -528,9 +521,7 @@ void ConfigMenu::Session::build_target_cpu_controls()
 ///         the presets the menu lists).
 void ConfigMenu::Session::apply_target_cpu()
 {
-    const core::CpuPreset *cpu = cpu_presets_.catalog.find(target_cpu_);
-    if (cpu != nullptr && !cpu->supports_arch(target_arch_))
-        target_arch_ = cpu->archs.front();
+    target_arch_ = arch_for_cpu(cpu_presets_.catalog.find(target_cpu_), target_arch_);
     apply_optimization_preset();
 }
 

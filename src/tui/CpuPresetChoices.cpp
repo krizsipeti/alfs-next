@@ -1,6 +1,8 @@
 #include "alfs/tui/CpuPresetChoices.hpp"
 
+#include <algorithm>
 #include <exception>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -25,23 +27,39 @@ std::string describe_arch(std::string_view arch)
     return std::string(arch);
 }
 
-/// @brief Joins texts with a separator, leaving out empty ones.
-/// @param parts Texts in order.
-/// @param separator Text put between two parts.
-/// @return The joined text.
+/// @brief Lists the user presets of a catalog that replace a shipped preset of the same ID.
+///
+/// @details The catalog keeps only the replacing preset, so the shipped presets are read
+/// again on their own; when that fails (it succeeded a moment ago), none is marked.
+///
+/// @param catalog Shipped and user presets.
+/// @return IDs of the replacing user presets.
 /// @throws None.
-std::string join_parts(const std::vector<std::string> &parts, std::string_view separator)
+std::set<std::string> replaced_shipped_ids(const core::CpuPresetCatalog &catalog)
 {
-    std::string joined;
-    for (const std::string &part : parts)
+    std::set<std::string> replaced;
+    const bool has_user_presets =
+        std::ranges::any_of(catalog.presets(), [](const core::CpuPreset &preset)
+                            { return preset.origin == core::CpuPresetOrigin::User; });
+    if (!has_user_presets)
+        return replaced;
+    core::CpuPresetCatalog shipped;
+    try
     {
-        if (part.empty())
-            continue;
-        if (!joined.empty())
-            joined += separator;
-        joined += part;
+        shipped = core::load_cpu_presets(core::DistroConfig{});
     }
-    return joined;
+    catch (const std::exception &)
+    {
+        return replaced;
+    }
+    for (const core::CpuPreset &preset : catalog.presets())
+    {
+        const core::CpuPreset *original = shipped.find(preset.id);
+        if (preset.origin == core::CpuPresetOrigin::User && original != nullptr &&
+            original->origin == core::CpuPresetOrigin::Builtin)
+            replaced.insert(preset.id);
+    }
+    return replaced;
 }
 } // namespace
 
@@ -53,6 +71,7 @@ MenuCpuPresets load_menu_cpu_presets(const std::vector<std::string> &paths)
     try
     {
         presets.catalog = core::load_cpu_presets(config);
+        presets.replaced_ids = replaced_shipped_ids(presets.catalog);
         return presets;
     }
     catch (const std::exception &error)
@@ -71,27 +90,6 @@ MenuCpuPresets load_menu_cpu_presets(const std::vector<std::string> &paths)
     return presets;
 }
 
-std::vector<ValueChoice> cpu_preset_choices(const core::CpuPresetCatalog &catalog)
-{
-    std::vector<ValueChoice> choices;
-    choices.reserve(catalog.presets().size());
-    for (const core::CpuPreset &preset : catalog.presets())
-    {
-        const std::string year = preset.year > 0 ? std::to_string(preset.year) : std::string();
-        std::string archs;
-        for (const std::string &arch : preset.archs)
-            archs += (archs.empty() ? "" : "/") + arch;
-        const std::string origin =
-            preset.origin == core::CpuPresetOrigin::User ? "user" : std::string();
-        choices.push_back(
-            {preset.id,
-             join_parts({preset.name, join_parts({preset.vendor, preset.family, year}, " "), archs,
-                         origin},
-                        " · ")});
-    }
-    return choices;
-}
-
 std::vector<ValueChoice> target_arch_choices(const core::CpuPreset *cpu)
 {
     const std::vector<std::string> archs =
@@ -101,6 +99,13 @@ std::vector<ValueChoice> target_arch_choices(const core::CpuPreset *cpu)
     for (const std::string &arch : archs)
         choices.push_back({arch, describe_arch(arch)});
     return choices;
+}
+
+std::string arch_for_cpu(const core::CpuPreset *cpu, std::string_view target_arch)
+{
+    if (cpu == nullptr || cpu->supports_arch(target_arch))
+        return std::string(target_arch);
+    return cpu->archs.front();
 }
 
 std::string target_cpu_status(const core::CpuPresetCatalog &catalog, std::string_view target_cpu,
@@ -137,11 +142,15 @@ core::OptimizationFlags menu_optimization_flags(core::DistroConfig config,
 {
     const core::CpuPreset *cpu =
         config.target_cpu.empty() ? nullptr : catalog.find(config.target_cpu);
-    if (cpu == nullptr || config.optimize_preset == "native")
-    {
-        config.target_cpu.clear();
+    return menu_optimization_flags(std::move(config), cpu);
+}
+
+core::OptimizationFlags menu_optimization_flags(core::DistroConfig config,
+                                                const core::CpuPreset *cpu)
+{
+    if (config.optimize_preset == "native")
         cpu = nullptr;
-    }
+    config.target_cpu = cpu == nullptr ? std::string() : cpu->id;
     return config.effective_optimization_flags(cpu);
 }
 } // namespace alfs::tui

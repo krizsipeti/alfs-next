@@ -3,8 +3,11 @@
 A CPU preset describes a processor a system can be built for: the target
 architectures it runs and the compiler settings that suit it. Select one with
 `[distro].target_cpu` in `distro.toml`, or in the menu under Settings ->
-Profile & Books -> Target CPU. Without a target CPU, the system is built for
-the generic processor of `target_arch`, as before.
+Profile & Books -> Target CPU, whose picker groups the presets by vendor and
+family, filters them as you type, and shows each one's flags, its extensions,
+and whether this host has them ([Target CPU picker](menu.md#target-cpu-picker)).
+Without a target CPU, the system is built for the generic processor of
+`target_arch`, as before.
 
 ## What a target CPU changes
 
@@ -48,8 +51,10 @@ a target CPU keeps the books' commands unchanged.
 
 - **Target architecture and profile:** `target_arch` is `x86_64`, `i686`, or
   `i586`. MLFS is an x86_64 multilib book, so a 32-bit target needs a profile
-  on the LFS base (`lfs`, `blfs-lfs`, or `slfs-lfs`); `plan` and the menu
-  refuse the MLFS profiles with one.
+  on the LFS base (`lfs`, `blfs-lfs`, or `slfs-lfs`); `plan` refuses the MLFS
+  profiles with one, and the menu says why under its Target architecture row
+  as soon as the CPU, the architecture, or the base system makes the pair
+  invalid, and refuses to save it.
 - **Machine name on the build host:** the Chapter 4 to 6 commands run on the
   build host, whose `uname -m` reports `x86_64`. For a 32-bit target,
   `$(uname -m)` and `` `uname -m` `` in them become the target architecture:
@@ -259,7 +264,9 @@ its model is not named.
 directory contributes its `*.toml` files in name order. Relative paths start
 at the working directory, like `[books].custom_file`. The menu edits the list
 under Settings -> Profile & Books -> CPU preset files and shows your presets
-in the Target CPU list, marked `user`.
+in the Target CPU picker in their vendor and family groups, marked with their
+file (`user: my-cpus.toml`), and one with the ID of a shipped preset also with
+`replaces shipped`.
 
 A preset of yours with the ID of a shipped one replaces it (with a warning);
 an ID defined twice among the shipped files or among yours is an error. When

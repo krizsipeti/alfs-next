@@ -493,6 +493,7 @@ void ConfigMenu::Session::build_layout()
                              Maybe(selection_modal_events_, &show_selection_modal_),
                              Maybe(text_modal_input_, &show_text_modal_),
                              Maybe(revision_filter_input_, &show_revision_list_),
+                             Maybe(cpu_picker_filter_input_, &show_cpu_picker_),
                              Container::Horizontal({btn_save_, btn_quit_})});
 }
 

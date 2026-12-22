@@ -56,6 +56,10 @@ Element ConfigMenu::Session::render()
     {
         return render_revision_list(std::move(base_ui));
     }
+    if (show_cpu_picker_)
+    {
+        return render_cpu_picker(std::move(base_ui));
+    }
     if (!show_symbol_info_)
     {
         return base_ui;
@@ -354,7 +358,7 @@ bool ConfigMenu::Session::handle_event(const Event &event)
         notice_.clear();
     }
     if (show_quit_confirm_ || show_selection_modal_ || show_text_modal_ || show_revision_list_ ||
-        show_search_modal_ || show_symbol_info_)
+        show_cpu_picker_ || show_search_modal_ || show_symbol_info_)
     {
         return handle_dialog_event(event);
     }
@@ -466,6 +470,10 @@ bool ConfigMenu::Session::handle_dialog_event(const Event &event)
     if (show_revision_list_)
     {
         return handle_revision_list(event);
+    }
+    if (show_cpu_picker_)
+    {
+        return handle_cpu_picker(event);
     }
     if (show_search_modal_)
     {

@@ -100,6 +100,10 @@ add_executable(test_value_setting test_value_setting.cpp)
 target_link_libraries(test_value_setting PRIVATE alfs_tui)
 add_test(NAME TuiValueSettingTest COMMAND test_value_setting)
 
+add_executable(test_cpu_preset_picker test_cpu_preset_picker.cpp)
+target_link_libraries(test_cpu_preset_picker PRIVATE alfs_tui)
+add_test(NAME TuiCpuPresetPickerTest COMMAND test_cpu_preset_picker)
+
 add_executable(test_manifest test_manifest.cpp)
 target_link_libraries(test_manifest PRIVATE alfs_runner)
 target_compile_definitions(test_manifest PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")

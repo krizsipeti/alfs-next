@@ -171,12 +171,7 @@ void test_cpu_preset_choices()
     const core::CpuPreset *northwood = presets.catalog.find("my-northwood");
     require(northwood != nullptr && presets.catalog.find("x86-64-v3") != nullptr,
             "the menu offers the shipped and the user's presets");
-    const std::vector<ValueChoice> choices = cpu_preset_choices(presets.catalog);
-    require(choices.size() == presets.catalog.presets().size(), "one choice per preset");
-    require(choices.back().value == "my-northwood" &&
-                choices.back().description ==
-                    "Pentium 4 (Northwood) · Intel NetBurst 2002 · i686 · user",
-            "a user preset is described and marked: " + choices.back().description);
+    require(presets.replaced_ids.empty(), "a user preset with a new ID replaces nothing");
 
     const MenuCpuPresets broken = load_menu_cpu_presets({(directory / "missing").string()});
     require(broken.error.find("is not a file or directory") != std::string::npos &&

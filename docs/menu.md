@@ -263,3 +263,55 @@ together, but not while a build, `add`, or `remove` changes the rootfs. A
 cannot modify the same target concurrently.
 
 The menu also edits the base profile, distribution name, target architecture,
+
+## Target CPU picker
+
+Settings -> Profile & Books -> Target CPU opens a picker of the
+[CPU presets](cpu-presets.md). Its first row, `(generic)`, clears
+`[distro].target_cpu`: the target architecture's generic processor, with no
+CPU-specific flags. The presets follow, grouped by vendor and family: the
+Generic group (the x86-64 psABI levels and the generic 32-bit processors)
+first, the other vendors by name, and presets whose file names no vendor or
+family last, under `(no vendor)` and `(no family)`. Families are ordered by
+the year of their first model and models by year (a preset without a year
+comes last in its family); vendor and family names group regardless of case.
+Each heading counts its presets, and each model row shows its year, its name,
+and the architectures it runs (`x86_64/i686`). Presets from
+`[distro].cpu_preset_paths` are marked with their file (`user: my-cpus.toml`),
+one that replaces a shipped preset with the same ID also with
+`replaces shipped`, and the current target CPU with `[current]`.
+
+Typing filters the list: every word must occur, ignoring case, in a preset's
+ID, name, vendor, family, `march`, or year (`netburst 2004`, `znver`,
+`intel p6`), and `Backspace` edits the filter. The status line counts the
+matches and the presets read from your files. `Up`/`Down`, `PgUp`/`PgDn`
+(ten presets), `Home`/`End`, and the mouse wheel move the highlight over the
+presets, skipping the headings, and it stays on its preset while the filter
+changes as long as that preset matches. `Enter` stores the highlighted preset,
+`Esc` cancels; the dialog keeps every other key, so `F10` does not save while
+it is open.
+
+The details of the highlighted preset show its ID, vendor, family, and year;
+the architectures it runs, the preferred one first, and what happens to the
+Target architecture row (`stays x86_64`, or `becomes i686 (now x86_64)` when
+the CPU does not run the current one); its GCC flags (`-march`, `-mtune`,
+extra flags) and its LLVM CPU when that differs from `-march`; the
+optimization preset of the Build & Optimization page with the `CFLAGS` and
+`RUSTFLAGS` it results in for this CPU, computed as `plan` computes them, and
+the Build page's note on them (`none` keeps the book's flags, `custom` uses its
+own, and `native` gets a warning, because saving refuses it together with a
+target CPU); its `isa` extensions and whether this host's
+processor has them (from `/proc/cpuinfo`; for a preset whose extensions the
+host lacks, the details say that a build on this host would fail, because a
+build runs the programs it compiles, and `build` and `add` refuse it); and the
+file it comes from. From 102 columns the details stand beside the list; on a
+narrower terminal they stand below it, taking the rows a short filtered list
+leaves, and `Tab` shows them over the whole dialog.
+
+Picking a CPU that does not run the current architecture switches the Target
+architecture row to the CPU's preferred one, and the optimization flags
+follow the new CPU. When the architecture does not fit the profile's base
+book (a 32-bit architecture with an MLFS-based profile), a warning under the
+Target architecture row says why as soon as the CPU, the architecture, or the
+base system makes the pair invalid, and saving refuses it until one of them
+changes.

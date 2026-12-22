@@ -1,6 +1,9 @@
+#include "alfs/core/ArchRules.hpp"
+
 #include <ftxui/component/component.hpp>
 #include <ftxui/dom/elements.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -27,13 +30,22 @@ Element heading(std::string_view title)
     return text("  *** " + std::string(title) + " ***") | color(Color::Yellow) | bold;
 }
 
-/// @brief Renders a dim explanation line of a settings page.
+/// @brief Columns of a settings page row that are not the note's text: the window and page
+/// borders, the scroll indicator, and the note's indent.
+constexpr int kNoteChromeWidth = 7;
+
+/// @brief Renders a dim explanation line of a settings page, wrapped at the page's width.
+///
+/// @details The page's frame scrolls in both directions, so a paragraph in it would be laid out
+/// on one row as wide as its text and cut off at the page's edge; limiting its width to what the
+/// terminal leaves for the page makes a long note wrap, indented under its first row.
 /// @param line Text.
 /// @return Note row.
 /// @throws None.
 Element note(std::string_view line)
 {
-    return paragraph("  " + std::string(line)) | dim;
+    const int width = std::max(20, Terminal::Size().dimx - kNoteChromeWidth);
+    return hbox({text("  "), paragraph(std::string(line)) | size(WIDTH, LESS_THAN, width)}) | dim;
 }
 
 /// @brief Terminal height from which a page made with `fill_height` lays out its rows in the
@@ -159,6 +171,12 @@ Component ConfigMenu::Session::make_profile_page()
             rows.push_back(heading("Target & Custom Recipes"));
             rows.push_back(target_cpu_row_->Render());
             rows.push_back(architecture_row_->Render());
+            // Shown as soon as the CPU, the architecture, or the base system makes the pair
+            // invalid, not only when saving refuses it.
+            if (const std::string problem =
+                    core::target_arch_problem(edited_profile(), target_arch_);
+                !problem.empty())
+                rows.push_back(note("⚠ " + problem) | color(Color::Yellow));
             rows.push_back(cpu_preset_paths_row_->Render());
             if (!cpu_presets_.error.empty())
                 rows.push_back(note("CPU preset files not read: " + cpu_presets_.error) |

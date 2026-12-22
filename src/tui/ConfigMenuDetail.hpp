@@ -4,6 +4,7 @@
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/tui/CpuPresetChoices.hpp"
+#include "alfs/tui/CpuPresetPicker.hpp"
 #include "alfs/tui/FirmwarePicker.hpp"
 #include "alfs/tui/KernelOptionList.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
@@ -334,6 +335,17 @@ private:
     void build_target_cpu_controls();
     void apply_target_cpu();
     void reload_cpu_presets();
+
+    // Target CPU picker (ConfigMenuCpuPicker.cpp).
+    ftxui::Component make_target_cpu_row();
+    void open_cpu_picker(const ftxui::Component &trigger);
+    void apply_cpu_pick();
+    void close_cpu_picker();
+    bool handle_cpu_picker(const ftxui::Event &event);
+    bool move_cpu_picker(const ftxui::Event &event);
+    [[nodiscard]] CpuDetailContext cpu_detail_context() const;
+    ftxui::Element render_cpu_picker(ftxui::Element base_ui);
+    ftxui::Element render_cpu_picker_status() const;
     void build_settings_back_menus();
     void build_image_controls();
     void build_placeholder_controls();
@@ -477,6 +489,7 @@ private:
     bool validate_build_settings(std::uint64_t &esp_size_mb);
     bool validate_selection_settings(int &jobs);
     bool validate_target_cpu();
+    [[nodiscard]] std::string edited_profile() const;
     bool validate_system_settings(detail::ParsedNumbers &numbers);
     void apply_settings(const detail::ParsedNumbers &numbers);
     void apply_system_settings(const detail::ParsedNumbers &numbers);
@@ -751,6 +764,20 @@ private:
     ftxui::Component custom_file_row_;
     ftxui::Component blfs_overlay_row_;
     std::array<ftxui::Component, 5> book_revision_rows_;
+
+    // Target CPU picker state (ConfigMenuCpuPicker.cpp).
+    /// @brief The open picker; empty while it is closed.
+    std::optional<CpuPresetPicker> cpu_picker_;
+    bool show_cpu_picker_ = false;
+    /// @brief Whether the details fill the dialog (`Tab` when they stand below the list).
+    bool cpu_picker_details_only_ = false;
+    /// @brief Search text the filter field edits.
+    std::string cpu_picker_filter_;
+    ftxui::Component cpu_picker_filter_input_;
+    /// @brief Row that gets the focus back when the picker closes.
+    ftxui::Component cpu_picker_trigger_;
+    /// @brief Instruction-set flags of this host's processor, read when the picker first opens.
+    std::optional<std::set<std::string>> host_cpu_flags_;
 
     // Book revision picker state.
     /// @brief Book (LFS, MLFS, BLFS, GLFS, SLFS order) whose picker is open.
