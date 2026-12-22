@@ -335,12 +335,15 @@ add_library(alfs_runner STATIC
     src/runner/BuildMonitor.cpp
     src/runner/DetachedProcess.cpp
     src/runner/PackageManifest.cpp
+    src/runner/PackageManifestStore.cpp
+    src/runner/PackageManifestUninstall.cpp
     src/runner/InstalledDatabase.cpp
     src/runner/PackageUpgrades.cpp
     src/runner/PackageRegistration.cpp
     src/runner/PackageRemoval.cpp
     src/runner/TargetSystem.cpp
     src/runner/OverlayTracking.cpp
+    src/runner/OverlayTrackingMerge.cpp
     src/runner/PendingFile.cpp
     src/runner/HostTools.cpp
     src/runner/HostResources.cpp
@@ -363,6 +366,7 @@ add_library(alfs_runner STATIC
     src/runner/ImageBuilderRootfs.cpp
     src/runner/FirmwareRefs.cpp
     src/runner/KernelFirmware.cpp
+    src/runner/KernelFirmwareStaging.cpp
     src/runner/BuildTreeKeeper.cpp
     src/runner/Executor.cpp
     src/runner/ExecutorArtifacts.cpp
