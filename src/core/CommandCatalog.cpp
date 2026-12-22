@@ -346,6 +346,12 @@ CommandSpec make_build_spec()
     const OptionSpec package_format = configured_option(
         "package-format", OptionType::Choice, {"none", "tar.zst", "deb", "pacman"},
         kPackageFormatKey, "Binary package format (none, tar.zst, deb, pacman)");
+    OptionSpec accept_system_config = flag_option(
+        "accept-system-config",
+        "With --resume: record changed system configuration as reconciled after updating the "
+        "target's /etc by hand",
+        true);
+    accept_system_config.needs = {"resume"};
     std::vector<OptionSpec> advanced = {
         config_option("Optional build configuration for default options"),
         cache_dir_option("Directory caching downloaded source archives (overrides "
@@ -375,7 +381,8 @@ CommandSpec make_build_spec()
         package_dir_option(),
         flag_option("dry-run", "Print commands without executing", true),
         flag_option("no-cascade", "Do not rebuild dependent packages when a dependency changes",
-                    true)};
+                    true),
+        accept_system_config};
     std::vector<OptionSpec> adaptive = adaptive_jobs_options();
     const std::vector<OptionSpec> tree = build_tree_options();
     adaptive.insert(adaptive.end(), tree.begin(), tree.end());

@@ -85,6 +85,13 @@ struct BuildOptions
     /// @brief Streams captured package command output to the terminal.
     bool verbose = false;
     bool resume = false;
+    /// @brief Records changed system configuration inputs as reconciled when resuming.
+    ///
+    /// A resumed build whose Chapters 9-10 files were written from other inputs stops until the
+    /// operator has updated the target's /etc by hand; with this flag
+    /// (`--accept-system-config`) it stores the current inputs in the checkpoint instead and
+    /// goes on, rewriting no file.
+    bool accept_system_config = false;
     bool cascade_rebuild = true;
     /// @brief Removes obsolete .la files after successful chroot-context packages.
     bool del_la_files = false;

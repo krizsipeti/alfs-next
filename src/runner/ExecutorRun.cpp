@@ -320,8 +320,7 @@ Executor::PlanRun::PlanRun(Executor &executor, const core::BuildPlan &plan)
         progress_ =
             load_build_checkpoint(checkpoint_path_, opts_.rootfs_dir, opts_.sources_dir, plan_);
         if (progress_.system_config_completed)
-            require_current_system_configuration(progress_.system_config_inputs,
-                                                 system_configuration_inputs(plan_));
+            accept_or_require_system_configuration();
     }
     if (opts_.skip_setup)
     {

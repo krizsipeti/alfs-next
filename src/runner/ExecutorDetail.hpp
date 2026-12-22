@@ -395,6 +395,15 @@ private:
     NodeOutcome build_node(const std::string &node_id);
     bool prepare_chroot_stage();
     void prepare_system_configuration();
+    /// @brief Checks that the checkpoint's system configuration matches the plan.
+    ///
+    /// @details With `BuildOptions::accept_system_config`, changed inputs are stored in the
+    /// checkpoint as reconciled (unless a dry run) instead of stopping the build; no file is
+    /// rewritten either way.
+    ///
+    /// @throws std::runtime_error If the inputs changed without the flag, or an input cannot be
+    ///         read or the checkpoint cannot be written.
+    void accept_or_require_system_configuration();
     bool apply_accounts(AccountPass pass);
     bool run_account_script(const std::string &script);
     bool users_pass_before(const core::PackageNode &node);

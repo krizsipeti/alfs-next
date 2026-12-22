@@ -921,9 +921,36 @@ void test_changed_system_configuration(bool change_fstab)
     }
     require(legacy_refused, "Legacy completed configuration requires reconciliation");
 
-    // After manual reconciliation the operator acknowledges exactly the current inputs.
-    after["system_config_inputs"] = alfs::runner::system_configuration_inputs(plan);
-    std::ofstream(checkpoint_path) << after.dump(2);
+    // After manual reconciliation the operator acknowledges exactly the current inputs: with
+    // --accept-system-config, whose dry run records nothing, or by editing the checkpoint.
+    if (change_fstab)
+    {
+        after["system_config_inputs"] = alfs::runner::system_configuration_inputs(plan);
+        std::ofstream(checkpoint_path) << after.dump(2);
+    }
+    else
+    {
+        options.accept_system_config = true;
+        options.dry_run = true;
+        const auto preview = run_build(options, plan);
+        require(preview.first && preview.second.find("[DRY-RUN CONFIG] Would record the changed "
+                                                     "system configuration") != std::string::npos,
+                "A dry run with --accept-system-config previews the acknowledgment");
+        nlohmann::json previewed;
+        std::ifstream(checkpoint_path) >> previewed;
+        require(previewed == after, "A dry run with --accept-system-config records nothing");
+        require_blocked_status();
+        options.dry_run = false;
+        const auto accepted = run_build(options, plan);
+        require(accepted.first &&
+                    accepted.second.find("[CONFIG] Recording the changed system configuration") !=
+                        std::string::npos,
+                "--accept-system-config records the reconciled inputs");
+        options.accept_system_config = false;
+        std::ifstream accepted_target(target);
+        std::getline(accepted_target, text);
+        require(text == "# local edits", "--accept-system-config rewrites no target file");
+    }
     require(run_build(options, plan).first, "Explicitly acknowledged inputs allow resume");
     const auto acknowledged = alfs::runner::inspect_build_status(plan, options);
     require(acknowledged.system_config_completed &&

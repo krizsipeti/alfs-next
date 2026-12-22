@@ -236,7 +236,10 @@ std::vector<OptionSpec> add_advanced_options()
                           "Binary package format (none, tar.zst, deb, pacman)"),
         package_dir_option(),
         flag_option("verbose", "Stream full package command output"),
-        flag_option("no-export", "Do not regenerate the final rootfs archive")};
+        flag_option("no-export", "Do not regenerate the final rootfs archive"),
+        flag_option("accept-system-config",
+                    "Record changed system configuration as reconciled after updating the "
+                    "target's /etc by hand")};
     const std::vector<OptionSpec> adaptive = adaptive_jobs_options();
     options.insert(options.end(), adaptive.begin(), adaptive.end());
     const std::vector<OptionSpec> tree = build_tree_options();

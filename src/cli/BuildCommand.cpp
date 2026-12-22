@@ -54,6 +54,7 @@ void apply_command_line(BuildCommandOptions &options)
     build.offline = values.flag("offline");
     build.verbose = values.flag("verbose");
     build.resume = values.flag("resume");
+    build.accept_system_config = values.flag("accept-system-config");
     build.cascade_rebuild = !values.flag("no-cascade");
     if (values.given("cache-dir"))
     {

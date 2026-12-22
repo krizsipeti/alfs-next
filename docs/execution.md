@@ -691,12 +691,14 @@ Completed legacy checkpoints without an input snapshot also require review.
 
 When refused, manually reconcile the target `/etc` files with the regenerated
 plan, preserving intentional local edits. The error prints the current input
-snapshot. After reconciliation, explicitly acknowledge it by replacing the
-`system_config_inputs` value in the build's `logs/build-state.json` with that JSON.
-Keep `system_config_completed` true: clearing it would rerun setup, including the
-explicit fstab installation. This acknowledgment does not write target files;
-it records that the operator has reconciled them. Further input changes require
-another review. Missing or unreadable external inputs are errors, not cache hits.
+snapshot. After reconciliation, acknowledge it by resuming with
+`--accept-system-config` (`build --resume` or `add`), which stores the current
+snapshot as `system_config_inputs` in the build's `logs/build-state.json` and
+goes on; its dry run only says it would. Do not clear `system_config_completed`
+instead: that would rerun setup, including the explicit fstab installation. This
+acknowledgment does not write target files; it records that the operator has
+reconciled them. Further input changes require another review. Missing or
+unreadable external inputs are errors, not cache hits.
 
 `status` uses the same input assessment as resume. Changed inputs and completed
 legacy checkpoints are shown as **blocked: reconciliation required**, not as a

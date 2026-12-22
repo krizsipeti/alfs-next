@@ -98,6 +98,7 @@ AddOptions add_options_of(const core::OptionValues &values)
     build.cache_dir = values.text("cache-dir");
     options.cache_dir_given = values.given("cache-dir");
     build.source_cache_dir = values.text("source-cache-dir");
+    build.accept_system_config = values.flag("accept-system-config");
     options.source_cache_dir_given = values.given("source-cache-dir");
     build.opt_blacklist_path = core::locate_rules_file(values.text("opt-blacklist"));
     options.output_given = values.given("output");

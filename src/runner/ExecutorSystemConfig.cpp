@@ -56,9 +56,8 @@ std::string system_configuration_reconciliation(const nlohmann::json &saved,
         return {};
     return "System configuration inputs changed or are unknown in this legacy checkpoint. "
            "No system configuration files were rewritten. Reconcile the target /etc files "
-           "with the new plan manually, preserving local edits. Then explicitly acknowledge "
-           "the reconciled configuration by setting system_config_inputs in logs/build-state.json "
-           "to the following JSON before resuming (do not clear system_config_completed):\n" +
+           "with the new plan manually, preserving local edits, then resume with "
+           "--accept-system-config to record the reconciled configuration. The new inputs:\n" +
            current.dump(2);
 }
 
@@ -69,6 +68,24 @@ void require_current_system_configuration(const nlohmann::json &saved,
     const std::string reconciliation = system_configuration_reconciliation(saved, current);
     if (!reconciliation.empty())
         throw std::runtime_error(reconciliation);
+}
+
+/// @details See the declaration: changed inputs are recorded only when the
+/// operator passed `--accept-system-config` after reconciling the target.
+void Executor::PlanRun::accept_or_require_system_configuration()
+{
+    nlohmann::json current = system_configuration_inputs(plan_);
+    if (!opts_.accept_system_config || progress_.system_config_inputs == current)
+    {
+        require_current_system_configuration(progress_.system_config_inputs, current);
+        return;
+    }
+    std::cout << (opts_.dry_run ? "[DRY-RUN CONFIG] Would record" : "[CONFIG] Recording")
+              << " the changed system configuration as reconciled (--accept-system-config); "
+                 "no file is rewritten\n";
+    progress_.system_config_inputs = std::move(current);
+    if (!opts_.dry_run)
+        save_progress();
 }
 
 namespace
