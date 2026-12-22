@@ -60,35 +60,87 @@ std::string read_book_file(const std::filesystem::path &path)
     source << input.rdbuf();
     return source.str();
 }
-} // namespace
 
-namespace detail
+/// @brief Returns the menu path of the files a page includes: its own plus its title.
+///
+/// @details A part or chapter adds its title; a page that includes more
+/// than one file adds its title too. A title equal to the last entry is not
+/// repeated.
+///
+/// @param doc The expanded page.
+/// @param menu_path Menu path of the page itself.
+/// @param init_system Init system used to select revision-specific text.
+/// @return Menu path handed to the included files.
+/// @throws std::bad_alloc If the path cannot grow.
+std::vector<std::string> menu_path_for_includes(const pugi::xml_document &doc,
+                                                const std::vector<std::string> &menu_path,
+                                                std::string_view init_system)
 {
-void visit_book_files(const std::filesystem::path &book_root, const EntityResolver &book_entities,
-                      std::string_view init_system, const BookFileVisitor &visitor,
-                      const EntityResolver *book_value_entities,
-                      const std::vector<std::string> &book_value_pages)
-{
-    namespace fs = std::filesystem;
-    // Picks the entities of one file: the book's own for pages kept at book values.
-    const auto entities_for = [&](const std::string &raw_xml) -> const EntityResolver &
+    std::vector<std::string> include_menu_path = menu_path;
+    const std::string_view root_name = doc.document_element().name();
+    if (root_name == "part" || root_name == "chapter")
     {
-        if (book_value_entities != nullptr)
+        std::string title;
+        collect_text_recursive(doc.document_element().child("title"), init_system, title);
+        if (!title.empty() && (include_menu_path.empty() || include_menu_path.back() != title))
+            include_menu_path.push_back(std::move(title));
+    }
+    if (root_name == "sect1")
+    {
+        size_t include_count = 0;
+        for (const pugi::xml_node child : doc.document_element().children("xi:include"))
         {
-            for (const std::string &page : book_value_pages)
-            {
-                if (raw_xml.find("id=\"" + page + "\"") != std::string::npos)
-                    return *book_value_entities;
-            }
+            (void)child;
+            ++include_count;
         }
-        return book_entities;
-    };
-    const fs::path canonical_root = fs::weakly_canonical(book_root);
-    std::set<fs::path> visited;
+        if (include_count > 1)
+        {
+            std::string title;
+            collect_text_recursive(doc.document_element().child("title"), init_system, title);
+            if (!title.empty() && (include_menu_path.empty() || include_menu_path.back() != title))
+                include_menu_path.push_back(std::move(title));
+        }
+    }
+    return include_menu_path;
+}
 
-    std::function<void(const fs::path &, std::vector<std::string>)> visit =
-        [&](const fs::path &path, const std::vector<std::string> &menu_path)
+/// @brief One visit_book_files() call: the book, its entities, and the files visited so far.
+class BookFileWalk
+{
+public:
+    /// @brief Prepares the walk of one book.
+    ///
+    /// @param book_root Book checkout root.
+    /// @param book_entities Entities of the book, the base of every page's own.
+    /// @param init_system Init system used to select revision-specific text.
+    /// @param visitor Receives every page with its entities and expanded text.
+    /// @param book_value_entities Entities kept at the book's values, or null.
+    /// @param book_value_pages Page ids expanded with @p book_value_entities.
+    /// @throws std::filesystem::filesystem_error If the root cannot be made canonical.
+    BookFileWalk(const std::filesystem::path &book_root, const EntityResolver &book_entities,
+                 std::string_view init_system, const BookFileVisitor &visitor,
+                 const EntityResolver *book_value_entities,
+                 const std::vector<std::string> &book_value_pages)
+        : book_entities_(book_entities)
+        , init_system_(init_system)
+        , visitor_(visitor)
+        , book_value_entities_(book_value_entities)
+        , book_value_pages_(book_value_pages)
+        , canonical_root_(std::filesystem::weakly_canonical(book_root))
     {
+    }
+
+    /// @brief Visits a page and, in document order, the pages it includes.
+    ///
+    /// @details A file that is not `.xml`, was visited already, or lies
+    /// outside the book is skipped.
+    ///
+    /// @param path Page to visit.
+    /// @param menu_path Menu path of the page.
+    /// @throws std::runtime_error If a page cannot be opened.
+    void visit(const std::filesystem::path &path, const std::vector<std::string> &menu_path)
+    {
+        namespace fs = std::filesystem;
         std::error_code ec;
         const fs::path canonical = fs::weakly_canonical(path, ec);
         if (path.extension() != ".xml")
@@ -97,10 +149,10 @@ void visit_book_files(const std::filesystem::path &book_root, const EntityResolv
         }
         if (ec || !fs::exists(canonical) || !fs::is_regular_file(canonical))
             throw std::runtime_error("Unable to open book XML file '" + path.string() + "'.");
-        if (!visited.insert(canonical).second)
+        if (!visited_.insert(canonical).second)
             return;
 
-        const fs::path relative = canonical.lexically_relative(canonical_root);
+        const fs::path relative = canonical.lexically_relative(canonical_root_);
         if (relative.empty() || *relative.begin() == "..")
         {
             return;
@@ -109,68 +161,25 @@ void visit_book_files(const std::filesystem::path &book_root, const EntityResolv
         EntityResolver file_entities = entities_for(raw_xml);
         file_entities.load_inline_doctype(raw_xml, canonical.parent_path());
         const std::string expanded_xml = file_entities.expand(raw_xml);
-        visitor(OrderedBookFile{.path = canonical, .menu_path = menu_path, .root = {}},
-                file_entities, expanded_xml);
+        visitor_(OrderedBookFile{.path = canonical, .menu_path = menu_path, .root = {}},
+                 file_entities, expanded_xml);
 
         pugi::xml_document doc;
         if (!doc.load_string(expanded_xml.c_str()))
         {
             return;
         }
-        std::vector<std::string> include_menu_path = menu_path;
-        const std::string_view root_name = doc.document_element().name();
-        if (root_name == "part" || root_name == "chapter")
-        {
-            std::string title;
-            collect_text_recursive(doc.document_element().child("title"), init_system, title);
-            if (!title.empty() && (include_menu_path.empty() || include_menu_path.back() != title))
-                include_menu_path.push_back(std::move(title));
-        }
-        if (root_name == "sect1")
-        {
-            size_t include_count = 0;
-            for (const pugi::xml_node child : doc.document_element().children("xi:include"))
-            {
-                (void)child;
-                ++include_count;
-            }
-            if (include_count > 1)
-            {
-                std::string title;
-                collect_text_recursive(doc.document_element().child("title"), init_system, title);
-                if (!title.empty() &&
-                    (include_menu_path.empty() || include_menu_path.back() != title))
-                    include_menu_path.push_back(std::move(title));
-            }
-        }
-        std::function<void(const pugi::xml_node &)> visit_includes = [&](const pugi::xml_node &node)
-        {
-            for (const pugi::xml_node child : node.children())
-            {
-                if (std::string_view(child.name()) == "xi:include")
-                {
-                    const std::string href = child.attribute("href").as_string();
-                    const std::string_view xpointer = child.attribute("xpointer").as_string();
-                    if (!href.empty() && xpointer.empty() && href.find("://") == std::string::npos)
-                    {
-                        visit(canonical.parent_path() / href, include_menu_path);
-                    }
-                }
-                else
-                {
-                    visit_includes(child);
-                }
-            }
-        };
-        visit_includes(doc);
-    };
-
-    if (fs::exists(book_root / "index.xml"))
-    {
-        visit(book_root / "index.xml", {});
+        const std::vector<std::string> include_menu_path =
+            menu_path_for_includes(doc, menu_path, init_system_);
+        visit_includes(doc, canonical, include_menu_path);
     }
-    else
+
+    /// @brief Visits every `.xml` file below the root in path order (a book without index.xml).
+    /// @param book_root Book checkout root.
+    /// @throws std::runtime_error If a file cannot be opened.
+    void visit_sorted_files(const std::filesystem::path &book_root) const
     {
+        namespace fs = std::filesystem;
         std::vector<OrderedBookFile> files;
         for (const auto &entry : fs::recursive_directory_iterator(book_root))
         {
@@ -187,8 +196,81 @@ void visit_book_files(const std::filesystem::path &book_root, const EntityResolv
             const std::string raw_xml = read_book_file(file.path);
             EntityResolver file_entities = entities_for(raw_xml);
             file_entities.load_inline_doctype(raw_xml, file.path.parent_path());
-            visitor(file, file_entities, file_entities.expand(raw_xml));
+            visitor_(file, file_entities, file_entities.expand(raw_xml));
         }
+    }
+
+private:
+    /// @brief Picks the entities of one file: the book's own for pages kept at book values.
+    /// @param raw_xml Unexpanded page text.
+    /// @return The entities the page is expanded with.
+    /// @throws std::bad_alloc If a search string cannot be built.
+    [[nodiscard]] const EntityResolver &entities_for(const std::string &raw_xml) const
+    {
+        if (book_value_entities_ != nullptr)
+        {
+            for (const std::string &page : book_value_pages_)
+            {
+                if (raw_xml.find("id=\"" + page + "\"") != std::string::npos)
+                    return *book_value_entities_;
+            }
+        }
+        return book_entities_;
+    }
+
+    /// @brief Visits the files a page includes (`xi:include` without `xpointer`), depth first.
+    /// @param node Element whose descendants are searched.
+    /// @param canonical The including page; relative `href`s start at its directory.
+    /// @param include_menu_path Menu path of the included files.
+    /// @throws std::runtime_error If an included page cannot be opened.
+    void visit_includes(const pugi::xml_node &node, const std::filesystem::path &canonical,
+                        const std::vector<std::string> &include_menu_path)
+    {
+        for (const pugi::xml_node child : node.children())
+        {
+            if (std::string_view(child.name()) == "xi:include")
+            {
+                const std::string href = child.attribute("href").as_string();
+                const std::string_view xpointer = child.attribute("xpointer").as_string();
+                if (!href.empty() && xpointer.empty() && href.find("://") == std::string::npos)
+                {
+                    visit(canonical.parent_path() / href, include_menu_path);
+                }
+            }
+            else
+            {
+                visit_includes(child, canonical, include_menu_path);
+            }
+        }
+    }
+
+    const EntityResolver &book_entities_;
+    std::string_view init_system_;
+    const BookFileVisitor &visitor_;
+    const EntityResolver *book_value_entities_;
+    const std::vector<std::string> &book_value_pages_;
+    std::filesystem::path canonical_root_;
+    std::set<std::filesystem::path> visited_;
+};
+} // namespace
+
+namespace detail
+{
+void visit_book_files(const std::filesystem::path &book_root, const EntityResolver &book_entities,
+                      std::string_view init_system, const BookFileVisitor &visitor,
+                      const EntityResolver *book_value_entities,
+                      const std::vector<std::string> &book_value_pages)
+{
+    namespace fs = std::filesystem;
+    BookFileWalk walk(book_root, book_entities, init_system, visitor, book_value_entities,
+                      book_value_pages);
+    if (fs::exists(book_root / "index.xml"))
+    {
+        walk.visit(book_root / "index.xml", {});
+    }
+    else
+    {
+        walk.visit_sorted_files(book_root);
     }
 }
 } // namespace detail
