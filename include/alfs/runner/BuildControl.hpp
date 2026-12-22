@@ -2,6 +2,8 @@
 
 #include <filesystem>
 #include <optional>
+#include <string_view>
+#include <vector>
 
 #include <sys/types.h>
 
@@ -52,5 +54,33 @@ void reset_build_control() noexcept;
 ///         name it), or nothing when no writer holds the lock or there is no rootfs.
 /// @throws None.
 [[nodiscard]] std::optional<pid_t> target_lock_holder(const std::filesystem::path &rootfs);
+
+/// @brief Finds the device of a mount in `/proc/self/mountinfo` text.
+///
+/// @details `/proc/locks` names a locked file by the device of its file system's superblock,
+/// which `stat()` does not report on btrfs: there each subvolume has a device of its own.
+/// mountinfo lists the superblock's device (third field, decimal `major:minor`) per mount ID
+/// (first field). Used by target_lock_holder(); pure, so tests feed it text.
+/// @param mountinfo Text of `/proc/self/mountinfo`.
+/// @param mount_id Mount ID, as the `mnt_id:` line of `/proc/self/fdinfo/<fd>` gives it.
+/// @return The device, or no value when no well-formed line has that ID.
+/// @throws None.
+[[nodiscard]] std::optional<dev_t> mount_device(std::string_view mountinfo,
+                                                std::string_view mount_id) noexcept;
+
+/// @brief Finds the holder of an exclusive `flock` in `/proc/locks` text.
+///
+/// @details Lines look like `3: FLOCK  ADVISORY  WRITE 1234 08:02:131 0 EOF` (major and minor
+/// device numbers in hex, the inode in decimal); a waiting request has `->` after the number and
+/// does not count, nor do POSIX locks and shared ones. Used by target_lock_holder(); pure, so
+/// tests feed it text.
+/// @param locks Text of `/proc/locks`.
+/// @param devices Devices the locked file may be listed with: its `stat()` device and its
+///        superblock's (mount_device()).
+/// @param inode Inode of the locked file.
+/// @return Holder's process ID, or 0 when none is listed.
+/// @throws None.
+[[nodiscard]] pid_t flock_holder(std::string_view locks, const std::vector<dev_t> &devices,
+                                 ino_t inode) noexcept;
 
 } // namespace alfs::runner

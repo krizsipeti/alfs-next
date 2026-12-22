@@ -11,10 +11,13 @@
 #include <cstddef>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -101,29 +104,56 @@ void reset_build_control() noexcept
     stop_after_package_flag = 0;
 }
 
-namespace
-{
-/// @brief Finds the process holding an exclusive `flock` on a file through `/proc/locks`.
-///
-/// @details Lines look like `3: FLOCK  ADVISORY  WRITE 1234 08:02:131 0 EOF`
-/// (major and minor device numbers in hex, the inode in decimal); a waiting
-/// request has `->` after the number and is skipped.
-/// @param device Device of the locked file.
-/// @param inode Inode of the locked file.
-/// @return Holder's process ID, or 0 when it is not listed.
-/// @throws None.
-pid_t flock_holder(dev_t device, ino_t inode) noexcept
+std::optional<dev_t> mount_device(std::string_view mountinfo, std::string_view mount_id) noexcept
 {
     try
     {
-        std::ifstream locks("/proc/locks");
-        std::array<char, 64> wanted{};
-        const int length =
-            std::snprintf(wanted.data(), wanted.size(), "%02x:%02x:%llu", ::major(device),
-                          ::minor(device), static_cast<unsigned long long>(inode));
-        const std::string_view file(wanted.data(), static_cast<std::size_t>(std::max(length, 0)));
-        std::string line;
-        while (std::getline(locks, line))
+        std::istringstream lines{std::string(mountinfo)};
+        for (std::string line; std::getline(lines, line);)
+        {
+            std::istringstream fields(line);
+            std::string id;
+            std::string parent;
+            std::string device;
+            fields >> id >> parent >> device;
+            const std::size_t colon = device.find(':');
+            if (id != mount_id || colon == std::string::npos)
+                continue;
+            unsigned int major_number = 0;
+            unsigned int minor_number = 0;
+            const char *separator = device.data() + colon;
+            const char *end = device.data() + device.size();
+            const auto major_read = std::from_chars(device.data(), separator, major_number);
+            const auto minor_read = std::from_chars(separator + 1, end, minor_number);
+            if (major_read.ec == std::errc{} && major_read.ptr == separator &&
+                minor_read.ec == std::errc{} && minor_read.ptr == end)
+                return ::makedev(major_number, minor_number);
+        }
+    }
+    catch (...)
+    {
+        // Out of memory only loses the device.
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+pid_t flock_holder(std::string_view locks, const std::vector<dev_t> &devices, ino_t inode) noexcept
+{
+    try
+    {
+        std::vector<std::string> wanted;
+        for (const dev_t device : devices)
+        {
+            std::array<char, 64> text{};
+            const int length =
+                std::snprintf(text.data(), text.size(), "%02x:%02x:%llu", ::major(device),
+                              ::minor(device), static_cast<unsigned long long>(inode));
+            if (length > 0 && static_cast<std::size_t>(length) < text.size())
+                wanted.emplace_back(text.data(), static_cast<std::size_t>(length));
+        }
+        std::istringstream lines{std::string(locks)};
+        for (std::string line; std::getline(lines, line);)
         {
             std::istringstream fields(line);
             std::string number;
@@ -136,7 +166,7 @@ pid_t flock_holder(dev_t device, ino_t inode) noexcept
             if (kind != "FLOCK")
                 continue;
             fields >> advisory >> access >> pid_text >> id;
-            if (access != "WRITE" || id != file)
+            if (access != "WRITE" || std::ranges::find(wanted, id) == wanted.end())
                 continue;
             pid_t pid = 0;
             if (std::from_chars(pid_text.data(), pid_text.data() + pid_text.size(), pid).ec ==
@@ -146,10 +176,72 @@ pid_t flock_holder(dev_t device, ino_t inode) noexcept
     }
     catch (...)
     {
-        // An unreadable /proc/locks only loses the process ID.
+        // Out of memory only loses the process ID.
         return 0;
     }
     return 0;
+}
+
+namespace
+{
+/// @brief Reads a whole file of /proc, whose size `stat()` does not report.
+/// @param path File to read.
+/// @return Its text, empty when it cannot be read.
+/// @throws std::bad_alloc If memory runs out.
+std::string read_proc_text(const std::string &path)
+{
+    std::ifstream stream(path);
+    return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+}
+
+/// @brief Finds the superblock device that `/proc/locks` names for a file opened by descriptor.
+/// @details The descriptor's mount ID comes from `/proc/self/fdinfo`, the device from
+/// mount_device().
+/// @param descriptor Open descriptor.
+/// @return The device, or no value when either file cannot be read.
+/// @throws None.
+std::optional<dev_t> superblock_device(int descriptor) noexcept
+{
+    try
+    {
+        constexpr std::string_view kMountId = "mnt_id:";
+        std::istringstream fdinfo(
+            read_proc_text("/proc/self/fdinfo/" + std::to_string(descriptor)));
+        for (std::string line; std::getline(fdinfo, line);)
+        {
+            if (!line.starts_with(kMountId))
+                continue;
+            std::string mount_id;
+            std::istringstream(line.substr(kMountId.size())) >> mount_id;
+            return mount_device(read_proc_text("/proc/self/mountinfo"), mount_id);
+        }
+    }
+    catch (...)
+    {
+        // An unreadable /proc only loses the process ID.
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+/// @brief Finds the holder of an exclusive `flock` on a file in `/proc/locks`.
+/// @param status `stat()` of the locked file.
+/// @param superblock Device of its file system's superblock, when known.
+/// @return Holder's process ID, or 0 when it is not listed or `/proc/locks` cannot be read.
+/// @throws None.
+pid_t listed_flock_holder(const struct stat &status, std::optional<dev_t> superblock) noexcept
+{
+    try
+    {
+        std::vector<dev_t> devices = {status.st_dev};
+        if (superblock && *superblock != status.st_dev)
+            devices.push_back(*superblock);
+        return flock_holder(read_proc_text("/proc/locks"), devices, status.st_ino);
+    }
+    catch (...)
+    {
+        return 0;
+    }
 }
 } // namespace
 
@@ -165,18 +257,22 @@ std::optional<pid_t> target_lock_holder(const std::filesystem::path &rootfs)
         locked = ::flock(descriptor, LOCK_SH | LOCK_NB);
     while (locked != 0 && errno == EINTR);
     const int lock_error = errno;
+    // Only EWOULDBLOCK means another process holds the lock; any other
+    // error tells nothing about a holder.
+    const bool held = locked != 0 && lock_error == EWOULDBLOCK;
     struct stat status = {};
-    const bool have_status = ::fstat(descriptor, &status) == 0;
+    const bool have_status = held && ::fstat(descriptor, &status) == 0;
+    // Looked up while the descriptor is open: on btrfs /proc/locks names another device.
+    const std::optional<dev_t> superblock =
+        have_status ? superblock_device(descriptor) : std::nullopt;
     if (locked == 0)
         ::flock(descriptor, LOCK_UN);
     ::close(descriptor);
-    // Only EWOULDBLOCK means another process holds the lock; any other
-    // error tells nothing about a holder.
-    if (locked == 0 || lock_error != EWOULDBLOCK)
+    if (!held)
     {
         return std::nullopt;
     }
-    return have_status ? flock_holder(status.st_dev, status.st_ino) : 0;
+    return have_status ? listed_flock_holder(status, superblock) : 0;
 }
 
 } // namespace alfs::runner

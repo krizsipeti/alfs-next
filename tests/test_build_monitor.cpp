@@ -29,6 +29,7 @@
 #include <utility>
 #include <vector>
 
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -508,6 +509,38 @@ void test_lock_holder()
     std::filesystem::remove_all(rootfs);
 }
 
+/// @brief Checks the mountinfo and /proc/locks parsers behind target_lock_holder() with the
+///        devices of a btrfs subvolume, which the test hosts do not have.
+/// @throws std::runtime_error If a result is wrong.
+void test_lock_holder_parsers()
+{
+    using alfs::runner::flock_holder;
+    using alfs::runner::mount_device;
+    // stat() in a btrfs subvolume reports its own device (0:52 here), while mountinfo and
+    // /proc/locks name the superblock's (0:34, printed in hex by /proc/locks: 00:22).
+    const std::string mountinfo =
+        "22 1 8:2 / / rw,relatime - ext4 /dev/sda2 rw\n"
+        "95 22 0:34 /@lfs /mnt/lfs rw,relatime - btrfs /dev/sdb1 rw,subvol=/@lfs\n";
+    require(mount_device(mountinfo, "95") == ::makedev(0, 34) &&
+                mount_device(mountinfo, "22") == ::makedev(8, 2),
+            "mountinfo gives the superblock device of a mount");
+    require(!mount_device(mountinfo, "9") && !mount_device("95 22 0x:34 / /mnt\n", "95") &&
+                !mount_device("95 22 34 / /mnt\n", "95"),
+            "an unknown mount or a malformed device gives none");
+    const std::string locks = "1: FLOCK  ADVISORY  WRITE 4321 00:22:256 0 EOF\n"
+                              "1: -> FLOCK  ADVISORY  WRITE 999 00:22:256 0 EOF\n"
+                              "2: FLOCK  ADVISORY  READ 777 00:22:300 0 EOF\n"
+                              "3: POSIX  ADVISORY  WRITE 555 08:02:131 0 EOF\n"
+                              "4: FLOCK  ADVISORY  WRITE 1234 08:02:131 0 EOF\n";
+    require(flock_holder(locks, {::makedev(0, 52), ::makedev(0, 34)}, 256) == 4321,
+            "the superblock device of a btrfs subvolume finds the holder");
+    require(flock_holder(locks, {::makedev(0, 52)}, 256) == 0,
+            "the subvolume's own device alone does not");
+    require(flock_holder(locks, {::makedev(8, 2)}, 131) == 1234,
+            "a POSIX lock and a waiting request do not count");
+    require(flock_holder(locks, {::makedev(0, 34)}, 300) == 0, "a shared lock does not count");
+}
+
 /// @brief Readers share the target lock with each other but never with a writer, and a
 /// shared lock creates no lock file.
 /// @throws std::runtime_error If a conflicting lock is granted.
@@ -696,6 +729,7 @@ int main()
         test_plan_helpers();
         test_resume_arguments();
         test_lock_holder();
+        test_lock_holder_parsers();
         test_shared_lock();
         test_detached_process();
         test_build_event_schema();
