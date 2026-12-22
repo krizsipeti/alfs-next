@@ -196,6 +196,11 @@ add_executable(test_plan_inputs test_plan_inputs.cpp)
 target_link_libraries(test_plan_inputs PRIVATE alfs_runner)
 add_test(NAME PlanInputsTest COMMAND test_plan_inputs)
 
+add_executable(test_cpu_presets test_cpu_presets.cpp)
+target_link_libraries(test_cpu_presets PRIVATE alfs_runner)
+target_compile_definitions(test_cpu_presets PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
+add_test(NAME CpuPresetTest COMMAND test_cpu_presets)
+
 add_executable(test_build_monitor test_build_monitor.cpp)
 target_link_libraries(test_build_monitor PRIVATE alfs_tui)
 target_compile_definitions(test_build_monitor PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")

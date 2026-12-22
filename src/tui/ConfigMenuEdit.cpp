@@ -140,7 +140,7 @@ Component ConfigMenu::Session::make_value_setting(ValueSetting setting)
 void ConfigMenu::Session::open_value_setting(const std::shared_ptr<ValueSetting> &setting,
                                              const Component &trigger)
 {
-    if (setting->choices.empty())
+    if (!has_value_choices(*setting))
     {
         open_text_modal(setting, trigger);
         return;

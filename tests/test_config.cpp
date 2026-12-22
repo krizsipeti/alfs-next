@@ -508,6 +508,47 @@ void test_save_atomically()
     fs::remove_all(directory);
 }
 
+/// @brief Checks `[distro].target_cpu` and `cpu_preset_paths`: read, saved only when set,
+///        and rejected when mistyped or not spelled like a preset ID.
+/// @throws std::runtime_error If a check fails.
+void test_target_cpu_keys()
+{
+    const std::filesystem::path path = temporary_path("alfs-next-target-cpu-");
+    write_text(path, "[distro]\ntarget_arch = \"i686\"\ntarget_cpu = \"intel-pentium4-northwood\"\n"
+                     "cpu_preset_paths = [\"./cpus\", \"\", \"/etc/alfs/cpu.toml\"]\n");
+    const alfs::core::DistroConfig loaded = alfs::core::DistroConfig::load_from_file(path.string());
+    require(loaded.load_warnings.empty(), "target_cpu and cpu_preset_paths are known keys");
+    require(loaded.target_cpu == "intel-pentium4-northwood", "the target CPU is read");
+    require(loaded.cpu_preset_paths == std::vector<std::string>{"./cpus", "/etc/alfs/cpu.toml"},
+            "the preset paths are read without empty entries");
+    const std::string text = loaded.to_toml();
+    require(text.find("target_cpu = 'intel-pentium4-northwood'") != std::string::npos ||
+                text.find("target_cpu = \"intel-pentium4-northwood\"") != std::string::npos,
+            "to_toml writes the target CPU: " + text);
+    alfs::core::DistroConfig saved = loaded;
+    saved.save_to_file(path.string());
+    const alfs::core::DistroConfig reloaded =
+        alfs::core::DistroConfig::load_from_file(path.string());
+    require(reloaded.target_cpu == loaded.target_cpu &&
+                reloaded.cpu_preset_paths == loaded.cpu_preset_paths,
+            "the target CPU and its preset paths survive a save");
+
+    const std::string defaults = alfs::core::DistroConfig().to_toml();
+    require(defaults.find("target_cpu") == std::string::npos &&
+                defaults.find("cpu_preset_paths") == std::string::npos,
+            "to_toml leaves out an unset target CPU, so older plans keep their hash");
+
+    require(config_rejected(path, "[distro]\ntarget_cpu = 686\n"),
+            "a numeric target CPU is rejected");
+    require(config_rejected(path, "[distro]\ntarget_cpu = \"Pentium 4\"\n"),
+            "a target CPU that is not a preset ID is rejected");
+    require(config_rejected(path, "[distro]\ntarget_cpu = \"-march=native\"\n"),
+            "a target CPU starting with '-' is rejected");
+    require(config_rejected(path, "[distro]\ncpu_preset_paths = \"./cpus\"\n"),
+            "preset paths given as a string are rejected");
+    std::filesystem::remove(path);
+}
+
 /// @brief Values of the wrong type and jobs below 1 are errors; unknown keys only warn,
 /// and the shipped example and a saved file have none.
 /// @throws std::runtime_error If a check fails.
@@ -566,6 +607,7 @@ int main()
     using namespace alfs::core;
 
     test_strict_values();
+    test_target_cpu_keys();
 
     test_save_atomically();
     const DistroConfig default_config;
@@ -675,7 +717,7 @@ glfs_branch = ""
     require(config.cxxflags == "-O3 -pipe -march=native", "CXXFLAGS are read");
     require(config.ldflags == "-Wl,-O1,--as-needed", "LDFLAGS are read");
     require(config.rustflags == "-C target-cpu=native -C opt-level=3", "RUSTFLAGS are read");
-    const OptimizationFlags custom_flags = config.effective_optimization_flags();
+    const OptimizationFlags custom_flags = config.effective_optimization_flags(nullptr);
     require(custom_flags.cflags == config.cflags, "the custom preset uses the configured CFLAGS");
     require(custom_flags.cxxflags == config.cxxflags,
             "the custom preset uses the configured CXXFLAGS");
@@ -684,24 +726,34 @@ glfs_branch = ""
     require(custom_flags.rustflags == config.rustflags,
             "the custom preset uses the configured RUSTFLAGS");
     DistroConfig preset_config;
-    const OptimizationFlags none_flags = preset_config.effective_optimization_flags();
+    const OptimizationFlags none_flags = preset_config.effective_optimization_flags(nullptr);
     require(none_flags.cflags.empty() && none_flags.cxxflags.empty() &&
                 none_flags.ldflags.empty() && none_flags.rustflags.empty(),
             "no preset sets no flags");
     preset_config.optimize_preset = "safe";
-    const OptimizationFlags safe_flags = preset_config.effective_optimization_flags();
+    const OptimizationFlags safe_flags = preset_config.effective_optimization_flags(nullptr);
     require(safe_flags.cflags == "-O2 -pipe", "the safe preset sets its CFLAGS");
     require(safe_flags.cxxflags == "-O2 -pipe", "the safe preset sets its CXXFLAGS");
     require(safe_flags.ldflags == "-Wl,-O1,--as-needed", "the safe preset sets its LDFLAGS");
     require(safe_flags.rustflags == "-C opt-level=2", "the safe preset sets its RUSTFLAGS");
     preset_config.optimize_preset = "native";
-    const OptimizationFlags native_flags = preset_config.effective_optimization_flags();
+    const OptimizationFlags native_flags = preset_config.effective_optimization_flags(nullptr);
     require(native_flags.cflags == "-O3 -pipe -march=native", "the native preset sets its CFLAGS");
     require(native_flags.cxxflags == "-O3 -pipe -march=native",
             "the native preset sets its CXXFLAGS");
     require(native_flags.ldflags == "-Wl,-O1,--as-needed", "the native preset sets its LDFLAGS");
     require(native_flags.rustflags == "-C target-cpu=native -C opt-level=3",
             "the native preset sets its RUSTFLAGS");
+    preset_config.optimize_preset = "aggressive";
+    const OptimizationFlags aggressive_flags = preset_config.effective_optimization_flags(nullptr);
+    require(aggressive_flags.cflags == "-O3 -pipe" && aggressive_flags.cxxflags == "-O3 -pipe",
+            "the aggressive preset sets -O3 without a processor");
+    require(aggressive_flags.ldflags == "-Wl,-O1,--as-needed",
+            "the aggressive preset sets its LDFLAGS");
+    require(aggressive_flags.rustflags == "-C opt-level=3",
+            "the aggressive preset sets its RUSTFLAGS");
+    require(optimization_preset_label("aggressive") == "aggressive (-O3 -pipe)",
+            "the aggressive preset label shows its flags");
     require(optimization_preset_label("safe") == "safe (-O2 -pipe)",
             "the safe preset label shows its flags");
     require(optimization_preset_label("native") == "native (-O3 -pipe -march=native)",
@@ -713,7 +765,7 @@ glfs_branch = ""
     bool invalid_preset_rejected = false;
     try
     {
-        (void)preset_config.effective_optimization_flags();
+        (void)preset_config.effective_optimization_flags(nullptr);
     }
     catch (const std::runtime_error &)
     {

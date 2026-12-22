@@ -162,6 +162,37 @@ bool runs_from_build_tree(const std::filesystem::path &executable)
     return !error && is_same_or_below(executable, build_tree);
 }
 #endif
+
+/// @brief Lists where a shipped rules file or directory may be, in lookup order.
+///
+/// @param path Path as given, such as `rules/cycle_breakers.toml`.
+/// @return @p path itself; for a relative path then `<bin>/../<path>`,
+///         `<bin>/../share/alfs-next/<path>`, the installed data directory, and, for a program
+///         run from its build tree, the source tree.
+/// @throws std::bad_alloc If memory runs out.
+std::vector<std::filesystem::path> rules_candidates(const std::string &path)
+{
+    const std::filesystem::path given(path);
+    std::vector<std::filesystem::path> candidates = {given};
+    if (!given.is_relative())
+        return candidates;
+    std::error_code error;
+    const std::filesystem::path executable = std::filesystem::read_symlink("/proc/self/exe", error);
+    if (!error)
+    {
+        const std::filesystem::path prefix = executable.parent_path() / "..";
+        candidates.push_back(prefix / given);
+        candidates.push_back(prefix / "share" / "alfs-next" / given);
+    }
+#ifdef ALFS_DATA_DIR
+    candidates.push_back(std::filesystem::path(ALFS_DATA_DIR) / given);
+#endif
+#ifdef ALFS_SOURCE_TREE_DIR
+    if (!error && runs_from_build_tree(executable))
+        candidates.push_back(std::filesystem::path(ALFS_SOURCE_TREE_DIR) / given);
+#endif
+    return candidates;
+}
 } // namespace
 
 std::string plan_config_hash(const DistroConfig &config)
@@ -205,31 +236,21 @@ std::string plan_config_hash(const DistroConfig &config)
 
 std::string locate_rules_file(const std::string &path)
 {
-    const std::filesystem::path given(path);
-    std::vector<std::filesystem::path> candidates = {given};
-    if (given.is_relative())
-    {
-        std::error_code error;
-        const std::filesystem::path executable =
-            std::filesystem::read_symlink("/proc/self/exe", error);
-        if (!error)
-        {
-            const std::filesystem::path prefix = executable.parent_path() / "..";
-            candidates.push_back(prefix / given);
-            candidates.push_back(prefix / "share" / "alfs-next" / given);
-        }
-#ifdef ALFS_DATA_DIR
-        candidates.push_back(std::filesystem::path(ALFS_DATA_DIR) / given);
-#endif
-#ifdef ALFS_SOURCE_TREE_DIR
-        if (!error && runs_from_build_tree(executable))
-            candidates.push_back(std::filesystem::path(ALFS_SOURCE_TREE_DIR) / given);
-#endif
-    }
-    for (const std::filesystem::path &candidate : candidates)
+    for (const std::filesystem::path &candidate : rules_candidates(path))
     {
         std::error_code error;
         if (std::filesystem::is_regular_file(candidate, error))
+            return std::filesystem::absolute(candidate).lexically_normal().string();
+    }
+    return path;
+}
+
+std::string locate_rules_directory(const std::string &path)
+{
+    for (const std::filesystem::path &candidate : rules_candidates(path))
+    {
+        std::error_code error;
+        if (std::filesystem::is_directory(candidate, error))
             return std::filesystem::absolute(candidate).lexically_normal().string();
     }
     return path;

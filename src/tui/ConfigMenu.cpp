@@ -231,7 +231,8 @@ void ConfigMenu::Session::make_choice_selector(std::string title, std::string la
         mc_selector_option());
 }
 
-/// @brief Creates the profile selectors, identity and cache inputs, and the MTA selector.
+/// @brief Creates the profile selectors, the target rows, the custom recipe rows, and the MTA
+///        selector.
 ///
 /// @throws None.
 void ConfigMenu::Session::build_profile_controls()
@@ -264,12 +265,7 @@ void ConfigMenu::Session::build_profile_controls()
     make_choice_selector("SELECT INIT SYSTEM", "Init system", init_systems_, init_systems_,
                          init_system_descriptions_, selected_init_system_,
                          init_system_selector_text_, {}, init_system_selector_);
-    architecture_row_ =
-        make_value_setting({.label = "Target architecture",
-                            .title = "SELECT TARGET ARCHITECTURE",
-                            .value = &target_arch_,
-                            .choices = {{"x86_64", "64-bit PC"}, {"i686", "32-bit PC (LFS only)"}},
-                            .hint = "Machine name used in the target triplet."});
+    build_target_cpu_controls();
     custom_file_row_ = make_value_setting(
         {.label = "Custom packages TOML",
          .title = "CUSTOM PACKAGES FILE",

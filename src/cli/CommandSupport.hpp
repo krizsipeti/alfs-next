@@ -9,6 +9,7 @@
 
 #include <CLI/CLI.hpp>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -156,6 +157,38 @@ load_configured_packages(const core::DistroConfig &config,
 /// @throws std::runtime_error If the book's setup pages cannot be read.
 void attach_host_setup(core::BuildPlan &plan, const std::string &host_book, bool uses_mlfs_base,
                        const std::string &init_system);
+
+/// @brief Whether configured_optimization_flags() checks that this host can build the
+///        target CPU.
+enum class TargetCpuCheck : std::uint8_t
+{
+    /// @brief Refuse a target CPU this host cannot build: commands that compile packages
+    ///        here (`build`, `add`).
+    Host,
+    /// @brief Only warn about one: `plan`, whose plan may be built on another host.
+    Warn,
+    /// @brief Do not look at the host: `status`, a dry run.
+    None
+};
+
+/// @brief Computes the `[build]` optimization flags with the processor `[distro].target_cpu`
+///        names.
+///
+/// @details `build`, `status`, and `add` must compute the same flags, because they are part
+/// of every eligible node hash. The CPU presets are read only when a target CPU is set; their
+/// warnings go to stderr. Until cross-building is supported, the host check requires
+/// `target_arch` to be this host's architecture and its processor to have every
+/// instruction-set extension of the preset (a build runs what it compiles: configure checks
+/// and test suites).
+///
+/// @param config Loaded configuration.
+/// @param check Whether to refuse, warn about, or ignore a target CPU this host cannot build.
+/// @return Flags for the package environment.
+/// @throws std::runtime_error If the presets cannot be read, the target CPU is unknown or does
+///         not run `target_arch`, the optimization preset is invalid or `native` with a target
+///         CPU, or (with TargetCpuCheck::Host) this host cannot build for the target CPU.
+[[nodiscard]] core::OptimizationFlags
+configured_optimization_flags(const core::DistroConfig &config, TargetCpuCheck check);
 
 /// @brief Refuses to start a build when required host programs are missing.
 ///

@@ -1,0 +1,78 @@
+# Generic CPU presets: the microarchitecture levels of the x86-64 psABI and
+# generic 32-bit processor classes. Select one with [distro].target_cpu.
+#
+# docs/cpu-presets.md describes the [[cpu]] entries. `archs` lists the target
+# architectures a processor runs, the preferred one first; `isa` names the
+# /proc/cpuinfo flags the preset's code may use (every one, not only the new
+# ones); `march` and `mtune` are GCC's processor names.
+
+[[cpu]]
+id = "x86-64-v1"
+name = "x86-64 baseline (x86-64-v1)"
+vendor = "Generic"
+family = "x86-64 psABI level"
+archs = ["x86_64"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm"]
+march = "x86-64"
+
+[[cpu]]
+id = "x86-64-v2"
+name = "x86-64-v2 (SSE4.2, POPCNT)"
+vendor = "Generic"
+family = "x86-64 psABI level"
+archs = ["x86_64"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm",
+       "cx16", "lahf_lm", "popcnt", "pni", "ssse3", "sse4_1", "sse4_2"]
+march = "x86-64-v2"
+
+[[cpu]]
+id = "x86-64-v3"
+name = "x86-64-v3 (AVX2, FMA, BMI2)"
+vendor = "Generic"
+family = "x86-64 psABI level"
+archs = ["x86_64"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm",
+       "cx16", "lahf_lm", "popcnt", "pni", "ssse3", "sse4_1", "sse4_2",
+       "avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe", "xsave"]
+march = "x86-64-v3"
+
+[[cpu]]
+id = "x86-64-v4"
+name = "x86-64-v4 (AVX-512)"
+vendor = "Generic"
+family = "x86-64 psABI level"
+archs = ["x86_64"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "syscall", "lm",
+       "cx16", "lahf_lm", "popcnt", "pni", "ssse3", "sse4_1", "sse4_2",
+       "avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe", "xsave",
+       "avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"]
+march = "x86-64-v4"
+
+[[cpu]]
+id = "generic-i686-sse2"
+name = "32-bit PC with SSE2 (Pentium 4 class)"
+vendor = "Generic"
+family = "i686"
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
+march = "pentium4"
+mtune = "generic"
+
+[[cpu]]
+id = "generic-i686"
+name = "32-bit PC (Pentium Pro class)"
+vendor = "Generic"
+family = "i686"
+archs = ["i686"]
+isa = ["fpu", "tsc", "cx8", "cmov"]
+march = "i686"
+mtune = "generic"
+
+[[cpu]]
+id = "generic-i586"
+name = "32-bit PC (Pentium class)"
+vendor = "Generic"
+family = "i586"
+archs = ["i586"]
+isa = ["fpu", "tsc", "cx8"]
+march = "i586"

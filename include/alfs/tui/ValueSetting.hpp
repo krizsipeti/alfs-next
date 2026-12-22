@@ -42,6 +42,9 @@ struct ValueSetting
     std::string empty_description{};
     /// @brief Preset values.
     std::vector<ValueChoice> choices{};
+    /// @brief Computes the preset values each time they are needed, for lists that change
+    ///        while the menu runs (the CPU presets); replaces `choices` when set.
+    std::function<std::vector<ValueChoice>()> choices_source{};
     /// @brief Whether any typed value is allowed besides the presets.
     bool allow_custom = true;
     /// @brief One help line shown in the text dialog.
@@ -63,6 +66,18 @@ struct ValueSetting
 
 /// @brief Label of the choice that opens the text dialog.
 inline constexpr std::string_view kCustomChoiceLabel = "Custom value...";
+
+/// @brief Tells whether a setting opens a choice list (rather than only a text dialog).
+/// @param setting Setting.
+/// @return True when it has preset values or a `choices_source`.
+/// @throws None.
+[[nodiscard]] bool has_value_choices(const ValueSetting &setting);
+
+/// @brief Returns a setting's preset values: `choices_source()` when set, else `choices`.
+/// @param setting Setting.
+/// @return Preset values, without the empty value and "Custom value...".
+/// @throws Whatever `setting.choices_source` throws.
+[[nodiscard]] std::vector<ValueChoice> preset_value_choices(const ValueSetting &setting);
 
 /// @brief Returns the entries of a setting's choice list, without "Custom value...".
 ///

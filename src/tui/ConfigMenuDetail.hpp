@@ -3,6 +3,7 @@
 #include "alfs/core/Config.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/tui/ConfigMenu.hpp"
+#include "alfs/tui/CpuPresetChoices.hpp"
 #include "alfs/tui/FirmwarePicker.hpp"
 #include "alfs/tui/KernelOptionList.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
@@ -321,6 +322,18 @@ private:
     void build_console_controls();
     void build_optimization_controls();
     void apply_optimization_preset();
+    /// @brief Names the selected optimization preset.
+    /// @return `none`, `safe`, `aggressive`, `native`, or `custom`; empty when the selection
+    ///         is out of range.
+    /// @throws None.
+    [[nodiscard]] std::string_view selected_optimization_preset() const;
+    /// @brief Tells whether the selected optimization preset is `custom`.
+    /// @return True when the flag rows are edited by hand.
+    /// @throws None.
+    [[nodiscard]] bool custom_optimization_selected() const;
+    void build_target_cpu_controls();
+    void apply_target_cpu();
+    void reload_cpu_presets();
     void build_settings_back_menus();
     void build_image_controls();
     void build_placeholder_controls();
@@ -463,6 +476,7 @@ private:
     bool save_configuration();
     bool validate_build_settings(std::uint64_t &esp_size_mb);
     bool validate_selection_settings(int &jobs);
+    bool validate_target_cpu();
     bool validate_system_settings(detail::ParsedNumbers &numbers);
     void apply_settings(const detail::ParsedNumbers &numbers);
     void apply_system_settings(const detail::ParsedNumbers &numbers);
@@ -527,6 +541,12 @@ private:
     // Edited text values, copied into the configuration on save.
     std::string distro_name_ = config_.name;
     std::string target_arch_ = config_.target_arch;
+    /// @brief `[distro].target_cpu`; empty for the generic processor of the architecture.
+    std::string target_cpu_ = config_.target_cpu;
+    /// @brief `[distro].cpu_preset_paths` as a comma-separated list.
+    std::string cpu_preset_paths_text_ = detail::join_comma_list(config_.cpu_preset_paths);
+    /// @brief Presets of the Target CPU row; reloaded when the preset paths change.
+    MenuCpuPresets cpu_presets_ = load_menu_cpu_presets(config_.cpu_preset_paths);
     std::string jobs_text_ = std::to_string(config_.jobs);
     std::string memory_reserve_text_ = std::to_string(config_.memory_reserve_mb);
     std::string cache_dir_ = config_.cache_dir;
@@ -539,7 +559,8 @@ private:
     std::string image_size_ = config_.image_size;
     std::string image_kernel_cmdline_ = config_.image_kernel_cmdline;
     bool image_generate_initramfs_ = config_.image_generate_initramfs;
-    const core::OptimizationFlags initial_optimization_ = config_.effective_optimization_flags();
+    const core::OptimizationFlags initial_optimization_ =
+        menu_optimization_flags(config_, cpu_presets_.catalog);
     std::string optimization_cflags_ = initial_optimization_.cflags;
     std::string optimization_cxxflags_ = initial_optimization_.cxxflags;
     std::string optimization_ldflags_ = initial_optimization_.ldflags;
@@ -620,12 +641,15 @@ private:
     // The labels show the flags core::builtin_optimization_flags really uses.
     const std::vector<std::string> optimization_preset_labels_ = {
         core::optimization_preset_label("none"), core::optimization_preset_label("safe"),
-        core::optimization_preset_label("native"), core::optimization_preset_label("custom")};
-    const std::vector<std::string> optimization_preset_values_ = {"none", "safe", "native",
-                                                                  "custom"};
+        core::optimization_preset_label("aggressive"), core::optimization_preset_label("native"),
+        core::optimization_preset_label("custom")};
+    const std::vector<std::string> optimization_preset_values_ = {"none", "safe", "aggressive",
+                                                                  "native", "custom"};
     const std::vector<std::string> optimization_preset_descriptions_ = {
-        "Keep upstream default compiler flags", "Conservative optimization for any host",
-        "Optimize for the current host processor",
+        "Keep upstream default compiler flags",
+        "Conservative optimization; adds the target CPU's flags",
+        "Faster code, larger binaries; adds the target CPU's flags",
+        "Optimize for the current host processor (not with a target CPU)",
         "Edit CFLAGS, CXXFLAGS, LDFLAGS, and RUSTFLAGS below"};
     const std::vector<std::string> test_level_values_ = {"none", "critical", "all"};
     const std::vector<std::string> test_level_labels_ = {"none", "critical (toolchain)", "all"};
@@ -722,6 +746,8 @@ private:
     // Value rows (each opens a choice or text dialog) and checkboxes.
     ftxui::Component name_row_;
     ftxui::Component architecture_row_;
+    ftxui::Component target_cpu_row_;
+    ftxui::Component cpu_preset_paths_row_;
     ftxui::Component custom_file_row_;
     ftxui::Component blfs_overlay_row_;
     std::array<ftxui::Component, 5> book_revision_rows_;

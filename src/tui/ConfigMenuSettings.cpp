@@ -446,6 +446,107 @@ void ConfigMenu::Session::build_source_controls()
                             .validate = number_validator(1, 600, "The timeout")});
 }
 
+/// @brief Names the selected optimization preset.
+///
+/// @return `none`, `safe`, `aggressive`, `native`, or `custom`; empty when the selection is
+///         out of range.
+/// @throws None.
+std::string_view ConfigMenu::Session::selected_optimization_preset() const
+{
+    if (selected_optimization_preset_ < 0 ||
+        std::cmp_greater_equal(selected_optimization_preset_, optimization_preset_values_.size()))
+    {
+        return {};
+    }
+    return optimization_preset_values_[static_cast<std::size_t>(selected_optimization_preset_)];
+}
+
+/// @brief Tells whether the selected optimization preset is `custom`.
+///
+/// @return True when the flag rows are edited by hand.
+/// @throws None.
+bool ConfigMenu::Session::custom_optimization_selected() const
+{
+    return selected_optimization_preset() == "custom";
+}
+
+/// @brief Creates the Target CPU, Target architecture, and CPU preset files rows.
+///
+/// @details The CPU list and the architectures follow the presets loaded from the
+/// shipped directory and the edited preset paths; a CPU narrows the architectures to
+/// those it runs.
+///
+/// @throws None.
+void ConfigMenu::Session::build_target_cpu_controls()
+{
+    target_cpu_row_ = make_value_setting(
+        {.label = "Target CPU",
+         .title = "SELECT TARGET CPU",
+         .value = &target_cpu_,
+         .empty_text = "generic",
+         .empty_description = "The generic processor of the target architecture",
+         .choices_source = [this] { return cpu_preset_choices(cpu_presets_.catalog); },
+         .allow_custom = false,
+         .hint = "CPU preset (docs/cpu-presets.md).",
+         .on_change = [this] { apply_target_cpu(); },
+         .status = [this]
+         { return target_cpu_status(cpu_presets_.catalog, target_cpu_, target_arch_); }});
+    architecture_row_ = make_value_setting(
+        {.label = "Target architecture",
+         .title = "SELECT TARGET ARCHITECTURE",
+         .value = &target_arch_,
+         .choices_source = [this]
+         { return target_arch_choices(cpu_presets_.catalog.find(target_cpu_)); },
+         .hint = "Machine name used in the target triplet.",
+         .validate = [this](std::string_view arch) -> std::string
+         {
+             const core::CpuPreset *cpu = cpu_presets_.catalog.find(target_cpu_);
+             if (cpu == nullptr || cpu->supports_arch(arch))
+                 return {};
+             return "Target CPU " + cpu->id + " does not run " + std::string(arch) + ".";
+         }});
+    cpu_preset_paths_row_ = make_value_setting(
+        {.label = "CPU preset files",
+         .title = "CPU PRESET FILES AND DIRECTORIES",
+         .value = &cpu_preset_paths_text_,
+         .empty_text = "shipped presets only",
+         .hint = "Comma-separated .toml files or directories of [[cpu]] entries.",
+         .on_change = [this] { reload_cpu_presets(); },
+         .status =
+             [this]
+         {
+             return cpu_presets_.error.empty()
+                        ? std::to_string(cpu_presets_.catalog.presets().size()) + " presets"
+                        : std::string("⚠ not read");
+         }});
+}
+
+/// @brief Follows a new target CPU: an architecture it does not run becomes its preferred
+///        one, and the built-in optimization flags are filled in again.
+///
+/// @throws std::runtime_error If the selected optimization preset is not supported (never for
+///         the presets the menu lists).
+void ConfigMenu::Session::apply_target_cpu()
+{
+    const core::CpuPreset *cpu = cpu_presets_.catalog.find(target_cpu_);
+    if (cpu != nullptr && !cpu->supports_arch(target_arch_))
+        target_arch_ = cpu->archs.front();
+    apply_optimization_preset();
+}
+
+/// @brief Reads the CPU presets again after the preset paths changed.
+///
+/// @details A path that cannot be read leaves only the shipped presets; the page shows
+/// why, and saving is refused until it is fixed.
+///
+/// @throws std::runtime_error If the selected optimization preset is not supported (never for
+///         the presets the menu lists).
+void ConfigMenu::Session::reload_cpu_presets()
+{
+    cpu_presets_ = load_menu_cpu_presets(detail::split_comma_list(cpu_preset_paths_text_));
+    apply_target_cpu();
+}
+
 /// @brief Creates the optimization preset selector and the custom flag rows.
 ///
 /// @throws None.
@@ -474,22 +575,23 @@ void ConfigMenu::Session::build_optimization_controls()
         flag_row("RUSTFLAGS", &optimization_rustflags_, "-C target-cpu=native -C opt-level=3");
 }
 
-/// @brief Populates the optimization flags when a built-in preset is selected.
+/// @brief Populates the optimization flags when a built-in preset or the target CPU changes.
+///
+/// @details The flags include the edited target CPU's, as `build` will compute them; a
+/// target CPU missing from the catalog or combined with `native` is left out here and
+/// refused on save.
 ///
 /// @throws std::runtime_error If the preset is not supported.
 void ConfigMenu::Session::apply_optimization_preset()
 {
-    if (selected_optimization_preset_ < 0 ||
-        std::cmp_greater_equal(selected_optimization_preset_, optimization_preset_values_.size()) ||
-        optimization_preset_values_[static_cast<std::size_t>(selected_optimization_preset_)] ==
-            "custom")
-    {
+    const std::string_view preset = selected_optimization_preset();
+    if (preset.empty() || preset == "custom")
         return;
-    }
     core::DistroConfig preset_config = config_;
-    preset_config.optimize_preset =
-        optimization_preset_values_[static_cast<std::size_t>(selected_optimization_preset_)];
-    const core::OptimizationFlags flags = preset_config.effective_optimization_flags();
+    preset_config.optimize_preset = preset;
+    preset_config.target_cpu = target_cpu_;
+    const core::OptimizationFlags flags =
+        menu_optimization_flags(preset_config, cpu_presets_.catalog);
     optimization_cflags_ = flags.cflags;
     optimization_cxxflags_ = flags.cxxflags;
     optimization_ldflags_ = flags.ldflags;

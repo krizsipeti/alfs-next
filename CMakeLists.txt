@@ -156,6 +156,7 @@ add_library(alfs_core STATIC
     src/core/Accounts.cpp
     src/core/KernelVersion.cpp
     src/core/KernelOptions.cpp
+    src/core/CpuPreset.cpp
     ${ALFS_VERSION_SOURCE}
 )
 add_dependencies(alfs_core alfs_version)
@@ -349,6 +350,7 @@ add_library(alfs_tui STATIC
     src/tui/ConfigMenuKernelOptions.cpp
     src/tui/KernelOptionList.cpp
     src/tui/ValueSetting.cpp
+    src/tui/CpuPresetChoices.cpp
 )
 target_include_directories(alfs_tui PUBLIC include)
 target_link_libraries(alfs_tui

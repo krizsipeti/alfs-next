@@ -360,7 +360,10 @@ void configure_build(AddOptions &options, const core::DistroConfig &config,
     build.firmware = config.firmware;
     // Like build: [build] optimize_preset and its flags are part of every
     // node hash, so a later build --resume does not rebuild these packages.
-    const auto optimization = config.effective_optimization_flags();
+    // A dry run and --register compile nothing, so they need no host that builds the CPU.
+    const auto optimization = configured_optimization_flags(
+        config,
+        build.dry_run || options.register_only ? TargetCpuCheck::None : TargetCpuCheck::Host);
     build.cflags = optimization.cflags;
     build.cxxflags = optimization.cxxflags;
     build.ldflags = optimization.ldflags;

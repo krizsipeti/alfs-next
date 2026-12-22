@@ -16,6 +16,26 @@
 
 namespace alfs::tui
 {
+/// @brief Tells whether a setting opens a choice list.
+///
+/// @param setting Setting.
+/// @return True when it has preset values or a `choices_source`.
+/// @throws None.
+bool has_value_choices(const ValueSetting &setting)
+{
+    return !setting.choices.empty() || static_cast<bool>(setting.choices_source);
+}
+
+/// @brief Returns a setting's preset values.
+///
+/// @param setting Setting.
+/// @return `choices_source()` when set, else `choices`.
+/// @throws Whatever `setting.choices_source` throws.
+std::vector<ValueChoice> preset_value_choices(const ValueSetting &setting)
+{
+    return setting.choices_source ? setting.choices_source() : setting.choices;
+}
+
 /// @brief Returns the entries of a setting's choice list, without "Custom value...".
 ///
 /// @param setting Setting.
@@ -23,7 +43,7 @@ namespace alfs::tui
 /// @throws None.
 std::vector<ValueChoice> value_choices(const ValueSetting &setting)
 {
-    std::vector<ValueChoice> choices = setting.choices;
+    std::vector<ValueChoice> choices = preset_value_choices(setting);
     const bool optional = !setting.empty_text.empty();
     if (optional && std::ranges::none_of(choices, [](const ValueChoice &choice)
                                          { return choice.value.empty(); }))
@@ -114,7 +134,7 @@ std::string check_value(const ValueSetting &setting, std::string_view value)
         return setting.empty_text.empty() ? "A value is required." : std::string();
     }
     if (!setting.allow_custom &&
-        std::ranges::none_of(setting.choices,
+        std::ranges::none_of(preset_value_choices(setting),
                              [&](const ValueChoice &choice) { return choice.value == value; }))
     {
         return "Choose one of the listed values.";

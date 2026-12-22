@@ -67,6 +67,26 @@ toml::array users_array(const std::vector<UserAccount> &users)
     return array;
 }
 
+/// @brief Builds the `[distro]` table.
+/// @param cfg Configuration to save.
+/// @return Table with the name, profile, architecture, init system, and jobs, and the
+///         target CPU and its preset paths only when they are set (so the text, and the
+///         plan's configuration hash, of a file without them stays the same).
+/// @throws None.
+toml::table distro_table(const DistroConfig &cfg)
+{
+    toml::table distro{{"name", cfg.name},
+                       {"profile", cfg.profile},
+                       {"target_arch", cfg.target_arch},
+                       {"init_system", cfg.init_system},
+                       {"jobs", cfg.jobs}};
+    if (!cfg.target_cpu.empty())
+        distro.insert("target_cpu", cfg.target_cpu);
+    if (!cfg.cpu_preset_paths.empty())
+        distro.insert("cpu_preset_paths", to_toml_array(cfg.cpu_preset_paths));
+    return distro;
+}
+
 /// @brief Builds the `[books]` table.
 /// @param cfg Configuration to save.
 /// @return Table with every book directory, repository, branch, the pinned
@@ -240,11 +260,7 @@ std::string DistroConfig::to_toml() const
     DistroConfig normalized = *this;
     normalized.run_tests = test_level != "none";
 
-    toml::table root{{"distro", toml::table{{"name", name},
-                                            {"profile", profile},
-                                            {"target_arch", target_arch},
-                                            {"init_system", init_system},
-                                            {"jobs", jobs}}},
+    toml::table root{{"distro", distro_table(normalized)},
                      {"books", books_table(normalized)},
                      {"dependencies", toml::table{{"include_recommended", include_recommended},
                                                   {"include_optional", include_optional},

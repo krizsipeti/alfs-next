@@ -110,7 +110,9 @@ void apply_config_defaults(BuildCommandOptions &options, const core::DistroConfi
         values.given("package-format") ? values.text("package-format") : config.package_format);
     build.package_dir =
         values.given("package-dir") ? values.text("package-dir") : config.package_dir;
-    const auto optimization = config.effective_optimization_flags();
+    // A dry run compiles nothing, so it does not need a host that can build the target CPU.
+    const auto optimization = configured_optimization_flags(
+        config, build.dry_run ? TargetCpuCheck::None : TargetCpuCheck::Host);
     build.cflags = optimization.cflags;
     build.cxxflags = optimization.cxxflags;
     build.ldflags = optimization.ldflags;

@@ -1,6 +1,7 @@
 #include "alfs/core/Config.hpp"
 
 #include "alfs/core/BuildPlan.hpp"
+#include "alfs/core/CpuPreset.hpp"
 #include "alfs/core/KernelVersion.hpp"
 #include "alfs/core/SystemConfig.hpp"
 
@@ -87,7 +88,9 @@ void read_value(const toml::table &table, std::string_view section, const char *
 const std::map<std::string, std::set<std::string>, std::less<>> &known_config_keys()
 {
     static const std::map<std::string, std::set<std::string>, std::less<>> keys = {
-        {"distro", {"name", "profile", "target_arch", "init_system", "jobs"}},
+        {"distro",
+         {"name", "profile", "target_arch", "target_cpu", "cpu_preset_paths", "init_system",
+          "jobs"}},
         {"books",
          {"lfs_dir",      "mlfs_dir",     "blfs_dir",      "glfs_dir",      "slfs_dir",
           "lfs_repo",     "mlfs_repo",    "blfs_repo",     "glfs_repo",     "slfs_repo",
@@ -227,12 +230,19 @@ std::vector<std::string> read_string_list(const toml::table &table, const char *
 /// @param distro `[distro]` table.
 /// @param cfg Configuration to fill.
 /// @return True when the table names a profile.
-/// @throws None.
+/// @throws std::runtime_error If a value has the wrong type, `jobs` is out of range, or
+///         `target_cpu` is not spelled like a CPU preset ID.
 bool load_distro(const toml::table &distro, DistroConfig &cfg)
 {
     read_value(distro, "distro", "name", cfg.name);
     read_value(distro, "distro", "profile", cfg.profile);
     read_value(distro, "distro", "target_arch", cfg.target_arch);
+    read_value(distro, "distro", "target_cpu", cfg.target_cpu);
+    if (!cfg.target_cpu.empty() && !is_valid_cpu_preset_id(cfg.target_cpu))
+        throw std::runtime_error("Invalid [distro].target_cpu '" + cfg.target_cpu +
+                                 "': expected a CPU preset ID (lowercase letters, digits, '.', "
+                                 "'_', '-')");
+    cfg.cpu_preset_paths = read_string_list(distro, "cpu_preset_paths", "distro");
     read_value(distro, "distro", "init_system", cfg.init_system);
     read_value(distro, "distro", "jobs", cfg.jobs);
     if (cfg.jobs < 1 || cfg.jobs > 4096)
@@ -778,6 +788,13 @@ std::optional<OptimizationFlags> builtin_optimization_flags(std::string_view pre
                                  .ldflags = "-Wl,-O1,--as-needed",
                                  .rustflags = "-C opt-level=2"};
     }
+    if (preset == "aggressive")
+    {
+        return OptimizationFlags{.cflags = "-O3 -pipe",
+                                 .cxxflags = "-O3 -pipe",
+                                 .ldflags = "-Wl,-O1,--as-needed",
+                                 .rustflags = "-C opt-level=3"};
+    }
     if (preset == "native")
     {
         return OptimizationFlags{.cflags = "-O3 -pipe -march=native",
@@ -800,19 +817,34 @@ std::string optimization_preset_label(std::string_view preset)
 
 /// @brief Resolves the selected optimization preset into concrete environment flags.
 ///
-/// @return Flags for none, safe, native, or custom optimization.
-/// @throws std::runtime_error If optimize_preset is not supported.
-OptimizationFlags DistroConfig::effective_optimization_flags() const
+/// @param cpu The preset `target_cpu` names, or nullptr when it is empty.
+/// @return Flags for none, safe, aggressive, native, or custom optimization.
+/// @throws std::runtime_error If optimize_preset is not supported, @p cpu does not match
+///         target_cpu, or `native` is combined with a target CPU.
+OptimizationFlags DistroConfig::effective_optimization_flags(const CpuPreset *cpu) const
 {
-    if (std::optional<OptimizationFlags> flags = builtin_optimization_flags(optimize_preset))
-    {
-        return *flags;
-    }
+    if (cpu == nullptr ? !target_cpu.empty() : cpu->id != target_cpu)
+        throw std::runtime_error("The CPU preset '" + (cpu == nullptr ? "" : cpu->id) +
+                                 "' given for the optimization flags is not [distro].target_cpu '" +
+                                 target_cpu + "'");
     if (optimize_preset == "custom")
     {
         return {.cflags = cflags, .cxxflags = cxxflags, .ldflags = ldflags, .rustflags = rustflags};
     }
-    throw std::runtime_error("Unsupported optimization preset '" + optimize_preset +
-                             "'; expected none, safe, native, or custom.");
+    std::optional<OptimizationFlags> flags = builtin_optimization_flags(optimize_preset);
+    if (!flags)
+        throw std::runtime_error("Unsupported optimization preset '" + optimize_preset +
+                                 "'; expected none, safe, aggressive, native, or custom.");
+    if (cpu == nullptr || optimize_preset == "none")
+        return *flags;
+    if (optimize_preset == "native")
+        throw std::runtime_error("The native optimization preset builds for this host's "
+                                 "processor, not for [distro].target_cpu '" +
+                                 target_cpu + "'; choose safe, aggressive, or custom");
+    const std::string cpu_flags = cpu->compiler_flags();
+    flags->cflags += " " + cpu_flags;
+    flags->cxxflags += " " + cpu_flags;
+    flags->rustflags = "-C target-cpu=" + cpu->rust_target_cpu() + " " + flags->rustflags;
+    return *flags;
 }
 } // namespace alfs::core

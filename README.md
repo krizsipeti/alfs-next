@@ -28,6 +28,10 @@ dependencies into a build plan, and executing that plan.
   sources and does not by itself make a later build offline.
 - **Safe resume.** `build --resume` skips what is unchanged and rebuilds what
   changed, plus everything that depends on it.
+- **CPU presets.** `target_cpu` picks a processor (the x86-64 levels, generic
+  32-bit classes, or presets of your own): it limits the target architecture
+  to what the CPU runs and adds its `-march` flags to the optimization
+  presets ([CPU presets](docs/cpu-presets.md)).
 - **An interactive menu.** `alfs-builder menu` selects packages, edits
   `distro.toml`, and runs every subcommand from generated forms, with a live
   build dashboard and log viewer.
@@ -101,6 +105,7 @@ Settings -> Users & Passwords in the menu. `./build/alfs-builder --help` and
 | [Configure and create a build plan](docs/configuration.md) | `distro.toml`, books and revision pins, menu settings, generating the plan, which book commands run, kernel version and options, users and passwords |
 | [Run commands from the menu](docs/menu.md) | The Commands tab, workflow, status and report views, saved defaults, run history, building from the menu |
 | [Execute a plan](docs/execution.md) | `build`, downloads and mirrors, jobs and memory, build trees in RAM, `prefetch`, output and file tracking, BLFS overlay pages, optimization, `--resume` |
+| [CPU presets](docs/cpu-presets.md) | `target_cpu`, the shipped presets, your own preset files, and how a target CPU changes the optimization flags |
 | [Inspect, add, and remove installed packages](docs/packages.md) | `installed`, `files`, `owner`, `add`, `remove`, staged versus live targets, `deploy` |
 | [Machine-readable events](docs/events.md) | The `--events` JSON-lines format |
 | [Offline optional dependency handling](docs/offline-builds.md) | Meson/CMake offline flags, `build --offline` enforcement, make-ca, cycle-breaker and optional-flag rules |

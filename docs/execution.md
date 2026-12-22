@@ -456,12 +456,14 @@ Editing an overlay page makes a saved plan stale, like a change of
 `distro.toml`. The menu sets the list under Settings -> Profile & Books (comma
 separated); the pages are read the next time the books are loaded.
 
-The `[build]` optimization settings provide `optimize_preset = "none"`,
-
 ## Optimization, chroot setup, and resume
 
-`"safe"`, `"native"`, or `"custom"`. The safe preset uses `-O2 -pipe`; native
-uses `-O3 -pipe -march=native`; custom reads `cflags`, `cxxflags`, `ldflags`,
+The `[build]` optimization settings provide `optimize_preset = "none"`,
+`"safe"`, `"aggressive"`, `"native"`, or `"custom"`. The safe preset uses
+`-O2 -pipe`, aggressive `-O3 -pipe`; with a `[distro].target_cpu` both add the
+CPU's `-march` flags and Rust's `-C target-cpu` ([CPU presets](cpu-presets.md)).
+native uses `-O3 -pipe -march=native` (the build host's processor, so not with
+a target CPU); custom reads `cflags`, `cxxflags`, `ldflags`,
 and `rustflags`. Flags apply only to eligible chroot packages, never to
 Chapter 5–6 host-cross toolchain nodes. Packages listed in
 [`rules/opt_blacklist.toml`](../rules/opt_blacklist.toml)

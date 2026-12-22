@@ -179,6 +179,10 @@ void report_plan(const core::BuildPlan &plan, const std::string &out_dir)
 int run_plan(const core::OptionValues &options)
 {
     const core::DistroConfig config = load_distro_config(options.text("config"));
+    // Refuses an unknown target CPU, one that does not run target_arch, and `native` with it
+    // before any book is read; a host that cannot build it only draws a warning, because the
+    // plan may be built elsewhere (build and add refuse it).
+    static_cast<void>(configured_optimization_flags(config, TargetCpuCheck::Warn));
     if (options.flag("fetch-books"))
     {
         run_phase("fetch", "Fetch books",

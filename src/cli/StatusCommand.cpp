@@ -44,7 +44,7 @@ runner::BuildOptions status_build_options(const core::OptionValues &values)
         {
             build.test_level = config.test_level;
         }
-        const auto optimization = config.effective_optimization_flags();
+        const auto optimization = configured_optimization_flags(config, TargetCpuCheck::None);
         build.cflags = optimization.cflags;
         build.cxxflags = optimization.cxxflags;
         build.ldflags = optimization.ldflags;

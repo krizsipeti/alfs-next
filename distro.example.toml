@@ -1,7 +1,9 @@
 [distro]
 name = "custom-lfs"
 profile = "glfs" # lfs, mlfs, blfs-lfs, blfs-mlfs, glfs, slfs-lfs, or slfs-mlfs
-target_arch = "x86_64"
+target_arch = "x86_64" # x86_64, or i686 (LFS only); a target_cpu limits it to what the CPU runs
+target_cpu = "" # CPU preset ID (docs/cpu-presets.md), e.g. "x86-64-v3"; empty: the architecture's generic processor
+cpu_preset_paths = [] # Extra preset files or directories, e.g. ["./cpu-presets"]
 init_system = "systemd" # "systemd" or "sysv"
 jobs = 8
 
@@ -72,7 +74,7 @@ track_files = true # Record per-package installed file manifests in <rootfs>/var
 track_method = "auto" # "auto" (overlay when supported), "overlay", or "snapshot"
 package_format = "none" # Binary package format: "none", "tar.zst", "deb", or "pacman"
 package_dir = "./packages" # Output directory for generated binary packages
-optimize_preset = "none" # none, safe (-O2 -pipe), native (-O3 -pipe -march=native), or custom
+optimize_preset = "none" # none, safe (-O2 -pipe), aggressive (-O3 -pipe), native (-O3 -pipe -march=native), or custom; safe and aggressive add the target_cpu's flags
 cflags = "" # Custom preset only, e.g. "-O3 -pipe -march=native"
 cxxflags = "" # Custom preset only, e.g. "-O3 -pipe -march=native"
 ldflags = "" # Custom preset only, e.g. "-Wl,-O1,--as-needed"

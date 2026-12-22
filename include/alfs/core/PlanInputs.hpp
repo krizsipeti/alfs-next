@@ -39,6 +39,14 @@ namespace alfs::core
 /// @throws None.
 [[nodiscard]] std::string locate_rules_file(const std::string &path);
 
+/// @brief Finds a directory of shipped rules, such as `rules/cpu_presets`, in the places
+///        locate_rules_file() looks for a file.
+///
+/// @param path Directory as given.
+/// @return Absolute path of the first candidate that is a directory, or @p path when none is.
+/// @throws None.
+[[nodiscard]] std::string locate_rules_directory(const std::string &path);
+
 /// @brief Finds a rules file that must exist, such as the cycle-breaker rules.
 ///
 /// @details A plan made without its rules silently lacks the pass-1 nodes and

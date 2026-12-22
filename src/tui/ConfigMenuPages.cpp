@@ -142,9 +142,10 @@ Component ConfigMenu::Session::make_profile_page()
 {
     return make_settings_page(
         1, "Profile & Books",
-        {base_system_selector_, book_focus_selector_, init_system_selector_, architecture_row_,
-         custom_file_row_, blfs_overlay_row_, book_revision_rows_[0], book_revision_rows_[1],
-         book_revision_rows_[2], book_revision_rows_[3], book_revision_rows_[4]},
+        {base_system_selector_, book_focus_selector_, init_system_selector_, target_cpu_row_,
+         architecture_row_, cpu_preset_paths_row_, custom_file_row_, blfs_overlay_row_,
+         book_revision_rows_[0], book_revision_rows_[1], book_revision_rows_[2],
+         book_revision_rows_[3], book_revision_rows_[4]},
         [this]
         {
             Elements rows = {heading("Books & Base System"), base_system_selector_->Render()};
@@ -156,7 +157,12 @@ Component ConfigMenu::Session::make_profile_page()
             rows.push_back(book_focus_selector_->Render());
             rows.push_back(init_system_selector_->Render());
             rows.push_back(heading("Target & Custom Recipes"));
+            rows.push_back(target_cpu_row_->Render());
             rows.push_back(architecture_row_->Render());
+            rows.push_back(cpu_preset_paths_row_->Render());
+            if (!cpu_presets_.error.empty())
+                rows.push_back(note("CPU preset files not read: " + cpu_presets_.error) |
+                               color(Color::Yellow));
             rows.push_back(custom_file_row_->Render());
             rows.push_back(blfs_overlay_row_->Render());
             if (!blfs_overlay_text_.empty())
@@ -338,7 +344,7 @@ Component ConfigMenu::Session::make_build_page()
 {
     const auto custom_preset = [this]
     {
-        return selected_optimization_preset_ == 3;
+        return custom_optimization_selected();
     };
     return make_settings_page(
         7, "Build & Optimization",
@@ -362,12 +368,19 @@ Component ConfigMenu::Session::make_build_page()
             rows.push_back(test_level_selector_->Render());
             rows.push_back(heading("Optimization"));
             rows.push_back(optimization_preset_selector_->Render());
-            if (selected_optimization_preset_ == 3)
+            if (custom_optimization_selected())
             {
                 rows.push_back(optimization_cflags_row_->Render());
                 rows.push_back(optimization_cxxflags_row_->Render());
                 rows.push_back(optimization_ldflags_row_->Render());
                 rows.push_back(optimization_rustflags_row_->Render());
+            }
+            if (const std::string cpu_note = cpu_optimization_note(
+                    cpu_presets_.catalog.find(target_cpu_), selected_optimization_preset());
+                !cpu_note.empty())
+            {
+                rows.push_back(cpu_note.starts_with("⚠") ? note(cpu_note) | color(Color::Yellow)
+                                                         : note(cpu_note));
             }
             rows.push_back(note("Flags apply only to chroot packages not in opt_blacklist.toml."));
             rows.push_back(heading("Build Trees"));

@@ -29,8 +29,8 @@ bool ConfigMenu::Session::save_configuration()
 {
     detail::ParsedNumbers numbers;
     if (!validate_build_settings(numbers.esp_size_mb) ||
-        !validate_selection_settings(numbers.jobs) || !validate_system_settings(numbers) ||
-        !validate_account_settings())
+        !validate_selection_settings(numbers.jobs) || !validate_target_cpu() ||
+        !validate_system_settings(numbers) || !validate_account_settings())
     {
         return false;
     }
@@ -328,6 +328,47 @@ bool ConfigMenu::Session::validate_selection_settings(int &jobs)
     return true;
 }
 
+/// @brief Checks the target CPU against the presets, the architecture, and the optimization
+///        preset.
+///
+/// @details The same combinations `plan` and `build` refuse: unreadable user preset files,
+/// an unknown CPU, an architecture it does not run, and `native` with a target CPU.
+///
+/// @return False with `config_error_` set when the combination is invalid.
+/// @throws None.
+bool ConfigMenu::Session::validate_target_cpu()
+{
+    if (!cpu_presets_.error.empty())
+    {
+        config_error_ =
+            "CPU preset files: " + cpu_presets_.error + " (Settings -> Profile & Books).";
+        return false;
+    }
+    if (target_cpu_.empty())
+        return true;
+    const core::CpuPreset *cpu = cpu_presets_.catalog.find(target_cpu_);
+    if (cpu == nullptr)
+    {
+        config_error_ = "Target CPU '" + target_cpu_ +
+                        "' is not a known CPU preset (Settings -> Profile & Books).";
+        return false;
+    }
+    if (!cpu->supports_arch(target_arch_))
+    {
+        config_error_ = "Target CPU " + cpu->id + " does not run target architecture " +
+                        target_arch_ + " (Settings -> Profile & Books).";
+        return false;
+    }
+    if (selected_optimization_preset() == "native")
+    {
+        config_error_ = "The native optimization preset builds for this host's processor; with "
+                        "a target CPU choose safe, aggressive, or custom (Settings -> Build & "
+                        "Optimization).";
+        return false;
+    }
+    return true;
+}
+
 /// @brief Checks the download limits, console settings, and locale set.
 ///
 /// @param numbers Receives the download limits and console log level.
@@ -414,6 +455,8 @@ void ConfigMenu::Session::apply_settings(const detail::ParsedNumbers &numbers)
     const std::uint64_t esp_size_mb = numbers.esp_size_mb;
     config_.name = distro_name_;
     config_.target_arch = target_arch_;
+    config_.target_cpu = target_cpu_;
+    config_.cpu_preset_paths = detail::split_comma_list(cpu_preset_paths_text_);
     config_.custom_file = custom_file_;
     config_.blfs_overlay = detail::split_comma_list(blfs_overlay_text_);
     config_.lfs_revision = book_revisions_[0];

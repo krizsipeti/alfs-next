@@ -13,6 +13,8 @@ namespace alfs::core
 {
 /// @brief Build-plan system settings type updated by explicit TOML overrides.
 struct SystemConfig;
+/// @brief Processor a system is built for (alfs/core/CpuPreset.hpp).
+struct CpuPreset;
 
 /// @brief Compiler and linker flags resolved from a build optimization preset.
 struct OptimizationFlags
@@ -28,16 +30,17 @@ struct OptimizationFlags
 };
 
 /// @brief Returns the flags of a built-in optimization preset.
-/// @details The one place the `safe` and `native` flags are spelled out; the
-/// configuration and the menu's preset labels both read them from here.
-/// @param preset `none`, `safe`, or `native`.
+/// @details The one place the `safe`, `aggressive`, and `native` flags are spelled
+/// out; the configuration and the menu's preset labels both read them from here.
+/// They hold no target CPU flags (DistroConfig::effective_optimization_flags adds them).
+/// @param preset `none`, `safe`, `aggressive`, or `native`.
 /// @return Its flags (empty for `none`), or nothing for `custom` and unknown names.
 /// @throws None.
 [[nodiscard]] std::optional<OptimizationFlags> builtin_optimization_flags(std::string_view preset);
 
 /// @brief Describes an optimization preset for a picker: `safe (-O2 -pipe)` and so on.
 /// @param preset Preset name.
-/// @return The name, with the C flags in parentheses for `safe` and `native`.
+/// @return The name, with the C flags in parentheses for `safe`, `aggressive`, and `native`.
 /// @throws None.
 [[nodiscard]] std::string optimization_preset_label(std::string_view preset);
 
@@ -79,6 +82,14 @@ struct DistroConfig
     std::string name = "custom-lfs";
     std::string profile = "lfs";
     std::string target_arch = "x86_64";
+    /// @brief ID of the CPU preset the system is built for (docs/cpu-presets.md); empty builds
+    ///        for the generic processor of `target_arch`.
+    /// @details The preset limits `target_arch` to the architectures the processor runs and
+    /// adds its flags to the `safe` and `aggressive` optimization presets.
+    std::string target_cpu;
+    /// @brief CPU preset files and directories (`*.toml`) read after the shipped
+    ///        `rules/cpu_presets/`; relative paths start at the working directory.
+    std::vector<std::string> cpu_preset_paths;
     std::string init_system = "systemd";
     int jobs = 8;
     /// @brief Lowers each package's job count so its compiler jobs fit in memory; `jobs` is the
@@ -341,8 +352,15 @@ struct DistroConfig
 
     /// @brief Resolves the selected optimization preset into four environment flags.
     ///
-    /// @return Empty, safe, native, or user-supplied compiler and linker flags.
-    /// @throws std::runtime_error If optimize_preset is not a supported value.
-    [[nodiscard]] OptimizationFlags effective_optimization_flags() const;
+    /// @details `safe` and `aggressive` add the target CPU's compiler flags to the C and C++
+    /// flags and its `-C target-cpu` to the Rust flags; `none` stays empty (the book's
+    /// defaults) and `custom` uses the configured flags as written.
+    ///
+    /// @param cpu The preset `target_cpu` names (see resolve_target_cpu()), or nullptr when
+    ///        `target_cpu` is empty.
+    /// @return Empty, preset, or user-supplied compiler and linker flags.
+    /// @throws std::runtime_error If optimize_preset is not a supported value, @p cpu does not
+    ///         match `target_cpu`, or `native` is combined with a target CPU.
+    [[nodiscard]] OptimizationFlags effective_optimization_flags(const CpuPreset *cpu) const;
 };
 } // namespace alfs::core

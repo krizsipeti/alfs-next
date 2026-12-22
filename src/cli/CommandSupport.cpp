@@ -1,6 +1,7 @@
 #include "CommandSupport.hpp"
 
 #include "alfs/core/BookSource.hpp"
+#include "alfs/core/CpuPreset.hpp"
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/KernelOptions.hpp"
 #include "alfs/core/KernelVersion.hpp"
@@ -16,13 +17,66 @@
 
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
+#include <set>
+#include <sstream>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
+
+#include <sys/utsname.h>
 
 namespace alfs::cli
 {
+namespace
+{
+/// @brief Refuses a target CPU this host cannot build for yet.
+///
+/// @details Without cross-building, the books build for the host's architecture, and
+/// configure checks and test suites run the code they compile, so the host processor needs
+/// every extension the preset's code may use. A host whose /proc/cpuinfo lists no flags is
+/// only warned about.
+///
+/// @param config Configuration with `target_arch`.
+/// @param cpu The preset `target_cpu` names.
+/// @throws std::runtime_error If `target_arch` is not the host's architecture or the host
+///         processor lacks an extension of the preset.
+void require_host_builds_cpu(const core::DistroConfig &config, const core::CpuPreset &cpu)
+{
+    struct utsname name{};
+    const std::string machine = ::uname(&name) == 0 ? std::string(name.machine) : std::string();
+    if (config.target_arch != machine)
+        throw std::runtime_error(
+            "target_arch '" + config.target_arch + "' (CPU preset " + cpu.id +
+            ") cannot be built on this " + (machine.empty() ? std::string("unknown") : machine) +
+            " host yet: until cross-building is supported, a target CPU needs target_arch to "
+            "be the host's architecture");
+    const std::ifstream cpuinfo_file("/proc/cpuinfo");
+    std::ostringstream cpuinfo;
+    cpuinfo << cpuinfo_file.rdbuf();
+    const std::set<std::string> flags = core::cpuinfo_flags(cpuinfo.str());
+    if (flags.empty())
+    {
+        std::cerr << "[WARN] /proc/cpuinfo lists no processor flags; not checking that this "
+                     "host runs code for CPU preset "
+                  << cpu.id << '\n';
+        return;
+    }
+    const std::vector<std::string> missing = core::missing_cpu_features(cpu, flags);
+    if (missing.empty())
+        return;
+    std::string names;
+    for (const std::string &feature : missing)
+        names += (names.empty() ? "" : ", ") + feature;
+    throw std::runtime_error("This host's processor lacks " + names + " of CPU preset " + cpu.id +
+                             " (" + cpu.name +
+                             "); a build runs the programs it compiles (configure checks, test "
+                             "suites), so it would fail");
+}
+} // namespace
 
 CLI::IsMember test_level_validator()
 {
@@ -264,6 +318,33 @@ void attach_host_setup(core::BuildPlan &plan, const std::string &host_book, bool
             node.env_preamble = plan.host_cross_env_script;
         }
     }
+}
+
+core::OptimizationFlags configured_optimization_flags(const core::DistroConfig &config,
+                                                      TargetCpuCheck check)
+{
+    if (config.target_cpu.empty())
+        return config.effective_optimization_flags(nullptr);
+    const core::CpuPresetCatalog catalog = core::load_cpu_presets(config);
+    for (const std::string &warning : catalog.warnings())
+        std::cerr << "[WARN] " << warning << '\n';
+    const core::CpuPreset *cpu = core::resolve_target_cpu(config, catalog);
+    if (check == TargetCpuCheck::Host)
+    {
+        require_host_builds_cpu(config, *cpu);
+    }
+    else if (check == TargetCpuCheck::Warn)
+    {
+        try
+        {
+            require_host_builds_cpu(config, *cpu);
+        }
+        catch (const std::runtime_error &error)
+        {
+            std::cerr << "[WARN] " << error.what() << '\n';
+        }
+    }
+    return config.effective_optimization_flags(cpu);
 }
 
 void require_host_tools(bool live)
