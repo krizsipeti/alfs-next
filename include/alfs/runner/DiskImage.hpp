@@ -118,6 +118,8 @@ private:
         std::vector<Node> children;
     };
     Node &directory_node(const std::string &path);
+    /// @brief One write() call (defined in DiskImageFatWriter.cpp).
+    class VolumeWrite;
     Node root_;
 };
 

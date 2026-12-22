@@ -211,6 +211,60 @@ name_entries(const std::string &name, const std::array<char, 11> &short_name, bo
     entries.push_back(entry);
     return entries;
 }
+
+/// @brief Bytes of one sector of the volume.
+constexpr std::uint64_t kSector = kDiskSectorBytes;
+
+/// @brief Sector and cluster counts of a FAT32 volume.
+struct FatGeometry
+{
+    /// @brief Sectors of the volume.
+    std::uint64_t total_sectors = 0;
+    /// @brief Sectors of one cluster.
+    std::uint32_t sectors_per_cluster = 0;
+    /// @brief Sectors of one FAT.
+    std::uint64_t fat_sectors = 0;
+    /// @brief First sector of the data area, relative to the volume.
+    std::uint64_t data_start = 0;
+    /// @brief Clusters of the data area.
+    std::uint64_t cluster_count = 0;
+    /// @brief Bytes of one cluster.
+    std::uint64_t cluster_bytes = 0;
+};
+
+/// @brief Computes the geometry of a FAT32 volume with Microsoft's cluster sizes.
+/// @param size_bytes Volume size.
+/// @return Sector and cluster counts.
+/// @throws std::runtime_error If the volume is too large or has too few clusters for FAT32.
+[[nodiscard]] FatGeometry fat_geometry(std::uint64_t size_bytes)
+{
+    const std::uint64_t total_sectors = size_bytes / kSector;
+    if (total_sectors > 0xFFFFFFFFULL)
+        throw std::runtime_error("FAT32 volume too large.");
+    const std::uint32_t sectors_per_cluster = size_bytes <= 260ULL * 1024 * 1024         ? 1
+                                              : size_bytes <= 8ULL * 1024 * 1024 * 1024  ? 8
+                                              : size_bytes <= 16ULL * 1024 * 1024 * 1024 ? 16
+                                                                                         : 32;
+    // Microsoft's FAT32 size formula (fatgen103).
+    const std::uint64_t fat_divisor = (256ULL * sectors_per_cluster + 2) / 2;
+    const std::uint64_t fat_sectors =
+        (total_sectors - kFatReservedSectors + fat_divisor - 1) / fat_divisor;
+    const std::uint64_t data_start = kFatReservedSectors + 2 * fat_sectors;
+    if (total_sectors <= data_start)
+        throw std::runtime_error("FAT32 volume too small.");
+    const std::uint64_t cluster_count = (total_sectors - data_start) / sectors_per_cluster;
+    if (cluster_count < 65525 || cluster_count > 0x0FFFFFF4ULL)
+        throw std::runtime_error("A FAT32 volume needs at least 65525 clusters (about 33 MiB); "
+                                 "this one has " +
+                                 std::to_string(cluster_count) + ".");
+    const std::uint64_t cluster_bytes = kSector * sectors_per_cluster;
+    return FatGeometry{.total_sectors = total_sectors,
+                       .sectors_per_cluster = sectors_per_cluster,
+                       .fat_sectors = fat_sectors,
+                       .data_start = data_start,
+                       .cluster_count = cluster_count,
+                       .cluster_bytes = cluster_bytes};
+}
 } // namespace
 
 namespace detail
@@ -310,66 +364,149 @@ void FatImageBuilder::add_file(const std::string &path, const std::filesystem::p
         Node{.name = name, .directory = false, .source = source, .children = {}});
 }
 
-/// @brief Formats the FAT32 volume and writes all directories and files.
-/// @param image Existing image file.
-/// @param offset_bytes Partition start in bytes (also the hidden-sector count).
-/// @param size_bytes Volume size.
-/// @param label Volume label.
-/// @param volume_id Volume serial number.
-/// @throws std::runtime_error If the volume is too small, the content does not fit, or I/O fails.
-void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t offset_bytes,
-                            std::uint64_t size_bytes, const std::string &label,
-                            std::uint32_t volume_id) const
+/// @brief One write() call: where each node goes, and the phases writing the volume.
+class FatImageBuilder::VolumeWrite
 {
-    constexpr std::uint64_t kSector = kDiskSectorBytes;
-    const std::uint64_t total_sectors = size_bytes / kSector;
-    if (total_sectors > 0xFFFFFFFFULL)
-        throw std::runtime_error("FAT32 volume too large.");
-    const std::uint32_t sectors_per_cluster = size_bytes <= 260ULL * 1024 * 1024         ? 1
-                                              : size_bytes <= 8ULL * 1024 * 1024 * 1024  ? 8
-                                              : size_bytes <= 16ULL * 1024 * 1024 * 1024 ? 16
-                                                                                         : 32;
-    // Microsoft's FAT32 size formula (fatgen103).
-    const std::uint64_t fat_divisor = (256ULL * sectors_per_cluster + 2) / 2;
-    const std::uint64_t fat_sectors =
-        (total_sectors - kFatReservedSectors + fat_divisor - 1) / fat_divisor;
-    const std::uint64_t data_start = kFatReservedSectors + 2 * fat_sectors;
-    if (total_sectors <= data_start)
-        throw std::runtime_error("FAT32 volume too small.");
-    const std::uint64_t cluster_count = (total_sectors - data_start) / sectors_per_cluster;
-    if (cluster_count < 65525 || cluster_count > 0x0FFFFFF4ULL)
-        throw std::runtime_error("A FAT32 volume needs at least 65525 clusters (about 33 MiB); "
-                                 "this one has " +
-                                 std::to_string(cluster_count) + ".");
-    const std::uint64_t cluster_bytes = kSector * sectors_per_cluster;
+public:
+    /// @brief Computes the geometry of the volume.
+    /// @param root Root directory of the builder; must outlive the write.
+    /// @param offset_bytes Partition start in bytes (also the hidden-sector count).
+    /// @param size_bytes Volume size.
+    /// @throws std::runtime_error If the volume is too large or has too few clusters for FAT32.
+    VolumeWrite(const Node &root, std::uint64_t offset_bytes, std::uint64_t size_bytes);
 
-    // Short names and entry counts per directory, then contiguous clusters.
+    /// @brief Places every node, then formats the volume and writes all directories and files.
+    /// @param image Existing image file.
+    /// @param label Volume label.
+    /// @param volume_id Volume serial number.
+    /// @throws std::runtime_error If a source cannot be read, the content does not fit, or I/O
+    ///         fails.
+    void run(const std::filesystem::path &image, const std::string &label, std::uint32_t volume_id);
+
+private:
+    /// @brief A node with its directory entry and the clusters it occupies.
     struct Placed
     {
+        /// @brief Directory or file of the builder.
         const Node *node = nullptr;
+        /// @brief Space-padded 8.3 name.
         std::array<char, 11> short_name{};
+        /// @brief Whether long-name entries precede the 8.3 entry.
         bool long_name = false;
+        /// @brief First cluster (0 for an empty file).
         std::uint32_t cluster = 0;
+        /// @brief Number of contiguous clusters.
         std::uint64_t clusters = 0;
+        /// @brief File size in bytes (0 for directories).
         std::uint64_t size = 0;
+        /// @brief Modification time.
         std::time_t when = 0;
+        /// @brief Indexes of the children of a directory.
         std::vector<std::size_t> children;
+        /// @brief Index of the parent directory (0, the root, for the root itself).
         std::size_t parent = 0;
     };
-    std::vector<Placed> placed;
-    placed.push_back(Placed{.node = &root_,
-                            .short_name = {},
-                            .long_name = false,
-                            .cluster = 0,
-                            .clusters = 0,
-                            .size = 0,
-                            .when = std::time(nullptr),
-                            .children = {},
-                            .parent = 0});
-    for (std::size_t index = 0; index < placed.size(); ++index)
+
+    /// @brief Gives every node its 8.3 name (an alias with long-name entries when the name is
+    /// no plain 8.3 name), its size, and its time, directory by directory from the root.
+    /// @throws std::runtime_error If a source file cannot be read.
+    void place_nodes();
+
+    /// @brief Gives the directories and files contiguous clusters in placing order.
+    /// @throws std::runtime_error If the content needs more clusters than the volume has.
+    void allocate_clusters();
+
+    /// @brief Computes where a cluster starts in the image.
+    /// @param cluster Cluster number (2 or more).
+    /// @return Byte offset in the image.
+    /// @throws None.
+    [[nodiscard]] std::uint64_t cluster_offset(std::uint64_t cluster) const;
+
+    /// @brief Writes the boot sector, FSInfo, and their backups (sectors 6 and 7).
+    /// @param file Open image.
+    /// @param volume_label Space-padded 11-byte volume label.
+    /// @param volume_id Volume serial number.
+    /// @throws std::runtime_error If writing fails.
+    void write_reserved_sectors(const File &file, const std::string &volume_label,
+                                std::uint32_t volume_id) const;
+
+    /// @brief Writes both FATs, fully, so stale data in the image cannot survive.
+    /// @param file Open image.
+    /// @throws std::runtime_error If writing fails.
+    void write_fats(const File &file) const;
+
+    /// @brief Copies a file's data into its clusters.
+    /// @param file Open image.
+    /// @param item Placed file.
+    /// @throws std::runtime_error If the source cannot be read or writing fails.
+    void copy_file_data(const File &file, const Placed &item) const;
+
+    /// @brief Writes a directory's entries: the volume label in the root, "." and ".."
+    /// elsewhere, then the entries of its children.
+    /// @param file Open image.
+    /// @param index Index of the placed directory.
+    /// @param volume_label Space-padded 11-byte volume label.
+    /// @throws std::runtime_error If writing fails.
+    void write_directory(const File &file, std::size_t index,
+                         const std::string &volume_label) const;
+
+    const Node &root_;
+    std::uint64_t offset_bytes_ = 0;
+    std::uint64_t size_bytes_ = 0;
+    FatGeometry geometry_;
+    std::vector<Placed> placed_;
+    /// @brief First cluster after the allocated ones.
+    std::uint64_t next_cluster_ = 2;
+};
+
+FatImageBuilder::VolumeWrite::VolumeWrite(const Node &root, std::uint64_t offset_bytes,
+                                          std::uint64_t size_bytes)
+    : root_(root)
+    , offset_bytes_(offset_bytes)
+    , size_bytes_(size_bytes)
+    , geometry_(fat_geometry(size_bytes))
+{
+}
+
+void FatImageBuilder::VolumeWrite::run(const std::filesystem::path &image, const std::string &label,
+                                       std::uint32_t volume_id)
+{
+    place_nodes();
+    allocate_clusters();
+
+    const File file = open_image(image, true);
+    std::string volume_label = upper(label).substr(0, 11);
+    volume_label.resize(11, ' ');
+    write_reserved_sectors(file, volume_label, volume_id);
+    write_fats(file);
+
+    // Directories and file data.
+    for (std::size_t index = 0; index < placed_.size(); ++index)
+    {
+        const Placed &item = placed_[index];
+        if (!item.node->directory)
+            copy_file_data(file, item);
+        else
+            write_directory(file, index, volume_label);
+    }
+}
+
+void FatImageBuilder::VolumeWrite::place_nodes()
+{
+    // Short names and entry counts per directory, then contiguous clusters.
+    placed_.push_back(Placed{.node = &root_,
+                             .short_name = {},
+                             .long_name = false,
+                             .cluster = 0,
+                             .clusters = 0,
+                             .size = 0,
+                             .when = std::time(nullptr),
+                             .children = {},
+                             .parent = 0});
+    for (std::size_t index = 0; index < placed_.size(); ++index)
     {
         std::set<std::string> used;
-        const Node *node = placed[index].node;
+        const Node *node = placed_[index].node;
         std::vector<std::size_t> children;
         for (const Node &child : node->children)
         {
@@ -395,43 +532,51 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
                 item.size = static_cast<std::uint64_t>(info.st_size);
                 item.when = info.st_mtime;
             }
-            children.push_back(placed.size());
-            placed.push_back(item);
+            children.push_back(placed_.size());
+            placed_.push_back(item);
         }
-        placed[index].children = std::move(children);
+        placed_[index].children = std::move(children);
     }
-    std::uint64_t next_cluster = 2;
-    for (std::size_t index = 0; index < placed.size(); ++index)
+}
+
+void FatImageBuilder::VolumeWrite::allocate_clusters()
+{
+    for (std::size_t index = 0; index < placed_.size(); ++index)
     {
-        Placed &item = placed[index];
+        Placed &item = placed_[index];
         std::uint64_t bytes = item.size;
         if (item.node->directory)
         {
             std::uint64_t entries = index == 0 ? 1 : 2; // label, or "." and ".."
             for (const std::size_t child : item.children)
                 entries +=
-                    1 + (placed[child].long_name ? (placed[child].node->name.size() + 12) / 13 : 0);
+                    1 +
+                    (placed_[child].long_name ? (placed_[child].node->name.size() + 12) / 13 : 0);
             bytes = std::max<std::uint64_t>(entries * 32, 1);
         }
-        item.clusters = (bytes + cluster_bytes - 1) / cluster_bytes;
+        item.clusters = (bytes + geometry_.cluster_bytes - 1) / geometry_.cluster_bytes;
         if (item.clusters > 0)
         {
-            item.cluster = static_cast<std::uint32_t>(next_cluster);
-            next_cluster += item.clusters;
+            item.cluster = static_cast<std::uint32_t>(next_cluster_);
+            next_cluster_ += item.clusters;
         }
     }
-    if (next_cluster - 2 > cluster_count)
+    if (next_cluster_ - 2 > geometry_.cluster_count)
         throw std::runtime_error("The ESP content does not fit into " +
-                                 std::to_string(size_bytes / (std::uint64_t{1024} * 1024)) +
+                                 std::to_string(size_bytes_ / (std::uint64_t{1024} * 1024)) +
                                  " MiB.");
+}
 
-    const File file = open_image(image, true);
-    const auto cluster_offset = [&](std::uint64_t cluster)
-    {
-        return offset_bytes + (data_start + (cluster - 2) * sectors_per_cluster) * kSector;
-    };
+std::uint64_t FatImageBuilder::VolumeWrite::cluster_offset(std::uint64_t cluster) const
+{
+    return offset_bytes_ +
+           (geometry_.data_start + (cluster - 2) * geometry_.sectors_per_cluster) * kSector;
+}
 
-    // Boot sector, FSInfo, and their backups (sectors 6 and 7).
+void FatImageBuilder::VolumeWrite::write_reserved_sectors(const File &file,
+                                                          const std::string &volume_label,
+                                                          std::uint32_t volume_id) const
+{
     std::vector<std::uint8_t> reserved(kFatReservedSectors * kSector, 0);
     std::uint8_t *boot = reserved.data();
     boot[0] = 0xEB;
@@ -439,23 +584,21 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
     boot[2] = 0x90;
     std::copy_n("ALFSNEXT", 8, boot + 3);
     put16(boot + 11, static_cast<std::uint16_t>(kSector));
-    boot[13] = static_cast<std::uint8_t>(sectors_per_cluster);
+    boot[13] = static_cast<std::uint8_t>(geometry_.sectors_per_cluster);
     put16(boot + 14, static_cast<std::uint16_t>(kFatReservedSectors));
     boot[16] = 2;
     boot[21] = 0xF8;
     put16(boot + 24, 63);
     put16(boot + 26, 255);
-    put32(boot + 28, static_cast<std::uint32_t>(offset_bytes / kSector));
-    put32(boot + 32, static_cast<std::uint32_t>(total_sectors));
-    put32(boot + 36, static_cast<std::uint32_t>(fat_sectors));
+    put32(boot + 28, static_cast<std::uint32_t>(offset_bytes_ / kSector));
+    put32(boot + 32, static_cast<std::uint32_t>(geometry_.total_sectors));
+    put32(boot + 36, static_cast<std::uint32_t>(geometry_.fat_sectors));
     put32(boot + 44, 2);
     put16(boot + 48, 1);
     put16(boot + 50, 6);
     boot[64] = 0x80;
     boot[66] = 0x29;
     put32(boot + 67, volume_id);
-    std::string volume_label = upper(label).substr(0, 11);
-    volume_label.resize(11, ' ');
     std::memcpy(boot + 71, volume_label.data(), 11);
     std::copy_n("FAT32   ", 8, boot + 82);
     boot[510] = 0x55;
@@ -463,17 +606,19 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
     std::uint8_t *info = reserved.data() + kSector;
     put32(info, 0x41615252U);
     put32(info + 484, 0x61417272U);
-    put32(info + 488, static_cast<std::uint32_t>(cluster_count - (next_cluster - 2)));
-    put32(info + 492, static_cast<std::uint32_t>(next_cluster));
+    put32(info + 488, static_cast<std::uint32_t>(geometry_.cluster_count - (next_cluster_ - 2)));
+    put32(info + 492, static_cast<std::uint32_t>(next_cluster_));
     put32(info + 508, 0xAA550000U);
     std::memcpy(reserved.data() + 6 * kSector, reserved.data(), 2 * kSector);
-    write_at(file, offset_bytes, reserved.data(), reserved.size());
+    write_at(file, offset_bytes_, reserved.data(), reserved.size());
+}
 
-    // Both FATs, fully written so stale data in the image cannot survive.
-    std::vector<std::uint8_t> fat(fat_sectors * kSector, 0);
+void FatImageBuilder::VolumeWrite::write_fats(const File &file) const
+{
+    std::vector<std::uint8_t> fat(geometry_.fat_sectors * kSector, 0);
     put32(fat.data(), 0x0FFFFFF8U);
     put32(&fat[4], kFatEnd);
-    for (const Placed &item : placed)
+    for (const Placed &item : placed_)
     {
         for (std::uint64_t step = 0; step < item.clusters; ++step)
         {
@@ -483,75 +628,89 @@ void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t of
         }
     }
     for (std::uint64_t copy = 0; copy < 2; ++copy)
-        write_at(file, offset_bytes + (kFatReservedSectors + copy * fat_sectors) * kSector,
+        write_at(file,
+                 offset_bytes_ + (kFatReservedSectors + copy * geometry_.fat_sectors) * kSector,
                  fat.data(), fat.size());
+}
 
-    // Directories and file data.
-    for (std::size_t index = 0; index < placed.size(); ++index)
+void FatImageBuilder::VolumeWrite::copy_file_data(const File &file, const Placed &item) const
+{
+    if (item.size == 0)
+        return;
+    File source;
+    source.path = item.node->source.string();
+    source.fd = ::open(item.node->source.c_str(), O_RDONLY | O_CLOEXEC);
+    if (source.fd < 0)
+        throw std::runtime_error("Unable to read " + source.path + ": " + core::errno_text(errno));
+    std::vector<std::uint8_t> buffer(1 << 20);
+    std::uint64_t copied = 0;
+    while (copied < item.size)
     {
-        const Placed &item = placed[index];
-        if (!item.node->directory)
-        {
-            if (item.size == 0)
-                continue;
-            File source;
-            source.path = item.node->source.string();
-            source.fd = ::open(item.node->source.c_str(), O_RDONLY | O_CLOEXEC);
-            if (source.fd < 0)
-                throw std::runtime_error("Unable to read " + source.path + ": " +
-                                         core::errno_text(errno));
-            std::vector<std::uint8_t> buffer(1 << 20);
-            std::uint64_t copied = 0;
-            while (copied < item.size)
-            {
-                const std::size_t chunk = static_cast<std::size_t>(
-                    std::min<std::uint64_t>(buffer.size(), item.size - copied));
-                read_at(source, copied, buffer.data(), chunk);
-                write_at(file, cluster_offset(item.cluster) + copied, buffer.data(), chunk);
-                copied += chunk;
-            }
-            continue;
-        }
-        std::vector<std::uint8_t> data(item.clusters * cluster_bytes, 0);
-        std::size_t position = 0;
-        const auto append = [&](const std::array<std::uint8_t, 32> &entry)
-        {
-            std::memcpy(&data[position], entry.data(), 32);
-            position += 32;
-        };
-        if (index == 0)
-        {
-            std::array<std::uint8_t, 32> entry{};
-            std::memcpy(entry.data(), volume_label.data(), 11);
-            entry[11] = kAttrVolume;
-            std::uint16_t date = 0;
-            std::uint16_t time = 0;
-            dos_time(item.when, date, time);
-            put16(&entry[22], time);
-            put16(&entry[24], date);
-            append(entry);
-        }
-        else
-        {
-            std::array<char, 11> dot{};
-            dot.fill(' ');
-            dot[0] = '.';
-            append(name_entries(".", dot, false, kAttrDirectory, item.cluster, 0, item.when)[0]);
-            dot[1] = '.';
-            const std::uint32_t parent_cluster = item.parent == 0 ? 0 : placed[item.parent].cluster;
-            append(name_entries("..", dot, false, kAttrDirectory, parent_cluster, 0, item.when)[0]);
-        }
-        for (const std::size_t child_index : item.children)
-        {
-            const Placed &child = placed[child_index];
-            for (const auto &entry :
-                 name_entries(child.node->name, child.short_name, child.long_name,
-                              child.node->directory ? kAttrDirectory : kAttrArchive, child.cluster,
-                              child.node->directory ? 0 : static_cast<std::uint32_t>(child.size),
-                              child.when))
-                append(entry);
-        }
-        write_at(file, cluster_offset(item.cluster), data.data(), data.size());
+        const std::size_t chunk =
+            static_cast<std::size_t>(std::min<std::uint64_t>(buffer.size(), item.size - copied));
+        read_at(source, copied, buffer.data(), chunk);
+        write_at(file, cluster_offset(item.cluster) + copied, buffer.data(), chunk);
+        copied += chunk;
     }
+}
+
+void FatImageBuilder::VolumeWrite::write_directory(const File &file, std::size_t index,
+                                                   const std::string &volume_label) const
+{
+    const Placed &item = placed_[index];
+    std::vector<std::uint8_t> data(item.clusters * geometry_.cluster_bytes, 0);
+    std::size_t position = 0;
+    const auto append = [&](const std::array<std::uint8_t, 32> &entry)
+    {
+        std::memcpy(&data[position], entry.data(), 32);
+        position += 32;
+    };
+    if (index == 0)
+    {
+        std::array<std::uint8_t, 32> entry{};
+        std::memcpy(entry.data(), volume_label.data(), 11);
+        entry[11] = kAttrVolume;
+        std::uint16_t date = 0;
+        std::uint16_t time = 0;
+        dos_time(item.when, date, time);
+        put16(&entry[22], time);
+        put16(&entry[24], date);
+        append(entry);
+    }
+    else
+    {
+        std::array<char, 11> dot{};
+        dot.fill(' ');
+        dot[0] = '.';
+        append(name_entries(".", dot, false, kAttrDirectory, item.cluster, 0, item.when)[0]);
+        dot[1] = '.';
+        const std::uint32_t parent_cluster = item.parent == 0 ? 0 : placed_[item.parent].cluster;
+        append(name_entries("..", dot, false, kAttrDirectory, parent_cluster, 0, item.when)[0]);
+    }
+    for (const std::size_t child_index : item.children)
+    {
+        const Placed &child = placed_[child_index];
+        for (const auto &entry : name_entries(
+                 child.node->name, child.short_name, child.long_name,
+                 child.node->directory ? kAttrDirectory : kAttrArchive, child.cluster,
+                 child.node->directory ? 0 : static_cast<std::uint32_t>(child.size), child.when))
+            append(entry);
+    }
+    write_at(file, cluster_offset(item.cluster), data.data(), data.size());
+}
+
+/// @brief Formats the FAT32 volume and writes all directories and files.
+/// @param image Existing image file.
+/// @param offset_bytes Partition start in bytes (also the hidden-sector count).
+/// @param size_bytes Volume size.
+/// @param label Volume label.
+/// @param volume_id Volume serial number.
+/// @throws std::runtime_error If the volume is too small, the content does not fit, or I/O fails.
+void FatImageBuilder::write(const std::filesystem::path &image, std::uint64_t offset_bytes,
+                            std::uint64_t size_bytes, const std::string &label,
+                            std::uint32_t volume_id) const
+{
+    VolumeWrite volume(root_, offset_bytes, size_bytes);
+    volume.run(image, label, volume_id);
 }
 } // namespace alfs::runner
