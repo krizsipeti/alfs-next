@@ -433,6 +433,112 @@ void apply_metadata(const std::filesystem::path &path, const struct stat &info,
     (void)::utimensat(AT_FDCWD, path.c_str(), times.data(), AT_SYMLINK_NOFOLLOW);
 }
 
+/// @brief Throws the error of a failed copy into the rootfs.
+/// @param destination Rootfs path being written.
+/// @param what What failed, such as "copy" or "create the FIFO".
+/// @param error errno value; 0 takes the current errno.
+/// @throws std::runtime_error Always.
+[[noreturn]] void fail_copy(const std::filesystem::path &destination, const std::string &what,
+                            int error = 0)
+{
+    if (error == 0)
+        error = errno;
+    throw std::runtime_error("Unable to " + what + " " + destination.string() + ": " +
+                             core::errno_text(error));
+}
+
+/// @brief Copies the contents of a regular upper-layer file into the pending rootfs file.
+///
+/// @details A source without owner-read permission gets it first. Interrupted
+/// reads and writes are retried, and the copy's error wins over close()'s.
+///
+/// @param source Upper-layer file.
+/// @param info lstat() result of @p source.
+/// @param destination Rootfs path, for messages.
+/// @param temporary Pending file that receives the contents; it is closed.
+/// @throws std::runtime_error If the file cannot be read, written, or closed.
+void copy_regular_contents(const std::filesystem::path &source, const struct stat &info,
+                           const std::filesystem::path &destination, PendingFile &temporary)
+{
+    if ((info.st_mode & S_IRUSR) == 0)
+        (void)::chmod(source.c_str(), (info.st_mode & 07777) | S_IRUSR);
+    const core::FileDescriptor input(::open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    if (!input)
+        fail_copy(destination, "read the captured copy of");
+    std::array<char, 1 << 16> buffer{};
+    int copy_error = 0;
+    for (;;)
+    {
+        const ssize_t count = ::read(input.get(), buffer.data(), buffer.size());
+        if (count == 0)
+            break;
+        if (count < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            copy_error = errno;
+            break;
+        }
+        for (ssize_t written = 0; written < count;)
+        {
+            const ssize_t step = ::write(temporary.descriptor(), buffer.data() + written,
+                                         static_cast<std::size_t>(count - written));
+            if (step < 0 && errno == EINTR)
+                continue;
+            if (step <= 0)
+            {
+                copy_error = step < 0 ? errno : EIO;
+                break;
+            }
+            written += step;
+        }
+        if (copy_error != 0)
+            break;
+    }
+    // The copy's errno (ENOSPC, EIO) is the one to report, not close()'s.
+    if (const int close_error = temporary.close(); copy_error == 0)
+        copy_error = close_error;
+    if (copy_error != 0)
+        fail_copy(destination, "copy", copy_error);
+}
+
+/// @brief Creates a symbolic link, FIFO, or device node like an upper-layer entry under the
+///        pending rootfs file's name.
+/// @param source Upper-layer entry.
+/// @param info lstat() result of @p source.
+/// @param destination Rootfs path, for messages.
+/// @param temporary Pending file whose name receives the entry.
+/// @throws std::runtime_error If the entry cannot be read or created.
+void create_special_entry(const std::filesystem::path &source, const struct stat &info,
+                          const std::filesystem::path &destination, PendingFile &temporary)
+{
+    if (S_ISLNK(info.st_mode))
+    {
+        std::error_code error;
+        const std::filesystem::path target = std::filesystem::read_symlink(source, error);
+        if (error)
+            fail_copy(destination, "copy the symlink", error.value());
+        temporary.release_path();
+        if (::symlink(target.c_str(), temporary.path().c_str()) != 0)
+            fail_copy(destination, "copy the symlink");
+        temporary.adopt_path();
+    }
+    else if (S_ISFIFO(info.st_mode))
+    {
+        temporary.release_path();
+        if (::mkfifo(temporary.path().c_str(), info.st_mode & 07777) != 0)
+            fail_copy(destination, "create the FIFO");
+        temporary.adopt_path();
+    }
+    else
+    {
+        temporary.release_path();
+        if (::mknod(temporary.path().c_str(), info.st_mode, info.st_rdev) != 0)
+            fail_copy(destination, "create the device node");
+        temporary.adopt_path();
+    }
+}
+
 /// @brief Copies one non-directory entry to another filesystem.
 /// @param source Upper-layer path.
 /// @param info lstat() result of @p source.
@@ -444,13 +550,6 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
                              std::map<std::pair<dev_t, ino_t>, std::filesystem::path> &hard_links)
 {
     PendingFile temporary(destination, ".alfs-merge-");
-    const auto fail = [&](const std::string &what, int error = 0)
-    {
-        if (error == 0)
-            error = errno;
-        throw std::runtime_error("Unable to " + what + " " + destination.string() + ": " +
-                                 core::errno_text(error));
-    };
 
     if (info.st_nlink > 1)
     {
@@ -459,7 +558,7 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
         {
             temporary.release_path();
             if (::link(linked->second.c_str(), temporary.path().c_str()) != 0)
-                fail("hard-link");
+                fail_copy(destination, "hard-link");
             temporary.adopt_path();
             temporary.commit();
             return;
@@ -468,71 +567,11 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
 
     if (S_ISREG(info.st_mode))
     {
-        if ((info.st_mode & S_IRUSR) == 0)
-            (void)::chmod(source.c_str(), (info.st_mode & 07777) | S_IRUSR);
-        const core::FileDescriptor input(::open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
-        if (!input)
-            fail("read the captured copy of");
-        std::array<char, 1 << 16> buffer{};
-        int copy_error = 0;
-        for (;;)
-        {
-            const ssize_t count = ::read(input.get(), buffer.data(), buffer.size());
-            if (count == 0)
-                break;
-            if (count < 0)
-            {
-                if (errno == EINTR)
-                    continue;
-                copy_error = errno;
-                break;
-            }
-            for (ssize_t written = 0; written < count;)
-            {
-                const ssize_t step = ::write(temporary.descriptor(), buffer.data() + written,
-                                             static_cast<std::size_t>(count - written));
-                if (step < 0 && errno == EINTR)
-                    continue;
-                if (step <= 0)
-                {
-                    copy_error = step < 0 ? errno : EIO;
-                    break;
-                }
-                written += step;
-            }
-            if (copy_error != 0)
-                break;
-        }
-        // The copy's errno (ENOSPC, EIO) is the one to report, not close()'s.
-        if (const int close_error = temporary.close(); copy_error == 0)
-            copy_error = close_error;
-        if (copy_error != 0)
-            fail("copy", copy_error);
-    }
-    else if (S_ISLNK(info.st_mode))
-    {
-        std::error_code error;
-        const std::filesystem::path target = std::filesystem::read_symlink(source, error);
-        if (error)
-            fail("copy the symlink", error.value());
-        temporary.release_path();
-        if (::symlink(target.c_str(), temporary.path().c_str()) != 0)
-            fail("copy the symlink");
-        temporary.adopt_path();
-    }
-    else if (S_ISFIFO(info.st_mode))
-    {
-        temporary.release_path();
-        if (::mkfifo(temporary.path().c_str(), info.st_mode & 07777) != 0)
-            fail("create the FIFO");
-        temporary.adopt_path();
+        copy_regular_contents(source, info, destination, temporary);
     }
     else
     {
-        temporary.release_path();
-        if (::mknod(temporary.path().c_str(), info.st_mode, info.st_rdev) != 0)
-            fail("create the device node");
-        temporary.adopt_path();
+        create_special_entry(source, info, destination, temporary);
     }
     // Owner and mode first: chown clears set-user-ID bits and
     // security.capability, so attributes and the restored mode come after it.
