@@ -147,9 +147,11 @@ cleans up.
 - **Snapshot tracking** (the fallback) compares the target before and after
   the package. Anything else that writes to the target meanwhile (on a live
   system: logs, caches, other programs) can be attributed to the package, so
-  a later `remove` could delete it; in live mode the walk skips `/home`,
-  `/root`, `/media`, `/mnt`, `/var/tmp`, and most of `/var` to limit this.
-  Use `remove --dry-run` first.
+  a later `remove` could delete it. In live mode the walk skips `/home`,
+  `/root`, `/media`, `/mnt`, and `/var/tmp`, and records only directories in
+  `/var/log`, `/var/cache`, `/var/spool`, and `/var/mail`; the rest of `/var`
+  is walked, so a file a running service creates in `/var/lib` during the
+  build is attributed to the package. Use `remove --dry-run` first.
 
 ### Other notes
 

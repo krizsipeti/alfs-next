@@ -313,12 +313,15 @@ exists, with the time per SBU the packages built so far took. Other output
 scrolls above the line, and package logs are unaffected. With `--verbose`, or
 when standard output is not a terminal (a pipe or a file), alfs-next prints one
 plain `[PROGRESS] 12/340 blfs:gtk4 | 1:02:03 | ETA ~1:20:00` line when each
-package starts instead:
+package starts instead.
 
 Rootless chroot ownership changes are recorded in `logs/ownership-map.tsv` and
 applied to the final tar headers, including numeric UID/GID and account names
 from the target rootfs. Files without recorded ownership changes are archived
 as `root:root`; `/sources` and `/tmp` ownership entries are excluded.
+
+`--dry-run` prints the commands each package would run without running them,
+and changes neither the rootfs, the checkpoint, nor the output archive:
 
 ```sh
 ./build/alfs-builder build --config distro.toml --plan build-plan --rootfs /mnt/lfs --dry-run

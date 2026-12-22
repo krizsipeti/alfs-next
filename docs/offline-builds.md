@@ -45,10 +45,3 @@ reaches the network either:
 Without the flag, the offline wording elsewhere describes the default, not a
 guarantee; see [Execute a plan](execution.md#strict-network-denial---offline)
 and [Security](../SECURITY.md).
-
-
-`alfs-next` is a C++20 command-line tool for selecting packages from the Linux
-From Scratch (LFS), Multilib Linux From Scratch (MLFS), Beyond Linux From
-Scratch (BLFS), Gaming Linux From Scratch (GLFS), and Supplemental Linux From
-Scratch (SLFS) books, resolving their
-dependencies into a build plan, and executing that plan.
