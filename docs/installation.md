@@ -130,7 +130,11 @@ packages whose book page says an Internet connection is needed for building
 glycin, wayfire, and others that download a bootstrap compiler or Rust crates
 while building): their steps share the host's network (`--share-net`), and
 chroot steps read the host's `/etc/resolv.conf` for DNS, bound into the
-sandbox without being written to the target. The build prints `[NET]` for
+sandbox without being written to the target. On Linux 6.12 and newer,
+Landlock keeps these steps off the host's abstract UNIX sockets (an X
+server's, for example), which belong to the shared network namespace; an
+older kernel lets them connect, and the build warns about it (see
+[SECURITY.md](../SECURITY.md)). The build prints `[NET]` for
 such a package; `build --offline` (and `add --offline`) refuse a plan that
 contains one instead of granting it the network. Pages that need the Internet
 only for tests stay offline. The executor fetches and

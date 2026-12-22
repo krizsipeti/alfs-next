@@ -451,6 +451,8 @@ std::vector<std::string> NamespaceJail::namespace_arguments(core::ExecContext co
 /// The sandbox reads standard input from /dev/null, so commands that prompt get EOF.
 /// Chroot steps of a 32-bit x86 plan (set_target_arch()) run with `PER_LINUX32`, load
 /// the 32-bit recorder, and for another machine than `i686` the machine name shim.
+/// A networked run (set_network()) is kept off the host's abstract UNIX sockets
+/// where the kernel can do it (detail::abstract_socket_scope()).
 ///
 /// @param context Host-cross-user or chroot execution context.
 /// @param script Commands to execute with bash.
@@ -684,6 +686,8 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     const detail::SandboxPersonality persona = chroot && target_abi_ == TargetAbi::Ia32
                                                    ? detail::SandboxPersonality::Linux32
                                                    : detail::SandboxPersonality::Native;
+    // The host's network namespace holds its abstract UNIX sockets too.
+    const detail::AbstractSocketScope sockets = detail::abstract_socket_scope(network_);
     const pid_t parent_pid = ::getpid();
     const pid_t pid = fork();
     if (pid < 0)
@@ -732,7 +736,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         // the standard three, whatever another thread opened meanwhile.
         core::close_descriptors_from(3);
         detail::reset_signals_for_sandbox();
-        detail::run_reaping_sandbox(argv.data(), parent_pid, persona);
+        detail::run_reaping_sandbox(argv.data(), parent_pid, persona, sockets);
     }
     if (log_descriptor >= 0 && !verbose)
         ::close(log_descriptor);

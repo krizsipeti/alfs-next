@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -16,7 +17,9 @@
 #include <thread>
 #include <vector>
 
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -27,6 +30,151 @@
 namespace
 {
 using alfs::test::require;
+
+/// @brief Listens on an abstract UNIX socket in the network namespace of the test process.
+///
+/// @details The kernel picks the name (autobind): five hex digits, free in the
+/// namespace, so parallel runs never collide. Connections are queued, never accepted.
+class AbstractListener
+{
+public:
+    /// @brief Binds a stream socket to a free abstract name and listens on it.
+    /// @throws std::runtime_error If the socket cannot be set up.
+    AbstractListener()
+        : descriptor_(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0))
+    {
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        socklen_t length = sizeof(address);
+        // Binding only the address family autobinds: the kernel picks the name.
+        const bool listening =
+            descriptor_ >= 0 &&
+            ::bind(descriptor_, reinterpret_cast<const sockaddr *>(&address),
+                   sizeof(sa_family_t)) == 0 &&
+            ::listen(descriptor_, 8) == 0 &&
+            ::getsockname(descriptor_, reinterpret_cast<sockaddr *>(&address), &length) == 0 &&
+            length > offsetof(sockaddr_un, sun_path) + 1;
+        if (!listening)
+        {
+            if (descriptor_ >= 0)
+                ::close(descriptor_);
+            throw std::runtime_error("Unable to listen on an abstract UNIX socket.");
+        }
+        name_.assign(&address.sun_path[1], length - offsetof(sockaddr_un, sun_path) - 1);
+    }
+
+    AbstractListener(const AbstractListener &) = delete;
+    AbstractListener &operator=(const AbstractListener &) = delete;
+    AbstractListener(AbstractListener &&) = delete;
+    AbstractListener &operator=(AbstractListener &&) = delete;
+
+    /// @brief Closes the socket, which frees its name.
+    ~AbstractListener() { ::close(descriptor_); }
+
+    /// @brief Returns the socket's name without the leading NUL byte.
+    /// @return Five hex digits.
+    /// @throws None.
+    [[nodiscard]] const std::string &name() const { return name_; }
+
+    /// @brief Connects to the socket from the test process itself.
+    /// @return True when the connection is made.
+    /// @throws None.
+    [[nodiscard]] bool reachable_here() const
+    {
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        const std::size_t copied = name_.copy(&address.sun_path[1], sizeof(address.sun_path) - 1);
+        const int client = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        const bool connected =
+            client >= 0 &&
+            ::connect(client, reinterpret_cast<const sockaddr *>(&address),
+                      static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + 1 + copied)) == 0;
+        if (client >= 0)
+            ::close(client);
+        return connected;
+    }
+
+private:
+    int descriptor_;   ///< The listening socket.
+    std::string name_; ///< Its abstract name without the leading NUL byte.
+};
+
+/// @brief Keeps networked steps off the abstract UNIX sockets of the host's network namespace.
+///
+/// @details Abstract socket names (an X server's `@/tmp/.X11-unix/X0`) belong to the
+/// network namespace, not to the file system, so an empty /tmp and /run do not hide
+/// them. An offline step has a network namespace of its own; a networked one shares
+/// the host's, and Landlock (ABI 6, Linux 6.12) keeps it off the sockets created
+/// outside the sandbox, while those made inside stay usable. The probe, built by
+/// CMake, exits 0 when it connects, 1 when no socket has the name, and 2 when the
+/// connection is denied.
+/// @throws std::runtime_error If a check fails.
+void test_networked_abstract_sockets()
+{
+    namespace fs = std::filesystem;
+    using alfs::core::ExecContext;
+    const alfs::test::TempDir temp("alfs-next-abstract-sockets");
+    const fs::path rootfs = temp / "rootfs";
+    test_helpers::prepare_chroot_bash(rootfs);
+    const fs::path probe = ALFS_ABSTRACT_SOCKET_PROBE_PATH;
+    fs::create_directories(rootfs / "usr" / "bin");
+    fs::copy_file(probe, rootfs / "usr" / "bin" / "abstract-socket-probe");
+    test_helpers::copy_runtime_dependencies(rootfs, probe);
+
+    const AbstractListener listener;
+    require(listener.reachable_here(), "The test process should reach its own abstract socket.");
+    const int abi = alfs::runner::landlock_abi_version();
+    const bool scoped = abi >= alfs::runner::kAbstractSocketScopeLandlockAbi;
+    std::cout << "Landlock ABI of this kernel: " << abi << '\n';
+    // Under ThreadSanitizer the forked sandbox launcher's _exit() writes out the stdio
+    // buffers it inherited, so nothing may be pending when a sandbox starts.
+    std::cout.flush();
+
+    struct Step
+    {
+        ExecContext context;
+        std::string probe;
+        std::string name;
+    };
+    const std::array<Step, 2> steps = {Step{.context = ExecContext::ChrootRoot,
+                                            .probe = "/usr/bin/abstract-socket-probe",
+                                            .name = "chroot"},
+                                       Step{.context = ExecContext::HostCrossUser,
+                                            .probe = "\"$LFS/usr/bin/abstract-socket-probe\"",
+                                            .name = "host-cross"}};
+    alfs::runner::NamespaceJail jail(rootfs);
+    for (const Step &step : steps)
+    {
+        const std::string connect = step.probe + " " + listener.name();
+        jail.set_network(false);
+        const int offline = jail.run_in_context(step.context, connect, {}, {});
+        require(offline == 1, "An offline " + step.name +
+                                  " step has its own network namespace without the host's "
+                                  "abstract sockets (the probe exited " +
+                                  std::to_string(offline) + ").");
+        jail.set_network(true);
+        const int networked = jail.run_in_context(step.context, connect, {}, {});
+        if (scoped)
+            require(networked == 2, "A networked " + step.name +
+                                        " step must not connect to the host's abstract sockets "
+                                        "(the probe exited " +
+                                        std::to_string(networked) + "; 0 is connected).");
+        else
+            require(networked == 0, "Without Landlock ABI 6 a networked " + step.name +
+                                        " step reaches the host's abstract sockets, as "
+                                        "SECURITY.md says (the probe exited " +
+                                        std::to_string(networked) + ").");
+        require(jail.run_in_context(step.context, step.probe + " --inner", {}, {}) == 0,
+                "An abstract socket made inside a networked " + step.name +
+                    " step must accept connections.");
+    }
+    jail.set_network(false);
+    if (!scoped)
+        alfs::test::skip_check(
+            "a kernel whose Landlock scopes abstract UNIX sockets (ABI 6, Linux 6.12; this one "
+            "has ABI " +
+            std::to_string(abi) + ")");
+}
 
 /// @brief Compiles the dynamically linked ownership regression probe.
 ///
@@ -55,13 +203,13 @@ bool compile_ownership_probe(const std::filesystem::path &source,
     }
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
-} // namespace
 
 /// @brief Verifies sandbox isolation arguments and quiet/verbose output capture.
 ///
-/// @return Zero when all sandbox checks pass.
+/// @details Still one block of checks; it points `ALFS_BWRAP` at a shim for its last
+/// checks and restores it only when they pass.
 /// @throws std::runtime_error If ownership probe compilation, file setup, or a check fails.
-int main()
+void test_containment()
 {
     namespace fs = std::filesystem;
     const auto temp_root = alfs::test::make_temp_dir("alfs-next-sandbox");
@@ -624,6 +772,20 @@ int main(void)
     unsetenv("ALFS_BWRAP");
 
     fs::remove_all(temp_root);
-    std::cout << "Sandbox containment test passed!\n";
-    return 0;
+}
+} // namespace
+
+/// @brief Runs the sandbox cases.
+///
+/// @param argc Argument count.
+/// @param argv Case filters (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes.
+int main(int argc, char **argv)
+{
+    alfs::test::CaseRunner cases(argc, argv);
+    // Before the containment case, which may leave ALFS_BWRAP at its shim when it fails.
+    cases.run("networked steps stay off the host's abstract sockets",
+              test_networked_abstract_sockets);
+    cases.run("containment", test_containment);
+    return cases.finish();
 }

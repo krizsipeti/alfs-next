@@ -24,6 +24,36 @@ enum class SandboxPersonality : std::uint8_t
     Linux32,
 };
 
+/// @brief Whether a sandbox may connect to abstract UNIX sockets created outside it.
+///
+/// @details Abstract socket names (an X server's `@/tmp/.X11-unix/X0`) belong to
+/// the network namespace, not to the file system, so an empty `/tmp` and `/run`
+/// do not hide them. A sandbox with a network namespace of its own sees only the
+/// names its own processes create; a networked one shares the host's.
+enum class AbstractSocketScope : std::uint8_t
+{
+    /// @brief No restriction: the sandbox has its own network namespace, or the
+    ///        kernel cannot scope them.
+    Unscoped,
+    /// @brief Landlock's `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`: the sandbox's
+    ///        programs connect (and send datagrams) only to abstract sockets created
+    ///        inside the sandbox.
+    Scoped,
+};
+
+/// @brief Chooses the abstract socket scope of a sandbox run; called before the fork.
+///
+/// @details A networked run is scoped when the kernel has Landlock ABI
+/// kAbstractSocketScopeLandlockAbi (Linux 6.12); otherwise the first networked run
+/// of the process prints a warning (also a `warning` message event) and runs
+/// unscoped. A run without the network has a network namespace of its own and
+/// needs no scope.
+///
+/// @param network True when the run shares the host's network namespace.
+/// @return The scope the sandbox launcher applies.
+/// @throws None.
+[[nodiscard]] AbstractSocketScope abstract_socket_scope(bool network);
+
 /// @brief Gives the forked sandbox launcher default signal handling.
 ///
 /// @details alfs-builder catches `SIGINT` and `SIGUSR1` and, with `--events`,
@@ -56,14 +86,17 @@ void reset_signals_for_sandbox() noexcept;
 /// finish. A blocked signal stays pending until `sigwaitinfo()` takes it, so
 /// none is lost, also before bwrap is started.
 ///
-/// The bwrap child sets @p persona right before it executes bwrap; with
-/// `Linux32`, bwrap and every program of the sandbox inherit it.
+/// The bwrap child sets @p persona and applies @p sockets right before it
+/// executes bwrap; bwrap and every program of the sandbox inherit both. A scope
+/// it cannot apply ends the child with status 126 instead of running unscoped.
 ///
 /// @param argv Null-terminated bwrap argument vector.
 /// @param parent Process ID of alfs-next, taken before the fork.
 /// @param persona Personality of bwrap and the sandbox's programs.
+/// @param sockets Abstract socket scope of the sandbox (abstract_socket_scope()).
 /// @throws None (does not return).
-[[noreturn]] void run_reaping_sandbox(char *const *argv, pid_t parent, SandboxPersonality persona);
+[[noreturn]] void run_reaping_sandbox(char *const *argv, pid_t parent, SandboxPersonality persona,
+                                      AbstractSocketScope sockets);
 
 /// @brief Ends a running sandbox once a build stop was requested.
 ///

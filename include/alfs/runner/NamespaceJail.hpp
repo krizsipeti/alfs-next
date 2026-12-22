@@ -139,6 +139,20 @@ enum class TargetAbi : std::uint8_t
 /// @throws None.
 [[nodiscard]] std::filesystem::path bundled_bubblewrap_path();
 
+/// @brief First Landlock ABI version that scopes abstract UNIX sockets
+///        (`LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`, Linux 6.12).
+inline constexpr int kAbstractSocketScopeLandlockAbi = 6;
+
+/// @brief Returns the Landlock ABI version of the running kernel.
+///
+/// @details From kAbstractSocketScopeLandlockAbi on, the sandbox keeps the steps of
+/// a networked run (NamespaceJail::set_network()) off the abstract UNIX sockets of
+/// the host's network namespace.
+///
+/// @return The version, or 0 when the kernel has no Landlock or it is turned off.
+/// @throws None.
+[[nodiscard]] int landlock_abi_version();
+
 /// @brief Returns the Bubblewrap program the sandbox runs.
 ///
 /// @details $ALFS_BWRAP wins (tests, or to force a system copy), then the
@@ -202,7 +216,12 @@ public:
     /// contexts get the host's `/etc/resolv.conf` for DNS without writing it
     /// to the rootfs: it is bound over the target's file, at the `/run` path
     /// a target symbolic link names, or on an empty mount point created for
-    /// the run and removed afterwards.
+    /// the run and removed afterwards. The network namespace also holds the
+    /// host's abstract UNIX sockets (an X server's `@/tmp/.X11-unix/X0`),
+    /// which an empty `/tmp` and `/run` do not hide: with Landlock ABI
+    /// kAbstractSocketScopeLandlockAbi (landlock_abi_version()) the sandbox's
+    /// programs connect only to abstract sockets created inside it; on an
+    /// older kernel the first networked run prints a warning.
     ///
     /// @param enabled True to keep the network.
     /// @throws None.

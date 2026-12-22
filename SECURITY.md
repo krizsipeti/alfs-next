@@ -77,7 +77,8 @@ ignored.
 
 - **Staged mode** (the default: `build`, and `add`/`remove` with `--rootfs`).
   Everything runs rootless, in a new user namespace mapped to the user who
-  started alfs-next, with `--unshare-all` (no network), `--disable-userns`
+  started alfs-next, with `--unshare-all` (no network: neither the host's
+  network services nor its abstract UNIX sockets), `--disable-userns`
   (no nested user namespaces), and only the target root filesystem writable:
   - host-cross-toolchain steps see the host's `/` read-only, writable `/tmp`
     and `/dev/shm` tmpfs mounts, an empty `/run` (which hides the sockets kept
@@ -115,7 +116,17 @@ ignored.
   librsvg, and others; the plan marks them `needs_network` and the build
   prints `[NET]`) run with the host's network (`--share-net`). Whatever their
   build scripts download (Rust crates, bootstrap compilers) is not verified by
-  alfs-next. Pages that need the network only for their tests stay offline.
+  alfs-next, and they can reach every service on the host's network
+  interfaces, the loopback interface included. The host's network namespace
+  also holds its abstract UNIX sockets: sockets without a file, such as an X
+  server's `@/tmp/.X11-unix/X0`, which accepts the user's own processes, so
+  the empty `/tmp` and `/run` do not hide them. On Linux 6.12 and newer
+  (Landlock ABI 6) alfs-next confines these steps with Landlock before
+  Bubblewrap starts: they can connect, or send a datagram, only to abstract
+  sockets created inside their own sandbox. On an older kernel, or with
+  Landlock turned off, they can connect to every abstract socket of the host,
+  and the build prints a warning when the first such package starts.
+  Pages that need the network only for their tests stay offline.
   Pass `build --offline` (or `add --offline`) to refuse any plan containing
   such a package instead: the run stops before anything executes and names
   the affected nodes, so the no-network sandbox guarantee is enforceable.
@@ -133,7 +144,9 @@ ignored.
   `version-check.sh` get an empty `/run` and `/tmp`, but a socket elsewhere
   on the host that the user can reach, such as one in a home directory
   (Docker Desktop's, or an agent configured there), still accepts their
-  connections: a read-only mount does not stop a connection.
+  connections: a read-only mount does not stop a connection. Abstract
+  sockets, which have no file, are out of reach of every step without the
+  network (see "Packages that need the network" for the steps with it).
 
 ### File tracking and removal
 

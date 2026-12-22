@@ -88,8 +88,18 @@ add_executable(test_progress test_progress.cpp)
 target_link_libraries(test_progress PRIVATE alfs_runner)
 add_test(NAME BuildProgressTest COMMAND test_progress)
 
+# Connects to abstract UNIX sockets from inside the sandboxes of test_sandbox,
+# which copies it into a chroot: built without the sanitizer runtimes that the
+# sanitizer builds of CI would link into every executable.
+add_executable(abstract_socket_probe abstract_socket_probe.cpp)
+target_compile_options(abstract_socket_probe PRIVATE -fno-sanitize=all)
+target_link_options(abstract_socket_probe PRIVATE -fno-sanitize=all)
+
 add_executable(test_sandbox test_sandbox.cpp)
 target_link_libraries(test_sandbox PRIVATE alfs_runner)
+target_compile_definitions(test_sandbox PRIVATE
+    ALFS_ABSTRACT_SOCKET_PROBE_PATH="$<TARGET_FILE:abstract_socket_probe>")
+add_dependencies(test_sandbox abstract_socket_probe)
 add_test(NAME SandboxContainmentTest COMMAND test_sandbox)
 
 add_executable(test_tui_state test_tui_state.cpp)
