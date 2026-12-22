@@ -7,20 +7,25 @@
 #include "alfs/runner/NamespaceJail.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
 #include <map>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
+#include <sys/personality.h>
 #include <sys/utsname.h>
 
 #include "TestBuildPlan.hpp"
@@ -45,12 +50,45 @@ using alfs::test::run_plan_with_options;
 constexpr std::string_view kRecorderDestination = "/usr/lib/.alfs-chown-shim.so";
 /// @brief Where the chroot sees the machine name shim (`/usr/lib` exists in the fixtures).
 constexpr std::string_view kMachineShimDestination = "/usr/lib/.alfs-uname-shim.so";
-/// @brief `/proc/self/personality` of a process running with `PER_LINUX32`.
+/// @brief Execution domain (personality_domain()) of a process running with `PER_LINUX32`.
 constexpr std::string_view kLinux32Personality = "00000008";
-/// @brief `/proc/self/personality` of a process running with `PER_LINUX`.
+/// @brief Execution domain (personality_domain()) of a process running with `PER_LINUX`.
 constexpr std::string_view kNativePersonality = "00000000";
 /// @brief The argument that runs the checks which start real Bubblewrap sandboxes.
 constexpr std::string_view kRealSandboxOption = "--real-sandbox";
+
+/// @brief Reduces a `/proc/self/personality` value to its execution domain (`PER_MASK`).
+///
+/// @details The flags above the domain are inherited, and the checks are about the domain
+/// alfs-next sets: under a debugger, or when ThreadSanitizer restarts a program that links
+/// its runtime (this test, and the bundled Bubblewrap of a TSan build) with
+/// `ADDR_NO_RANDOMIZE`, a step sees `00040000` or `00040008`.
+///
+/// @param text A line of output.
+/// @return The domain as eight hexadecimal digits, such as `00000008`, when @p text is a
+///         personality (eight hexadecimal digits); otherwise @p text unchanged.
+/// @throws std::bad_alloc If the result cannot be allocated.
+std::string personality_domain(std::string_view text)
+{
+    unsigned long value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, 16);
+    if (text.size() != 8 || error != std::errc{} || end != text.data() + text.size())
+        return std::string(text);
+    return std::format("{:08x}", value & PER_MASK);
+}
+
+/// @brief Reduces every personality line of a step's output to its execution domain.
+/// @param output Output of commands such as `uname -m; cat /proc/self/personality`.
+/// @return The output with personality_domain() applied to each line.
+/// @throws std::bad_alloc If the result cannot be allocated.
+std::string with_personality_domains(const std::string &output)
+{
+    std::istringstream lines(output);
+    std::string result;
+    for (std::string line; std::getline(lines, line);)
+        result += personality_domain(line) + "\n";
+    return result;
+}
 
 /// @brief Returns the machine name of this host, as `uname -m` prints it.
 /// @return Machine name, or an empty string when uname fails.
@@ -141,7 +179,7 @@ struct SandboxRun
     std::vector<std::string> args;
     /// @brief `uname -m` as the launched program saw it.
     std::string machine;
-    /// @brief `/proc/self/personality` of the launched program.
+    /// @brief Execution domain (personality_domain()) of the launched program.
     std::string personality;
 };
 
@@ -190,7 +228,7 @@ public:
         const std::vector<std::string> personality = read_lines(program_.string() + ".personality");
         return {.args = read_lines(program_.string() + ".args"),
                 .machine = machine.empty() ? "" : machine.front(),
-                .personality = personality.empty() ? "" : personality.front()};
+                .personality = personality.empty() ? "" : personality_domain(personality.front())};
     }
 
 private:
@@ -362,6 +400,9 @@ std::string run_captured(const NamespaceJail &jail, ExecContext context, const s
                          const fs::path &log)
 {
     fs::remove(log);
+    // ThreadSanitizer's _exit() in the forked sandbox launcher writes out the stdio buffers
+    // the launcher inherited, so this process's pending output would land in the log.
+    std::cout.flush();
     const int status = jail.run_in_context(context, script, {}, {}, "", log, false);
     const std::string output = read_text(log);
     require(status == 0, "the sandbox runs '" + script + "': " + output);
@@ -384,12 +425,14 @@ void check_real_personality(const fs::path &root)
     for (const ExecContext context : {ExecContext::ChrootRoot, ExecContext::ChrootUnprivileged})
     {
         const std::string output = run_captured(jail, context, script, root / "personality.log");
-        require(output == "i686\n" + std::string(kLinux32Personality) + "\n",
+        require(with_personality_domains(output) ==
+                    "i686\n" + std::string(kLinux32Personality) + "\n",
                 "a chroot step of an i686 plan sees the machine i686: " + output);
     }
     const std::string cross =
         run_captured(jail, ExecContext::HostCrossUser, script, root / "personality.log");
-    require(cross == host_machine() + "\n" + std::string(kNativePersonality) + "\n",
+    require(with_personality_domains(cross) ==
+                host_machine() + "\n" + std::string(kNativePersonality) + "\n",
             "a host step of an i686 plan sees the host: " + cross);
 }
 
@@ -556,9 +599,10 @@ void check_x86_32_programs(const fs::path &root)
     require(std::ranges::count(owners, "/owned\t0\t5") == 1,
             "the jail's 32-bit recorder records the owner a 32-bit program set");
     jail.set_target_arch("i686");
-    require(run_captured(jail, ExecContext::ChrootUnprivileged, "/usr/bin/x86-32-helper uname",
-                         root / "x86-32.log") == "i686\n",
-            "a 32-bit program in the chroot of an i686 plan sees the machine i686");
+    const std::string i686_output = run_captured(
+        jail, ExecContext::ChrootUnprivileged, "/usr/bin/x86-32-helper uname", root / "x86-32.log");
+    require(i686_output == "i686\n",
+            "a 32-bit program in the chroot of an i686 plan sees the machine i686: " + i686_output);
 }
 
 /// @brief Runs the checks that need real Bubblewrap sandboxes (`--real-sandbox`).
