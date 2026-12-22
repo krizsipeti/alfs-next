@@ -225,21 +225,16 @@ void test_preloaded_chown(const fs::path &shim, const fs::path &root)
 } // namespace
 
 /// @brief Exercises the LD_PRELOAD ownership recorder.
-/// @return Zero on success, one on failure.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        const fs::path shim = ALFS_CHOWN_SHIM_PATH;
-        const TemporaryDirectory root;
-        test_direct_calls(shim, root.path());
-        test_preloaded_chown(shim, root.path());
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "test_chown_shim failed: " << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "test_chown_shim passed\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    const fs::path shim = ALFS_CHOWN_SHIM_PATH;
+    const TemporaryDirectory root;
+    cases.run("direct_calls", [&] { test_direct_calls(shim, root.path()); });
+    cases.run("preloaded_chown", [&] { test_preloaded_chown(shim, root.path()); });
+    return cases.finish();
 }

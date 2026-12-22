@@ -98,20 +98,15 @@ void test_summary_view_with_mistyped_members()
 } // namespace
 
 /// @brief Runs the menu layout tests.
-/// @return Zero on success, one on failure.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_scroll_window();
-        test_summary_view();
-        test_summary_view_with_mistyped_members();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "Menu layout tests passed\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("scroll_window", test_scroll_window);
+    cases.run("summary_view", test_summary_view);
+    cases.run("summary_view_with_mistyped_members", test_summary_view_with_mistyped_members);
+    return cases.finish();
 }

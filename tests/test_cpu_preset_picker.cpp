@@ -604,26 +604,21 @@ void test_helpers()
 /// @brief Verifies the Target CPU picker of the menu: groups, order, search, marks,
 ///        highlight, details, and the host check.
 ///
-/// @return Zero when all assertions pass.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws None.
-int main()
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_shipped_grouping();
-        test_user_presets();
-        test_filter_and_highlight();
-        test_details();
-        test_host_check_details();
-        test_optimization_details();
-        test_user_preset_details();
-        test_helpers();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "All CPU preset picker tests passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("shipped_grouping", test_shipped_grouping);
+    cases.run("user_presets", test_user_presets);
+    cases.run("filter_and_highlight", test_filter_and_highlight);
+    cases.run("details", test_details);
+    cases.run("host_check_details", test_host_check_details);
+    cases.run("optimization_details", test_optimization_details);
+    cases.run("user_preset_details", test_user_preset_details);
+    cases.run("helpers", test_helpers);
+    return cases.finish();
 }

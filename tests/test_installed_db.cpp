@@ -731,19 +731,26 @@ void test_package_upgrades()
 
 /// @brief Runs installed-database serialization, executor, and CLI integration tests.
 ///
-/// @return Zero when all installed database checks pass.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws std::runtime_error If any database, executor, or CLI assertion fails.
-int main()
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const TemporaryDirectory temporary;
-    test_database_round_trip_and_version_inference(temporary.path);
-    test_executor_records_completed_packages(temporary.path);
-    test_offline_build_fetch_refusal(temporary.path);
+    cases.run("database_round_trip_and_version_inference",
+              [&] { test_database_round_trip_and_version_inference(temporary.path); });
+    cases.run("executor_records_completed_packages",
+              [&] { test_executor_records_completed_packages(temporary.path); });
+    cases.run("offline_build_fetch_refusal",
+              [&] { test_offline_build_fetch_refusal(temporary.path); });
     const fs::path config_path = write_cli_fixture(temporary.path);
-    test_installed_and_add_cli(temporary.path, config_path);
-    test_register_cli(temporary.path, config_path);
-    test_documented_version(temporary.path);
-    test_package_upgrades();
-    std::cout << "Installed database tests passed!\n";
-    return 0;
+    cases.run("installed_and_add_cli",
+              [&] { test_installed_and_add_cli(temporary.path, config_path); });
+    cases.run("register_cli", [&] { test_register_cli(temporary.path, config_path); });
+    cases.run("documented_version", [&] { test_documented_version(temporary.path); });
+    cases.run("package_upgrades", test_package_upgrades);
+    return cases.finish();
 }

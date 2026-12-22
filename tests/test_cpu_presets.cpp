@@ -966,30 +966,25 @@ void test_build_checks_plan_architecture()
 /// @brief Verifies CPU preset files, the shipped presets, target CPU flags, and the
 ///        commands' target CPU checks.
 ///
-/// @return Zero when all checks pass, 1 after the first failed check.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws None.
-int main()
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_preset_fields();
-        test_rejected_presets();
-        test_catalog_merging();
-        test_shipped_presets();
-        test_vendor_presets();
-        test_shipped_kernel_families();
-        test_shipped_flags_compile();
-        test_resolve_target_cpu();
-        test_optimization_flags();
-        test_cpuinfo();
-        test_commands_check_target_cpu();
-        test_build_checks_plan_architecture();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "All CPU preset tests passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("preset_fields", test_preset_fields);
+    cases.run("rejected_presets", test_rejected_presets);
+    cases.run("catalog_merging", test_catalog_merging);
+    cases.run("shipped_presets", test_shipped_presets);
+    cases.run("vendor_presets", test_vendor_presets);
+    cases.run("shipped_kernel_families", test_shipped_kernel_families);
+    cases.run("shipped_flags_compile", test_shipped_flags_compile);
+    cases.run("resolve_target_cpu", test_resolve_target_cpu);
+    cases.run("optimization_flags", test_optimization_flags);
+    cases.run("cpuinfo", test_cpuinfo);
+    cases.run("commands_check_target_cpu", test_commands_check_target_cpu);
+    cases.run("build_checks_plan_architecture", test_build_checks_plan_architecture);
+    return cases.finish();
 }

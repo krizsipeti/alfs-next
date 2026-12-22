@@ -613,23 +613,26 @@ void test_network_modes(const fs::path &test_root)
 
 /// @brief Verifies the kernel configuration and system files the build writes.
 ///
-/// @return Zero when all checks pass.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws std::runtime_error If a check fails.
-int main()
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const fs::path temp_root = alfs::test::make_temp_dir("alfs-next-system-config");
-    test_configured_kernel(temp_root);
-    test_default_kernel(temp_root);
-    test_invalid_kernel_config(temp_root);
-    test_systemd_network(temp_root);
-    test_static_ipv6(temp_root);
-    test_sysv_system_files(temp_root);
-    test_keymap_with_shell_syntax(temp_root);
-    test_fstab_link_replaced(temp_root);
-    test_etc_link_confined(temp_root);
-    test_network_modes(temp_root);
+    cases.run("configured_kernel", [&] { test_configured_kernel(temp_root); });
+    cases.run("default_kernel", [&] { test_default_kernel(temp_root); });
+    cases.run("invalid_kernel_config", [&] { test_invalid_kernel_config(temp_root); });
+    cases.run("systemd_network", [&] { test_systemd_network(temp_root); });
+    cases.run("static_ipv6", [&] { test_static_ipv6(temp_root); });
+    cases.run("sysv_system_files", [&] { test_sysv_system_files(temp_root); });
+    cases.run("keymap_with_shell_syntax", [&] { test_keymap_with_shell_syntax(temp_root); });
+    cases.run("fstab_link_replaced", [&] { test_fstab_link_replaced(temp_root); });
+    cases.run("etc_link_confined", [&] { test_etc_link_confined(temp_root); });
+    cases.run("network_modes", [&] { test_network_modes(temp_root); });
 
     fs::remove_all(temp_root);
-    std::cout << "System configuration tests passed!\n";
-    return 0;
+    return cases.finish();
 }

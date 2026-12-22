@@ -452,16 +452,21 @@ void test_book_loader_overrides()
 } // namespace
 
 /// @brief Runs the kernel version override tests.
-int main()
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    test_requests_and_picking();
-    test_find_sha256();
-    test_resolve_kernel_lock();
-    test_lock_file();
-    test_book_overrides();
-    test_config_and_plan_hash();
-    test_pin_entity();
-    test_book_loader_overrides();
-    std::cout << "Kernel version tests passed\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("requests_and_picking", test_requests_and_picking);
+    cases.run("find_sha256", test_find_sha256);
+    cases.run("resolve_kernel_lock", test_resolve_kernel_lock);
+    cases.run("lock_file", test_lock_file);
+    cases.run("book_overrides", test_book_overrides);
+    cases.run("config_and_plan_hash", test_config_and_plan_hash);
+    cases.run("pin_entity", test_pin_entity);
+    cases.run("book_loader_overrides", test_book_loader_overrides);
+    return cases.finish();
 }

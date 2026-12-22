@@ -1112,27 +1112,31 @@ void test_linked_firmware(const fs::path &root)
 
 /// @brief Verifies kernel firmware parsing, URL resolution, caching, and staging.
 ///
-/// @return Zero when every firmware scenario passes.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws std::runtime_error If a fixture or assertion fails unexpectedly.
-int main()
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const TemporaryDirectory temporary;
     const fs::path &root = temporary.path;
 
-    test_parse_config(root / "parse");
-    test_reject_traversal(root / "traversal");
-    test_candidate_urls();
-    test_cache_and_staging(root / "staging");
-    test_dry_run_and_failures(root / "failures");
-    test_firmware_revisions(root / "revisions");
-    test_firmware_digests(root / "digests");
-    test_uncached_fallback(root / "uncached");
-    test_uncached_failure_leaves_rootfs_empty(root / "uncached-failure");
-    test_symlink_escape(root / "escape");
-    test_offline_staging(root / "offline");
-    test_firmware_links();
-    test_linked_firmware(root / "linked");
+    cases.run("parse_config", [&] { test_parse_config(root / "parse"); });
+    cases.run("reject_traversal", [&] { test_reject_traversal(root / "traversal"); });
+    cases.run("candidate_urls", test_candidate_urls);
+    cases.run("cache_and_staging", [&] { test_cache_and_staging(root / "staging"); });
+    cases.run("dry_run_and_failures", [&] { test_dry_run_and_failures(root / "failures"); });
+    cases.run("firmware_revisions", [&] { test_firmware_revisions(root / "revisions"); });
+    cases.run("firmware_digests", [&] { test_firmware_digests(root / "digests"); });
+    cases.run("uncached_fallback", [&] { test_uncached_fallback(root / "uncached"); });
+    cases.run("uncached_failure_leaves_rootfs_empty",
+              [&] { test_uncached_failure_leaves_rootfs_empty(root / "uncached-failure"); });
+    cases.run("symlink_escape", [&] { test_symlink_escape(root / "escape"); });
+    cases.run("offline_staging", [&] { test_offline_staging(root / "offline"); });
+    cases.run("firmware_links", test_firmware_links);
+    cases.run("linked_firmware", [&] { test_linked_firmware(root / "linked"); });
 
-    std::cout << "Kernel firmware test passed!\n";
-    return 0;
+    return cases.finish();
 }

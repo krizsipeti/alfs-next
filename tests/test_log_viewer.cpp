@@ -257,26 +257,19 @@ void test_large_log(const fs::path &directory)
 } // namespace
 
 /// @brief Runs the log viewer tests.
-/// @return 0 when every check passes.
-/// @throws None.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const fs::path directory = scratch_directory();
-    int status = 0;
-    try
-    {
-        test_index(directory);
-        test_matching();
-        test_follow(directory);
-        test_search(directory);
-        test_large_log(directory);
-        std::cout << "Log viewer tests passed\n";
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        status = 1;
-    }
+    cases.run("index", [&] { test_index(directory); });
+    cases.run("matching", test_matching);
+    cases.run("follow", [&] { test_follow(directory); });
+    cases.run("search", [&] { test_search(directory); });
+    cases.run("large_log", [&] { test_large_log(directory); });
     fs::remove_all(directory);
-    return status;
+    return cases.finish();
 }

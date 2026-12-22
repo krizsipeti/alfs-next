@@ -18,6 +18,8 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <ranges>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -606,9 +608,11 @@ void check_x86_32_programs(const fs::path &root)
 }
 
 /// @brief Runs the checks that need real Bubblewrap sandboxes (`--real-sandbox`).
-/// @return Zero on success, alfs::test::kSkipExitCode on a host that builds no 32-bit x86.
-/// @throws std::runtime_error If a check fails.
-int run_real_sandbox_checks()
+/// @param cases Runs and reports the cases.
+/// @return The cases' result (CaseRunner::finish()), alfs::test::kSkipExitCode on a host that
+///         builds no 32-bit x86.
+/// @throws std::runtime_error If the test directory cannot be created.
+int run_real_sandbox_checks(alfs::test::CaseRunner &cases)
 {
     if (alfs::runner::target_abi_for_arch("i686") != TargetAbi::Ia32)
     {
@@ -616,20 +620,27 @@ int run_real_sandbox_checks()
         return alfs::test::kSkipExitCode;
     }
     const alfs::test::TempDir directory("alfs-ia32-sandbox");
-    check_real_personality(directory.path());
-    if (check_executor_plan(directory.path()))
-        check_x86_32_programs(directory.path());
-    else
-        alfs::test::skip_check("the 32-bit preload libraries, which alfs-next builds when its C "
-                               "compiler links 32-bit x86 programs (gcc-multilib)");
-    std::cout << "32-bit x86 sandbox tests passed.\n";
-    return 0;
+    cases.run("real_personality", [&] { check_real_personality(directory.path()); });
+    cases.run("executor_plan_and_programs",
+              [&]
+              {
+                  if (check_executor_plan(directory.path()))
+                      check_x86_32_programs(directory.path());
+                  else
+                      alfs::test::skip_check(
+                          "the 32-bit preload libraries, which alfs-next builds when its C "
+                          "compiler links 32-bit x86 programs (gcc-multilib)");
+              });
+    return cases.finish();
 }
 
 /// @brief Runs the checks that need no sandbox: a fake Bubblewrap and fake libraries.
-/// @return Zero on success, alfs::test::kSkipExitCode on a host that builds no 32-bit x86.
-/// @throws std::runtime_error If a check fails.
-int run_fake_sandbox_checks()
+/// @param cases Runs and reports the cases.
+/// @return The cases' result (CaseRunner::finish()), alfs::test::kSkipExitCode on a host that
+///         builds no 32-bit x86.
+/// @throws std::runtime_error If the fake libraries cannot be written, or this alfs-next runs
+///         32-bit x86 programs on a host other than x86_64.
+int run_fake_sandbox_checks(alfs::test::CaseRunner &cases)
 {
     const alfs::test::TempDir directory("alfs-ia32-builds");
     if (alfs::runner::target_abi_for_arch("i686") != TargetAbi::Ia32)
@@ -647,26 +658,42 @@ int run_fake_sandbox_checks()
     alfs::test::write_elf_library_header(machine_shim, true);
     ::setenv("ALFS_CHOWN_SHIM32", recorder.c_str(), 1);
     ::setenv("ALFS_UNAME_SHIM32", machine_shim.c_str(), 1);
-    check_target_abi(directory / "abi");
-    check_fake_sandbox(directory.path(), recorder, machine_shim);
-    check_executor_options(directory.path());
-    std::cout << "32-bit x86 build tests passed.\n";
-    return 0;
+    cases.run("target_abi", [&] { check_target_abi(directory / "abi"); });
+    cases.run("fake_sandbox",
+              [&] { check_fake_sandbox(directory.path(), recorder, machine_shim); });
+    cases.run("executor_options", [&] { check_executor_options(directory.path()); });
+    return cases.finish();
+}
+
+/// @brief Tells whether the program was started with an option.
+/// @param argc Argument count of main().
+/// @param argv Arguments of main().
+/// @param option The option.
+/// @return True when an argument after the program name is @p option.
+bool has_option(int argc, char **argv, std::string_view option)
+{
+    const std::span<char *> arguments(argv, static_cast<std::size_t>(argc));
+    return std::ranges::any_of(arguments | std::views::drop(1),
+                               [option](const char *argument) { return argument == option; });
 }
 } // namespace
 
 /// @brief Verifies 32-bit x86 builds: the personality and the preload libraries of each
 ///        context, the executor's refusals, and the 32-bit libraries inside 32-bit programs.
 /// @param argc Argument count.
-/// @param argv kRealSandboxOption runs the checks that start Bubblewrap.
-/// @return Zero on success, alfs::test::kSkipExitCode when the host builds no 32-bit x86.
+/// @param argv kRealSandboxOption runs the checks that start Bubblewrap; other arguments are
+///             case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails,
+///         alfs::test::kSkipExitCode when the host builds no 32-bit x86 or the filter selects
+///         no case.
 int main(int argc, char **argv)
 {
     try
     {
-        if (argc == 2 && argv[1] == kRealSandboxOption)
-            return run_real_sandbox_checks();
-        return run_fake_sandbox_checks();
+        alfs::test::CaseRunner cases(argc, argv);
+        if (has_option(argc, argv, kRealSandboxOption))
+            return run_real_sandbox_checks(cases);
+        return run_fake_sandbox_checks(cases);
     }
     catch (const std::exception &error)
     {

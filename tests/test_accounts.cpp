@@ -619,18 +619,24 @@ void test_user_settings()
 }
 } // namespace
 
-int main()
+/// @brief Runs the account tests.
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    test_config_parsing();
-    test_validators();
-    test_hash_password();
-    test_username_default();
-    test_plan_hash();
-    test_missing_root_password();
-    test_password_lines_and_hash();
-    test_script_with_stubs();
-    test_executor_step();
-    test_user_settings();
-    std::cout << "Account tests passed\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("config_parsing", test_config_parsing);
+    cases.run("validators", test_validators);
+    cases.run("hash_password", test_hash_password);
+    cases.run("username_default", test_username_default);
+    cases.run("plan_hash", test_plan_hash);
+    cases.run("missing_root_password", test_missing_root_password);
+    cases.run("password_lines_and_hash", test_password_lines_and_hash);
+    cases.run("script_with_stubs", test_script_with_stubs);
+    cases.run("executor_step", test_executor_step);
+    cases.run("user_settings", test_user_settings);
+    return cases.finish();
 }

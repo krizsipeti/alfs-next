@@ -126,21 +126,16 @@ void test_exact_bytes()
 } // namespace
 
 /// @brief Runs the core value tests.
-/// @return Zero on success, one on failure.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_normal_path();
-        test_is_same_or_below();
-        test_json_values();
-        test_exact_bytes();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        return EXIT_FAILURE;
-    }
-    std::cout << "Core value tests passed\n";
-    return EXIT_SUCCESS;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("normal_path", test_normal_path);
+    cases.run("is_same_or_below", test_is_same_or_below);
+    cases.run("json_values", test_json_values);
+    cases.run("exact_bytes", test_exact_bytes);
+    return cases.finish();
 }

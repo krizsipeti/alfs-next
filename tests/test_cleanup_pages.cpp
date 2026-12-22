@@ -284,29 +284,41 @@ void check_other_books()
     require(commands_of(*blfs_page).back() == "userdel -r tester",
             "a companion-book page keeps its account removal as written");
 }
+
+/// @brief Checks the cleanup nodes, their place in the plan, and the node hashes of one base book.
+/// @param book LFS or MLFS.
+/// @param with_pages Book checkout with the "Cleaning up" pages.
+/// @param without_pages The same book without them.
+/// @throws std::runtime_error If a check fails.
+void check_base_book(BookSource book, const fs::path &with_pages, const fs::path &without_pages)
+{
+    const std::string prefix = book == BookSource::MLFS ? "mlfs:" : "lfs:";
+    std::vector<PackageNode> nodes;
+    const alfs::core::BuildPlan with = load_and_plan(book, with_pages, nodes);
+    check_cleanup_nodes(nodes, prefix);
+    check_plan_order(with, prefix);
+    std::vector<PackageNode> nodes_without;
+    const alfs::core::BuildPlan without = load_and_plan(book, without_pages, nodes_without);
+    check_node_hashes(with, without, prefix);
+}
 } // namespace
 
 /// @brief Verifies that LFS and MLFS plans run the books' "Cleaning up" pages.
 ///
-/// @return Zero when all checks pass.
-/// @throws std::runtime_error If a check fails.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const alfs::test::TempDir temp("alfs-next-cleanup-pages");
     write_book(temp / "with", true);
     write_book(temp / "without", false);
-    for (const BookSource book : {BookSource::LFS, BookSource::MLFS})
-    {
-        const std::string prefix = book == BookSource::MLFS ? "mlfs:" : "lfs:";
-        std::vector<PackageNode> nodes;
-        const alfs::core::BuildPlan with = load_and_plan(book, temp / "with", nodes);
-        check_cleanup_nodes(nodes, prefix);
-        check_plan_order(with, prefix);
-        std::vector<PackageNode> nodes_without;
-        const alfs::core::BuildPlan without = load_and_plan(book, temp / "without", nodes_without);
-        check_node_hashes(with, without, prefix);
-    }
-    check_other_books();
-    std::cout << "All cleanup page tests passed!\n";
-    return 0;
+    cases.run("lfs_book",
+              [&] { check_base_book(BookSource::LFS, temp / "with", temp / "without"); });
+    cases.run("mlfs_book",
+              [&] { check_base_book(BookSource::MLFS, temp / "with", temp / "without"); });
+    cases.run("other_books", check_other_books);
+    return cases.finish();
 }

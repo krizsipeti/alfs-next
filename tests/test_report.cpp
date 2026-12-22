@@ -398,15 +398,21 @@ void test_report_without_checkpoint()
 
 /// @brief Runs executor-metric and build-report analyzer tests.
 ///
-/// @return Zero when all report tests pass.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws std::runtime_error If a report assertion fails.
-int main()
+int main(int argc, char **argv)
 {
-    test_executor_records_metrics_and_preserves_resume_hashes();
-    test_executor_records_failed_package_metrics();
-    test_report_calibrates_sbu_and_handles_legacy_entries();
-    test_report_without_checkpoint();
-    test_report_peak_memory();
-    std::cout << "Build report test passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("executor_records_metrics_and_preserves_resume_hashes",
+              test_executor_records_metrics_and_preserves_resume_hashes);
+    cases.run("executor_records_failed_package_metrics",
+              test_executor_records_failed_package_metrics);
+    cases.run("report_calibrates_sbu_and_handles_legacy_entries",
+              test_report_calibrates_sbu_and_handles_legacy_entries);
+    cases.run("report_without_checkpoint", test_report_without_checkpoint);
+    cases.run("report_peak_memory", test_report_peak_memory);
+    return cases.finish();
 }

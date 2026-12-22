@@ -340,22 +340,17 @@ void test_remove_cli_retries_after_recovery()
 } // namespace
 
 /// @brief Runs the installed, files, owner, add, and remove command tests.
-/// @return Zero on success, one on failure.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_specs();
-        test_needs_in_arguments();
-        test_form_links();
-        test_command_events();
-        test_remove_cli_retries_after_recovery();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "Package command tests passed\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("specs", test_specs);
+    cases.run("needs_in_arguments", test_needs_in_arguments);
+    cases.run("form_links", test_form_links);
+    cases.run("command_events", test_command_events);
+    cases.run("remove_cli_retries_after_recovery", test_remove_cli_retries_after_recovery);
+    return cases.finish();
 }

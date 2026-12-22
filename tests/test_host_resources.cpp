@@ -160,22 +160,20 @@ void test_probe_host()
 }
 } // namespace
 
-int main()
+/// @brief Runs the host resources tests.
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_meminfo();
-        test_cgroup_files();
-        test_find_mount();
-        test_classify_storage();
-        test_choose_package_jobs();
-        test_probe_host();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "FAIL: " << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "Host resources test passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("meminfo", test_meminfo);
+    cases.run("cgroup_files", test_cgroup_files);
+    cases.run("find_mount", test_find_mount);
+    cases.run("classify_storage", test_classify_storage);
+    cases.run("choose_package_jobs", test_choose_package_jobs);
+    cases.run("probe_host", test_probe_host);
+    return cases.finish();
 }

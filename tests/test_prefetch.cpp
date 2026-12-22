@@ -860,24 +860,29 @@ void test_duplicate_names_keep_checksums(const fs::path &root)
 
 /// @brief Verifies mirror-first downloads, upstream fallback, cache recovery, and failures.
 ///
-/// @return Zero when every prefetch scenario passes.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws std::runtime_error If a fixture, plan, or CLI invocation fails unexpectedly.
-int main()
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const TemporaryDirectory temporary;
     const fs::path &root = temporary.path;
 
-    test_resolve_artifact_urls();
-    test_cache_repair(root / "cache-repair");
-    test_verify_only_missing(root / "verify-only");
-    test_cli_rootfs_and_cache_options(root / "cli-options");
-    test_reject_non_http_url(root / "non-http");
-    test_reject_unsafe_filename(root / "unsafe-name");
-    test_mirror_download(root / "mirror-download");
-    test_mirror_fallback(root / "mirror-fallback");
-    test_reject_html_body(root / "html-body");
-    test_duplicate_names_keep_checksums(root / "duplicate-names");
+    cases.run("resolve_artifact_urls", test_resolve_artifact_urls);
+    cases.run("cache_repair", [&] { test_cache_repair(root / "cache-repair"); });
+    cases.run("verify_only_missing", [&] { test_verify_only_missing(root / "verify-only"); });
+    cases.run("cli_rootfs_and_cache_options",
+              [&] { test_cli_rootfs_and_cache_options(root / "cli-options"); });
+    cases.run("reject_non_http_url", [&] { test_reject_non_http_url(root / "non-http"); });
+    cases.run("reject_unsafe_filename", [&] { test_reject_unsafe_filename(root / "unsafe-name"); });
+    cases.run("mirror_download", [&] { test_mirror_download(root / "mirror-download"); });
+    cases.run("mirror_fallback", [&] { test_mirror_fallback(root / "mirror-fallback"); });
+    cases.run("reject_html_body", [&] { test_reject_html_body(root / "html-body"); });
+    cases.run("duplicate_names_keep_checksums",
+              [&] { test_duplicate_names_keep_checksums(root / "duplicate-names"); });
 
-    std::cout << "Source prefetcher test passed!\n";
-    return 0;
+    return cases.finish();
 }

@@ -473,29 +473,27 @@ void test_content_length()
 }
 } // namespace
 
-int main()
+/// @brief Runs the HTTP download tests.
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        const alfs::test::TempDir root("alfs-next-http-download");
-        test_downloadable_schemes();
-        test_refused_url(root.path());
-        test_local_download(root.path());
-        test_missing_local_file(root.path());
-        test_unwritable_destination(root.path());
-        test_empty_download(root.path());
-        test_content_check(root.path());
-        test_stop_during_transfer(root.path());
-        test_http_success(root.path());
-        test_http_statuses(root.path());
-        test_http_unusable_answers(root.path());
-        test_content_length();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "test_http_download: " << error.what() << '\n';
-        return EXIT_FAILURE;
-    }
-    std::cout << "HTTP download tests passed!\n";
-    return EXIT_SUCCESS;
+    alfs::test::CaseRunner cases(argc, argv);
+    const alfs::test::TempDir root("alfs-next-http-download");
+    cases.run("downloadable_schemes", test_downloadable_schemes);
+    cases.run("refused_url", [&] { test_refused_url(root.path()); });
+    cases.run("local_download", [&] { test_local_download(root.path()); });
+    cases.run("missing_local_file", [&] { test_missing_local_file(root.path()); });
+    cases.run("unwritable_destination", [&] { test_unwritable_destination(root.path()); });
+    cases.run("empty_download", [&] { test_empty_download(root.path()); });
+    cases.run("content_check", [&] { test_content_check(root.path()); });
+    cases.run("stop_during_transfer", [&] { test_stop_during_transfer(root.path()); });
+    cases.run("http_success", [&] { test_http_success(root.path()); });
+    cases.run("http_statuses", [&] { test_http_statuses(root.path()); });
+    cases.run("http_unusable_answers", [&] { test_http_unusable_answers(root.path()); });
+    cases.run("content_length", test_content_length);
+    return cases.finish();
 }

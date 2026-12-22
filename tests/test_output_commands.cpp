@@ -427,23 +427,19 @@ void test_offline_rejects_needs_network_plan()
 } // namespace
 
 /// @brief Runs the prefetch, image, and pack command tests.
-/// @return Zero on success, one on failure.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_specs_and_defaults();
-        test_existing_output();
-        test_prefetch_callback();
-        test_command_events();
-        test_needs_network_preserves_meson_and_cmake_downloads();
-        test_offline_rejects_needs_network_plan();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "Output command tests passed\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("specs_and_defaults", test_specs_and_defaults);
+    cases.run("existing_output", test_existing_output);
+    cases.run("prefetch_callback", test_prefetch_callback);
+    cases.run("command_events", test_command_events);
+    cases.run("needs_network_preserves_meson_and_cmake_downloads",
+              test_needs_network_preserves_meson_and_cmake_downloads);
+    cases.run("offline_rejects_needs_network_plan", test_offline_rejects_needs_network_plan);
+    return cases.finish();
 }

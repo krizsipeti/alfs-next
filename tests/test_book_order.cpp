@@ -103,13 +103,11 @@ void test_configured_placeholders()
     require(!nlohmann::json(filled).contains("user_placeholders"),
             "the parse-time placeholder list is not part of the plan JSON");
 }
-} // namespace
 
-/// @brief Verifies XML book traversal order and missing include diagnostics.
-///
-/// @return Zero when all book-loader checks pass.
+/// @brief Checks book traversal: entities, XIncludes, missing include diagnostics, the
+///        execution order of each book, grouped packages, and the generated commands.
 /// @throws std::runtime_error If a check fails.
-int main()
+void test_book_traversal()
 {
     namespace fs = std::filesystem;
     const auto temp_root = alfs::test::make_temp_dir("alfs-next-book-order");
@@ -2205,9 +2203,21 @@ localedef -i en_US -f UTF-8 en_US.UTF-8</userinput></screen>
                         "the minimal locale set adds the configured locale");
         }
     }
-
-    test_configured_placeholders();
     alfs::test::TempDir::remove_tree(temp_root);
-    std::cout << "Book order test passed!\n";
-    return 0;
+}
+
+} // namespace
+
+/// @brief Verifies XML book traversal order and missing include diagnostics.
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
+{
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("book_traversal", test_book_traversal);
+    cases.run("configured_placeholders", test_configured_placeholders);
+    return cases.finish();
 }

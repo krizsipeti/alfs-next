@@ -568,31 +568,25 @@ void test_html_content_type()
 } // namespace
 
 /// @brief Runs the checks of the source-file helpers and the download content predicates.
-/// @return EXIT_SUCCESS when every check passes; EXIT_FAILURE, with the failure printed,
-///         otherwise.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws None.
-int main()
+int main(int argc, char **argv)
 {
-    try
-    {
-        const alfs::test::TempDir root("alfs-next-source-files");
-        test_file_digest(root.path());
-        test_safe_source_filename();
-        test_add_artifact_groups();
-        test_unique_sibling_path(root.path());
-        test_copy_file_atomically(root.path());
-        test_archive_filename();
-        test_archive_stem();
-        test_bare_archive_suffix();
-        test_archive_signature();
-        test_looks_like_html();
-        test_html_content_type();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "test_source_files: " << error.what() << '\n';
-        return EXIT_FAILURE;
-    }
-    std::cout << "Source file tests passed!\n";
-    return EXIT_SUCCESS;
+    alfs::test::CaseRunner cases(argc, argv);
+    const alfs::test::TempDir root("alfs-next-source-files");
+    cases.run("file_digest", [&] { test_file_digest(root.path()); });
+    cases.run("safe_source_filename", test_safe_source_filename);
+    cases.run("add_artifact_groups", test_add_artifact_groups);
+    cases.run("unique_sibling_path", [&] { test_unique_sibling_path(root.path()); });
+    cases.run("copy_file_atomically", [&] { test_copy_file_atomically(root.path()); });
+    cases.run("archive_filename", test_archive_filename);
+    cases.run("archive_stem", test_archive_stem);
+    cases.run("bare_archive_suffix", test_bare_archive_suffix);
+    cases.run("archive_signature", test_archive_signature);
+    cases.run("looks_like_html", test_looks_like_html);
+    cases.run("html_content_type", test_html_content_type);
+    return cases.finish();
 }

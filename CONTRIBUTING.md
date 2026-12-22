@@ -52,7 +52,11 @@ Tests run offline, inside temporary directories from `tests/TestTempDir.hpp`,
 and leave nothing behind. The sandbox tests need unprivileged user namespaces;
 `./build/alfs-builder doctor` tells whether the host allows them. Run one test
 with `ctest --test-dir build -R <name> --output-on-failure`; `ctest -LE sandbox`
-skips the tests that need Bubblewrap. Check with `alfs::test::require` from
+skips the tests that need Bubblewrap. A test program runs its cases through
+`alfs::test::CaseRunner`, which reports every failed case and runs only the
+cases whose names contain an argument: `./build/tests/test_resume grouped`, or
+`ALFS_TEST_FILTER=grouped ctest --test-dir build -R BuildResume`
+(`--list` names the cases). Check with `alfs::test::require` from
 `tests/TestSupport.hpp`; a check the host cannot run calls
 `alfs::test::skip_check`, which fails under `ALFS_TEST_REQUIRE_ALL=1`.
 

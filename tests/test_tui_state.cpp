@@ -298,18 +298,14 @@ void test_revision_picker()
     require(commits.shown.size() == 60 && commits.actions.back().kind == RevisionRowKind::Ref,
             "Show more adds another page");
 }
-} // namespace
 
-/// @brief Verifies package browser tree, filtering, selection, and closure behavior.
-///
-/// @return Zero when all browser-state assertions pass.
+/// @brief Checks the package browser: the profile tabs, the book tree, filtering, selection,
+///        dependency closure, and grouped packages.
 /// @throws std::runtime_error If a check fails.
-int main()
+void test_package_browser()
 {
     using namespace alfs::core;
     using namespace alfs::tui;
-    test_base_book_tab();
-    test_revision_picker();
 
     const std::vector<std::pair<std::string, ProfileComponents>> profile_cases = {
         {"lfs", {.base_system = "lfs", .book_focus = "base"}},
@@ -715,10 +711,23 @@ int main()
                 "a member search lists only the matching member");
         state.clear_search();
     }
+}
 
-    test_placeholder_settings();
+} // namespace
 
-    test_firmware_picker();
-    std::cout << "All package browser state tests passed!\n";
-    return 0;
+/// @brief Verifies package browser tree, filtering, selection, and closure behavior.
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
+{
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("base_book_tab", test_base_book_tab);
+    cases.run("revision_picker", test_revision_picker);
+    cases.run("package_browser", test_package_browser);
+    cases.run("placeholder_settings", test_placeholder_settings);
+    cases.run("firmware_picker", test_firmware_picker);
+    return cases.finish();
 }

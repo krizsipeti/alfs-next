@@ -596,20 +596,13 @@ void test_strict_values()
     std::filesystem::remove(path);
 }
 
-} // namespace
-
-/// @brief Verifies configuration parsing, source-cache round trips, and repository defaults.
-///
-/// @return Zero when all configuration checks pass.
-/// @throws std::runtime_error If loading, saving, repository validation, or a check fails.
-int main()
+/// @brief Checks the configuration defaults, loading and saving `distro.toml`, the build
+///        options, the network settings, and the refusal of invalid values.
+/// @throws std::runtime_error If a check fails.
+void test_options_round_trip()
 {
     using namespace alfs::core;
 
-    test_strict_values();
-    test_target_cpu_keys();
-
-    test_save_atomically();
     const DistroConfig default_config;
     require(default_config.test_level == "none", "tests are off by default");
     require(!default_config.run_tests, "test runs are off by default");
@@ -621,11 +614,7 @@ int main()
     const auto config_path = alfs::test::make_temp_file("alfs-next-config", ".toml");
     {
         std::ofstream config_file(config_path);
-        if (!config_file)
-        {
-            std::cerr << "Failed to create temporary config file\n";
-            return 1;
-        }
+        require(static_cast<bool>(config_file), "the temporary config file can be created");
         config_file << R"(
 [distro]
 profile = "glfs"
@@ -1215,14 +1204,30 @@ packages = ["glfs:mesa"]
     std::filesystem::remove(options_path);
     std::filesystem::remove(config_path);
     std::filesystem::remove(invalid_test_level_path);
-    test_replaceables();
-    test_password_placeholders();
-    test_firmware_settings();
-    test_placeholder_rules();
-    test_placeholder_rule_files();
-    test_book_revisions();
-    test_pinned_checkout();
-    test_base_book_flavour();
-    std::cout << "All config tests passed!\n";
-    return 0;
+}
+
+} // namespace
+
+/// @brief Verifies configuration parsing, source-cache round trips, and repository defaults.
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
+{
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("strict_values", test_strict_values);
+    cases.run("target_cpu_keys", test_target_cpu_keys);
+    cases.run("save_atomically", test_save_atomically);
+    cases.run("options_round_trip", test_options_round_trip);
+    cases.run("replaceables", test_replaceables);
+    cases.run("password_placeholders", test_password_placeholders);
+    cases.run("firmware_settings", test_firmware_settings);
+    cases.run("placeholder_rules", test_placeholder_rules);
+    cases.run("placeholder_rule_files", test_placeholder_rule_files);
+    cases.run("book_revisions", test_book_revisions);
+    cases.run("pinned_checkout", test_pinned_checkout);
+    cases.run("base_book_flavour", test_base_book_flavour);
+    return cases.finish();
 }

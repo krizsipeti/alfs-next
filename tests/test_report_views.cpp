@@ -372,24 +372,19 @@ void test_command_events()
 } // namespace
 
 /// @brief Runs the status and report view tests.
-/// @return Zero on success, one on failure.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_status_json_round_trip();
-        test_report_json_round_trip();
-        test_status_rows();
-        test_report_rows();
-        test_view_helpers();
-        test_specs();
-        test_command_events();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "Report view tests passed\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("status_json_round_trip", test_status_json_round_trip);
+    cases.run("report_json_round_trip", test_report_json_round_trip);
+    cases.run("status_rows", test_status_rows);
+    cases.run("report_rows", test_report_rows);
+    cases.run("view_helpers", test_view_helpers);
+    cases.run("specs", test_specs);
+    cases.run("command_events", test_command_events);
+    return cases.finish();
 }

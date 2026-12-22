@@ -487,18 +487,25 @@ void test_optimization_flags_hash_only_eligible_packages()
 
 /// @brief Runs the build-status inspection tests.
 ///
-/// @return Zero when all status tests pass.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws std::runtime_error If a status assertion fails.
-int main()
+int main(int argc, char **argv)
 {
-    test_fresh_plan_reports_builds_and_pending_phases();
-    test_partial_checkpoint_cascade_predictions();
-    test_enabling_tests_is_a_rebuild_reason();
-    test_critical_test_level_selects_toolchain_packages();
-    test_grouped_recipe_unit_progress();
-    test_checkpoint_environment_mismatch();
-    test_linked_rootfs_paths();
-    test_optimization_flags_hash_only_eligible_packages();
-    std::cout << "Build status test passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("fresh_plan_reports_builds_and_pending_phases",
+              test_fresh_plan_reports_builds_and_pending_phases);
+    cases.run("partial_checkpoint_cascade_predictions",
+              test_partial_checkpoint_cascade_predictions);
+    cases.run("enabling_tests_is_a_rebuild_reason", test_enabling_tests_is_a_rebuild_reason);
+    cases.run("critical_test_level_selects_toolchain_packages",
+              test_critical_test_level_selects_toolchain_packages);
+    cases.run("grouped_recipe_unit_progress", test_grouped_recipe_unit_progress);
+    cases.run("checkpoint_environment_mismatch", test_checkpoint_environment_mismatch);
+    cases.run("linked_rootfs_paths", test_linked_rootfs_paths);
+    cases.run("optimization_flags_hash_only_eligible_packages",
+              test_optimization_flags_hash_only_eligible_packages);
+    return cases.finish();
 }

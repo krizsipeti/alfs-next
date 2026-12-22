@@ -962,26 +962,36 @@ void test_changed_system_configuration(bool change_fstab)
 
 /// @brief Runs package-level resume and dependency-cascade tests.
 ///
-/// @return Zero when all resume tests pass.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    test_changed_system_configuration(true);
-    test_changed_system_configuration(false);
-    test_regenerated_plan_skips_unchanged_nodes();
-    test_plan_write_failure_reported();
-    test_changed_and_inserted_nodes_rebuild_correctly();
-    test_cascade_can_be_disabled();
-    test_resume_skips_missing_source_artifacts();
-    test_enabling_tests_rebuilds_completed_node();
-    test_grouped_recipe_retries_failed_suffix();
-    test_breakpoint_resumes_from_checkpoint();
-    test_skipped_nodes_keep_earlier_metrics();
-    test_unreadable_archive_fails_node();
-    test_breakpoint_node_is_not_counted();
-    test_damaged_checkpoint_unit_reruns();
-    test_mistyped_checkpoint_fields_rebuild();
-    test_resume_recovers_pending_removal_before_loading_checkpoint();
-    test_resume_reinstalls_completed_units_when_installed_record_is_missing();
-    std::cout << "Build resume test passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("changed_system_configuration_fstab",
+              [&] { test_changed_system_configuration(true); });
+    cases.run("changed_system_configuration_network",
+              [&] { test_changed_system_configuration(false); });
+    cases.run("regenerated_plan_skips_unchanged_nodes",
+              test_regenerated_plan_skips_unchanged_nodes);
+    cases.run("plan_write_failure_reported", test_plan_write_failure_reported);
+    cases.run("changed_and_inserted_nodes_rebuild_correctly",
+              test_changed_and_inserted_nodes_rebuild_correctly);
+    cases.run("cascade_can_be_disabled", test_cascade_can_be_disabled);
+    cases.run("resume_skips_missing_source_artifacts", test_resume_skips_missing_source_artifacts);
+    cases.run("enabling_tests_rebuilds_completed_node",
+              test_enabling_tests_rebuilds_completed_node);
+    cases.run("grouped_recipe_retries_failed_suffix", test_grouped_recipe_retries_failed_suffix);
+    cases.run("breakpoint_resumes_from_checkpoint", test_breakpoint_resumes_from_checkpoint);
+    cases.run("skipped_nodes_keep_earlier_metrics", test_skipped_nodes_keep_earlier_metrics);
+    cases.run("unreadable_archive_fails_node", test_unreadable_archive_fails_node);
+    cases.run("breakpoint_node_is_not_counted", test_breakpoint_node_is_not_counted);
+    cases.run("damaged_checkpoint_unit_reruns", test_damaged_checkpoint_unit_reruns);
+    cases.run("mistyped_checkpoint_fields_rebuild", test_mistyped_checkpoint_fields_rebuild);
+    cases.run("resume_recovers_pending_removal_before_loading_checkpoint",
+              test_resume_recovers_pending_removal_before_loading_checkpoint);
+    cases.run("resume_reinstalls_completed_units_when_installed_record_is_missing",
+              test_resume_reinstalls_completed_units_when_installed_record_is_missing);
+    return cases.finish();
 }

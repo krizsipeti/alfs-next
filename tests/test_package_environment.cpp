@@ -876,27 +876,34 @@ void test_temp_system_snapshot_after_chroot_setup(const fs::path &test_root)
 
 /// @brief Verifies the environment packages build in and the passes around their builds.
 ///
-/// @return Zero when all checks pass.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws std::runtime_error If a check fails.
-int main()
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const fs::path temp_root = alfs::test::make_temp_dir("alfs-next-package-environment");
-    test_bootstrap(temp_root);
-    test_trailing_slash_rootfs(temp_root);
-    test_chroot_setup(temp_root);
-    test_libtool_archive_cleanup(temp_root);
-    test_libtool_archive_cleanup_through_link(temp_root);
-    test_profile_environment(temp_root);
-    test_dry_run(temp_root);
-    test_test_switches(temp_root);
-    test_continuous_package_shell(temp_root);
-    test_optimization_flags(temp_root);
-    test_package_job_environment(temp_root);
-    test_optional_debug_symbol_stripping(temp_root);
-    test_strip_skips_linker_scripts_and_refreshes_manifests(temp_root);
-    test_temp_system_snapshot_after_chroot_setup(temp_root);
+    cases.run("bootstrap", [&] { test_bootstrap(temp_root); });
+    cases.run("trailing_slash_rootfs", [&] { test_trailing_slash_rootfs(temp_root); });
+    cases.run("chroot_setup", [&] { test_chroot_setup(temp_root); });
+    cases.run("libtool_archive_cleanup", [&] { test_libtool_archive_cleanup(temp_root); });
+    cases.run("libtool_archive_cleanup_through_link",
+              [&] { test_libtool_archive_cleanup_through_link(temp_root); });
+    cases.run("profile_environment", [&] { test_profile_environment(temp_root); });
+    cases.run("dry_run", [&] { test_dry_run(temp_root); });
+    cases.run("test_switches", [&] { test_test_switches(temp_root); });
+    cases.run("continuous_package_shell", [&] { test_continuous_package_shell(temp_root); });
+    cases.run("optimization_flags", [&] { test_optimization_flags(temp_root); });
+    cases.run("package_job_environment", [&] { test_package_job_environment(temp_root); });
+    cases.run("optional_debug_symbol_stripping",
+              [&] { test_optional_debug_symbol_stripping(temp_root); });
+    cases.run("strip_skips_linker_scripts_and_refreshes_manifests",
+              [&] { test_strip_skips_linker_scripts_and_refreshes_manifests(temp_root); });
+    cases.run("temp_system_snapshot_after_chroot_setup",
+              [&] { test_temp_system_snapshot_after_chroot_setup(temp_root); });
 
     fs::remove_all(temp_root);
-    std::cout << "Package environment tests passed!\n";
-    return 0;
+    return cases.finish();
 }

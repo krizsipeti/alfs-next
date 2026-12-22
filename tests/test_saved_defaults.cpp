@@ -155,21 +155,16 @@ void test_build_settings_shown()
 } // namespace
 
 /// @brief Runs the "Save as default" tests.
-/// @return Zero on success, one on failure.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_setting_labels();
-        test_store_and_forms();
-        test_failed_save();
-        test_build_settings_shown();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "Saved defaults tests passed\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("setting_labels", test_setting_labels);
+    cases.run("store_and_forms", test_store_and_forms);
+    cases.run("failed_save", test_failed_save);
+    cases.run("build_settings_shown", test_build_settings_shown);
+    return cases.finish();
 }

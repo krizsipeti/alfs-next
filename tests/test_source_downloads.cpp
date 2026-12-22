@@ -821,25 +821,29 @@ void test_rejected_download_content(const fs::path &test_root)
 
 /// @brief Verifies how the build downloads, verifies, and caches package sources.
 ///
-/// @return Zero when all checks pass.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws std::runtime_error If a check fails.
-int main()
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const fs::path temp_root = alfs::test::make_temp_dir("alfs-next-source-downloads");
-    test_checksums_and_download_output(temp_root);
-    test_html_challenge_retry(temp_root);
-    test_parallel_downloads(temp_root);
-    test_sources_fetched_when_needed(temp_root);
-    test_persistent_cache(temp_root);
-    test_missing_download(temp_root);
-    test_corrupt_checksum(temp_root);
-    test_zero_byte_sources(temp_root);
-    test_mirror_redirect_retries(temp_root);
-    test_download_schemes(temp_root);
-    test_unverified_source_warning(temp_root);
-    test_rejected_download_content(temp_root);
+    cases.run("checksums_and_download_output",
+              [&] { test_checksums_and_download_output(temp_root); });
+    cases.run("html_challenge_retry", [&] { test_html_challenge_retry(temp_root); });
+    cases.run("parallel_downloads", [&] { test_parallel_downloads(temp_root); });
+    cases.run("sources_fetched_when_needed", [&] { test_sources_fetched_when_needed(temp_root); });
+    cases.run("persistent_cache", [&] { test_persistent_cache(temp_root); });
+    cases.run("missing_download", [&] { test_missing_download(temp_root); });
+    cases.run("corrupt_checksum", [&] { test_corrupt_checksum(temp_root); });
+    cases.run("zero_byte_sources", [&] { test_zero_byte_sources(temp_root); });
+    cases.run("mirror_redirect_retries", [&] { test_mirror_redirect_retries(temp_root); });
+    cases.run("download_schemes", [&] { test_download_schemes(temp_root); });
+    cases.run("unverified_source_warning", [&] { test_unverified_source_warning(temp_root); });
+    cases.run("rejected_download_content", [&] { test_rejected_download_content(temp_root); });
 
     fs::remove_all(temp_root);
-    std::cout << "Source download tests passed!\n";
-    return 0;
+    return cases.finish();
 }

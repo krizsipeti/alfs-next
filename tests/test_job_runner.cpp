@@ -393,8 +393,11 @@ void test_builder_job()
 
 /// @brief Verifies the job runner (capture, events, stop) and the event stream writer.
 ///
-/// @return Zero when all assertions pass.
-/// @throws None.
+/// @param argc Argument count.
+/// @param argv `--subprocess-helper <directory>` when test_stop_subprocess runs this program as
+///             its helper; otherwise case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 int main(int argc, char **argv)
 {
     if (argc == 3 && std::string(argv[1]) == "--subprocess-helper")
@@ -405,16 +408,16 @@ int main(int argc, char **argv)
         request.output = alfs::core::SubprocessOutput::Inherit;
         return alfs::core::run_subprocess(request).exit_code;
     }
-    test_capture();
-    test_events_pipe();
-    test_start_failure();
-    test_long_lines();
-    test_stop();
-    test_stop_subprocess();
-    test_line_limit();
-    test_event_stream();
-    test_live_line();
-    test_builder_job();
-    std::cout << "All job runner tests passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("capture", test_capture);
+    cases.run("events_pipe", test_events_pipe);
+    cases.run("start_failure", test_start_failure);
+    cases.run("long_lines", test_long_lines);
+    cases.run("stop", test_stop);
+    cases.run("stop_subprocess", test_stop_subprocess);
+    cases.run("line_limit", test_line_limit);
+    cases.run("event_stream", test_event_stream);
+    cases.run("live_line", test_live_line);
+    cases.run("builder_job", test_builder_job);
+    return cases.finish();
 }

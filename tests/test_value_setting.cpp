@@ -226,15 +226,18 @@ void test_cpu_preset_choices()
 
 /// @brief Verifies the value-setting choice lists and checks used by the configurator dialogs.
 ///
-/// @return Zero when all assertions pass.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws None.
-int main()
+int main(int argc, char **argv)
 {
-    test_optional_choices();
-    test_value_checks();
-    test_host_value();
-    test_dynamic_choices();
-    test_cpu_preset_choices();
-    std::cout << "All value setting tests passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("optional_choices", test_optional_choices);
+    cases.run("value_checks", test_value_checks);
+    cases.run("host_value", test_host_value);
+    cases.run("dynamic_choices", test_dynamic_choices);
+    cases.run("cpu_preset_choices", test_cpu_preset_choices);
+    return cases.finish();
 }

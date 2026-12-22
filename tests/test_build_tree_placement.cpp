@@ -168,38 +168,44 @@ void test_measurements()
             "a missing directory cannot be measured");
     std::filesystem::remove_all(directory);
 }
+
+/// @brief Checks the tree directory key (stable, per rootfs path, trailing slash ignored) and
+///        the RAM and disk tree directories built from it.
+/// @throws std::runtime_error If a check fails.
+void test_tree_directories()
+{
+    const std::string key = alfs::runner::rootfs_tree_key("/mnt/lfs");
+    require(key.starts_with("rootfs-") && key.size() == 23,
+            "the rootfs tree key is rootfs- and 16 hexadecimal digits");
+    require(key == alfs::runner::rootfs_tree_key("/mnt/lfs/"),
+            "a trailing slash leaves the tree key unchanged");
+    require(key == alfs::runner::rootfs_tree_key("/mnt/./lfs"),
+            "a . component leaves the tree key unchanged");
+    require(key != alfs::runner::rootfs_tree_key("/mnt/lfs2"),
+            "another rootfs gets another tree key");
+    require(alfs::runner::ram_build_tree_directory("/dev/shm", "/mnt/lfs") ==
+                std::filesystem::path("/dev/shm") / ("alfs-next-" + std::to_string(::geteuid())) /
+                    key,
+            "the RAM tree directory is per user and rootfs below the RAM directory");
+    require(alfs::runner::disk_build_tree_directory("/fast", "/mnt/lfs") ==
+                std::filesystem::path("/fast/alfs-next-trees") / key,
+            "the disk tree directory is below alfs-next-trees on the fast disk");
+}
 } // namespace
 
 /// @brief Verifies the build tree placement decision and its measurements.
 ///
-/// @return Zero when all assertions pass.
-/// @throws std::runtime_error If a check fails.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    {
-        // The tree directory key: stable, per rootfs path, trailing slash ignored.
-        const std::string key = alfs::runner::rootfs_tree_key("/mnt/lfs");
-        require(key.starts_with("rootfs-") && key.size() == 23,
-                "the rootfs tree key is rootfs- and 16 hexadecimal digits");
-        require(key == alfs::runner::rootfs_tree_key("/mnt/lfs/"),
-                "a trailing slash leaves the tree key unchanged");
-        require(key == alfs::runner::rootfs_tree_key("/mnt/./lfs"),
-                "a . component leaves the tree key unchanged");
-        require(key != alfs::runner::rootfs_tree_key("/mnt/lfs2"),
-                "another rootfs gets another tree key");
-        require(alfs::runner::ram_build_tree_directory("/dev/shm", "/mnt/lfs") ==
-                    std::filesystem::path("/dev/shm") /
-                        ("alfs-next-" + std::to_string(::geteuid())) / key,
-                "the RAM tree directory is per user and rootfs below the RAM directory");
-        require(alfs::runner::disk_build_tree_directory("/fast", "/mnt/lfs") ==
-                    std::filesystem::path("/fast/alfs-next-trees") / key,
-                "the disk tree directory is below alfs-next-trees on the fast disk");
-    }
-
-    test_names();
-    test_estimate();
-    test_choice();
-    test_measurements();
-    std::cout << "All build tree placement tests passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("tree_directories", test_tree_directories);
+    cases.run("names", test_names);
+    cases.run("estimate", test_estimate);
+    cases.run("choice", test_choice);
+    cases.run("measurements", test_measurements);
+    return cases.finish();
 }

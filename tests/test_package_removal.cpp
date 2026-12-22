@@ -221,12 +221,11 @@ void test_removal_with_malformed_checkpoint()
             "The finished removal forgets the package in the checkpoint");
     fs::remove_all(root);
 }
-} // namespace
 
-/// @brief Exercises removal planning, reverse-dependency guards, and file cleanup.
-/// @return Zero when all assertions pass.
+/// @brief Checks removal planning, the reverse-dependency guards, file cleanup, dry runs,
+///        legacy manifests, the target modes, and the file tracking scope.
 /// @throws std::runtime_error If a check fails.
-int main()
+void test_removal_planning_and_cleanup()
 {
     const fs::path root = alfs::test::make_temp_dir("alfs-next-removal");
     const fs::path rootfs = root / "rootfs";
@@ -572,10 +571,21 @@ int main()
                 "the live used bytes count only the files in the live scope");
     }
 
-    test_removal_recovery_after_each_update();
-    test_removal_with_malformed_checkpoint();
-
     fs::remove_all(root);
-    std::cout << "Package removal test passed!\n";
-    return 0;
+}
+
+} // namespace
+
+/// @brief Exercises removal planning, reverse-dependency guards, and file cleanup.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
+{
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("removal_planning_and_cleanup", test_removal_planning_and_cleanup);
+    cases.run("removal_recovery_after_each_update", test_removal_recovery_after_each_update);
+    cases.run("removal_with_malformed_checkpoint", test_removal_with_malformed_checkpoint);
+    return cases.finish();
 }

@@ -551,26 +551,21 @@ void test_resolver_targets()
 } // namespace
 
 /// @brief Runs the arch rule checks.
-/// @return Zero when every check passes, one otherwise.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws None.
-int main()
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_target_arch_problem();
-        test_replace_machine_name();
-        test_rejected_rules();
-        test_shipped_rules_without_cpu();
-        test_shipped_rules_with_cpu();
-        test_custom_rules();
-        test_resolver_only_packages();
-        test_resolver_targets();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "Arch rule checks passed\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("target_arch_problem", test_target_arch_problem);
+    cases.run("replace_machine_name", test_replace_machine_name);
+    cases.run("rejected_rules", test_rejected_rules);
+    cases.run("shipped_rules_without_cpu", test_shipped_rules_without_cpu);
+    cases.run("shipped_rules_with_cpu", test_shipped_rules_with_cpu);
+    cases.run("custom_rules", test_custom_rules);
+    cases.run("resolver_only_packages", test_resolver_only_packages);
+    cases.run("resolver_targets", test_resolver_targets);
+    return cases.finish();
 }

@@ -382,25 +382,23 @@ void test_rounds(const fs::path &root)
 }
 } // namespace
 
-int main()
+/// @brief Runs the source fetch tests.
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        const alfs::test::TempDir root("alfs-next-source-fetch");
-        test_missing_url(root.path());
-        test_source_file_problem(root.path());
-        test_local_fetch(root.path());
-        test_mirror_fallback(root.path());
-        test_all_candidates_fail(root.path());
-        test_file_url_refused(root.path());
-        test_stop_request(root.path());
-        test_rounds(root.path());
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "test_source_fetch: " << error.what() << '\n';
-        return EXIT_FAILURE;
-    }
-    std::cout << "Source fetch tests passed!\n";
-    return EXIT_SUCCESS;
+    alfs::test::CaseRunner cases(argc, argv);
+    const alfs::test::TempDir root("alfs-next-source-fetch");
+    cases.run("missing_url", [&] { test_missing_url(root.path()); });
+    cases.run("source_file_problem", [&] { test_source_file_problem(root.path()); });
+    cases.run("local_fetch", [&] { test_local_fetch(root.path()); });
+    cases.run("mirror_fallback", [&] { test_mirror_fallback(root.path()); });
+    cases.run("all_candidates_fail", [&] { test_all_candidates_fail(root.path()); });
+    cases.run("file_url_refused", [&] { test_file_url_refused(root.path()); });
+    cases.run("stop_request", [&] { test_stop_request(root.path()); });
+    cases.run("rounds", [&] { test_rounds(root.path()); });
+    return cases.finish();
 }

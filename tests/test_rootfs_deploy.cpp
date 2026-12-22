@@ -1001,24 +1001,27 @@ void test_mount_boundaries(const fs::path &root)
 
 /// @brief Verifies deploying a staged rootfs onto a mounted target.
 ///
-/// @return Zero when all assertions pass.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws None.
-int main()
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const fs::path root = alfs::test::make_temp_dir("alfs-test-deploy");
     make_rootfs(root / "rootfs");
-    test_excludes();
-    test_target_checks(root);
-    test_deploy(root);
-    test_deploy_metadata(root);
-    test_missing_ownership_logs(root);
-    test_attribute_sync_failure(root);
-    test_read_only_attribute_deploy();
-    test_dry_run_replacements(root);
-    test_temporary_collisions(root);
-    test_concurrent_deploy(root);
-    test_mount_boundaries(root);
+    cases.run("excludes", test_excludes);
+    cases.run("target_checks", [&] { test_target_checks(root); });
+    cases.run("deploy", [&] { test_deploy(root); });
+    cases.run("deploy_metadata", [&] { test_deploy_metadata(root); });
+    cases.run("missing_ownership_logs", [&] { test_missing_ownership_logs(root); });
+    cases.run("attribute_sync_failure", [&] { test_attribute_sync_failure(root); });
+    cases.run("read_only_attribute_deploy", test_read_only_attribute_deploy);
+    cases.run("dry_run_replacements", [&] { test_dry_run_replacements(root); });
+    cases.run("temporary_collisions", [&] { test_temporary_collisions(root); });
+    cases.run("concurrent_deploy", [&] { test_concurrent_deploy(root); });
+    cases.run("mount_boundaries", [&] { test_mount_boundaries(root); });
     fs::remove_all(root);
-    std::cout << "All rootfs deploy tests passed!\n";
-    return 0;
+    return cases.finish();
 }

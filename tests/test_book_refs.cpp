@@ -254,21 +254,24 @@ void test_policies()
 } // namespace
 
 /// @brief Runs the book revision query tests against temporary repositories.
-/// @return Zero when every check passes.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws std::runtime_error If git cannot set up a repository.
-int main()
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const std::filesystem::path root = alfs::test::make_temp_dir("alfs-book-refs");
     const std::filesystem::path origin = root / "origin";
     const std::filesystem::path clone = root / "clone";
     create_origin(origin);
     run_or_fail("git clone -q '" + origin.string() + "' '" + clone.string() + "'");
-    test_lists(clone);
-    test_filter(clone);
-    test_validation(clone);
-    test_fetch(origin, root / "shallow");
-    test_policies();
+    cases.run("lists", [&] { test_lists(clone); });
+    cases.run("filter", [&] { test_filter(clone); });
+    cases.run("validation", [&] { test_validation(clone); });
+    cases.run("fetch", [&] { test_fetch(origin, root / "shallow"); });
+    cases.run("policies", test_policies);
     std::filesystem::remove_all(root);
-    std::cout << "All book revision query tests passed!\n";
-    return 0;
+    return cases.finish();
 }

@@ -610,24 +610,22 @@ void test_config_and_command()
 }
 } // namespace
 
-int main()
+/// @brief Runs the kernel option tests.
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_screen_parsing();
-        test_consolidation();
-        test_plan_application();
-        test_script();
-        test_kernel_cpu_family();
-        test_kernel_cpu_script();
-        test_book_loading();
-        test_config_and_command();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << error.what() << "\n";
-        return 1;
-    }
-    std::cout << "Kernel option tests passed.\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("screen_parsing", test_screen_parsing);
+    cases.run("consolidation", test_consolidation);
+    cases.run("plan_application", test_plan_application);
+    cases.run("script", test_script);
+    cases.run("kernel_cpu_family", test_kernel_cpu_family);
+    cases.run("kernel_cpu_script", test_kernel_cpu_script);
+    cases.run("book_loading", test_book_loading);
+    cases.run("config_and_command", test_config_and_command);
+    return cases.finish();
 }

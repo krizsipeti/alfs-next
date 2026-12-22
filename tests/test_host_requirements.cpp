@@ -168,20 +168,15 @@ void test_check_command()
 } // namespace
 
 /// @brief Runs the host requirements tests.
-/// @return Zero on success, one on failure.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_extract_and_judge();
-        test_sandbox();
-        test_check_command();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "Host requirements tests passed\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("extract_and_judge", test_extract_and_judge);
+    cases.run("sandbox", test_sandbox);
+    cases.run("check_command", test_check_command);
+    return cases.finish();
 }

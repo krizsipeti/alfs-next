@@ -587,21 +587,24 @@ void test_fetch_events()
 
 /// @brief Verifies `CommandSpec`, the command catalog, the menu form, and the `--events` option.
 ///
-/// @return Zero when all assertions pass.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws None.
-int main()
+int main(int argc, char **argv)
 {
-    test_config_option();
-    test_root_password_required();
-    test_build_arguments();
-    test_shell_quoting();
-    test_values();
-    test_catalog();
-    test_build_and_add_config_defaults();
-    test_form();
-    test_cli_events();
-    test_cli_version();
-    test_fetch_events();
-    std::cout << "All command spec tests passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("config_option", test_config_option);
+    cases.run("root_password_required", test_root_password_required);
+    cases.run("build_arguments", test_build_arguments);
+    cases.run("shell_quoting", test_shell_quoting);
+    cases.run("values", test_values);
+    cases.run("catalog", test_catalog);
+    cases.run("build_and_add_config_defaults", test_build_and_add_config_defaults);
+    cases.run("form", test_form);
+    cases.run("cli_events", test_cli_events);
+    cases.run("cli_version", test_cli_version);
+    cases.run("fetch_events", test_fetch_events);
+    return cases.finish();
 }

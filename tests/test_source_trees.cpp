@@ -727,27 +727,30 @@ void test_build_tree_placement(const fs::path &test_root)
 
 /// @brief Verifies where source trees are extracted, built, kept, and removed.
 ///
-/// @return Zero when all checks pass.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws std::runtime_error If a check fails.
-int main()
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const fs::path temp_root = alfs::test::make_temp_dir("alfs-next-source-trees");
-    test_archive_extraction(temp_root);
-    test_linked_rootfs_path(temp_root);
-    test_sources_directory_guards(temp_root);
-    test_chroot_source_directory(temp_root);
-    test_mismatched_archive_stem(temp_root);
-    test_resume_keeps_source_tree(temp_root);
-    test_failure_keeps_source_tree(temp_root);
-    test_grouped_recipe(temp_root);
-    test_multi_primary_archive(temp_root);
-    test_keep_entry_matches();
-    test_kept_build_tree(temp_root);
-    test_flat_zip_source(temp_root);
-    test_bare_suffix_source(temp_root);
-    test_build_tree_placement(temp_root);
+    cases.run("archive_extraction", [&] { test_archive_extraction(temp_root); });
+    cases.run("linked_rootfs_path", [&] { test_linked_rootfs_path(temp_root); });
+    cases.run("sources_directory_guards", [&] { test_sources_directory_guards(temp_root); });
+    cases.run("chroot_source_directory", [&] { test_chroot_source_directory(temp_root); });
+    cases.run("mismatched_archive_stem", [&] { test_mismatched_archive_stem(temp_root); });
+    cases.run("resume_keeps_source_tree", [&] { test_resume_keeps_source_tree(temp_root); });
+    cases.run("failure_keeps_source_tree", [&] { test_failure_keeps_source_tree(temp_root); });
+    cases.run("grouped_recipe", [&] { test_grouped_recipe(temp_root); });
+    cases.run("multi_primary_archive", [&] { test_multi_primary_archive(temp_root); });
+    cases.run("keep_entry_matches", test_keep_entry_matches);
+    cases.run("kept_build_tree", [&] { test_kept_build_tree(temp_root); });
+    cases.run("flat_zip_source", [&] { test_flat_zip_source(temp_root); });
+    cases.run("bare_suffix_source", [&] { test_bare_suffix_source(temp_root); });
+    cases.run("build_tree_placement", [&] { test_build_tree_placement(temp_root); });
 
     fs::remove_all(temp_root);
-    std::cout << "Source tree tests passed!\n";
-    return 0;
+    return cases.finish();
 }

@@ -275,15 +275,21 @@ void test_account_removal_guard()
 }
 } // namespace
 
-int main()
+/// @brief Runs the command markup tests.
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    test_running_system_commands();
-    test_home_and_unit_commands();
-    test_screen_markup();
-    test_placeholders();
-    test_user_values();
-    test_password_prompts();
-    test_account_removal_guard();
-    std::cout << "All command markup tests passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("running_system_commands", test_running_system_commands);
+    cases.run("home_and_unit_commands", test_home_and_unit_commands);
+    cases.run("screen_markup", test_screen_markup);
+    cases.run("placeholders", test_placeholders);
+    cases.run("user_values", test_user_values);
+    cases.run("password_prompts", test_password_prompts);
+    cases.run("account_removal_guard", test_account_removal_guard);
+    return cases.finish();
 }

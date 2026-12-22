@@ -193,14 +193,17 @@ void test_pause()
 } // namespace
 
 /// @brief Runs the build progress tests.
-/// @return Zero when every check passes.
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 /// @throws std::runtime_error If a check fails.
-int main()
+int main(int argc, char **argv)
 {
-    test_formatting();
-    test_lines_and_eta();
-    test_live_output();
-    test_pause();
-    std::cout << "Build progress tests passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("formatting", test_formatting);
+    cases.run("lines_and_eta", test_lines_and_eta);
+    cases.run("live_output", test_live_output);
+    cases.run("pause", test_pause);
+    return cases.finish();
 }

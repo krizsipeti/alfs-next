@@ -738,34 +738,29 @@ void test_build_spec()
 } // namespace
 
 /// @brief Runs the build monitor, pre-flight, and build control tests.
-/// @return Zero on success, one on failure.
-int main()
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_monitor_replays_event_file();
-        test_monitor_restarts_on_shorter_file();
-        test_monitor_replaced_file_and_bad_fields();
-        test_earlier_build_seconds();
-        test_monitor_end_states();
-        test_failure_description();
-        test_preflight_levels();
-        test_preflight_doctor_arguments();
-        test_plan_helpers();
-        test_resume_arguments();
-        test_lock_holder();
-        test_lock_holder_parsers();
-        test_shared_lock();
-        test_detached_process();
-        test_build_event_schema();
-        test_stop_after_package();
-        test_build_spec();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        return 1;
-    }
-    std::cout << "Build monitor tests passed\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("monitor_replays_event_file", test_monitor_replays_event_file);
+    cases.run("monitor_restarts_on_shorter_file", test_monitor_restarts_on_shorter_file);
+    cases.run("monitor_replaced_file_and_bad_fields", test_monitor_replaced_file_and_bad_fields);
+    cases.run("earlier_build_seconds", test_earlier_build_seconds);
+    cases.run("monitor_end_states", test_monitor_end_states);
+    cases.run("failure_description", test_failure_description);
+    cases.run("preflight_levels", test_preflight_levels);
+    cases.run("preflight_doctor_arguments", test_preflight_doctor_arguments);
+    cases.run("plan_helpers", test_plan_helpers);
+    cases.run("resume_arguments", test_resume_arguments);
+    cases.run("lock_holder", test_lock_holder);
+    cases.run("lock_holder_parsers", test_lock_holder_parsers);
+    cases.run("shared_lock", test_shared_lock);
+    cases.run("detached_process", test_detached_process);
+    cases.run("build_event_schema", test_build_event_schema);
+    cases.run("stop_after_package", test_stop_after_package);
+    cases.run("build_spec", test_build_spec);
+    return cases.finish();
 }

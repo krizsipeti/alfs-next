@@ -419,28 +419,27 @@ void test_child_descriptors_are_closed()
 }
 } // namespace
 
-int main()
+/// @brief Runs the safe file tests.
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
-    try
-    {
-        test_replaces_link_instead_of_following_it();
-        test_keeps_mode_of_replaced_file();
-        test_requested_mode();
-        test_absolute_link_in_target_stays_inside();
-        test_relative_link_cannot_climb_out();
-        test_exclusive_create();
-        test_read_regular_file();
-        test_paths_outside_root_are_refused();
-        test_uninstall_does_not_follow_planted_directory_link();
-        test_tree_removal_stays_inside_the_root();
-        test_copy_stays_inside_the_root();
-        test_child_descriptors_are_closed();
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << "test_safe_file: " << error.what() << '\n';
-        return EXIT_FAILURE;
-    }
-    std::cout << "test_safe_file: all tests passed\n";
-    return EXIT_SUCCESS;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("replaces_link_instead_of_following_it", test_replaces_link_instead_of_following_it);
+    cases.run("keeps_mode_of_replaced_file", test_keeps_mode_of_replaced_file);
+    cases.run("requested_mode", test_requested_mode);
+    cases.run("absolute_link_in_target_stays_inside", test_absolute_link_in_target_stays_inside);
+    cases.run("relative_link_cannot_climb_out", test_relative_link_cannot_climb_out);
+    cases.run("exclusive_create", test_exclusive_create);
+    cases.run("read_regular_file", test_read_regular_file);
+    cases.run("paths_outside_root_are_refused", test_paths_outside_root_are_refused);
+    cases.run("uninstall_does_not_follow_planted_directory_link",
+              test_uninstall_does_not_follow_planted_directory_link);
+    cases.run("tree_removal_stays_inside_the_root", test_tree_removal_stays_inside_the_root);
+    cases.run("copy_stays_inside_the_root", test_copy_stays_inside_the_root);
+    cases.run("child_descriptors_are_closed", test_child_descriptors_are_closed);
+    return cases.finish();
 }

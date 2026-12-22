@@ -457,22 +457,28 @@ void test_screen_heredoc(const fs::path &book, const fs::path &scratch)
 } // namespace
 
 /// @brief Runs the BLFS overlay tests.
-int main()
+///
+/// @param argc Argument count.
+/// @param argv Case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
+int main(int argc, char **argv)
 {
+    alfs::test::CaseRunner cases(argc, argv);
     const TemporaryDirectory scratch;
     const fs::path book = scratch.path / "blfs";
     const fs::path overlay = scratch.path / "overlay";
     write_book(book);
     write_overlay(overlay);
-    test_without_overlay(book);
-    test_overlay_pages(book, overlay);
-    test_overlay_order_and_errors(book, overlay, scratch.path);
-    test_config(overlay, scratch.path);
-    test_unreadable_entries(book, scratch.path);
-    test_make_ca_offline(book, scratch.path);
-    test_build_network(book, scratch.path);
-    test_split_command(book, scratch.path);
-    test_screen_heredoc(book, scratch.path);
-    std::cout << "BLFS overlay tests passed\n";
-    return 0;
+    cases.run("without_overlay", [&] { test_without_overlay(book); });
+    cases.run("overlay_pages", [&] { test_overlay_pages(book, overlay); });
+    cases.run("overlay_order_and_errors",
+              [&] { test_overlay_order_and_errors(book, overlay, scratch.path); });
+    cases.run("config", [&] { test_config(overlay, scratch.path); });
+    cases.run("unreadable_entries", [&] { test_unreadable_entries(book, scratch.path); });
+    cases.run("make_ca_offline", [&] { test_make_ca_offline(book, scratch.path); });
+    cases.run("build_network", [&] { test_build_network(book, scratch.path); });
+    cases.run("split_command", [&] { test_split_command(book, scratch.path); });
+    cases.run("screen_heredoc", [&] { test_screen_heredoc(book, scratch.path); });
+    return cases.finish();
 }

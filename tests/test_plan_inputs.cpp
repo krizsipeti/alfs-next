@@ -232,18 +232,19 @@ void test_rules_outside_build_tree()
 /// @brief Verifies the plan input hashes and the plan freshness check.
 ///
 /// @param argc Number of arguments.
-/// @param argv `--outside-build-tree` when run as the copy of test_rules_outside_build_tree.
-/// @return Zero when all assertions pass.
-/// @throws None.
+/// @param argv `--outside-build-tree` when run as the copy of test_rules_outside_build_tree;
+///             otherwise case filters and `--list` (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passes, one when a case fails, kSkipExitCode
+///         when the filter selects no case.
 int main(int argc, char **argv)
 {
     if (argc == 2 && argv[1] == kOutsideBuildTreeOption)
         return check_rules_outside_build_tree();
-    test_to_toml();
-    test_hashes();
-    test_freshness();
-    test_rules_location();
-    test_rules_outside_build_tree();
-    std::cout << "All plan input tests passed!\n";
-    return 0;
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("to_toml", test_to_toml);
+    cases.run("hashes", test_hashes);
+    cases.run("freshness", test_freshness);
+    cases.run("rules_location", test_rules_location);
+    cases.run("rules_outside_build_tree", test_rules_outside_build_tree);
+    return cases.finish();
 }
