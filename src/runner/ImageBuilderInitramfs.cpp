@@ -47,49 +47,31 @@ using namespace detail;
 
 namespace
 {
-/// @brief Writes a newc archive of every file in a directory tree.
-/// @param tree Root tree to archive.
-/// @param output_file Destination CPIO file.
-/// @throws std::runtime_error If an entry cannot be read or written.
-void write_newc(const std::filesystem::path &tree, const std::filesystem::path &output_file)
+/// @brief Writes a newc CPIO archive entry by entry.
+///
+/// @details Counts the bytes it writes for the four-byte padding instead of
+/// reading tellp(), which is -1 once a write failed (a full disk) and would
+/// loop forever; the stream state is checked after every entry and after
+/// close().
+class NewcWriter
 {
-    std::ofstream output(output_file, std::ios::binary | std::ios::trunc);
-    if (!output)
-        throw std::runtime_error("Unable to create CPIO initramfs archive.");
-    std::uint32_t inode = 1;
-    std::uint64_t written = 0;
-    /// @brief Writes bytes and counts them; the stream state is checked at the end.
-    /// @param bytes Bytes to append.
-    /// @throws None.
-    auto put = [&](std::string_view bytes)
+public:
+    /// @brief Creates (or truncates) the archive.
+    /// @param output_file Destination CPIO file.
+    /// @throws std::runtime_error If the file cannot be created.
+    explicit NewcWriter(const std::filesystem::path &output_file)
+        : output_(output_file, std::ios::binary | std::ios::trunc)
     {
-        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        written += bytes.size();
-    };
-    /// @brief Pads with NUL bytes to the next four-byte boundary.
-    /// @details Counted rather than read from tellp(), which is -1 once a
-    /// write failed (a full disk) and would loop forever.
-    /// @throws None.
-    auto pad = [&]
-    {
-        static constexpr std::string_view kZeros("\0\0\0", 3);
-        put(kZeros.substr(0, (4 - written % 4) % 4));
-    };
-    /// @brief Writes one header field as eight hexadecimal digits.
-    /// @param value Field value.
-    /// @throws None.
-    auto field = [&](std::uint32_t value)
-    {
-        std::array<char, 9> digits{};
-        static_cast<void>(std::snprintf(digits.data(), digits.size(), "%08x", value));
-        put(std::string_view(digits.data(), 8));
-    };
+        if (!output_)
+            throw std::runtime_error("Unable to create CPIO initramfs archive.");
+    }
+
     /// @brief Serializes a tree entry with newc metadata and aligned contents.
     /// @param path Filesystem entry whose metadata and data are written.
     /// @param name Relative archive pathname without a leading slash.
-    /// @return None.
-    /// @throws std::runtime_error If a filesystem entry cannot be read.
-    auto write_entry = [&](const std::filesystem::path &path, std::string_view name)
+    /// @throws std::runtime_error If the entry is a special file, or it cannot be read or
+    ///         written.
+    void write_entry(const std::filesystem::path &path, std::string_view name)
     {
         const auto status = std::filesystem::symlink_status(path);
         const bool symlink = std::filesystem::is_symlink(status);
@@ -116,7 +98,7 @@ void write_newc(const std::filesystem::path &tree, const std::filesystem::path &
         }
         const auto namesize = static_cast<std::uint32_t>(name.size() + 1);
         put("070701");
-        field(inode++);
+        field(inode_++);
         field(mode);
         field(0);
         field(0);
@@ -134,25 +116,76 @@ void write_newc(const std::filesystem::path &tree, const std::filesystem::path &
         pad();
         put(data);
         pad();
-        if (!output)
+        if (!output_)
             throw std::runtime_error("Unable to write the CPIO initramfs archive.");
-    };
-    for (std::filesystem::recursive_directory_iterator it(tree), end; it != end; ++it)
-        write_entry(it->path(), it->path().lexically_relative(tree).generic_string());
-    write_entry(tree, ".");
-    const std::string_view trailer = "TRAILER!!!";
-    put("070701");
-    field(inode);
-    for (int index = 0; index < 10; ++index)
+    }
+
+    /// @brief Writes the trailer entry and closes the archive.
+    /// @throws std::runtime_error If the archive cannot be finished.
+    void finish()
+    {
+        const std::string_view trailer = "TRAILER!!!";
+        put("070701");
+        field(inode_);
+        for (int index = 0; index < 10; ++index)
+            field(0);
+        field(static_cast<std::uint32_t>(trailer.size() + 1));
         field(0);
-    field(static_cast<std::uint32_t>(trailer.size() + 1));
-    field(0);
-    put(trailer);
-    put(std::string_view("\0", 1));
-    pad();
-    output.close();
-    if (!output)
-        throw std::runtime_error("Unable to finish CPIO initramfs archive.");
+        put(trailer);
+        put(std::string_view("\0", 1));
+        pad();
+        output_.close();
+        if (!output_)
+            throw std::runtime_error("Unable to finish CPIO initramfs archive.");
+    }
+
+private:
+    /// @brief Writes bytes and counts them; the stream state is checked by the callers.
+    /// @param bytes Bytes to append.
+    /// @throws None.
+    void put(std::string_view bytes)
+    {
+        output_.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        written_ += bytes.size();
+    }
+
+    /// @brief Pads with NUL bytes to the next four-byte boundary.
+    /// @throws None.
+    void pad()
+    {
+        static constexpr std::string_view kZeros("\0\0\0", 3);
+        put(kZeros.substr(0, (4 - written_ % 4) % 4));
+    }
+
+    /// @brief Writes one header field as eight hexadecimal digits.
+    /// @param value Field value.
+    /// @throws None.
+    void field(std::uint32_t value)
+    {
+        std::array<char, 9> digits{};
+        static_cast<void>(std::snprintf(digits.data(), digits.size(), "%08x", value));
+        put(std::string_view(digits.data(), 8));
+    }
+
+    /// @brief The archive being written.
+    std::ofstream output_;
+    /// @brief Inode number of the next entry.
+    std::uint32_t inode_ = 1;
+    /// @brief Bytes written so far, for the padding.
+    std::uint64_t written_ = 0;
+};
+
+/// @brief Writes a newc archive of every file in a directory tree.
+/// @param tree Root tree to archive.
+/// @param output_file Destination CPIO file.
+/// @throws std::runtime_error If an entry cannot be read or written.
+void write_newc(const std::filesystem::path &tree, const std::filesystem::path &output_file)
+{
+    NewcWriter writer(output_file);
+    for (std::filesystem::recursive_directory_iterator it(tree), end; it != end; ++it)
+        writer.write_entry(it->path(), it->path().lexically_relative(tree).generic_string());
+    writer.write_entry(tree, ".");
+    writer.finish();
 }
 
 /// @brief Resolves a path inside a root filesystem the way the target system would.
@@ -423,6 +456,140 @@ bool copy_utility(const std::filesystem::path &rootfs, std::string_view name,
     copy_into_tree(rootfs / *found, bin_dir / name);
     return true;
 }
+
+/// @brief Copies the programs the init script runs into the initramfs `/bin`.
+///
+/// @details A busybox in the rootfs provides all of them through links;
+/// otherwise each is copied on its own, and only `modprobe` may be missing.
+///
+/// @param rootfs Root filesystem supplying the programs.
+/// @param bin_dir Initramfs `/bin` directory.
+/// @throws std::runtime_error If a required program is missing from @p rootfs.
+void copy_initramfs_utilities(const std::filesystem::path &rootfs,
+                              const std::filesystem::path &bin_dir)
+{
+    constexpr std::array kUtilities{"sh", "mount", "switch_root", "blkid", "sleep", "modprobe"};
+    const bool busybox = copy_utility(rootfs, "busybox", bin_dir);
+    for (const char *utility : kUtilities)
+    {
+        if (busybox)
+            std::filesystem::create_symlink("busybox", bin_dir / utility);
+        else if (!copy_utility(rootfs, utility, bin_dir) && utility != std::string_view("modprobe"))
+            throw std::runtime_error(std::string("The fallback initramfs needs ") + utility +
+                                     ", which the rootfs does not have.");
+    }
+}
+
+/// @brief Tells whether an entry of a kernel's module tree belongs in the fallback initramfs.
+///
+/// @details The top-level indexes and the storage, USB storage, library,
+/// crypto, and root file system drivers.
+///
+/// @param relative Path below `/lib/modules/<version>`.
+/// @return True when the entry is copied (if it is a regular file).
+/// @throws std::bad_alloc If a path string cannot be built.
+bool is_initramfs_module(const std::filesystem::path &relative)
+{
+    // Every top-level index (modules.dep.bin, modules.alias.bin,
+    // modules.builtin, ...): kmod's modprobe reads the binary ones.
+    const bool index =
+        !relative.has_parent_path() && relative.filename().string().starts_with("modules.");
+    const bool wanted = index || relative.generic_string().starts_with("kernel/drivers/ata/") ||
+                        relative.generic_string().starts_with("kernel/drivers/nvme/") ||
+                        relative.generic_string().starts_with("kernel/drivers/scsi/") ||
+                        relative.generic_string().starts_with("kernel/drivers/virtio/") ||
+                        relative.generic_string().starts_with("kernel/drivers/block/") ||
+                        relative.generic_string().starts_with("kernel/drivers/usb/storage/") ||
+                        relative.generic_string().starts_with("kernel/drivers/usb/host/") ||
+                        relative.generic_string().starts_with("kernel/drivers/usb/core/") ||
+                        relative.generic_string().starts_with("kernel/lib/") ||
+                        relative.generic_string().starts_with("kernel/crypto/") ||
+                        relative.generic_string().starts_with("kernel/fs/ext4/") ||
+                        relative.generic_string().starts_with("kernel/fs/btrfs/") ||
+                        relative.generic_string().starts_with("kernel/fs/xfs/") ||
+                        relative.generic_string().starts_with("kernel/fs/jbd2/") ||
+                        relative.generic_string().starts_with("kernel/fs/mbcache/") ||
+                        relative.generic_string().starts_with("kernel/fs/crc16/");
+    return wanted;
+}
+
+/// @brief Copies the kernel modules the fallback initramfs may load, with their indexes.
+/// @param rootfs Root filesystem holding `/lib/modules/<version>`.
+/// @param kernel_version Kernel release whose modules are copied; nothing is copied when the
+///        rootfs has no module directory for it.
+/// @param tree Initramfs tree.
+/// @throws std::filesystem::filesystem_error If a module cannot be copied.
+void copy_initramfs_modules(const std::filesystem::path &rootfs, std::string_view kernel_version,
+                            const std::filesystem::path &tree)
+{
+    const auto modules = rootfs / "lib/modules" / kernel_version;
+    const auto staged_modules = tree / "lib/modules" / kernel_version;
+    if (std::filesystem::is_directory(modules))
+    {
+        std::filesystem::create_directories(staged_modules);
+        for (const auto &entry : std::filesystem::recursive_directory_iterator(modules))
+        {
+            const auto relative = entry.path().lexically_relative(modules);
+            if (is_initramfs_module(relative) && entry.is_regular_file())
+            {
+                const auto target = staged_modules / relative;
+                std::filesystem::create_directories(target.parent_path());
+                std::filesystem::copy_file(entry.path(), target,
+                                           std::filesystem::copy_options::overwrite_existing);
+            }
+        }
+    }
+}
+
+/// @brief Writes the fallback initramfs `/init`, which mounts the root partition and switches
+///        to it.
+///
+/// @details The script loads the storage and file system modules, waits up
+/// to 30 seconds for the partition, and runs a shell when none appears or it
+/// cannot be mounted.
+///
+/// @param tree Initramfs tree.
+/// @param root_partuuid PARTUUID of the root partition.
+/// @throws std::runtime_error If the script cannot be written.
+/// @throws std::filesystem::filesystem_error If the script cannot be made executable.
+void write_init_script(const std::filesystem::path &tree, std::string_view root_partuuid)
+{
+    const auto init = tree / "init";
+    std::ofstream script(init);
+    script
+        << "#!/bin/sh\n"
+           "mount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount -t devtmpfs devtmpfs "
+           "/dev 2>/dev/null || true\n"
+           "modprobe ahci 2>/dev/null || true\nmodprobe ata_piix 2>/dev/null || true\n"
+           "modprobe sd_mod 2>/dev/null || true\nmodprobe nvme 2>/dev/null || true\n"
+           "modprobe virtio_pci 2>/dev/null || true\nmodprobe virtio_blk 2>/dev/null || true\n"
+           "modprobe virtio_scsi 2>/dev/null || true\nmodprobe xhci_pci 2>/dev/null || true\n"
+           "modprobe usb_storage 2>/dev/null || true\nmodprobe ext4 2>/dev/null || true\n"
+           "modprobe jbd2 2>/dev/null || true\nmodprobe mbcache 2>/dev/null || true\n"
+           "modprobe crc16 2>/dev/null || true\n"
+           "ROOT='"
+        << root_partuuid
+        << "'\n"
+           "# USB and NVMe disks may appear a few seconds after the modules load.\n"
+           "tries=0\n"
+           "while :; do\n"
+           "  DEV=$(blkid -t PARTUUID=$ROOT -o device 2>/dev/null)\n"
+           "  [ -n \"$DEV\" ] && break\n"
+           "  tries=$((tries + 1))\n"
+           "  [ $tries -lt 30 ] || { echo \"init: no partition with PARTUUID $ROOT\"; exec sh; }\n"
+           "  sleep 1\n"
+           "done\n"
+           "mount -o rw \"$DEV\" /newroot || exec sh\n"
+           "exec switch_root /newroot /sbin/init\n";
+    script.close();
+    if (!script)
+        throw std::runtime_error("Unable to write the initramfs init script.");
+    std::filesystem::permissions(init,
+                                 std::filesystem::perms::owner_exec |
+                                     std::filesystem::perms::group_exec |
+                                     std::filesystem::perms::others_exec,
+                                 std::filesystem::perm_options::add);
+}
 } // namespace
 
 namespace detail
@@ -466,90 +633,10 @@ void ImageBuilder::create_newc_initramfs(const std::filesystem::path &rootfs,
     for (const char *directory : {"dev", "proc", "sys", "run", "newroot"})
         std::filesystem::create_directories(tree / directory);
     std::filesystem::create_symlink("bin", tree / "sbin");
-    constexpr std::array kUtilities{"sh", "mount", "switch_root", "blkid", "sleep", "modprobe"};
-    const bool busybox = copy_utility(rootfs, "busybox", bin_dir);
-    for (const char *utility : kUtilities)
-    {
-        if (busybox)
-            std::filesystem::create_symlink("busybox", bin_dir / utility);
-        else if (!copy_utility(rootfs, utility, bin_dir) && utility != std::string_view("modprobe"))
-            throw std::runtime_error(std::string("The fallback initramfs needs ") + utility +
-                                     ", which the rootfs does not have.");
-    }
+    copy_initramfs_utilities(rootfs, bin_dir);
     copy_runtime_libraries(rootfs, tree);
-    const auto modules = rootfs / "lib/modules" / kernel_version;
-    const auto staged_modules = tree / "lib/modules" / kernel_version;
-    if (std::filesystem::is_directory(modules))
-    {
-        std::filesystem::create_directories(staged_modules);
-        for (const auto &entry : std::filesystem::recursive_directory_iterator(modules))
-        {
-            const auto relative = entry.path().lexically_relative(modules);
-            // Every top-level index (modules.dep.bin, modules.alias.bin,
-            // modules.builtin, ...): kmod's modprobe reads the binary ones.
-            const bool index =
-                !relative.has_parent_path() && relative.filename().string().starts_with("modules.");
-            const bool wanted =
-                index || relative.generic_string().starts_with("kernel/drivers/ata/") ||
-                relative.generic_string().starts_with("kernel/drivers/nvme/") ||
-                relative.generic_string().starts_with("kernel/drivers/scsi/") ||
-                relative.generic_string().starts_with("kernel/drivers/virtio/") ||
-                relative.generic_string().starts_with("kernel/drivers/block/") ||
-                relative.generic_string().starts_with("kernel/drivers/usb/storage/") ||
-                relative.generic_string().starts_with("kernel/drivers/usb/host/") ||
-                relative.generic_string().starts_with("kernel/drivers/usb/core/") ||
-                relative.generic_string().starts_with("kernel/lib/") ||
-                relative.generic_string().starts_with("kernel/crypto/") ||
-                relative.generic_string().starts_with("kernel/fs/ext4/") ||
-                relative.generic_string().starts_with("kernel/fs/btrfs/") ||
-                relative.generic_string().starts_with("kernel/fs/xfs/") ||
-                relative.generic_string().starts_with("kernel/fs/jbd2/") ||
-                relative.generic_string().starts_with("kernel/fs/mbcache/") ||
-                relative.generic_string().starts_with("kernel/fs/crc16/");
-            if (wanted && entry.is_regular_file())
-            {
-                const auto target = staged_modules / relative;
-                std::filesystem::create_directories(target.parent_path());
-                std::filesystem::copy_file(entry.path(), target,
-                                           std::filesystem::copy_options::overwrite_existing);
-            }
-        }
-    }
-    const auto init = tree / "init";
-    std::ofstream script(init);
-    script
-        << "#!/bin/sh\n"
-           "mount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount -t devtmpfs devtmpfs "
-           "/dev 2>/dev/null || true\n"
-           "modprobe ahci 2>/dev/null || true\nmodprobe ata_piix 2>/dev/null || true\n"
-           "modprobe sd_mod 2>/dev/null || true\nmodprobe nvme 2>/dev/null || true\n"
-           "modprobe virtio_pci 2>/dev/null || true\nmodprobe virtio_blk 2>/dev/null || true\n"
-           "modprobe virtio_scsi 2>/dev/null || true\nmodprobe xhci_pci 2>/dev/null || true\n"
-           "modprobe usb_storage 2>/dev/null || true\nmodprobe ext4 2>/dev/null || true\n"
-           "modprobe jbd2 2>/dev/null || true\nmodprobe mbcache 2>/dev/null || true\n"
-           "modprobe crc16 2>/dev/null || true\n"
-           "ROOT='"
-        << root_partuuid
-        << "'\n"
-           "# USB and NVMe disks may appear a few seconds after the modules load.\n"
-           "tries=0\n"
-           "while :; do\n"
-           "  DEV=$(blkid -t PARTUUID=$ROOT -o device 2>/dev/null)\n"
-           "  [ -n \"$DEV\" ] && break\n"
-           "  tries=$((tries + 1))\n"
-           "  [ $tries -lt 30 ] || { echo \"init: no partition with PARTUUID $ROOT\"; exec sh; }\n"
-           "  sleep 1\n"
-           "done\n"
-           "mount -o rw \"$DEV\" /newroot || exec sh\n"
-           "exec switch_root /newroot /sbin/init\n";
-    script.close();
-    if (!script)
-        throw std::runtime_error("Unable to write the initramfs init script.");
-    std::filesystem::permissions(init,
-                                 std::filesystem::perms::owner_exec |
-                                     std::filesystem::perms::group_exec |
-                                     std::filesystem::perms::others_exec,
-                                 std::filesystem::perm_options::add);
+    copy_initramfs_modules(rootfs, kernel_version, tree);
+    write_init_script(tree, root_partuuid);
     const auto raw_archive = temporary.path() / "initramfs.cpio";
     write_newc(tree, raw_archive);
     if (!output_file.parent_path().empty())
