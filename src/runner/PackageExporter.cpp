@@ -351,6 +351,215 @@ std::string compute_file_md5(const std::filesystem::path &file_path)
         hex << std::setw(2) << static_cast<unsigned int>(digest[index]);
     return hex.str();
 }
+
+/// @brief An archive member taken straight from the rootfs.
+struct Member
+{
+    /// @brief Manifest entry, which gives the owner, mode, type, and size.
+    const TrackedFile *entry = nullptr;
+    /// @brief The entry's path in the rootfs.
+    std::filesystem::path source;
+    /// @brief The entry's path relative to the rootfs root.
+    std::string rel;
+};
+
+/// @brief Names and members of a binary package, shared by every format.
+struct PackageContents
+{
+    /// @brief Sanitized package name.
+    std::string pkg_name;
+    /// @brief Sanitized version.
+    std::string version;
+    /// @brief Sanitized architecture.
+    std::string arch;
+    /// @brief One-line description.
+    std::string description;
+    /// @brief Rootfs account names of the members' owners.
+    ArchiveAccountNames account_names;
+    /// @brief Members in manifest order.
+    std::vector<Member> members;
+    /// @brief Sum of the regular files' sizes.
+    std::uint64_t total_size_bytes = 0;
+};
+
+/// @brief Collects the manifest entries a package holds: the directories, files, and
+/// symbolic links that exist in the rootfs, outside `/sources` and `/tmp`.
+/// @param manifest Package manifest.
+/// @param norm_rootfs Normalized rootfs.
+/// @param total_size_bytes Increased by the size of every regular file collected.
+/// @return Members in manifest order.
+/// @throws std::runtime_error If a manifest path leaves the rootfs.
+std::vector<Member> collect_members(const PackageManifest &manifest,
+                                    const std::filesystem::path &norm_rootfs,
+                                    std::uint64_t &total_size_bytes)
+{
+    namespace fs = std::filesystem;
+    std::vector<Member> members;
+    for (const TrackedFile &entry : manifest.files)
+    {
+        if (entry.path.empty() || entry.path == "/")
+            continue;
+        if (entry.path == "/sources" || entry.path.starts_with("/sources/") ||
+            entry.path == "/tmp" || entry.path.starts_with("/tmp/"))
+            continue;
+        if (entry.type != "dir" && entry.type != "file" && entry.type != "symlink")
+            continue;
+        if (!is_contained_manifest_path(entry.path))
+            throw std::runtime_error("Manifest path leaves the rootfs: " + entry.path);
+        const std::string rel = entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
+        const fs::path source = norm_rootfs / rel;
+        std::error_code ec;
+        if (!fs::exists(fs::symlink_status(source, ec)))
+            continue;
+        if (entry.type == "file")
+            total_size_bytes += entry.size;
+        members.push_back({&entry, source, rel});
+    }
+    return members;
+}
+
+/// @brief Builds the archive owner of an entry, with the rootfs account names of its IDs.
+/// @param account_names Rootfs user and group names.
+/// @param uid Numeric user ID.
+/// @param gid Numeric group ID.
+/// @return Owner with the names found (empty names otherwise).
+/// @throws std::bad_alloc If the names cannot be copied.
+ArchiveEntryOwner owner_of(const ArchiveAccountNames &account_names, std::uint64_t uid,
+                           std::uint64_t gid)
+{
+    ArchiveEntryOwner owner;
+    owner.uid = uid;
+    owner.gid = gid;
+    if (const auto user = account_names.users.find(uid); user != account_names.users.end())
+        owner.uname = user->second;
+    if (const auto group = account_names.groups.find(gid); group != account_names.groups.end())
+        owner.gname = group->second;
+    return owner;
+}
+
+/// @brief Adds every member to an archive below `./`: owners and modes come from the
+/// manifest, everything else (times, links, xattrs) from disk.
+/// @param writer Open archive.
+/// @param package Members and account names.
+/// @throws std::runtime_error If a member cannot be read or written.
+void write_members(TarWriter &writer, const PackageContents &package)
+{
+    for (const Member &member : package.members)
+        writer.add_path(member.source, "./" + member.rel,
+                        owner_of(package.account_names, member.entry->uid, member.entry->gid),
+                        member.entry->mode);
+}
+
+/// @brief Writes a `.tar.zst` package holding the members.
+/// @param package Names and members.
+/// @param options Output directory (existing).
+/// @return Path of the package.
+/// @throws std::runtime_error If the package cannot be written.
+std::filesystem::path write_tar_zst_package(const PackageContents &package,
+                                            const PackageExportOptions &options)
+{
+    namespace fs = std::filesystem;
+    const fs::path out_file = options.output_dir / (package.pkg_name + "-" + package.version + "-" +
+                                                    package.arch + ".tar.zst");
+    TarWriter writer(out_file, ArchiveCompression::Zstd);
+    write_members(writer, package);
+    writer.close();
+    return out_file;
+}
+
+/// @brief Writes a `.deb` package: `debian-binary`, then `control.tar.zst` with the control
+/// file and the files' MD5 sums, then `data.tar.zst` with the members.
+/// @param package Names and members.
+/// @param options Output directory (existing), which also holds the staging directory.
+/// @return Path of the package.
+/// @throws std::runtime_error If a member cannot be read or the package cannot be written.
+std::filesystem::path write_deb_package(const PackageContents &package,
+                                        const PackageExportOptions &options)
+{
+    namespace fs = std::filesystem;
+    const StagingDirectory staging(options.output_dir);
+    const std::string deb_arch = map_deb_arch(package.arch);
+    const std::uint64_t installed_kib = (package.total_size_bytes + 1023U) / 1024U;
+    std::ostringstream control;
+    control << "Package: " << package.pkg_name << '\n'
+            << "Version: " << package.version << '\n'
+            << "Section: misc\n"
+            << "Priority: optional\n"
+            << "Architecture: " << deb_arch << '\n'
+            << "Maintainer: alfs-next <builder@localhost>\n"
+            << "Installed-Size: " << installed_kib << '\n'
+            << "Description: " << package.description << '\n';
+    std::ostringstream md5sums;
+    for (const Member &member : package.members)
+    {
+        if (member.entry->type == "file")
+            md5sums << compute_file_md5(member.source) << "  " << member.rel << '\n';
+    }
+
+    const fs::path control_zst = staging.path / "control.tar.zst";
+    {
+        TarWriter writer(control_zst, ArchiveCompression::Zstd);
+        writer.add_data("./control", control.str());
+        writer.add_data("./md5sums", md5sums.str());
+        writer.close();
+    }
+    const fs::path data_zst = staging.path / "data.tar.zst";
+    {
+        TarWriter writer(data_zst, ArchiveCompression::Zstd);
+        write_members(writer, package);
+        writer.close();
+    }
+
+    const fs::path out_file =
+        options.output_dir / (package.pkg_name + "_" + package.version + "_" + deb_arch + ".deb");
+    // Assembled in the staging directory and renamed into place: a failed
+    // export never leaves a truncated .deb, and the payload is streamed.
+    const fs::path partial = staging.path / "package.deb";
+    {
+        std::ofstream ar_out(partial, std::ios::binary | std::ios::trunc);
+        if (!ar_out)
+            throw std::runtime_error("Failed to open .deb output: " + partial.string());
+        ar_out << "!<arch>\n";
+        write_ar_member(ar_out, "debian-binary", "2.0\n");
+        write_ar_file_member(ar_out, "control.tar.zst", control_zst);
+        write_ar_file_member(ar_out, "data.tar.zst", data_zst);
+        ar_out.close();
+        if (!ar_out)
+            throw std::runtime_error("Failed writing .deb output: " + out_file.string());
+    }
+    fs::rename(partial, out_file);
+    return out_file;
+}
+
+/// @brief Writes a pacman package: `.PKGINFO` first, then the members, zstd-compressed.
+/// @param package Names and members.
+/// @param options Output directory (existing).
+/// @return Path of the package.
+/// @throws std::runtime_error If a member cannot be read or the package cannot be written.
+std::filesystem::path write_pacman_package(const PackageContents &package,
+                                           const PackageExportOptions &options)
+{
+    namespace fs = std::filesystem;
+    const auto build_epoch = std::chrono::duration_cast<std::chrono::seconds>(
+                                 std::chrono::system_clock::now().time_since_epoch())
+                                 .count();
+    std::ostringstream pkginfo;
+    pkginfo << "pkgname = " << package.pkg_name << '\n'
+            << "pkgver = " << package.version << "-1\n"
+            << "pkgdesc = " << package.description << '\n'
+            << "url = https://linuxfromscratch.org\n"
+            << "builddate = " << build_epoch << '\n'
+            << "packager = alfs-next <builder@localhost>\n"
+            << "size = " << package.total_size_bytes << '\n'
+            << "arch = " << package.arch << '\n';
+    const fs::path out_file = options.output_dir / (package.pkg_name + "-" + package.version +
+                                                    "-1-" + package.arch + ".pkg.tar.zst");
+    TarWriter writer(out_file, ArchiveCompression::Zstd);
+    writer.add_data(".PKGINFO", pkginfo.str());
+    write_members(writer, package);
+    writer.close();
+    return out_file;
+}
 } // namespace
 
 PackageFormat parse_package_format(std::string_view value)
@@ -408,150 +617,26 @@ std::filesystem::path export_binary_package(const core::PackageNode &node,
                                  node.node_id);
 
     namespace fs = std::filesystem;
-    const std::string pkg_name = sanitize_pkg_name(node.node_id);
-    const std::string version = sanitize_version(infer_package_version(node));
-    const std::string arch = sanitize_arch(options.target_arch);
-    const std::string description = single_line(node.name.empty() ? pkg_name : node.name);
+    PackageContents package;
+    package.pkg_name = sanitize_pkg_name(node.node_id);
+    package.version = sanitize_version(infer_package_version(node));
+    package.arch = sanitize_arch(options.target_arch);
+    package.description = single_line(node.name.empty() ? package.pkg_name : node.name);
     const fs::path norm_rootfs = rootfs.lexically_normal();
-    const ArchiveAccountNames account_names = load_archive_account_names(norm_rootfs);
-    const auto owner_of = [&](std::uint64_t uid, std::uint64_t gid)
-    {
-        ArchiveEntryOwner owner;
-        owner.uid = uid;
-        owner.gid = gid;
-        if (const auto user = account_names.users.find(uid); user != account_names.users.end())
-            owner.uname = user->second;
-        if (const auto group = account_names.groups.find(gid); group != account_names.groups.end())
-            owner.gname = group->second;
-        return owner;
-    };
+    package.account_names = load_archive_account_names(norm_rootfs);
 
     // Archive members straight from the rootfs: owners and modes come from
     // the manifest, everything else (times, links, xattrs) from disk.
-    struct Member
-    {
-        const TrackedFile *entry = nullptr;
-        fs::path source;
-        std::string rel;
-    };
-    std::vector<Member> members;
-    std::uint64_t total_size_bytes = 0;
-    for (const TrackedFile &entry : manifest.files)
-    {
-        if (entry.path.empty() || entry.path == "/")
-            continue;
-        if (entry.path == "/sources" || entry.path.starts_with("/sources/") ||
-            entry.path == "/tmp" || entry.path.starts_with("/tmp/"))
-            continue;
-        if (entry.type != "dir" && entry.type != "file" && entry.type != "symlink")
-            continue;
-        if (!is_contained_manifest_path(entry.path))
-            throw std::runtime_error("Manifest path leaves the rootfs: " + entry.path);
-        const std::string rel = entry.path.front() == '/' ? entry.path.substr(1) : entry.path;
-        const fs::path source = norm_rootfs / rel;
-        std::error_code ec;
-        if (!fs::exists(fs::symlink_status(source, ec)))
-            continue;
-        if (entry.type == "file")
-            total_size_bytes += entry.size;
-        members.push_back({&entry, source, rel});
-    }
-    if (members.empty())
+    package.members = collect_members(manifest, norm_rootfs, package.total_size_bytes);
+    if (package.members.empty())
         throw std::runtime_error("No exportable files found in rootfs for " + node.node_id);
-
-    const auto write_members = [&](TarWriter &writer)
-    {
-        for (const Member &member : members)
-            writer.add_path(member.source, "./" + member.rel,
-                            owner_of(member.entry->uid, member.entry->gid), member.entry->mode);
-    };
 
     fs::create_directories(options.output_dir);
     if (options.format == PackageFormat::TarZst)
-    {
-        const fs::path out_file =
-            options.output_dir / (pkg_name + "-" + version + "-" + arch + ".tar.zst");
-        TarWriter writer(out_file, ArchiveCompression::Zstd);
-        write_members(writer);
-        writer.close();
-        return out_file;
-    }
-
+        return write_tar_zst_package(package, options);
     if (options.format == PackageFormat::Deb)
-    {
-        const StagingDirectory staging(options.output_dir);
-        const std::string deb_arch = map_deb_arch(arch);
-        const std::uint64_t installed_kib = (total_size_bytes + 1023U) / 1024U;
-        std::ostringstream control;
-        control << "Package: " << pkg_name << '\n'
-                << "Version: " << version << '\n'
-                << "Section: misc\n"
-                << "Priority: optional\n"
-                << "Architecture: " << deb_arch << '\n'
-                << "Maintainer: alfs-next <builder@localhost>\n"
-                << "Installed-Size: " << installed_kib << '\n'
-                << "Description: " << description << '\n';
-        std::ostringstream md5sums;
-        for (const Member &member : members)
-        {
-            if (member.entry->type == "file")
-                md5sums << compute_file_md5(member.source) << "  " << member.rel << '\n';
-        }
-
-        const fs::path control_zst = staging.path / "control.tar.zst";
-        {
-            TarWriter writer(control_zst, ArchiveCompression::Zstd);
-            writer.add_data("./control", control.str());
-            writer.add_data("./md5sums", md5sums.str());
-            writer.close();
-        }
-        const fs::path data_zst = staging.path / "data.tar.zst";
-        {
-            TarWriter writer(data_zst, ArchiveCompression::Zstd);
-            write_members(writer);
-            writer.close();
-        }
-
-        const fs::path out_file =
-            options.output_dir / (pkg_name + "_" + version + "_" + deb_arch + ".deb");
-        // Assembled in the staging directory and renamed into place: a failed
-        // export never leaves a truncated .deb, and the payload is streamed.
-        const fs::path partial = staging.path / "package.deb";
-        {
-            std::ofstream ar_out(partial, std::ios::binary | std::ios::trunc);
-            if (!ar_out)
-                throw std::runtime_error("Failed to open .deb output: " + partial.string());
-            ar_out << "!<arch>\n";
-            write_ar_member(ar_out, "debian-binary", "2.0\n");
-            write_ar_file_member(ar_out, "control.tar.zst", control_zst);
-            write_ar_file_member(ar_out, "data.tar.zst", data_zst);
-            ar_out.close();
-            if (!ar_out)
-                throw std::runtime_error("Failed writing .deb output: " + out_file.string());
-        }
-        fs::rename(partial, out_file);
-        return out_file;
-    }
-
+        return write_deb_package(package, options);
     // PackageFormat::Pacman: .PKGINFO first, then the payload, zstd-compressed.
-    const auto build_epoch = std::chrono::duration_cast<std::chrono::seconds>(
-                                 std::chrono::system_clock::now().time_since_epoch())
-                                 .count();
-    std::ostringstream pkginfo;
-    pkginfo << "pkgname = " << pkg_name << '\n'
-            << "pkgver = " << version << "-1\n"
-            << "pkgdesc = " << description << '\n'
-            << "url = https://linuxfromscratch.org\n"
-            << "builddate = " << build_epoch << '\n'
-            << "packager = alfs-next <builder@localhost>\n"
-            << "size = " << total_size_bytes << '\n'
-            << "arch = " << arch << '\n';
-    const fs::path out_file =
-        options.output_dir / (pkg_name + "-" + version + "-1-" + arch + ".pkg.tar.zst");
-    TarWriter writer(out_file, ArchiveCompression::Zstd);
-    writer.add_data(".PKGINFO", pkginfo.str());
-    write_members(writer);
-    writer.close();
-    return out_file;
+    return write_pacman_package(package, options);
 }
 } // namespace alfs::runner
