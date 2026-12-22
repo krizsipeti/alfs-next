@@ -168,6 +168,59 @@ void test_removal_recovery_after_each_update()
         require(!error, "The removal recovery fixture should clean up");
     }
 }
+
+/// @brief Stops a removal at a checkpoint that is not valid JSON and finishes it once repaired.
+/// @throws std::runtime_error If a check fails.
+void test_removal_with_malformed_checkpoint()
+{
+    const fs::path root = alfs::test::make_temp_dir("alfs-next-removal-malformed");
+    const fs::path rootfs = root / "rootfs";
+    const fs::path logs = root / "logs";
+    const fs::path package_file = rootfs / "usr/bin/edited-state";
+    write_file(package_file, "payload");
+    const PackageManifest manifest{.node_id = "blfs:edited-state",
+                                   .node_hash = "malformed-test",
+                                   .files = {{"/usr/bin/edited-state", "file", 7, 0755, 0, 0,
+                                              compute_file_sha256(package_file), "", false}}};
+    save_package_manifest(manifest, package_manifest_path(rootfs, manifest.node_id));
+    InstalledDatabase database;
+    database.packages[manifest.node_id] = record(manifest.node_id, true);
+    save_installed_database(rootfs, database);
+    // A checkpoint someone edited by hand and left broken.
+    write_file(logs / "build-state.json", R"({"packages": {"blfs:edited-state": )");
+
+    RemovalPlan plan;
+    plan.packages = {manifest.node_id};
+    RemovalOptions options;
+    options.rootfs_dir = rootfs;
+    options.log_dir = logs;
+    std::string message;
+    try
+    {
+        (void)execute_package_removal(plan, options);
+    }
+    catch (const std::runtime_error &error)
+    {
+        message = error.what();
+    }
+    require(message.find("Invalid build checkpoint " + (logs / "build-state.json").string()) !=
+                    std::string::npos &&
+                message.find(manifest.node_id) != std::string::npos,
+            "A checkpoint that is not JSON stops the removal with an error naming it: " + message);
+    require(fs::exists(rootfs / "var/lib/alfs/pending-removal.json"),
+            "The removal stays pending until the checkpoint can be read");
+
+    write_file(
+        logs / "build-state.json",
+        nlohmann::json{{"packages", {{manifest.node_id, {{"status", "completed"}}}}}}.dump(2));
+    require(recover_pending_package_removal(rootfs, logs) == manifest.node_id,
+            "The repaired checkpoint lets the pending removal finish");
+    nlohmann::json checkpoint;
+    std::ifstream(logs / "build-state.json") >> checkpoint;
+    require(!checkpoint["packages"].contains(manifest.node_id),
+            "The finished removal forgets the package in the checkpoint");
+    fs::remove_all(root);
+}
 } // namespace
 
 /// @brief Exercises removal planning, reverse-dependency guards, and file cleanup.
@@ -520,6 +573,7 @@ int main()
     }
 
     test_removal_recovery_after_each_update();
+    test_removal_with_malformed_checkpoint();
 
     fs::remove_all(root);
     std::cout << "Package removal test passed!\n";

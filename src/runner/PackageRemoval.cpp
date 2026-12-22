@@ -51,9 +51,14 @@ bool record_needs(const InstalledPackageRecord &record, const std::string &depen
 
 /// @brief Removes a package entry from the resume checkpoint, if present.
 ///
+/// @details A checkpoint that is not valid JSON (one edited by hand) stops the removal with an
+/// error naming the file: the pending removal journal stays, and the next `build`, `add`, or
+/// `remove` finishes the removal once the file can be read.
+///
 /// @param log_dir Build log directory containing build-state.json.
 /// @param node_id Package to forget.
-/// @throws std::runtime_error If the checkpoint cannot be parsed or rewritten.
+/// @throws std::runtime_error If the checkpoint cannot be read, is not valid JSON, or cannot be
+///         rewritten.
 void forget_checkpoint_entry(const std::filesystem::path &log_dir, const std::string &node_id)
 {
     const std::filesystem::path checkpoint = log_dir / "build-state.json";
@@ -64,7 +69,17 @@ void forget_checkpoint_entry(const std::filesystem::path &log_dir, const std::st
         std::ifstream input(checkpoint);
         if (!input)
             throw std::runtime_error("Cannot read build checkpoint: " + checkpoint.string());
-        input >> state;
+        try
+        {
+            input >> state;
+        }
+        catch (const nlohmann::json::exception &error)
+        {
+            throw std::runtime_error("Invalid build checkpoint " + checkpoint.string() + ": " +
+                                     error.what() + ". The removal of " + node_id +
+                                     " finishes when the next build, add, or remove can read "
+                                     "it; repair the file first.");
+        }
     }
     if (!state.is_object() || !state.contains("packages") || !state["packages"].is_object())
         return;
