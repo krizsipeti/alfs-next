@@ -57,6 +57,34 @@ struct EntityResolver::Statement
     /// @throws std::bad_alloc If the statement list cannot grow.
     static std::vector<Statement> parse(std::string_view source,
                                         const std::filesystem::path &base_dir);
+
+private:
+    /// @brief Parses a conditional section `<![condition[ ... ]]>` into one statement.
+    ///
+    /// @param source Entity declaration text.
+    /// @param position Offset of the section's `<![`.
+    /// @param base_dir Directory for relative `SYSTEM` paths; empty disables them.
+    /// @param statements Statement list that receives the section.
+    /// @return Offset after the section's `]]>`, or `std::string_view::npos` when the section
+    ///         is malformed or unterminated, which ends the statement list.
+    /// @throws std::bad_alloc If a statement list cannot grow.
+    static std::size_t parse_conditional_section(std::string_view source, std::size_t position,
+                                                 const std::filesystem::path &base_dir,
+                                                 std::vector<Statement> &statements);
+
+    /// @brief Adds the statement of one `<!ENTITY ...>` declaration, when it is well-formed.
+    ///
+    /// @details A `SYSTEM` declaration becomes an external file reference
+    /// (when @p base_dir allows one), a quoted value an entity declaration;
+    /// anything else is skipped.
+    ///
+    /// @param declaration Declaration text after `<!ENTITY`, without the closing `>`.
+    /// @param base_dir Directory for relative `SYSTEM` paths; empty disables them.
+    /// @param statements Statement list that receives the statement.
+    /// @throws std::bad_alloc If the statement list cannot grow.
+    static void parse_declaration(std::string_view declaration,
+                                  const std::filesystem::path &base_dir,
+                                  std::vector<Statement> &statements);
 };
 
 namespace detail
