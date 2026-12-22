@@ -531,6 +531,102 @@ bool loop_word_matches(const std::string &word, const std::string &filename)
         return fnmatch(word.c_str(), filename.c_str(), 0) == 0;
     return filename.starts_with(word + "-") && is_group_member_archive(filename);
 }
+
+/// @brief Finds the package list a loop reads.
+///
+/// @details A list whose name the text contains wins, then one whose stem
+/// it names ("legacy.md5" generated from "legacy.dat"), then the page's only
+/// list.
+///
+/// @param text Text naming the list, such as a command substitution or a redirect target.
+/// @param lists Package lists of the page.
+/// @return The list, or null when none fits.
+/// @throws std::bad_alloc If a stem cannot be copied.
+const GroupedPackageList *find_group_list(const std::string &text,
+                                          const std::vector<GroupedPackageList> &lists)
+{
+    for (const GroupedPackageList &list : lists)
+    {
+        if (text.find(list.name) != std::string::npos)
+            return &list;
+    }
+    // "legacy.md5" generated from "legacy.dat": same stem.
+    for (const GroupedPackageList &list : lists)
+    {
+        const std::string stem = list.name.substr(0, list.name.find('.'));
+        if (!stem.empty() && text.find(stem + ".") != std::string::npos)
+            return &list;
+    }
+    return lists.size() == 1 ? &lists.front() : nullptr;
+}
+
+/// @brief Returns one loop item per entry of a package list.
+/// @param list Package list the loop reads.
+/// @return The items, in list order.
+/// @throws std::bad_alloc If the item list cannot grow.
+std::vector<GroupLoopItem> group_list_items(const GroupedPackageList &list)
+{
+    std::vector<GroupLoopItem> items;
+    items.reserve(list.entries.size());
+    for (const GroupedPackageEntry &entry : list.entries)
+        items.push_back({entry.path, entry.path, entry.url_path, entry.md5, entry.raw_line, {}});
+    return items;
+}
+
+/// @brief Builds the items of a `for package in <words>` loop.
+///
+/// @details Brace expressions in the words are expanded. Every word must
+/// name a package list entry or an artifact (loop_word_matches()); the first
+/// matching list entry gives the item its list path, URL path, and MD5 sum.
+///
+/// @param words_text The loop's words.
+/// @param lists Package lists of the page.
+/// @param artifacts Artifacts of the page.
+/// @return The loop, or nothing when it has no words or a word names nothing.
+/// @throws std::bad_alloc If the item list cannot grow.
+std::optional<GroupLoop> for_words_loop(const std::string &words_text,
+                                        const std::vector<GroupedPackageList> &lists,
+                                        const std::vector<SourceArtifact> &artifacts)
+{
+    std::istringstream words_stream(words_text);
+    std::vector<std::string> words;
+    for (std::string word; words_stream >> word;)
+    {
+        for (std::string &expanded : expand_braces(word))
+            words.push_back(std::move(expanded));
+    }
+    if (words.empty())
+        return std::nullopt;
+    GroupLoop loop;
+    loop.kind = GroupLoopKind::ForWords;
+    for (const std::string &word : words)
+    {
+        GroupLoopItem item;
+        item.unit = word;
+        item.word = word;
+        bool matched = false;
+        for (const GroupedPackageList &list : lists)
+        {
+            for (const GroupedPackageEntry &entry : list.entries)
+            {
+                const std::string base = entry.path.substr(entry.path.rfind('/') + 1);
+                if (!matched && loop_word_matches(word, base))
+                {
+                    item.list_path = entry.path;
+                    item.url_path = entry.url_path;
+                    item.md5 = entry.md5;
+                    matched = true;
+                }
+            }
+        }
+        for (const SourceArtifact &artifact : artifacts)
+            matched = matched || loop_word_matches(word, artifact.filename);
+        if (!matched)
+            return std::nullopt;
+        loop.items.push_back(std::move(item));
+    }
+    return loop;
+}
 } // namespace
 
 namespace detail
@@ -545,95 +641,31 @@ std::optional<GroupLoop> detect_group_loop(const std::string &command,
     static const std::regex for_words(
         R"((?:^|\n)\s*for\s+package\s+in\s+([^\n;$`()]+?)\s*(?:;\s*do\b|\n\s*do\b))");
 
-    const auto find_list = [&](const std::string &text) -> const GroupedPackageList *
-    {
-        for (const GroupedPackageList &list : lists)
-        {
-            if (text.find(list.name) != std::string::npos)
-                return &list;
-        }
-        // "legacy.md5" generated from "legacy.dat": same stem.
-        for (const GroupedPackageList &list : lists)
-        {
-            const std::string stem = list.name.substr(0, list.name.find('.'));
-            if (!stem.empty() && text.find(stem + ".") != std::string::npos)
-                return &list;
-        }
-        return lists.size() == 1 ? &lists.front() : nullptr;
-    };
-    const auto list_items = [](const GroupedPackageList &list)
-    {
-        std::vector<GroupLoopItem> items;
-        items.reserve(list.entries.size());
-        for (const GroupedPackageEntry &entry : list.entries)
-            items.push_back(
-                {entry.path, entry.path, entry.url_path, entry.md5, entry.raw_line, {}});
-        return items;
-    };
-
     // Every loop form names "package" or "while"; skip the regexes otherwise.
     const bool mentions_package = command.find("package") != std::string::npos;
     GroupLoop loop;
     std::smatch match;
     if (mentions_package && std::regex_search(command, match, for_list))
     {
-        const GroupedPackageList *list = find_list(match[1].str());
+        const GroupedPackageList *list = find_group_list(match[1].str(), lists);
         if (list == nullptr)
             return std::nullopt;
         loop.kind = GroupLoopKind::ForList;
-        loop.items = list_items(*list);
+        loop.items = group_list_items(*list);
         return loop;
     }
     if (command.find("while") != std::string::npos && std::regex_search(command, while_read) &&
         std::regex_search(command, match, done_redirect))
     {
-        const GroupedPackageList *list = find_list(match[1].str());
+        const GroupedPackageList *list = find_group_list(match[1].str(), lists);
         if (list == nullptr)
             return std::nullopt;
         loop.kind = GroupLoopKind::WhileRead;
-        loop.items = list_items(*list);
+        loop.items = group_list_items(*list);
         return loop;
     }
     if (mentions_package && std::regex_search(command, match, for_words))
-    {
-        std::istringstream words_stream(match[1].str());
-        std::vector<std::string> words;
-        for (std::string word; words_stream >> word;)
-        {
-            for (std::string &expanded : expand_braces(word))
-                words.push_back(std::move(expanded));
-        }
-        if (words.empty())
-            return std::nullopt;
-        loop.kind = GroupLoopKind::ForWords;
-        for (const std::string &word : words)
-        {
-            GroupLoopItem item;
-            item.unit = word;
-            item.word = word;
-            bool matched = false;
-            for (const GroupedPackageList &list : lists)
-            {
-                for (const GroupedPackageEntry &entry : list.entries)
-                {
-                    const std::string base = entry.path.substr(entry.path.rfind('/') + 1);
-                    if (!matched && loop_word_matches(word, base))
-                    {
-                        item.list_path = entry.path;
-                        item.url_path = entry.url_path;
-                        item.md5 = entry.md5;
-                        matched = true;
-                    }
-                }
-            }
-            for (const SourceArtifact &artifact : artifacts)
-                matched = matched || loop_word_matches(word, artifact.filename);
-            if (!matched)
-                return std::nullopt;
-            loop.items.push_back(std::move(item));
-        }
-        return loop;
-    }
+        return for_words_loop(match[1].str(), lists, artifacts);
     return std::nullopt;
 }
 } // namespace detail
