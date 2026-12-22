@@ -135,6 +135,100 @@ std::string package_status(const nlohmann::json &state)
     throw std::runtime_error("Build report checkpoint has unsupported package status '" + status +
                              "'.");
 }
+
+/// @brief Finds the measured time of one SBU: the elapsed time of a completed Binutils pass 1.
+///
+/// @param plan Build plan whose execution order is searched.
+/// @param checkpoint Validated checkpoint with the measured metrics.
+/// @param report Report whose measured_sbu_seconds is set when such a time is recorded.
+/// @throws std::runtime_error If the Binutils checkpoint entry or its metrics are invalid.
+void find_measured_sbu_seconds(const core::BuildPlan &plan, const BuildCheckpoint &checkpoint,
+                               BuildReport &report)
+{
+    for (const std::string &node_id : plan.execution_order)
+    {
+        if (node_id != "lfs:ch-tools-binutils-pass1" && node_id != "mlfs:ch-tools-binutils-pass1")
+            continue;
+        const auto state = checkpoint.packages.find(node_id);
+        if (state == checkpoint.packages.end())
+            continue;
+        if (!state->is_object())
+            throw std::runtime_error("Build report checkpoint entry for '" + node_id +
+                                     "' must be a JSON object.");
+        if (package_status(*state) != "completed")
+            continue;
+        const std::optional<std::int64_t> elapsed = optional_integer(*state, "elapsed_seconds");
+        if (elapsed && *elapsed > 0)
+        {
+            report.measured_sbu_seconds = static_cast<double>(*elapsed);
+            break;
+        }
+    }
+}
+
+/// @brief Adds one plan node's report entry and its share of the totals.
+///
+/// @param node_id Plan node to report.
+/// @param plan Build plan holding the node's estimates.
+/// @param checkpoint Validated checkpoint with the measured metrics.
+/// @param report Report that receives the entry and whose totals, completed count, and peak
+///        memory are updated; its measured_sbu_seconds is already set.
+/// @throws std::runtime_error If the node's checkpoint entry or a recorded metric is invalid.
+void add_report_entry(const std::string &node_id, const core::BuildPlan &plan,
+                      const BuildCheckpoint &checkpoint, BuildReport &report)
+{
+    const core::PackageNode &package = plan.nodes.at(node_id);
+    const auto state = checkpoint.packages.find(node_id);
+    BuildReportEntry entry;
+    entry.node_id = node_id;
+    entry.name = package.name;
+    entry.estimated_sbu = package.estimated_sbu;
+    entry.estimated_disk_mb = package.estimated_disk_mb;
+    report.total_estimated_sbu += entry.estimated_sbu;
+    report.total_estimated_disk_mb += entry.estimated_disk_mb;
+
+    if (state != checkpoint.packages.end())
+    {
+        if (!state->is_object())
+        {
+            throw std::runtime_error("Build report checkpoint entry for '" + node_id +
+                                     "' must be a JSON object.");
+        }
+        entry.status = package_status(*state);
+        entry.elapsed_seconds = optional_integer(*state, "elapsed_seconds");
+        entry.actual_disk_delta_mb = optional_number(*state, "disk_delta_mb");
+        entry.peak_rss_kb = optional_integer(*state, "peak_rss_kb");
+    }
+    else
+    {
+        entry.status = "pending";
+    }
+
+    if (entry.status == "completed")
+        ++report.completed_count;
+    if (entry.elapsed_seconds)
+    {
+        report.total_elapsed_seconds += *entry.elapsed_seconds;
+        if (report.measured_sbu_seconds > 0.0)
+        {
+            entry.actual_sbu =
+                static_cast<double>(*entry.elapsed_seconds) / report.measured_sbu_seconds;
+            report.total_actual_sbu = report.total_actual_sbu.value_or(0.0) + *entry.actual_sbu;
+        }
+    }
+    if (entry.peak_rss_kb && *entry.peak_rss_kb > report.max_peak_rss_kb.value_or(0))
+    {
+        report.max_peak_rss_kb = entry.peak_rss_kb;
+        report.max_peak_rss_node = node_id;
+    }
+    if (entry.actual_disk_delta_mb)
+    {
+        if (!report.total_actual_disk_mb)
+            report.total_actual_disk_mb = 0.0;
+        *report.total_actual_disk_mb += *entry.actual_disk_delta_mb;
+    }
+    report.nodes.push_back(std::move(entry));
+}
 } // namespace
 
 /// @brief Loads a validated checkpoint and compares actual metrics with plan estimates.
@@ -157,83 +251,13 @@ BuildReport generate_build_report(const core::BuildPlan &plan, const BuildOption
     report.init_system = plan.init_system;
     report.total_count = plan.execution_order.size();
 
-    for (const std::string &node_id : plan.execution_order)
-    {
-        if (node_id != "lfs:ch-tools-binutils-pass1" && node_id != "mlfs:ch-tools-binutils-pass1")
-            continue;
-        const auto state = checkpoint.packages.find(node_id);
-        if (state == checkpoint.packages.end())
-            continue;
-        if (!state->is_object())
-            throw std::runtime_error("Build report checkpoint entry for '" + node_id +
-                                     "' must be a JSON object.");
-        if (package_status(*state) != "completed")
-            continue;
-        const std::optional<std::int64_t> elapsed = optional_integer(*state, "elapsed_seconds");
-        if (elapsed && *elapsed > 0)
-        {
-            report.measured_sbu_seconds = static_cast<double>(*elapsed);
-            break;
-        }
-    }
+    find_measured_sbu_seconds(plan, checkpoint, report);
 
     if (report.measured_sbu_seconds > 0.0)
         report.total_actual_sbu = 0.0;
 
     for (const std::string &node_id : plan.execution_order)
-    {
-        const core::PackageNode &package = plan.nodes.at(node_id);
-        const auto state = checkpoint.packages.find(node_id);
-        BuildReportEntry entry;
-        entry.node_id = node_id;
-        entry.name = package.name;
-        entry.estimated_sbu = package.estimated_sbu;
-        entry.estimated_disk_mb = package.estimated_disk_mb;
-        report.total_estimated_sbu += entry.estimated_sbu;
-        report.total_estimated_disk_mb += entry.estimated_disk_mb;
-
-        if (state != checkpoint.packages.end())
-        {
-            if (!state->is_object())
-            {
-                throw std::runtime_error("Build report checkpoint entry for '" + node_id +
-                                         "' must be a JSON object.");
-            }
-            entry.status = package_status(*state);
-            entry.elapsed_seconds = optional_integer(*state, "elapsed_seconds");
-            entry.actual_disk_delta_mb = optional_number(*state, "disk_delta_mb");
-            entry.peak_rss_kb = optional_integer(*state, "peak_rss_kb");
-        }
-        else
-        {
-            entry.status = "pending";
-        }
-
-        if (entry.status == "completed")
-            ++report.completed_count;
-        if (entry.elapsed_seconds)
-        {
-            report.total_elapsed_seconds += *entry.elapsed_seconds;
-            if (report.measured_sbu_seconds > 0.0)
-            {
-                entry.actual_sbu =
-                    static_cast<double>(*entry.elapsed_seconds) / report.measured_sbu_seconds;
-                report.total_actual_sbu = report.total_actual_sbu.value_or(0.0) + *entry.actual_sbu;
-            }
-        }
-        if (entry.peak_rss_kb && *entry.peak_rss_kb > report.max_peak_rss_kb.value_or(0))
-        {
-            report.max_peak_rss_kb = entry.peak_rss_kb;
-            report.max_peak_rss_node = node_id;
-        }
-        if (entry.actual_disk_delta_mb)
-        {
-            if (!report.total_actual_disk_mb)
-                report.total_actual_disk_mb = 0.0;
-            *report.total_actual_disk_mb += *entry.actual_disk_delta_mb;
-        }
-        report.nodes.push_back(std::move(entry));
-    }
+        add_report_entry(node_id, plan, checkpoint, report);
 
     for (const BuildReportEntry &entry : report.nodes)
     {
