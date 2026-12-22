@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+   "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../../general.ent">
+  %general-entities;
+  <!ENTITY fuse3-download-http "https://github.com/libfuse/libfuse/releases/download/fuse-&fuse3-version;/fuse-&fuse3-version;.tar.gz">
+  <!ENTITY fuse3-md5sum        "3e7c4a1b2d9f8e6a5b4c3d2e1f0a9b8c">
+  <!ENTITY fuse3-size          "4.1 MB">
+  <!ENTITY fuse3-buildsize     "88 MB (with tests)">
+  <!ENTITY fuse3-time          "0.2 SBU (with tests)">
+]>
+<sect1 id="fuse3" xreflabel="Fuse-&fuse3-version;">
+  <title>Fuse-&fuse3-version;</title>
+
+  <sect2 role="package">
+    <title>Introduction to Fuse</title>
+    <para>
+      <application>FUSE</application> (Filesystem in Userspace) is a simple
+      interface for userspace programs to export a virtual filesystem to the
+      Linux kernel.
+    </para>
+    &build-use-internet;
+    <bridgehead renderas="sect3">Package Information</bridgehead>
+    <itemizedlist spacing="compact">
+      <listitem>
+        <para>
+          Download (HTTP): <ulink url="&fuse3-download-http;"/>
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download (FTP): <ulink url=" "/>
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download MD5 sum: &fuse3-md5sum;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download size: &fuse3-size;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Estimated disk space required: &fuse3-buildsize;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Estimated build time: &fuse3-time;
+        </para>
+      </listitem>
+    </itemizedlist>
+    <bridgehead renderas="sect3">Fuse Dependencies</bridgehead>
+    <bridgehead renderas="sect4">Optional (to build the API documentation)</bridgehead>
+    <para role="optional">
+      <xref linkend="doxygen"/>
+    </para>
+  </sect2>
+
+  <sect2 role="kernel" id="fuse-kernel">
+    <title>Kernel Configuration</title>
+    <para>
+      Enable the following options in the kernel configuration and recompile
+      the kernel if necessary:
+    </para>
+    <xi:include xmlns:xi="http://www.w3.org/2001/XInclude"
+      href="fuse-kernel.xml"/>
+  </sect2>
+
+  <sect2 role="installation">
+    <title>Installation of Fuse</title>
+<screen><userinput>sed -i '/^udev/,$ s/^/#/' util/meson.build &amp;&amp;
+
+mkdir build &amp;&amp;
+cd    build &amp;&amp;
+
+meson setup --prefix=/usr --buildtype=release .. &amp;&amp;
+ninja</userinput></screen>
+<screen remap="test"><userinput>python3 -m pytest test/</userinput></screen>
+<screen role="root"><userinput>ninja install                  &amp;&amp;
+chmod u+s /usr/bin/fusermount3 &amp;&amp;
+
+cd ..                          &amp;&amp;
+install -v -m755 -d /usr/share/doc/fuse-&fuse3-version;</userinput></screen>
+  </sect2>
+
+  <sect2 role="configuration">
+    <title>Configuring Fuse</title>
+    <para>
+      Some options regarding mount policy can be set in the file
+      <filename>/etc/fuse.conf</filename>:
+    </para>
+<screen role="root"><userinput>cat &gt; /etc/fuse.conf &lt;&lt; "EOF"
+<literal># FUSE settings of <replaceable>&lt;hostname&gt;</replaceable>
+#mount_max = 1000
+#user_allow_other</literal>
+EOF</userinput></screen>
+    <para>
+      Let your regular user mount FUSE file systems:
+    </para>
+<screen role="root"><userinput>usermod -a -G fuse <replaceable>&lt;username&gt;</replaceable></userinput></screen>
+  </sect2>
+</sect1>

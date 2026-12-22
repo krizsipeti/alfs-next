@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+  "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../general.ent">
+  %general-entities;
+]>
+<sect1 id="ch-tools-cleanup">
+  <title>Cleaning up and Saving the Temporary System</title>
+  <sect2>
+    <title>Cleaning</title>
+<screen><userinput>rm -rf /usr/share/{info,man,doc}/*</userinput></screen>
+<screen><userinput>rm -rf /tools</userinput></screen>
+  </sect2>
+  <sect2>
+    <title>Backup</title>
+<screen role="nodump"><userinput>cd $LFS
+tar -cJpf $HOME/lfs-temp-tools-&version;.tar.xz .</userinput></screen>
+  </sect2>
+</sect1>

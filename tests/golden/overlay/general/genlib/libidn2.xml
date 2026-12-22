@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+   "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../../general.ent">
+  %general-entities;
+  <!ENTITY libidn2-download-http "&gnu-http;/libidn/libidn2-&libidn2-version;.tar.gz">
+  <!ENTITY libidn2-md5sum        "0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e">
+  <!ENTITY libidn2-size          "2.2 MB">
+  <!ENTITY libidn2-buildsize     "24 MB (with tests)">
+  <!ENTITY libidn2-time          "0.2 SBU (with tests)">
+]>
+<sect1 id="libidn2" xreflabel="libidn2-&libidn2-version;">
+  <title>libidn2-&libidn2-version;</title>
+
+  <sect2 role="package">
+    <title>Introduction to libidn2</title>
+    <para>
+      libidn2 is a package designed for internationalized string handling (the overlay's version).
+    </para>
+    <bridgehead renderas="sect3">Package Information</bridgehead>
+    <itemizedlist spacing="compact">
+      <listitem>
+        <para>
+          Download (HTTP): <ulink url="&libidn2-download-http;"/>
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download (FTP): <ulink url=" "/>
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download MD5 sum: &libidn2-md5sum;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download size: &libidn2-size;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Estimated disk space required: &libidn2-buildsize;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Estimated build time: &libidn2-time;
+        </para>
+      </listitem>
+    </itemizedlist>
+    <bridgehead renderas="sect3">libidn2 Dependencies</bridgehead>
+    <bridgehead renderas="sect4">Required</bridgehead>
+    <para role="required">
+      <xref linkend="libunistring"/>
+    </para>
+    <bridgehead renderas="sect4">Optional</bridgehead>
+    <para role="optional">
+      <xref linkend="git"/> and <xref linkend="gtk-doc"/>
+    </para>
+  </sect2>
+
+  <sect2 role="installation">
+    <title>Installation of libidn2</title>
+<screen><userinput>./configure --prefix=/usr --disable-static --disable-doc &amp;&amp;
+make</userinput></screen>
+<screen role="root"><userinput>make install</userinput></screen>
+  </sect2>
+</sect1>

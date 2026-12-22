@@ -1,0 +1,10 @@
+<!-- The miniature BLFS book of the plan golden test (tests/golden). -->
+<!ENTITY version            "13.0-golden">
+<!ENTITY gnu-http           "https://ftp.gnu.org/gnu">
+<!ENTITY xorg-download-http "https://www.x.org/pub/individual">
+<!ENTITY xorg-version       "7">
+
+<!ENTITY as_root "<note><para>When installing multiple packages in a script,
+  the installation needs to be done as the root user.</para></note>">
+<!ENTITY build-use-internet "<note><para>An Internet connection is needed for
+  building this package.</para></note>">

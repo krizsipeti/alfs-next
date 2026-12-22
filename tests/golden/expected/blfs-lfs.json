@@ -1,0 +1,1740 @@
+{
+  "case": "blfs-lfs",
+  "manifest": {
+    "book_revisions": {},
+    "bootstrap_layout_commands": [
+      [
+        "mkdir -pv $LFS/{etc,var} $LFS/usr/{bin,lib,sbin}",
+        "",
+        "for i in bin lib sbin; do",
+        "  ln -sv usr/$i $LFS/$i",
+        "done",
+        "",
+        "case $(uname -m) in",
+        "  x86_64) mkdir -pv $LFS/lib64 ;;",
+        "esac"
+      ],
+      "mkdir -pv $LFS/tools"
+    ],
+    "chroot_setup_commands": [
+      "mkdir -pv /{boot,home,mnt,opt,srv}",
+      [
+        "mkdir -pv /etc/{opt,sysconfig}",
+        "mkdir -pv /usr/{,local/}{include,src}",
+        "install -dv -m 1777 /tmp /var/tmp"
+      ],
+      "ln -snfv /proc/self/mounts /etc/mtab",
+      [
+        "cat > /etc/hosts << EOF",
+        "127.0.0.1  localhost golden",
+        "::1        localhost",
+        "EOF"
+      ],
+      [
+        "cat > /etc/passwd << \"EOF\"",
+        "root:x:0:0:root:/root:/bin/bash",
+        "nobody:x:65534:65534:Unprivileged User:/dev/null:/usr/bin/false",
+        "EOF"
+      ],
+      [
+        "cat > /etc/group << \"EOF\"",
+        "root:x:0:",
+        "utmp:x:13:",
+        "nogroup:x:65534:",
+        "EOF"
+      ],
+      [
+        "echo \"tester:x:101:101::/home/tester:/bin/bash\" >> /etc/passwd",
+        "echo \"tester:x:101:\" >> /etc/group",
+        "install -d /home/tester",
+        "if [ -n \"${ALFS_OWNERSHIP_LOG:-}\" ]; then",
+        "  _alfs_ownership_uid=$(awk -F '\\t' -v path='/home/tester' '$1 == path { value = $2 } END { if (value == \"\") value = 0; print value }' \"$ALFS_OWNERSHIP_LOG\")",
+        "  _alfs_ownership_gid=$(awk -F '\\t' -v path='/home/tester' '$1 == path { value = $3 } END { if (value == \"\") value = 0; print value }' \"$ALFS_OWNERSHIP_LOG\")",
+        "  _alfs_ownership_uid=$(awk -F: -v account='tester' '$1 == account { print $3; exit }' /etc/passwd)",
+        "  if [ -z \"$_alfs_ownership_uid\" ]; then echo \"Unable to resolve Chapter 7 owner\" >&2; exit 1; fi",
+        "  printf '%s\\t%s\\t%s\\n' '/home/tester' \"$_alfs_ownership_uid\" \"$_alfs_ownership_gid\" >> \"$ALFS_OWNERSHIP_LOG\"",
+        "fi"
+      ],
+      [
+        "touch /var/log/{btmp,lastlog,faillog,wtmp}",
+        "if [ -n \"${ALFS_OWNERSHIP_LOG:-}\" ]; then",
+        "  _alfs_ownership_uid=$(awk -F '\\t' -v path='/var/log/lastlog' '$1 == path { value = $2 } END { if (value == \"\") value = 0; print value }' \"$ALFS_OWNERSHIP_LOG\")",
+        "  _alfs_ownership_gid=$(awk -F '\\t' -v path='/var/log/lastlog' '$1 == path { value = $3 } END { if (value == \"\") value = 0; print value }' \"$ALFS_OWNERSHIP_LOG\")",
+        "  _alfs_ownership_gid=$(awk -F: -v account='utmp' '$1 == account { print $3; exit }' /etc/group)",
+        "  if [ -z \"$_alfs_ownership_gid\" ]; then echo \"Unable to resolve Chapter 7 group\" >&2; exit 1; fi",
+        "  printf '%s\\t%s\\t%s\\n' '/var/log/lastlog' \"$_alfs_ownership_uid\" \"$_alfs_ownership_gid\" >> \"$ALFS_OWNERSHIP_LOG\"",
+        "fi",
+        "chmod -v 664  /var/log/lastlog"
+      ]
+    ],
+    "config_hash": "<varies>",
+    "distro_name": "golden-blfs",
+    "execution_order": [
+      "lfs:ch-tools-binutils-pass1",
+      "lfs:ch-tools-linux-headers",
+      "lfs:ch-tools-bash",
+      "lfs:ch-tools-cleanup",
+      "lfs:ch-system-zlib",
+      "lfs:ch-system-bash",
+      "lfs:ch-system-cleanup",
+      "lfs:ch-bootable-kernel",
+      "blfs:postlfs-config-profile",
+      "blfs:freetype2-pass1",
+      "blfs:harfbuzz",
+      "blfs:freetype2",
+      "blfs:libunistring",
+      "blfs:fuse3",
+      "blfs:libidn2",
+      "blfs:xorg7-lib"
+    ],
+    "host_cross_env_script": [
+      "set +h",
+      "umask 022",
+      "LFS=$LFS",
+      "LC_ALL=POSIX",
+      "LFS_TGT=$(uname -m)-lfs-linux-gnu",
+      "PATH=/usr/bin",
+      "if [ ! -L /bin ]; then PATH=/bin:$PATH; fi",
+      "PATH=$LFS/tools/bin:$PATH",
+      "CONFIG_SITE=$LFS/usr/share/config.site",
+      "export LFS LC_ALL LFS_TGT PATH CONFIG_SITE"
+    ],
+    "host_requirements_book": "lfs",
+    "host_requirements_script": [
+      "#!/bin/bash",
+      "# Lists the versions of the host's development tools.",
+      "LC_ALL=C",
+      "PATH=/usr/bin:/bin",
+      "",
+      "bail() { echo \"FATAL: $1\"; exit 1; }",
+      "grep --version > /dev/null 2> /dev/null || bail \"grep does not work\"",
+      "",
+      "ver_check()",
+      "{",
+      "   if ! type -p $2 &>/dev/null",
+      "   then",
+      "     echo \"ERROR: Cannot find $2 ($1)\"; return 1;",
+      "   fi",
+      "   v=$($2 --version 2>&1 | grep -E -o '[0-9]+\\.[0-9\\.]+[a-z]*' | head -n1)",
+      "   if printf '%s\\n' $3 $v | sort --version-sort --check &>/dev/null",
+      "   then",
+      "     printf \"OK:    %-9s %-6s >= $3\\n\" \"$1\" \"$v\"; return 0;",
+      "   else",
+      "     printf \"ERROR: %-9s is TOO OLD ($3 or later required)\\n\" \"$1\";",
+      "     return 1;",
+      "   fi",
+      "}",
+      "",
+      "ver_check Bash  bash 3.2",
+      "ver_check Make  make 4.0"
+    ],
+    "init_system": "systemd",
+    "node_ids": [
+      "lfs:ch-tools-binutils-pass1",
+      "lfs:ch-tools-linux-headers",
+      "lfs:ch-tools-bash",
+      "lfs:ch-tools-cleanup",
+      "lfs:ch-system-zlib",
+      "lfs:ch-system-bash",
+      "lfs:ch-system-cleanup",
+      "lfs:ch-bootable-kernel",
+      "blfs:postlfs-config-profile",
+      "blfs:freetype2-pass1",
+      "blfs:harfbuzz",
+      "blfs:freetype2",
+      "blfs:libunistring",
+      "blfs:fuse3",
+      "blfs:libidn2",
+      "blfs:xorg7-lib"
+    ],
+    "profile": "blfs-lfs",
+    "rule_files": [
+      "@SOURCE@/rules/cycle_breakers.toml",
+      "@SOURCE@/rules/placeholders.toml",
+      "@SOURCE@/rules/optional_flags.toml",
+      "@SOURCE@/rules/arch_rules.toml"
+    ],
+    "rules_hash": "<varies>",
+    "schema_version": "3.0.0",
+    "system": {
+      "console_font": "",
+      "console_loglevel": 0,
+      "dns_server": "",
+      "domain_name": "example.org",
+      "fstab_file": "",
+      "gateway": "",
+      "hostname": "golden",
+      "ip_address": "",
+      "kernel_config": "",
+      "keymap": "us",
+      "locale": "en_US.UTF-8",
+      "network_device": "",
+      "network_mode": "none",
+      "paper_size": "A4",
+      "root_device": "/dev/sda2",
+      "root_fstype": "ext4",
+      "secondary_dns_server": "",
+      "timezone": "UTC"
+    },
+    "target_arch": "x86_64",
+    "tool_version": "<varies>",
+    "warnings": [
+      "Book commands of blfs:fuse3 that need <username> were left out; set them in [replaceables] of distro.toml and plan again, or run them by hand after the build."
+    ]
+  },
+  "nodes": [
+    {
+      "file": "0001-lfs-ch-tools-binutils-pass1.json",
+      "hash": "ce214f7769e6a9cdd32aa324fe7d72deba93c681a39ea4cc8902bff9814b82ef",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "dee5b4267e0305a99a3c9d6131f45759",
+            "filename": "binutils-2.45.tar.xz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://sourceware.org/pub/binutils/releases/binutils-2.45.tar.xz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "lfs",
+        "buildable": true,
+        "context": "host_cross_user",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": [
+          "set +h",
+          "umask 022",
+          "LFS=$LFS",
+          "LC_ALL=POSIX",
+          "LFS_TGT=$(uname -m)-lfs-linux-gnu",
+          "PATH=/usr/bin",
+          "if [ ! -L /bin ]; then PATH=/bin:$PATH; fi",
+          "PATH=$LFS/tools/bin:$PATH",
+          "CONFIG_SITE=$LFS/usr/share/config.site",
+          "export LFS LC_ALL LFS_TGT PATH CONFIG_SITE"
+        ],
+        "estimated_disk_mb": 677.0,
+        "estimated_sbu": 1.0,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "Compiling a Cross-Toolchain"
+        ],
+        "name": "Binutils-2.45 - Pass 1",
+        "needs_network": false,
+        "node_id": "lfs:ch-tools-binutils-pass1",
+        "pass": 1,
+        "resolved_dependencies": [],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "mkdir -v build",
+                "cd       build"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "../configure --prefix=$LFS/tools \\",
+                "             --with-sysroot=$LFS \\",
+                "             --target=$LFS_TGT   \\",
+                "             --disable-nls       \\",
+                "             --disable-werror"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "configure"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make install"
+            ],
+            "resume_unit": "",
+            "role": "install"
+          }
+        ],
+        "version": "",
+        "xml_id": "ch-tools-binutils-pass1"
+      }
+    },
+    {
+      "file": "0002-lfs-ch-tools-linux-headers.json",
+      "hash": "9cf1d0e72fc2ca5790c788c8df3dd6fd5f9fe0b3bf08c3c28f936381a2e85d3d",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "4f2e8d1c6b5a49370e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e9d0c1b2a3f",
+            "filename": "linux-6.18.4.tar.xz",
+            "hash_algo": "sha256",
+            "is_patch": false,
+            "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.4.tar.xz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "lfs",
+        "buildable": true,
+        "context": "host_cross_user",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": [
+          "set +h",
+          "umask 022",
+          "LFS=$LFS",
+          "LC_ALL=POSIX",
+          "LFS_TGT=$(uname -m)-lfs-linux-gnu",
+          "PATH=/usr/bin",
+          "if [ ! -L /bin ]; then PATH=/bin:$PATH; fi",
+          "PATH=$LFS/tools/bin:$PATH",
+          "CONFIG_SITE=$LFS/usr/share/config.site",
+          "export LFS LC_ALL LFS_TGT PATH CONFIG_SITE"
+        ],
+        "estimated_disk_mb": 1740.8,
+        "estimated_sbu": 0.1,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "Compiling a Cross-Toolchain"
+        ],
+        "name": "Linux-6.18.4 API Headers",
+        "needs_network": false,
+        "node_id": "lfs:ch-tools-linux-headers",
+        "pass": 1,
+        "resolved_dependencies": [
+          "lfs:ch-tools-binutils-pass1"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              "make mrproper"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "make headers",
+                "find usr/include -type f ! -name '*.h' -delete",
+                ""
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "cp -rv usr/include $LFS/usr"
+            ],
+            "resume_unit": "",
+            "role": "install"
+          }
+        ],
+        "version": "",
+        "xml_id": "ch-tools-linux-headers"
+      }
+    },
+    {
+      "file": "0003-lfs-ch-tools-bash.json",
+      "hash": "3dd8ace4b883b0317043ad9fd42f1bd7eb5d708b24a1e7e1c917c4cb377733b1",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "977c8c0c5ae6309191e7768e28ebc951",
+            "filename": "bash-5.3.tar.gz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "lfs",
+        "buildable": true,
+        "context": "host_cross_user",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": [
+          "set +h",
+          "umask 022",
+          "LFS=$LFS",
+          "LC_ALL=POSIX",
+          "LFS_TGT=$(uname -m)-lfs-linux-gnu",
+          "PATH=/usr/bin",
+          "if [ ! -L /bin ]; then PATH=/bin:$PATH; fi",
+          "PATH=$LFS/tools/bin:$PATH",
+          "CONFIG_SITE=$LFS/usr/share/config.site",
+          "export LFS LC_ALL LFS_TGT PATH CONFIG_SITE"
+        ],
+        "estimated_disk_mb": 68.0,
+        "estimated_sbu": 0.2,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "Cross Compiling Temporary Tools"
+        ],
+        "name": "Bash-5.3",
+        "needs_network": false,
+        "node_id": "lfs:ch-tools-bash",
+        "pass": 1,
+        "resolved_dependencies": [
+          "lfs:ch-tools-linux-headers"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "./configure --prefix=/usr                      \\",
+                "            --build=$(sh support/config.guess) \\",
+                "            --host=$LFS_TGT                    \\",
+                "            --without-bash-malloc"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "configure"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make DESTDIR=$LFS install"
+            ],
+            "resume_unit": "",
+            "role": "install"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "ln -sv bash $LFS/bin/sh"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "ch-tools-bash"
+      }
+    },
+    {
+      "file": "0004-lfs-ch-tools-cleanup.json",
+      "hash": "f2b687bdeff4426057350839dd9f3222b8d223008e3c14eca1f666320ef8c016",
+      "node": {
+        "artifacts": [],
+        "auto_schedule": true,
+        "book": "lfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 0.0,
+        "estimated_sbu": 0.0,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "Entering Chroot and Building Additional Temporary Tools"
+        ],
+        "name": "Cleaning up and Saving the Temporary System",
+        "needs_network": false,
+        "node_id": "lfs:ch-tools-cleanup",
+        "pass": 1,
+        "resolved_dependencies": [
+          "lfs:ch-tools-bash"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              "rm -rf /usr/share/{info,man,doc}/*"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "rm -rf /tools"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "ch-tools-cleanup"
+      }
+    },
+    {
+      "file": "0005-lfs-ch-system-zlib.json",
+      "hash": "38d9722ff48c15ca15280c1417f8f78a6a06f8ea53b8a9a8e42a748001ce80e9",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "9855b6d802d7fe5b7bd5b196a2271655",
+            "filename": "zlib-1.3.1.tar.gz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://zlib.net/fossils/zlib-1.3.1.tar.gz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "lfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 6.4,
+        "estimated_sbu": 0.1,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "Installing Basic System Software"
+        ],
+        "name": "Zlib-1.3.1",
+        "needs_network": false,
+        "node_id": "lfs:ch-system-zlib",
+        "pass": 1,
+        "resolved_dependencies": [
+          "lfs:ch-tools-cleanup"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              "./configure --prefix=/usr"
+            ],
+            "resume_unit": "",
+            "role": "configure"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": true,
+            "commands": [
+              "make check"
+            ],
+            "resume_unit": "",
+            "role": "test"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make install"
+            ],
+            "resume_unit": "",
+            "role": "install"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "rm -fv /usr/lib/libz.a"
+            ],
+            "resume_unit": "",
+            "role": "install"
+          }
+        ],
+        "version": "",
+        "xml_id": "ch-system-zlib"
+      }
+    },
+    {
+      "file": "0006-lfs-ch-system-bash.json",
+      "hash": "b08e6c5feafe8a9bc893d8c8a13c749fadaf51a32581944f8313dbacd5d8630d",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "977c8c0c5ae6309191e7768e28ebc951",
+            "filename": "bash-5.3.tar.gz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz"
+          },
+          {
+            "checksum": "2a1f0b3c4d5e6f708192a3b4c5d6e7f8",
+            "filename": "bash-5.3-upstream_fixes-1.patch",
+            "hash_algo": "md5",
+            "is_patch": true,
+            "url": "https://www.linuxfromscratch.org/patches/lfs/13.0-golden-dev/bash-5.3-upstream_fixes-1.patch"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "lfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 53.0,
+        "estimated_sbu": 1.4,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "Installing Basic System Software"
+        ],
+        "name": "Bash-5.3",
+        "needs_network": false,
+        "node_id": "lfs:ch-system-bash",
+        "pass": 1,
+        "resolved_dependencies": [
+          "lfs:ch-system-zlib"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              "patch -Np1 -i ../bash-5.3-upstream_fixes-1.patch"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "./configure --prefix=/usr             \\",
+                "            --without-bash-malloc     \\",
+                "            --with-installed-readline \\",
+                "            --docdir=/usr/share/doc/bash-5.3"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "configure"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": true,
+            "commands": [
+              "chown -R tester ."
+            ],
+            "resume_unit": "",
+            "role": "test"
+          },
+          {
+            "allow_failure": true,
+            "commands": [
+              [
+                "su -s /usr/bin/expect tester << \"EOF\"",
+                "set timeout -1",
+                "spawn make tests",
+                "expect eof",
+                "lassign [wait] _ _ _ value",
+                "exit $value",
+                "EOF"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "test"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make install"
+            ],
+            "resume_unit": "",
+            "role": "install"
+          }
+        ],
+        "version": "",
+        "xml_id": "ch-system-bash"
+      }
+    },
+    {
+      "file": "0007-lfs-ch-system-cleanup.json",
+      "hash": "5ff0340d69f13572d2acd9f9910fef0731bde3dbcb9c96c042d6478e61398a7a",
+      "node": {
+        "artifacts": [],
+        "auto_schedule": true,
+        "book": "lfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 0.0,
+        "estimated_sbu": 0.0,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "Installing Basic System Software"
+        ],
+        "name": "Cleaning Up",
+        "needs_network": false,
+        "node_id": "lfs:ch-system-cleanup",
+        "pass": 1,
+        "resolved_dependencies": [
+          "lfs:ch-system-bash"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              "rm -rf /tmp/{*,.*}"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "find /usr/lib /usr/libexec -name \\*.la -delete"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "if id -u tester >/dev/null 2>&1; then userdel -r tester; fi"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "ch-system-cleanup"
+      }
+    },
+    {
+      "file": "0008-lfs-ch-bootable-kernel.json",
+      "hash": "51b7027a395f75b4d29094c8c938ec5d68291ef01b8c7405bf8792a0dee9bb72",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "4f2e8d1c6b5a49370e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e9d0c1b2a3f",
+            "filename": "linux-6.18.4.tar.xz",
+            "hash_algo": "sha256",
+            "is_patch": false,
+            "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.4.tar.xz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "lfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 14336.0,
+        "estimated_sbu": 32.0,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [
+          "FUSE_FS ym"
+        ],
+        "manual_placeholders": [],
+        "menu_path": [
+          "Making the LFS System Bootable"
+        ],
+        "name": "Linux-6.18.4",
+        "needs_network": false,
+        "node_id": "lfs:ch-bootable-kernel",
+        "pass": 1,
+        "resolved_dependencies": [
+          "lfs:ch-system-cleanup"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              "make mrproper"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make modules_install"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "cp -iv arch/x86/boot/bzImage /boot/vmlinuz-6.18.4-lfs-13.0-golden-dev-systemd"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "install -v -m755 -d /etc/modprobe.d",
+                "cat > /etc/modprobe.d/usb.conf << \"EOF\"",
+                "# Begin /etc/modprobe.d/usb.conf",
+                "",
+                "softdep uhci_hcd pre: ehci_hcd",
+                "softdep ohci_hcd pre: ehci_hcd",
+                "",
+                "# End /etc/modprobe.d/usb.conf",
+                "EOF"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "ch-bootable-kernel"
+      }
+    },
+    {
+      "file": "0009-blfs-postlfs-config-profile.json",
+      "hash": "c92f3ec955b42e0aecbce427bcc7236da597b5f8d062f2dba2799d979ae48682",
+      "node": {
+        "artifacts": [],
+        "auto_schedule": false,
+        "book": "blfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 0.0,
+        "estimated_sbu": 0.0,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "Post LFS Configuration and Extra Software",
+          "After LFS Configuration Issues"
+        ],
+        "name": "The Bash Shell Startup Files",
+        "needs_network": false,
+        "node_id": "blfs:postlfs-config-profile",
+        "pass": 1,
+        "resolved_dependencies": [
+          "lfs:ch-bootable-kernel"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "cat > /etc/profile << \"EOF\"",
+                "# Begin /etc/profile",
+                "",
+                "for script in /etc/profile.d/*.sh ; do",
+                "        if [ -r $script ] ; then",
+                "                . $script",
+                "        fi",
+                "done",
+                "",
+                "unset script",
+                "",
+                "# End /etc/profile",
+                "EOF"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "install --directory --mode=0755 --owner=root --group=root /etc/profile.d"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "cat > /etc/profile.d/i18n.sh << \"EOF\"",
+                "# Set up i18n variables",
+                "for i in $(locale); do",
+                "  unset ${i%=*}",
+                "done",
+                ". /etc/locale.conf",
+                "export LANG",
+                "EOF"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "postlfs-config-profile"
+      }
+    },
+    {
+      "file": "0010-blfs-freetype2-pass1.json",
+      "hash": "e24ddea57fc408c243eef18d38ab2921a3067dacd6f5ac4cb63bd34abb931749",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a",
+            "filename": "freetype-2.14.1.tar.xz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://downloads.sourceforge.net/freetype/freetype-2.14.1.tar.xz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "blfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 33.0,
+        "estimated_sbu": 0.1,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "General Libraries and Utilities",
+          "Graphics and Font Libraries"
+        ],
+        "name": "FreeType-2.14.1",
+        "needs_network": false,
+        "node_id": "blfs:freetype2-pass1",
+        "pass": 1,
+        "resolved_dependencies": [
+          "lfs:ch-bootable-kernel"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "sed -ri \"s:.*(AUX_MODULES.*valid):\\1:\" modules.cfg &&",
+                "",
+                "./configure --prefix=/usr --enable-freetype-config --disable-static '--without-harfbuzz' &&",
+                "make"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make install"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "freetype2"
+      }
+    },
+    {
+      "file": "0011-blfs-harfbuzz.json",
+      "hash": "39257e4a0dd3cd230a73b1ee80b20c774a7546c3e8cd750c25b1d5cc113e1b8c",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c",
+            "filename": "harfbuzz-12.2.0.tar.xz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://github.com/harfbuzz/harfbuzz/releases/download/12.2.0/harfbuzz-12.2.0.tar.xz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "blfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [
+            "blfs:freetype2-pass1"
+          ],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 214.0,
+        "estimated_sbu": 0.9,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "General Libraries and Utilities",
+          "Graphics and Font Libraries"
+        ],
+        "name": "harfBuzz-12.2.0",
+        "needs_network": false,
+        "node_id": "blfs:harfbuzz",
+        "pass": 1,
+        "resolved_dependencies": [
+          "blfs:freetype2-pass1",
+          "lfs:ch-bootable-kernel"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "mkdir build &&",
+                "cd    build &&",
+                "",
+                "meson setup ..             \\",
+                "      --prefix=/usr        \\",
+                "      --buildtype=release  \\",
+                "      -D graphite2=enabled &&",
+                "ninja"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "ninja install"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "harfbuzz"
+      }
+    },
+    {
+      "file": "0012-blfs-freetype2.json",
+      "hash": "3d3ba110a4dff7e27aaf622d78ee788ee592da4736a9bff72aca92aa9d86cc59",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a",
+            "filename": "freetype-2.14.1.tar.xz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://downloads.sourceforge.net/freetype/freetype-2.14.1.tar.xz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "blfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [
+            "harfbuzz"
+          ],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 33.0,
+        "estimated_sbu": 0.1,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "General Libraries and Utilities",
+          "Graphics and Font Libraries"
+        ],
+        "name": "FreeType-2.14.1",
+        "needs_network": false,
+        "node_id": "blfs:freetype2",
+        "pass": 1,
+        "resolved_dependencies": [
+          "blfs:harfbuzz",
+          "lfs:ch-bootable-kernel"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "sed -ri \"s:.*(AUX_MODULES.*valid):\\1:\" modules.cfg &&",
+                "",
+                "./configure --prefix=/usr --enable-freetype-config --disable-static &&",
+                "make"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make install"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "freetype2"
+      }
+    },
+    {
+      "file": "0013-blfs-libunistring.json",
+      "hash": "1ad045be2a1faa3ee71bdefdc0869f9a537de38ab11447b2a24f69ea21e246fa",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "5abc46a6682ab164c6b7725a37e83c49",
+            "filename": "libunistring-1.4.1.tar.xz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://ftp.gnu.org/gnu/libunistring/libunistring-1.4.1.tar.xz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "blfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [
+            "texlive"
+          ],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 111.0,
+        "estimated_sbu": 0.6,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "General Libraries and Utilities",
+          "General Libraries"
+        ],
+        "name": "libunistring-1.4.1",
+        "needs_network": false,
+        "node_id": "blfs:libunistring",
+        "pass": 1,
+        "resolved_dependencies": [
+          "lfs:ch-bootable-kernel"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "./configure --prefix=/usr    \\",
+                "            --disable-static \\",
+                "            --docdir=/usr/share/doc/libunistring-1.4.1 &&",
+                "make"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make install"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "libunistring"
+      }
+    },
+    {
+      "file": "0014-blfs-fuse3.json",
+      "hash": "8263957d73c2355e43dde1a737611ba8860f56f7aec7e827686f26e0d60de79a",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "3e7c4a1b2d9f8e6a5b4c3d2e1f0a9b8c",
+            "filename": "fuse-3.17.4.tar.gz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://github.com/libfuse/libfuse/releases/download/fuse-3.17.4/fuse-3.17.4.tar.gz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "blfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [
+            "doxygen"
+          ],
+          "recommended": [],
+          "required": [],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 88.0,
+        "estimated_sbu": 0.2,
+        "html_name": "",
+        "kernel_options": [
+          {
+            "allowed": 6,
+            "comment": "",
+            "depends_on": "",
+            "menu_path": [
+              "File systems"
+            ],
+            "prompt": "FUSE (Filesystem in Userspace) support",
+            "symbol": "FUSE_FS",
+            "value": "",
+            "via": ""
+          }
+        ],
+        "kernel_settings": [],
+        "manual_placeholders": [
+          "<username>"
+        ],
+        "menu_path": [
+          "Post LFS Configuration and Extra Software",
+          "File Systems and Disk Management"
+        ],
+        "name": "Fuse-3.17.4",
+        "needs_network": true,
+        "node_id": "blfs:fuse3",
+        "pass": 1,
+        "resolved_dependencies": [
+          "lfs:ch-bootable-kernel"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "sed -i '/^udev/,$ s/^/#/' util/meson.build &&",
+                "",
+                "mkdir build &&",
+                "cd    build &&",
+                "",
+                "meson setup --prefix=/usr --buildtype=release .. &&",
+                "ninja"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": true,
+            "commands": [
+              "python3 -m pytest test/"
+            ],
+            "resume_unit": "",
+            "role": "test"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "ninja install                  &&",
+                "chmod u+s /usr/bin/fusermount3 &&",
+                "",
+                "cd ..                          &&",
+                "install -v -m755 -d /usr/share/doc/fuse-3.17.4"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": true,
+            "commands": [
+              [
+                "cat > /etc/fuse.conf << \"EOF\"",
+                "# FUSE settings of golden",
+                "#mount_max = 1000",
+                "#user_allow_other",
+                "EOF"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "fuse3"
+      }
+    },
+    {
+      "file": "0015-blfs-libidn2.json",
+      "hash": "cdc523cfdee1eb0a23fd307d32c065026211df9e92a678c8935572e212cc09dd",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e",
+            "filename": "libidn2-2.3.9.tar.gz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://ftp.gnu.org/gnu/libidn/libidn2-2.3.9.tar.gz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "blfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [
+            "git",
+            "gtk-doc"
+          ],
+          "recommended": [],
+          "required": [
+            "libunistring"
+          ],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 24.0,
+        "estimated_sbu": 0.2,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "General Libraries and Utilities",
+          "General Libraries"
+        ],
+        "name": "libidn2-2.3.9",
+        "needs_network": false,
+        "node_id": "blfs:libidn2",
+        "pass": 1,
+        "resolved_dependencies": [
+          "blfs:libunistring",
+          "lfs:ch-bootable-kernel"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "./configure --prefix=/usr --disable-static --disable-doc &&",
+                "make"
+              ]
+            ],
+            "resume_unit": "",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              "make install"
+            ],
+            "resume_unit": "",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "libidn2"
+      }
+    },
+    {
+      "file": "0016-blfs-xorg7-lib.json",
+      "hash": "f3b1769bbfcc2ab090621b30235be191e98288d9e0ec7e51ea62b4ffd853396f",
+      "node": {
+        "artifacts": [
+          {
+            "checksum": "6ad67d4858814ac24e618b8072900664",
+            "filename": "xtrans-1.6.0.tar.xz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://www.x.org/pub/individual/lib/xtrans-1.6.0.tar.xz"
+          },
+          {
+            "checksum": "4c9f81acf00b62e5de56a912691bd737",
+            "filename": "libXau-1.0.12.tar.xz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://www.x.org/pub/individual/lib/libXau-1.0.12.tar.xz"
+          },
+          {
+            "checksum": "983a7eae45804428ff1667db62f00a32",
+            "filename": "libX11-1.8.14.tar.xz",
+            "hash_algo": "md5",
+            "is_patch": false,
+            "url": "https://www.x.org/pub/individual/lib/libX11-1.8.14.tar.xz"
+          }
+        ],
+        "auto_schedule": true,
+        "book": "blfs",
+        "buildable": true,
+        "context": "chroot_root",
+        "create_snapshot_after": false,
+        "dependencies": {
+          "optional": [],
+          "recommended": [],
+          "required": [
+            "freetype2"
+          ],
+          "runtime_optional": [],
+          "runtime_recommended": [],
+          "runtime_required": []
+        },
+        "dependency_sections": [],
+        "env_overrides": {},
+        "env_preamble": "",
+        "estimated_disk_mb": 12.0,
+        "estimated_sbu": 0.2,
+        "html_name": "",
+        "kernel_options": [],
+        "kernel_settings": [],
+        "manual_placeholders": [],
+        "menu_path": [
+          "Graphical Components",
+          "Graphical Environments"
+        ],
+        "name": "Xorg Libraries",
+        "needs_network": false,
+        "node_id": "blfs:xorg7-lib",
+        "pass": 1,
+        "resolved_dependencies": [
+          "blfs:freetype2",
+          "lfs:ch-bootable-kernel"
+        ],
+        "resolved_runtime_dependencies": [],
+        "selected_subpackages": [],
+        "steps": [
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "cat > lib-7.md5 << \"EOF\"",
+                "6ad67d4858814ac24e618b8072900664  xtrans-1.6.0.tar.xz",
+                "4c9f81acf00b62e5de56a912691bd737  libXau-1.0.12.tar.xz",
+                "983a7eae45804428ff1667db62f00a32  libX11-1.8.14.tar.xz",
+                "EOF"
+              ]
+            ],
+            "resume_unit": "download:0",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "mkdir lib &&",
+                "cd lib &&",
+                "grep -v '^#' ../lib-7.md5 | awk '{print $2}' | wget -i- -c \\",
+                "    -B https://www.x.org/pub/individual/lib/ &&",
+                "md5sum -c ../lib-7.md5"
+              ]
+            ],
+            "resume_unit": "download:1",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "cd /sources/lib &&",
+                "for package in 'xtrans-1.6.0.tar.xz'",
+                "do",
+                "  packagedir=${package%.tar.?z*}",
+                "  echo \"Building $packagedir\"",
+                "  tar -xf $package",
+                "  pushd $packagedir",
+                "  docdir=\"--docdir=$XORG_PREFIX/share/doc/$packagedir\"",
+                "  case $packagedir in",
+                "    libX11-[0-9]* )",
+                "      ./configure $XORG_CONFIG $docdir --disable-specs",
+                "    ;;",
+                "    * )",
+                "      ./configure $XORG_CONFIG $docdir",
+                "    ;;",
+                "  esac",
+                "  make",
+                "  as_root make install",
+                "  popd",
+                "  rm -rf $packagedir",
+                "  as_root /sbin/ldconfig",
+                "done"
+              ]
+            ],
+            "resume_unit": "package:xtrans-1.6.0.tar.xz",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "cd /sources/lib &&",
+                "for package in 'libXau-1.0.12.tar.xz'",
+                "do",
+                "  packagedir=${package%.tar.?z*}",
+                "  echo \"Building $packagedir\"",
+                "  tar -xf $package",
+                "  pushd $packagedir",
+                "  docdir=\"--docdir=$XORG_PREFIX/share/doc/$packagedir\"",
+                "  case $packagedir in",
+                "    libX11-[0-9]* )",
+                "      ./configure $XORG_CONFIG $docdir --disable-specs",
+                "    ;;",
+                "    * )",
+                "      ./configure $XORG_CONFIG $docdir",
+                "    ;;",
+                "  esac",
+                "  make",
+                "  as_root make install",
+                "  popd",
+                "  rm -rf $packagedir",
+                "  as_root /sbin/ldconfig",
+                "done"
+              ]
+            ],
+            "resume_unit": "package:libXau-1.0.12.tar.xz",
+            "role": "build"
+          },
+          {
+            "allow_failure": false,
+            "commands": [
+              [
+                "cd /sources/lib &&",
+                "for package in 'libX11-1.8.14.tar.xz'",
+                "do",
+                "  packagedir=${package%.tar.?z*}",
+                "  echo \"Building $packagedir\"",
+                "  tar -xf $package",
+                "  pushd $packagedir",
+                "  docdir=\"--docdir=$XORG_PREFIX/share/doc/$packagedir\"",
+                "  case $packagedir in",
+                "    libX11-[0-9]* )",
+                "      ./configure $XORG_CONFIG $docdir --disable-specs",
+                "    ;;",
+                "    * )",
+                "      ./configure $XORG_CONFIG $docdir",
+                "    ;;",
+                "  esac",
+                "  make",
+                "  as_root make install",
+                "  popd",
+                "  rm -rf $packagedir",
+                "  as_root /sbin/ldconfig",
+                "done"
+              ]
+            ],
+            "resume_unit": "package:libX11-1.8.14.tar.xz",
+            "role": "build"
+          }
+        ],
+        "version": "",
+        "xml_id": "xorg7-lib"
+      }
+    }
+  ],
+  "output": {
+    "summary": [
+      "Generated @WORK@/plan with 16 build steps (estimated 37.1 SBU, 16.99 GB disk)."
+    ],
+    "warnings": [
+      "[WARN] BLFS overlay page @WORK@/fixture/overlay/general/genlib/libidn2.xml replaces the book's page 'libidn2'",
+      "[WARN] Book commands of blfs:fuse3 that need <username> were left out; set them in [replaceables] of distro.toml and plan again, or run them by hand after the build."
+    ]
+  }
+}

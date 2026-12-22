@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+   "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../../general.ent">
+  %general-entities;
+  <!ENTITY x7libs-download-http "&xorg-download-http;/lib/">
+  <!ENTITY x7libs-size          "1 MB">
+  <!ENTITY x7libs-buildsize     "12 MB">
+  <!ENTITY x7libs-time          "0.2 SBU">
+
+  <!ENTITY xtrans-version       "1.6.0">
+  <!ENTITY xtrans-md5sum        "6ad67d4858814ac24e618b8072900664">
+  <!ENTITY libXau-version       "1.0.12">
+  <!ENTITY libXau-md5sum        "4c9f81acf00b62e5de56a912691bd737">
+  <!ENTITY libX11-version       "1.8.14">
+  <!ENTITY libX11-md5sum        "983a7eae45804428ff1667db62f00a32">
+]>
+<sect1 id="xorg7-lib" xreflabel="Xorg Libraries">
+  <title>Xorg Libraries</title>
+
+  <sect2 role="package">
+    <title>Introduction to Xorg Libraries</title>
+    <para>
+      The Xorg libraries provide library routines that are used within all
+      X Window applications.
+    </para>
+    <bridgehead renderas="sect3">Package Information</bridgehead>
+    <itemizedlist spacing="compact">
+      <listitem>
+        <para>
+          Download (HTTP): <ulink url="&x7libs-download-http;"/>
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download size: &x7libs-size;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Estimated disk space required: &x7libs-buildsize;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Estimated build time: &x7libs-time;
+        </para>
+      </listitem>
+    </itemizedlist>
+    <bridgehead renderas="sect3">Xorg Libraries Dependencies</bridgehead>
+    <bridgehead renderas="sect4">Required</bridgehead>
+    <para role="required">
+      <xref linkend="freetype2"/>
+    </para>
+  </sect2>
+
+  <sect2>
+    <title>Downloading Xorg Libraries</title>
+    <para>
+      First, create a list of files to be downloaded:
+    </para>
+<screen><userinput>cat &gt; lib-&xorg-version;.md5 &lt;&lt; "EOF"
+<literal>&xtrans-md5sum;  xtrans-&xtrans-version;.tar.xz
+&libXau-md5sum;  libXau-&libXau-version;.tar.xz
+&libX11-md5sum;  libX11-&libX11-version;.tar.xz</literal>
+EOF</userinput></screen>
+<screen><userinput>mkdir lib &amp;&amp;
+cd lib &amp;&amp;
+grep -v '^#' ../lib-&xorg-version;.md5 | awk '{print $2}' | wget -i- -c \
+    -B &xorg-download-http;/lib/ &amp;&amp;
+md5sum -c ../lib-&xorg-version;.md5</userinput></screen>
+  </sect2>
+
+  <sect2 role="installation">
+    <title>Installation of Xorg Libraries</title>
+    &as_root;
+<screen><userinput>bash -e</userinput></screen>
+<screen><userinput>for package in $(grep -v '^#' ../lib-&xorg-version;.md5 | awk '{print $2}')
+do
+  packagedir=${package%.tar.?z*}
+  echo "Building $packagedir"
+  tar -xf $package
+  pushd $packagedir
+  docdir="--docdir=$XORG_PREFIX/share/doc/$packagedir"
+  case $packagedir in
+    libX11-[0-9]* )
+      ./configure $XORG_CONFIG $docdir --disable-specs
+    ;;
+    * )
+      ./configure $XORG_CONFIG $docdir
+    ;;
+  esac
+  make
+  as_root make install
+  popd
+  rm -rf $packagedir
+  as_root /sbin/ldconfig
+done</userinput></screen>
+<screen><userinput>exit</userinput></screen>
+  </sect2>
+</sect1>

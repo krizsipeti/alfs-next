@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+  "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../general.ent">
+  %general-entities;
+]>
+<sect1 id="ch-tools-createfiles">
+  <title>Creating Essential Files and Symlinks</title>
+<screen><userinput>ln -sv /proc/self/mounts /etc/mtab</userinput></screen>
+<screen><userinput>cat &gt; /etc/hosts &lt;&lt; EOF
+<literal>127.0.0.1  localhost $(hostname)
+::1        localhost</literal>
+EOF</userinput></screen>
+<screen><userinput>cat &gt; /etc/passwd &lt;&lt; "EOF"
+<literal>root:x:0:0:root:/root:/bin/bash
+nobody:x:65534:65534:Unprivileged User:/dev/null:/usr/bin/false</literal>
+EOF</userinput></screen>
+<screen><userinput>cat &gt; /etc/group &lt;&lt; "EOF"
+<literal>root:x:0:
+utmp:x:13:
+nogroup:x:65534:</literal>
+EOF</userinput></screen>
+<screen><userinput>echo "tester:x:101:101::/home/tester:/bin/bash" &gt;&gt; /etc/passwd
+echo "tester:x:101:" &gt;&gt; /etc/group
+install -o tester -d /home/tester</userinput></screen>
+<screen role="nodump"><userinput>exec /usr/bin/bash --login</userinput></screen>
+<screen><userinput>touch /var/log/{btmp,lastlog,faillog,wtmp}
+chgrp -v utmp /var/log/lastlog
+chmod -v 664  /var/log/lastlog</userinput></screen>
+</sect1>

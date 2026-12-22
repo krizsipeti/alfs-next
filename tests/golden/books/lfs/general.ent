@@ -1,0 +1,22 @@
+<!-- The miniature LFS book of the plan golden test (tests/golden). -->
+<!ENTITY % development "INCLUDE">
+<!ENTITY % release     "IGNORE">
+
+<![ %development; [
+  <!ENTITY version  "13.0-golden-dev">
+  <!ENTITY versiond "13.0-golden-dev-systemd">
+]]>
+<![ %release; [
+  <!ENTITY version  "13.0-golden">
+  <!ENTITY versiond "13.0-golden-systemd">
+]]>
+
+<!ENTITY lfs-root     "https://www.linuxfromscratch.org/">
+<!ENTITY patches-root "&lfs-root;patches/lfs/&version;/">
+<!ENTITY buildtime    "Approximate build time">
+<!ENTITY diskspace    "Required disk space">
+
+<!ENTITY % packages-entities SYSTEM "packages.ent">
+%packages-entities;
+<!ENTITY % patches-entities SYSTEM "patches.ent">
+%patches-entities;

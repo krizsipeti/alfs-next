@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!ENTITY bash-fixes-patch      "bash-&bash-version;-upstream_fixes-1.patch">
+<!ENTITY bash-fixes-patch-md5  "2a1f0b3c4d5e6f708192a3b4c5d6e7f8">
+<!ENTITY bash-fixes-patch-size "18 KB">

@@ -59,6 +59,11 @@ cases whose names contain an argument: `./build/tests/test_resume grouped`, or
 (`--list` names the cases). Check with `alfs::test::require` from
 `tests/TestSupport.hpp`; a check the host cannot run calls
 `alfs::test::skip_check`, which fails under `ALFS_TEST_REQUIRE_ALL=1`.
+`PlanGoldenTest` plans the miniature books of `tests/golden/` and compares the
+plans with the golden files there; when a change of the parser or resolver
+changes them on purpose, rewrite them with
+`ALFS_UPDATE_GOLDEN=1 ctest --test-dir build -R PlanGoldenTest` and commit
+them with the change after reading their diff.
 
 The CI configurations are also CMake presets (CMake 3.25 or newer):
 

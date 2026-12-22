@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!ENTITY libunistring-version "1.4.1">
+<!ENTITY libidn2-version      "2.3.8">
+<!ENTITY freetype2-version    "2.14.1">
+<!ENTITY harfbuzz-version     "12.2.0">
+<!ENTITY fuse3-version        "3.17.4">

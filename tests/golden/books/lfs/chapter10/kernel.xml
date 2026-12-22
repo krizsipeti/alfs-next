@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+  "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../general.ent">
+  %general-entities;
+]>
+<sect1 id="ch-bootable-kernel" role="wrap">
+  <sect1info condition="script">
+    <productname>kernel</productname>
+    <productnumber>&linux-version;</productnumber>
+    <address>&linux-url;</address>
+  </sect1info>
+  <title>Linux-&linux-version;</title>
+
+  <sect2 role="package">
+    <title/>
+    <para>The Linux package contains the Linux kernel.</para>
+    <segmentedlist>
+      <segtitle>&buildtime;</segtitle>
+      <segtitle>&diskspace;</segtitle>
+      <seglistitem>
+        <seg>&linux-fin-sbu;</seg>
+        <seg>&linux-fin-du;</seg>
+      </seglistitem>
+    </segmentedlist>
+  </sect2>
+
+  <sect2 role="installation">
+    <title>Installation of the kernel</title>
+<screen><userinput>make mrproper</userinput></screen>
+<screen role="nodump"><userinput>make menuconfig</userinput></screen>
+<screen><userinput>make</userinput></screen>
+<screen><userinput>make modules_install</userinput></screen>
+<screen><userinput>cp -iv arch/x86/boot/bzImage /boot/vmlinuz-&linux-version;-lfs-&versiond;</userinput></screen>
+<screen><userinput>install -v -m755 -d /etc/modprobe.d
+cat &gt; /etc/modprobe.d/usb.conf &lt;&lt; "EOF"
+<literal># Begin /etc/modprobe.d/usb.conf
+
+softdep uhci_hcd pre: ehci_hcd
+softdep ohci_hcd pre: ehci_hcd
+
+# End /etc/modprobe.d/usb.conf</literal>
+EOF</userinput></screen>
+  </sect2>
+</sect1>

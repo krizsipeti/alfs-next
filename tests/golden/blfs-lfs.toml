@@ -1,0 +1,32 @@
+# The `blfs-lfs` case of test_plan_golden: the miniature LFS and BLFS books
+# with systemd, a BLFS overlay page, and the kernel of alfs-versions.lock.
+[distro]
+name = "golden-blfs"
+profile = "blfs-lfs"
+target_arch = "x86_64"
+init_system = "systemd"
+jobs = 4
+
+[books]
+lfs_dir = "books/lfs"
+blfs_dir = "books/blfs"
+glfs_dir = ""
+slfs_dir = ""
+blfs_overlay = ["overlay"]
+
+[dependencies]
+include_recommended = true
+include_optional = false
+mta = "postfix"
+
+[system]
+hostname = "golden"
+domain_name = "example.org"
+timezone = "UTC"
+locale = "en_US.UTF-8"
+kernel_package_options = true
+kernel_version = "6.18.4"
+kernel_headers = "same"
+
+[selection]
+packages = ["blfs:xorg7-lib", "blfs:libidn2", "blfs:fuse3"]

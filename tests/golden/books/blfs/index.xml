@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE book PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+   "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "general.ent">
+  %general-entities;
+]>
+<book id="blfs">
+  <title>Beyond Linux From Scratch (golden fixture)</title>
+  <xi:include xmlns:xi="http://www.w3.org/2001/XInclude" href="postlfs/postlfs.xml"/>
+  <xi:include xmlns:xi="http://www.w3.org/2001/XInclude" href="general/general.xml"/>
+  <xi:include xmlns:xi="http://www.w3.org/2001/XInclude" href="x/x.xml"/>
+</book>

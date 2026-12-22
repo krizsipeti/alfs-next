@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!ENTITY binutils-version   "2.45">
+<!ENTITY binutils-size      "27,216 KB">
+<!ENTITY binutils-url       "https://sourceware.org/pub/binutils/releases/binutils-&binutils-version;.tar.xz">
+<!ENTITY binutils-md5       "dee5b4267e0305a99a3c9d6131f45759">
+<!ENTITY binutils-home      "https://www.gnu.org/software/binutils/">
+<!ENTITY binutils-tmpp1-sbu "1 SBU">
+<!ENTITY binutils-tmpp1-du  "677 MB">
+
+<!ENTITY bash-version       "5.3">
+<!ENTITY bash-size          "11,358 KB">
+<!ENTITY bash-url           "https://ftp.gnu.org/gnu/bash/bash-&bash-version;.tar.gz">
+<!ENTITY bash-md5           "977c8c0c5ae6309191e7768e28ebc951">
+<!ENTITY bash-home          "https://www.gnu.org/software/bash/">
+<!ENTITY bash-tmp-sbu       "0.2 SBU">
+<!ENTITY bash-tmp-du        "68 MB">
+<!ENTITY bash-fin-sbu       "1.4 SBU">
+<!ENTITY bash-fin-du        "53 MB">
+
+<!ENTITY zlib-version       "1.3.1">
+<!ENTITY zlib-size          "1,478 KB">
+<!ENTITY zlib-url           "https://zlib.net/fossils/zlib-&zlib-version;.tar.gz">
+<!ENTITY zlib-md5           "9855b6d802d7fe5b7bd5b196a2271655">
+<!ENTITY zlib-home          "https://zlib.net/">
+<!ENTITY zlib-fin-du        "6.4 MB">
+<!ENTITY zlib-fin-sbu       "less than 0.1 SBU">
+
+<!ENTITY lfs-bootscripts-version "20250827">
+<!ENTITY lfs-bootscripts-size    "34 KB">
+<!ENTITY lfs-bootscripts-url     "https://www.linuxfromscratch.org/lfs/downloads/development/lfs-bootscripts-&lfs-bootscripts-version;.tar.xz">
+<!ENTITY lfs-bootscripts-md5     "0e4c1a7d5b2f3c6e8a9b1d0c2e4f6a8b">
+<!ENTITY lfs-bootscripts-home    " ">
+<!ENTITY lfs-bootscripts-fin-sbu "less than 0.1 SBU">
+<!ENTITY lfs-bootscripts-fin-du  "244 KB">
+
+<!ENTITY linux-version       "6.18.2">
+<!ENTITY linux-major-version "6">
+<!ENTITY linux-size          "152,046 KB">
+<!ENTITY linux-url           "https://www.kernel.org/pub/linux/kernel/v&linux-major-version;.x/linux-&linux-version;.tar.xz">
+<!ENTITY linux-md5           "5b1c6e5d0a6e7f0c2d3b4a5968776655">
+<!ENTITY linux-home          "https://www.kernel.org/">
+<!ENTITY linux-headers-tmp-sbu "less than 0.1 SBU">
+<!ENTITY linux-headers-tmp-du  "1.7 GB">
+<!ENTITY linux-fin-sbu       "0.4 - 32 SBU (typically about 2.5 SBU)">
+<!ENTITY linux-fin-du        "1.7 - 14 GB (typically about 2.3 GB)">

@@ -1,0 +1,19 @@
+# The `lfs` case of test_plan_golden: the miniature LFS book with SysV init.
+[distro]
+name = "golden-lfs"
+profile = "lfs"
+target_arch = "x86_64"
+init_system = "sysv"
+jobs = 4
+
+[books]
+lfs_dir = "books/lfs"
+blfs_dir = ""
+glfs_dir = ""
+slfs_dir = ""
+
+[system]
+hostname = "golden"
+timezone = "UTC"
+locale = "C.UTF-8"
+kernel_version = "book"

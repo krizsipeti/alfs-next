@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+   "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../../general.ent">
+  %general-entities;
+  <!ENTITY freetype2-download-http "https://downloads.sourceforge.net/freetype/freetype-&freetype2-version;.tar.xz">
+  <!ENTITY freetype2-md5sum        "1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a">
+  <!ENTITY freetype2-size          "2.5 MB">
+  <!ENTITY freetype2-buildsize     "33 MB">
+  <!ENTITY freetype2-time          "0.1 SBU">
+]>
+<sect1 id="freetype2" xreflabel="FreeType-&freetype2-version;">
+  <title>FreeType-&freetype2-version;</title>
+
+  <sect2 role="package">
+    <title>Introduction to freetype2</title>
+    <para>
+      The FreeType2 package contains a library to allow applications to properly render TrueType fonts.
+    </para>
+    <bridgehead renderas="sect3">Package Information</bridgehead>
+    <itemizedlist spacing="compact">
+      <listitem>
+        <para>
+          Download (HTTP): <ulink url="&freetype2-download-http;"/>
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download (FTP): <ulink url=" "/>
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download MD5 sum: &freetype2-md5sum;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download size: &freetype2-size;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Estimated disk space required: &freetype2-buildsize;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Estimated build time: &freetype2-time;
+        </para>
+      </listitem>
+    </itemizedlist>
+    <bridgehead renderas="sect3">FreeType2 Dependencies</bridgehead>
+    <bridgehead renderas="sect4">Recommended</bridgehead>
+    <para role="recommended">
+      <xref linkend="harfbuzz"/> (first install without it; after it is
+      installed, reinstall FreeType)
+    </para>
+  </sect2>
+
+  <sect2 role="installation">
+    <title>Installation of freetype2</title>
+<screen><userinput>sed -ri "s:.*(AUX_MODULES.*valid):\1:" modules.cfg &amp;&amp;
+
+./configure --prefix=/usr --enable-freetype-config --disable-static &amp;&amp;
+make</userinput></screen>
+<screen role="root"><userinput>make install</userinput></screen>
+  </sect2>
+</sect1>

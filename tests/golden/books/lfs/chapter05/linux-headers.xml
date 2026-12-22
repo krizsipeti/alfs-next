@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+  "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../general.ent">
+  %general-entities;
+]>
+<sect1 id="ch-tools-linux-headers" role="wrap">
+  <sect1info condition="script">
+    <productname>linux-headers</productname>
+    <productnumber>&linux-version;</productnumber>
+    <address>&linux-url;</address>
+  </sect1info>
+  <title>Linux-&linux-version; API Headers</title>
+
+  <sect2 role="package">
+    <title/>
+    <para>The Linux API Headers expose the kernel's API for use by Glibc.</para>
+    <segmentedlist>
+      <segtitle>&buildtime;</segtitle>
+      <segtitle>&diskspace;</segtitle>
+      <seglistitem>
+        <seg>&linux-headers-tmp-sbu;</seg>
+        <seg>&linux-headers-tmp-du;</seg>
+      </seglistitem>
+    </segmentedlist>
+  </sect2>
+
+  <sect2 role="installation">
+    <title>Installation of Linux API Headers</title>
+<screen><userinput remap="pre">make mrproper</userinput></screen>
+<screen><userinput remap="make">make headers
+find usr/include -type f ! -name '*.h' -delete
+</userinput><userinput remap="install">cp -rv usr/include $LFS/usr</userinput></screen>
+  </sect2>
+</sect1>

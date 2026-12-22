@@ -280,6 +280,13 @@ add_executable(test_blfs_overlay test_blfs_overlay.cpp)
 target_link_libraries(test_blfs_overlay PRIVATE alfs_runner)
 add_test(NAME BlfsOverlayTest COMMAND test_blfs_overlay)
 
+add_executable(test_plan_golden test_plan_golden.cpp)
+target_link_libraries(test_plan_golden PRIVATE alfs_core)
+target_compile_definitions(test_plan_golden PRIVATE
+    ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>"
+    ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME PlanGoldenTest COMMAND test_plan_golden)
+
 add_executable(test_log_viewer test_log_viewer.cpp)
 target_link_libraries(test_log_viewer PRIVATE alfs_tui)
 add_test(NAME LogViewerTest COMMAND test_log_viewer)

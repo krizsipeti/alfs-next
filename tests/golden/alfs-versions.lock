@@ -1,0 +1,11 @@
+{
+  "kernel": {
+    "request": "6.18.4",
+    "resolved_at": "2026-12-01T00:00:00Z",
+    "sha256": "4f2e8d1c6b5a49370e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e9d0c1b2a3f",
+    "size_bytes": 155260928,
+    "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.4.tar.xz",
+    "version": "6.18.4"
+  },
+  "version": 1
+}

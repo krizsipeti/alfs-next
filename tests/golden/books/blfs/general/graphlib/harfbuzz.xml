@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+   "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../../general.ent">
+  %general-entities;
+  <!ENTITY harfbuzz-download-http "https://github.com/harfbuzz/harfbuzz/releases/download/&harfbuzz-version;/harfbuzz-&harfbuzz-version;.tar.xz">
+  <!ENTITY harfbuzz-md5sum        "6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c">
+  <!ENTITY harfbuzz-size          "18 MB">
+  <!ENTITY harfbuzz-buildsize     "214 MB (with tests)">
+  <!ENTITY harfbuzz-time          "0.9 SBU (with tests)">
+]>
+<sect1 id="harfbuzz" xreflabel="harfBuzz-&harfbuzz-version;">
+  <title>harfBuzz-&harfbuzz-version;</title>
+
+  <sect2 role="package">
+    <title>Introduction to harfbuzz</title>
+    <para>
+      The HarfBuzz package contains an OpenType text shaping engine.
+    </para>
+    <bridgehead renderas="sect3">Package Information</bridgehead>
+    <itemizedlist spacing="compact">
+      <listitem>
+        <para>
+          Download (HTTP): <ulink url="&harfbuzz-download-http;"/>
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download (FTP): <ulink url=" "/>
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download MD5 sum: &harfbuzz-md5sum;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Download size: &harfbuzz-size;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Estimated disk space required: &harfbuzz-buildsize;
+        </para>
+      </listitem>
+      <listitem>
+        <para>
+          Estimated build time: &harfbuzz-time;
+        </para>
+      </listitem>
+    </itemizedlist>
+    <bridgehead renderas="sect3">HarfBuzz Dependencies</bridgehead>
+    <bridgehead renderas="sect4">Recommended</bridgehead>
+    <para role="recommended">
+      <xref linkend="freetype2"/> (built after HarfBuzz is installed)
+    </para>
+  </sect2>
+
+  <sect2 role="installation">
+    <title>Installation of harfbuzz</title>
+<screen><userinput>mkdir build &amp;&amp;
+cd    build &amp;&amp;
+
+meson setup ..             \
+      --prefix=/usr        \
+      --buildtype=release  \
+      -D graphite2=enabled &amp;&amp;
+ninja</userinput></screen>
+<screen role="root"><userinput>ninja install</userinput></screen>
+  </sect2>
+</sect1>

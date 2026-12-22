@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+  "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../general.ent">
+  %general-entities;
+]>
+<sect1 id="ch-partitioning-hostreqs">
+  <title>Host System Requirements</title>
+  <para>To see whether the host has the required versions, run:</para>
+<screen role="nodump"><userinput>cat &gt; version-check.sh &lt;&lt; "EOF"
+<literal>#!/bin/bash
+# Lists the versions of the host's development tools.
+LC_ALL=C
+PATH=/usr/bin:/bin
+
+bail() { echo "FATAL: $1"; exit 1; }
+grep --version &gt; /dev/null 2&gt; /dev/null || bail "grep does not work"
+
+ver_check()
+{
+   if ! type -p $2 &amp;&gt;/dev/null
+   then
+     echo "ERROR: Cannot find $2 ($1)"; return 1;
+   fi
+   v=$($2 --version 2&gt;&amp;1 | grep -E -o '[0-9]+\.[0-9\.]+[a-z]*' | head -n1)
+   if printf '%s\n' $3 $v | sort --version-sort --check &amp;&gt;/dev/null
+   then
+     printf "OK:    %-9s %-6s &gt;= $3\n" "$1" "$v"; return 0;
+   else
+     printf "ERROR: %-9s is TOO OLD ($3 or later required)\n" "$1";
+     return 1;
+   fi
+}
+
+ver_check Bash  bash 3.2
+ver_check Make  make 4.0</literal>
+EOF
+
+bash version-check.sh</userinput></screen>
+</sect1>

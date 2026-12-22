@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+   "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../../general.ent">
+  %general-entities;
+]>
+<sect1 id="postlfs-config-profile" xreflabel="The Bash Shell Startup Files">
+  <title>The Bash Shell Startup Files</title>
+  <para>
+    The shell program <command>/bin/bash</command> uses a collection of
+    startup files to help create an environment.
+  </para>
+
+  <sect2 id="etc-profile-profile">
+    <title>/etc/profile</title>
+<screen role="root"><userinput>cat &gt; /etc/profile &lt;&lt; "EOF"
+<literal># Begin /etc/profile
+
+for script in /etc/profile.d/*.sh ; do
+        if [ -r $script ] ; then
+                . $script
+        fi
+done
+
+unset script
+
+# End /etc/profile</literal>
+EOF</userinput></screen>
+
+    <sect3 id="etc-profile.d">
+      <title>The /etc/profile.d Directory</title>
+<screen role="root"><userinput>install --directory --mode=0755 --owner=root --group=root /etc/profile.d</userinput></screen>
+    </sect3>
+
+    <sect3 id="i18n.sh">
+      <title>/etc/profile.d/i18n.sh</title>
+<screen role="root" revision="sysv"><userinput>cat &gt; /etc/profile.d/i18n.sh &lt;&lt; "EOF"
+<literal># Set up i18n variables
+. /etc/locale.conf
+export LANG</literal>
+EOF</userinput></screen>
+<screen role="root" revision="systemd"><userinput>cat &gt; /etc/profile.d/i18n.sh &lt;&lt; "EOF"
+<literal># Set up i18n variables
+for i in $(locale); do
+  unset ${i%=*}
+done
+. /etc/locale.conf
+export LANG</literal>
+EOF</userinput></screen>
+    </sect3>
+  </sect2>
+</sect1>

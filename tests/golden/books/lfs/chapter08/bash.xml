@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+  "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY % general-entities SYSTEM "../general.ent">
+  %general-entities;
+]>
+<sect1 id="ch-system-bash" role="wrap">
+  <sect1info condition="script">
+    <productname>bash</productname>
+    <productnumber>&bash-version;</productnumber>
+    <address>&bash-url;</address>
+  </sect1info>
+  <title>Bash-&bash-version;</title>
+
+  <sect2 role="package">
+    <title/>
+    <para>The Bash package contains the Bourne-Again Shell.</para>
+    <segmentedlist>
+      <segtitle>&buildtime;</segtitle>
+      <segtitle>&diskspace;</segtitle>
+      <seglistitem>
+        <seg>&bash-fin-sbu;</seg>
+        <seg>&bash-fin-du;</seg>
+      </seglistitem>
+    </segmentedlist>
+  </sect2>
+
+  <sect2 role="installation">
+    <title>Installation of Bash</title>
+<screen><userinput remap="pre">patch -Np1 -i ../&bash-fixes-patch;</userinput></screen>
+<screen><userinput remap="configure">./configure --prefix=/usr             \
+            --without-bash-malloc     \
+            --with-installed-readline \
+            --docdir=/usr/share/doc/bash-&bash-version;</userinput></screen>
+<screen><userinput remap="make">make</userinput></screen>
+<screen><userinput remap="test">chown -R tester .</userinput></screen>
+<screen><userinput remap="test">su -s /usr/bin/expect tester &lt;&lt; "EOF"
+<literal>set timeout -1
+spawn make tests
+expect eof
+lassign [wait] _ _ _ value
+exit $value</literal>
+EOF</userinput></screen>
+<screen><userinput remap="install">make install</userinput></screen>
+<screen role="nodump"><userinput>exec /usr/bin/bash --login</userinput></screen>
+  </sect2>
+</sect1>
