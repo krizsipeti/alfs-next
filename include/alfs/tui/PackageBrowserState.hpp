@@ -377,6 +377,18 @@ private:
     /// @param book_index Index of the book tab.
     /// @throws None.
     void rebuild_book_list(std::size_t book_index);
+
+    /// @brief Lists the open folder of a book tab: a Back row below the top, then its
+    ///        subfolders and packages, or the members of an opened grouped package.
+    /// @param book_index Index of the book tab; its entries were cleared.
+    /// @throws None.
+    void list_folder(std::size_t book_index);
+
+    /// @brief Lists the packages and group members of a book tab that match the search and
+    ///        the selected-only filter, each with its menu path.
+    /// @param book_index Index of the book tab; its entries were cleared.
+    /// @throws None.
+    void list_matching_packages(std::size_t book_index);
 };
 
 } // namespace alfs::tui

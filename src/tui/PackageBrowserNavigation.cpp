@@ -342,111 +342,118 @@ void PackageBrowserState::rebuild_book_list(std::size_t book_index)
     display_labels[book_index].clear();
     if (search_query.empty() && !show_selected_only)
     {
-        const PackageMenuNode *folder = &package_trees[book_index];
-        if (!navigation_stacks[book_index].empty())
-        {
-            folder = navigation_stacks[book_index].back();
-            menu_entries[book_index].push_back({nullptr, 0, false, true});
-            display_labels[book_index].emplace_back("[..] Back to parent");
-        }
-        if (folder->is_group())
-        {
-            // Inside a grouped package: one row per member.
-            const core::PackageNode &group = available_packages_[folder->group_package_index];
-            const std::vector<core::GroupMember> &members = members_of(folder->group_package_index);
-            const bool group_implied = implied_set.contains(group.node_id);
-            for (std::size_t member = 0; member < members.size(); ++member)
-            {
-                menu_entries[book_index].push_back(
-                    {nullptr, folder->group_package_index, false, false, static_cast<int>(member)});
-                const std::string marker = is_member_selected(group, members[member]) ? "[X] "
-                                           : group_implied                            ? "[DEP] "
-                                                                                      : "[ ] ";
-                display_labels[book_index].push_back(marker + members[member].label);
-            }
-        }
-        else
-        {
-            for (const PackageMenuNode &child : folder->children)
-            {
-                menu_entries[book_index].push_back({&child, 0, true, false});
-                display_labels[book_index].push_back(folder_label(child));
-            }
-            for (const std::size_t package_index : folder->package_indexes)
-            {
-                const core::PackageNode &package = available_packages_[package_index];
-                const auto group = group_nodes_.find(package_index);
-                if (group != group_nodes_.end())
-                {
-                    // Grouped packages open like folders, in book order.
-                    menu_entries[book_index].push_back(
-                        {&group->second, package_index, true, false});
-                    display_labels[book_index].push_back(
-                        implied_set.contains(package.node_id) &&
-                                package_selection(package) == SelectionState::None
-                            ? "[DEP] " + group->second.title + "  (" +
-                                  std::to_string(members_of(package_index).size()) + " pkgs)"
-                            : folder_label(group->second));
-                    continue;
-                }
-                menu_entries[book_index].push_back({nullptr, package_index, false, false});
-                display_labels[book_index].push_back(package_marker(package) +
-                                                     package_title(package));
-            }
-        }
+        list_folder(book_index);
     }
     else
     {
-        for (std::size_t package_index = 0; package_index < available_packages_.size();
-             ++package_index)
-        {
-            const core::PackageNode &package = available_packages_[package_index];
-            if (!package.buildable || package.book != book_source(book_index))
-                continue;
-            const std::vector<core::GroupMember> &members = members_of(package_index);
-            const std::string path = package_path(package);
-            const std::string display_title =
-                path.empty() ? package_title(package) : path + " / " + package_title(package);
-            const SelectionState state = package_selection(package);
-            const bool package_listed =
-                (!show_selected_only || state != SelectionState::None ||
-                 implied_set.contains(package.node_id)) &&
-                (search_query.empty() || contains_case_insensitive(package.node_id, search_query) ||
-                 contains_case_insensitive(package.name, search_query) ||
-                 std::ranges::any_of(package.menu_path, [&](const std::string &title)
-                                     { return contains_case_insensitive(title, search_query); }));
-            if (package_listed)
-            {
-                menu_entries[book_index].push_back({nullptr, package_index, false, false});
-                display_labels[book_index].push_back(package_marker(package) + display_title);
-            }
-            // Members of grouped packages are listed individually: in search
-            // results when their name matches, in the selected-only view when
-            // only some members of the group are selected.
-            for (std::size_t member = 0; member < members.size(); ++member)
-            {
-                const bool member_selected = is_member_selected(package, members[member]);
-                const bool show_member =
-                    !search_query.empty()
-                        ? contains_case_insensitive(members[member].label, search_query) &&
-                              (!show_selected_only || member_selected)
-                        : state == SelectionState::Partial && member_selected;
-                if (!show_member)
-                    continue;
-                menu_entries[book_index].push_back(
-                    {nullptr, package_index, false, false, static_cast<int>(member)});
-                display_labels[book_index].push_back(
-                    std::string(member_selected                         ? "[X] "
-                                : implied_set.contains(package.node_id) ? "[DEP] "
-                                                                        : "[ ] ") +
-                    display_title + " / " + members[member].label);
-            }
-        }
+        list_matching_packages(book_index);
     }
     if (std::cmp_greater_equal(selected_indexes[book_index], display_labels[book_index].size()))
     {
         selected_indexes[book_index] =
             std::max(0, static_cast<int>(display_labels[book_index].size()) - 1);
+    }
+}
+
+void PackageBrowserState::list_folder(std::size_t book_index)
+{
+    const PackageMenuNode *folder = &package_trees[book_index];
+    if (!navigation_stacks[book_index].empty())
+    {
+        folder = navigation_stacks[book_index].back();
+        menu_entries[book_index].push_back({nullptr, 0, false, true});
+        display_labels[book_index].emplace_back("[..] Back to parent");
+    }
+    if (folder->is_group())
+    {
+        // Inside a grouped package: one row per member.
+        const core::PackageNode &group = available_packages_[folder->group_package_index];
+        const std::vector<core::GroupMember> &members = members_of(folder->group_package_index);
+        const bool group_implied = implied_set.contains(group.node_id);
+        for (std::size_t member = 0; member < members.size(); ++member)
+        {
+            menu_entries[book_index].push_back(
+                {nullptr, folder->group_package_index, false, false, static_cast<int>(member)});
+            const std::string marker = is_member_selected(group, members[member]) ? "[X] "
+                                       : group_implied                            ? "[DEP] "
+                                                                                  : "[ ] ";
+            display_labels[book_index].push_back(marker + members[member].label);
+        }
+    }
+    else
+    {
+        for (const PackageMenuNode &child : folder->children)
+        {
+            menu_entries[book_index].push_back({&child, 0, true, false});
+            display_labels[book_index].push_back(folder_label(child));
+        }
+        for (const std::size_t package_index : folder->package_indexes)
+        {
+            const core::PackageNode &package = available_packages_[package_index];
+            const auto group = group_nodes_.find(package_index);
+            if (group != group_nodes_.end())
+            {
+                // Grouped packages open like folders, in book order.
+                menu_entries[book_index].push_back({&group->second, package_index, true, false});
+                display_labels[book_index].push_back(
+                    implied_set.contains(package.node_id) &&
+                            package_selection(package) == SelectionState::None
+                        ? "[DEP] " + group->second.title + "  (" +
+                              std::to_string(members_of(package_index).size()) + " pkgs)"
+                        : folder_label(group->second));
+                continue;
+            }
+            menu_entries[book_index].push_back({nullptr, package_index, false, false});
+            display_labels[book_index].push_back(package_marker(package) + package_title(package));
+        }
+    }
+}
+
+void PackageBrowserState::list_matching_packages(std::size_t book_index)
+{
+    for (std::size_t package_index = 0; package_index < available_packages_.size(); ++package_index)
+    {
+        const core::PackageNode &package = available_packages_[package_index];
+        if (!package.buildable || package.book != book_source(book_index))
+            continue;
+        const std::vector<core::GroupMember> &members = members_of(package_index);
+        const std::string path = package_path(package);
+        const std::string display_title =
+            path.empty() ? package_title(package) : path + " / " + package_title(package);
+        const SelectionState state = package_selection(package);
+        const bool package_listed =
+            (!show_selected_only || state != SelectionState::None ||
+             implied_set.contains(package.node_id)) &&
+            (search_query.empty() || contains_case_insensitive(package.node_id, search_query) ||
+             contains_case_insensitive(package.name, search_query) ||
+             std::ranges::any_of(package.menu_path, [&](const std::string &title)
+                                 { return contains_case_insensitive(title, search_query); }));
+        if (package_listed)
+        {
+            menu_entries[book_index].push_back({nullptr, package_index, false, false});
+            display_labels[book_index].push_back(package_marker(package) + display_title);
+        }
+        // Members of grouped packages are listed individually: in search
+        // results when their name matches, in the selected-only view when
+        // only some members of the group are selected.
+        for (std::size_t member = 0; member < members.size(); ++member)
+        {
+            const bool member_selected = is_member_selected(package, members[member]);
+            const bool show_member =
+                !search_query.empty()
+                    ? contains_case_insensitive(members[member].label, search_query) &&
+                          (!show_selected_only || member_selected)
+                    : state == SelectionState::Partial && member_selected;
+            if (!show_member)
+                continue;
+            menu_entries[book_index].push_back(
+                {nullptr, package_index, false, false, static_cast<int>(member)});
+            display_labels[book_index].push_back(std::string(member_selected ? "[X] "
+                                                             : implied_set.contains(package.node_id)
+                                                                 ? "[DEP] "
+                                                                 : "[ ] ") +
+                                                 display_title + " / " + members[member].label);
+        }
     }
 }
 
