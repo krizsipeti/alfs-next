@@ -158,6 +158,136 @@ std::optional<std::filesystem::path> resolve_in_rootfs(const std::filesystem::pa
     return result;
 }
 
+/// @brief Creates the private staging directory of an export next to its output.
+///
+/// @param output_file Destination archive; the directory is created beside it.
+/// @return Path of the new directory (`.alfs-output-XXXXXX`).
+/// @throws std::runtime_error If the directory cannot be created.
+std::filesystem::path create_staging_directory(const std::filesystem::path &output_file)
+{
+    // A unique private directory: a stale one left by an earlier run with the
+    // same PID (common in containers) no longer blocks the export.
+    std::string staging_template = (output_file.parent_path() / ".alfs-output-XXXXXX").string();
+    if (::mkdtemp(staging_template.data()) == nullptr)
+        throw std::runtime_error("Unable to create temporary output directory: " +
+                                 core::errno_text(errno));
+    return staging_template;
+}
+
+/// @brief Writes the archive's `ALFS-BUILD.json` into the staging directory.
+///
+/// @param plan Build plan whose schema, distribution, profile, architecture, and book
+///        revisions are recorded, with the tool version.
+/// @param staging_dir Private staging directory; removed when the file cannot be written.
+/// @return Path of the written metadata file.
+/// @throws std::runtime_error If the file cannot be created or written.
+std::filesystem::path write_build_metadata(const core::BuildPlan &plan,
+                                           const std::filesystem::path &staging_dir)
+{
+    namespace fs = std::filesystem;
+    const fs::path metadata_path = staging_dir / "ALFS-BUILD.json";
+    const nlohmann::json metadata = {{"schema_version", plan.schema_version},
+                                     {"tool_version", std::string(core::tool_version())},
+                                     {"distribution", plan.distro_name},
+                                     {"profile", plan.profile},
+                                     {"target_arch", plan.target_arch},
+                                     {"book_revisions", plan.book_revisions}};
+    std::ofstream metadata_file(metadata_path);
+    if (!metadata_file)
+    {
+        fs::remove_all(staging_dir);
+        throw std::runtime_error("Unable to create build metadata for the artifact.");
+    }
+    // Not dump() inline: see core::json_text.
+    metadata_file << core::json_text(metadata, 2) << '\n';
+    metadata_file.close();
+    if (!metadata_file)
+    {
+        fs::remove_all(staging_dir);
+        throw std::runtime_error("Failed while writing build metadata for the artifact.");
+    }
+    return metadata_path;
+}
+
+/// @brief Writes the rootfs and its metadata file into a zstd-compressed tar archive.
+///
+/// @details `/sources`, the lock file of older versions, and the overlay
+/// layers are left out.
+///
+/// @param rootfs Target root filesystem to package.
+/// @param temporary_file Archive to write, in the staging directory.
+/// @param metadata_path `ALFS-BUILD.json` added at the top of the archive.
+/// @param ownership Owners recorded by the rootless ownership map, by in-root path.
+/// @param account_names User and group names from the target's passwd and group files.
+/// @throws std::runtime_error If the archive cannot be written.
+void write_rootfs_archive(const std::filesystem::path &rootfs,
+                          const std::filesystem::path &temporary_file,
+                          const std::filesystem::path &metadata_path,
+                          const std::map<std::string, ArchiveOwnership> &ownership,
+                          const ArchiveAccountNames &account_names)
+{
+    // Owners come from the rootless ownership map (0:0 otherwise),
+    // names from the target's own passwd and group files.
+    const auto owner_of = [&](const std::string &path)
+    {
+        ArchiveEntryOwner owner;
+        if (const auto recorded = ownership.find(path); recorded != ownership.end())
+        {
+            owner.uid = recorded->second.uid;
+            owner.gid = recorded->second.gid;
+        }
+        if (const auto user = account_names.users.find(owner.uid);
+            user != account_names.users.end())
+            owner.uname = user->second;
+        if (const auto group = account_names.groups.find(owner.gid);
+            group != account_names.groups.end())
+            owner.gname = group->second;
+        return owner;
+    };
+    const auto excluded = [](const std::string &path)
+    {
+        return path == "/sources" || path == "/var/lib/alfs/lock" ||
+               path == "/var/lib/alfs/overlay";
+    };
+    TarWriter writer(temporary_file, ArchiveCompression::Zstd);
+    writer.add_tree(rootfs, ".", excluded, owner_of);
+    writer.add_path(metadata_path, "ALFS-BUILD.json", ArchiveEntryOwner{});
+    writer.close();
+}
+
+/// @brief Moves a finished archive to its destination and removes the staging directory.
+///
+/// @param staging_dir Private staging directory; also removed when the archive is refused or
+///        cannot be moved.
+/// @param temporary_file Finished archive in the staging directory.
+/// @param output_file Destination archive.
+/// @throws std::runtime_error If the archive is missing or empty, cannot be renamed, or the
+///         staging directory cannot be removed afterwards.
+void move_archive_into_place(const std::filesystem::path &staging_dir,
+                             const std::filesystem::path &temporary_file,
+                             const std::filesystem::path &output_file)
+{
+    namespace fs = std::filesystem;
+    if (!fs::is_regular_file(temporary_file) || fs::file_size(temporary_file) == 0)
+    {
+        std::error_code ec;
+        fs::remove_all(staging_dir, ec);
+        throw std::runtime_error("Root filesystem archive was not created correctly.");
+    }
+    std::error_code ec;
+    fs::rename(temporary_file, output_file, ec);
+    if (ec)
+    {
+        std::error_code cleanup_error;
+        fs::remove_all(staging_dir, cleanup_error);
+        throw std::runtime_error("Unable to move completed archive into place: " + ec.message());
+    }
+    fs::remove_all(staging_dir, ec);
+    if (ec)
+        throw std::runtime_error("Archive was created, but temporary output cleanup failed: " +
+                                 ec.message());
+}
+
 } // namespace
 
 namespace detail
@@ -332,65 +462,12 @@ void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &roo
         load_rootfs_ownership(ownership_log, rootfs);
     const ArchiveAccountNames account_names = load_archive_account_names(rootfs);
 
-    // A unique private directory: a stale one left by an earlier run with the
-    // same PID (common in containers) no longer blocks the export.
-    std::string staging_template = (output_file.parent_path() / ".alfs-output-XXXXXX").string();
-    if (::mkdtemp(staging_template.data()) == nullptr)
-        throw std::runtime_error("Unable to create temporary output directory: " +
-                                 core::errno_text(errno));
-    const fs::path staging_dir = staging_template;
-    const fs::path metadata_path = staging_dir / "ALFS-BUILD.json";
-    const nlohmann::json metadata = {{"schema_version", plan.schema_version},
-                                     {"tool_version", std::string(core::tool_version())},
-                                     {"distribution", plan.distro_name},
-                                     {"profile", plan.profile},
-                                     {"target_arch", plan.target_arch},
-                                     {"book_revisions", plan.book_revisions}};
-    std::ofstream metadata_file(metadata_path);
-    if (!metadata_file)
-    {
-        fs::remove_all(staging_dir);
-        throw std::runtime_error("Unable to create build metadata for the artifact.");
-    }
-    // Not dump() inline: see core::json_text.
-    metadata_file << core::json_text(metadata, 2) << '\n';
-    metadata_file.close();
-    if (!metadata_file)
-    {
-        fs::remove_all(staging_dir);
-        throw std::runtime_error("Failed while writing build metadata for the artifact.");
-    }
-
+    const fs::path staging_dir = create_staging_directory(output_file);
+    const fs::path metadata_path = write_build_metadata(plan, staging_dir);
     const fs::path temporary_file = staging_dir / "rootfs.tar.zst";
     try
     {
-        // Owners come from the rootless ownership map (0:0 otherwise),
-        // names from the target's own passwd and group files.
-        const auto owner_of = [&](const std::string &path)
-        {
-            ArchiveEntryOwner owner;
-            if (const auto recorded = ownership.find(path); recorded != ownership.end())
-            {
-                owner.uid = recorded->second.uid;
-                owner.gid = recorded->second.gid;
-            }
-            if (const auto user = account_names.users.find(owner.uid);
-                user != account_names.users.end())
-                owner.uname = user->second;
-            if (const auto group = account_names.groups.find(owner.gid);
-                group != account_names.groups.end())
-                owner.gname = group->second;
-            return owner;
-        };
-        const auto excluded = [](const std::string &path)
-        {
-            return path == "/sources" || path == "/var/lib/alfs/lock" ||
-                   path == "/var/lib/alfs/overlay";
-        };
-        TarWriter writer(temporary_file, ArchiveCompression::Zstd);
-        writer.add_tree(rootfs, ".", excluded, owner_of);
-        writer.add_path(metadata_path, "ALFS-BUILD.json", ArchiveEntryOwner{});
-        writer.close();
+        write_rootfs_archive(rootfs, temporary_file, metadata_path, ownership, account_names);
     }
     catch (...)
     {
@@ -398,24 +475,7 @@ void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &roo
         fs::remove_all(staging_dir, cleanup_error);
         throw;
     }
-    if (!fs::is_regular_file(temporary_file) || fs::file_size(temporary_file) == 0)
-    {
-        std::error_code ec;
-        fs::remove_all(staging_dir, ec);
-        throw std::runtime_error("Root filesystem archive was not created correctly.");
-    }
-    std::error_code ec;
-    fs::rename(temporary_file, output_file, ec);
-    if (ec)
-    {
-        std::error_code cleanup_error;
-        fs::remove_all(staging_dir, cleanup_error);
-        throw std::runtime_error("Unable to move completed archive into place: " + ec.message());
-    }
-    fs::remove_all(staging_dir, ec);
-    if (ec)
-        throw std::runtime_error("Archive was created, but temporary output cleanup failed: " +
-                                 ec.message());
+    move_archive_into_place(staging_dir, temporary_file, output_file);
 }
 } // namespace detail
 
