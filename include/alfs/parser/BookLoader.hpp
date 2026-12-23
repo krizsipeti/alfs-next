@@ -101,13 +101,24 @@ public:
 
     /// @brief Loads custom package recipes from a TOML file into BookSource::Custom PackageNodes.
     ///
+    /// @details The recipes are read with core::read_custom_recipes(). A tracked recipe
+    /// (with `[package.source]`) gets its version and its source file, ahead of the
+    /// recipe's own artifacts, from the release that `custom-update` recorded in the lock
+    /// file beside @p toml_path (core::custom_lock_path()); `plan` never looks upstream.
+    ///
     /// @param toml_path Path to the custom packages TOML file; returns empty vector if path is
     /// empty.
+    /// @param unlocked Null to refuse a tracked recipe without a usable release (for `plan`,
+    ///        which builds what it loads); otherwise receives one message per such recipe
+    ///        (and for an unreadable lock), whose node is loaded without the release: its
+    ///        pinned version or none, and only the recipe's own artifacts (for the menu).
     /// @return Vector of parsed custom PackageNode definitions.
     /// @throws std::runtime_error If the file does not exist when specified, cannot be parsed, or
-    /// has invalid fields.
+    /// has invalid fields, or, with @p unlocked null, the lock is invalid or has no release for
+    /// a tracked recipe or one resolved for other source settings.
     [[nodiscard]] static std::vector<core::PackageNode>
-    load_custom_packages(const std::filesystem::path &toml_path);
+    load_custom_packages(const std::filesystem::path &toml_path,
+                         std::vector<std::string> *unlocked = nullptr);
 
 private:
     std::unique_ptr<const BookPolicy> policy_;

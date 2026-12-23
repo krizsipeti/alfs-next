@@ -154,6 +154,11 @@ inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
 /// @throws None.
 [[nodiscard]] const CommandSpec &remove_command_spec();
 
+/// @brief Describes `alfs-builder custom-update`.
+/// @return Static description; common options: packages (positional), check.
+/// @throws None.
+[[nodiscard]] const CommandSpec &custom_update_command_spec();
+
 /// @brief Lists the subcommands described by a `CommandSpec`, in menu order.
 /// @return Pointers to the static descriptions; never null.
 /// @throws None.

@@ -315,7 +315,7 @@ std::vector<core::PackageNode> load_base_book(const core::DistroConfig &config,
 std::vector<core::PackageNode>
 load_configured_packages(const core::DistroConfig &config,
                          const core::PlaceholderRules &placeholder_rules,
-                         std::vector<std::string> *warnings)
+                         std::vector<std::string> *warnings, CustomLocks custom_locks)
 {
     parser::BookFetcher::validate_repositories(config);
     std::vector<core::PackageNode> packages = load_base_book(config, placeholder_rules, warnings);
@@ -328,8 +328,17 @@ load_configured_packages(const core::DistroConfig &config,
     }
     if (!config.custom_file.empty())
     {
-        auto custom_packages = parser::BookLoader::load_custom_packages(config.custom_file);
+        std::vector<std::string> unlocked;
+        auto custom_packages = parser::BookLoader::load_custom_packages(
+            config.custom_file, custom_locks == CustomLocks::Optional ? &unlocked : nullptr);
         packages.insert(packages.end(), custom_packages.begin(), custom_packages.end());
+        for (const std::string &warning : unlocked)
+        {
+            if (warnings != nullptr)
+                warnings->push_back(warning);
+            else
+                std::cerr << "[WARN] " << warning << "\n";
+        }
     }
     return packages;
 }

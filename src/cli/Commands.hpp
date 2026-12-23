@@ -139,6 +139,12 @@ struct Command
 /// @return The registered subcommand.
 [[nodiscard]] Command register_prefetch_command(CLI::App &app);
 
+/// @brief Registers `custom-update`: look up and lock the upstream releases of tracked
+///        custom packages.
+/// @param app Root CLI application.
+/// @return The registered subcommand.
+[[nodiscard]] Command register_custom_update_command(CLI::App &app);
+
 /// @brief Registers `image`: create a bootable disk image from a rootfs.
 /// @param app Root CLI application.
 /// @return The registered subcommand.

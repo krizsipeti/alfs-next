@@ -294,6 +294,19 @@ add_executable(test_blfs_overlay test_blfs_overlay.cpp)
 target_link_libraries(test_blfs_overlay PRIVATE alfs_runner)
 add_test(NAME BlfsOverlayTest COMMAND test_blfs_overlay)
 
+add_executable(test_upstream_version test_upstream_version.cpp)
+target_link_libraries(test_upstream_version PRIVATE alfs_core)
+add_test(NAME UpstreamVersionTest COMMAND test_upstream_version)
+
+add_executable(test_custom_packages test_custom_packages.cpp)
+target_link_libraries(test_custom_packages PRIVATE alfs_runner)
+add_test(NAME CustomPackagesTest COMMAND test_custom_packages)
+
+add_executable(test_upstream_releases test_upstream_releases.cpp)
+target_link_libraries(test_upstream_releases PRIVATE alfs_runner)
+target_compile_definitions(test_upstream_releases PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
+add_test(NAME UpstreamReleasesTest COMMAND test_upstream_releases)
+
 add_executable(test_plan_golden test_plan_golden.cpp)
 target_link_libraries(test_plan_golden PRIVATE alfs_core)
 target_compile_definitions(test_plan_golden PRIVATE

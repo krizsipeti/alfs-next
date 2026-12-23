@@ -440,7 +440,10 @@ To add custom packages alongside book packages, set `[books].custom_file` in
 `distro.toml` to a TOML file containing `[[package]]` entries (`id`, `commands`,
 and optional `name`, `version`, `context`, `menu_path`, `required`,
 `recommended`, `optional`, and `[[package.artifacts]]`), which are loaded as
-`custom:<id>`.
+`custom:<id>`. A recipe with a `[package.source]` table follows the releases of
+a GitHub or Git repository, a download page, or a SourceForge project:
+`custom-update` locks the newest one with its SHA-256, and `plan` builds the
+locked release (see [Custom packages](custom-packages.md)).
 
 ## Extra BLFS pages (overlay)
 

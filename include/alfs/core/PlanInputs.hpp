@@ -17,7 +17,8 @@ namespace alfs::core
 ///
 /// @details SHA-256 of `DistroConfig::to_toml()` with the `[image]` settings
 /// reset to their defaults (they never change a plan), followed by the
-/// content of `[books].custom_file` when that file exists.
+/// content of `[books].custom_file` and of its lock (core::custom_lock_path()) when
+/// those files exist.
 ///
 /// @param config Configuration `plan` reads.
 /// @return Lowercase hexadecimal SHA-256 digest.

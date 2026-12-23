@@ -111,6 +111,17 @@ void require_kernel_lock(const core::DistroConfig &config);
 load_base_book(const core::DistroConfig &config, const core::PlaceholderRules &placeholder_rules,
                std::vector<std::string> *warnings = nullptr);
 
+/// @brief How load_configured_packages() treats a tracked custom package without a locked
+///        release (`custom-update` not run since its `[package.source]` was added or changed).
+enum class CustomLocks : std::uint8_t
+{
+    /// @brief Refuse it: `plan` and `add` build what they load.
+    Required,
+    /// @brief Load it without its upstream source and warn: the menu and `installed` only
+    ///        show it.
+    Optional
+};
+
 /// @brief Loads the profile's base book, the other configured books and the custom package file.
 ///
 /// @details Book placeholders are filled with the `[replaceables]` values
@@ -121,12 +132,14 @@ load_base_book(const core::DistroConfig &config, const core::PlaceholderRules &p
 /// @param placeholder_rules Aliases and defaults of book placeholders.
 /// @param warnings Receives the loaders' warnings (such as replaced BLFS pages);
 ///        nullptr prints them to standard error.
+/// @param custom_locks Whether a tracked custom package needs its locked release.
 /// @return Parsed package nodes from every configured source.
-/// @throws std::runtime_error If a repository or book XML file is invalid.
-[[nodiscard]] std::vector<core::PackageNode>
-load_configured_packages(const core::DistroConfig &config,
-                         const core::PlaceholderRules &placeholder_rules,
-                         std::vector<std::string> *warnings = nullptr);
+/// @throws std::runtime_error If a repository, book XML file, or the custom packages file is
+///         invalid, or, with CustomLocks::Required, a tracked custom package has no usable
+///         locked release.
+[[nodiscard]] std::vector<core::PackageNode> load_configured_packages(
+    const core::DistroConfig &config, const core::PlaceholderRules &placeholder_rules,
+    std::vector<std::string> *warnings = nullptr, CustomLocks custom_locks = CustomLocks::Required);
 
 /// @brief Resolves the configured selection into a build plan.
 ///

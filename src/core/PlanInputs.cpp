@@ -1,5 +1,6 @@
 #include "alfs/core/PlanInputs.hpp"
 
+#include "alfs/core/CustomRecipe.hpp"
 #include "alfs/core/KernelVersion.hpp"
 #include "alfs/core/Paths.hpp"
 
@@ -220,6 +221,12 @@ std::string plan_config_hash(const DistroConfig &config)
     if (!config.custom_file.empty())
     {
         text += "\n# custom_file\n" + read_file(config.custom_file);
+        // A new release from `custom-update` changes the plan without a change of the recipes.
+        // Without a lock the text stays as before, so existing plans keep their hash.
+        const std::filesystem::path lock = custom_lock_path(config.custom_file);
+        std::error_code missing;
+        if (std::filesystem::is_regular_file(lock, missing))
+            text += "\n# custom_lock\n" + read_file(lock);
     }
     for (const std::string &overlay : config.blfs_overlay)
         text += overlay_text(overlay);

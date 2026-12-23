@@ -34,7 +34,9 @@ int run_menu(const MenuOptions &options)
     }
     const core::PlaceholderRules placeholder_rules =
         load_placeholder_rules(core::locate_rules_file(kDefaultRulesPath));
-    const auto packages = load_configured_packages(config, placeholder_rules);
+    // Tracked custom packages without a locked release are shown; `plan` refuses them.
+    const auto packages =
+        load_configured_packages(config, placeholder_rules, nullptr, CustomLocks::Optional);
     const tui::ConfigMenu::BaseBookLoader load_base =
         [&placeholder_rules](const core::DistroConfig &probe)
     {
@@ -45,7 +47,8 @@ int run_menu(const MenuOptions &options)
     {
         // Not printed: the menu owns the terminal while it reloads.
         std::vector<std::string> ignored_warnings;
-        return load_configured_packages(probe, placeholder_rules, &ignored_warnings);
+        return load_configured_packages(probe, placeholder_rules, &ignored_warnings,
+                                        CustomLocks::Optional);
     };
     if (tui::ConfigMenu::run(config, packages, placeholder_rules, load_base, options.config_path,
                              load_all))

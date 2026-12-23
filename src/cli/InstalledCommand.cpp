@@ -113,7 +113,9 @@ std::vector<core::PackageNode> load_version_source(const InstalledOptions &optio
         return nodes;
     }
     const core::DistroConfig config = load_distro_config(options.config_path);
-    nodes = load_configured_packages(config, load_placeholder_rules(options.rules_path));
+    // Only versions are compared: a tracked custom package without a lock has none yet.
+    nodes = load_configured_packages(config, load_placeholder_rules(options.rules_path), nullptr,
+                                     CustomLocks::Optional);
     if (options.selected_only)
     {
         const core::BuildPlan plan = resolve_plan(nodes, config, options.rules_path, {});

@@ -1,184 +1,131 @@
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildStep.hpp"
+#include "alfs/core/CustomLock.hpp"
+#include "alfs/core/CustomRecipe.hpp"
+#include "alfs/core/CustomSource.hpp"
 #include "alfs/core/SourceArtifact.hpp"
-#include "alfs/parser/BookArtifactHelpers.hpp"
 #include "alfs/parser/BookLoader.hpp"
-#include "alfs/parser/BootstrapSetup.hpp"
-#include "alfs/parser/CommandMarkup.hpp"
-#include "alfs/parser/DocBookXml.hpp"
-#include "alfs/parser/EntityResolver.hpp"
 
-#include <pugixml.hpp>
-#include <toml++/toml.hpp>
-
-#include <algorithm>
-#include <array>
-#include <cctype>
-#include <charconv>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <optional>
-#include <regex>
-#include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string>
-#include <string_view>
-#include <system_error>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
-#include <fnmatch.h>
-
-#include "BookLoaderDetail.hpp"
-
 namespace alfs::parser
 {
-using namespace alfs::core;
-
-using namespace detail;
 
 namespace
 {
-/// @brief Reads the strings of a TOML array; other elements are skipped.
-/// @param tbl Table holding the array.
-/// @param key Name of the array.
-/// @return The strings in order; empty when the key is missing or not an array.
-/// @throws std::bad_alloc If the list cannot grow.
-std::vector<std::string> read_string_array(const toml::table &tbl, std::string_view key)
+/// @brief Tells why the lock has no usable release for a tracked recipe.
+/// @param recipe Recipe with a source table.
+/// @param lock Releases of the lock file.
+/// @param lock_path Lock file, for messages.
+/// @return The reason, naming the `custom-update` run that fixes it, or empty when the lock
+///         has a release resolved for the recipe's current source settings.
+/// @throws std::bad_alloc If memory runs out.
+std::string locked_release_problem(const core::CustomRecipe &recipe, const core::CustomLock &lock,
+                                   const std::filesystem::path &lock_path)
 {
-    std::vector<std::string> out;
-    if (const toml::array *arr = tbl[key].as_array())
-    {
-        for (const toml::node &elem : *arr)
-        {
-            if (const auto s = elem.value<std::string>())
-                out.push_back(*s);
-        }
-    }
-    return out;
+    const auto entry = lock.find(recipe.id);
+    if (entry == lock.end())
+        return "Custom package '" + recipe.id + "' follows an upstream " +
+               std::string(core::custom_source_type_name(core::tracked_source(recipe).type)) +
+               " source, but " + lock_path.string() +
+               " has no release for it; run `alfs-builder custom-update " + recipe.id + "`";
+    if (entry->second.source_key !=
+        core::custom_source_key(core::tracked_source(recipe), recipe.version))
+        return "The [package.source] of custom package '" + recipe.id + "' changed since " +
+               lock_path.string() + " was written; run `alfs-builder custom-update " + recipe.id +
+               "`";
+    return {};
 }
 
-/// @brief Adds the `artifacts` tables of a custom package to its node; other elements are
-/// skipped.
-/// @param tbl The package's `[[package]]` table.
-/// @param node Node that receives the artifacts.
-/// @throws std::bad_alloc If the artifact list cannot grow.
-void add_custom_artifacts(const toml::table &tbl, core::PackageNode &node)
+/// @brief Reads the lock of a custom packages file.
+/// @param lock_path Lock file.
+/// @param unlocked Receives the error instead of an exception when not null.
+/// @return The releases; empty when the file is missing or, with @p unlocked, unreadable.
+/// @throws std::runtime_error If the lock is invalid and @p unlocked is null.
+core::CustomLock read_lock(const std::filesystem::path &lock_path,
+                           std::vector<std::string> *unlocked)
 {
-    if (const toml::array *arts = tbl["artifacts"].as_array())
+    if (unlocked == nullptr)
+        return core::read_custom_lock(lock_path);
+    try
     {
-        for (const toml::node &art_node : *arts)
-        {
-            const toml::table *art_tbl = art_node.as_table();
-            if (!art_tbl)
-                continue;
-            core::SourceArtifact art;
-            art.url = (*art_tbl)["url"].value_or(std::string{});
-            art.filename = (*art_tbl)["filename"].value_or(std::string{});
-            art.hash_algo = (*art_tbl)["hash_algo"].value_or(std::string{});
-            art.checksum = (*art_tbl)["checksum"].value_or(std::string{});
-            art.is_patch = (*art_tbl)["is_patch"].value_or(false);
-            node.artifacts.push_back(std::move(art));
-        }
+        return core::read_custom_lock(lock_path);
+    }
+    catch (const std::runtime_error &error)
+    {
+        unlocked->emplace_back(error.what());
+        return {};
     }
 }
 
-/// @brief Reads one `[[package]]` entry of a custom packages file into a node.
-/// @param item The entry.
-/// @param toml_path Custom packages file, for messages.
-/// @return The `custom:<id>` node with one build step running the entry's commands.
-/// @throws std::runtime_error If the entry is not a table, lacks its id or commands, or names
-///         an unknown context.
-core::PackageNode read_custom_package(const toml::node &item,
-                                      const std::filesystem::path &toml_path)
+/// @brief Turns a custom package recipe into its plan node.
+/// @param recipe Recipe from the custom packages file.
+/// @return The `custom:<id>` node with one build step running the recipe's commands.
+/// @throws std::bad_alloc If memory runs out.
+core::PackageNode make_custom_node(const core::CustomRecipe &recipe)
 {
-    const toml::table *tbl = item.as_table();
-    if (!tbl)
-        throw std::runtime_error("Invalid [[package]] entry in " + toml_path.string());
-
-    const auto id = (*tbl)["id"].value<std::string>();
-    if (!id || id->empty())
-        throw std::runtime_error("Custom [[package]] entry missing required 'id' in " +
-                                 toml_path.string());
-
-    const std::vector<std::string> commands = read_string_array(*tbl, "commands");
-    if (commands.empty())
-        throw std::runtime_error("Custom package '" + *id +
-                                 "' missing required non-empty 'commands' array");
-
     core::PackageNode node;
-    node.xml_id = *id;
-    node.node_id = "custom:" + *id;
+    node.xml_id = recipe.id;
+    node.node_id = "custom:" + recipe.id;
     node.book = core::BookSource::Custom;
     node.buildable = true;
     node.auto_schedule = false;
-    node.name = (*tbl)["name"].value_or(*id);
-    node.version = (*tbl)["version"].value_or(std::string{});
-
-    const std::string ctx_str = (*tbl)["context"].value_or(std::string("chroot_root"));
-    if (ctx_str == "chroot_root")
-        node.context = core::ExecContext::ChrootRoot;
-    else if (ctx_str == "chroot_unprivileged")
-        node.context = core::ExecContext::ChrootUnprivileged;
-    else if (ctx_str == "host_cross_user")
-        node.context = core::ExecContext::HostCrossUser;
-    else
-        throw std::runtime_error("Invalid context '" + ctx_str + "' for custom package '" + *id +
-                                 "'");
-
-    node.menu_path = read_string_array(*tbl, "menu_path");
-    if (node.menu_path.empty())
-        node.menu_path = {"Custom"};
-
-    node.dependencies.required = read_string_array(*tbl, "required");
-    node.dependencies.recommended = read_string_array(*tbl, "recommended");
-    node.dependencies.optional = read_string_array(*tbl, "optional");
-    node.dependencies.runtime_required = read_string_array(*tbl, "runtime");
-    node.estimated_sbu = (*tbl)["estimated_sbu"].value_or(0.0);
-    node.estimated_disk_mb = (*tbl)["estimated_disk_mb"].value_or(0.0);
-    add_custom_artifacts(*tbl, node);
+    node.name = recipe.name;
+    node.version = recipe.version;
+    node.context = recipe.context;
+    node.menu_path = recipe.menu_path;
+    node.dependencies.required = recipe.required;
+    node.dependencies.recommended = recipe.recommended;
+    node.dependencies.optional = recipe.optional;
+    node.dependencies.runtime_required = recipe.runtime;
+    node.estimated_sbu = recipe.estimated_sbu;
+    node.estimated_disk_mb = recipe.estimated_disk_mb;
+    node.artifacts = recipe.artifacts;
 
     core::BuildStep step;
     step.role = core::CommandRole::Build;
-    step.commands = commands;
+    step.commands = recipe.commands;
     node.steps.push_back(std::move(step));
     return node;
 }
 } // namespace
 
 std::vector<core::PackageNode>
-BookLoader::load_custom_packages(const std::filesystem::path &toml_path)
+BookLoader::load_custom_packages(const std::filesystem::path &toml_path,
+                                 std::vector<std::string> *unlocked)
 {
     std::vector<core::PackageNode> nodes;
-    if (toml_path.empty())
-        return nodes;
-    if (!std::filesystem::exists(toml_path))
-        throw std::runtime_error("Custom packages file not found: " + toml_path.string());
-
-    toml::table root;
-    try
+    const std::vector<core::CustomRecipe> recipes = core::read_custom_recipes(toml_path);
+    std::optional<core::CustomLock> lock;
+    const std::filesystem::path lock_path = core::custom_lock_path(toml_path);
+    for (const core::CustomRecipe &recipe : recipes)
     {
-        root = toml::parse_file(toml_path.string());
+        core::PackageNode node = make_custom_node(recipe);
+        if (recipe.source)
+        {
+            // Only a file with tracked packages needs its lock.
+            if (!lock)
+                lock = read_lock(lock_path, unlocked);
+            const std::string problem = locked_release_problem(recipe, *lock, lock_path);
+            if (problem.empty())
+            {
+                const core::CustomRelease &release = lock->at(recipe.id);
+                node.version = release.version;
+                node.artifacts.insert(node.artifacts.begin(),
+                                      core::custom_release_artifact(release));
+            }
+            else if (unlocked != nullptr)
+                unlocked->push_back(problem);
+            else
+                throw std::runtime_error(problem);
+        }
+        nodes.push_back(std::move(node));
     }
-    catch (const toml::parse_error &err)
-    {
-        throw std::runtime_error("Failed to parse custom packages TOML '" + toml_path.string() +
-                                 "': " + std::string(err.description()));
-    }
-
-    const toml::array *packages = root["package"].as_array();
-    if (!packages)
-        return nodes;
-
-    for (const toml::node &item : *packages)
-    {
-        nodes.push_back(read_custom_package(item, toml_path));
-    }
-
     return nodes;
 }
 

@@ -241,9 +241,14 @@ add_library(alfs_core STATIC
     src/core/CommandSpec.cpp
     src/core/CommandCatalog.cpp
     src/core/PackageCommandCatalog.cpp
+    src/core/CustomCommandCatalog.cpp
     src/core/PlanInputs.cpp
     src/core/Accounts.cpp
     src/core/KernelVersion.cpp
+    src/core/UpstreamVersion.cpp
+    src/core/CustomSource.cpp
+    src/core/CustomRecipe.cpp
+    src/core/CustomLock.cpp
     src/core/KernelOptions.cpp
     src/core/CpuPreset.cpp
     ${ALFS_VERSION_SOURCE}
@@ -386,6 +391,8 @@ add_library(alfs_runner STATIC
     src/runner/ExecutorTarget.cpp
     src/runner/AccountSetup.cpp
     src/runner/KernelRelease.cpp
+    src/runner/UpstreamProviders.cpp
+    src/runner/UpstreamReleases.cpp
 )
 target_link_libraries(alfs_runner
     PUBLIC
@@ -483,6 +490,7 @@ add_executable(alfs-builder
     src/cli/CheckCommand.cpp
     src/cli/CommandSupport.cpp
     src/cli/Commands.cpp
+    src/cli/CustomUpdateCommand.cpp
     src/cli/DoctorCommand.cpp
     src/cli/FetchCommand.cpp
     src/cli/FilesCommand.cpp
