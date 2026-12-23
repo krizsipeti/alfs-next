@@ -448,6 +448,49 @@ void test_details()
             "the preferred architecture is named");
 }
 
+/// @brief Checks the kernel line of the details: the preset's `kernel_cpu`, the 32-bit
+///        default without one, and an x86_64 kernel that keeps its processor settings.
+/// @throws std::runtime_error If a check fails.
+void test_kernel_cpu_details()
+{
+    const MenuCpuPresets presets = alfs::tui::load_menu_cpu_presets({});
+    const core::CpuPreset *northwood = require_preset(presets, "intel-pentium4-northwood");
+    CpuDetailContext context = lfs_context({});
+    std::vector<CpuDetailLine> lines = alfs::tui::cpu_preset_details(northwood, false, context);
+    const CpuDetailLine *kernel = find_line(lines, "Kernel CPU");
+    require(kernel != nullptr && kernel->text == "MPENTIUM4" &&
+                kernel->tone == CpuDetailTone::Normal,
+            "a 32-bit CPU names the processor family of its kernel");
+    require(find_line(lines, "GCC flags") < kernel && kernel < find_line(lines, "Optimization"),
+            "the kernel line follows the compiler flags");
+
+    core::CpuPreset plain = *northwood;
+    plain.kernel_cpu.clear();
+    lines = alfs::tui::cpu_preset_details(&plain, false, context);
+    require(find_line(lines, "Kernel CPU")->text == "M686 (default for i686)",
+            "a preset without kernel_cpu gets the default of its architecture");
+
+    const core::CpuPreset *haswell = require_preset(presets, "intel-haswell");
+    lines = alfs::tui::cpu_preset_details(haswell, false, context);
+    kernel = find_line(lines, "Kernel CPU");
+    require(kernel->text == "unchanged (x86_64 kernel); MPENTIUMM for a 32-bit kernel" &&
+                kernel->tone == CpuDetailTone::Dim,
+            "an x86_64 kernel keeps its processor settings: " + kernel->text);
+    context.target_arch = "i686";
+    lines = alfs::tui::cpu_preset_details(haswell, false, context);
+    require(find_line(lines, "Kernel CPU")->text == "MPENTIUMM",
+            "the same CPU names its family for an i686 kernel");
+
+    context.target_arch = "i586";
+    lines = alfs::tui::cpu_preset_details(nullptr, false, context);
+    require(find_line(lines, "Kernel CPU")->text == "M586TSC (default for i586)",
+            "the generic processor gets the default of the architecture");
+    context.target_arch = "x86_64";
+    lines = alfs::tui::cpu_preset_details(nullptr, false, context);
+    require(find_line(lines, "Kernel CPU")->text == "unchanged (x86_64 kernel)",
+            "the generic processor leaves an x86_64 kernel unchanged");
+}
+
 /// @brief Checks the host processor check of the details.
 /// @throws std::runtime_error If a check fails.
 void test_host_check_details()
@@ -616,6 +659,7 @@ int main(int argc, char **argv)
     cases.run("user_presets", test_user_presets);
     cases.run("filter_and_highlight", test_filter_and_highlight);
     cases.run("details", test_details);
+    cases.run("kernel_cpu_details", test_kernel_cpu_details);
     cases.run("host_check_details", test_host_check_details);
     cases.run("optimization_details", test_optimization_details);
     cases.run("user_preset_details", test_user_preset_details);

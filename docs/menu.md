@@ -295,8 +295,12 @@ The details of the highlighted preset show its ID, vendor, family, and year;
 the architectures it runs, the preferred one first, and what happens to the
 Target architecture row (`stays x86_64`, or `becomes i686 (now x86_64)` when
 the CPU does not run the current one); its GCC flags (`-march`, `-mtune`,
-extra flags) and its LLVM CPU when that differs from `-march`; the
-optimization preset of the Build & Optimization page with the `CFLAGS` and
+extra flags) and its LLVM CPU when that differs from `-march`; the processor
+family of the kernel (`Kernel CPU`: the preset's `kernel_cpu`, or `M686` and
+`M586TSC` for an i686 and i586 kernel without one; an x86_64 kernel keeps its
+settings, so the line says `unchanged` and names the preset's family for a
+32-bit kernel); the optimization preset of the Build & Optimization page with
+the `CFLAGS` and
 `RUSTFLAGS` it results in for this CPU, computed as `plan` computes them, and
 the Build page's note on them (`none` keeps the book's flags, `custom` uses its
 own, and `native` gets a warning, because saving refuses it together with a

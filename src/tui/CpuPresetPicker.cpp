@@ -1,6 +1,7 @@
 #include "alfs/tui/CpuPresetPicker.hpp"
 
 #include "alfs/core/ArchRules.hpp"
+#include "alfs/core/KernelOptions.hpp"
 #include "alfs/tui/CpuPresetChoices.hpp"
 
 #include <algorithm>
@@ -167,6 +168,34 @@ void append_arch_lines(std::vector<CpuDetailLine> &lines, const core::CpuPreset 
     if (const std::string problem = core::target_arch_problem(context.profile, arch);
         !problem.empty())
         lines.push_back({.text = "⚠ " + problem, .tone = CpuDetailTone::Warning});
+}
+
+/// @brief Appends the processor family the plan's kernel gets with a CPU.
+///
+/// @details A 32-bit x86 kernel gets the preset's `kernel_cpu`, else the architecture's
+/// default (core::kernel_cpu_family()). The plan leaves the processor family of any other
+/// kernel unchanged, so a preset's family is then named only for its 32-bit kernel.
+///
+/// @param lines Details to extend.
+/// @param cpu Highlighted preset, or nullptr for the generic processor.
+/// @param context Edited architecture.
+/// @throws None.
+void append_kernel_cpu_line(std::vector<CpuDetailLine> &lines, const core::CpuPreset *cpu,
+                            const CpuDetailContext &context)
+{
+    const std::string arch = arch_for_cpu(cpu, context.target_arch);
+    const std::string preset_family = cpu != nullptr ? cpu->kernel_cpu : std::string();
+    if (const std::string family = core::kernel_cpu_family(arch, preset_family); !family.empty())
+    {
+        lines.push_back(
+            {.label = "Kernel CPU",
+             .text = preset_family.empty() ? family + " (default for " + arch + ")" : family});
+        return;
+    }
+    std::string text = "unchanged (" + arch + " kernel)";
+    if (!preset_family.empty())
+        text += "; " + preset_family + " for a 32-bit kernel";
+    lines.push_back({.label = "Kernel CPU", .text = std::move(text), .tone = CpuDetailTone::Dim});
 }
 
 /// @brief Appends the optimization lines of a CPU's details: the preset, the CFLAGS and
@@ -521,6 +550,7 @@ std::vector<CpuDetailLine> cpu_preset_details(const core::CpuPreset *cpu, bool r
                                  "architecture, no -march flags.",
                          .tone = CpuDetailTone::Dim});
         append_arch_lines(lines, nullptr, context);
+        append_kernel_cpu_line(lines, nullptr, context);
         append_optimization_lines(lines, nullptr, context);
         return lines;
     }
@@ -533,6 +563,7 @@ std::vector<CpuDetailLine> cpu_preset_details(const core::CpuPreset *cpu, bool r
     lines.push_back({.label = "GCC flags", .text = cpu->compiler_flags()});
     if (cpu->rust_target_cpu() != cpu->march)
         lines.push_back({.label = "LLVM CPU", .text = cpu->rust_target_cpu()});
+    append_kernel_cpu_line(lines, cpu, context);
     append_optimization_lines(lines, cpu, context);
     append_isa_lines(lines, *cpu, context.host_flags);
     std::string origin = cpu->origin == core::CpuPresetOrigin::User ? "user preset" : "shipped";

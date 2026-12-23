@@ -235,10 +235,13 @@ struct CpuDetailContext
 /// @details For a preset: its name, ID, vendor, family, and year; the architectures it
 /// runs and the target architecture picking it leaves (with core::target_arch_problem()
 /// for the edited profile); its compiler flags (core::CpuPreset::compiler_flags()); the
-/// optimization preset with the resulting CFLAGS and RUSTFLAGS (menu_optimization_flags())
-/// and cpu_optimization_note(); its `isa` extensions and those this host's processor
-/// lacks (core::missing_cpu_features()); and its file. For the generic processor: the
-/// flags without a CPU and the profile check of the edited architecture.
+/// processor family of the kernel on that architecture (core::kernel_cpu_family(): the
+/// preset's `kernel_cpu`, the 32-bit default, or unchanged for another kernel, naming the
+/// preset's family for a 32-bit one); the optimization preset with the resulting CFLAGS
+/// and RUSTFLAGS (menu_optimization_flags()) and cpu_optimization_note(); its `isa`
+/// extensions and those this host's processor lacks (core::missing_cpu_features()); and
+/// its file. For the generic processor: the flags without a CPU, the kernel's family, and
+/// the profile check of the edited architecture.
 ///
 /// @param cpu Highlighted preset, or nullptr for the generic row.
 /// @param replaces_shipped Whether @p cpu replaces a shipped preset of the same ID.

@@ -4,8 +4,8 @@ A CPU preset describes a processor a system can be built for: the target
 architectures it runs and the compiler settings that suit it. Select one with
 `[distro].target_cpu` in `distro.toml`, or in the menu under Settings ->
 Profile & Books -> Target CPU, whose picker groups the presets by vendor and
-family, filters them as you type, and shows each one's flags, its extensions,
-and whether this host has them ([Target CPU picker](menu.md#target-cpu-picker)).
+family, filters them as you type, and shows each one's flags, the processor
+family of its kernel, its extensions, and whether this host has them ([Target CPU picker](menu.md#target-cpu-picker)).
 Without a target CPU, the system is built for the generic processor of
 `target_arch`, as before.
 
