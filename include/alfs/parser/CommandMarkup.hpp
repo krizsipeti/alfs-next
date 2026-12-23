@@ -112,15 +112,20 @@ struct PlaceholderValues
 /// @throws None.
 [[nodiscard]] bool installs_init_unit(std::string_view command);
 
-/// @brief Lets an account removal run again once the account is gone.
+/// @brief Lets an account removal run again once the account is gone, and in a rootless build.
 ///
 /// @details `userdel` fails for an account that does not exist, so a page
 /// that runs again on a finished system (the LFS "Cleaning up" page, after a
 /// rebuilt earlier package) would fail there. A plain `userdel [flags] <name>`
 /// becomes `if id -u <name> >/dev/null 2>&1; then userdel [flags] <name>; fi`.
-/// Anything else is returned unchanged: other commands, a `userdel` whose
-/// options take an argument (`-R <dir>` reads another root), and a command
-/// with more shell syntax than plain words.
+/// A removal of the home directory (`-r`, `--remove`) also gets `--force`
+/// unless a flag already forces it: in a rootless build every file belongs to
+/// the build user (the ownership recorder only notes the owners), so
+/// `userdel -r` would refuse the home as not owned by the account and exit
+/// with 12. Real root removes the account's own home either way. Anything
+/// else is returned unchanged: other commands, a `userdel` whose options take
+/// an argument (`-R <dir>` reads another root), and a command with more shell
+/// syntax than plain words.
 ///
 /// @param command Rendered command block.
 /// @return The guarded command, or `command` as it is.

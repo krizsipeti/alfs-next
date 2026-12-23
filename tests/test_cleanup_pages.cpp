@@ -199,9 +199,10 @@ void check_cleanup_nodes(const std::vector<PackageNode> &nodes, const std::strin
                 std::vector<std::string>{
                     "rm -rf /tmp/{*,.*}", R"(find /usr/lib /usr/libexec -name \*.la -delete)",
                     R"(find /usr -depth -name $(uname -m)-lfs-linux-gnu\* | xargs rm -rf)",
-                    "if id -u tester >/dev/null 2>&1; then userdel -r tester; fi"},
+                    "if id -u tester >/dev/null 2>&1; then userdel --force -r tester; fi"},
             "the Chapter 8 cleanup removes the tester account only while it exists, so a "
-            "cascade rebuild can run the page again");
+            "cascade rebuild can run the page again, and forced, so a rootless build "
+            "removes its home");
     require(std::ranges::none_of(system.steps, [](const alfs::core::BuildStep &step)
                                  { return step.allow_failure; }),
             "a failing cleanup command fails the page");

@@ -756,7 +756,7 @@
     },
     {
       "file": "0007-lfs-ch-system-cleanup.json",
-      "hash": "5ff0340d69f13572d2acd9f9910fef0731bde3dbcb9c96c042d6478e61398a7a",
+      "hash": "eb30f3870ba45af8f97727b761b6ea7c53557d84688c1746865fd6cf8436d2ad",
       "node": {
         "artifacts": [],
         "auto_schedule": true,
@@ -813,7 +813,7 @@
           {
             "allow_failure": false,
             "commands": [
-              "if id -u tester >/dev/null 2>&1; then userdel -r tester; fi"
+              "if id -u tester >/dev/null 2>&1; then userdel --force -r tester; fi"
             ],
             "resume_unit": "",
             "role": "build"

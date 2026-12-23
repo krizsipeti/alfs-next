@@ -245,24 +245,37 @@ void test_password_prompts()
             "a command in a here-document body does not prompt");
 }
 
-/// @brief Checks that an account removal becomes safe to run a second time.
+/// @brief Checks that an account removal becomes safe to run a second time and rootless.
 ///
 /// @details The LFS Chapter 8 cleanup page runs `userdel -r tester`; a cascade
-/// rebuild runs the page again after the account is gone.
+/// rebuild runs the page again after the account is gone, and in a rootless
+/// build the home directory belongs to the build user, so only a forced
+/// `userdel -r` removes it.
 ///
 /// @throws std::runtime_error If a check fails.
 void test_account_removal_guard()
 {
     require(guard_account_removal("userdel -r tester") ==
-                "if id -u tester >/dev/null 2>&1; then userdel -r tester; fi",
-            "the book's tester removal runs only while the account exists");
+                "if id -u tester >/dev/null 2>&1; then userdel --force -r tester; fi",
+            "the book's tester removal runs only while the account exists, forced");
     require(guard_account_removal("  userdel tester \n") ==
                 "if id -u tester >/dev/null 2>&1; then userdel tester; fi",
-            "surrounding white space is dropped from a guarded removal");
+            "surrounding white space is dropped, and a removal that keeps the home is not "
+            "forced");
     require(guard_account_removal("/usr/sbin/userdel --remove --force build_user.2") ==
                 "if id -u build_user.2 >/dev/null 2>&1; then "
                 "/usr/sbin/userdel --remove --force build_user.2; fi",
-            "a removal by path with long flags is guarded");
+            "a removal by path with long flags is guarded and not forced twice");
+    require(guard_account_removal("userdel --remove tester") ==
+                "if id -u tester >/dev/null 2>&1; then userdel --force --remove tester; fi",
+            "the long option that removes the home is forced too");
+    for (const std::string command : {"userdel -rf tester", "userdel -f -r tester"})
+        require(guard_account_removal(command) ==
+                    "if id -u tester >/dev/null 2>&1; then " + command + "; fi",
+                "a removal that is already forced is only guarded: " + command);
+    require(guard_account_removal("userdel -Z tester") ==
+                "if id -u tester >/dev/null 2>&1; then userdel -Z tester; fi",
+            "another short option is not taken for -r");
 
     for (const std::string command :
          {"userdel", "userdel -r", "userdel -R /mnt/lfs tester", "userdel --root=/mnt tester",

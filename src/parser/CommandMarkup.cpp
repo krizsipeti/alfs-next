@@ -303,6 +303,20 @@ bool is_flag_word(std::string_view word)
                                });
 }
 
+/// @brief Tells whether a flag word gives an option, alone or in a group of short options.
+///
+/// @param word Flag word (is_flag_word()), such as `-r`, `-rf`, or `--remove`.
+/// @param short_option Letter of the short option, such as `r`.
+/// @param long_option Long option, such as `--remove`.
+/// @return True when the word is the long option or a short-option group with the letter.
+/// @throws None.
+bool gives_option(std::string_view word, char short_option, std::string_view long_option)
+{
+    if (word.starts_with("--"))
+        return word == long_option;
+    return word.substr(1).find(short_option) != std::string_view::npos;
+}
+
 } // namespace
 
 /// @brief Expands a DocBook <replaceable> placeholder into a safe shell value.
@@ -478,11 +492,13 @@ bool installs_init_unit(std::string_view command)
                                });
 }
 
-/// @brief Lets an account removal run again once the account is gone.
+/// @brief Lets an account removal run again once the account is gone, and in a rootless build.
 ///
 /// @details Only a command of plain words is rewritten: any quote, operator,
 /// expansion, redirection, or second line keeps the command as the book
-/// wrote it, and so does an option with a value.
+/// wrote it, and so does an option with a value. A removal of the home
+/// directory (`-r`, `--remove`) that is not forced yet gets `--force` right
+/// after the program name.
 ///
 /// @param command Rendered command block.
 /// @return The guarded command, or `command` as it is.
@@ -496,12 +512,19 @@ std::string guard_account_removal(std::string_view command)
     if (words.size() < 2 || program_name(words.front()) != "userdel" ||
         !is_account_name(words.back()))
         return std::string(command);
+    bool removes_home = false;
+    bool forced = false;
     for (std::size_t index = 1; index + 1 < words.size(); ++index)
     {
         if (!is_flag_word(words[index]))
             return std::string(command);
+        removes_home = removes_home || gives_option(words[index], 'r', "--remove");
+        forced = forced || gives_option(words[index], 'f', "--force");
     }
-    return "if id -u " + words.back() + " >/dev/null 2>&1; then " + trimmed + "; fi";
+    std::string removal = trimmed;
+    if (removes_home && !forced)
+        removal.insert(words.front().size(), " --force");
+    return "if id -u " + words.back() + " >/dev/null 2>&1; then " + removal + "; fi";
 }
 
 /// @brief Tells whether a `<screen>` command is never part of a build.
