@@ -79,11 +79,23 @@ struct MergedEntry
 /// merged path before it is moved. While `<base>/merging` exists a merge
 /// was interrupted; merge() can simply be run again to finish it, and the
 /// journal keeps the paths of both attempts until discard().
+///
+/// The staging directory lies inside the rootfs, where build steps run as
+/// root and can put a symbolic link in place of any directory. Every
+/// operation therefore reaches it from the rootfs one name at a time
+/// without following a link (`var`, `var/lib`, `var/lib/alfs`, `overlay`,
+/// the package's directory, and inside it the layers' directories, the
+/// journal, and the marker), and checks the way from the rootfs to each
+/// layer's mount point the same way. A link that an operation would pass
+/// is refused with an error that names it (has_layers() and merge_pending()
+/// find nothing behind it instead), and a link that reset_layers() or
+/// discard() removes is removed itself, so nothing on the host is created,
+/// changed, merged, or removed through one.
 class OverlayStaging
 {
 public:
     /// @brief Describes the staging of one package (creates nothing).
-    /// @param base Staging directory (overlay_staging_directory()).
+    /// @param base Staging directory (overlay_staging_directory()), below @p rootfs.
     /// @param rootfs Target rootfs (lower layer of layer-0).
     /// @param submounts In-root mount points layered separately.
     OverlayStaging(std::filesystem::path base, std::filesystem::path rootfs,
@@ -95,24 +107,30 @@ public:
     [[nodiscard]] std::vector<OverlayMount> mounts() const;
 
     /// @brief Tells whether upper layers from an earlier run exist.
-    /// @return True when every layer's upper directory exists.
+    /// @return True when every layer's upper directory exists, reached without following a
+    ///     symbolic link; false when a link is on the way or in place of one.
     /// @throws None.
     [[nodiscard]] bool has_layers() const;
 
     /// @brief Tells whether an earlier merge was interrupted.
-    /// @return True when the merge marker exists.
+    /// @return True when the merge marker exists, of any type (merge() refuses one that is no
+    ///     regular file); false when a symbolic link is on the way to it.
     /// @throws None.
     [[nodiscard]] bool merge_pending() const;
 
     /// @brief Drops captured writes and creates empty layers.
     ///
     /// @details The merge journal is kept, so paths installed by an
-    /// interrupted earlier attempt stay attributed to the package.
-    /// @throws std::runtime_error If directories cannot be removed or created.
+    /// interrupted earlier attempt stay attributed to the package. A layer
+    /// directory that is a symbolic link is removed itself, never followed.
+    /// @throws std::runtime_error If directories cannot be removed or created, or a symbolic
+    ///     link is on the way to the staging directory or to a layer's mount point.
     void reset_layers();
 
     /// @brief Creates missing layer directories, keeping existing content.
-    /// @throws std::runtime_error If directories cannot be created.
+    /// @throws std::runtime_error If directories cannot be created, or a symbolic link is on
+    ///     the way to the staging directory, in place of a layer's directory, upper directory,
+    ///     or work directory, or on the way to a layer's mount point.
     void ensure_layers() const;
 
     /// @brief Moves every captured write into the rootfs.
@@ -129,7 +147,9 @@ public:
     ///
     /// @return Every path this package placed, including those of an
     ///         interrupted earlier merge, first record per path.
-    /// @throws std::runtime_error If an entry cannot be merged.
+    /// @throws std::runtime_error If an entry cannot be merged, or a symbolic link is on the
+    ///     way to the staging directory, in place of a layer's directory or upper directory,
+    ///     the journal, or the marker, or on the way to a layer's mount point.
     std::vector<MergedEntry> merge();
 
     /// @brief Returns the number of rootfs entries deleted by the last merge.
@@ -138,7 +158,11 @@ public:
     [[nodiscard]] std::size_t removed_count() const { return removed_; }
 
     /// @brief Deletes the whole staging directory, journal included.
-    /// @throws std::runtime_error If it cannot be removed.
+    ///
+    /// @details A symbolic link in the staging directory's own place, or
+    /// inside it, is removed itself, never followed.
+    /// @throws std::runtime_error If it cannot be removed, or a symbolic link is on the way
+    ///     to it.
     void discard();
 
 private:

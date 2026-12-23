@@ -10,9 +10,9 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstddef>
 #include <exception>
 #include <format>
-#include <fstream>
 #include <map>
 #include <optional>
 #include <set>
@@ -585,7 +585,11 @@ void copy_across_filesystems(const std::filesystem::path &source, const struct s
 class LayerMerger
 {
 public:
-    LayerMerger(std::ofstream &journal, std::vector<std::string> skipped)
+    /// @brief Prepares the merge of one layer.
+    /// @param journal Journal that receives every merged path before it is moved.
+    /// @param skipped In-root paths this layer never merges or deletes.
+    /// @throws None.
+    LayerMerger(MergeJournal &journal, std::vector<std::string> skipped)
         : journal_(journal)
         , skipped_(std::move(skipped))
     {
@@ -692,10 +696,7 @@ private:
         nlohmann::json entry = nlohmann::json::object();
         core::set_json_bytes(entry, "p", path);
         entry["e"] = preexisting;
-        journal_ << entry.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
-        journal_.flush();
-        if (!journal_)
-            throw std::runtime_error("Unable to write the overlay merge journal.");
+        journal_.append(entry.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
     }
 
     /// @brief Tells whether an in-root path is never merged (or deleted) by this layer.
@@ -765,80 +766,112 @@ private:
                 std::format("{}/{}", in_root == "/" ? std::string_view{} : in_root, name));
     }
 
-    std::ofstream &journal_;
+    MergeJournal &journal_;
     std::vector<std::string> skipped_;
     std::map<std::pair<dev_t, ino_t>, std::filesystem::path> hard_links_;
     std::size_t removed_ = 0;
 };
 
+/// @brief Tells whether a layer of a staging directory captured writes, following no link.
+///
+/// @param base Open staging directory.
+/// @param base_path Its host path, for messages.
+/// @param index Layer number.
+/// @return True when `layer-<index>/upper` is a directory; false when it, or the layer's
+///     directory, is missing, or the upper entry is no directory.
+/// @throws std::runtime_error If the layer's directory or its upper directory is a symbolic
+///     link, the layer's directory is another file type, or either cannot be looked up.
+bool holds_captured_writes(int base, const std::filesystem::path &base_path, std::size_t index)
+{
+    const std::string name = layer_directory_name(index);
+    const core::FileDescriptor layer = open_real_directory(base, name, base_path / name, false);
+    if (!layer)
+        return false;
+    const std::filesystem::path upper = base_path / name / kUpperDirectory;
+    struct stat info{};
+    if (::fstatat(layer.get(), kUpperDirectory, &info, AT_SYMLINK_NOFOLLOW) != 0)
+    {
+        const int error = errno;
+        if (error == ENOENT)
+            return false;
+        throw std::runtime_error("Unable to inspect " + upper.string() + ": " +
+                                 core::errno_text(error));
+    }
+    if (S_ISLNK(info.st_mode))
+        throw std::runtime_error(
+            wrong_type_message(layer.get(), kUpperDirectory, upper, "a directory"));
+    return S_ISDIR(info.st_mode);
+}
+
+/// @brief Merges the captured writes of every layer into its destination.
+///
+/// @details The staging side is checked without following a link (open_staging_directory()
+/// opened @p base), and so is the way from the rootfs to each layer's destination. Below
+/// them the merge walks by path but enters only directories lstat() found, and no build
+/// step runs meanwhile, so no link leads it out of either tree.
+///
+/// @param base Open staging directory.
+/// @param base_path Its host path.
+/// @param rootfs Target rootfs.
+/// @param layers The staging's mounts, in layer order.
+/// @param submounts In-root mount points layered separately.
+/// @param journal Journal that receives every merged path before it is moved.
+/// @return Number of rootfs entries deleted.
+/// @throws std::runtime_error If an entry cannot be merged, or a symbolic link is in place of
+///     a layer's directory or upper directory, or on the way to a layer's destination.
+std::size_t merge_layers(int base, const std::filesystem::path &base_path,
+                         const std::filesystem::path &rootfs,
+                         const std::vector<OverlayMount> &layers,
+                         const std::vector<std::string> &submounts, MergeJournal &journal)
+{
+    std::size_t removed = 0;
+    for (std::size_t index = 0; index < layers.size(); ++index)
+    {
+        const OverlayMount &layer = layers[index];
+        if (!holds_captured_writes(base, base_path, index))
+            continue;
+        check_layer_destination(rootfs, layer.destination);
+        // Never merge alfs-next state, the sandbox's own mount points
+        // (pseudo filesystems, scratch space, the bound sources), or
+        // what other layers own (their mount points belong to them).
+        std::vector<std::string> skipped = {"/var/lib/alfs", "/proc", "/sys",    "/dev",
+                                            "/run",          "/tmp",  "/sources"};
+        // Every submount below this layer's destination has a layer of
+        // its own: nested ones (/usr/local inside /usr) included.
+        const std::string &destination = layer.destination;
+        for (const std::string &submount : submounts)
+        {
+            if (submount != destination && same_or_below(submount, destination))
+                skipped.push_back(submount);
+        }
+        LayerMerger merger(journal, std::move(skipped));
+        merger.merge_directory(layer.upper, layer.lower, layer.destination);
+        removed += merger.removed();
+    }
+    return removed;
+}
+
 } // namespace
 
 std::vector<MergedEntry> OverlayStaging::merge()
 {
-    std::filesystem::create_directories(base_);
-    {
-        const std::ofstream marker(base_ / "merging", std::ios::trunc);
-        if (!marker)
-            throw std::runtime_error("Unable to mark the overlay merge in " + base_.string());
-    }
+    const core::FileDescriptor base = open_staging_directory(rootfs_, base_, true);
+    // The marker says that a merge is under way until it is removed below.
+    (void)open_staging_file(base.get(), kMergeMarker, O_WRONLY | O_CREAT | O_TRUNC,
+                            base_ / kMergeMarker);
     removed_ = 0;
     {
-        std::ofstream journal(base_ / "journal.jsonl", std::ios::app);
-        if (!journal)
-            throw std::runtime_error("Unable to open the overlay merge journal in " +
-                                     base_.string());
-        const std::vector<OverlayMount> layers = mounts();
-        for (const auto &layer : layers)
-        {
-            std::error_code error;
-            if (!std::filesystem::is_directory(layer.upper, error))
-                continue;
-            // Never merge alfs-next state, the sandbox's own mount points
-            // (pseudo filesystems, scratch space, the bound sources), or
-            // what other layers own (their mount points belong to them).
-            std::vector<std::string> skipped = {"/var/lib/alfs", "/proc", "/sys",    "/dev",
-                                                "/run",          "/tmp",  "/sources"};
-            // Every submount below this layer's destination has a layer of
-            // its own: nested ones (/usr/local inside /usr) included.
-            const std::string &destination = layer.destination;
-            for (const std::string &submount : submounts_)
-            {
-                if (submount != destination && same_or_below(submount, destination))
-                    skipped.push_back(submount);
-            }
-            LayerMerger merger(journal, std::move(skipped));
-            merger.merge_directory(layer.upper, layer.lower, layer.destination);
-            removed_ += merger.removed();
-        }
+        MergeJournal journal(base.get(), base_);
+        removed_ = merge_layers(base.get(), base_, rootfs_, mounts(), submounts_, journal);
     }
-    std::filesystem::remove(base_ / "merging");
-
-    std::vector<MergedEntry> entries;
-    std::set<std::string> seen;
-    std::ifstream journal(base_ / "journal.jsonl");
-    for (std::string line; std::getline(journal, line);)
+    if (::unlinkat(base.get(), kMergeMarker, 0) != 0)
     {
-        if (line.empty())
-            continue;
-        nlohmann::json record;
-        try
-        {
-            record = nlohmann::json::parse(line);
-        }
-        catch (const nlohmann::json::exception &)
-        {
-            continue; // a torn last line of an interrupted merge
-        }
-        if (!record.is_object() || !record.contains("p") || !record["p"].is_string())
-            continue;
-        const std::string path = core::json_bytes(record, "p");
-        if (path.empty() || !seen.insert(path).second)
-            continue;
-        const auto existed = record.find("e");
-        entries.push_back(
-            {path, existed != record.end() && existed->is_boolean() && existed->get<bool>()});
+        if (const int error = errno; error != ENOENT)
+            throw std::runtime_error("Unable to remove the merge marker " +
+                                     (base_ / kMergeMarker).string() + ": " +
+                                     core::errno_text(error));
     }
-    return entries;
+    return read_merge_journal(base.get(), base_);
 }
 
 void copy_extended_attributes(const std::filesystem::path &source,

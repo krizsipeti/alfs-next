@@ -389,7 +389,11 @@ the installed files are found:
   running system, can end up in a manifest, and a failed package leaves the
   rootfs untouched until it is retried. Separately mounted system trees below
   the rootfs (`/boot`, `/var`, `/usr`, ...) get overlays of their own. A merge
-  is journaled, so an interrupted one is finished on the next run. This needs
+  is journaled, so an interrupted one is finished on the next run. The staging
+  directory is reached without following symbolic links: a link that a build
+  step put on the way to it (in place of `/var/lib/alfs`, for example), in
+  place of one of its directories or files, or on the way to a separately
+  mounted tree stops the build with an error naming it. This needs
   bubblewrap 0.10 or newer and, for rootless staged builds, Linux 5.11 or
   newer.
 - `snapshot`: the rootfs is walked before and after the package and compared

@@ -7,10 +7,15 @@
 #include <cerrno>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include <sys/stat.h>
@@ -109,11 +114,9 @@ void check_attribute_sync_failure(const fs::path &root)
     }
     require(failed, "an attribute write failure must be reported");
 }
-} // namespace
 
-/// @brief Verifies overlay layer layout, merging, journaling, and manifests.
-/// @return Zero on success.
-int main()
+/// @brief Overlay layer layout, merging, journaling, and manifests.
+void test_layers_and_merge()
 {
     const fs::path root = alfs::test::make_temp_dir("alfs-next-overlay");
     const fs::path rootfs = root / "rootfs";
@@ -452,6 +455,572 @@ int main()
     require(!fs::exists(root / "locked"), "locked work directories are removable");
 
     remove_tree_forcibly(root);
-    std::cout << "Overlay tracking test passed!\n";
-    return 0;
+}
+
+/// @brief The names on the way from a rootfs to the staging directory of kLinkNode, outermost
+/// first. Build steps run as root in the rootfs and can put a link in place of any of them.
+constexpr std::array<std::string_view, 5> kStagingChain = {
+    "var", "var/lib", "var/lib/alfs", "var/lib/alfs/overlay", "var/lib/alfs/overlay/blfs-links"};
+
+/// @brief The entries of a staging directory a link can take the place of.
+constexpr std::array<std::string_view, 5> kStagingEntries = {
+    "layer-0", "layer-0/upper", "layer-0/work", "journal.jsonl", "merging"};
+
+/// @brief Node whose staging the link cases use.
+constexpr std::string_view kLinkNode = "blfs:links";
+
+/// @brief Describes a directory tree: each entry's path, type, mode, and contents or link target.
+/// @param root Directory to describe; links in it are listed, never followed.
+/// @return One line per entry, sorted; empty when @p root is missing.
+/// @throws std::filesystem::filesystem_error If the tree cannot be read.
+std::vector<std::string> describe_tree(const fs::path &root)
+{
+    std::vector<std::string> lines;
+    if (!fs::exists(fs::symlink_status(root)))
+        return lines;
+    for (const fs::directory_entry &entry : fs::recursive_directory_iterator(root))
+    {
+        const fs::file_status status = entry.symlink_status();
+        std::string line = entry.path().lexically_relative(root).string();
+        if (fs::is_symlink(status))
+            line += " -> " + fs::read_symlink(entry.path()).string();
+        else if (fs::is_directory(status))
+            line += '/';
+        else
+            line += " \"" + read_file(entry.path()) + '"';
+        line += std::format(" ({:o})", static_cast<unsigned>(status.permissions()));
+        lines.push_back(std::move(line));
+    }
+    std::ranges::sort(lines);
+    return lines;
+}
+
+/// @brief Joins texts with a separator.
+/// @param texts Texts to join.
+/// @param separator Text between two of them.
+/// @return The joined text.
+/// @throws std::bad_alloc If memory runs out.
+std::string joined(const std::vector<std::string> &texts, std::string_view separator)
+{
+    std::string text;
+    for (const std::string &part : texts)
+    {
+        if (!text.empty())
+            text += separator;
+        text += part;
+    }
+    return text;
+}
+
+/// @brief Lists how a tree described by describe_tree() changed.
+/// @param before Description before.
+/// @param after Description after.
+/// @return `-<line>` for every entry that is gone or changed and `+<line>` for every new or
+///     changed one; empty when nothing changed.
+/// @throws std::bad_alloc If memory runs out.
+std::string tree_changes(const std::vector<std::string> &before,
+                         const std::vector<std::string> &after)
+{
+    std::vector<std::string> gone;
+    std::ranges::set_difference(before, after, std::back_inserter(gone));
+    std::vector<std::string> added;
+    std::ranges::set_difference(after, before, std::back_inserter(added));
+    std::vector<std::string> changes;
+    changes.reserve(gone.size() + added.size());
+    for (const std::string &line : gone)
+        changes.push_back("-" + line);
+    for (const std::string &line : added)
+        changes.push_back("+" + line);
+    return joined(changes, ", ");
+}
+
+/// @brief Runs a call and returns the message of the runtime error it threw.
+/// @param call Callable to run.
+/// @return The message, or an empty text when it threw nothing.
+/// @throws None beyond what @p call throws other than std::runtime_error.
+template <typename Call>
+std::string error_of(const Call &call)
+{
+    try
+    {
+        call();
+    }
+    catch (const std::runtime_error &error)
+    {
+        return error.what();
+    }
+    return {};
+}
+
+/// @brief Tells whether an error refuses a symbolic link.
+/// @param error Error message, empty for none.
+/// @return True when it names a symbolic link.
+/// @throws None.
+bool refuses_link(std::string_view error)
+{
+    return error.find("symbolic link") != std::string_view::npos;
+}
+
+/// @brief Where a link a build step planted sits.
+enum class LinkPlace
+{
+    OnTheWay, ///< In place of a directory on the way to the staging directory (kStagingChain).
+    InStaging ///< In place of an entry of the staging directory (kStagingEntries).
+};
+
+/// @brief A rootfs with a link that a build step put in place of a directory or file of
+///        kLinkNode's staging, pointing at a host directory outside the rootfs.
+///
+/// @details The host directory holds what an operation that follows the link would find. On
+/// the way: a staging directory behind the link, with a captured write
+/// (`layer-0/upper/usr/bin/host-tool`), a work directory, a journal, and a merge marker. In
+/// the staging: a layer (`upper/usr/bin/host-tool`, `work`), an upper directory
+/// (`usr/bin/host-tool`), and a file (`host-file`), the target of a link in place of the
+/// journal or the marker. A real staging then holds a captured write of its own
+/// (`layer-0/upper/usr/bin/tool`) unless the link replaces the layer.
+class PlantedLink
+{
+public:
+    /// @brief Plants the link.
+    /// @param link Name below the rootfs (on the way) or below the staging directory (in it).
+    /// @param place Where the link sits.
+    /// @throws std::filesystem::filesystem_error If the files cannot be created.
+    explicit PlantedLink(std::string_view link, LinkPlace place = LinkPlace::OnTheWay)
+        : root_("alfs-overlay-link")
+        , rootfs_(root_ / "rootfs")
+        , outside_(root_ / "outside")
+        , base_(overlay_staging_directory(rootfs_, kLinkNode))
+    {
+        if (place == LinkPlace::OnTheWay)
+        {
+            const fs::path rest = base_.lexically_relative(rootfs_ / link);
+            const fs::path behind = rest == "." ? outside_ : outside_ / rest;
+            write_file(behind / "layer-0/upper/usr/bin/host-tool", "host");
+            fs::create_directories(behind / "layer-0/work");
+            write_file(behind / "journal.jsonl", R"({"p":"/usr/bin/host-tool","e":false})");
+            write_file(behind / "merging", "");
+            fs::create_directories((rootfs_ / link).parent_path());
+            fs::create_directory_symlink(outside_, rootfs_ / link);
+        }
+        else
+        {
+            write_file(outside_ / "upper/usr/bin/host-tool", "host");
+            write_file(outside_ / "usr/bin/host-tool", "host");
+            fs::create_directories(outside_ / "work");
+            write_file(outside_ / "host-file", "host");
+            const bool layer = link.starts_with("layer-");
+            if (!link.starts_with("layer-0"))
+                write_file(base_ / "layer-0/upper/usr/bin/tool", "tool");
+            fs::create_directories((base_ / link).parent_path());
+            if (layer)
+                fs::create_directory_symlink(outside_, base_ / link);
+            else
+                fs::create_symlink(outside_ / "host-file", base_ / link);
+        }
+        before_ = describe_tree(outside_);
+    }
+
+    /// @brief Returns the rootfs.
+    /// @return Its path.
+    /// @throws None.
+    [[nodiscard]] const fs::path &rootfs() const { return rootfs_; }
+
+    /// @brief Returns the staging directory as alfs-next names it.
+    /// @return `<rootfs>/var/lib/alfs/overlay/blfs-links`.
+    /// @throws None.
+    [[nodiscard]] const fs::path &base() const { return base_; }
+
+    /// @brief Describes what changed behind the link since it was planted.
+    /// @return The changes in the host directory, and a host file merged into the rootfs;
+    ///     empty when nothing changed.
+    /// @throws std::filesystem::filesystem_error If a tree cannot be read.
+    [[nodiscard]] std::string host_changes() const
+    {
+        std::vector<std::string> changes;
+        if (std::string changed = tree_changes(before_, describe_tree(outside_)); !changed.empty())
+            changes.push_back(std::move(changed));
+        if (fs::exists(fs::symlink_status(rootfs_ / "usr/bin/host-tool")))
+            changes.emplace_back("the rootfs got the host's usr/bin/host-tool");
+        return joined(changes, ", ");
+    }
+
+private:
+    alfs::test::TempDir root_;
+    fs::path rootfs_;
+    fs::path outside_;
+    fs::path base_;
+    std::vector<std::string> before_;
+};
+
+/// @brief Runs an operation that must refuse a link, once per planted link.
+///
+/// @param operation Name of the operation, for messages.
+/// @param links Names to plant a link at, one at a time.
+/// @param place Where they sit.
+/// @param submounts Submounts of the staging.
+/// @param run Runs the operation on a staging.
+/// @return One problem per link that was not refused or that something was done behind.
+/// @throws std::filesystem::filesystem_error If a fixture cannot be created.
+template <typename Run>
+std::vector<std::string> refusal_problems(std::string_view operation,
+                                          std::span<const std::string_view> links, LinkPlace place,
+                                          const std::vector<std::string> &submounts, const Run &run)
+{
+    std::vector<std::string> problems;
+    for (const std::string_view link : links)
+    {
+        const PlantedLink planted(link, place);
+        OverlayStaging staging(planted.base(), planted.rootfs(), submounts);
+        const std::string error = error_of([&] { run(staging); });
+        std::vector<std::string> findings;
+        if (!refuses_link(error))
+            findings.push_back(error.empty() ? "did not refuse it"
+                                             : "failed otherwise (" + error + ")");
+        if (const std::string changes = planted.host_changes(); !changes.empty())
+            findings.push_back("changed what is behind it: " + changes);
+        if (!findings.empty())
+            problems.push_back(
+                std::format("{} with a link at {} {}", operation, link, joined(findings, " and ")));
+    }
+    return problems;
+}
+
+/// @brief has_layers() finds no layers behind a link on the way to the staging directory.
+void test_has_layers_link_on_the_way()
+{
+    std::vector<std::string> problems;
+    for (const std::string_view link : kStagingChain)
+    {
+        const PlantedLink planted(link);
+        const OverlayStaging staging(planted.base(), planted.rootfs(), {});
+        if (staging.has_layers())
+            problems.push_back(
+                std::format("has_layers found the layers behind a link at {}", link));
+    }
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief merge_pending() finds no merge marker behind a link on the way to the staging
+/// directory.
+void test_merge_pending_link_on_the_way()
+{
+    std::vector<std::string> problems;
+    for (const std::string_view link : kStagingChain)
+    {
+        const PlantedLink planted(link);
+        const OverlayStaging staging(planted.base(), planted.rootfs(), {});
+        if (staging.merge_pending())
+            problems.push_back(
+                std::format("merge_pending found the marker behind a link at {}", link));
+    }
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief ensure_layers() refuses a link on the way to the staging directory and creates
+/// nothing behind it.
+void test_ensure_layers_link_on_the_way()
+{
+    // The second layer, which the host directory lacks, shows a directory made behind a link.
+    const std::vector<std::string> problems =
+        refusal_problems("ensure_layers", kStagingChain, LinkPlace::OnTheWay, {"/boot"},
+                         [](const OverlayStaging &staging) { staging.ensure_layers(); });
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief reset_layers() refuses a link on the way to the staging directory and removes
+/// nothing behind it.
+void test_reset_layers_link_on_the_way()
+{
+    const std::vector<std::string> problems =
+        refusal_problems("reset_layers", kStagingChain, LinkPlace::OnTheWay, {},
+                         [](OverlayStaging &staging) { staging.reset_layers(); });
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief merge() refuses a link on the way to the staging directory: it neither moves the
+/// host's files into the rootfs nor writes a journal or marker behind the link.
+void test_merge_link_on_the_way()
+{
+    const std::vector<std::string> problems =
+        refusal_problems("merge", kStagingChain, LinkPlace::OnTheWay, {},
+                         [](OverlayStaging &staging) { (void)staging.merge(); });
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief discard() removes nothing behind a link: it refuses one on the way to the staging
+/// directory and removes one in the staging directory's own place itself.
+void test_discard_link_on_the_way()
+{
+    std::vector<std::string> problems;
+    for (const std::string_view link : kStagingChain)
+    {
+        const PlantedLink planted(link);
+        OverlayStaging staging(planted.base(), planted.rootfs(), {});
+        const std::string error = error_of([&] { staging.discard(); });
+        std::vector<std::string> findings;
+        if (planted.base() == planted.rootfs() / link)
+        {
+            if (!error.empty())
+                findings.push_back("failed (" + error + ")");
+            else if (fs::exists(fs::symlink_status(planted.base())))
+                findings.emplace_back("kept the link");
+        }
+        else if (!refuses_link(error))
+        {
+            findings.push_back(error.empty() ? "did not refuse it"
+                                             : "failed otherwise (" + error + ")");
+        }
+        if (const std::string changes = planted.host_changes(); !changes.empty())
+            findings.push_back("changed what is behind it: " + changes);
+        if (!findings.empty())
+            problems.push_back(
+                std::format("discard with a link at {} {}", link, joined(findings, " and ")));
+    }
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief has_layers() finds no layer behind a link in place of a layer or its upper
+/// directory.
+void test_has_layers_link_in_staging()
+{
+    std::vector<std::string> problems;
+    for (const std::string_view entry : std::array<std::string_view, 2>{"layer-0", "layer-0/upper"})
+    {
+        const PlantedLink planted(entry, LinkPlace::InStaging);
+        const OverlayStaging staging(planted.base(), planted.rootfs(), {});
+        if (staging.has_layers())
+            problems.push_back(std::format("has_layers found a layer behind a link at {}", entry));
+    }
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief ensure_layers() refuses a link in place of a layer, its upper directory, or its work
+/// directory, which bwrap would otherwise mount on the host.
+void test_ensure_layers_link_in_staging()
+{
+    const std::vector<std::string> problems =
+        refusal_problems("ensure_layers", std::span(kStagingEntries).first(3), LinkPlace::InStaging,
+                         {}, [](const OverlayStaging &staging) { staging.ensure_layers(); });
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief merge() refuses a link in place of a layer, its upper directory, the journal, or
+/// the merge marker.
+void test_merge_link_in_staging()
+{
+    const std::array<std::string_view, 4> entries = {"layer-0", "layer-0/upper", "journal.jsonl",
+                                                     "merging"};
+    const std::vector<std::string> problems =
+        refusal_problems("merge", entries, LinkPlace::InStaging, {},
+                         [](OverlayStaging &staging) { (void)staging.merge(); });
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief reset_layers() and discard() remove a link in place of a layer or its upper
+/// directory itself, never what is behind it.
+void test_removal_of_links_in_staging()
+{
+    std::vector<std::string> problems;
+    for (const std::string_view entry : std::array<std::string_view, 2>{"layer-0", "layer-0/upper"})
+    {
+        {
+            const PlantedLink planted(entry, LinkPlace::InStaging);
+            OverlayStaging staging(planted.base(), planted.rootfs(), {});
+            const std::string error = error_of([&] { staging.reset_layers(); });
+            if (!error.empty())
+                problems.push_back(
+                    std::format("reset_layers with a link at {} failed ({})", entry, error));
+            else if (!fs::is_directory(fs::symlink_status(planted.base() / entry)))
+                problems.push_back(std::format(
+                    "reset_layers left no directory in place of the link at {}", entry));
+            if (const std::string changes = planted.host_changes(); !changes.empty())
+                problems.push_back(
+                    std::format("reset_layers with a link at {} changed what is behind it: {}",
+                                entry, changes));
+        }
+        const PlantedLink planted(entry, LinkPlace::InStaging);
+        OverlayStaging staging(planted.base(), planted.rootfs(), {});
+        const std::string error = error_of([&] { staging.discard(); });
+        if (!error.empty())
+            problems.push_back(std::format("discard with a link at {} failed ({})", entry, error));
+        else if (fs::exists(fs::symlink_status(planted.base())))
+            problems.push_back(std::format("discard with a link at {} kept the staging", entry));
+        if (const std::string changes = planted.host_changes(); !changes.empty())
+            problems.push_back(std::format(
+                "discard with a link at {} changed what is behind it: {}", entry, changes));
+    }
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief A merge replaces a link in the rootfs where the package left a directory, a file, a
+/// whiteout, or an opaque directory, and changes nothing behind the link.
+void test_merge_replaces_links_in_rootfs()
+{
+    const alfs::test::TempDir root("alfs-overlay-destination");
+    const fs::path rootfs = root / "rootfs";
+    const fs::path outside = root / "outside";
+    write_file(outside / "directory/kept", "host");
+    write_file(outside / "file", "host");
+    fs::create_directories(rootfs / "etc");
+    fs::create_directories(rootfs / "opt");
+    fs::create_directories(rootfs / "srv/data");
+    fs::create_directory_symlink(outside / "directory", rootfs / "usr");
+    fs::create_symlink(outside / "file", rootfs / "etc/demo.conf");
+    fs::create_directory_symlink(outside / "directory", rootfs / "opt/app");
+    fs::create_directory_symlink(outside / "directory", rootfs / "srv/data/link");
+    const std::vector<std::string> before = describe_tree(outside);
+
+    OverlayStaging staging(overlay_staging_directory(rootfs, "blfs:destination"), rootfs, {});
+    staging.reset_layers();
+    const fs::path upper = staging.mounts()[0].upper;
+    write_file(upper / "usr/bin/tool", "tool");
+    write_file(upper / "etc/demo.conf", "configured");
+    const bool whiteout = make_whiteout(upper / "opt/app");
+    write_file(upper / "srv/data/new", "new");
+    const bool opaque =
+        ::setxattr((upper / "srv/data").c_str(), "user.overlay.opaque", "y", 1, 0) == 0;
+    (void)staging.merge();
+
+    const std::string changes = tree_changes(before, describe_tree(outside));
+    require(changes.empty(), "a merge changes nothing behind a link in the rootfs: " + changes);
+    require(fs::is_directory(fs::symlink_status(rootfs / "usr")) &&
+                read_file(rootfs / "usr/bin/tool") == "tool",
+            "a captured directory replaces the link in its place");
+    require(fs::is_regular_file(fs::symlink_status(rootfs / "etc/demo.conf")) &&
+                read_file(rootfs / "etc/demo.conf") == "configured",
+            "a captured file replaces the link in its place");
+    if (whiteout)
+        require(!fs::exists(fs::symlink_status(rootfs / "opt/app")),
+                "a whiteout removes the link in its place itself");
+    else
+        alfs::test::skip_check("whiteout check needs user xattrs or mknod here");
+    if (opaque)
+        require(!fs::exists(fs::symlink_status(rootfs / "srv/data/link")) &&
+                    read_file(rootfs / "srv/data/new") == "new",
+                "an opaque directory removes a link it hides itself");
+    else
+        alfs::test::skip_check("opaque-directory check needs user xattrs here");
+    staging.discard();
+}
+
+/// @brief A link in place of a layer's mount point, or of a directory on the way to it.
+struct MountPointLink
+{
+    std::string_view submount; ///< In-root mount point of the layer.
+    std::string_view link;     ///< In-root name the link takes the place of.
+};
+
+/// @brief The mount point links the mount point cases plant.
+constexpr std::array<MountPointLink, 2> kMountPointLinks = {
+    {{.submount = "/boot", .link = "boot"}, {.submount = "/usr/local", .link = "usr"}}};
+
+/// @brief ensure_layers() refuses a link on the way to a layer's mount point, which bwrap
+/// would otherwise mount as the layer's lower directory.
+void test_ensure_layers_link_to_mount_point()
+{
+    std::vector<std::string> problems;
+    for (const MountPointLink &place : kMountPointLinks)
+    {
+        const alfs::test::TempDir root("alfs-overlay-mount-point");
+        const fs::path rootfs = root / "rootfs";
+        fs::create_directories(root / "outside/local");
+        fs::create_directories(rootfs);
+        fs::create_directory_symlink(root / "outside", rootfs / place.link);
+        const OverlayStaging staging(overlay_staging_directory(rootfs, kLinkNode), rootfs,
+                                     {std::string(place.submount)});
+        const std::string error = error_of([&] { staging.ensure_layers(); });
+        if (!refuses_link(error))
+            problems.push_back(std::format(
+                "ensure_layers with a link at {} on the way to {} {}", place.link, place.submount,
+                error.empty() ? "did not refuse it" : "failed otherwise (" + error + ")"));
+    }
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief merge() refuses a link put on the way to a layer's mount point after the layers were
+/// made, and writes nothing behind it.
+void test_merge_link_to_mount_point()
+{
+    std::vector<std::string> problems;
+    for (const MountPointLink &place : kMountPointLinks)
+    {
+        const alfs::test::TempDir root("alfs-overlay-mount-point");
+        const fs::path rootfs = root / "rootfs";
+        const fs::path outside = root / "outside";
+        fs::create_directories(outside / "local");
+        fs::create_directories(rootfs / place.submount.substr(1));
+        OverlayStaging staging(overlay_staging_directory(rootfs, kLinkNode), rootfs,
+                               {std::string(place.submount)});
+        staging.reset_layers();
+        write_file(staging.mounts()[1].upper / "captured", "captured");
+        // A later build step replaces the way to the mount point with a link.
+        fs::remove_all(rootfs / place.link);
+        fs::create_directory_symlink(outside, rootfs / place.link);
+        const std::vector<std::string> before = describe_tree(outside);
+        const std::string error = error_of([&] { (void)staging.merge(); });
+        std::vector<std::string> findings;
+        if (!refuses_link(error))
+            findings.push_back(error.empty() ? "did not refuse it"
+                                             : "failed otherwise (" + error + ")");
+        if (const std::string changes = tree_changes(before, describe_tree(outside));
+            !changes.empty())
+            findings.push_back("changed what is behind it: " + changes);
+        if (!findings.empty())
+            problems.push_back(std::format("merge with a link at {} on the way to {} {}",
+                                           place.link, place.submount, joined(findings, " and ")));
+    }
+    require(problems.empty(), joined(problems, "; "));
+}
+
+/// @brief reset_layers() and discard() remove the mode 000 directories the kernel leaves in an
+/// overlay's work directory.
+void test_removal_opens_locked_directories()
+{
+    const alfs::test::TempDir root("alfs-overlay-locked");
+    const fs::path rootfs = root / "rootfs";
+    fs::create_directories(rootfs);
+    const fs::path base = overlay_staging_directory(rootfs, "blfs:locked");
+    OverlayStaging staging(base, rootfs, {});
+    const fs::path work = staging.mounts()[0].work;
+    staging.reset_layers();
+    fs::create_directories(work / "work/inner");
+    ::chmod((work / "work/inner").c_str(), 0);
+    ::chmod((work / "work").c_str(), 0);
+    staging.reset_layers();
+    require(fs::is_directory(work) && !fs::exists(fs::symlink_status(work / "work")),
+            "reset_layers removes locked work directories");
+    fs::create_directories(work / "work");
+    ::chmod((work / "work").c_str(), 0);
+    staging.discard();
+    require(!fs::exists(fs::symlink_status(base)), "discard removes locked work directories");
+}
+} // namespace
+
+/// @brief Runs the overlay tracking cases.
+/// @param argc Argument count.
+/// @param argv Case filters (see alfs::test::CaseRunner).
+/// @return Zero when every selected case passed.
+int main(int argc, char **argv)
+{
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("layers and merge", test_layers_and_merge);
+    cases.run("has_layers finds nothing behind a link on the way", test_has_layers_link_on_the_way);
+    cases.run("merge_pending finds nothing behind a link on the way",
+              test_merge_pending_link_on_the_way);
+    cases.run("ensure_layers refuses a link on the way", test_ensure_layers_link_on_the_way);
+    cases.run("reset_layers refuses a link on the way", test_reset_layers_link_on_the_way);
+    cases.run("merge refuses a link on the way", test_merge_link_on_the_way);
+    cases.run("discard removes nothing behind a link", test_discard_link_on_the_way);
+    cases.run("has_layers finds nothing behind a link in the staging",
+              test_has_layers_link_in_staging);
+    cases.run("ensure_layers refuses a link in the staging", test_ensure_layers_link_in_staging);
+    cases.run("merge refuses a link in the staging", test_merge_link_in_staging);
+    cases.run("reset_layers and discard remove a link in the staging itself",
+              test_removal_of_links_in_staging);
+    cases.run("merge replaces links in the rootfs", test_merge_replaces_links_in_rootfs);
+    cases.run("ensure_layers refuses a link on the way to a mount point",
+              test_ensure_layers_link_to_mount_point);
+    cases.run("merge refuses a link on the way to a mount point", test_merge_link_to_mount_point);
+    cases.run("removal opens locked work directories", test_removal_opens_locked_directories);
+    return cases.finish();
 }
