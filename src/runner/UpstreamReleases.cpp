@@ -261,7 +261,8 @@ core::CustomRelease download_custom_release(const core::CustomRecipe &recipe,
                                             const UpstreamChoice &choice,
                                             const SourceFetchOptions &options,
                                             const SourceFetchHooks &hooks,
-                                            const std::filesystem::path &source_cache_dir)
+                                            const std::filesystem::path &source_cache_dir,
+                                            const ReleaseInspector &inspect)
 {
     const std::string &filename = choice.file.name;
     if (!is_safe_source_filename(filename))
@@ -290,6 +291,8 @@ core::CustomRelease download_custom_release(const core::CustomRecipe &recipe,
     release.upstream_checksum = choice.file.checksum;
     release.source_key = core::custom_source_key(core::tracked_source(recipe), recipe.version);
     release.resolved_at = utc_now();
+    if (inspect)
+        inspect(part);
     if (!source_cache_dir.empty())
     {
         std::filesystem::create_directories(source_cache_dir);

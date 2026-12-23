@@ -7,9 +7,7 @@
 #include <toml++/toml.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
@@ -18,6 +16,8 @@
 #include <system_error>
 #include <utility>
 
+#include "TomlText.hpp"
+
 namespace alfs::core
 {
 
@@ -25,35 +25,6 @@ namespace
 {
 /// @brief Schema version written to and expected in the lock file.
 constexpr std::int64_t kCustomLockSchema = 1;
-
-/// @brief Quotes a text as a TOML basic string.
-/// @param text Text to quote.
-/// @return The quoted text with `"`, `\`, and control characters escaped.
-/// @throws std::bad_alloc If memory runs out.
-std::string toml_quote(std::string_view text)
-{
-    std::string quoted = "\"";
-    for (const char ch : text)
-    {
-        const auto byte = static_cast<unsigned char>(ch);
-        if (ch == '"' || ch == '\\')
-        {
-            quoted += '\\';
-            quoted += ch;
-        }
-        else if (byte < 0x20 || byte == 0x7f)
-        {
-            std::array<char, 8> escape{};
-            static_cast<void>(std::snprintf(escape.data(), escape.size(), "\\u%04x",
-                                            static_cast<unsigned int>(byte)));
-            quoted += escape.data();
-        }
-        else
-            quoted += ch;
-    }
-    quoted += '"';
-    return quoted;
-}
 
 /// @brief Tells whether a lock entry's file name can name a file in the sources directory.
 /// @param filename File name from the lock.
@@ -155,12 +126,12 @@ std::string format_custom_lock(const CustomLock &lock, std::string_view custom_f
                        std::to_string(kCustomLockSchema) + "\n";
     for (const auto &[id, release] : lock)
     {
-        text += "\n[release." + toml_quote(id) + "]\n";
+        text += "\n[release." + detail::toml_quote(id) + "]\n";
         const auto line = [&text](std::string_view key, std::string_view value, bool optional)
         {
             if (optional && value.empty())
                 return;
-            text += std::string(key) + " = " + toml_quote(value) + "\n";
+            text += std::string(key) + " = " + detail::toml_quote(value) + "\n";
         };
         line("version", release.version, false);
         line("tag", release.tag, true);

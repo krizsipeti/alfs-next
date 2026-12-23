@@ -34,7 +34,8 @@ slfs_branch = ""
 # glfs_revision = ""
 # slfs_revision = ""
 # Optional TOML file defining custom packages (custom:<id>); recipes with a
-# [package.source] follow upstream releases locked by `custom-update`
+# [package.source] follow upstream releases locked by `custom-update`, and
+# `custom-add <URL>` writes one from a project's address
 # (docs/custom-packages.md).
 custom_file = ""
 # Directories of extra BLFS-format pages laid out like blfs-xml (with an

@@ -302,10 +302,19 @@ add_executable(test_custom_packages test_custom_packages.cpp)
 target_link_libraries(test_custom_packages PRIVATE alfs_runner)
 add_test(NAME CustomPackagesTest COMMAND test_custom_packages)
 
+add_executable(test_custom_build test_custom_build.cpp)
+target_link_libraries(test_custom_build PRIVATE alfs_core)
+add_test(NAME CustomBuildTest COMMAND test_custom_build)
+
 add_executable(test_upstream_releases test_upstream_releases.cpp)
 target_link_libraries(test_upstream_releases PRIVATE alfs_runner)
 target_compile_definitions(test_upstream_releases PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
 add_test(NAME UpstreamReleasesTest COMMAND test_upstream_releases)
+
+add_executable(test_custom_add test_custom_add.cpp)
+target_link_libraries(test_custom_add PRIVATE alfs_runner)
+target_compile_definitions(test_custom_add PRIVATE ALFS_BUILDER_PATH="$<TARGET_FILE:alfs-builder>")
+add_test(NAME CustomAddTest COMMAND test_custom_add)
 
 add_executable(test_plan_golden test_plan_golden.cpp)
 target_link_libraries(test_plan_golden PRIVATE alfs_core)

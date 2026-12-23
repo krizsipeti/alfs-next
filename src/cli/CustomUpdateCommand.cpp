@@ -1,9 +1,12 @@
+#include "alfs/core/BuildSystemGuess.hpp"
 #include "alfs/core/CommandCatalog.hpp"
+#include "alfs/core/CustomBuild.hpp"
 #include "alfs/core/CustomLock.hpp"
 #include "alfs/core/CustomRecipe.hpp"
 #include "alfs/core/CustomSource.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/EventStream.hpp"
+#include "alfs/runner/SourceInspection.hpp"
 #include "alfs/runner/UpstreamReleases.hpp"
 
 #include <algorithm>
@@ -12,6 +15,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -19,6 +23,7 @@
 
 #include "CommandSupport.hpp"
 #include "Commands.hpp"
+#include "CustomPackageSupport.hpp"
 #include "SpecOptions.hpp"
 
 namespace alfs::cli
@@ -26,9 +31,6 @@ namespace alfs::cli
 
 namespace
 {
-/// @brief Characters of a SHA-256 shown in messages.
-constexpr std::size_t kShortDigest = 12;
-
 /// @brief What one `custom-update` run works on.
 struct CustomUpdateRun
 {
@@ -85,21 +87,39 @@ std::vector<core::CustomRecipe> tracked_recipes(const std::vector<core::CustomRe
     return tracked;
 }
 
-/// @brief Builds the download hooks that print `[CUSTOM]` lines.
-/// @return Hooks printing the attempts and messages.
+/// @brief Records a warning: printed, kept for the summary, and sent as a message event.
+/// @param run Command state.
+/// @param warning Warning text.
 /// @throws None.
-runner::SourceFetchHooks custom_fetch_hooks()
+void warn(CustomUpdateRun &run, const std::string &warning)
 {
-    runner::SourceFetchHooks hooks;
-    hooks.attempt_started = [](const std::string &url)
-    {
-        std::cout << "[CUSTOM]   downloading " << url << "\n" << std::flush;
-    };
-    hooks.log = [](const std::string &line)
-    {
-        std::cout << line << "\n" << std::flush;
-    };
-    return hooks;
+    std::cout << "[WARN] " << warning << "\n";
+    run.warnings.push_back(warning);
+    runner::EventStream::process().message("warning", warning);
+}
+
+/// @brief Warns when a new release lacks the files of the recipe's build template.
+/// @param run Command state.
+/// @param recipe Recipe with a build template.
+/// @param version Version of the release.
+/// @param inspection What the release archive told.
+/// @throws None.
+void check_build_files(CustomUpdateRun &run, const core::CustomRecipe &recipe,
+                       const std::string &version, const runner::SourceInspection &inspection)
+{
+    if (!recipe.build)
+        return;
+    const core::CustomBuild &build = *recipe.build;
+    if (core::has_build_files(build.system, inspection.top_files))
+        return;
+    const core::BuildSystemGuess &guess = inspection.build;
+    warn(run, recipe.id + ": " + version + " has no files of build = \"" +
+                  std::string(core::custom_build_system_name(build.system)) + "\"" +
+                  (guess.system ? "; its files suggest build = \"" +
+                                      std::string(core::custom_build_system_name(*guess.system)) +
+                                      "\" (" + guess.evidence + ")"
+                                : std::string()) +
+                  ": check the recipe before building it");
 }
 
 /// @brief Reports the comparison of an upstream release with the lock (`--check`).
@@ -148,25 +168,23 @@ void update_release(CustomUpdateRun &run, const core::CustomRecipe &recipe,
               << (choice.candidate.tag.empty() ? std::string()
                                                : " (tag " + choice.candidate.tag + ")")
               << "\n";
+    // A template recipe's release is read for the files its build system needs.
+    std::optional<runner::SourceInspection> inspection;
+    runner::ReleaseInspector inspect;
+    if (recipe.build)
+        inspect = [&inspection](const std::filesystem::path &file)
+        {
+            inspection = runner::inspect_source_archive(file);
+        };
     core::CustomRelease release = runner::download_custom_release(
-        recipe, choice, run.fetch, custom_fetch_hooks(), run.source_cache_dir);
+        recipe, choice, run.fetch, custom_fetch_hooks(), run.source_cache_dir, inspect);
     if (locked != nullptr && locked->url == release.url && locked->sha256 != release.sha256)
-    {
-        const std::string warning = recipe.id + ": the file of " + version +
-                                    " changed upstream (SHA-256 " +
-                                    locked->sha256.substr(0, kShortDigest) + " -> " +
-                                    release.sha256.substr(0, kShortDigest) + ")";
-        std::cout << "[WARN] " << warning << "\n";
-        run.warnings.push_back(warning);
-        runner::EventStream::process().message("warning", warning);
-    }
-    const std::string detail =
-        version + ", SHA-256 " + release.sha256.substr(0, kShortDigest) +
-        (release.upstream_checksum.empty()
-             ? std::string(" (computed here)")
-             : " (upstream " +
-                   release.upstream_checksum.substr(0, release.upstream_checksum.find(':')) +
-                   " checked)");
+        warn(run, recipe.id + ": the file of " + version + " changed upstream (SHA-256 " +
+                      locked->sha256.substr(0, kShortDigest) + " -> " +
+                      release.sha256.substr(0, kShortDigest) + ")");
+    if (inspection)
+        check_build_files(run, recipe, version, *inspection);
+    const std::string detail = locked_release_detail(release);
     run.lock[recipe.id] = std::move(release);
     core::write_custom_lock(run.lock_path, run.lock, run.file.filename().string());
     ++run.changed;
@@ -260,25 +278,13 @@ void write_summary(const CustomUpdateRun &run, std::size_t tracked)
 CustomUpdateRun prepare_run(const core::OptionValues &options, const core::DistroConfig &config)
 {
     CustomUpdateRun run;
-    run.file = options.text("file").empty() ? std::filesystem::path(config.custom_file)
-                                            : std::filesystem::path(options.text("file"));
-    if (run.file.empty())
-        throw std::runtime_error("No custom packages file: set [books].custom_file in the "
-                                 "configuration or pass --file");
+    run.file = custom_packages_file(options, config);
     run.lock_path = core::custom_lock_path(run.file);
     run.lock = core::read_custom_lock(run.lock_path);
     run.check = options.flag("check");
     run.refresh = options.flag("refresh");
-    run.source_cache_dir = options.given("source-cache-dir")
-                               ? std::filesystem::path(options.text("source-cache-dir"))
-                               : std::filesystem::path(config.source_cache_dir);
-    run.fetch.mirrors = config.mirrors;
-    run.fetch.retries = config.download_retries;
-    run.fetch.connect_timeout = config.download_timeout;
-    run.fetch.should_stop = []
-    {
-        return runner::build_stop_requested();
-    };
+    run.source_cache_dir = custom_source_cache(options, config);
+    run.fetch = custom_fetch_options(config);
     return run;
 }
 

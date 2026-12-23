@@ -47,12 +47,26 @@ struct CustomSource
     std::string file_pattern;
     /// @brief `git`: URL template of the source archive of a tag or commit, with `{tag}`,
     ///        `{version}`, `{commit}`, and `{name}` (the repository name); empty for the
-    ///        archives of GitHub, GitLab, and Codeberg (default_archive_template()).
+    ///        archives of GitHub, GitLab (`gitlab.com` and `gitlab.*` hosts), and Codeberg
+    ///        (default_archive_template()).
     std::string archive;
     /// @brief Stay on a release series, such as `2` or `2.30`; empty for every series.
     std::string series;
     /// @brief Accept pre-releases (`rc`, `beta`, ..., or a GitHub pre-release).
     bool prerelease = false;
+};
+
+/// @brief A source read from the address of a project, with the package name it suggests.
+struct CustomSourceGuess
+{
+    /// @brief The source; custom_source_problems() tells whether it can be followed.
+    CustomSource source;
+    /// @brief Suggested package ID: @ref name in lower case; empty when the address names
+    ///        no project or the name is no valid ID.
+    std::string id;
+    /// @brief Project, repository, or file name as the address writes it; empty when the
+    ///        address names none.
+    std::string name;
 };
 
 /// @brief Returns the name of a source type as written in a recipe.
@@ -64,8 +78,8 @@ struct CustomSource
 /// @brief Returns the archive URL template of a well-known Git host.
 ///
 /// @details `https://github.com/<owner>/<name>` gives GitHub's tag and commit archives,
-/// `https://gitlab.com/<group>/.../<name>` GitLab's, and `https://codeberg.org/<owner>/<name>`
-/// Codeberg's; a trailing `.git` or `/` is ignored.
+/// `https://gitlab.com/<group>/.../<name>` (or another `gitlab.*` host) GitLab's, and
+/// `https://codeberg.org/<owner>/<name>` Codeberg's; a trailing `.git` or `/` is ignored.
 ///
 /// @param git_url Repository URL.
 /// @param commit True for the archive of a commit (`{commit}`), false for a tag's (`{tag}`).
@@ -99,6 +113,30 @@ struct CustomSource
 /// @throws std::bad_alloc If memory runs out.
 [[nodiscard]] std::string custom_source_key(const CustomSource &source,
                                             std::string_view pinned_version);
+
+/// @brief Reads the release source of a project from its address.
+///
+/// @details
+/// - `https://github.com/<owner>/<name>` (any page of the repository, with or without
+///   `.git`, or `git@github.com:<owner>/<name>.git`) gives a `github` source.
+/// - A GitLab project (`gitlab.com` or a `gitlab.*` host; the part before `/-/`) and a
+///   Codeberg repository give a `git` source with the repository's `.git` URL.
+/// - `sourceforge.net/projects/<project>[/files/<folder>]` and
+///   `downloads.sourceforge.net/[project/]<project>/<folder>/<file>` give a `sourceforge`
+///   source; the file, a version folder above it, and a final `download` are dropped.
+/// - Another address ending in `.git` gives a `git` source (which needs an `archive`
+///   template outside the known hosts); the address of a source archive gives an `html`
+///   source for its directory; any other address an `html` source for that page.
+///
+/// Another `git@<host>:<path>` address is read as `https://<host>/<path>`; nothing is
+/// downloaded.
+///
+/// @param address Address of the project, a page of it, or one of its release files.
+/// @return The source and the suggested names.
+/// @throws std::runtime_error If the address is not an `https://` or `http://` address
+///         (without a user name), has white space, or names no repository or project on
+///         GitHub, GitLab, Codeberg, or SourceForge.
+[[nodiscard]] CustomSourceGuess custom_source_from_url(std::string_view address);
 
 /// @brief Fills a URL template.
 /// @param url_template Template with `{tag}`, `{version}`, `{commit}`, and `{name}`.

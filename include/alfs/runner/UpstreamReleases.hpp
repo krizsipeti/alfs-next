@@ -175,24 +175,34 @@ list_upstream_candidates(const core::CustomRecipe &recipe, const UpstreamAccess 
 select_upstream_release(const core::CustomRecipe &recipe,
                         const std::vector<UpstreamCandidate> &candidates);
 
+/// @brief Looks at a downloaded release file before it is removed.
+///
+/// @details Called with the verified file in its private temporary directory; what it
+/// throws ends the download as a failure.
+using ReleaseInspector = std::function<void(const std::filesystem::path &file)>;
+
 /// @brief Downloads the file of a picked release and records it for the lock.
 ///
 /// @details The file is fetched with fetch_source_file() (mirrors, retries, and the
 /// content check) into a private temporary directory and checked against the upstream's
 /// checksum when it publishes one; its SHA-256 and size are recorded. When
 /// @p source_cache_dir is set, the file is also copied there, so `build` and `prefetch`
-/// find it.
+/// find it. The temporary directory is removed before the function returns.
 ///
 /// @param recipe Recipe with a source table.
 /// @param choice Picked release and file.
 /// @param options Download settings.
 /// @param hooks Progress and message callbacks.
 /// @param source_cache_dir Prefetched sources directory, or empty.
+/// @param inspect Called with the verified file before it is copied and removed; empty for
+///        none.
 /// @return The release to record in the lock, stamped with the current UTC time.
-/// @throws std::runtime_error If the file name is unsafe or the download fails.
+/// @throws std::runtime_error If the file name is unsafe, the download fails, or
+///         @p inspect throws it.
 [[nodiscard]] core::CustomRelease
 download_custom_release(const core::CustomRecipe &recipe, const UpstreamChoice &choice,
                         const SourceFetchOptions &options, const SourceFetchHooks &hooks,
-                        const std::filesystem::path &source_cache_dir);
+                        const std::filesystem::path &source_cache_dir,
+                        const ReleaseInspector &inspect = {});
 
 } // namespace alfs::runner

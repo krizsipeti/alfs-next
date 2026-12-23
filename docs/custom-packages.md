@@ -11,6 +11,11 @@ it, and records it with its SHA-256 in a lock file beside the recipes. `plan`
 reads the release from that lock and never contacts the upstream itself, so a
 plan always builds what was checked when the lock was written.
 
+`alfs-builder custom-add <URL>` writes such a recipe from a project's address:
+it finds the newest release, downloads it, tells its build system from the
+files in the archive, and appends a recipe whose commands come from that
+build system's template.
+
 ## Recipes
 
 ```toml
@@ -26,7 +31,7 @@ optional = []
 runtime = []
 estimated_sbu = 0.2
 estimated_disk_mb = 12
-commands = [                         # run in the extracted source tree; required
+commands = [                         # run in the extracted source tree
   "./configure --prefix=/usr --disable-static",
   "make",
   "make install",
@@ -46,6 +51,49 @@ checksum = "..."
 A recipe without `[package.source]` works as before: its archive and patches
 are the `[[package.artifacts]]` entries, and `version` is shown as written.
 
+A recipe has either `commands` or `build` (below). The `id` is made of
+letters, digits, `.`, `_`, `+`, and `-`, starting with a letter or digit, and
+a key the format does not know is an error, so a typing mistake never goes
+unnoticed.
+
+## Build templates
+
+Instead of `commands`, a recipe can name its build system and let alfs-next
+write the commands, following the BLFS conventions:
+
+```toml
+[[package]]
+id = "qbittorrent"
+build = "cmake"                              # the template
+configure_args = ["-D GUI=OFF"]              # added to the configure command
+pre_commands = ["sed -i 's/-Werror//' CMakeLists.txt"]   # before configuring
+post_commands = ["install -vm644 dist/unix/qbittorrent-nox.service /usr/lib/systemd/system"]
+required = ["cmake", "blfs:qt6", "custom:libtorrent"]
+source = { type = "github", repo = "qbittorrent/qBittorrent" }
+```
+
+| `build` | Configure | Build | Test | Install |
+| --- | --- | --- | --- | --- |
+| `meson` | `meson setup build --prefix=/usr --buildtype=release` | `ninja -C build` | `ninja -C build test` | `ninja -C build install` |
+| `cmake` | `cmake -S . -B build -G Ninja -D CMAKE_INSTALL_PREFIX=/usr -D CMAKE_BUILD_TYPE=Release -W no-dev` | `ninja -C build` | `ninja -C build test` | `ninja -C build install` |
+| `autotools` | `./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static` | `make` | `make check` | `make install` |
+| `autoreconf` | `autoreconf -fiv`, then as `autotools` | `make` | `make check` | `make install` |
+| `make` | none (`configure_args` go to both `make` calls, such as `PREFIX=/usr`) | `make` | none | `make install` |
+| `python` | none (`configure_args` go to `pip3 wheel`) | `pip3 wheel -w dist --no-build-isolation --no-deps --no-cache-dir "$PWD"` | none | `pip3 install --no-index --find-links=dist --no-user dist/*.whl` |
+| `perl` | `perl Makefile.PL` | `make` | `make test` | `make install` |
+
+- `configure_args`, `pre_commands`, and `post_commands` are shell text,
+  inserted as written; they need `build`.
+- The steps keep their roles: the test step runs only when tests are enabled
+  (`[build].test_level`) and a failing test does not stop the build, as with
+  the books' test commands. With tests off, the build's usual rewrite adds the
+  Meson test switches and `-DBUILD_TESTING=OFF` to the configure command, and
+  `meson setup` never downloads subprojects.
+- A template needs a chroot context (`chroot_root`, the default, or
+  `chroot_unprivileged`): it installs into the target's `/usr`.
+- Meson, Ninja, Autotools, pip, and Perl come with the base system; a `cmake`
+  recipe needs the `cmake` package (`custom-add` adds it to `required`).
+
 ## Upstream sources
 
 `type` selects where releases come from; every other key is optional unless
@@ -55,7 +103,7 @@ mistake never goes unnoticed.
 | `type` | Keys | Releases |
 | --- | --- | --- |
 | `github` | `repo` (`owner/name`, required), `tag_pattern`, `file_pattern` | The published releases of GitHub's REST API (drafts skipped). The release file is an asset named after the version (`.tar.xz` preferred to `.tar.bz2`, `.tar.gz`, `.zip`), else the tag's source archive. GitHub's SHA-256 of an asset is checked after the download. |
-| `git` | `url` (`https://`, `http://`, `git://`, or the absolute path of a local repository; required), `tag_pattern`, `branch`, `archive` | The tags of the repository (`git ls-remote`). The file is the tag's source archive: GitHub, GitLab, and Codeberg archives are known; other hosts need `archive`. With `branch`, the newest commit of that branch is the release (version `git.<12 digits of the commit>`). |
+| `git` | `url` (`https://`, `http://`, `git://`, or the absolute path of a local repository; required), `tag_pattern`, `branch`, `archive` | The tags of the repository (`git ls-remote`). The file is the tag's source archive: GitHub, GitLab (`gitlab.com` and other `gitlab.*` hosts), and Codeberg archives are known; other hosts need `archive`. With `branch`, the newest commit of that branch is the release (version `git.<12 digits of the commit>`). |
 | `html` | `url` (`https://` or `http://`, required), `file_pattern` | The links of a download page, such as a directory listing: every link to `<name>-<version>.<archive suffix>`. |
 | `sourceforge` | `project` (required), `path`, `file_pattern` | The files of a project folder, read from SourceForge's feed (`/projects/<project>/rss?path=/<path>`), downloaded through `downloads.sourceforge.net`. The feed's MD5 is checked after the download. |
 
@@ -90,6 +138,55 @@ source = { type = "html", url = "https://thekelleys.org.uk/dnsmasq/" }
 source = { type = "html", url = "https://download.savannah.gnu.org/releases/dmidecode/" }
 source = { type = "sourceforge", project = "minidlna", path = "minidlna" }
 ```
+
+## Adding a package from its address: `custom-add`
+
+```sh
+./build/alfs-builder custom-add https://github.com/qbittorrent/qBittorrent
+./build/alfs-builder custom-add https://github.com/libsdl-org/SDL_image --series 2
+./build/alfs-builder custom-add https://thekelleys.org.uk/dnsmasq/ --dry-run
+./build/alfs-builder custom-add https://example.org/tool.git --branch main --build make
+```
+
+The address can be a GitHub, GitLab (also other `gitlab.*` hosts), or
+Codeberg repository (any page of it, `git@github.com:owner/name.git` too), a
+SourceForge project or one of its file folders or downloads, the address of a
+release archive (its directory becomes a download page source), a download
+page, or another Git repository (which needs an `archive` template, so add it
+by hand). The package ID is the repository or project name in lower case
+(`--id` sets another, `--name` the shown name); `--series`, `--prerelease`,
+`--tag-pattern`, and `--branch` (a Git repository's newest commit; a GitHub
+repository is then followed as a Git source) go into the source table.
+
+`custom-add` then works like `custom-update` for the new package (the same
+download checks, the lock entry, the copy in the source cache) and reads the
+top of the downloaded archive, without extracting or running anything in it,
+to tell its build system. The first match wins:
+
+1. `pyproject.toml` with a `[build-system]` or `[project]` table: `python`;
+2. `meson.build`: `meson`;
+3. `configure`: `autotools` (a release tarball, even beside a `CMakeLists.txt`);
+4. `CMakeLists.txt`: `cmake`;
+5. `configure.ac` or `configure.in`: `autoreconf` (a Git tag archive);
+6. `setup.py`: `python`;
+7. `Makefile.PL`: `perl`;
+8. `GNUmakefile`, `makefile`, or `Makefile`: `make`, with `PREFIX=/usr` or
+   `prefix=/usr` as the Makefile spells its prefix variable.
+
+`--build` overrides the guess (with a note when the release looks different).
+When nothing fits, `custom-add` names the files it found and asks for
+`--build`. Notes name other build systems the archive has files of, and
+`Cargo.toml`, `go.mod`, or `package.json`, whose dependencies would be
+downloaded while building, which the offline sandbox refuses.
+
+The recipe is appended to the custom packages file (created when missing; a
+link is followed, so its target gets the recipe), with a comment saying where
+and when it came from, and the file is checked to read back before anything
+is written. The dependencies are not read from the sources yet: add the
+libraries the package needs to `required`. `--dry-run` prints the recipe and
+writes nothing (no lock, no source cache). With `--events`, the package is a
+`step` event (`custom/<id>`) and a `summary` event (`Custom package added`, or
+`Custom package preview` for a dry run) ends the run.
 
 ## The lock file and `custom-update`
 
@@ -143,6 +240,10 @@ package without its upstream release and print the same hint.
   keeps what was done. A failing package does not stop the others; the exit
   code is 1 when any failed. A full update without IDs drops the entries of
   packages that are no longer tracked.
+- For a recipe with `build`, the new release is checked for the files of its
+  build system (the files `custom-add` looks for): a release without
+  them is locked with a warning naming the build system it looks like, so the
+  recipe can be fixed before `build` runs it.
 - With `--events`, each package is a `step` event (`custom/<id>`) and a
   `summary` event ends the run.
 
@@ -154,8 +255,7 @@ may need a second run an hour later (`git` sources do not use the API).
 
 ## Planned
 
-The recipe format is the first part of a larger import: the next steps detect
-the build system of a downloaded release (Meson, CMake, Autotools, Python) to
-fill in `commands`, read its dependencies and map them to book and custom
-packages, add the custom packages to the menu, and fetch the dependencies of
-network-bound builds (Cargo, Go, npm) ahead of the offline build.
+The next steps read a release's dependencies (Meson, CMake, Autotools, and
+Python declarations) and map them to book and custom packages, add the custom
+packages to the menu, and fetch the dependencies of network-bound builds
+(Cargo, Go, npm) ahead of the offline build.

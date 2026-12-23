@@ -1,5 +1,6 @@
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildStep.hpp"
+#include "alfs/core/CustomBuild.hpp"
 #include "alfs/core/CustomLock.hpp"
 #include "alfs/core/CustomRecipe.hpp"
 #include "alfs/core/CustomSource.hpp"
@@ -65,7 +66,8 @@ core::CustomLock read_lock(const std::filesystem::path &lock_path,
 
 /// @brief Turns a custom package recipe into its plan node.
 /// @param recipe Recipe from the custom packages file.
-/// @return The `custom:<id>` node with one build step running the recipe's commands.
+/// @return The `custom:<id>` node with one build step running the recipe's commands, or
+///         the steps of its build template (core::custom_build_steps()).
 /// @throws std::bad_alloc If memory runs out.
 core::PackageNode make_custom_node(const core::CustomRecipe &recipe)
 {
@@ -87,6 +89,11 @@ core::PackageNode make_custom_node(const core::CustomRecipe &recipe)
     node.estimated_disk_mb = recipe.estimated_disk_mb;
     node.artifacts = recipe.artifacts;
 
+    if (recipe.build)
+    {
+        node.steps = core::custom_build_steps(*recipe.build);
+        return node;
+    }
     core::BuildStep step;
     step.role = core::CommandRole::Build;
     step.commands = recipe.commands;

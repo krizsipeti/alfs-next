@@ -1,6 +1,7 @@
 #include "alfs/core/CustomSource.hpp"
 
 #include "alfs/core/Config.hpp"
+#include "alfs/core/CustomRecipe.hpp"
 #include "alfs/core/UpstreamVersion.hpp"
 
 #include <nlohmann/json.hpp>
@@ -9,6 +10,7 @@
 #include <cctype>
 #include <cstddef>
 #include <initializer_list>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -216,6 +218,195 @@ void check_release_source(const CustomSource &source, std::vector<std::string> &
         break;
     }
 }
+/// @brief Turns an scp-like Git address into an https:// URL.
+/// @param address Address such as `git@github.com:owner/name.git`.
+/// @return `https://github.com/owner/name.git`, or @p address unchanged when it has
+///         another form.
+/// @throws std::bad_alloc If memory runs out.
+std::string https_address(std::string_view address)
+{
+    constexpr std::string_view kScpPrefix = "git@";
+    if (address.starts_with(kScpPrefix))
+    {
+        const std::string_view rest = address.substr(kScpPrefix.size());
+        const std::size_t colon = rest.find(':');
+        if (colon != std::string_view::npos && colon > 0 &&
+            rest.substr(0, colon).find('/') == std::string_view::npos)
+            return "https://" + std::string(rest.substr(0, colon)) + "/" +
+                   std::string(rest.substr(colon + 1));
+    }
+    return std::string(address);
+}
+
+/// @brief Removes the port from the host of an http(s) URL.
+/// @param url URL such as `http://127.0.0.1:8080/files/`.
+/// @return The URL without `:<digits>` after the host; @p url unchanged when it has none.
+/// @throws std::bad_alloc If memory runs out.
+std::string without_port(std::string_view url)
+{
+    const std::size_t scheme = url.find("://");
+    if (scheme == std::string_view::npos)
+        return std::string(url);
+    const std::size_t start = scheme + 3;
+    const std::string_view authority = url.substr(start, url.find('/', start) - start);
+    const std::size_t colon = authority.rfind(':');
+    if (colon == std::string_view::npos || colon + 1 == authority.size() ||
+        !std::ranges::all_of(authority.substr(colon + 1), [](char ch)
+                             { return std::isdigit(static_cast<unsigned char>(ch)) != 0; }))
+        return std::string(url);
+    return std::string(url.substr(0, start + colon)) +
+           std::string(url.substr(start + authority.size()));
+}
+
+/// @brief Returns the package name of a source archive's file name.
+/// @param filename File name such as `QMPlay2-src-24.06.16.tar.xz`.
+/// @return The part before the first `-` or `_` followed by a digit (`QMPlay2-src`), or the
+///         name without its archive suffix when there is none.
+/// @throws std::bad_alloc If memory runs out.
+std::string archive_package_name(std::string_view filename)
+{
+    const std::string_view stem =
+        filename.substr(0, filename.size() - source_archive_suffix(filename).size());
+    for (std::size_t index = 1; index + 1 < stem.size(); ++index)
+    {
+        if ((stem[index] == '-' || stem[index] == '_') &&
+            std::isdigit(static_cast<unsigned char>(stem[index + 1])) != 0)
+            return std::string(stem.substr(0, index));
+    }
+    return std::string(stem);
+}
+
+/// @brief Makes a guess from a source and the name the address gives.
+/// @param source Source read from the address.
+/// @param name Project, repository, or file name; empty for none.
+/// @return The guess, with the ID when the lower-case name is a valid package ID.
+/// @throws std::bad_alloc If memory runs out.
+CustomSourceGuess make_guess(CustomSource source, std::string_view name)
+{
+    CustomSourceGuess guess{.source = std::move(source), .id = {}, .name = std::string(name)};
+    for (const char ch : name)
+        guess.id.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    if (!is_valid_custom_package_id(guess.id))
+        guess.id.clear();
+    return guess;
+}
+
+/// @brief Reads a GitHub repository from the path of one of its pages.
+/// @param parts Host and path components of the address.
+/// @param address Address as given, for messages.
+/// @return A `github` source.
+/// @throws std::runtime_error If the path names no repository.
+CustomSourceGuess github_guess(const UrlParts &parts, std::string_view address)
+{
+    if (parts.components.size() < 2 || !is_plain_component(parts.components[0]) ||
+        !is_plain_component(parts.components[1]))
+        throw std::runtime_error(
+            "'" + std::string(address) +
+            "' names no GitHub repository (https://github.com/<owner>/<name>)");
+    CustomSource source;
+    source.type = CustomSourceType::GitHub;
+    source.repo = parts.components[0] + "/" + parts.components[1];
+    return make_guess(std::move(source), parts.components[1]);
+}
+
+/// @brief Reads a GitLab project or a Codeberg repository from the path of one of its pages.
+/// @param parts Host and path components of the address.
+/// @param address Address as given, for messages.
+/// @return A `git` source with the repository's `.git` URL.
+/// @throws std::runtime_error If the path names no repository.
+CustomSourceGuess git_host_guess(const UrlParts &parts, std::string_view address)
+{
+    std::vector<std::string> path = parts.components;
+    if (parts.host == "codeberg.org")
+        path.resize(std::min<std::size_t>(path.size(), 2));
+    else // GitLab puts the pages of a project after "/-/".
+        path.erase(std::ranges::find(path, "-"), path.end());
+    if (path.size() < 2 || !std::ranges::all_of(path, [](const std::string &component)
+                                                { return is_plain_component(component); }))
+        throw std::runtime_error("'" + std::string(address) + "' names no repository of " +
+                                 parts.host);
+    CustomSource source;
+    source.type = CustomSourceType::Git;
+    source.url = "https://" + parts.host + "/" + join_components(path) + ".git";
+    return make_guess(std::move(source), path.back());
+}
+
+/// @brief Reads a SourceForge project and folder from the path of a page or download.
+/// @param parts Host and path components of the address.
+/// @param address Address as given, for messages.
+/// @return A `sourceforge` source.
+/// @throws std::runtime_error If the path names no project.
+CustomSourceGuess sourceforge_guess(const UrlParts &parts, std::string_view address)
+{
+    const std::vector<std::string> &components = parts.components;
+    std::size_t first = 0;
+    std::size_t folder = 0;
+    if (parts.host == "downloads.sourceforge.net")
+    {
+        first = !components.empty() && components[0] == "project" ? 1 : 0;
+        folder = first + 1;
+    }
+    else if (components.size() >= 2 && (components[0] == "projects" || components[0] == "p"))
+    {
+        first = 1;
+        folder = components.size() >= 3 && components[2] == "files" ? 3 : components.size();
+    }
+    else
+        first = components.size();
+    if (first >= components.size() || !is_plain_component(components[first]))
+        throw std::runtime_error("'" + std::string(address) +
+                                 "' names no SourceForge project "
+                                 "(https://sourceforge.net/projects/<project>/)");
+    const std::size_t start = std::min(folder, components.size());
+    std::vector<std::string> path(components.begin() + static_cast<std::ptrdiff_t>(start),
+                                  components.end());
+    if (!path.empty() && path.back() == "download")
+        path.pop_back();
+    std::string name = components[first];
+    if (!path.empty() && !source_archive_suffix(path.back()).empty())
+    {
+        name = archive_package_name(path.back());
+        path.pop_back();
+        if (!path.empty() && is_valid_upstream_version(path.back()))
+            path.pop_back();
+    }
+    CustomSource source;
+    source.type = CustomSourceType::SourceForge;
+    source.project = components[first];
+    source.path = join_components(path);
+    return make_guess(std::move(source), name);
+}
+
+/// @brief Reads the source of an address on another host.
+/// @param url Address without a fragment.
+/// @param page Address without a query or fragment.
+/// @param parts Host and path components of @p page.
+/// @return A `git` source for a `.git` address, an `html` source for the directory of a
+///         source archive, or an `html` source for the page.
+/// @throws std::bad_alloc If memory runs out.
+CustomSourceGuess other_host_guess(std::string_view url, std::string_view page,
+                                   const UrlParts &parts)
+{
+    std::string_view trimmed = page;
+    while (trimmed.ends_with('/'))
+        trimmed.remove_suffix(1);
+    const std::string last = parts.components.empty() ? std::string() : parts.components.back();
+    CustomSource source;
+    if (trimmed.ends_with(".git"))
+    {
+        source.type = CustomSourceType::Git;
+        source.url = std::string(trimmed);
+        return make_guess(std::move(source), last);
+    }
+    source.type = CustomSourceType::Html;
+    if (!page.ends_with('/') && !source_archive_suffix(last).empty())
+    {
+        source.url = std::string(page.substr(0, page.rfind('/') + 1));
+        return make_guess(std::move(source), archive_package_name(last));
+    }
+    source.url = std::string(url);
+    return make_guess(std::move(source), last);
+}
 } // namespace
 
 std::string_view custom_source_type_name(CustomSourceType type)
@@ -246,9 +437,9 @@ std::string default_archive_template(std::string_view git_url, bool commit)
     if (parts.host == "github.com" && parts.components.size() == 2)
         return "https://github.com/" + path + "/archive/" +
                (commit ? std::string(ref) : "refs/tags/" + std::string(ref)) + ".tar.gz";
-    if (parts.host == "gitlab.com")
-        return "https://gitlab.com/" + path + "/-/archive/" + std::string(ref) + "/{name}-" +
-               std::string(ref) + ".tar.gz";
+    if (parts.host == "gitlab.com" || parts.host.starts_with("gitlab."))
+        return "https://" + parts.host + "/" + path + "/-/archive/" + std::string(ref) +
+               "/{name}-" + std::string(ref) + ".tar.gz";
     if (parts.host == "codeberg.org" && parts.components.size() == 2)
         return "https://codeberg.org/" + path + "/archive/" + std::string(ref) + ".tar.gz";
     return {};
@@ -315,6 +506,30 @@ std::string custom_source_key(const CustomSource &source, std::string_view pinne
         key["version"] = std::string(pinned_version);
     // nlohmann::json keeps object keys sorted, so the text is canonical.
     return key.dump();
+}
+
+CustomSourceGuess custom_source_from_url(std::string_view address)
+{
+    const std::string https = https_address(address);
+    const std::string_view url = std::string_view(https).substr(0, https.find('#'));
+    const std::string_view page = url.substr(0, url.find('?'));
+    // The port only matters to the address of another host, which is kept as written.
+    const UrlParts parts = https.find_first_of(" \t\r\n") == std::string::npos
+                               ? split_http_url(without_port(page))
+                               : UrlParts{};
+    if (parts.host.empty())
+        throw std::runtime_error("'" + std::string(address) +
+                                 "' is not the https:// or http:// address of a project (without "
+                                 "a user name; git@github.com:<owner>/<name> works too)");
+    if (parts.host == "github.com" || parts.host == "www.github.com")
+        return github_guess(parts, address);
+    if (parts.host == "gitlab.com" || parts.host.starts_with("gitlab.") ||
+        parts.host == "codeberg.org")
+        return git_host_guess(parts, address);
+    if (parts.host == "sourceforge.net" || parts.host == "www.sourceforge.net" ||
+        parts.host == "downloads.sourceforge.net")
+        return sourceforge_guess(parts, address);
+    return other_host_guess(url, page, parts);
 }
 
 std::string expand_archive_template(std::string_view url_template, std::string_view tag,

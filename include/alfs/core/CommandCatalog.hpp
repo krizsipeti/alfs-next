@@ -154,6 +154,12 @@ inline constexpr std::string_view kInstalledPackagePicker = "installed-package";
 /// @throws None.
 [[nodiscard]] const CommandSpec &remove_command_spec();
 
+/// @brief Describes `alfs-builder custom-add`.
+/// @return Static description; common options: url (positional, required), id, build,
+///         dry-run.
+/// @throws None.
+[[nodiscard]] const CommandSpec &custom_add_command_spec();
+
 /// @brief Describes `alfs-builder custom-update`.
 /// @return Static description; common options: packages (positional), check.
 /// @throws None.
