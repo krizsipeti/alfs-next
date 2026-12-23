@@ -5,6 +5,7 @@
 #include "alfs/tui/ConfigMenu.hpp"
 #include "alfs/tui/CpuPresetChoices.hpp"
 #include "alfs/tui/CpuPresetPicker.hpp"
+#include "alfs/tui/CustomPackageInfo.hpp"
 #include "alfs/tui/FirmwarePicker.hpp"
 #include "alfs/tui/KernelOptionList.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
@@ -438,6 +439,18 @@ private:
                                  const std::string &error);
     std::string &firmware_revision_value(runner::FirmwareRepo repo);
 
+    /// @brief Returns the upstream state of the custom packages, reading the custom packages
+    ///        file and its lock when the cache is empty or names another file.
+    /// @return The information of the configured file.
+    /// @throws std::bad_alloc If memory runs out.
+    [[nodiscard]] const CustomPackageInfoSet &custom_package_info() const;
+    /// @brief Adds the upstream lines of a custom package to the inspector.
+    /// @param lines Lines to extend.
+    /// @param pkg Custom package node.
+    /// @param text_width Usable text width in columns.
+    /// @throws std::bad_alloc If memory runs out.
+    void append_custom_package_lines(ftxui::Elements &lines, const core::PackageNode &pkg,
+                                     int text_width) const;
     // Package browser rendering (ConfigMenuBrowser.cpp).
     ftxui::Element render_package_page(std::size_t book_index,
                                        const ftxui::Component &package_menu);
@@ -523,6 +536,12 @@ private:
     BaseBookLoader load_all_books_;
     /// @brief Why the last base-book reload failed; empty after a successful load.
     std::string base_book_error_;
+    /// @brief Upstream state of the custom packages, read on first use by the inspector and
+    ///        dropped when the packages reload (custom_package_info()); a cache of what the
+    ///        files say, so the const inspector may fill it.
+    mutable std::optional<CustomPackageInfoSet> custom_info_;
+    /// @brief The custom packages file #custom_info_ was read from.
+    mutable std::string custom_info_file_;
     ftxui::ScreenInteractive screen_ = ftxui::ScreenInteractive::Fullscreen();
     bool saved_ = false;
     /// @brief Runs "Fetch now"; declared after screen_ so it is joined first.

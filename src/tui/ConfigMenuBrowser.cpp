@@ -390,6 +390,8 @@ void ConfigMenu::Session::append_package_lines(Elements &lines, const PackageMen
         break;
     }
     lines.push_back(package_selection_line(pkg, entry.package_index, text_width));
+    if (pkg.book == core::BookSource::Custom)
+        append_custom_package_lines(lines, pkg, text_width);
 
     append_dependency_group(lines, pkg, "Required", pkg.dependencies.required, true, text_width);
     append_dependency_group(lines, pkg, "Recommended", pkg.dependencies.recommended, true,
@@ -411,6 +413,39 @@ void ConfigMenu::Session::append_package_lines(Elements &lines, const PackageMen
         lines.push_back(wrapped_text(std::string(artifact.is_patch ? "  Patch: " : "  Source: ") +
                                          artifact.filename,
                                      text_width));
+    }
+}
+
+const CustomPackageInfoSet &ConfigMenu::Session::custom_package_info() const
+{
+    const std::string &file = config_.custom_file;
+    if (!custom_info_ || custom_info_file_ != file)
+    {
+        custom_info_ = load_custom_package_info(file);
+        custom_info_file_ = file;
+    }
+    return *custom_info_;
+}
+
+void ConfigMenu::Session::append_custom_package_lines(Elements &lines, const core::PackageNode &pkg,
+                                                      int text_width) const
+{
+    const CustomPackageInfoSet &info = custom_package_info();
+    if (!info.error.empty())
+    {
+        lines.push_back(wrapped_text("Custom packages file: " + info.error, text_width) |
+                        color(Color::RedLight));
+        return;
+    }
+    const auto found = info.packages.find(pkg.xml_id);
+    if (found == info.packages.end())
+        return;
+    for (const std::string &line : custom_package_info_lines(found->second))
+    {
+        Element row = wrapped_text(line, text_width);
+        if (found->second.needs_update && line.starts_with("Not locked"))
+            row = row | color(Color::Yellow);
+        lines.push_back(std::move(row));
     }
 }
 

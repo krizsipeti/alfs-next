@@ -458,6 +458,7 @@ add_library(alfs_tui STATIC
     src/tui/LogViewerView.cpp
     src/tui/SavedDefaults.cpp
     src/tui/Workflow.cpp
+    src/tui/CustomPackageInfo.cpp
     src/tui/ScrollWindow.cpp
     src/tui/SummaryView.cpp
     src/tui/CommandsPage.cpp

@@ -39,7 +39,8 @@ struct CommandsHost
     std::function<std::optional<std::string>()> apply_edits;
     /// @brief Writes the configuration to the menu's `distro.toml`; returns an error or nothing.
     std::function<std::optional<std::string>()> save_config;
-    /// @brief Reloads the book data the menu shows after `fetch` changed the checkouts.
+    /// @brief Reloads the book data the menu shows after `fetch` changed the checkouts, or
+    ///        `custom-add`/`custom-update` the custom packages.
     std::function<void()> books_fetched;
     /// @brief Runs a function with the terminal given back (for `$PAGER`).
     std::function<void(const std::function<void()> &)> with_terminal;

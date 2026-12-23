@@ -1,9 +1,13 @@
 #include "alfs/core/BookSource.hpp"
 #include "alfs/core/BuildStep.hpp"
 #include "alfs/core/Config.hpp"
+#include "alfs/core/CustomLock.hpp"
+#include "alfs/core/CustomRecipe.hpp"
+#include "alfs/core/CustomSource.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/PlaceholderRules.hpp"
 #include "alfs/parser/BookLoaderFactory.hpp"
+#include "alfs/tui/CustomPackageInfo.hpp"
 #include "alfs/tui/FirmwarePicker.hpp"
 #include "alfs/tui/PackageBrowserState.hpp"
 #include "alfs/tui/PlaceholderSettings.hpp"
@@ -713,6 +717,60 @@ void test_package_browser()
     }
 }
 
+/// @brief Checks what the menu shows about the upstream of custom packages.
+/// @throws std::runtime_error If a package's state or lines are wrong.
+void test_custom_package_info()
+{
+    const alfs::test::TempDir dir("alfs-tui-custom");
+    const std::filesystem::path file = dir.path() / "custom.toml";
+    std::ofstream(file) << "[[package]]\nid = \"hello\"\nbuild = \"meson\"\n"
+                           "source = { type = \"github\", repo = \"example/hello\" }\n\n"
+                           "[[package]]\nid = \"fresh\"\ncommands = [\"make\"]\n"
+                           "source = { type = \"html\", url = \"https://example.org/f/\" }\n\n"
+                           "[[package]]\nid = \"plain\"\nversion = \"1.0\"\n"
+                           "commands = [\"make\"]\n";
+    alfs::core::CustomSource github;
+    github.type = alfs::core::CustomSourceType::GitHub;
+    github.repo = "example/hello";
+    alfs::core::CustomRelease release;
+    release.version = "2.4.1";
+    release.tag = "v2.4.1";
+    release.url = "https://example.org/hello-2.4.1.tar.xz";
+    release.filename = "hello-2.4.1.tar.xz";
+    release.sha256 = std::string(64, 'a');
+    release.source_key = alfs::core::custom_source_key(github, "");
+    release.resolved_at = "2026-12-23T10:00:00Z";
+    release.dependencies = {"pkg-config:glib-2.0"};
+    alfs::core::write_custom_lock(alfs::core::custom_lock_path(file), {{"hello", release}},
+                                  "custom.toml");
+    const alfs::tui::CustomPackageInfoSet set = alfs::tui::load_custom_package_info(file);
+    require(set.error.empty() && set.packages.size() == 3, "three packages: " + set.error);
+    const std::vector<std::string> hello =
+        alfs::tui::custom_package_info_lines(set.packages.at("hello"));
+    require(hello == std::vector<std::string>{"Upstream: github example/hello",
+                                              "Locked: 2.4.1 (tag v2.4.1), locked 2026-12-23",
+                                              "Built with: build = \"meson\"",
+                                              "Declared dependencies: pkg-config:glib-2.0"},
+            "a locked package");
+    require(set.packages.at("fresh").needs_update &&
+                alfs::tui::custom_package_info_lines(set.packages.at("fresh"))
+                    .at(1)
+                    .starts_with("Not locked"),
+            "an unlocked package asks for custom-update");
+    require(set.packages.at("plain").source == "none" && !set.packages.at("plain").needs_update,
+            "a recipe without a source");
+    std::ofstream(file) << "[[package]]\nbroken";
+    const alfs::tui::CustomPackageInfoSet broken = alfs::tui::load_custom_package_info(file);
+    require(broken.packages.empty() && !broken.error.empty(), "an invalid file gives its error");
+    require(alfs::tui::load_custom_package_info(dir.path() / "missing.toml").packages.empty(),
+            "a missing file lists nothing");
+    require(alfs::tui::command_changes_packages("custom-add") &&
+                alfs::tui::command_changes_packages("custom-update") &&
+                alfs::tui::command_changes_packages("fetch") &&
+                !alfs::tui::command_changes_packages("plan"),
+            "the commands that reload the packages");
+}
+
 } // namespace
 
 /// @brief Verifies package browser tree, filtering, selection, and closure behavior.
@@ -729,5 +787,6 @@ int main(int argc, char **argv)
     cases.run("package_browser", test_package_browser);
     cases.run("placeholder_settings", test_placeholder_settings);
     cases.run("firmware_picker", test_firmware_picker);
+    cases.run("custom_package_info", test_custom_package_info);
     return cases.finish();
 }

@@ -79,7 +79,8 @@ std::optional<std::string> ConfigMenu::Session::save_config_for_command()
     return std::nullopt;
 }
 
-/// @brief Reloads every book tab and the revision lists after `fetch` changed the checkouts.
+/// @brief Reloads every book tab and the revision lists after `fetch` changed the checkouts,
+///        or `custom-add`/`custom-update` changed the custom packages and their lock.
 ///
 /// @details With an all-books loader, the packages of every tab (base book,
 /// BLFS, GLFS, SLFS, custom) are replaced; the selection is kept, since it is
@@ -89,6 +90,7 @@ std::optional<std::string> ConfigMenu::Session::save_config_for_command()
 void ConfigMenu::Session::books_fetched()
 {
     revision_status_ready_.fill(false);
+    custom_info_.reset();
     if (!load_all_books_)
     {
         reload_base_book(true);

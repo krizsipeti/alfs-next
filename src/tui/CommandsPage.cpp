@@ -2,6 +2,7 @@
 
 #include "alfs/core/CommandCatalog.hpp"
 #include "alfs/parser/BookFetcher.hpp"
+#include "alfs/tui/CustomPackageInfo.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -662,7 +663,8 @@ void CommandsPage::poll()
     finish_job();
 }
 
-/// @brief Reacts to a finished command: reloads the books after a successful `fetch`, opens
+/// @brief Reacts to a finished command: reloads the books after a successful `fetch`,
+///        `custom-add`, or `custom-update` (command_changes_packages()), opens
 ///        the summary of a run (also a failed one) or the status or report view of a
 ///        successful run, and marks the plan freshness for
 ///        a new check.
@@ -672,7 +674,7 @@ void CommandsPage::finish_job()
     const bool succeeded = job_->status().succeeded();
     record_run();
     home_loaded_ = false;
-    if (succeeded && job_command_ == "fetch" && host_.books_fetched)
+    if (succeeded && command_changes_packages(job_command_) && host_.books_fetched)
     {
         host_.books_fetched();
     }

@@ -3,9 +3,9 @@
 [Back to the README](../README.md)
 
 The `7:COMMANDS` tab runs `alfs-builder` subcommands without remembering their
-options. It offers `fetch`, `check`, `doctor`, `plan`, `prefetch`, `build`,
-`status`, `report`, `image`, `pack`, `installed`, `files`, `owner`, `add`, and
-`remove`. The left column lists the commands; `Enter` opens the selected
+options. It offers `fetch`, `custom-add`, `custom-update`, `check`, `doctor`,
+`plan`, `prefetch`, `build`, `status`, `report`, `kernel-options`, `image`,
+`pack`, `deploy`, `installed`, `files`, `owner`, `add`, and `remove`. The left column lists the commands; `Enter` opens the selected
 command's form, which is generated from the same description the command line
 uses (`core::CommandSpec`), so the form and `--help` always agree. Common
 options are shown, advanced ones (such as `--config`) are folded under
@@ -40,7 +40,13 @@ command that is still running, except `build`, which runs detached (below).
 `fetch` shows one step per book and the clone progress of `git` as a live last
 line; after a successful fetch the menu reloads every book tab (LFS or MLFS,
 BLFS, GLFS, SLFS, and the custom file) and the revision lists, keeping the
-selection. A command that reads the menu's `distro.toml` (`fetch`,
+selection. A successful `custom-add` or `custom-update` reloads the tabs the
+same way, so a new recipe or a newly locked release shows in `5:CUSTOM` at
+once. There the package inspector also shows a custom package's upstream
+(`Upstream: github example/hello`), its locked release (`Locked: 2.4.1 (tag
+v2.4.1), locked 2026-12-23`) or, in yellow, that `custom-update` must lock one
+before `plan`, how it is built, and the dependencies the locked release
+declares ([custom packages](custom-packages.md)). A command that reads the menu's `distro.toml` (`fetch`,
 `check`, and `plan`) first checks the menu's unsaved settings; when the file
 does not hold them, it asks: `s` saves them and runs, `r` runs with the file as
 it is, `Esc` cancels. When `plan` succeeds, the output panel switches to its

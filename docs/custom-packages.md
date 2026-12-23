@@ -188,6 +188,14 @@ writes nothing (no lock, no source cache). With `--events`, the package is a
 `step` event (`custom/<id>`) and a `summary` event (`Custom package added`, or
 `Custom package preview` for a dry run) ends the run.
 
+## In the menu
+
+The menu's Commands tab has forms for `custom-add` and `custom-update`; after
+a successful run it reloads the package tabs. The `5:CUSTOM` tab's inspector
+shows each package's upstream, its locked release (or that `custom-update`
+must lock one first), its build template, and its declared dependencies
+([menu](menu.md)).
+
 ## Dependencies
 
 `custom-add` reads the build files of the release from the archive (never
@@ -314,5 +322,5 @@ may need a second run an hour later (`git` sources do not use the API).
 
 ## Planned
 
-The next steps add the custom packages to the menu and fetch the dependencies
-of network-bound builds (Cargo, Go, npm) ahead of the offline build.
+The next step fetches the dependencies of network-bound builds (Cargo, Go,
+npm) ahead of the offline build.
