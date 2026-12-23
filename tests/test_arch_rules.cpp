@@ -792,6 +792,22 @@ core::BuildPlan feature_sample_plan()
     return plan;
 }
 
+/// @brief Applies rules twice to a sample plan, as a second resolve would.
+/// @param rules Rules to apply.
+/// @param plan Plan with the commands as the books give them.
+/// @param target Processor the plan builds for.
+/// @return The changed plan.
+/// @throws std::runtime_error If the rules no longer match the sample commands.
+core::BuildPlan apply_twice(const core::ArchRules &rules, core::BuildPlan plan,
+                            const core::ArchTarget &target)
+{
+    rules.apply(plan, target);
+    rules.apply(plan, target);
+    require(plan.warnings.empty(), "the shipped rules match the sample commands for " + target.cpu +
+                                       ": " + (plan.warnings.empty() ? "" : plan.warnings.front()));
+    return plan;
+}
+
 /// @brief Applies the shipped rules twice to the commands of feature_sample_plan().
 /// @param rules Shipped rules.
 /// @param target Processor the plan builds for.
@@ -799,12 +815,7 @@ core::BuildPlan feature_sample_plan()
 /// @throws std::runtime_error If the rules no longer match the sample commands.
 core::BuildPlan plan_features(const core::ArchRules &rules, const core::ArchTarget &target)
 {
-    core::BuildPlan plan = feature_sample_plan();
-    rules.apply(plan, target);
-    rules.apply(plan, target);
-    require(plan.warnings.empty(), "the shipped rules match the sample commands for " + target.cpu +
-                                       ": " + (plan.warnings.empty() ? "" : plan.warnings.front()));
-    return plan;
+    return apply_twice(rules, feature_sample_plan(), target);
 }
 
 /// @brief Tells whether the command of a sample package holds a fragment exactly once.
@@ -944,6 +955,137 @@ void test_shipped_rules_with_sse2()
     require(!rules.restricts(host), "x86_64 without a target CPU refuses no package");
 }
 
+/// @brief The LLVM page's command that writes Clang's configuration files.
+constexpr std::string_view kClangConfigCommand =
+    "mkdir -pv /etc/clang &&\nfor i in clang clang++; do\n"
+    "  echo -fstack-protector-strong > /etc/clang/$i.cfg\ndone";
+
+/// @brief Makes a plan with the commands of the target's compilers and of QEMU that the
+///        shipped rules change: the Clang configuration files of the BLFS and GLFS LLVM
+///        pages, the configure call of BLFS's GCC, and the QEMU page's emulator choice and
+///        link.
+/// @return Plan with the commands as the books give them, shortened.
+/// @throws std::bad_alloc If the plan cannot be allocated.
+core::BuildPlan compiler_sample_plan()
+{
+    core::BuildPlan plan;
+    const auto add = [&plan](const std::string &id, std::vector<std::string> commands)
+    {
+        plan.execution_order.push_back(id);
+        plan.nodes.emplace(id, make_node(id, core::ExecContext::ChrootRoot, std::move(commands)));
+    };
+    add("blfs:llvm", {std::string(kClangConfigCommand), "mkdir -v llvm/build &&\nninja"});
+    add("glfs:llvm", {std::string(kClangConfigCommand), "mkdir build &&\nninja"});
+    add("blfs:gcc", {"mkdir build               &&\ncd    build               &&\n\n"
+                     "../configure              \\\n    --prefix=/usr         \\\n"
+                     "    --disable-multilib    \\\n"
+                     "    --enable-languages=c,c++,fortran,go,objc,obj-c++,m2 &&\nmake"});
+    add("blfs:qemu", {"if [ $(uname -m) = i686 ]; then\n   QEMU_ARCH=i386-softmmu\nelse\n"
+                      "   QEMU_ARCH=x86_64-softmmu\nfi",
+                      "ln -sv qemu-system-`uname -m` /usr/bin/qemu"});
+    return plan;
+}
+
+/// @brief Makes the Clang configuration command the shipped rules give a target.
+/// @param march The target's `-march`.
+/// @param mtune The target's `-mtune`; empty when `-march` also tunes.
+/// @return The LLVM page's command with the triple's configuration file written first.
+/// @throws std::bad_alloc If the text cannot be allocated.
+std::string clang_config_for(std::string_view march, std::string_view mtune)
+{
+    std::string command = std::format("mkdir -pv /etc/clang &&\n"
+                                      "triple=$(sh llvm/cmake/config.guess) &&\n"
+                                      "echo -march={} > /etc/clang/$triple.cfg &&\n",
+                                      march);
+    if (!mtune.empty())
+        command += std::format("echo -mtune={} >> /etc/clang/$triple.cfg &&\n", mtune);
+    return command + std::string(kClangConfigCommand.substr(kClangConfigCommand.find("for i")));
+}
+
+/// @brief Checks the shipped rules for the target's compilers and QEMU on 32-bit targets:
+///        Clang and BLFS's GCC default to the target processor for 32-bit code, and QEMU
+///        builds and links its i386 emulator.
+/// @throws std::runtime_error If a check fails.
+void test_shipped_compiler_rules_32bit()
+{
+    const core::ArchRules rules = core::ArchRules::load_from_file(kShippedRules);
+    const core::CpuPresetCatalog presets = shipped_presets();
+    const core::BuildPlan mmx = apply_twice(rules, compiler_sample_plan(),
+                                            shipped_target(presets, "intel-pentium-mmx", "i586"));
+    require(command_of(mmx, "blfs:llvm", 0) == clang_config_for("pentium-mmx", ""),
+            "Clang defaults to the Pentium MMX, written once: " + command_of(mmx, "blfs:llvm", 0));
+    const std::string gcc = command_of(mmx, "blfs:gcc", 0);
+    require(occurrences(gcc, "--with-arch-32=pentium-mmx") == 1 && !contains(gcc, "--with-arch=") &&
+                !contains(gcc, "--with-tune"),
+            "BLFS's GCC defaults to the target processor like the book's: " + gcc);
+    require(command_of(mmx, "blfs:qemu", 0).starts_with("if [ $(uname -m) = i586 ]; then") &&
+                command_of(mmx, "blfs:qemu", 1) == "ln -sv qemu-system-i386 /usr/bin/qemu",
+            "QEMU builds its i386 emulator on i586 and links to it");
+
+    const core::BuildPlan pentium3 = apply_twice(rules, compiler_sample_plan(),
+                                                 shipped_target(presets, "intel-pentium3", "i686"));
+    require(command_of(pentium3, "blfs:llvm", 0) == clang_config_for("pentium3", "") &&
+                contains(command_of(pentium3, "blfs:gcc", 0), "--with-arch-32=pentium3"),
+            "a Pentium III target's compilers default to it");
+    require(command_of(pentium3, "blfs:qemu", 0) ==
+                    command_of(compiler_sample_plan(), "blfs:qemu", 0) &&
+                command_of(pentium3, "blfs:qemu", 1) == "ln -sv qemu-system-i386 /usr/bin/qemu",
+            "QEMU's test already matches i686, but its link needs the emulator's name");
+
+    const core::BuildPlan yonah = apply_twice(rules, compiler_sample_plan(),
+                                              shipped_target(presets, "intel-core-yonah", "i686"));
+    require(command_of(yonah, "blfs:llvm", 0) == clang_config_for("prescott", "pentium-m") &&
+                contains(command_of(yonah, "blfs:gcc", 0),
+                         "--with-arch-32=prescott --with-tune-32=pentium-m"),
+            "a preset's tuning reaches both compilers: " + command_of(yonah, "blfs:llvm", 0));
+
+    const core::BuildPlan i686 =
+        apply_twice(rules, compiler_sample_plan(), core::make_arch_target("i686", nullptr));
+    require(command_of(i686, "blfs:llvm", 0) == clang_config_for("i686", "") &&
+                contains(command_of(i686, "blfs:gcc", 0), "--with-arch-32=i686"),
+            "without a preset the compilers default to the architecture, not to SSE2");
+}
+
+/// @brief Checks the shipped rules for the target's compilers and QEMU on x86_64: a
+///        preset is the compilers' default, and nothing changes without one.
+/// @throws std::runtime_error If a check fails.
+void test_shipped_compiler_rules_x86_64()
+{
+    const core::ArchRules rules = core::ArchRules::load_from_file(kShippedRules);
+    const core::CpuPresetCatalog presets = shipped_presets();
+    const core::BuildPlan haswell = apply_twice(
+        rules, compiler_sample_plan(), shipped_target(presets, "intel-haswell-noavx", "x86_64"));
+    for (const std::string id : {"blfs:llvm", "glfs:llvm"})
+    {
+        require(command_of(haswell, id, 0) == clang_config_for("nehalem", "haswell"),
+                "Clang gets the preset's -march and -mtune: " + command_of(haswell, id, 0));
+    }
+    const std::string gcc = command_of(haswell, "blfs:gcc", 0);
+    require(occurrences(gcc, "--with-arch=nehalem --with-tune=haswell") == 1 &&
+                !contains(gcc, "-32="),
+            "BLFS's GCC on x86_64 sets the default for every mode: " + gcc);
+    const core::BuildPlan v3 =
+        apply_twice(rules, compiler_sample_plan(), shipped_target(presets, "x86-64-v3", "x86_64"));
+    require(command_of(v3, "blfs:llvm", 0) == clang_config_for("x86-64-v3", ""),
+            "a preset without tuning writes only -march");
+    const core::BuildPlan original = compiler_sample_plan();
+    const auto commands = [](const core::BuildPlan &plan, const std::string &id)
+    {
+        return plan.nodes.at(id).steps.at(0).commands;
+    };
+    require(commands(haswell, "blfs:qemu") == commands(original, "blfs:qemu") &&
+                commands(v3, "blfs:qemu") == commands(original, "blfs:qemu"),
+            "QEMU's x86_64 emulator needs no change");
+
+    const core::BuildPlan host =
+        apply_twice(rules, compiler_sample_plan(), core::make_arch_target("x86_64", nullptr));
+    for (const std::string &id : original.execution_order)
+    {
+        require(commands(host, id) == commands(original, id),
+                id + " is unchanged for x86_64 without a target CPU");
+    }
+}
+
 /// @brief Makes the packages of the resolver checks around Rust: `blfs:cbindgen` requires
 ///        `blfs:rust`, and `blfs:viewer` recommends `blfs:cbindgen`.
 /// @return Package nodes as the books would give them.
@@ -1050,5 +1192,7 @@ int main(int argc, char **argv)
     cases.run("shipped_rules_without_sse2", test_shipped_rules_without_sse2);
     cases.run("shipped_rules_with_sse2", test_shipped_rules_with_sse2);
     cases.run("resolver_feature_packages", test_resolver_feature_packages);
+    cases.run("shipped_compiler_rules_32bit", test_shipped_compiler_rules_32bit);
+    cases.run("shipped_compiler_rules_x86_64", test_shipped_compiler_rules_x86_64);
     return cases.finish();
 }

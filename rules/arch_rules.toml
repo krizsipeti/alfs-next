@@ -31,6 +31,7 @@
 # The book's GCC generates code for the target processor by default, so the
 # packages built without the optimization flags (the temporary tools of
 # chapters 5 and 6) and the programs compiled on the finished system suit it.
+# BLFS's rebuild of GCC keeps that default.
 [[configure]]
 packages = [
     "lfs:ch-tools-gcc-pass1",
@@ -39,6 +40,7 @@ packages = [
     "mlfs:ch-tools-gcc-pass1",
     "mlfs:ch-tools-gcc-pass2",
     "mlfs:ch-system-gcc",
+    "blfs:gcc",
 ]
 archs = ["x86_64"]
 flags = ["--with-arch={gcc_march}", "--with-tune={gcc_mtune}"]
@@ -47,11 +49,45 @@ flags = ["--with-arch={gcc_march}", "--with-tune={gcc_mtune}"]
 # (--enable-targets=all, for GRUB's 64-bit UEFI build), and many 32-bit
 # processors have no 64-bit mode: there the processor is GCC's default only for
 # 32-bit code, and -m64 code keeps GCC's x86-64 default. The cross compilers of
-# chapters 5 and 6 generate only 32-bit code. MLFS is x86_64 only.
+# chapters 5 and 6 and BLFS's GCC generate only 32-bit code, for which these
+# flags set the default as well. MLFS is x86_64 only.
 [[configure]]
-packages = ["lfs:ch-tools-gcc-pass1", "lfs:ch-tools-gcc-pass2", "lfs:ch-system-gcc"]
+packages = [
+    "lfs:ch-tools-gcc-pass1",
+    "lfs:ch-tools-gcc-pass2",
+    "lfs:ch-system-gcc",
+    "blfs:gcc",
+]
 archs = ["i686", "i586"]
 flags = ["--with-arch-32={gcc_march}", "--with-tune-32={gcc_mtune}"]
+
+# Clang generates code for its own default processor: x86-64 on x86_64 and, for
+# every 32-bit x86 triple, pentium4, which has SSE2. Besides the clang.cfg and
+# clang++.cfg of the BLFS and GLFS LLVM pages, Clang reads <triple>.cfg from
+# /etc/clang for the effective target triple, so the target's -march (and
+# -mtune) there make Clang default to the target processor like GCC. Code for
+# another triple (-m32 or -m64, -target bpf or amdgcn, GLFS's 32-bit LLVM)
+# does not read it, and a -march on the command line still wins. The triple is
+# the one LLVM's cmake takes from llvm/cmake/config.guess (i686-pc-linux-gnu,
+# i586-pc-linux-gnu under the machine name shim, x86_64-unknown-linux-gnu).
+# Written before the build like the books' files, so the new Clang compiles
+# compiler-rt for the target processor too; only the i386 assembly of some
+# integer to floating-point conversions, such as __floatdidf, uses SSE2
+# regardless, and only --rtlib=compiler-rt links it (the books' Clang uses
+# libgcc).
+[[replace]]
+packages = ["blfs:llvm", "glfs:llvm"]
+old = "mkdir -pv /etc/clang &&"
+new = """mkdir -pv /etc/clang &&
+triple=$(sh llvm/cmake/config.guess) &&
+echo -march={march} > /etc/clang/$triple.cfg &&"""
+
+# ... with the preset's -mtune, when it has one (otherwise -march tunes).
+[[replace]]
+packages = ["blfs:llvm", "glfs:llvm"]
+old = "> /etc/clang/$triple.cfg &&"
+new = """> /etc/clang/$triple.cfg &&
+echo -mtune={mtune} >> /etc/clang/$triple.cfg &&"""
 
 # GMP's configure tunes for the processor it runs on, the build host's. The
 # book's advice for libraries that suit less capable processors.
@@ -259,6 +295,21 @@ packages = ["blfs:qt6"]
 archs = ["i686", "i586"]
 old = 'export CXXFLAGS+="-DDISABLE_SIMD'
 new = 'export CXXFLAGS+=" -DDISABLE_SIMD'
+
+# The QEMU page builds the i386 system emulator when uname -m says i686, the
+# x86_64 one otherwise, and links /usr/bin/qemu to qemu-system-`uname -m`,
+# which 32-bit x86 does not have: its emulator is qemu-system-i386.
+[[replace]]
+packages = ["blfs:qemu"]
+archs = ["i586"]
+old = "[ $(uname -m) = i686 ]"
+new = "[ $(uname -m) = i586 ]"
+
+[[replace]]
+packages = ["blfs:qemu"]
+archs = ["i686", "i586"]
+old = "ln -sv qemu-system-`uname -m` /usr/bin/qemu"
+new = "ln -sv qemu-system-i386 /usr/bin/qemu"
 
 # Monero compiles for the build host's processor (ARCH defaults to native);
 # default leaves -march to the compiler, whose default is the target CPU.

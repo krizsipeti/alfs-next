@@ -23,10 +23,11 @@ Without a target CPU, the system is built for the generic processor of
   (the build host's processor) is refused together with a target CPU. The
   flags apply only to the chroot packages that are not in
   `rules/opt_blacklist.toml`, like every optimization preset.
-- **Book commands:** the book's GCC defaults to the CPU (`--with-arch` and
-  `--with-tune`, on a 32-bit target `--with-arch-32` and `--with-tune-32`),
-  and the few commands that would tune for the build host's
-  processor are changed; see
+- **Book commands:** the target's compilers default to the CPU: the book's
+  GCC and BLFS's rebuild of it (`--with-arch` and `--with-tune`, on a 32-bit
+  target `--with-arch-32` and `--with-tune-32`) and the Clang of BLFS and
+  GLFS (a configuration file for its target triple). The few commands that
+  would tune for the build host's processor are changed; see
   [Building for another processor](#building-for-another-processor).
 - **Plan and resume:** `target_cpu` is part of the plan's configuration hash,
   so a saved plan becomes stale when it changes. The flags are part of the
@@ -76,12 +77,33 @@ a target CPU keeps the books' commands unchanged.
   code keeps GCC's `x86-64` default. GCC's configure takes fewer names than
   `-march`: `[gcc_configure_names]` passes `alderlake` for `raptorlake` and
   `meteorlake`, and `arrowlake-s` for `lunarlake`, which make the same code.
+  BLFS's GCC (`blfs:gcc`) gets the same flags, so rebuilding GCC keeps the
+  default; it generates only 32-bit code on a 32-bit target.
+- **Clang:** Clang's own default is `x86-64` on x86_64 and `pentium4`, which
+  has SSE2, for every 32-bit x86 target. Besides the `clang.cfg` and
+  `clang++.cfg` of the BLFS and GLFS LLVM pages, `blfs:llvm` and `glfs:llvm`
+  write `/etc/clang/<triple>.cfg` with `-march=<march>` and, when the preset
+  sets `mtune`, `-mtune=<mtune>`. Clang reads it for its default target
+  triple, which the command takes from LLVM's own `config.guess` as LLVM's
+  CMake does (`i686-pc-linux-gnu`, `i586-pc-linux-gnu`,
+  `x86_64-unknown-linux-gnu`), so Clang defaults to the target processor like
+  GCC. Code for another triple (`-m32`, `-m64`, `-target bpf`, GLFS's 32-bit
+  LLVM) keeps Clang's default, and a `-march` on the command line still wins.
+  The file is written before LLVM is built, so compiler-rt is compiled for
+  the target processor too, except the i386 assembly of some integer to
+  floating-point conversions (such as `__floatdidf`): it uses SSE2 whatever
+  the processor and is linked only with `--rtlib=compiler-rt`, while the
+  books' Clang uses libgcc.
 - **GMP:** its configure tunes for the processor it runs on, the build
   host's, so it gets `--host=none-linux-gnu`, the book's advice for libraries
   that suit less capable processors. That builds GMP's generic C code, which
   is slower than its assembly; MPFR follows GMP's flags.
 - **libffi:** the book's `--with-gcc-arch=native` becomes the target's
   `-march`.
+- **QEMU:** on i586 the page's test for `i686` becomes one for `i586`, so it
+  builds the i386 system emulator, not the x86_64 one, and on 32-bit x86 the
+  `/usr/bin/qemu` link of its note points to `qemu-system-i386`, the emulator
+  it built, not to a missing `qemu-system-i686`.
 - **x86_64-only packages:** the binary JDK (`blfs:java`, `blfs:java-bin`) and
   `blfs:openjdk` build only for x86_64 (OpenJDK 25 has no 32-bit server or
   client JVM, and the book's binary JDK has no 32-bit build), and so does
