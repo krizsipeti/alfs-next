@@ -60,6 +60,11 @@ constexpr std::array<std::string_view, 8> kRemovedX86KernelCpus = {
 /// @brief Kconfig symbol of the 64-bit x86 kernel.
 constexpr std::string_view k64BitSymbol = "64BIT";
 
+/// @brief Kconfig symbol of the 32-bit kernel's high memory support. The LFS book's kernel
+///        page asks a 32-bit system for it ("able to use up to 4GB physical RAM"); Linux
+///        leaves it off, and the kernel then uses only about 880 MB of RAM.
+constexpr std::string_view kHighMemorySymbol = "HIGHMEM4G";
+
 /// @brief Returns the symbol of a settings line (its first word).
 /// @param setting `SYMBOL action [parent]` line.
 /// @return The symbol.
@@ -542,6 +547,7 @@ std::vector<std::string> kernel_cpu_settings(std::string_view family)
     if (family.empty())
         return settings;
     settings.push_back(std::string(k64BitSymbol) + " n");
+    settings.push_back(std::string(kHighMemorySymbol) + " y");
     const auto switch_off = [&](std::string_view symbol)
     {
         if (symbol != family)
@@ -558,7 +564,8 @@ std::vector<std::string> kernel_cpu_settings(std::string_view family)
 bool is_kernel_cpu_setting(std::string_view setting)
 {
     const std::string_view symbol = setting_symbol(setting);
-    return symbol == k64BitSymbol || is_any_x86_32_kernel_cpu(symbol);
+    return symbol == k64BitSymbol || symbol == kHighMemorySymbol ||
+           is_any_x86_32_kernel_cpu(symbol);
 }
 
 std::string kernel_cpu_setting_family(const std::vector<std::string> &settings)

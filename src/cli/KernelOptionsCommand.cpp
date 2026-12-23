@@ -71,7 +71,8 @@ int run_kernel_options(const core::OptionValues &values)
         if (core::is_kernel_node(node))
         {
             has_kernel = true;
-            // The processor family settings of a 32-bit plan are not package options.
+            // The 32-bit settings (the processor family, CONFIG_64BIT, and
+            // CONFIG_HIGHMEM4G) are not package options.
             applied = static_cast<std::size_t>(
                 std::ranges::count_if(node.kernel_settings, [](const std::string &setting)
                                       { return !core::is_kernel_cpu_setting(setting); }));
@@ -87,7 +88,7 @@ int run_kernel_options(const core::OptionValues &values)
     if (!processor_family.empty())
     {
         std::cout << "Kernel processor family: CONFIG_" << processor_family
-                  << " (32-bit kernel, CONFIG_64BIT off)\n";
+                  << " (32-bit kernel: CONFIG_64BIT off, CONFIG_HIGHMEM4G on)\n";
     }
     const std::string fragment = values.text("fragment");
     if (!fragment.empty())

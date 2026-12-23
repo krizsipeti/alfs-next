@@ -754,11 +754,12 @@ void Executor::PlanRun::print_dry_run_node(const NodeRun &run) const
         }
         if (!node.kernel_settings.empty())
         {
-            // A 32-bit x86 plan's kernel also gets its processor family.
+            // A 32-bit x86 plan's kernel also gets its processor family, CONFIG_64BIT
+            // off, and CONFIG_HIGHMEM4G on.
             const bool family = !core::kernel_cpu_setting_family(node.kernel_settings).empty();
             std::cout << "[DRY-RUN KERNEL-OPTIONS] Apply " << node.kernel_settings.size()
                       << (family ? " kernel settings (the planned packages' options and the "
-                                   "processor family):"
+                                   "32-bit processor settings):"
                                  : " kernel options of the planned packages:");
             const char *separator = " ";
             for (const std::string &setting : node.kernel_settings)

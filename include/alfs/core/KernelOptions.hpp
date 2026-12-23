@@ -258,9 +258,10 @@ std::size_t apply_kernel_package_options(BuildPlan &plan);
 /// @brief Encodes the kernel settings that build a 32-bit x86 kernel for a processor family.
 ///
 /// @details `64BIT n` (a 64-bit `[system].kernel_config` would otherwise keep the kernel
-/// 64-bit), every other family of the choice `n`, families older kernels have too (M486,
-/// MK8, MCORE2, ...), and @p family `y`: only when the other members of a Kconfig choice
-/// are off does the wanted one win.
+/// 64-bit), `HIGHMEM4G y` (the LFS book's kernel page asks a 32-bit system for it; without
+/// it the kernel uses only about 880 MB of RAM), every other family of the choice `n`,
+/// families older kernels have too (M486, MK8, MCORE2, ...), and @p family `y`: only when
+/// the other members of a Kconfig choice are off does the wanted one win.
 ///
 /// @param family Processor family from kernel_cpu_family().
 /// @return Lines in the format of kernel_option_settings(); empty for an empty family.
@@ -270,7 +271,8 @@ std::size_t apply_kernel_package_options(BuildPlan &plan);
 /// @brief Tells whether a settings line is one of kernel_cpu_settings().
 ///
 /// @param setting Line of `PackageNode::kernel_settings`.
-/// @return True when its symbol is `64BIT` or a processor family of the 32-bit kernel.
+/// @return True when its symbol is `64BIT`, `HIGHMEM4G`, or a processor family of the
+///         32-bit kernel.
 /// @throws None.
 [[nodiscard]] bool is_kernel_cpu_setting(std::string_view setting);
 
@@ -284,7 +286,8 @@ std::size_t apply_kernel_package_options(BuildPlan &plan);
 /// @brief Gives the plan's kernel node the settings of a 32-bit x86 processor family.
 ///
 /// @details Replaces the settings of the same symbols that apply_kernel_package_options()
-/// gave it (a package never chooses the processor) and appends kernel_cpu_settings(). The
+/// gave it (a package chooses neither the processor nor these 32-bit settings) and appends
+/// kernel_cpu_settings(). The
 /// settings are part of the kernel node's hash, so another family rebuilds the kernel.
 /// Nothing changes for an empty family or a plan without a kernel node.
 ///

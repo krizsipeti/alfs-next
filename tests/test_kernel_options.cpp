@@ -361,12 +361,15 @@ void test_kernel_cpu_family()
     const std::vector<std::string> settings = kernel_cpu_settings("MPENTIUMM");
     require(!settings.empty() && settings.front() == "64BIT n" && settings.back() == "MPENTIUMM y",
             "the 64-bit kernel off first, the family on last");
+    require(std::ranges::count(settings, "HIGHMEM4G y") == 1,
+            "high memory support on, as the book asks of a 32-bit system");
     require(std::ranges::count(settings, "M686 n") == 1 &&
                 std::ranges::count(settings, "MCORE2 n") == 1 &&
                 std::ranges::count(settings, "M486 n") == 1 &&
                 std::ranges::count(settings, "MPENTIUMM n") == 0,
             "every other family is switched off, the removed ones too");
-    require(settings.size() == 26, "64BIT, 16 other families, 8 removed ones, and the family");
+    require(settings.size() == 27,
+            "64BIT, HIGHMEM4G, 16 other families, 8 removed ones, and the family");
     require(std::ranges::all_of(settings, [](const std::string &setting)
                                 { return is_kernel_cpu_setting(setting); }),
             "each line is recognized as a processor setting");
@@ -380,19 +383,19 @@ void test_kernel_cpu_family()
 
     BuildPlan plan;
     PackageNode kernel{.node_id = "lfs:ch-bootable-kernel", .xml_id = "ch-bootable-kernel"};
-    kernel.kernel_settings = {"KVM ym", "M686 y"};
+    kernel.kernel_settings = {"KVM ym", "M686 y", "HIGHMEM4G n"};
     plan.nodes[kernel.node_id] = kernel;
     plan.execution_order = {kernel.node_id};
     const PackageNode &planned = plan.nodes.at(kernel.node_id);
     const std::string package_hash = planned.compute_node_hash();
-    require(apply_kernel_cpu_settings(plan, "") == 0 && planned.kernel_settings.size() == 2,
+    require(apply_kernel_cpu_settings(plan, "") == 0 && planned.kernel_settings.size() == 3,
             "an empty family changes nothing");
-    require(apply_kernel_cpu_settings(plan, "M586TSC") == 26, "the family's settings are added");
+    require(apply_kernel_cpu_settings(plan, "M586TSC") == 27, "the family's settings are added");
     std::vector<std::string> expected = {"KVM ym"};
     const std::vector<std::string> family = kernel_cpu_settings("M586TSC");
     expected.insert(expected.end(), family.begin(), family.end());
     require(planned.kernel_settings == expected,
-            "a package's processor setting gives way, its other options stay");
+            "a package's processor and high memory settings give way, its other options stay");
     const std::string family_hash = planned.compute_node_hash();
     require(family_hash != package_hash, "the family is part of the kernel's hash");
     static_cast<void>(apply_kernel_cpu_settings(plan, "M586TSC"));
@@ -457,7 +460,7 @@ mv .config.new .config
     };
     apply(alfs::core::kernel_cpu_settings("M586TSC"));
     const std::string config = read_file(tree / ".config");
-    for (const std::string expected : {"64BIT=n", "M686=n", "MK8=n", "M586TSC=y"})
+    for (const std::string expected : {"64BIT=n", "HIGHMEM4G=y", "M686=n", "MK8=n", "M586TSC=y"})
     {
         require(config.find(expected) != std::string::npos, ".config has " + expected);
     }
@@ -607,6 +610,8 @@ void test_config_and_command()
             "the processor settings are not counted as package options: " + output32);
     require(output32.find("Kernel processor family: CONFIG_MPENTIUMM") != std::string::npos,
             "the processor family is named: " + output32);
+    require(output32.find("CONFIG_HIGHMEM4G on") != std::string::npos,
+            "the 32-bit kernel's high memory support is named: " + output32);
 }
 } // namespace
 

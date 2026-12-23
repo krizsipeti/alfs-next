@@ -146,11 +146,14 @@ systems of its own.
   `i686`.
 - **Kernel:** `plan` turns on the processor family of the target CPU's
   `kernel_cpu` key in the kernel's configuration, or `M686` for `i686` and
-  `M586TSC` for `i586` without a target CPU, and turns off `CONFIG_64BIT` and
-  every other family. These are kernel settings like the
+  `M586TSC` for `i586` without a target CPU, turns off `CONFIG_64BIT` and
+  every other family, and turns on `CONFIG_HIGHMEM4G`, which the LFS book's
+  kernel page asks of a 32-bit system: without it the kernel uses only about
+  880 MB of RAM. These are kernel settings like the
   [options the packages ask for](configuration.md#kernel-options-the-packages-ask-for):
   the kernel build applies them after `make defconfig` or your
-  `[system].kernel_config`, and `kernel-options` names the family. Linux 6.15
+  `[system].kernel_config` (so they win over it), and `kernel-options` names
+  the family. Linux 6.15
   removed the 486, generic 586, Core 2, and K8 families, so the Core
   processors get the Pentium M family and the AMD64 processors the Athlon's
   (`MK7`).
