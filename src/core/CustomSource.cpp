@@ -265,15 +265,8 @@ std::string without_port(std::string_view url)
 /// @throws std::bad_alloc If memory runs out.
 std::string archive_package_name(std::string_view filename)
 {
-    const std::string_view stem =
-        filename.substr(0, filename.size() - source_archive_suffix(filename).size());
-    for (std::size_t index = 1; index + 1 < stem.size(); ++index)
-    {
-        if ((stem[index] == '-' || stem[index] == '_') &&
-            std::isdigit(static_cast<unsigned char>(stem[index + 1])) != 0)
-            return std::string(stem.substr(0, index));
-    }
-    return std::string(stem);
+    return std::string(versionless_name(
+        filename.substr(0, filename.size() - source_archive_suffix(filename).size())));
 }
 
 /// @brief Makes a guess from a source and the name the address gives.

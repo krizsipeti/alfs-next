@@ -16,7 +16,9 @@
 #include <ctime>
 #include <format>
 #include <fstream>
+#include <map>
 #include <ranges>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -737,6 +739,33 @@ std::optional<std::string> read_archive_member(const std::filesystem::path &arch
             return read_member_data(reader.get(), std::string(name));
     }
     return std::nullopt;
+}
+
+std::map<std::string, std::string> read_archive_members(const std::filesystem::path &archive,
+                                                        const std::set<std::string> &names)
+{
+    std::map<std::string, std::string> contents;
+    if (names.empty())
+        return contents;
+    auto reader = open_reader(archive, false);
+    struct archive_entry *entry = nullptr;
+    for (int status = 0; (status = archive_read_next_header(reader.get(), &entry)) != ARCHIVE_EOF;)
+    {
+        if (status < ARCHIVE_WARN)
+            throw std::runtime_error(
+                archive_error(reader.get(), "Unable to read " + archive.string()));
+        const char *member = archive_entry_pathname(entry);
+        if (member == nullptr || archive_entry_filetype(entry) != AE_IFREG)
+            continue;
+        const std::string name(member);
+        if (names.contains(name) && !contents.contains(name))
+        {
+            contents.emplace(name, read_member_data(reader.get(), name));
+            if (contents.size() == names.size())
+                break;
+        }
+    }
+    return contents;
 }
 
 std::string decompress_file(const std::filesystem::path &input)

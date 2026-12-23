@@ -3,8 +3,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -205,6 +207,14 @@ single_top_directory(const std::vector<ArchiveMemberInfo> &members);
 /// @throws std::runtime_error If the archive cannot be read.
 [[nodiscard]] std::optional<std::string> read_archive_member(const std::filesystem::path &archive,
                                                              std::string_view name);
+
+/// @brief Reads the content of several regular members in one pass over an archive.
+/// @param archive Archive file.
+/// @param names Member names as listed.
+/// @return Content by member name; a name the archive does not hold is left out.
+/// @throws std::runtime_error If the archive cannot be read.
+[[nodiscard]] std::map<std::string, std::string>
+read_archive_members(const std::filesystem::path &archive, const std::set<std::string> &names);
 
 /// @brief Decompresses a single compressed stream (zstd, gzip, xz, ...).
 /// @param input Compressed file.

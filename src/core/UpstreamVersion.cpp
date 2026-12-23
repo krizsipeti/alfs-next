@@ -318,6 +318,25 @@ std::string_view source_archive_suffix(std::string_view filename)
     return {};
 }
 
+std::string_view versionless_name(std::string_view name)
+{
+    std::size_t end = name.size();
+    for (std::size_t index = 1; index + 1 < name.size(); ++index)
+    {
+        if ((name[index] == '-' || name[index] == '_') && is_digit(name[index + 1]))
+        {
+            end = index;
+            break;
+        }
+    }
+    name = name.substr(0, end);
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.front())) != 0)
+        name.remove_prefix(1);
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back())) != 0)
+        name.remove_suffix(1);
+    return name;
+}
+
 int source_archive_rank(std::string_view suffix)
 {
     for (std::size_t index = 0; index < kArchiveSuffixes.size(); ++index)

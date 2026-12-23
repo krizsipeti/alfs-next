@@ -1,14 +1,19 @@
 #include "alfs/runner/SourceInspection.hpp"
 
 #include "alfs/core/BuildSystemGuess.hpp"
+#include "alfs/core/DependencyScan.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
+#include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace alfs::runner
@@ -34,6 +39,50 @@ std::string tree_path(std::string_view name, const std::string &top_directory)
         name.remove_prefix(top_directory.size() + 1);
     }
     return std::string(name);
+}
+
+/// @brief Reads the dependencies that the build files of an archive declare.
+/// @param archive Source archive.
+/// @param members Its members.
+/// @param inspection Inspection whose top directory is set; its dependency files and
+///        dependencies are filled.
+/// @throws std::runtime_error If the archive cannot be read.
+void read_declared_dependencies(const std::filesystem::path &archive,
+                                const std::vector<ArchiveMemberInfo> &members,
+                                SourceInspection &inspection)
+{
+    // Tree paths by depth, then name, so the top's files come first, with their member names.
+    std::map<std::pair<std::size_t, std::string>, std::string> files;
+    for (const ArchiveMemberInfo &member : members)
+    {
+        std::string path = tree_path(member.name, inspection.top_directory);
+        if (member.type != 'f' || member.size > kInspectedFileLimit ||
+            !core::is_dependency_file(path))
+            continue;
+        const auto depth = static_cast<std::size_t>(std::ranges::count(path, '/'));
+        files.emplace(std::pair{depth, std::move(path)}, member.name);
+    }
+    std::set<std::string> wanted;
+    for (const auto &[key, member_name] : files)
+    {
+        if (inspection.dependency_files.size() == core::kDependencyFileLimit)
+            break;
+        inspection.dependency_files.push_back(key.second);
+        wanted.insert(member_name);
+    }
+    const std::map<std::string, std::string> contents = read_archive_members(archive, wanted);
+    std::vector<core::DeclaredDependency> declared;
+    for (const auto &[key, member_name] : files)
+    {
+        const auto content = contents.find(member_name);
+        if (content == contents.end())
+            continue;
+        std::vector<core::DeclaredDependency> found =
+            core::scan_build_file(key.second, content->second);
+        declared.insert(declared.end(), std::make_move_iterator(found.begin()),
+                        std::make_move_iterator(found.end()));
+    }
+    inspection.dependencies = core::merge_declared_dependencies(declared);
 }
 } // namespace
 
@@ -61,6 +110,7 @@ SourceInspection inspect_source_archive(const std::filesystem::path &archive)
         return read_archive_member(archive, found->second->name);
     };
     inspection.build = core::guess_build_system(inspection.top_files, read_file);
+    read_declared_dependencies(archive, members, inspection);
     return inspection;
 }
 

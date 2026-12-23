@@ -182,11 +182,65 @@ downloaded while building, which the offline sandbox refuses.
 The recipe is appended to the custom packages file (created when missing; a
 link is followed, so its target gets the recipe), with a comment saying where
 and when it came from, and the file is checked to read back before anything
-is written. The dependencies are not read from the sources yet: add the
-libraries the package needs to `required`. `--dry-run` prints the recipe and
+is written. The recipe's `required` and `optional` lists come from the
+dependencies the release declares (next section). `--dry-run` prints the recipe and
 writes nothing (no lock, no source cache). With `--events`, the package is a
 `step` event (`custom/<id>`) and a `summary` event (`Custom package added`, or
 `Custom package preview` for a dry run) ends the run.
+
+## Dependencies
+
+`custom-add` reads the build files of the release from the archive (never
+extracting or running them): `meson.build`, `CMakeLists.txt`, `configure.ac`
+or `configure.in`, and `pyproject.toml`, at the top of the tree and one
+directory below it, but not in directories of bundled code (`subprojects`,
+`third_party`, `vendor`, `external`, `deps`, ...), at most 64 files of up to
+1 MiB each. It collects:
+
+| File | Declarations |
+|---|---|
+| `meson.build` | `dependency()` (pkg-config names), `find_library()`, `find_program()` |
+| `CMakeLists.txt` | `find_package()`, `pkg_check_modules()`, `pkg_search_module()`, `find_library()`, `find_program()` |
+| `configure.ac` | `PKG_CHECK_MODULES`, `PKG_CHECK_EXISTS`, `AC_CHECK_LIB`, `AC_PATH_PROG(S)`, `AC_CHECK_PROG(S)` |
+| `pyproject.toml` | `[build-system].requires`, `[project].dependencies` |
+
+The scanners understand each language's quoting and comments but evaluate
+nothing: a name from a variable is left out, and a declaration inside a
+condition counts as written. A declaration is optional when the build goes on
+without it: Meson's `required: false` or a feature option, CMake without
+`REQUIRED`, an Autoconf not-found action that is no `AC_MSG_ERROR`, a Python
+environment marker, or a file in a test, example, or documentation directory.
+
+Each name is then looked up among the packages that the configuration loads
+(the base book, the other books, and the custom packages):
+
+1. `rules/dependency_names.toml` decides first: per kind (`[pkg-config]`,
+   `[cmake]`, `[library]`, `[program]`, `[python]`) it maps a name to a page
+   ID (`"gio-2.0" = "glib2"`), or to `""` for what the base system or the C
+   library provides (`Threads`, `m`, `pkg-config`).
+2. Otherwise the name is compared with the page IDs, then the package names,
+   then the source archive and group member names of the loaded packages; each
+   as written, without its version suffix (`glib-2.0` → `glib2`, `glib`),
+   without `+` (`gtk+-3.0` → `gtk3`), and with or without `lib` (`libcurl` →
+   `curl`, `x11` → the `libX11` member of the Xorg Libraries).
+3. When several books have the name, LFS/MLFS wins (the base system: no
+   dependency needed), then BLFS, GLFS, SLFS, and the custom packages.
+
+A required declaration of a found package goes to `required` (as its node ID,
+such as `blfs:freetype2`), an optional one to `optional`. The recipe's
+comment lists every declaration with what it was matched to (`base system`,
+a node ID, or `not found`), and a note names the required ones no package
+provides: write a recipe for them, or a rule in `rules/dependency_names.toml`
+(a copy in the working directory is read first). Check the lists before
+building: a dependency a build file declares only under a condition may not
+be needed, and one it finds without declaring (a header probe) is missing.
+When the books cannot be loaded, only the custom packages are matched, with a
+note.
+
+The lock entry records the declarations as `dependencies =
+["pkg-config:freetype2", ...]`; `custom-update` reads every new release's build
+files the same way and warns about the dependencies it declares that the
+locked release did not, so the recipe can be updated before it is built.
 
 ## The lock file and `custom-update`
 
@@ -207,6 +261,7 @@ size = 1234
 upstream_checksum = "sha256:<the digest GitHub lists>"
 source = "{\"repo\":\"example/hello\",\"type\":\"github\"}"
 resolved_at = "2026-12-23T10:00:00Z"
+dependencies = ["cmake:zlib", "pkg-config:libpng"]
 ```
 
 `plan` gives a tracked package the locked version and puts the locked file
@@ -244,6 +299,10 @@ package without its upstream release and print the same hint.
   build system (the files `custom-add` looks for): a release without
   them is locked with a warning naming the build system it looks like, so the
   recipe can be fixed before `build` runs it.
+- The build files of every new release archive are read for its dependencies
+  (see "Dependencies"); the lock records them, and the ones the locked release
+  did not declare are a warning. An archive that cannot be read is locked
+  with a warning.
 - With `--events`, each package is a `step` event (`custom/<id>`) and a
   `summary` event ends the run.
 
@@ -255,7 +314,5 @@ may need a second run an hour later (`git` sources do not use the API).
 
 ## Planned
 
-The next steps read a release's dependencies (Meson, CMake, Autotools, and
-Python declarations) and map them to book and custom packages, add the custom
-packages to the menu, and fetch the dependencies of network-bound builds
-(Cargo, Go, npm) ahead of the offline build.
+The next steps add the custom packages to the menu and fetch the dependencies
+of network-bound builds (Cargo, Go, npm) ahead of the offline build.

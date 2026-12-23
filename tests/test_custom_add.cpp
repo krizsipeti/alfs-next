@@ -230,6 +230,105 @@ void test_custom_add_dry_run()
             "the summary is titled as a preview");
 }
 
+/// @brief Writes a configuration that loads the miniature books of the golden plan tests.
+/// @param dir Directory of the configuration; the custom packages file is `custom.toml` there.
+/// @throws std::runtime_error If the file cannot be written.
+void write_golden_config(const fs::path &dir)
+{
+    const fs::path books = fs::path(ALFS_SOURCE_DIR) / "tests" / "golden" / "books";
+    std::ofstream config(dir / "distro.toml");
+    config << "[distro]\nprofile = \"blfs-lfs\"\ntarget_arch = \"x86_64\"\n"
+           << "[books]\nlfs_dir = \"" << (books / "lfs").string() << "\"\nblfs_dir = \""
+           << (books / "blfs").string() << "\"\nglfs_dir = \"\"\nslfs_dir = \"\"\n"
+           << "custom_file = \"custom.toml\"\n";
+    require(static_cast<bool>(config.flush()), "the configuration is written");
+}
+
+/// @brief Checks that `custom-add` maps the declared dependencies to the loaded books.
+/// @throws std::runtime_error If a dependency is mapped wrongly or not recorded.
+void test_custom_add_dependencies()
+{
+    const alfs::test::TempDir dir("alfs-custom-add-deps");
+    write_golden_config(dir.path());
+    const std::string meson = "project('hello', 'c')\n"
+                              "dependency('freetype2')\n"
+                              "dependency('zlib')\n"
+                              "dependency('x11')\n"
+                              "dependency('libidn2', required: false)\n"
+                              "dependency('nothing-here')\n"
+                              "subdir('tests')\n";
+    alfs::test::ScriptedHttpServer server(release_responses(archive_bytes(
+        dir.path(), {{"hello-1.0/meson.build", meson},
+                     {"hello-1.0/tests/meson.build", "dependency('fuse3')\n"},
+                     {"hello-1.0/subprojects/x/meson.build", "dependency('harfbuzz')\n"}})));
+    const alfs::core::SubprocessResult add =
+        run_builder(dir.path(), {"--events", "events.jsonl", "custom-add", server.url("/hello/")});
+    server.join_and_rethrow();
+    require(add.exit_code == 0, "custom-add succeeds: " + add.output);
+    const std::string text = read_text(dir.path() / "custom.toml");
+    const std::vector<alfs::core::CustomRecipe> recipes =
+        alfs::core::read_custom_recipes(dir.path() / "custom.toml");
+    require(recipes.size() == 1, "one recipe: " + text);
+    const alfs::core::CustomRecipe &recipe = recipes.front();
+    require(recipe.required == std::vector<std::string>{"blfs:freetype2", "blfs:xorg7-lib"} &&
+                recipe.optional == std::vector<std::string>{"blfs:libidn2", "blfs:fuse3"},
+            "required and optional packages of the books: " + text);
+    require(text.find("zlib (pkg-config, meson.build): base system") != std::string::npos &&
+                text.find("nothing-here (pkg-config, meson.build): not found") !=
+                    std::string::npos &&
+                text.find("fuse3 (pkg-config, tests/meson.build, optional): blfs:fuse3") !=
+                    std::string::npos &&
+                text.find("harfbuzz") == std::string::npos,
+            "the comments list every dependency, not those of subprojects: " + text);
+    require(add.output.find("no loaded package provides the required nothing-here") !=
+                    std::string::npos &&
+                add.output.find("6 dependencies: 2 required, 2 optional, 1 base system, "
+                                "1 not found") != std::string::npos,
+            "the unmatched name is a note, and the counts are printed: " + add.output);
+    const alfs::core::CustomLock lock = alfs::core::read_custom_lock(dir.path() / "custom.lock");
+    require(lock.at("hello").dependencies ==
+                std::vector<std::string>{"pkg-config:freetype2", "pkg-config:fuse3",
+                                         "pkg-config:libidn2", "pkg-config:nothing-here",
+                                         "pkg-config:x11", "pkg-config:zlib"},
+            "the lock records the declared dependencies");
+    require(read_text(dir.path() / "events.jsonl").find("\"Dependencies\"") != std::string::npos,
+            "the summary counts the dependencies");
+}
+
+/// @brief Checks that `custom-update` warns about the dependencies a new release adds.
+/// @throws std::runtime_error If the warning or the recorded dependencies are wrong.
+void test_custom_update_new_dependencies()
+{
+    const alfs::test::TempDir dir("alfs-custom-update-deps");
+    const std::string first = archive_bytes(
+        dir.path(), {{"hello-1.0/meson.build", "project('hello', 'c')\ndependency('zlib')\n"}});
+    const std::string second = archive_bytes(
+        dir.path(), {{"hello-1.1/meson.build",
+                      "project('hello', 'c')\ndependency('zlib')\ndependency('libpng')\n"}});
+    alfs::test::ScriptedHttpServer server(
+        {{.status = "200 OK", .headers = {}, .body = R"(<a href="hello-1.0.tar.gz">1.0</a>)"},
+         {.status = "200 OK", .headers = {}, .body = first},
+         {.status = "200 OK",
+          .headers = {},
+          .body = R"(<a href="hello-1.0.tar.gz">1.0</a> <a href="hello-1.1.tar.gz">1.1</a>)"},
+         {.status = "200 OK", .headers = {}, .body = second}});
+    const alfs::core::SubprocessResult add =
+        run_builder(dir.path(), {"custom-add", server.url("/hello/"), "--file", "custom.toml"});
+    require(add.exit_code == 0, "custom-add succeeds: " + add.output);
+    const alfs::core::SubprocessResult update =
+        run_builder(dir.path(), {"custom-update", "--file", "custom.toml"});
+    server.join_and_rethrow();
+    require(update.exit_code == 0 &&
+                update.output.find("hello: 1.1 declares new dependencies (pkg-config:libpng)") !=
+                    std::string::npos,
+            "the new dependency is a warning: " + update.output);
+    const alfs::core::CustomLock lock = alfs::core::read_custom_lock(dir.path() / "custom.lock");
+    require(lock.at("hello").version == "1.1" &&
+                lock.at("hello").dependencies ==
+                    std::vector<std::string>{"pkg-config:libpng", "pkg-config:zlib"},
+            "the lock records the new release's dependencies");
+}
+
 /// @brief Checks a release without a known build system, with and without `--build`.
 /// @throws std::runtime_error If the guess is not refused or the choice is not written.
 void test_custom_add_build_choice()
@@ -281,5 +380,7 @@ int main(int argc, char **argv)
     cases.run("custom_add_command", test_custom_add_command);
     cases.run("custom_add_dry_run", test_custom_add_dry_run);
     cases.run("custom_add_build_choice", test_custom_add_build_choice);
+    cases.run("custom_add_dependencies", test_custom_add_dependencies);
+    cases.run("custom_update_new_dependencies", test_custom_update_new_dependencies);
     return cases.finish();
 }

@@ -4,6 +4,7 @@
 #include "alfs/core/CustomLock.hpp"
 #include "alfs/core/CustomRecipe.hpp"
 #include "alfs/core/CustomSource.hpp"
+#include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/SourceInspection.hpp"
@@ -14,6 +15,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -122,6 +124,31 @@ void check_build_files(CustomUpdateRun &run, const core::CustomRecipe &recipe,
                   ": check the recipe before building it");
 }
 
+/// @brief Warns about the dependencies a new release declares that the locked one did not.
+/// @param run Command state.
+/// @param recipe Tracked recipe.
+/// @param version Version of the new release.
+/// @param locked Lock entry before the update, or null.
+/// @param dependencies Lock keys of the new release's declarations, sorted.
+/// @throws None.
+void check_new_dependencies(CustomUpdateRun &run, const core::CustomRecipe &recipe,
+                            const std::string &version, const core::CustomRelease *locked,
+                            const std::vector<std::string> &dependencies)
+{
+    // A lock entry without dependencies was written before they were read: nothing to compare.
+    if (locked == nullptr || locked->dependencies.empty())
+        return;
+    std::vector<std::string> added;
+    std::ranges::set_difference(dependencies, locked->dependencies, std::back_inserter(added));
+    if (added.empty())
+        return;
+    std::string list;
+    for (const std::string &key : added)
+        list += (list.empty() ? "" : ", ") + key;
+    warn(run, recipe.id + ": " + version + " declares new dependencies (" + list +
+                  "): check the recipe's required and optional lists");
+}
+
 /// @brief Reports the comparison of an upstream release with the lock (`--check`).
 /// @param run Command state.
 /// @param recipe Tracked recipe.
@@ -168,22 +195,39 @@ void update_release(CustomUpdateRun &run, const core::CustomRecipe &recipe,
               << (choice.candidate.tag.empty() ? std::string()
                                                : " (tag " + choice.candidate.tag + ")")
               << "\n";
-    // A template recipe's release is read for the files its build system needs.
+    // An archive is read for the files of the build template and the declared dependencies;
+    // one that cannot be read is still locked, with a warning.
     std::optional<runner::SourceInspection> inspection;
-    runner::ReleaseInspector inspect;
-    if (recipe.build)
-        inspect = [&inspection](const std::filesystem::path &file)
+    std::string inspection_error;
+    const runner::ReleaseInspector inspect =
+        [&inspection, &inspection_error](const std::filesystem::path &file)
+    {
+        if (!runner::is_archive_filename(file.filename().string()))
+            return;
+        try
         {
             inspection = runner::inspect_source_archive(file);
-        };
+        }
+        catch (const std::runtime_error &error)
+        {
+            inspection_error = error.what();
+        }
+    };
     core::CustomRelease release = runner::download_custom_release(
         recipe, choice, run.fetch, custom_fetch_hooks(), run.source_cache_dir, inspect);
+    if (!inspection_error.empty())
+        warn(run, recipe.id + ": " + version + " could not be read for its build files (" +
+                      inspection_error + ")");
     if (locked != nullptr && locked->url == release.url && locked->sha256 != release.sha256)
         warn(run, recipe.id + ": the file of " + version + " changed upstream (SHA-256 " +
                       locked->sha256.substr(0, kShortDigest) + " -> " +
                       release.sha256.substr(0, kShortDigest) + ")");
     if (inspection)
+    {
         check_build_files(run, recipe, version, *inspection);
+        release.dependencies = declared_dependency_keys(inspection->dependencies);
+        check_new_dependencies(run, recipe, version, locked, release.dependencies);
+    }
     const std::string detail = locked_release_detail(release);
     run.lock[recipe.id] = std::move(release);
     core::write_custom_lock(run.lock_path, run.lock, run.file.filename().string());

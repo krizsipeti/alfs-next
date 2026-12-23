@@ -251,6 +251,9 @@ add_library(alfs_core STATIC
     src/core/CustomLock.cpp
     src/core/CustomBuild.cpp
     src/core/BuildSystemGuess.cpp
+    src/core/DependencyScan.cpp
+    src/core/DependencyScanReaders.cpp
+    src/core/DependencyMatch.cpp
     src/core/TomlText.cpp
     src/core/KernelOptions.cpp
     src/core/CpuPreset.cpp

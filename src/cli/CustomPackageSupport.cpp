@@ -3,13 +3,24 @@
 #include "alfs/core/CommandSpec.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/CustomLock.hpp"
+#include "alfs/core/CustomRecipe.hpp"
+#include "alfs/core/DependencyMatch.hpp"
+#include "alfs/core/DependencyScan.hpp"
+#include "alfs/core/PackageNode.hpp"
+#include "alfs/core/PlanInputs.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/SourceFetch.hpp"
 
+#include <algorithm>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <vector>
+
+#include "CommandSupport.hpp"
 
 namespace alfs::cli
 {
@@ -70,6 +81,99 @@ std::string locked_release_detail(const core::CustomRelease &release)
                   release.upstream_checksum.substr(0, release.upstream_checksum.find(':')) +
                   " checked)";
     return release.version + ", SHA-256 " + release.sha256.substr(0, kShortDigest) + checked;
+}
+
+namespace
+{
+/// @brief Returns the node a custom recipe gives the dependency matching.
+/// @param recipe Recipe.
+/// @return A buildable `custom:<id>` node with the recipe's name and ID; no steps.
+/// @throws std::bad_alloc If memory runs out.
+core::PackageNode recipe_node(const core::CustomRecipe &recipe)
+{
+    core::PackageNode node;
+    node.node_id = "custom:" + recipe.id;
+    node.xml_id = recipe.id;
+    node.name = recipe.name.empty() ? recipe.id : recipe.name;
+    node.book = core::BookSource::Custom;
+    node.buildable = true;
+    return node;
+}
+} // namespace
+
+DependencyContext load_dependency_context(const core::DistroConfig &config,
+                                          const std::vector<core::CustomRecipe> &recipes)
+{
+    DependencyContext context;
+    // The file custom-add creates is not there yet; its recipes come from @p recipes anyway.
+    core::DistroConfig books = config;
+    std::error_code missing;
+    if (!books.custom_file.empty() && !std::filesystem::exists(books.custom_file, missing))
+        books.custom_file.clear();
+    try
+    {
+        std::vector<std::string> ignored_warnings;
+        context.packages = load_configured_packages(
+            books, load_placeholder_rules(core::locate_rules_file(kDefaultRulesPath)),
+            &ignored_warnings, CustomLocks::Optional);
+        const bool has_base = std::ranges::any_of(
+            context.packages, [](const core::PackageNode &node)
+            { return node.book == core::BookSource::LFS || node.book == core::BookSource::MLFS; });
+        if (!has_base)
+            context.notes.emplace_back("the base book is not checked out (run alfs-builder "
+                                       "fetch): dependencies of the base system are not known");
+    }
+    catch (const std::exception &error)
+    {
+        context.packages.clear();
+        context.notes.push_back(std::string("the books could not be loaded (") + error.what() +
+                                "): dependencies are matched against the custom packages only");
+    }
+    for (const core::CustomRecipe &recipe : recipes)
+    {
+        core::PackageNode node = recipe_node(recipe);
+        if (std::ranges::find(context.packages, node.node_id, &core::PackageNode::node_id) ==
+            context.packages.end())
+            context.packages.push_back(std::move(node));
+    }
+    try
+    {
+        context.rules = core::DependencyNameRules::load(
+            core::require_rules_file(std::string(kDependencyNamesPath)));
+    }
+    catch (const std::exception &error)
+    {
+        context.notes.push_back(std::string("no dependency name rules (") + error.what() + ")");
+    }
+    return context;
+}
+
+std::string dependency_match_text(const core::DependencyMatch &match)
+{
+    const core::DeclaredDependency &declared = match.declared;
+    std::string text = declared.name;
+    if (!declared.version.empty())
+        text += " " + declared.version;
+    text += " (" + std::string(core::dependency_kind_name(declared.kind)) + ", " + declared.file +
+            (declared.required ? ")" : ", optional)");
+    text += ": ";
+    text += match.base_system       ? std::string("base system")
+            : match.node_id.empty() ? std::string("not found")
+                                    : match.node_id;
+    return text;
+}
+
+std::vector<std::string>
+declared_dependency_keys(const std::vector<core::DeclaredDependency> &declared)
+{
+    std::vector<std::string> keys;
+    keys.reserve(declared.size());
+    for (const core::DeclaredDependency &dependency : declared)
+        keys.push_back(core::declared_dependency_key(dependency));
+    std::ranges::sort(keys);
+    const auto [first, last] = std::ranges::unique(keys);
+    keys.erase(first, last);
+    return keys;
 }
 
 } // namespace alfs::cli

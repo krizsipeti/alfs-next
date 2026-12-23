@@ -94,6 +94,15 @@ version_from_filename(std::string_view filename, const std::vector<std::string> 
 /// @throws None.
 [[nodiscard]] std::string_view source_archive_suffix(std::string_view filename);
 
+/// @brief Returns a package or file name without its version.
+/// @param name Name such as `GLib-2.82.5`, the stem `glib-2.82.5` of an archive, or
+///        `QMPlay2-src-24.06.16`.
+/// @return The part before the first `-` or `_` that a digit follows (`GLib`, `glib`,
+///         `QMPlay2-src`), without surrounding white space; the whole name, trimmed, when no
+///         version follows.
+/// @throws None.
+[[nodiscard]] std::string_view versionless_name(std::string_view name);
+
 /// @brief Ranks source archive suffixes for picking one of several files of a release.
 ///
 /// @param suffix Suffix from source_archive_suffix().

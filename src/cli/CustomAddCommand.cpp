@@ -6,6 +6,8 @@
 #include "alfs/core/CustomLock.hpp"
 #include "alfs/core/CustomRecipe.hpp"
 #include "alfs/core/CustomSource.hpp"
+#include "alfs/core/DependencyMatch.hpp"
+#include "alfs/core/DependencyScan.hpp"
 #include "alfs/core/Paths.hpp"
 #include "alfs/core/SafeFile.hpp"
 #include "alfs/runner/BuildControl.hpp"
@@ -68,6 +70,8 @@ struct CustomAddRun
     runner::SourceFetchOptions fetch;
     /// @brief Directory that also receives the download, or empty.
     std::filesystem::path source_cache_dir;
+    /// @brief Recipes of the custom packages file before the run.
+    std::vector<core::CustomRecipe> recipes;
     /// @brief Notes for the user and the summary event.
     std::vector<std::string> warnings;
 };
@@ -112,9 +116,8 @@ void read_existing_files(CustomAddRun &run, const std::string &id)
     if (const std::optional<std::string> text = core::read_regular_file(run.target))
     {
         run.text = *text;
-        const std::vector<core::CustomRecipe> recipes =
-            core::parse_custom_recipes(run.text, run.file);
-        if (std::ranges::find(recipes, id, &core::CustomRecipe::id) != recipes.end())
+        run.recipes = core::parse_custom_recipes(run.text, run.file);
+        if (std::ranges::find(run.recipes, id, &core::CustomRecipe::id) != run.recipes.end())
             throw std::runtime_error(run.file.string() + " already has a package '" + id +
                                      "'; use custom-update to follow its releases, or pass "
                                      "--id to add it under another ID");
@@ -187,6 +190,35 @@ std::string listed_files(const std::vector<std::string> &files)
     return text.empty() ? std::string("none") : text;
 }
 
+/// @brief Counts the matched dependencies for messages.
+/// @param matches Matched declarations.
+/// @return `5 dependencies: 2 required, 1 optional, 1 base system, 1 not found`, or
+///         `no dependencies declared`.
+/// @throws std::bad_alloc If memory runs out.
+std::string dependency_summary(const std::vector<core::DependencyMatch> &matches)
+{
+    if (matches.empty())
+        return "no dependencies declared";
+    std::size_t required = 0;
+    std::size_t optional = 0;
+    std::size_t base = 0;
+    std::size_t missing = 0;
+    for (const core::DependencyMatch &match : matches)
+    {
+        if (match.base_system)
+            ++base;
+        else if (match.node_id.empty())
+            ++missing;
+        else if (match.declared.required)
+            ++required;
+        else
+            ++optional;
+    }
+    return std::to_string(matches.size()) + " dependencies: " + std::to_string(required) +
+           " required, " + std::to_string(optional) + " optional, " + std::to_string(base) +
+           " base system, " + std::to_string(missing) + " not found";
+}
+
 /// @brief Decides the build template of the recipe.
 /// @param run Command state; notes are added.
 /// @param inspection What the release archive told.
@@ -237,6 +269,8 @@ struct AddedRelease
     core::CustomBuild build;
     /// @brief Build system and where it came from, such as `meson (meson.build)`.
     std::string build_text;
+    /// @brief The declared dependencies and the packages they were matched to.
+    std::vector<core::DependencyMatch> dependencies;
 };
 
 /// @brief Makes the comment lines written above the new recipe.
@@ -252,9 +286,20 @@ std::vector<std::string> recipe_comments(const CustomAddRun &run, const AddedRel
     std::vector<std::string> comments = {
         "Added by alfs-builder custom-add on " + release.resolved_at.substr(0, 10) + " from " +
             run.url + " (" + release.version + ", " + release.filename + ").",
-        "build = \"" + std::string(core::custom_build_system_name(added.build.system)) +
-            "\": " + (guessed ? "found " + guess.evidence : std::string("given with --build")) +
-            ". The dependencies are not read from the sources yet: add them to required."};
+        "build = \"" + std::string(core::custom_build_system_name(added.build.system)) + "\": " +
+            (guessed ? "found " + guess.evidence : std::string("given with --build")) + "."};
+    const std::vector<std::string> &files = added.inspection.dependency_files;
+    if (files.empty())
+        comments.emplace_back("No meson.build, CMakeLists.txt, configure.ac, or pyproject.toml "
+                              "declares dependencies: add them to required yourself.");
+    else if (added.dependencies.empty())
+        comments.push_back(listed_files(files) + " declare no dependencies.");
+    else
+        comments.push_back("Dependencies declared in " + listed_files(files) +
+                           " (check them; a name that is not found may need a recipe or a "
+                           "rule in rules/dependency_names.toml):");
+    for (const core::DependencyMatch &match : added.dependencies)
+        comments.push_back("  " + dependency_match_text(match));
     for (const std::string &note : run.warnings)
         comments.push_back("Note: " + note);
     return comments;
@@ -300,9 +345,10 @@ void hint_configured_file(const CustomAddRun &run, const core::DistroConfig &con
 /// @param run Command state.
 /// @param release Release that was locked.
 /// @param build_text Build system and where it came from.
+/// @param dependencies Counts of the matched dependencies (dependency_summary()).
 /// @throws None.
 void write_summary(const CustomAddRun &run, const core::CustomRelease &release,
-                   const std::string &build_text)
+                   const std::string &build_text, const std::string &dependencies)
 {
     std::vector<std::pair<std::string, std::string>> items = {
         {"Package", run.recipe.id},
@@ -311,6 +357,7 @@ void write_summary(const CustomAddRun &run, const core::CustomRelease &release,
          std::string(core::custom_source_type_name(core::tracked_source(run.recipe).type)) + " " +
              run.url},
         {"Build", build_text},
+        {"Dependencies", dependencies},
         {"Custom packages", run.file.string()}};
     if (!run.dry_run)
         items.emplace_back("Lock", run.lock_path.string());
@@ -318,13 +365,66 @@ void write_summary(const CustomAddRun &run, const core::CustomRelease &release,
         run.dry_run ? "Custom package preview" : "Custom package added", items, run.warnings);
 }
 
+/// @brief Tells whether a dependency list already names a package.
+/// @param list Dependency references (`cmake`, `blfs:cmake`).
+/// @param node_id Node ID of the package.
+/// @return True when an entry names the node, with or without its book prefix.
+/// @throws None.
+bool names_package(const std::vector<std::string> &list, const std::string &node_id)
+{
+    const std::string_view bare = std::string_view(node_id).substr(node_id.find(':') + 1);
+    return std::ranges::any_of(list, [&](const std::string &entry)
+                               { return entry == node_id || entry == bare; });
+}
+
+/// @brief Maps the release's declared dependencies and adds them to the recipe.
+///
+/// @details A required declaration of a loaded package goes to `required`, one the build can
+/// do without to `optional`; the base system needs none. Names that no package has are
+/// collected in one note.
+///
+/// @param run Command state; the recipe's lists and the notes change.
+/// @param added The downloaded release; its matches are filled in.
+/// @param context Packages and rules to match against.
+/// @throws std::bad_alloc If memory runs out.
+void add_dependencies(CustomAddRun &run, AddedRelease &added, const DependencyContext &context)
+{
+    core::CustomRecipe &recipe = run.recipe;
+    added.dependencies = core::match_declared_dependencies(
+        added.inspection.dependencies, context.packages, context.rules, "custom:" + recipe.id);
+    std::vector<std::string> missing;
+    for (const core::DependencyMatch &match : added.dependencies)
+    {
+        if (match.node_id.empty())
+        {
+            if (!match.base_system && match.declared.required)
+                missing.push_back(match.declared.name);
+            continue;
+        }
+        if (names_package(recipe.required, match.node_id))
+            continue;
+        if (match.declared.required)
+        {
+            std::erase(recipe.optional, match.node_id);
+            recipe.required.push_back(match.node_id);
+        }
+        else if (!names_package(recipe.optional, match.node_id))
+            recipe.optional.push_back(match.node_id);
+    }
+    if (!missing.empty())
+        add_note(run, "no loaded package provides the required " + listed_files(missing) +
+                          ": add a recipe for it, or a rule to rules/dependency_names.toml");
+}
+
 /// @brief Finds, downloads, and inspects the newest release; decides the build template.
-/// @param run Command state; the recipe gets its build template and requirements.
+/// @param run Command state; the recipe gets its build template and dependencies.
 /// @param requested Build system given with `--build`; empty to use the guess.
+/// @param context Packages and rules the declared dependencies are matched against.
 /// @return The release and what its archive told.
 /// @throws std::runtime_error If no release fits, the download fails, or no build system
 ///         fits; nothing is then left in the source cache.
-AddedRelease fetch_release(CustomAddRun &run, const std::string &requested)
+AddedRelease fetch_release(CustomAddRun &run, const std::string &requested,
+                           const DependencyContext &context)
 {
     core::CustomRecipe &recipe = run.recipe;
     const runner::UpstreamChoice choice =
@@ -357,6 +457,9 @@ AddedRelease fetch_release(CustomAddRun &run, const std::string &requested)
         (added.inspection.build.system == system ? " (" + added.inspection.build.evidence + ")"
                                                  : std::string(" (--build)"));
     std::cout << "[CUSTOM] " << recipe.id << ": build system " << added.build_text << "\n";
+    add_dependencies(run, added, context);
+    added.release.dependencies = declared_dependency_keys(added.inspection.dependencies);
+    std::cout << "[CUSTOM] " << recipe.id << ": " << dependency_summary(added.dependencies) << "\n";
     return added;
 }
 
@@ -404,10 +507,13 @@ int run_custom_add(const core::OptionValues &options)
     events.step("custom/" + id, id, "running", "reading the " + source_type + " source");
     // Ctrl+C ends a running download and removes its partial file.
     runner::install_build_signal_handlers();
+    const DependencyContext context = load_dependency_context(config, run.recipes);
+    for (const std::string &note : context.notes)
+        add_note(run, note);
     AddedRelease added;
     try
     {
-        added = fetch_release(run, options.text("build"));
+        added = fetch_release(run, options.text("build"), context);
         write_recipe(run, added);
     }
     catch (const std::exception &error)
@@ -417,7 +523,7 @@ int run_custom_add(const core::OptionValues &options)
     }
     hint_configured_file(run, config);
     events.step("custom/" + id, id, "ok", added.release.version + ", build " + added.build_text);
-    write_summary(run, added.release, added.build_text);
+    write_summary(run, added.release, added.build_text, dependency_summary(added.dependencies));
     return 0;
 }
 } // namespace

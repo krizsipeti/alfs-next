@@ -101,7 +101,7 @@ CommandSpec make_custom_add_spec()
     options.push_back(config_option("Configuration naming the custom packages file"));
     return {.name = "custom-add",
             .summary = "Add a package that follows an upstream project: find its newest "
-                       "release, tell its build system, and write its recipe",
+                       "release, tell its build system, map its dependencies, and write its recipe",
             .options = std::move(options)};
 }
 

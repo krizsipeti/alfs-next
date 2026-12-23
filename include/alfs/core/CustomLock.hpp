@@ -7,6 +7,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace alfs::core
 {
@@ -36,6 +37,11 @@ struct CustomRelease
     std::string source_key;
     /// @brief UTC time of the resolution (ISO 8601).
     std::string resolved_at;
+    /// @brief The dependencies the release's build files declare, as `<kind>:<name>`
+    ///        (`pkg-config:glib-2.0`, see core::declared_dependency_key()), sorted; empty when
+    ///        the release was not read or declares none. `custom-update` compares them with
+    ///        the next release's.
+    std::vector<std::string> dependencies;
 
     /// @brief Compares every field.
     /// @param other Release to compare with.

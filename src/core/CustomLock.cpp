@@ -72,6 +72,21 @@ CustomRelease read_release(const std::string &id, const toml::table &table,
     release.upstream_checksum = text("upstream_checksum");
     release.source_key = text("source");
     release.resolved_at = text("resolved_at");
+    if (const toml::array *dependencies = table["dependencies"].as_array())
+    {
+        for (const toml::node &dependency : *dependencies)
+        {
+            const std::optional<std::string> key = dependency.value<std::string>();
+            if (!key || key->empty() || key->find(':') == std::string::npos)
+            {
+                std::string message = "Invalid dependency of '" + id + "' in ";
+                message += path.string();
+                message += "; run alfs-builder custom-update " + id + " again";
+                throw std::runtime_error(message);
+            }
+            release.dependencies.push_back(*key);
+        }
+    }
     const std::int64_t size = table["size"].value_or(std::int64_t{0});
     release.size = size > 0 ? static_cast<std::uintmax_t>(size) : 0;
     if (!is_valid_upstream_version(release.version) || !is_download_url(release.url) ||
@@ -143,6 +158,8 @@ std::string format_custom_lock(const CustomLock &lock, std::string_view custom_f
         line("upstream_checksum", release.upstream_checksum, true);
         line("source", release.source_key, false);
         line("resolved_at", release.resolved_at, true);
+        if (!release.dependencies.empty())
+            text += "dependencies = " + detail::toml_string_array(release.dependencies) + "\n";
     }
     return text;
 }

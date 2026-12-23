@@ -109,7 +109,7 @@ Settings -> Users & Passwords in the menu. `./build/alfs-builder --help` and
 | [Configure and create a build plan](docs/configuration.md) | `distro.toml`, books and revision pins, menu settings, generating the plan, which book commands run, kernel version and options, users and passwords |
 | [Run commands from the menu](docs/menu.md) | The Commands tab, workflow, status and report views, saved defaults, run history, building from the menu |
 | [Execute a plan](docs/execution.md) | `build`, downloads and mirrors, jobs and memory, build trees in RAM, `prefetch`, output and file tracking, BLFS overlay pages, optimization, `--resume` |
-| [Custom packages](docs/custom-packages.md) | `[books].custom_file` recipes, build templates, following GitHub, Git, download-page, and SourceForge releases, the lock file, `custom-add`, `custom-update` |
+| [Custom packages](docs/custom-packages.md) | `[books].custom_file` recipes, build templates, following GitHub, Git, download-page, and SourceForge releases, the lock file, `custom-add`, `custom-update`, dependency mapping (`rules/dependency_names.toml`) |
 | [CPU presets](docs/cpu-presets.md) | `target_cpu`, the shipped presets, your own preset files, and how a target CPU changes the optimization flags |
 | [Inspect, add, and remove installed packages](docs/packages.md) | `installed`, `files`, `owner`, `add`, `remove`, staged versus live targets, `deploy` |
 | [Machine-readable events](docs/events.md) | The `--events` JSON-lines format |
@@ -123,7 +123,7 @@ Settings -> Users & Passwords in the menu. `./build/alfs-builder --help` and
 | Command | Purpose |
 | --- | --- |
 | `fetch` | Clone the configured book repositories; `--update` fast-forwards existing checkouts |
-| `custom-add` | Add a package from a project's address: find its newest release, download it, tell its build system, and append a recipe with the matching build template (`URL`, `--id`, `--build`, `--series`, `--branch`, `--dry-run`, `--file`) |
+| `custom-add` | Add a package from a project's address: find its newest release, download it, tell its build system, map the dependencies its build files declare to book and custom packages, and append a recipe with the matching build template (`URL`, `--id`, `--build`, `--series`, `--branch`, `--dry-run`, `--file`) |
 | `custom-update` | Look up the newest upstream releases of the tracked custom packages, download them, and lock them with their SHA-256 for `plan` (`[ID]...`, `--check`, `--refresh`, `--file`, `--source-cache-dir`) |
 | `menu` | Interactively select packages, inspect SBU and disk-space estimates, save configuration, and run commands (`7:COMMANDS`) |
 | `--events` | Global option, before the subcommand: write machine-readable JSON-lines events to a file or `fd:N` |

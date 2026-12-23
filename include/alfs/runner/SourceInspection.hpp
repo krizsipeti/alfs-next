@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alfs/core/BuildSystemGuess.hpp"
+#include "alfs/core/DependencyScan.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -22,14 +23,22 @@ struct SourceInspection
     std::vector<std::string> top_files;
     /// @brief The build system guessed from those files.
     core::BuildSystemGuess build;
+    /// @brief The build files read for dependencies (core::is_dependency_file()), relative to
+    ///        the top of the tree: the top's first, at most core::kDependencyFileLimit.
+    std::vector<std::string> dependency_files;
+    /// @brief The dependencies those files declare, merged
+    ///        (core::merge_declared_dependencies()).
+    std::vector<core::DeclaredDependency> dependencies;
 };
 
-/// @brief Reads the top of a source archive and guesses its build system.
+/// @brief Reads the top of a source archive, guesses its build system, and reads the
+///        dependencies its build files declare.
 ///
 /// @details The archive is only read, never extracted: the member list gives the
 /// top-level files, and the few files the guess needs (`pyproject.toml`, the Makefile)
-/// are read when they are regular files of at most kInspectedFileLimit bytes. The
-/// archive comes from an upstream, so nothing in it is run.
+/// and the dependency files (core::is_dependency_file()) are read when they are regular
+/// files of at most kInspectedFileLimit bytes. The archive comes from an upstream, so
+/// nothing in it is run.
 ///
 /// @param archive Source archive, such as a downloaded release.
 /// @return What the archive tells.
