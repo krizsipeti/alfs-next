@@ -591,8 +591,10 @@ subsequent `--resume` runs.
 Before `ch-bootable-kernel`, the build creates missing Chapters 9–10
 configuration files: `/etc/hostname`, `/etc/hosts`, `/etc/locale.conf`,
 `/etc/vconsole.conf`, `/etc/os-release`, `/etc/lsb-release`, `/etc/profile`,
-`/etc/shells`, `/etc/inputrc`, `/etc/fstab`, and `/etc/localtime` (when the
-configured zoneinfo file exists). After `make mrproper`, it copies a configured
+`/etc/shells`, `/etc/inputrc`, `/etc/inittab` (SysV), `/etc/fstab`, and
+`/etc/localtime` (when the configured zoneinfo file exists). The SysV files
+follow the book: its init table, and the `/dev/shm` and `cgroup2` lines that
+the bootscripts' `mountvirtfs` mounts from the fstab. After `make mrproper`, it copies a configured
 `kernel_config` to the kernel tree's `.config` and runs `make olddefconfig`;
 without a configured file, it runs `make defconfig`. With
 `[system].kernel_package_options` it then applies the kernel options of the

@@ -792,26 +792,79 @@ void write_shell_files(const std::filesystem::path &etc)
 }
 
 /// @brief Installs the configured fstab file, or generates /etc/fstab when missing.
+///
+/// @details A SysV target also gets the book's /dev/shm and cgroup2 lines:
+/// the bootscripts' mountvirtfs mounts both by their fstab entries and fails
+/// the boot without them. systemd mounts them itself.
+///
 /// @param rootfs Target root filesystem.
 /// @param etc Target /etc directory below it.
-/// @param system Configured system settings with the optional fstab file.
+/// @param plan Plan with the init system and the optional fstab file.
 /// @param effective Root device and type with defaults.
 /// @throws std::runtime_error If a file cannot be copied or written.
 void write_fstab(const std::filesystem::path &rootfs, const std::filesystem::path &etc,
-                 const core::SystemConfig &system, const EffectiveSystem &effective)
+                 const core::BuildPlan &plan, const EffectiveSystem &effective)
 {
-    if (!system.fstab_file.empty())
-        install_fstab_file(rootfs, etc, system.fstab_file);
-    write_file_if_missing(
-        etc, etc / "fstab",
+    if (!plan.system.fstab_file.empty())
+        install_fstab_file(rootfs, etc, plan.system.fstab_file);
+    std::string contents =
         "# file system  mount-point  type     options                 dump fsck\n" +
-            fstab_field(effective.root_device) + "  /         " +
-            fstab_field(effective.root_fstype) + "  defaults                1    1\n" +
-            "proc            /proc        proc     nosuid,noexec,nodev     0    0\n"
-            "sysfs           /sys         sysfs    nosuid,noexec,nodev     0    0\n"
-            "devpts          /dev/pts     devpts   gid=5,mode=620          0    0\n"
-            "tmpfs           /run         tmpfs    defaults                0    0\n"
-            "devtmpfs        /dev         devtmpfs mode=0755,nosuid        0    0\n");
+        fstab_field(effective.root_device) + "  /         " + fstab_field(effective.root_fstype) +
+        "  defaults                1    1\n" +
+        "proc            /proc        proc     nosuid,noexec,nodev     0    0\n"
+        "sysfs           /sys         sysfs    nosuid,noexec,nodev     0    0\n"
+        "devpts          /dev/pts     devpts   gid=5,mode=620          0    0\n"
+        "tmpfs           /run         tmpfs    defaults                0    0\n"
+        "devtmpfs        /dev         devtmpfs mode=0755,nosuid        0    0\n";
+    if (plan.init_system != "systemd")
+        contents += "tmpfs           /dev/shm     tmpfs    nosuid,nodev            0    0\n"
+                    "cgroup2         /sys/fs/cgroup cgroup2 nosuid,noexec,nodev    0    0\n";
+    write_file_if_missing(etc, etc / "fstab", contents);
+}
+
+/// @brief Writes the book's /etc/inittab for a SysV target when missing.
+///
+/// @details It comes from the book's "System V Bootscript Usage and
+/// Configuration" page, which is not scheduled: its console examples (one
+/// without role="nodump") would replace the configured console. Without the
+/// file, sysvinit finds no default runlevel and stops the boot at its
+/// "Enter runlevel:" prompt, and no bootscript runs. systemd targets get none.
+///
+/// @param etc Target /etc directory.
+/// @param plan Plan with the init system.
+/// @throws std::runtime_error If the file cannot be written.
+void write_sysv_inittab(const std::filesystem::path &etc, const core::BuildPlan &plan)
+{
+    if (plan.init_system == "systemd")
+        return;
+    write_file_if_missing(etc, etc / "inittab",
+                          "# Begin /etc/inittab\n"
+                          "\n"
+                          "id:3:initdefault:\n"
+                          "\n"
+                          "si::sysinit:/etc/rc.d/init.d/rc S\n"
+                          "\n"
+                          "l0:0:wait:/etc/rc.d/init.d/rc 0\n"
+                          "l1:S1:wait:/etc/rc.d/init.d/rc 1\n"
+                          "l2:2:wait:/etc/rc.d/init.d/rc 2\n"
+                          "l3:3:wait:/etc/rc.d/init.d/rc 3\n"
+                          "l4:4:wait:/etc/rc.d/init.d/rc 4\n"
+                          "l5:5:wait:/etc/rc.d/init.d/rc 5\n"
+                          "l6:6:wait:/etc/rc.d/init.d/rc 6\n"
+                          "\n"
+                          "ca:12345:ctrlaltdel:/sbin/shutdown -t1 -a -r now\n"
+                          "\n"
+                          "su:S06:once:/sbin/sulogin\n"
+                          "s1:1:respawn:/sbin/sulogin\n"
+                          "\n"
+                          "1:2345:respawn:/sbin/agetty --noclear tty1 9600\n"
+                          "2:2345:respawn:/sbin/agetty tty2 9600\n"
+                          "3:2345:respawn:/sbin/agetty tty3 9600\n"
+                          "4:2345:respawn:/sbin/agetty tty4 9600\n"
+                          "5:2345:respawn:/sbin/agetty tty5 9600\n"
+                          "6:2345:respawn:/sbin/agetty tty6 9600\n"
+                          "\n"
+                          "# End /etc/inittab\n");
 }
 
 /// @brief Links /etc/localtime to the zone file when both the link is missing and the zone exists.
@@ -875,7 +928,8 @@ void write_system_configuration(const std::filesystem::path &rootfs, const core:
     write_network_configuration(etc, plan);
     write_release_files(etc, plan);
     write_shell_files(etc);
-    write_fstab(rootfs, etc, system, effective);
+    write_sysv_inittab(etc, plan);
+    write_fstab(rootfs, etc, plan, effective);
     link_localtime(rootfs, effective.timezone);
     apply_systemd_network_overrides(rootfs, plan);
 }

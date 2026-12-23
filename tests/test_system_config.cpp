@@ -477,6 +477,40 @@ void test_sysv_system_files(const fs::path &test_root)
     }
 }
 
+/// @brief Gives a SysV target the init table and the mounts its bootscripts
+/// need, and a systemd target neither.
+///
+/// @param test_root Test scratch directory.
+/// @throws std::runtime_error If a check fails.
+void test_sysv_boot_files(const fs::path &test_root)
+{
+    // Without /etc/inittab, sysvinit stops at "Enter runlevel:"; without the
+    // /dev/shm and cgroup2 lines, the bootscripts' mountvirtfs fails the boot.
+    const fs::path sysv_etc = test_root / "sysv-boot" / "rootfs" / "etc";
+    require(run_plan(test_root / "sysv-boot", make_sysv_plan()),
+            "SysV kernel setup should write system files");
+    const std::string inittab = read_text(sysv_etc / "inittab");
+    require(inittab.find("\nid:3:initdefault:\n") != std::string::npos &&
+                inittab.find("\nsi::sysinit:/etc/rc.d/init.d/rc S\n") != std::string::npos &&
+                inittab.find("\nl3:3:wait:/etc/rc.d/init.d/rc 3\n") != std::string::npos,
+            "SysV targets should get the book's inittab with runlevel 3 as the default");
+    const std::string fstab = read_text(sysv_etc / "fstab");
+    require(fstab.find("\ntmpfs           /dev/shm     tmpfs    nosuid,nodev ") !=
+                    std::string::npos &&
+                fstab.find("\ncgroup2         /sys/fs/cgroup cgroup2 nosuid,noexec,nodev ") !=
+                    std::string::npos,
+            "SysV targets should get the /dev/shm and cgroup2 lines that mountvirtfs mounts");
+
+    auto systemd_plan = make_sysv_plan();
+    systemd_plan.init_system = "systemd";
+    const fs::path systemd_etc = test_root / "systemd-boot" / "rootfs" / "etc";
+    require(run_plan(test_root / "systemd-boot", systemd_plan),
+            "systemd kernel setup should write system files");
+    require(!fs::exists(systemd_etc / "inittab") &&
+                read_text(systemd_etc / "fstab").find("cgroup2") == std::string::npos,
+            "systemd targets should get neither the inittab nor the SysV mounts");
+}
+
 /// @brief Refuses a keymap with shell syntax.
 ///
 /// @param test_root Test scratch directory.
@@ -628,6 +662,7 @@ int main(int argc, char **argv)
     cases.run("systemd_network", [&] { test_systemd_network(temp_root); });
     cases.run("static_ipv6", [&] { test_static_ipv6(temp_root); });
     cases.run("sysv_system_files", [&] { test_sysv_system_files(temp_root); });
+    cases.run("sysv_boot_files", [&] { test_sysv_boot_files(temp_root); });
     cases.run("keymap_with_shell_syntax", [&] { test_keymap_with_shell_syntax(temp_root); });
     cases.run("fstab_link_replaced", [&] { test_fstab_link_replaced(temp_root); });
     cases.run("etc_link_confined", [&] { test_etc_link_confined(temp_root); });
