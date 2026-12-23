@@ -303,6 +303,25 @@ bool is_flag_word(std::string_view word)
                                });
 }
 
+/// @brief Tells whether a word is a group of short options of `cp` or `mv` that asks before
+///        overwriting.
+///
+/// @param word Shell word.
+/// @return True for a dash followed only by letters, among them `i` and neither `S` nor
+///         `t`, whose value may follow in the same word.
+/// @throws None.
+bool asks_before_overwriting(std::string_view word)
+{
+    if (word.size() < 2 || word.front() != '-' || word[1] == '-')
+        return false;
+    const std::string_view letters = word.substr(1);
+    return std::ranges::all_of(
+               letters, [](char character)
+               { return std::isalpha(static_cast<unsigned char>(character)) != 0; }) &&
+           letters.find('i') != std::string_view::npos &&
+           letters.find_first_of("St") == std::string_view::npos;
+}
+
 /// @brief Tells whether a flag word gives an option, alone or in a group of short options.
 ///
 /// @param word Flag word (is_flag_word()), such as `-r`, `-rf`, or `--remove`.
@@ -525,6 +544,45 @@ std::string guard_account_removal(std::string_view command)
     if (removes_home && !forced)
         removal.insert(words.front().size(), " --force");
     return "if id -u " + words.back() + " >/dev/null 2>&1; then " + removal + "; fi";
+}
+
+/// @brief Lets a copy or move overwrite its destination without asking.
+///
+/// @details Only a command of plain words is rewritten, as in
+/// guard_account_removal(), and its words are joined with single spaces. A
+/// group of short options loses its `i` (asks_before_overwriting()), and a
+/// group that held only `i` is dropped; `--interactive` and the words after
+/// `--` stay.
+///
+/// @param command Rendered command block.
+/// @return The command without the overwrite question, or `command` as it is.
+/// @throws None.
+std::string drop_overwrite_prompt(std::string_view command)
+{
+    const std::string trimmed = trim_copy(command);
+    if (trimmed.find_first_of("\n;&|<>$`'\"\\(){}[]*?#~=") != std::string::npos)
+        return std::string(command);
+    const std::vector<std::string> words = shell_words(trimmed);
+    if (words.size() < 3 ||
+        (program_name(words.front()) != "cp" && program_name(words.front()) != "mv"))
+        return std::string(command);
+    std::string rewritten = words.front();
+    bool changed = false;
+    bool options = true;
+    for (std::size_t index = 1; index < words.size(); ++index)
+    {
+        std::string word = words[index];
+        options = options && word != "--";
+        if (options && asks_before_overwriting(word))
+        {
+            std::erase(word, 'i');
+            changed = true;
+            if (word == "-")
+                continue;
+        }
+        rewritten += " " + word;
+    }
+    return changed ? rewritten : std::string(command);
 }
 
 /// @brief Tells whether a `<screen>` command is never part of a build.

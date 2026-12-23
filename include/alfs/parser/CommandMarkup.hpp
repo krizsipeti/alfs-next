@@ -132,6 +132,23 @@ struct PlaceholderValues
 /// @throws None.
 [[nodiscard]] std::string guard_account_removal(std::string_view command);
 
+/// @brief Lets a copy or move overwrite its destination without asking.
+///
+/// @details The LFS and MLFS kernel pages install the kernel with `cp -iv`.
+/// `-i` asks before overwriting, and a build has no one to answer: the
+/// question reads end of file, so once the kernel is rebuilt on a finished
+/// system, `cp` keeps the old file and exits with 1. A plain `cp` or `mv`
+/// loses the `i` of its groups of short options (`cp -iv` becomes `cp -v`, a
+/// lone `-i` goes away); a first build, where the destination does not exist
+/// yet, copies as before. Anything else is returned unchanged: other
+/// commands, a group with an option that takes a value (`-S`, `-t`), the
+/// words after `--`, and a command with more shell syntax than plain words.
+///
+/// @param command Rendered command block.
+/// @return The command without the overwrite question, or `command` as it is.
+/// @throws None.
+[[nodiscard]] std::string drop_overwrite_prompt(std::string_view command);
+
 /// @brief Tells whether a `<screen>` command is never part of a build.
 ///
 /// @details `role="nodump"` (on the screen or its userinput; SLFS also spells

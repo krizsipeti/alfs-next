@@ -870,7 +870,7 @@
     },
     {
       "file": "0009-lfs-ch-bootable-kernel.json",
-      "hash": "598aac7453eb5442b3dc75b8e73ed27dea698f7555db7263b74810490564f3d2",
+      "hash": "368354a2413dc1ddd6cf19e1fa854e04014cb1939350a4f65a00b749633d1aa0",
       "node": {
         "artifacts": [
           {
@@ -943,7 +943,7 @@
           {
             "allow_failure": false,
             "commands": [
-              "cp -iv arch/x86/boot/bzImage /boot/vmlinuz-6.18.2-lfs-13.0-golden-dev-systemd"
+              "cp -v arch/x86/boot/bzImage /boot/vmlinuz-6.18.2-lfs-13.0-golden-dev-systemd"
             ],
             "resume_unit": "",
             "role": "build"

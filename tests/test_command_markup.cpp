@@ -286,6 +286,34 @@ void test_account_removal_guard()
         require(guard_account_removal(command) == command,
                 "a command that is not a plain account removal is kept: " + command);
 }
+
+/// @brief Checks that a plain `cp -i` or `mv -i` overwrites without asking.
+///
+/// @details The kernel page installs the kernel with `cp -iv`; when the kernel
+/// is rebuilt on a finished system, the question reads end of file, and `cp`
+/// keeps the old kernel and fails.
+///
+/// @throws std::runtime_error If a check fails.
+void test_overwrite_prompt()
+{
+    require(drop_overwrite_prompt("cp -iv arch/x86/boot/bzImage /boot/vmlinuz-7.3.8-lfs-sysv") ==
+                "cp -v arch/x86/boot/bzImage /boot/vmlinuz-7.3.8-lfs-sysv",
+            "the kernel page's copy no longer asks");
+    require(drop_overwrite_prompt("  cp -i System.map /boot/System.map-7.3.8 \n") ==
+                "cp System.map /boot/System.map-7.3.8",
+            "a lone -i goes away with the surrounding white space");
+    require(drop_overwrite_prompt("/usr/bin/mv -vi -f a b") == "/usr/bin/mv -v -f a b",
+            "a move by path loses the i of its group, other options stay");
+    require(drop_overwrite_prompt("cp -i -- -i b") == "cp -- -i b",
+            "a word after -- is a file name");
+
+    for (const std::string command :
+         {"cp -v a b", "cp -iS.orig a b", "cp -it /boot a", "cp --interactive a b",
+          "cp -iv a b && ls", "cp -iv \"$F\" /boot", "cp -iv a*.conf /etc", "cp -iv a b > log",
+          "cp -iv a b\ncp -iv c d", "rm -i a b", "install -iv a b", "echo cp -iv a b"})
+        require(drop_overwrite_prompt(command) == command,
+                "a command that is not a plain asking copy is kept: " + command);
+}
 } // namespace
 
 /// @brief Runs the command markup tests.
@@ -304,5 +332,6 @@ int main(int argc, char **argv)
     cases.run("user_values", test_user_values);
     cases.run("password_prompts", test_password_prompts);
     cases.run("account_removal_guard", test_account_removal_guard);
+    cases.run("overwrite_prompt", test_overwrite_prompt);
     return cases.finish();
 }

@@ -54,6 +54,23 @@ void guard_account_removals(std::vector<BuildStep> &steps)
     }
 }
 
+/// @brief Lets the copies and moves of a page's steps overwrite without asking.
+///
+/// @details Applies command_markup::drop_overwrite_prompt() to every command,
+/// so the kernel page's `cp -iv` into `/boot` also works when the kernel is
+/// rebuilt on a finished system.
+///
+/// @param steps Steps of a page.
+/// @throws None.
+void drop_overwrite_prompts(std::vector<BuildStep> &steps)
+{
+    for (BuildStep &step : steps)
+    {
+        for (std::string &command : step.commands)
+            command = command_markup::drop_overwrite_prompt(command);
+    }
+}
+
 /// @brief Reads the HTML file name a page's `dbhtml` processing instruction gives.
 /// @param section Page section whose `<?dbhtml filename="..."?>` is read.
 /// @param xml_id Id of the page.
@@ -412,6 +429,7 @@ BookLoader::parse_package_xml_impl(const std::string &resolved_xml_content,
     // Subsections with an id are merged by load_book_directory().
     if (pkg_sect && !node.steps.empty())
         add_init_script_steps(section, node);
+    drop_overwrite_prompts(node.steps);
     if (base_page_without_package)
         guard_account_removals(node.steps);
     // `role="dummy"` pages only hold a link target for the book's navigation.
