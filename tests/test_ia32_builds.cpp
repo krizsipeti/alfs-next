@@ -5,6 +5,7 @@
 #include "alfs/core/Subprocess.hpp"
 #include "alfs/runner/Executor.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
+#include "alfs/runner/OwnershipMap.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -41,6 +42,7 @@ namespace
 namespace fs = std::filesystem;
 using alfs::core::ExecContext;
 using alfs::runner::NamespaceJail;
+using alfs::runner::OwnershipRecording;
 using alfs::runner::TargetAbi;
 using alfs::test::make_host_package;
 using alfs::test::make_plan;
@@ -281,7 +283,7 @@ void check_fake_sandbox(const fs::path &root, const fs::path &recorder,
     fs::create_directories(rootfs / "usr/lib");
     fs::create_directories(rootfs / "sources");
     const FakeBubblewrap bwrap(root / "bin");
-    NamespaceJail jail(rootfs, root / "logs" / "ownership-map.tsv");
+    NamespaceJail jail(rootfs, OwnershipRecording::Rootfs);
     const std::string machine = host_machine();
 
     const SandboxRun native_cross = bwrap.run(jail, ExecContext::HostCrossUser);
@@ -589,7 +591,7 @@ void check_x86_32_programs(const fs::path &root)
     fs::copy_file(helper, rootfs / "usr/bin/x86-32-helper");
     test_helpers::copy_runtime_dependencies(rootfs, helper);
     write_text(rootfs / "owned", "");
-    NamespaceJail jail(rootfs, root / "jail-ownership.tsv");
+    NamespaceJail jail(rootfs, OwnershipRecording::Rootfs);
     jail.set_target_arch("i586");
     const std::string output =
         run_captured(jail, ExecContext::ChrootRoot,
@@ -597,7 +599,7 @@ void check_x86_32_programs(const fs::path &root)
                      root / "x86-32.log");
     require(output.find("i586\n") != std::string::npos,
             "a 32-bit program in the chroot of an i586 plan sees the machine i586: " + output);
-    const std::vector<std::string> owners = read_lines(root / "jail-ownership.tsv");
+    const std::vector<std::string> owners = read_lines(rootfs / alfs::runner::kOwnershipMapPath);
     require(std::ranges::count(owners, "/owned\t0\t5") == 1,
             "the jail's 32-bit recorder records the owner a 32-bit program set");
     jail.set_target_arch("i686");

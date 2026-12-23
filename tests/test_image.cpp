@@ -522,10 +522,13 @@ int main()
         {
             refusal = error.what();
         }
-        std::filesystem::remove_all(rootfs / "var");
         require(refusal.find("missing-logs holds no ownership-map.tsv and no build-state.json") !=
                     std::string::npos,
                 "an image of a rootfs alfs-next built needs the logs of its build");
+        // A rootfs with its own ownership map needs no logs.
+        std::ofstream(rootfs / "var/lib/alfs/ownership-map.tsv") << "/etc/passwd\t0\t0\n";
+        ImageBuilder::build(plan, ownerless_options);
+        std::filesystem::remove_all(rootfs / "var");
 
         const auto plan_directory = temporary / "plan";
         alfs::core::save_build_plan(plan, plan_directory);
@@ -599,8 +602,9 @@ int main()
             std::ofstream(efi / "BOOTX64.EFI") << "fixture EFI application";
             const auto logs = temporary / "logs";
             std::filesystem::create_directories(logs);
-            std::ofstream(logs / "ownership-map.tsv")
-                << "/etc/machine-id\t123\t456\n/etc/a \"quoted\" name\t77\t88\n";
+            const std::string recorded_owners =
+                "/etc/machine-id\t123\t456\n/etc/a \"quoted\" name\t77\t88\n";
+            std::ofstream(logs / "ownership-map.tsv") << recorded_owners;
             // Files a rootless build owns itself: only the recorded ones keep
             // their owner, everything else becomes root's.
             std::ofstream(rootfs / "etc/a \"quoted\" name") << "quoted";
@@ -616,15 +620,34 @@ int main()
             std::ofstream(rootfs / "tmp/scratch") << "left out";
             require(::chmod((rootfs / "tmp").c_str(), 01777) == 0,
                     "the sticky /tmp fixture is made");
-            for (const BootMode mode : {BootMode::Uefi, BootMode::Hybrid})
+            /// @brief One end-to-end image: its boot mode, where the recorded owners are, and
+            /// its file name.
+            struct ImageRun
             {
+                BootMode mode;
+                bool own_map;
+                const char *image;
+            };
+            // A build made before the ownership map moved into the rootfs left it in its logs;
+            // a newer rootfs carries its own map, and its logs are not needed.
+            for (const ImageRun &run :
+                 {ImageRun{.mode = BootMode::Uefi, .own_map = false, .image = "uefi.img"},
+                  ImageRun{.mode = BootMode::Uefi, .own_map = true, .image = "uefi-own-map.img"},
+                  ImageRun{.mode = BootMode::Hybrid, .own_map = true, .image = "e2e.img"}})
+            {
+                const BootMode mode = run.mode;
                 if (mode == BootMode::Hybrid && !bios_tools)
                     continue;
+                if (run.own_map)
+                {
+                    std::filesystem::create_directories(rootfs / "var/lib/alfs");
+                    std::ofstream(rootfs / "var/lib/alfs/ownership-map.tsv") << recorded_owners;
+                }
                 ImageBuildOptions options;
                 options.rootfs_dir = rootfs;
                 options.sources_dir = custom_sources;
-                options.log_dir = logs;
-                options.output_file = temporary / (mode == BootMode::Uefi ? "uefi.img" : "e2e.img");
+                options.log_dir = run.own_map ? temporary / "no-logs" : logs;
+                options.output_file = temporary / run.image;
                 options.disk_size = "512M";
                 options.boot_mode = mode;
                 options.generate_initramfs = false;
@@ -727,6 +750,7 @@ int main()
                         "the prefetched sources are left out of the image");
                 std::filesystem::remove(root_partition);
             }
+            std::filesystem::remove_all(rootfs / "var");
 
             if (bios_tools)
             {

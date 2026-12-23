@@ -2,6 +2,7 @@
 
 #include "alfs/core/ChildDescriptors.hpp"
 #include "alfs/core/ErrnoText.hpp"
+#include "alfs/runner/OwnershipMap.hpp"
 
 #include <algorithm>
 #include <array>
@@ -135,33 +136,6 @@ const std::optional<std::filesystem::path> &cached_machine_name_shim()
     return library;
 }
 
-/// @brief Prepares a private regular file for chroot ownership records.
-///
-/// @param path Host-side path used by the build's ownership map.
-/// @return Absolute normalized path to the prepared file.
-/// @throws std::runtime_error If the file cannot be safely opened and restricted.
-std::filesystem::path prepare_ownership_log(const std::filesystem::path &path)
-{
-    const std::filesystem::path absolute_path = std::filesystem::absolute(path).lexically_normal();
-    std::filesystem::create_directories(absolute_path.parent_path());
-    const int descriptor =
-        ::open(absolute_path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW,
-               S_IRUSR | S_IWUSR);
-    if (descriptor < 0)
-        throw std::runtime_error("Unable to open ownership log " + absolute_path.string() + ": " +
-                                 core::errno_text(errno));
-
-    struct stat status{};
-    const int stat_result = fstat(descriptor, &status);
-    const int permission_result = fchmod(descriptor, S_IRUSR | S_IWUSR);
-    const int close_result = ::close(descriptor);
-    if (stat_result != 0 || !S_ISREG(status.st_mode) || permission_result != 0 || close_result != 0)
-    {
-        throw std::runtime_error("Ownership log must be a writable regular file: " +
-                                 absolute_path.string());
-    }
-    return absolute_path;
-}
 /// @brief Removes an empty mount point created in the rootfs for one run.
 class ScopedMountPoint
 {
@@ -346,11 +320,10 @@ ResolverBind resolver_bind(const std::filesystem::path &rootfs)
 }
 } // namespace
 
-NamespaceJail::NamespaceJail(std::filesystem::path rootfs_dir,
-                             std::filesystem::path ownership_log_path,
+NamespaceJail::NamespaceJail(std::filesystem::path rootfs_dir, OwnershipRecording ownership,
                              std::filesystem::path sources_dir, bool live_system)
     : rootfs_dir_(std::move(rootfs_dir))
-    , ownership_log_path_(std::move(ownership_log_path))
+    , ownership_(ownership)
     , sources_dir_(std::move(sources_dir))
     , live_system_(live_system)
 {
@@ -440,19 +413,22 @@ public:
         }
     }
 
-    /// @brief Prepares the ownership log and finds the preload libraries of the run.
+    /// @brief Prepares the rootfs's ownership map and finds the preload libraries of the run.
     ///
-    /// @details Rootless ChrootRoot steps with an ownership map load the recorder, and chroot
-    /// steps of a plan for another 32-bit machine than i686 the machine name shim; neither is
-    /// loaded into a chroot without a dynamic loader.
-    /// @throws std::runtime_error If the ownership log cannot be prepared.
+    /// @details Rootless ChrootRoot steps of a recording jail load the recorder, which appends
+    /// to the rootfs's ownership map (prepare_ownership_map()), and chroot steps of a plan for
+    /// another 32-bit machine than i686 the machine name shim; neither is loaded into a chroot
+    /// without a dynamic loader.
+    /// @throws std::runtime_error If the ownership map cannot be prepared, for example because
+    ///     a symbolic link leads out of the rootfs on the way to it.
     void find_preload_libraries()
     {
         const bool records_ownership = context_ == core::ExecContext::ChrootRoot &&
-                                       !jail_.live_system_ && !jail_.ownership_log_path_.empty();
+                                       !jail_.live_system_ &&
+                                       jail_.ownership_ == OwnershipRecording::Rootfs;
         const bool renames_machine = chroot_ && !jail_.live_system_ && !jail_.machine_name_.empty();
         if (records_ownership)
-            ownership_log_ = prepare_ownership_log(jail_.ownership_log_path_);
+            ownership_map_ = prepare_ownership_map(rootfs_);
         if ((records_ownership || renames_machine) && supports_dynamic_preload(rootfs_))
         {
             if (records_ownership)
@@ -566,12 +542,14 @@ public:
                 args_.insert(args_.end(),
                              {"--ro-bind", preload_.machine_name->string(), preload_paths_.back()});
             }
-            if (ownership_log_)
+            if (ownership_map_)
             {
                 // Below /run, not /tmp: book commands empty /tmp (LFS's Cleaning Up page runs
-                // rm -rf /tmp/{*,.*}), and a mount point there cannot be removed.
+                // rm -rf /tmp/{*,.*}), and a mount point there cannot be removed. The host path
+                // is the rootfs's own map, and prepare_ownership_map() made sure no link leads
+                // it out of the rootfs.
                 args_.insert(args_.end(),
-                             {"--bind", ownership_log_->string(), "/run/.alfs-ownership.tsv"});
+                             {"--bind", ownership_map_->string(), "/run/.alfs-ownership.tsv"});
             }
         }
     }
@@ -614,7 +592,7 @@ public:
         }
         std::map<std::string, std::string> sandbox_env = env;
         prepend_preload(sandbox_env, preload_paths_);
-        if (ownership_log_)
+        if (ownership_map_)
             sandbox_env["ALFS_OWNERSHIP_LOG"] = "/run/.alfs-ownership.tsv";
         if (preload_.machine_name)
             sandbox_env["ALFS_UNAME_MACHINE"] = jail_.machine_name_;
@@ -718,8 +696,8 @@ private:
     std::filesystem::path rootfs_;
     /// @brief Whether the context is a chroot one.
     bool chroot_ = false;
-    /// @brief Prepared host ownership log, bound for the recorder.
-    std::optional<std::filesystem::path> ownership_log_;
+    /// @brief Host path of the rootfs's prepared ownership map, bound for the recorder.
+    std::optional<std::filesystem::path> ownership_map_;
     /// @brief Host paths of the preload libraries.
     PreloadLibraries preload_;
     /// @brief bwrap argument vector, program name first.
@@ -742,7 +720,9 @@ private:
 /// /dev/shm and an empty /run, which hides the sockets the host keeps there, while
 /// preserving writable rootfs and external work directories.
 /// ChrootRoot mode optionally preloads the prebuilt ownership recorder for rootless
-/// user namespaces. The exported LFS path is normalized without a trailing separator.
+/// user namespaces, which appends to the rootfs's ownership map, bound by its host path
+/// after prepare_ownership_map() refused any link on the way to it. The exported LFS
+/// path is normalized without a trailing separator.
 /// The sandbox reads standard input from /dev/null, so commands that prompt get EOF.
 /// Chroot steps of a 32-bit x86 plan (set_target_arch()) run with `PER_LINUX32`, load
 /// the 32-bit recorder, and for another machine than `i686` the machine name shim.

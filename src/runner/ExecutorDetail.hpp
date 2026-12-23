@@ -242,50 +242,58 @@ void write_system_configuration(const std::filesystem::path &rootfs, const core:
 /// @param plan Build metadata embedded in the resulting archive.
 /// @param rootfs Target root filesystem to package.
 /// @param output_file Destination compressed tar archive.
-/// @param ownership_log TSV map emitted by root-context sandbox commands.
+/// @param log_dir Logs directory of the build, read for the ownership map only when the rootfs
+///        has none (see recorded_ownership()).
 /// @return None.
 /// @throws std::runtime_error If tar creation, ownership rewriting, or compression fails.
 void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &rootfs,
-                   const std::filesystem::path &output_file,
-                   const std::filesystem::path &ownership_log);
+                   const std::filesystem::path &output_file, const std::filesystem::path &log_dir);
 
-/// @brief Reads every row of an ownership map (last row of a path wins).
+/// @brief Reads every row of the ownership map of a rootfs (the last row of a path wins).
 ///
-/// @param ownership_log TSV map emitted by the ownership shim; empty or missing gives an empty
-///        map.
+/// @details The rootfs's own map (`var/lib/alfs/ownership-map.tsv`) when it has one, read
+/// inside the rootfs. A rootfs built before alfs-next kept the map there has it in its build's
+/// logs directory: then require_ownership_logs() checks @p log_dir and
+/// `<log_dir>/ownership-map.tsv` is read (an empty @p log_dir gives no rows).
+///
+/// @param rootfs Target root filesystem.
+/// @param log_dir Logs directory of the build; read only when the rootfs has no map.
 /// @return Owners keyed by normalized absolute in-chroot path; rows with `..` are dropped.
 /// @throws std::runtime_error If a row is malformed (not three fields, an ID that is not a
-///         whole decimal number or out of the uid_t/gid_t range) or the file cannot be read.
+///         whole decimal number or out of the uid_t/gid_t range), a map cannot be read, or the
+///         logs directory is refused.
 [[nodiscard]] std::map<std::string, ArchiveOwnership>
-parse_ownership_log(const std::filesystem::path &ownership_log);
+recorded_ownership(const std::filesystem::path &rootfs, const std::filesystem::path &log_dir);
 
 /// @brief Loads the recorded owners of the rootfs paths that still exist.
 ///
-/// @details Parent directories are resolved inside @p rootfs as the chroot
-/// sees them (an absolute link restarts at the rootfs root), and an entry is
-/// kept under that real path; paths that vanished or whose parent became a
-/// file are dropped.
+/// @details The rows come from recorded_ownership(). Parent directories are resolved inside
+/// @p rootfs as the chroot sees them (an absolute link restarts at the rootfs root), and an
+/// entry is kept under that real path; paths that vanished or whose parent became a file are
+/// dropped.
 ///
-/// @param ownership_log TSV map emitted by root-context sandbox commands (may be missing).
 /// @param rootfs Target root filesystem used to drop stale entries.
+/// @param log_dir Logs directory of the build; read only when the rootfs has no map.
 /// @return Owners keyed by absolute in-chroot path (`/etc/shadow`); sources and `/tmp` are
 ///         left out.
-/// @throws std::runtime_error If a map row is malformed or cannot be read.
+/// @throws std::runtime_error As recorded_ownership(), or if a path cannot be inspected.
 [[nodiscard]] std::map<std::string, ArchiveOwnership>
-load_rootfs_ownership(const std::filesystem::path &ownership_log,
-                      const std::filesystem::path &rootfs);
+rootfs_ownership(const std::filesystem::path &rootfs, const std::filesystem::path &log_dir);
 
 /// @brief Refuses a logs directory that cannot give the owners a rootless build recorded.
 ///
-/// @details `deploy` and `image` call it before reading `<log_dir>/ownership-map.tsv`.
-/// Without the map every file gets root as owner, which is right only when the build's chroot
-/// steps recorded none; such a build's logs directory still holds its `build-state.json`.
+/// @details Only a rootfs without its own ownership map needs it: one built before alfs-next
+/// kept the map in `var/lib/alfs`. recorded_ownership() and `image` (before its dry run
+/// returns) call it before reading `<log_dir>/ownership-map.tsv`. Without the map every file
+/// gets root as owner, which is right only when the build's chroot steps recorded none; such a
+/// build's logs directory still holds its `build-state.json`.
 ///
 /// @param log_dir Logs directory expected to hold `ownership-map.tsv`; empty reads no map.
 /// @param rootfs Root filesystem whose owners the map records.
-/// @throws std::runtime_error If @p log_dir holds neither `ownership-map.tsv` nor
-///         `build-state.json` while @p rootfs holds `var/lib/alfs/installed.json` (a rootfs
-///         alfs-next built), or one of these files cannot be inspected.
+/// @throws std::runtime_error If @p rootfs has no ownership map and @p log_dir holds neither
+///         `ownership-map.tsv` nor `build-state.json` while @p rootfs holds
+///         `var/lib/alfs/installed.json` (a rootfs alfs-next built), or one of these files
+///         cannot be inspected.
 void require_ownership_logs(const std::filesystem::path &log_dir,
                             const std::filesystem::path &rootfs);
 

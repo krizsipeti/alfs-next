@@ -4,6 +4,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/OwnershipMap.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
 #include <nlohmann/json.hpp>
@@ -203,12 +204,12 @@ int main()
 
     const RootfsSnapshot after = take_rootfs_snapshot(rootfs, sources);
 
-    const fs::path ownership_log = logs / "ownership-map.tsv";
-    write_text_file(ownership_log, "/usr/bin/hello\t0\t5\n"
-                                   "/usr/bin/hello\t1000\t1000\n");
+    // A rootless build records owners in the rootfs's own map (the last row of a path wins).
+    write_text_file(rootfs / kOwnershipMapPath, "/usr/bin/hello\t0\t5\n"
+                                                "/usr/bin/hello\t1000\t1000\n");
 
-    const PackageManifest manifest =
-        compute_package_manifest("lfs:hello", "deadbeef", rootfs, before, after, ownership_log);
+    const PackageManifest manifest = compute_package_manifest(
+        "lfs:hello", "deadbeef", rootfs, before, after, ManifestOwners::Recorded);
 
     require(manifest.node_id == "lfs:hello", "the manifest names its node");
     require(manifest.node_hash == "deadbeef", "the manifest records the node hash");

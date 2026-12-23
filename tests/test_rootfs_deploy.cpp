@@ -322,6 +322,19 @@ void test_missing_ownership_logs(const fs::path &root)
                 refusal.find("--logs") != std::string::npos,
             "a rootfs alfs-next built is not deployed without the owners its build recorded");
 
+    // A rootfs with its own ownership map needs no logs, and a map in the logs is not read.
+    const fs::path own_map = rootfs / "var" / "lib" / "alfs" / "ownership-map.tsv";
+    write_file(own_map, "/etc/passwd\t0\t0\n");
+    require(deploy_error(options).empty(), "a rootfs with its own ownership map needs no logs");
+    write_file(logs / "ownership-map.tsv", "not\ta valid line\n");
+    require(deploy_error(options).empty(), "the rootfs's own map is read, not the logs' map");
+    fs::remove(logs / "ownership-map.tsv");
+    write_file(own_map, "not\ta valid line\n");
+    require(deploy_error(options).find("Malformed ownership map row 1 in " + own_map.string()) !=
+                std::string::npos,
+            "a malformed row of the rootfs's map is reported with the map's path");
+    fs::remove(own_map);
+
     // The logs of a build whose chroot steps recorded no owner, or an empty map.
     write_file(logs / "build-state.json", "{}");
     require(deploy_error(options).empty(), "the logs of a build without a map are accepted");

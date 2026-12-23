@@ -169,16 +169,19 @@ std::string file_system_name(const std::filesystem::path &written,
 /// @brief Loads the recorded owners a deployment gives the target's files.
 ///
 /// @param options Checked deployment settings.
-/// @return Owners keyed by in-chroot path; empty without @ref DeployOptions::apply_owners or a
-///         logs directory.
-/// @throws std::runtime_error If the logs directory holds neither the ownership map nor the
-///         build's checkpoint next to a rootfs alfs-next built, or the map cannot be read.
+/// @details The owners come from the rootfs's own ownership map; a rootfs built before
+/// alfs-next kept the map there has it in @ref DeployOptions::log_dir.
+///
+/// @param options Checked deployment settings.
+/// @return Owners keyed by in-chroot path; empty without @ref DeployOptions::apply_owners.
+/// @throws std::runtime_error If the rootfs has no map and the logs directory holds neither the
+///         map nor the build's checkpoint next to a rootfs alfs-next built, or the map cannot be
+///         read.
 std::map<std::string, ArchiveOwnership> deployment_owners(const DeployOptions &options)
 {
-    if (!options.apply_owners || options.log_dir.empty())
+    if (!options.apply_owners)
         return {};
-    detail::require_ownership_logs(options.log_dir, options.rootfs);
-    return detail::load_rootfs_ownership(options.log_dir / "ownership-map.tsv", options.rootfs);
+    return detail::rootfs_ownership(options.rootfs, options.log_dir);
 }
 
 /// @brief One deployment: the settings, recorded owners, and counts.
@@ -187,8 +190,9 @@ class DeployRun
 public:
     /// @brief Prepares a deployment.
     /// @param options Checked deployment settings.
-    /// @throws std::runtime_error If the ownership map cannot be read, or the logs directory
-    ///         holds neither it nor the build's checkpoint (`detail::require_ownership_logs`).
+    /// @throws std::runtime_error If the ownership map cannot be read, or the rootfs has none and
+    ///         the logs directory holds neither it nor the build's checkpoint
+    ///         (`detail::require_ownership_logs`).
     explicit DeployRun(const DeployOptions &options)
         : options_(options)
         , owners_(deployment_owners(options))

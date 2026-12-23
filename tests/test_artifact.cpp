@@ -97,8 +97,11 @@ int main()
     options.output_file = output;
     options.log_dir = temp_root / "logs";
     fs::create_directories(options.log_dir);
+    // A rootless build records the owners in the rootfs's own ownership map.
+    const fs::path own_map = rootfs / "var" / "lib" / "alfs" / "ownership-map.tsv";
+    fs::create_directories(own_map.parent_path());
     {
-        std::ofstream ownership_map(options.log_dir / "ownership-map.tsv");
+        std::ofstream ownership_map(own_map);
         ownership_map << "/usr/libexec/dbus-daemon-launch-helper\t0\t18\n"
                       << "/home/tester\t1000\t1000\n"
                       << "/usr/libexec/" << long_filename << "\t123\t456\n"
@@ -151,13 +154,24 @@ int main()
             "The package command should run in the target rootfs.");
     require(fs::is_regular_file(output) && fs::file_size(output) > 0,
             "The initial rootfs archive should be created.");
+    const std::string initial_listing = read_tar_listing(output, true);
+    require(initial_listing.find("0/18") != std::string::npos &&
+                initial_listing.find("./usr/libexec/dbus-daemon-launch-helper") !=
+                    std::string::npos,
+            "The archive takes the owners from the rootfs's own ownership map.");
 
+    // A rootfs built before the map moved into it has the map in its build's logs:
+    // resuming that build moves the map into the rootfs.
+    fs::rename(own_map, options.log_dir / "ownership-map.tsv");
     fs::remove(output);
     options.resume = true;
     const bool resumed_build_succeeded = run_and_capture(options, printed);
     require(resumed_build_succeeded, "Resumed artifact build should succeed.");
     require(printed.find("OK: host check ran") == std::string::npos,
             "Resume should not rerun the completed host requirements check.");
+    require(printed.find("[OWNERS] Moved ") != std::string::npos && fs::is_regular_file(own_map) &&
+                !fs::exists(options.log_dir / "ownership-map.tsv"),
+            "Resume should move the logs' ownership map into the rootfs.");
     require(fs::is_regular_file(output), "Resume should regenerate the rootfs archive.");
 
     const std::string listing = read_tar_listing(output, true);

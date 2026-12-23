@@ -6,6 +6,7 @@
 #include "alfs/core/Version.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/Executor.hpp"
+#include "alfs/runner/OwnershipMap.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 
 #include <nlohmann/json.hpp>
@@ -288,74 +289,101 @@ void move_archive_into_place(const std::filesystem::path &staging_dir,
                                  ec.message());
 }
 
-} // namespace
-
-namespace detail
-{
-std::map<std::string, ArchiveOwnership>
-parse_ownership_log(const std::filesystem::path &ownership_log)
+/// @brief Parses the rows of an ownership map (the last row of a path wins).
+///
+/// @param text Map contents: `<path>\t<uid>\t<gid>` rows.
+/// @param source Where the text came from, for messages.
+/// @return Owners keyed by normalized absolute in-chroot path; rows with `..` are dropped.
+/// @throws std::runtime_error If a row is not three fields, or an ID is not a whole decimal
+///         number within the uid_t/gid_t range.
+std::map<std::string, ArchiveOwnership> parse_ownership_text(std::string_view text,
+                                                             const std::string &source)
 {
     std::map<std::string, ArchiveOwnership> ownership;
-    if (ownership_log.empty())
-        return ownership;
+    std::size_t line_number = 0;
+    std::size_t line_start = 0;
+    while (line_start < text.size())
+    {
+        std::size_t line_end = text.find('\n', line_start);
+        if (line_end == std::string_view::npos)
+            line_end = text.size();
+        const std::string_view line = text.substr(line_start, line_end - line_start);
+        line_start = line_end + 1;
+        ++line_number;
+        if (line.empty())
+            continue;
+        const std::size_t uid_separator = line.find('\t');
+        const std::size_t gid_separator = uid_separator == std::string_view::npos
+                                              ? std::string_view::npos
+                                              : line.find('\t', uid_separator + 1);
+        if (uid_separator == std::string_view::npos || gid_separator == std::string_view::npos ||
+            line.find('\t', gid_separator + 1) != std::string_view::npos)
+            throw std::runtime_error("Malformed ownership map row " + std::to_string(line_number) +
+                                     " in " + source + ".");
+
+        ArchiveOwnership entry;
+        if (!parse_decimal_id(line.substr(uid_separator + 1, gid_separator - uid_separator - 1),
+                              entry.uid) ||
+            !parse_decimal_id(line.substr(gid_separator + 1), entry.gid) ||
+            entry.uid > 0xFFFFFFFEU || entry.gid > 0xFFFFFFFEU)
+            throw std::runtime_error("Invalid numeric ID in ownership map row " +
+                                     std::to_string(line_number) + " in " + source + ".");
+
+        const std::string path = normalize_archive_path(line.substr(0, uid_separator));
+        if (path.empty())
+            continue;
+        ownership.insert_or_assign(path, entry);
+    }
+    return ownership;
+}
+
+/// @brief Reads the map that a build made before the map moved into the rootfs left in its
+/// logs directory.
+///
+/// @param ownership_log `<logs>/ownership-map.tsv`; a missing file gives no rows.
+/// @return Owners keyed by normalized absolute in-chroot path.
+/// @throws std::runtime_error If something other than a regular file is there, it cannot be
+///         read, or a row is malformed.
+std::map<std::string, ArchiveOwnership>
+read_legacy_ownership_map(const std::filesystem::path &ownership_log)
+{
     std::error_code status_error;
     const std::filesystem::file_status log_status =
         std::filesystem::symlink_status(ownership_log, status_error);
     if (status_error == std::errc::no_such_file_or_directory ||
         log_status.type() == std::filesystem::file_type::not_found)
-        return ownership;
+        return {};
     if (status_error)
         throw std::runtime_error("Unable to inspect ownership map " + ownership_log.string() +
                                  ": " + status_error.message());
     if (!std::filesystem::is_regular_file(log_status))
         throw std::runtime_error("Ownership map is not a regular file: " + ownership_log.string());
-
-    std::ifstream input(ownership_log);
-    if (!input)
-        throw std::runtime_error("Unable to read ownership map " + ownership_log.string());
-    std::string line;
-    std::size_t line_number = 0;
-    while (std::getline(input, line))
-    {
-        ++line_number;
-        if (line.empty())
-            continue;
-        const std::size_t uid_separator = line.find('\t');
-        const std::size_t gid_separator = uid_separator == std::string::npos
-                                              ? std::string::npos
-                                              : line.find('\t', uid_separator + 1);
-        if (uid_separator == std::string::npos || gid_separator == std::string::npos ||
-            line.find('\t', gid_separator + 1) != std::string::npos)
-            throw std::runtime_error("Malformed ownership map row " + std::to_string(line_number) +
-                                     " in " + ownership_log.string() + ".");
-
-        ArchiveOwnership entry;
-        if (!parse_decimal_id(
-                std::string_view(line).substr(uid_separator + 1, gid_separator - uid_separator - 1),
-                entry.uid) ||
-            !parse_decimal_id(std::string_view(line).substr(gid_separator + 1), entry.gid) ||
-            entry.uid > 0xFFFFFFFEU || entry.gid > 0xFFFFFFFEU)
-            throw std::runtime_error("Invalid numeric ID in ownership map row " +
-                                     std::to_string(line_number) + " in " + ownership_log.string() +
-                                     ".");
-
-        const std::string path =
-            normalize_archive_path(std::string_view(line).substr(0, uid_separator));
-        if (path.empty())
-            continue;
-        ownership.insert_or_assign(path, entry);
-    }
-    if (input.bad())
-        throw std::runtime_error("Failed while reading ownership map " + ownership_log.string());
-    return ownership;
+    const std::optional<std::string> text = core::read_regular_file(ownership_log);
+    if (!text)
+        return {};
+    return parse_ownership_text(*text, ownership_log.string());
 }
 
-std::map<std::string, ArchiveOwnership>
-load_rootfs_ownership(const std::filesystem::path &ownership_log,
-                      const std::filesystem::path &rootfs)
+} // namespace
+
+namespace detail
+{
+std::map<std::string, ArchiveOwnership> recorded_ownership(const std::filesystem::path &rootfs,
+                                                           const std::filesystem::path &log_dir)
+{
+    if (const std::optional<std::string> text = read_ownership_map(rootfs))
+        return parse_ownership_text(*text, (rootfs / kOwnershipMapPath).string());
+    require_ownership_logs(log_dir, rootfs);
+    if (log_dir.empty())
+        return {};
+    return read_legacy_ownership_map(log_dir / kLegacyOwnershipMapName);
+}
+
+std::map<std::string, ArchiveOwnership> rootfs_ownership(const std::filesystem::path &rootfs,
+                                                         const std::filesystem::path &log_dir)
 {
     std::map<std::string, ArchiveOwnership> ownership;
-    for (const auto &[path, entry] : parse_ownership_log(ownership_log))
+    for (const auto &[path, entry] : recorded_ownership(rootfs, log_dir))
     {
         if (is_excluded_ownership_path(path))
             continue;
@@ -389,21 +417,23 @@ load_rootfs_ownership(const std::filesystem::path &ownership_log,
 
 /// @brief Refuses a logs directory that cannot give the owners a rootless build recorded.
 ///
-/// @details A staged build creates `ownership-map.tsv` in its logs directory with its first
-/// chroot step, next to its checkpoint `build-state.json`. Without the map, `deploy` and
-/// `image` make root the owner of every file, which is right only when no chroot step
-/// recorded an owner. A logs directory holding neither file (such as the default `./logs` of
-/// another working directory) next to a rootfs that alfs-next built would silently give root
-/// the home directories and the files of service accounts, so it is refused.
+/// @details A rootfs built before alfs-next kept its ownership map in `var/lib/alfs` has the
+/// map in its build's logs directory, next to the checkpoint `build-state.json` (the map
+/// appears with the first chroot step). Without it, `deploy` and `image` make root the owner
+/// of every file, which is right only when no chroot step recorded an owner. A logs directory
+/// holding neither file (such as the default `./logs` of another working directory) next to
+/// such a rootfs that alfs-next built would silently give root the home directories and the
+/// files of service accounts, so it is refused. A rootfs with its own map needs no logs.
 ///
 /// @param log_dir Logs directory expected to hold `ownership-map.tsv`; empty reads no map.
 /// @param rootfs Root filesystem whose owners the map records.
-/// @throws std::runtime_error If @p log_dir holds neither file while @p rootfs holds
-///         `var/lib/alfs/installed.json`, or one of these files cannot be inspected.
+/// @throws std::runtime_error If @p rootfs has no ownership map and @p log_dir holds neither
+///         file while @p rootfs holds `var/lib/alfs/installed.json`, or one of these files
+///         cannot be inspected.
 void require_ownership_logs(const std::filesystem::path &log_dir,
                             const std::filesystem::path &rootfs)
 {
-    if (log_dir.empty())
+    if (log_dir.empty() || has_ownership_map(rootfs))
         return;
     for (const char *name : {"ownership-map.tsv", "build-state.json"})
     {
@@ -430,12 +460,11 @@ void require_ownership_logs(const std::filesystem::path &log_dir,
                                  (rootfs / "var/lib/alfs/installed.json").string() + ": " +
                                  core::errno_text(errno));
     }
-    throw std::runtime_error(core::absolute_normal_path(log_dir).string() +
-                             " holds no ownership-map.tsv and no build-state.json, so the owners "
-                             "the build of " +
-                             rootfs.string() +
-                             " recorded are unknown and every file would belong to root. Pass "
-                             "--logs with the logs directory of that build.");
+    throw std::runtime_error(rootfs.string() + " has no ownership map in var/lib/alfs, and " +
+                             core::absolute_normal_path(log_dir).string() +
+                             " holds no ownership-map.tsv and no build-state.json, so the "
+                             "owners its build recorded are unknown and every file would belong "
+                             "to root. Pass --logs with the logs directory of that build.");
 }
 
 /// @brief Packages rootfs and rewrites archive owners from the rootless ownership map.
@@ -443,12 +472,12 @@ void require_ownership_logs(const std::filesystem::path &log_dir,
 /// @param plan Build metadata embedded in the resulting archive.
 /// @param rootfs Target root filesystem to package.
 /// @param output_file Destination compressed tar archive.
-/// @param ownership_log TSV map emitted by root-context sandbox commands.
+/// @param log_dir Logs directory of the build, read for the ownership map only when the rootfs
+///        has none (see recorded_ownership()).
 /// @return None.
 /// @throws std::runtime_error If tar creation, ownership rewriting, or compression fails.
 void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &rootfs,
-                   const std::filesystem::path &output_file,
-                   const std::filesystem::path &ownership_log)
+                   const std::filesystem::path &output_file, const std::filesystem::path &log_dir)
 {
     namespace fs = std::filesystem;
     fs::create_directories(output_file.parent_path());
@@ -458,8 +487,7 @@ void export_rootfs(const core::BuildPlan &plan, const std::filesystem::path &roo
     if (relative_output.empty() || *relative_output.begin() != "..")
         throw std::runtime_error("Artifact output must be outside the target root filesystem.");
 
-    const std::map<std::string, ArchiveOwnership> ownership =
-        load_rootfs_ownership(ownership_log, rootfs);
+    const std::map<std::string, ArchiveOwnership> ownership = rootfs_ownership(rootfs, log_dir);
     const ArchiveAccountNames account_names = load_archive_account_names(rootfs);
 
     const fs::path staging_dir = create_staging_directory(output_file);

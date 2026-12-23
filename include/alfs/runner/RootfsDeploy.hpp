@@ -13,7 +13,8 @@ struct DeployOptions
     std::filesystem::path rootfs;
     /// @brief Mounted target directory, for example a USB partition.
     std::filesystem::path target;
-    /// @brief Build logs directory holding `ownership-map.tsv`.
+    /// @brief Logs directory of the build, read for `ownership-map.tsv` only when the rootfs has
+    /// no ownership map of its own (built before alfs-next kept it in `var/lib/alfs`).
     std::filesystem::path log_dir;
     /// @brief Sources directory; skipped when it is inside @ref rootfs.
     std::filesystem::path sources_dir;
@@ -117,9 +118,10 @@ void check_deploy_target(const DeployOptions &options);
 /// @param options Deployment settings (check_deploy_target is applied first).
 /// @return Counts of the changes.
 /// @throws std::runtime_error If the target is refused, a file cannot be read or written, or
-///         the owners are applied from a @ref DeployOptions::log_dir that holds neither
-///         `ownership-map.tsv` nor `build-state.json` while the rootfs holds alfs-next's
-///         `var/lib/alfs/installed.json` (every recorded owner would be lost).
+///         the owners of a rootfs without its own ownership map are applied from a
+///         @ref DeployOptions::log_dir that holds neither `ownership-map.tsv` nor
+///         `build-state.json` while the rootfs holds alfs-next's `var/lib/alfs/installed.json`
+///         (every recorded owner would be lost).
 [[nodiscard]] DeployResult deploy_rootfs(const DeployOptions &options);
 
 /// @brief Tells whether a path is the root of a mount.

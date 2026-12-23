@@ -527,7 +527,8 @@ std::vector<OptionSpec> image_advanced_options()
         image_option("cmdline", OptionType::Text, {}, "kernel_cmdline",
                      "Kernel command line for the generated image"),
         flag_option("no-initramfs", "Do not generate an initramfs when none exists"),
-        path_option("logs", '\0', "./logs", "Build logs and ownership-map directory", true),
+        path_option("logs", '\0', "./logs", "Build logs, for a rootfs without an ownership map",
+                    true),
         config_option("Optional distro configuration")};
     for (OptionSpec &option : advanced)
     {
@@ -616,7 +617,7 @@ CommandSpec make_deploy_spec()
         .options = {path_option("rootfs", '\0', "/mnt/lfs", "Staged LFS rootfs directory", false),
                     target, remove, flag_option("dry-run", "Count the changes only"),
                     path_option("logs", '\0', "./logs",
-                                "Build logs directory with ownership-map.tsv", true),
+                                "Build logs, for a rootfs without an ownership map", true),
                     force, unmounted}};
 }
 } // namespace

@@ -164,6 +164,16 @@ inline constexpr int kAbstractSocketScopeLandlockAbi = 6;
 /// @throws None.
 [[nodiscard]] std::filesystem::path bubblewrap_program_path(std::string_view search_path = {});
 
+/// @brief Whether a sandbox records the owners its rootless `ChrootRoot` commands set.
+enum class OwnershipRecording
+{
+    /// Owners are not recorded (live targets, sandboxes whose owners do not matter).
+    Off,
+    /// The ownership recorder appends them to the rootfs's ownership map
+    /// (`var/lib/alfs/ownership-map.tsv`, see OwnershipMap.hpp).
+    Rootfs,
+};
+
 /// @brief Runs build commands inside isolated Bubblewrap namespaces.
 class NamespaceJail
 {
@@ -171,14 +181,15 @@ public:
     /// @brief Creates a sandbox for the target root filesystem.
     ///
     /// @param rootfs_dir Target filesystem writable by the build.
-    /// @param ownership_log_path Host file receiving ownership updates from chroot commands.
+    /// @param ownership Whether rootless `ChrootRoot` commands record the owners they set
+    ///        into the rootfs's ownership map, which each such run creates when missing.
     /// @param sources_dir Host sources directory; bound to /sources in chroot
     ///        contexts when it is not already `<rootfs>/sources`.
     /// @param live_system True when @p rootfs_dir is the running system: the
     ///        sandbox then runs with the caller's real root privileges (no
     ///        user namespace), so ownership changes are real.
     explicit NamespaceJail(std::filesystem::path rootfs_dir,
-                           std::filesystem::path ownership_log_path = {},
+                           OwnershipRecording ownership = OwnershipRecording::Off,
                            std::filesystem::path sources_dir = {}, bool live_system = false);
 
     /// @brief Returns the Bubblewrap namespace options used for a context.
@@ -276,7 +287,8 @@ public:
     /// @param env_preamble Optional host-cross environment setup.
     /// @param log_file Optional file receiving combined command output.
     /// @param verbose Whether command output is also streamed to the terminal.
-    /// ChrootRoot also binds the configured host ownership map at `/tmp`.
+    /// A recording ChrootRoot run also binds the rootfs's ownership map at
+    /// `/run/.alfs-ownership.tsv` (prepare_ownership_map()).
     /// The peak memory of the run is kept for @ref last_peak_rss_kb.
     /// @return Process exit status, or -1 if the process did not exit normally.
     /// @throws std::runtime_error If process creation, output capture, or waiting fails.
@@ -302,7 +314,7 @@ private:
     class SandboxRun;
 
     std::filesystem::path rootfs_dir_;
-    std::filesystem::path ownership_log_path_;
+    OwnershipRecording ownership_ = OwnershipRecording::Off;
     std::filesystem::path sources_dir_;
     bool live_system_ = false;
     std::vector<OverlayMount> overlay_mounts_;

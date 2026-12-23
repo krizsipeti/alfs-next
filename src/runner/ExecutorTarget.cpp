@@ -17,6 +17,7 @@
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/KernelFirmware.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
+#include "alfs/runner/OwnershipMap.hpp"
 #include "alfs/runner/PackageExporter.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 #include "alfs/runner/TargetSystem.hpp"
@@ -96,6 +97,34 @@ kernel_firmware_config_path(const std::optional<std::filesystem::path> &configur
     }
     return std::nullopt;
 }
+
+/// @brief Gives a staged rootfs its own ownership map and says when an earlier build's map
+/// moved into it or stays behind.
+///
+/// @details Runs before the checkpoint is written, which then names this rootfs: the
+/// checkpoint of the logs directory still tells whose map `<logs>/ownership-map.tsv` is.
+///
+/// @param opts Build options: the rootfs and the logs directory.
+/// @throws std::runtime_error If the map cannot be created or moved (see
+///     ensure_ownership_map()).
+void adopt_ownership_map(const BuildOptions &opts)
+{
+    const std::filesystem::path map = opts.rootfs_dir / kOwnershipMapPath;
+    const std::filesystem::path legacy = opts.log_dir / kLegacyOwnershipMapName;
+    switch (ensure_ownership_map(opts.rootfs_dir, opts.log_dir))
+    {
+    case OwnershipMapAdoption::Moved:
+        std::cout << "[OWNERS] Moved " << legacy.string() << " to " << map.string() << '\n';
+        break;
+    case OwnershipMapAdoption::CreatedBesideLegacy:
+        std::cout << "[OWNERS] " << map.string() << " records the owners of this build; "
+                  << legacy.string() << " is another build's and is not read\n";
+        break;
+    case OwnershipMapAdoption::Present:
+    case OwnershipMapAdoption::Created:
+        break;
+    }
+}
 } // namespace
 
 /// @brief Runs the plan's host requirements script unless it already passed.
@@ -128,7 +157,8 @@ bool Executor::PlanRun::check_host_requirements()
     return true;
 }
 
-/// @brief Creates the build directories and runs the Chapter 4 directory setup.
+/// @brief Creates the build directories, gives a staged rootfs its ownership map, and runs
+/// the Chapter 4 directory setup.
 /// @return False when a bootstrap command fails.
 /// @throws std::runtime_error If a directory or the checkpoint cannot be written.
 bool Executor::PlanRun::prepare_target()
@@ -151,6 +181,10 @@ bool Executor::PlanRun::prepare_target()
     if (!opts_.cache_dir.empty())
     {
         std::filesystem::create_directories(opts_.cache_dir);
+    }
+    if (opts_.target_mode != TargetMode::Live)
+    {
+        adopt_ownership_map(opts_);
     }
     save_progress();
     if (progress_.bootstrap_completed)
@@ -226,8 +260,7 @@ bool Executor::PlanRun::prepare_chroot_stage()
     }
     std::cout << "[SNAPSHOT] Saving temporary system archive to " << opts_.temp_system_output
               << "...\n";
-    detail::export_rootfs(plan_, opts_.rootfs_dir, opts_.temp_system_output,
-                          opts_.log_dir / "ownership-map.tsv");
+    detail::export_rootfs(plan_, opts_.rootfs_dir, opts_.temp_system_output, opts_.log_dir);
     progress_.temp_system_saved = true;
     save_progress();
     return true;

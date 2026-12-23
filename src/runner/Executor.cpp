@@ -116,8 +116,8 @@ private:
 Executor::Executor(BuildOptions opts)
     : opts_(normalize_build_options(std::move(opts)))
     , jail_(opts_.rootfs_dir,
-            opts_.target_mode == TargetMode::Live ? std::filesystem::path{}
-                                                  : opts_.log_dir / "ownership-map.tsv",
+            opts_.target_mode == TargetMode::Live ? OwnershipRecording::Off
+                                                  : OwnershipRecording::Rootfs,
             opts_.sources_dir, opts_.target_mode == TargetMode::Live)
 {
 }

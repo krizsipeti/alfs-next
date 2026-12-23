@@ -518,18 +518,31 @@ std::uintmax_t rootfs_used_bytes(const std::filesystem::path &rootfs,
 
 namespace
 {
+/// @brief Reads the owners a manifest takes from the rootfs's ownership map.
+/// @param rootfs Root filesystem whose map is read (inside it).
+/// @param owners Where the manifest takes the owners from.
+/// @return The map's rows; empty for real owners or a rootfs without a map.
+/// @throws std::runtime_error If the map cannot be read or a row is malformed.
+std::map<std::string, ArchiveOwnership> manifest_ownership(const std::filesystem::path &rootfs,
+                                                           ManifestOwners owners)
+{
+    if (owners == ManifestOwners::Real)
+        return {};
+    return detail::recorded_ownership(rootfs, {});
+}
+
 /// @brief Fills owner and SHA-256 of a tracked rootfs entry.
 /// @param tracked Entry with path and type set.
 /// @param norm_rootfs Normalized rootfs.
 /// @param ownership_map Rootless ownership map (unused when real owners are used).
-/// @param ownership_log Ownership log path; empty means real owners.
+/// @param owners Whether the owners come from disk or from @p ownership_map.
 /// @throws std::runtime_error If a readable file cannot be hashed.
 void fill_owner_and_digest(TrackedFile &tracked, const std::filesystem::path &norm_rootfs,
                            const std::map<std::string, ArchiveOwnership> &ownership_map,
-                           const std::filesystem::path &ownership_log)
+                           ManifestOwners owners)
 {
     const std::string &path = tracked.path;
-    if (ownership_log.empty())
+    if (owners == ManifestOwners::Real)
     {
         // Real ownership (live system): what is on disk is the truth.
         const std::string rel = (!path.empty() && path.front() == '/') ? path.substr(1) : path;
@@ -597,19 +610,20 @@ void fill_owner_and_digest(TrackedFile &tracked, const std::filesystem::path &no
 /// @param rootfs Root filesystem containing the changed files.
 /// @param before Snapshot captured before the package build.
 /// @param after Snapshot captured after the package build.
-/// @param ownership_log Optional ownership mapping file.
+/// @param owners Whether the owners come from disk or from the rootfs's ownership map.
 /// @return Changed entries sorted by normalized in-root path.
-/// @throws std::runtime_error If a directly readable file cannot be hashed or inspected.
+/// @throws std::runtime_error If a directly readable file cannot be hashed or inspected, or
+///     the ownership map cannot be read.
 PackageManifest compute_package_manifest(std::string_view node_id, std::string_view node_hash,
                                          const std::filesystem::path &rootfs,
                                          const RootfsSnapshot &before, const RootfsSnapshot &after,
-                                         const std::filesystem::path &ownership_log)
+                                         ManifestOwners owners)
 {
     PackageManifest manifest;
     manifest.node_id = std::string(node_id);
     manifest.node_hash = std::string(node_hash);
 
-    const auto ownership_map = detail::parse_ownership_log(ownership_log);
+    const auto ownership_map = manifest_ownership(rootfs, owners);
     const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
 
     for (const auto &[path, after_entry] : after)
@@ -634,7 +648,7 @@ PackageManifest compute_package_manifest(std::string_view node_id, std::string_v
         tracked.mode = after_entry.mode;
         tracked.symlink_target = after_entry.symlink_target;
 
-        fill_owner_and_digest(tracked, norm_rootfs, ownership_map, ownership_log);
+        fill_owner_and_digest(tracked, norm_rootfs, ownership_map, owners);
 
         manifest.files.push_back(std::move(tracked));
     }
@@ -648,13 +662,13 @@ PackageManifest compute_package_manifest(std::string_view node_id, std::string_v
 PackageManifest compute_manifest_for_paths(std::string_view node_id, std::string_view node_hash,
                                            const std::filesystem::path &rootfs,
                                            const std::vector<std::pair<std::string, bool>> &paths,
-                                           const std::filesystem::path &ownership_log,
+                                           ManifestOwners owners,
                                            const std::vector<std::string> &excluded)
 {
     PackageManifest manifest;
     manifest.node_id = std::string(node_id);
     manifest.node_hash = std::string(node_hash);
-    const auto ownership_map = detail::parse_ownership_log(ownership_log);
+    const auto ownership_map = manifest_ownership(rootfs, owners);
     const std::filesystem::path norm_rootfs = rootfs.lexically_normal();
     std::set<std::string> seen;
     for (const auto &[path, preexisting] : paths)
@@ -698,7 +712,7 @@ PackageManifest compute_manifest_for_paths(std::string_view node_id, std::string
         {
             continue;
         }
-        fill_owner_and_digest(tracked, norm_rootfs, ownership_map, ownership_log);
+        fill_owner_and_digest(tracked, norm_rootfs, ownership_map, owners);
         manifest.files.push_back(std::move(tracked));
     }
     std::ranges::sort(manifest.files, [](const TrackedFile &lhs, const TrackedFile &rhs)

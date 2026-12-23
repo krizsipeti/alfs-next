@@ -1,6 +1,7 @@
 #include "alfs/core/ExecContext.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
+#include "alfs/runner/OwnershipMap.hpp"
 
 #include <algorithm>
 #include <array>
@@ -402,8 +403,9 @@ int main(void)
     }
     require(compile_ownership_probe(ownership_source, ownership_binary),
             "Unable to compile the ownership regression probe.");
-    const auto ownership_log = ownership_root / "ownership-map.tsv";
-    alfs::runner::NamespaceJail ownership_sandbox(ownership_rootfs, ownership_log);
+    const auto ownership_log = ownership_rootfs / alfs::runner::kOwnershipMapPath;
+    alfs::runner::NamespaceJail ownership_sandbox(ownership_rootfs,
+                                                  alfs::runner::OwnershipRecording::Rootfs);
     const int ownership_status = ownership_sandbox.run_in_context(
         alfs::core::ExecContext::ChrootRoot, "/bin/ownership-probe", {}, {});
     require(ownership_status == 0, "ChrootRoot ownership calls to unmapped GID 5 should succeed.");

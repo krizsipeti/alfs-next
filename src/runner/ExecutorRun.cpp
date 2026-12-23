@@ -857,8 +857,7 @@ bool Executor::PlanRun::finish()
     }
     if (!opts_.dry_run && !opts_.no_export)
     {
-        detail::export_rootfs(plan_, opts_.rootfs_dir, opts_.output_file,
-                              opts_.log_dir / "ownership-map.tsv");
+        detail::export_rootfs(plan_, opts_.rootfs_dir, opts_.output_file, opts_.log_dir);
     }
     return true;
 }

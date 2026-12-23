@@ -165,6 +165,10 @@ add_executable(test_overlay_tracking test_overlay_tracking.cpp)
 target_link_libraries(test_overlay_tracking PRIVATE alfs_runner)
 add_test(NAME OverlayTrackingTest COMMAND test_overlay_tracking)
 
+add_executable(test_ownership_map test_ownership_map.cpp)
+target_link_libraries(test_ownership_map PRIVATE alfs_runner)
+add_test(NAME OwnershipMapTest COMMAND test_ownership_map)
+
 add_executable(test_host_tools test_host_tools.cpp)
 target_link_libraries(test_host_tools PRIVATE alfs_runner)
 add_test(NAME HostToolsTest COMMAND test_host_tools)

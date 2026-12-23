@@ -347,6 +347,7 @@ add_library(alfs_runner STATIC
     src/runner/TargetSystem.cpp
     src/runner/OverlayTracking.cpp
     src/runner/OverlayTrackingMerge.cpp
+    src/runner/OwnershipMap.cpp
     src/runner/PendingFile.cpp
     src/runner/HostTools.cpp
     src/runner/HostResources.cpp

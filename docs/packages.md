@@ -101,9 +101,10 @@ says which it means:
 
 - **Staged** (default, `--rootfs /mnt/lfs`): a target tree on the build host.
   `build` always creates one; `add` and `remove` can extend or shrink it later.
-  Everything runs rootless in a user namespace, ownership is recorded in
-  `logs/ownership-map.tsv` and applied when the archive or image is made. Using
-  the host's `/` as a staged target is refused.
+  Everything runs rootless in a user namespace, ownership is recorded in the
+  rootfs's `var/lib/alfs/ownership-map.tsv` and applied when the archive,
+  image, or deployment is made. Using the host's `/` as a staged target is
+  refused.
 - **Live** (`add --live`, `remove --live`, as root): the running system itself,
   for example the finished LFS after it has been booted. Only add-on packages
   can be installed (no base setup, no cross-toolchain steps, no archive export,
@@ -176,11 +177,13 @@ The rootfs is staged like `deploy` copies it: modes (set-user-ID programs, the
 sticky `/tmp`), hard links, symbolic links, times, and extended attributes are
 kept, and `/tmp` is created empty. A rootless build owns every staged file
 itself, so after `mkfs.ext4 -d` one `debugfs` run gives each inode of the root
-file system its owner: the one recorded in `logs/ownership-map.tsv`, or root
-(0:0) for everything else. When the rootfs holds alfs-next's package database,
-a `--logs` directory with neither that map nor the build's `build-state.json`
-(such as the default `./logs` of another working directory) is refused, even
-by `--dry-run`, because the recorded owners would be lost. The image is
+file system its owner: the one recorded in the rootfs's
+`var/lib/alfs/ownership-map.tsv`, or root (0:0) for everything else. A rootfs
+built by an earlier release keeps that map in its build's logs directory
+(`--logs`): when such a rootfs holds alfs-next's package database, a `--logs`
+directory with neither the map nor the build's `build-state.json` (such as the
+default `./logs` of another working directory) is refused, even by
+`--dry-run`, because the recorded owners would be lost. The image is
 written under a temporary name next to `--output` and renamed into place only
 when it is complete, so a failed build leaves an existing image untouched.
 
@@ -233,12 +236,13 @@ temporary file renamed over the old one, hard links stay hard links, and every
 file system the deployment wrote — the target's own and any mounted below it,
 such as an ESP at `/boot/efi` — is flushed (`syncfs`) before `deploy` ends, so
 the stick can be unmounted right away. The owners recorded while building
-(`logs/ownership-map.tsv`, `--logs`) are applied, everything else belongs to
-root, which is why `deploy` needs root unless `--dry-run` is given. Like
-`image`, it refuses a `--logs` directory with neither the map nor the build's
-`build-state.json` when the rootfs holds alfs-next's package database. The mode
-is set again after every owner change, so set-user-ID programs (`sudo`,
-`passwd`) keep their bits, and extended attributes such as the file
+(the rootfs's `var/lib/alfs/ownership-map.tsv`, or `--logs` for a rootfs built
+by an earlier release) are applied, everything else belongs to root, which is
+why `deploy` needs root unless `--dry-run` is given. Like `image`, it refuses
+a `--logs` directory with neither the map nor the build's `build-state.json`
+when the rootfs has no map of its own but holds alfs-next's package database.
+The mode is set again after every owner change, so set-user-ID programs
+(`sudo`, `passwd`) keep their bits, and extended attributes such as the file
 capabilities of `ping` are copied after it. A rootfs directory `deploy`
 cannot read stops it with an error rather than being treated as empty (which
 `--delete` would turn into deleting the target's copy). It leaves

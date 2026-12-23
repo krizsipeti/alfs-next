@@ -323,10 +323,16 @@ when standard output is not a terminal (a pipe or a file), alfs-next prints one
 plain `[PROGRESS] 12/340 blfs:gtk4 | 1:02:03 | ETA ~1:20:00` line when each
 package starts instead.
 
-Rootless chroot ownership changes are recorded in `logs/ownership-map.tsv` and
-applied to the final tar headers, including numeric UID/GID and account names
-from the target rootfs. Files without recorded ownership changes are archived
-as `root:root`; `/sources` and `/tmp` ownership entries are excluded.
+Rootless chroot ownership changes are recorded in the rootfs's own
+`var/lib/alfs/ownership-map.tsv`, next to `installed.json`, so the owners
+travel with the rootfs, and applied to the final tar headers, including
+numeric UID/GID and account names from the target rootfs. Files without
+recorded ownership changes are archived as `root:root`; `/sources` and `/tmp`
+ownership entries are excluded. A rootfs built by an earlier release has the
+map in `logs/ownership-map.tsv`: the next `build` or `add` of that rootfs moves
+it into the rootfs when the logs' `build-state.json` names the rootfs, and
+says so with an `[OWNERS]` line. A map that another build left in the logs
+directory is not moved and not read.
 
 `--dry-run` prints the commands each package would run without running them,
 and changes neither the rootfs, the checkpoint, nor the output archive:
@@ -356,8 +362,9 @@ Per-package file tracking is enabled by default (`[build].track_files = true`;
 pass `--no-track-files` to disable). Every chroot package gets a manifest in
 `<rootfs>/var/lib/alfs/manifests/<node-id>.json`, next to `installed.json`, so
 the file lists travel with the system (archive, image, or the booted system
-itself). A manifest records permissions, ownership (from
-`logs/ownership-map.tsv` for a staged tree, the real owners on a live system),
+itself). A manifest records permissions, ownership (from the rootfs's
+`var/lib/alfs/ownership-map.tsv` for a staged tree, the real owners on a live
+system),
 symlink targets, and SHA-256 digests. Manifests from older releases in
 `logs/manifests/` are still read and are moved into the target the next time
 `build`, `add`, or `remove` changes it.

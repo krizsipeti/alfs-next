@@ -3,11 +3,13 @@
 #include "alfs/core/CpuPreset.hpp"
 #include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/DiskImage.hpp"
 #include "alfs/runner/EventStream.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OverlayTracking.hpp"
+#include "alfs/runner/OwnershipMap.hpp"
 #include "alfs/runner/PendingFile.hpp"
 #include "alfs/runner/RootfsDeploy.hpp"
 
@@ -334,8 +336,6 @@ struct ImageFiles
     std::filesystem::path work_dir;
     /// @brief Copy of the rootfs that the root file system is made from.
     std::filesystem::path staged_rootfs;
-    /// @brief Copy of the build's ownership map; missing when the build has none.
-    std::filesystem::path ownership_map;
     /// @brief Raw disk image: the reserved output file, or a file converted to qcow2.
     std::filesystem::path raw_image;
 };
@@ -355,35 +355,41 @@ void require_image_tools(ImageFormat format)
         throw std::runtime_error("qcow2 output requires qemu-img.");
 }
 
-/// @brief Copies the build's ownership map into the image's working directory.
+/// @brief Gives the staged rootfs the ownership map of a build made before alfs-next kept the
+/// map in the rootfs.
 ///
-/// @details The image works on a copy of the build's ownership map: an in-root initramfs
-/// generator may record owners, and image only holds a shared lock on the build's logs.
+/// @details The staged copy carries the rootfs's own map, which an in-root initramfs generator
+/// records into, so `image` never writes the build's map under its shared lock. A rootfs built
+/// before then has its map in the build's logs directory: a copy goes into the staged rootfs
+/// (the check of require_ownership_logs() ran before staging).
 ///
-/// @param log_dir Build log directory holding `ownership-map.tsv`.
-/// @param work_dir Image working directory.
-/// @return Path of the copy, which exists only when the build has a map.
-/// @throws std::runtime_error If an existing map cannot be copied.
-std::filesystem::path copy_ownership_map(const std::filesystem::path &log_dir,
-                                         const std::filesystem::path &work_dir)
+/// @param log_dir Logs directory of the build; empty reads no map.
+/// @param staged_rootfs The image's private copy of the rootfs.
+/// @return None.
+/// @throws std::runtime_error If the map cannot be looked up or copied.
+void seed_staged_ownership_map(const std::filesystem::path &log_dir,
+                               const std::filesystem::path &staged_rootfs)
 {
-    const auto ownership_map = work_dir / "ownership-map.tsv";
-    std::error_code copy_error;
-    std::filesystem::copy_file(log_dir / "ownership-map.tsv", ownership_map, copy_error);
-    if (copy_error && copy_error != std::errc::no_such_file_or_directory)
-        throw std::runtime_error("Unable to copy " + (log_dir / "ownership-map.tsv").string() +
-                                 ": " + copy_error.message());
-    return ownership_map;
+    if (log_dir.empty() || has_ownership_map(staged_rootfs))
+        return;
+    const std::filesystem::path legacy = log_dir / kLegacyOwnershipMapName;
+    std::error_code error;
+    if (std::filesystem::symlink_status(legacy, error).type() ==
+        std::filesystem::file_type::not_found)
+        return;
+    core::copy_file_atomically(legacy, staged_rootfs / kOwnershipMapPath, staged_rootfs,
+                               S_IRUSR | S_IWUSR);
 }
 
 /// @brief Provides the image's initramfs inside the staged root filesystem.
 ///
 /// @details Without an initramfs in the rootfs and with `generate_initramfs`, the staged
 /// rootfs's dracut or mkinitfs makes one in a ChrootRoot sandbox (recording owners into the
-/// map copy), else ImageBuilder::create_newc_initramfs() builds one rootlessly.
+/// staged rootfs's ownership map), else ImageBuilder::create_newc_initramfs() builds one
+/// rootlessly.
 ///
 /// @param opts Image options: `generate_initramfs` and the target architecture.
-/// @param files Staged rootfs and ownership map copy.
+/// @param files Staged rootfs.
 /// @param boot_files Kernel release and the initramfs found in the build's rootfs.
 /// @param root_uuid Root partition identifier, which a rootless initramfs mounts.
 /// @return The initramfs inside the staged rootfs, or an empty path without one.
@@ -400,7 +406,7 @@ std::filesystem::path stage_initramfs(const ImageBuildOptions &opts, const Image
         const auto mkinitfs = find_rootfs_executable(staged_rootfs, "mkinitfs");
         if (!dracut.empty() || !mkinitfs.empty())
         {
-            NamespaceJail jail(staged_rootfs, files.ownership_map);
+            NamespaceJail jail(staged_rootfs, OwnershipRecording::Rootfs);
             // A 32-bit system's dracut runs as a 32-bit program, like its build steps.
             jail.set_target_arch(opts.target_arch);
             const std::string command =
@@ -501,8 +507,7 @@ void write_root_filesystem(const ImageFiles &files, const ImageLayout &layout,
     if (run_process({"mkfs.ext4", "-F", "-L", "alfs-root", "-U", layout.fs_uuid, "-d",
                      files.staged_rootfs.string(), root_partition.string()}) != 0)
         throw std::runtime_error("mkfs.ext4 failed to create the root partition image.");
-    apply_image_ownership(files.staged_rootfs,
-                          detail::load_rootfs_ownership(files.ownership_map, files.staged_rootfs),
+    apply_image_ownership(files.staged_rootfs, detail::rootfs_ownership(files.staged_rootfs, {}),
                           root_partition, files.work_dir);
     write_at_offset(root_partition, files.raw_image, layout.root_start * kSectorBytes);
 }
@@ -624,9 +629,9 @@ void convert_to_qcow2(PendingOutput &output, const std::filesystem::path &raw_im
 /// @param plan Loaded plan supplying the target architecture and rootfs metadata.
 /// @param opts Image paths, layout, boot, and dry-run options.
 /// @return None.
-/// @throws std::runtime_error If validation, staging, or a host tool fails, or if the logs
-///         directory holds neither `ownership-map.tsv` nor `build-state.json` next to a
-///         rootfs alfs-next built (the recorded owners would be lost).
+/// @throws std::runtime_error If validation, staging, or a host tool fails, or if a rootfs
+///         alfs-next built has no ownership map and the logs directory holds neither
+///         `ownership-map.tsv` nor `build-state.json` (the recorded owners would be lost).
 void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &opts)
 {
     const ImageFormat format =
@@ -653,7 +658,7 @@ void ImageBuilder::build(const core::BuildPlan &plan, const ImageBuildOptions &o
     files.staged_rootfs = files.work_dir / "rootfs";
     copy_staged_rootfs(opts.rootfs_dir, files.staged_rootfs, opts.sources_dir);
     rewrite_fstab(files.staged_rootfs, layout.root_uuid, layout.esp_uuid, layout.boot.has_esp);
-    files.ownership_map = copy_ownership_map(opts.log_dir, files.work_dir);
+    seed_staged_ownership_map(opts.log_dir, files.staged_rootfs);
     steps.next("initramfs", "Initramfs");
     boot_files.initramfs = stage_initramfs(opts, files, boot_files, layout.root_uuid);
 

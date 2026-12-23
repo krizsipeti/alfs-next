@@ -207,6 +207,16 @@ take_rootfs_snapshot(const std::filesystem::path &rootfs, const std::filesystem:
 [[nodiscard]] bool copy_unreadable_file(const std::filesystem::path &source,
                                         const std::filesystem::path &destination);
 
+/// @brief Where a manifest takes the owners of its entries from.
+enum class ManifestOwners
+{
+    /// The owners on disk (live systems, where ownership changes really happen).
+    Real,
+    /// The owners a rootless build recorded in the rootfs's ownership map
+    /// (`var/lib/alfs/ownership-map.tsv`); a path the map does not name belongs to root.
+    Recorded,
+};
+
 /// @brief Computes a PackageManifest by diffing two rootfs snapshots.
 ///
 /// @param node_id Package node identifier.
@@ -214,15 +224,14 @@ take_rootfs_snapshot(const std::filesystem::path &rootfs, const std::filesystem:
 /// @param rootfs Path to the target rootfs directory.
 /// @param before Snapshot taken before the package build.
 /// @param after Snapshot taken after the package build.
-/// @param ownership_log Path to ownership-map.tsv (optional; may not exist).
-///        An empty path records the files' real owners instead (live
-///        systems, where ownership changes really happen).
+/// @param owners Whether the owners come from disk or from the rootfs's ownership map
+///        (which may be missing: then every entry belongs to root).
 /// @return Manifest containing added or modified entries sorted by path.
 /// @throws std::runtime_error If hashing a regular file fails.
 [[nodiscard]] PackageManifest
 compute_package_manifest(std::string_view node_id, std::string_view node_hash,
                          const std::filesystem::path &rootfs, const RootfsSnapshot &before,
-                         const RootfsSnapshot &after, const std::filesystem::path &ownership_log);
+                         const RootfsSnapshot &after, ManifestOwners owners);
 
 /// @brief Builds a manifest from an explicit list of installed paths.
 ///
@@ -235,14 +244,15 @@ compute_package_manifest(std::string_view node_id, std::string_view node_hash,
 /// @param node_hash Content hash for the package node.
 /// @param rootfs Root filesystem containing the files.
 /// @param paths In-root paths with their "already existed" flag.
-/// @param ownership_log Ownership map; empty records real owners.
+/// @param owners Whether the owners come from disk or from the rootfs's ownership map.
 /// @param excluded In-root prefixes never recorded.
 /// @return Manifest sorted by path.
 /// @throws std::runtime_error If a readable file cannot be hashed.
-[[nodiscard]] PackageManifest compute_manifest_for_paths(
-    std::string_view node_id, std::string_view node_hash, const std::filesystem::path &rootfs,
-    const std::vector<std::pair<std::string, bool>> &paths,
-    const std::filesystem::path &ownership_log, const std::vector<std::string> &excluded);
+[[nodiscard]] PackageManifest
+compute_manifest_for_paths(std::string_view node_id, std::string_view node_hash,
+                           const std::filesystem::path &rootfs,
+                           const std::vector<std::pair<std::string, bool>> &paths,
+                           ManifestOwners owners, const std::vector<std::string> &excluded);
 
 /// @brief Whether an in-root path is a build tool's cache in root's home.
 ///

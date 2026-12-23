@@ -747,9 +747,8 @@ std::optional<PackageManifest> Executor::PlanRun::finish_file_tracking(NodeRun &
     {
         (void)remove_obsolete_libtool_archives(opts_.rootfs_dir);
     }
-    const std::filesystem::path ownership_log = opts_.target_mode == TargetMode::Live
-                                                    ? std::filesystem::path{}
-                                                    : opts_.log_dir / "ownership-map.tsv";
+    const ManifestOwners owners =
+        opts_.target_mode == TargetMode::Live ? ManifestOwners::Real : ManifestOwners::Recorded;
     if (run.overlay_staging)
     {
         std::vector<std::pair<std::string, bool>> paths;
@@ -759,7 +758,7 @@ std::optional<PackageManifest> Executor::PlanRun::finish_file_tracking(NodeRun &
             paths.emplace_back(entry.path, entry.preexisting);
         }
         return compute_manifest_for_paths(
-            node.node_id, run.node_hash, opts_.rootfs_dir, paths, ownership_log,
+            node.node_id, run.node_hash, opts_.rootfs_dir, paths, owners,
             {"/proc", "/sys", "/dev", "/run", "/tmp", "/sources", "/var/lib/alfs"});
     }
     if (run.before_snapshot)
@@ -767,7 +766,7 @@ std::optional<PackageManifest> Executor::PlanRun::finish_file_tracking(NodeRun &
         const RootfsSnapshot after_snapshot =
             take_rootfs_snapshot(opts_.rootfs_dir, opts_.sources_dir, snapshot_scope_);
         return compute_package_manifest(node.node_id, run.node_hash, opts_.rootfs_dir,
-                                        *run.before_snapshot, after_snapshot, ownership_log);
+                                        *run.before_snapshot, after_snapshot, owners);
     }
     return std::nullopt;
 }

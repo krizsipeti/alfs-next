@@ -518,7 +518,7 @@ void test_removal_planning_and_cleanup()
 
     // Live sandboxes keep real root (no user namespace); staged ones are rootless.
     {
-        const NamespaceJail staged(rootfs, root / "ownership.tsv");
+        const NamespaceJail staged(rootfs, OwnershipRecording::Rootfs);
         const auto staged_args = staged.namespace_arguments(alfs::core::ExecContext::ChrootRoot);
         require(std::ranges::find(staged_args, "--unshare-user") != staged_args.end(),
                 "a staged sandbox gets its own user namespace");
