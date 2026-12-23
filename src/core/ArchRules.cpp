@@ -155,14 +155,12 @@ std::vector<std::string> read_packages(const toml::table &table, const std::stri
 /// @brief Reads the target architectures a rule names.
 /// @param table Rules table.
 /// @param label Table name for messages.
-/// @param required True for `[[only]]`, which needs `archs`; the other rules may leave it out.
-/// @return The architectures in file order; empty when an optional `archs` is missing.
-/// @throws std::runtime_error If `archs` is required but missing, malformed, or names an
-///         architecture alfs-next does not build.
-std::vector<std::string> read_archs(const toml::table &table, const std::string &label,
-                                    bool required)
+/// @return The architectures in file order; empty when `archs` is missing.
+/// @throws std::runtime_error If `archs` is malformed or names an architecture alfs-next
+///         does not build.
+std::vector<std::string> read_archs(const toml::table &table, const std::string &label)
 {
-    if (!required && !table.contains("archs"))
+    if (!table.contains("archs"))
         return {};
     std::vector<std::string> archs = read_texts(table, "archs", label);
     for (const std::string &arch : archs)
@@ -172,6 +170,30 @@ std::vector<std::string> read_archs(const toml::table &table, const std::string 
                 std::format("{}: archs entry '{}' is not one of i586, i686, x86_64", label, arch));
     }
     return archs;
+}
+
+/// @brief Reads the processor features a rule names (`isa`, `lacks_isa`).
+/// @param table Rules table.
+/// @param key Key to read.
+/// @param label Table name for messages.
+/// @return The features in file order; empty when the key is missing.
+/// @throws std::runtime_error If the key is malformed or a feature is not named like the
+///         flags of /proc/cpuinfo.
+std::vector<std::string> read_features(const toml::table &table, std::string_view key,
+                                       const std::string &label)
+{
+    if (!table.contains(key))
+        return {};
+    std::vector<std::string> features = read_texts(table, key, label);
+    for (const std::string &feature : features)
+    {
+        if (!is_valid_cpu_feature_name(feature))
+            throw std::runtime_error(
+                std::format("{}: {} entry '{}' must be named like the flags of /proc/cpuinfo "
+                            "(sse2)",
+                            label, key, feature));
+    }
+    return features;
 }
 
 /// @brief Checks that every `{...}` of a text names a placeholder.
@@ -279,7 +301,7 @@ bool names_package(const std::vector<std::string> &packages, std::string_view id
     return std::ranges::find(packages, id) != packages.end();
 }
 
-/// @brief Tells whether a `[[configure]]` or `[[replace]]` rule applies to a target.
+/// @brief Tells whether a rule applies to a target's architecture.
 /// @param archs Target architectures of the rule; empty for every one.
 /// @param target Processor the plan builds for.
 /// @return True when @p archs is empty or names the target's architecture.
@@ -288,6 +310,27 @@ bool applies_to_arch(const std::vector<std::string> &archs, const ArchTarget &ta
 {
     return archs.empty() || std::ranges::find(archs, target.arch) != archs.end();
 }
+
+/// @brief Tells whether a target processor has every feature of a list.
+/// @param features Feature names; an empty list is met by every processor.
+/// @param target Processor the plan builds for.
+/// @return True when ArchTarget::isa names each of @p features.
+/// @throws None.
+bool has_all_features(const std::vector<std::string> &features, const ArchTarget &target)
+{
+    return std::ranges::all_of(features, [&](const std::string &feature)
+                               { return target.has_feature(feature); });
+}
+
+/// @brief Names a target processor in a message.
+/// @param target Cross target the plan builds for.
+/// @return `target_cpu <id>`, or `target_arch <arch> without a target_cpu`.
+/// @throws std::bad_alloc If the text cannot be allocated.
+std::string describe_processor(const ArchTarget &target)
+{
+    return target.cpu.empty() ? "target_arch " + target.arch + " without a target_cpu"
+                              : "target_cpu " + target.cpu;
+}
 } // namespace
 
 bool ArchTarget::is_cross() const
@@ -295,15 +338,39 @@ bool ArchTarget::is_cross() const
     return !cpu.empty() || arch != "x86_64";
 }
 
+bool ArchTarget::has_feature(std::string_view feature) const
+{
+    return std::ranges::find(isa, feature) != isa.end();
+}
+
+std::vector<std::string> architecture_isa(std::string_view arch)
+{
+    std::vector<std::string> isa;
+    if (!is_cpu_preset_arch(arch))
+        return isa;
+    isa = {"fpu", "tsc", "cx8"};
+    if (arch != "i586")
+        isa.emplace_back("cmov");
+    if (arch == "x86_64")
+        isa.insert(isa.end(), {"mmx", "fxsr", "sse", "sse2", "syscall", "lm"});
+    return isa;
+}
+
 ArchTarget make_arch_target(std::string_view arch, const CpuPreset *cpu)
 {
     ArchTarget target;
     target.arch = std::string(arch);
+    target.isa = architecture_isa(arch);
     if (cpu != nullptr)
     {
         target.cpu = cpu->id;
         target.march = cpu->march;
         target.mtune = cpu->mtune;
+        for (const std::string &feature : cpu->isa)
+        {
+            if (!target.has_feature(feature))
+                target.isa.push_back(feature);
+        }
     }
     else if (arch != "x86_64")
     {
@@ -361,14 +428,20 @@ ArchRules ArchRules::load_from_file(const std::filesystem::path &toml_path)
     const toml::table document = parse_rules_file(toml_path);
     const std::string file = toml_path.string();
     require_known_keys(document, {"configure", "replace", "only", "gcc_configure_names"}, file);
+    const auto read_condition = [](const toml::table &table, const std::string &label)
+    {
+        return TargetCondition{.archs = read_archs(table, label),
+                               .isa = read_features(table, "isa", label),
+                               .lacks_isa = read_features(table, "lacks_isa", label)};
+    };
 
     std::size_t number = 0;
     for (const toml::table *table : rule_tables(document, "configure", toml_path))
     {
         const std::string label = file + ": [[configure]] " + std::to_string(++number);
-        require_known_keys(*table, {"packages", "archs", "flags"}, label);
+        require_known_keys(*table, {"packages", "archs", "isa", "lacks_isa", "flags"}, label);
         ConfigureRule rule{.packages = read_packages(*table, label),
-                           .archs = read_archs(*table, label, false),
+                           .when = read_condition(*table, label),
                            .flags = read_texts(*table, "flags", label)};
         for (const std::string &flag : rule.flags)
             require_known_placeholders(flag, label);
@@ -378,12 +451,12 @@ ArchRules ArchRules::load_from_file(const std::filesystem::path &toml_path)
     for (const toml::table *table : rule_tables(document, "replace", toml_path))
     {
         const std::string label = file + ": [[replace]] " + std::to_string(++number);
-        require_known_keys(*table, {"packages", "archs", "old", "new"}, label);
+        require_known_keys(*table, {"packages", "archs", "isa", "lacks_isa", "old", "new"}, label);
         const std::optional<std::string> new_text = (*table)["new"].value<std::string>();
         if (!new_text)
             throw std::runtime_error(label + ": new must be a string");
         ReplaceRule rule{.packages = read_packages(*table, label),
-                         .archs = read_archs(*table, label, false),
+                         .when = read_condition(*table, label),
                          .old_text = read_text(*table, "old", label),
                          .new_text = *new_text};
         require_known_placeholders(rule.new_text, label);
@@ -393,31 +466,52 @@ ArchRules ArchRules::load_from_file(const std::filesystem::path &toml_path)
     for (const toml::table *table : rule_tables(document, "only", toml_path))
     {
         const std::string label = file + ": [[only]] " + std::to_string(++number);
-        require_known_keys(*table, {"packages", "archs", "reason"}, label);
+        require_known_keys(*table, {"packages", "archs", "isa", "reason"}, label);
         OnlyRule rule{.packages = read_packages(*table, label),
-                      .archs = read_archs(*table, label, true),
+                      .archs = read_archs(*table, label),
+                      .isa = read_features(*table, "isa", label),
                       .reason = read_text(*table, "reason", label)};
+        if (rule.archs.empty() && rule.isa.empty())
+            throw std::runtime_error(
+                label + ": name the architectures (archs) or the processor features (isa) "
+                        "the packages need");
         rules.only_.push_back(std::move(rule));
     }
     rules.gcc_configure_names_ = read_gcc_configure_names(document, toml_path);
     return rules;
 }
 
+bool ArchRules::TargetCondition::matches(const ArchTarget &target) const
+{
+    return applies_to_arch(archs, target) && has_all_features(isa, target) &&
+           (lacks_isa.empty() || !has_all_features(lacks_isa, target));
+}
+
 std::string ArchRules::unsupported_reason(std::string_view node_id, const ArchTarget &target) const
 {
     for (const OnlyRule &rule : only_)
     {
-        if (names_package(rule.packages, node_id) && !names_package(rule.archs, target.arch))
+        if (!names_package(rule.packages, node_id))
+            continue;
+        if (!applies_to_arch(rule.archs, target))
             return "builds only for " + join_names(rule.archs) + ", not for target_arch " +
                    target.arch + ": " + rule.reason;
+        if (target.is_cross() && !has_all_features(rule.isa, target))
+            return "builds only for processors with " + join_names(rule.isa) + ", not for " +
+                   describe_processor(target) + ": " + rule.reason;
     }
     return {};
 }
 
 bool ArchRules::restricts(const ArchTarget &target) const
 {
-    return std::ranges::any_of(only_, [&](const OnlyRule &rule)
-                               { return !names_package(rule.archs, target.arch); });
+    return std::ranges::any_of(only_,
+                               [&](const OnlyRule &rule)
+                               {
+                                   return !applies_to_arch(rule.archs, target) ||
+                                          (target.is_cross() &&
+                                           !has_all_features(rule.isa, target));
+                               });
 }
 
 std::optional<std::string> ArchRules::expand(std::string_view text, const ArchTarget &target) const
@@ -481,20 +575,25 @@ void ArchRules::apply_replace(PackageNode &node, const ReplaceRule &rule, const 
     const std::optional<std::string> replacement = expand(rule.new_text, target);
     if (!replacement)
         return;
-    // Text already replaced (a second apply) counts as found.
+    // Text already replaced (a second apply) counts as found; text inserted next to the
+    // old text is not inserted again.
+    const bool inserts = replacement->find(rule.old_text) != std::string::npos;
     bool found = false;
     for (BuildStep &step : node.steps)
     {
         for (std::string &command : step.commands)
         {
+            const bool replaced =
+                !replacement->empty() && command.find(*replacement) != std::string::npos;
+            found = found || replaced;
+            if (replaced && inserts)
+                continue;
             for (std::size_t at = command.find(rule.old_text); at != std::string::npos;
                  at = command.find(rule.old_text, at + replacement->size()))
             {
                 command.replace(at, rule.old_text.size(), *replacement);
                 found = true;
             }
-            found =
-                found || (!replacement->empty() && command.find(*replacement) != std::string::npos);
         }
     }
     if (!found)
@@ -522,12 +621,12 @@ void ArchRules::apply(BuildPlan &plan, const ArchTarget &target) const
         }
         for (const ConfigureRule &rule : configure_)
         {
-            if (names_package(rule.packages, id) && applies_to_arch(rule.archs, target))
+            if (names_package(rule.packages, id) && rule.when.matches(target))
                 apply_configure(node, rule, target, plan.warnings);
         }
         for (const ReplaceRule &rule : replace_)
         {
-            if (names_package(rule.packages, id) && applies_to_arch(rule.archs, target))
+            if (names_package(rule.packages, id) && rule.when.matches(target))
                 apply_replace(node, rule, target, plan.warnings);
         }
     }

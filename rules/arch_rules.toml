@@ -1,8 +1,8 @@
 # Book changes for a system built for another processor than the build host's:
 # a [distro].target_cpu preset or a 32-bit [distro].target_arch (docs/cpu-presets.md,
 # "Building for another processor"). An x86_64 plan without a target CPU is built
-# as the books describe, and these rules leave it unchanged; only [[only]] applies
-# to every plan.
+# as the books describe, and these rules leave it unchanged; only the archs of
+# [[only]] apply to every plan.
 #
 # [[configure]] adds flags to the first ./configure call of each package and
 # [[replace]] replaces text in every command of each package. Flags and
@@ -15,8 +15,18 @@
 # A flag or replacement whose placeholder has no value is left out. A
 # [[configure]] or [[replace]] rule with archs = [...] applies only to plans for
 # those target architectures; without archs it applies to every one.
-# [[only]] names packages that build only for the listed architectures; a
-# package whose required dependency is one of them cannot be built either.
+#
+# Rules may also test the target processor's features, named like the flags of
+# /proc/cpuinfo (sse2; pni is SSE3): those of every processor of the target
+# architecture (i586: fpu, tsc, cx8; i686: also cmov; x86_64: also mmx, fxsr,
+# sse, sse2, syscall, lm) and the preset's isa. A [[configure]] or [[replace]]
+# rule with isa = [...] applies only when the target has all of them, one with
+# lacks_isa = [...] only when it lacks at least one.
+#
+# [[only]] names packages that build only for the listed architectures (archs)
+# or only for processors with all the listed features (isa); a package whose
+# required dependency is one of them cannot be built either. Features are
+# checked only for a plan for another processor, never against the build host.
 
 # The book's GCC generates code for the target processor by default, so the
 # packages built without the optimization flags (the temporary tools of
@@ -69,6 +79,201 @@ reason = "OpenJDK 25 dropped its 32-bit server and client JVM, and the book buil
 packages = ["slfs:obs-studio"]
 archs = ["x86_64"]
 reason = "the book builds the browser plugin (-D ENABLE_BROWSER=ON) with the prebuilt Chromium Embedded Framework, which is an x86_64 binary"
+
+# --- 32-bit builds that assume SSE2 or a 64-bit processor ---------------------
+# Every x86_64 processor has SSE2, so these rules matter for 32-bit targets
+# without it (Pentium to Pentium III, K5 to Athlon XP, Geode) and for x86_64
+# presets older than what a package compiles all its code for.
+
+# The book builds rustc for Rust's i686-unknown-linux-gnu target, whose ABI has
+# SSE2 (rustc_abi X86Sse2, CPU pentium4); x86 without SSE2 is the i586 target,
+# which has no host tools and which the book's bootstrap does not build. So
+# rustc and every program it compiles need SSE2, and through the required
+# dependencies so does every package built with Rust or Cargo.
+[[only]]
+packages = ["blfs:rust"]
+isa = ["sse2"]
+reason = "the book builds Rust for its i686 target, whose code needs SSE2; Rust's target for x86 without SSE2 (i586) has no compiler of its own"
+
+# V8, the JavaScript engine of Node.js, stops on a 32-bit x86 processor without
+# SSE2 (src/codegen/ia32/assembler-ia32.cc: "SSE2 support is mandatory").
+[[only]]
+packages = ["blfs:nodejs"]
+isa = ["sse2"]
+reason = "its V8 engine requires SSE2 on 32-bit x86"
+
+# LuaJIT's Makefile puts -msse -msse2 -mfpmath=sse after CFLAGS for 32-bit x86
+# (CCOPT_x86), and its JIT emits SSE2 code without checking the processor.
+[[only]]
+packages = ["blfs:luajit"]
+isa = ["sse2"]
+reason = "its Makefile compiles 32-bit x86 code with -msse2 -mfpmath=sse, and its JIT emits SSE2 code"
+
+# The SpiderMonkey page: a 32-bit processor without SSE2 cannot run it (GCC
+# needs -msse2 -mfpmath=sse, Clang uses SSE2 by default); the Mozilla
+# applications embed the same engine and need Rust as well.
+[[only]]
+packages = ["blfs:spidermonkey", "blfs:firefox", "blfs:thunderbird", "blfs:seamonkey"]
+isa = ["sse2"]
+reason = "Mozilla's JavaScript engine needs SSE2 floating point on 32-bit x86, as the SpiderMonkey page says"
+
+# WebKit compiles every 32-bit x86 build with -msse2 -mfpmath=sse
+# (Source/cmake/WebKitCompilerFlags.cmake, "Force SSE2 fp on x86 builds").
+[[only]]
+packages = ["blfs:webkitgtk"]
+isa = ["sse2"]
+reason = "WebKit compiles every 32-bit x86 build with -msse2 -mfpmath=sse"
+
+# QtWebEngine's configure requires a 64-bit Node.js for Chromium's build
+# ("64-bit Node.js 22.0 version or later is required").
+[[only]]
+packages = ["blfs:qtwebengine"]
+archs = ["x86_64"]
+reason = "its configure requires a 64-bit Node.js"
+
+# Dolphin's CMakeLists.txt stops on 32-bit x86 unless its JIT-less generic
+# build is chosen, which the book does not do.
+[[only]]
+packages = ["slfs:dolphin"]
+archs = ["x86_64"]
+reason = "Dolphin's build stops on 32-bit x86 (only its generic build, without a JIT, would build there)"
+
+# PCSX-Redux: "All native builds are 64-bit only" (its README).
+[[only]]
+packages = ["slfs:pcsx-redux"]
+archs = ["x86_64"]
+reason = "PCSX-Redux builds only for 64-bit processors"
+
+# PCSX2's cmake/BuildParameters.cmake stops on anything but x86_64, and it
+# needs SSE4.1. Without DISABLE_ADVANCE_SIMD it compiles for the build host's
+# processor (-march=native); with it for SSE4.1 (-msse4.1).
+[[only]]
+packages = ["slfs:pcsx2"]
+archs = ["x86_64"]
+isa = ["sse4_1"]
+reason = "PCSX2 builds only for x86_64 processors with SSE4.1"
+
+[[replace]]
+packages = ["slfs:pcsx2"]
+old = "-D PACKAGE_MODE=ON"
+new = "-D PACKAGE_MODE=ON -D DISABLE_ADVANCE_SIMD=ON"
+
+# The Rice video plugin of Mupen64Plus is compiled with -msse on every x86
+# processor (projects/unix/Makefile).
+[[only]]
+packages = ["slfs:m64plus-components"]
+isa = ["sse"]
+reason = "the Mupen64Plus Rice video plugin is compiled with -msse"
+
+# Go's 386 port compiles floating point for SSE2 (GO386=sse2) unless the
+# toolchain is built with GO386=softfloat, which still needs MMX (its runtime
+# does 64-bit atomic loads and stores in MMX registers). The bootstrap
+# toolchains run only on the build host.
+[[only]]
+packages = ["slfs:go"]
+isa = ["mmx"]
+reason = "Go's 386 port needs a Pentium MMX or later, even with GO386=softfloat"
+
+[[replace]]
+packages = ["slfs:go"]
+lacks_isa = ["sse2"]
+old = "CGO_ENABLED=1 GOROOT_FINAL="
+new = "GO386=softfloat CGO_ENABLED=1 GOROOT_FINAL="
+
+# Xapian's configure compiles 32-bit x86 code with -mfpmath=sse -msse2 by
+# default (--enable-sse=sse2).
+[[configure]]
+packages = ["blfs:xapian"]
+lacks_isa = ["sse2"]
+flags = ["--disable-sse"]
+
+# x264's configure adds -mfpmath=sse -msse -msse2 to 32-bit x86 builds unless
+# CFLAGS choose an -mfpmath (--extra-cflags come first). Its assembly needs SSE
+# at run time on a compiler that has it, MMX extensions otherwise, and its
+# configure adds -march=i686 with it; --disable-asm drops both.
+[[configure]]
+packages = ["blfs:x264"]
+lacks_isa = ["sse2"]
+flags = ["--extra-cflags=-mfpmath=387"]
+
+[[configure]]
+packages = ["blfs:x264"]
+lacks_isa = ["sse"]
+flags = ["--disable-asm"]
+
+# x265 compiles 32-bit x86 code with -march=i686, which an i586 processor
+# cannot run, unless CMAKE_CXX_FLAGS already choose an -march.
+[[replace]]
+packages = ["blfs:x265"]
+archs = ["i586"]
+old = "-D GIT_ARCHETYPE=1"
+new = '-D GIT_ARCHETYPE=1 -D CMAKE_CXX_FLAGS="$CXXFLAGS -march={march}"'
+
+# OpenCV compiles all its code for SSE3 on x86_64 and SSE2 on 32-bit x86
+# (CPU_BASELINE) and refuses to load on a processor without them; DETECT takes
+# the baseline from the compiler's flags, which follow the target CPU.
+[[replace]]
+packages = ["blfs:opencv"]
+lacks_isa = ["pni"]
+old = "-D OPENCV_GENERATE_PKGCONFIG=ON"
+new = "-D OPENCV_GENERATE_PKGCONFIG=ON -D CPU_BASELINE=DETECT"
+
+# NumPy compiles all its code for x86-64-v2 (cpu-baseline min: SSE to SSE4.2,
+# POPCNT, LAHF, and CX16 on x86_64; on 32-bit x86 also -mfpmath=sse) and refuses
+# to import on a processor without it. With none the compiler's flags decide,
+# and the code NumPy dispatches at run time still uses what the processor has.
+[[replace]]
+packages = ["blfs:numpy"]
+lacks_isa = ["sse", "sse2", "pni", "ssse3", "sse4_1", "sse4_2", "popcnt", "lahf_lm", "cx16"]
+old = "-C setup-args=-Dallow-noblas=true"
+new = "-C setup-args=-Dallow-noblas=true -C setup-args=-Dcpu-baseline=none"
+
+# Mesa compiles all its code with -msse2 -mfpmath=sse on 32-bit x86 unless its
+# sse2 option is off.
+[[replace]]
+packages = ["blfs:mesa"]
+lacks_isa = ["sse2"]
+old = "-D libunwind=disabled"
+new = "-D libunwind=disabled -D sse2=false"
+
+# The SpiderMonkey page asks for -msse2 -mfpmath=sse in mozconfig on 32-bit x86
+# when it is built with GCC, which it is without Clang; Clang takes them too.
+[[replace]]
+packages = ["blfs:spidermonkey"]
+archs = ["i686", "i586"]
+old = "ac_add_options --with-system-zlib"
+new = """ac_add_options --with-system-zlib
+export CXXFLAGS="$CXXFLAGS -msse2 -mfpmath=sse\""""
+
+# The Qt 6 page works around GCC's missing _Float16 and QtMultimedia's SIMD
+# code on i686, where GCC's default has no SSE2; an i586 build needs it too, and
+# flags from the optimization settings need a blank before the added ones.
+[[replace]]
+packages = ["blfs:qt6"]
+archs = ["i586"]
+old = '"$(uname -m)" == "i686"'
+new = '"$(uname -m)" == "i586"'
+
+[[replace]]
+packages = ["blfs:qt6"]
+archs = ["i686", "i586"]
+old = 'export CXXFLAGS+="-DDISABLE_SIMD'
+new = 'export CXXFLAGS+=" -DDISABLE_SIMD'
+
+# Monero compiles for the build host's processor (ARCH defaults to native);
+# default leaves -march to the compiler, whose default is the target CPU.
+[[replace]]
+packages = ["slfs:monero"]
+old = "-D CMAKE_BUILD_TYPE=Release"
+new = "-D CMAKE_BUILD_TYPE=Release -D ARCH=default"
+
+# ... and it compiles all its x86 code with -maes, which implies SSE2, unless
+# NO_AES is set.
+[[replace]]
+packages = ["slfs:monero"]
+lacks_isa = ["sse2"]
+old = "-D BUILD_GUI_DEPS=ON"
+new = "-D BUILD_GUI_DEPS=ON -D NO_AES=ON"
 
 # GCC's configure checks --with-arch and --with-tune against its own list
 # (gcc/config.gcc), which lacks these -march names; each pair makes the same code.

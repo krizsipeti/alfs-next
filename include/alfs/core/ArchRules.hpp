@@ -27,6 +27,10 @@ struct ArchTarget
     std::string march;
     /// @brief The preset's GCC `-mtune`; empty when the preset tunes for `march`.
     std::string mtune;
+    /// @brief Processor features of the target, named like the flags of /proc/cpuinfo
+    ///        (`sse2`): those of every processor of `arch` (architecture_isa()) and the
+    ///        preset's `isa`.
+    std::vector<std::string> isa;
 
     /// @brief Tells whether the plan builds for another processor than the build host's.
     ///
@@ -38,13 +42,32 @@ struct ArchTarget
     /// @return True when the arch rules apply.
     /// @throws None.
     [[nodiscard]] bool is_cross() const;
+
+    /// @brief Tells whether the target processor has a feature.
+    /// @param feature Feature named like the flags of /proc/cpuinfo, such as `sse2`.
+    /// @return True when `isa` names @p feature.
+    /// @throws None.
+    [[nodiscard]] bool has_feature(std::string_view feature) const;
 };
+
+/// @brief Lists the processor features that every processor of an architecture has.
+///
+/// @details What GCC's `-march=<arch>` assumes, named like the flags of
+/// /proc/cpuinfo: `i586` (the Pentium) has fpu, tsc, and cx8, `i686` (the
+/// Pentium Pro) also cmov, and `x86_64` also mmx, fxsr, sse, sse2, syscall, and
+/// lm. They are the `isa` of the generic-i586, generic-i686, and x86-64-v1 presets.
+///
+/// @param arch Target architecture.
+/// @return The features; empty for an architecture alfs-next does not build.
+/// @throws std::bad_alloc If the list cannot be allocated.
+[[nodiscard]] std::vector<std::string> architecture_isa(std::string_view arch);
 
 /// @brief Describes the processor a configuration builds for.
 ///
 /// @param arch `[distro].target_arch`.
 /// @param cpu Preset `[distro].target_cpu` names (from resolve_target_cpu()), or nullptr.
-/// @return Target whose `march` and `mtune` come from @p cpu.
+/// @return Target whose `march` and `mtune` come from @p cpu, and whose `isa` is
+///         architecture_isa() of @p arch with the features of @p cpu added.
 /// @throws std::bad_alloc If the strings cannot be copied.
 [[nodiscard]] ArchTarget make_arch_target(std::string_view arch, const CpuPreset *cpu);
 
@@ -79,12 +102,16 @@ struct ArchTarget
 /// @details The rules apply only when ArchTarget::is_cross() is true:
 /// - `[[configure]]` adds flags to the first `./configure` call of each package;
 /// - `[[replace]]` replaces text in every command of each package;
-/// - `[[only]]` names packages that build only for some architectures.
+/// - `[[only]]` names packages that build only for some architectures (`archs`,
+///   checked for every plan) or only for processors with some features (`isa`).
 ///
 /// A `[[configure]]` or `[[replace]]` rule with `archs` applies only to plans for
 /// those target architectures (on a 32-bit target the book's GCC also makes
 /// 64-bit code, so it is configured differently than on x86_64); without `archs`
-/// it applies to every one.
+/// it applies to every one. With `isa` it applies only when the target processor
+/// has every feature named (ArchTarget::isa), with `lacks_isa` only when it lacks
+/// at least one: so a package that would assume SSE2 on 32-bit x86 is adapted
+/// for a processor without it.
 ///
 /// Flags and replacement texts may hold `{arch}`, `{march}`, `{mtune}`,
 /// `{gcc_march}`, and `{gcc_mtune}` (the last two translated through
@@ -99,20 +126,29 @@ public:
     /// @param toml_path Rules file; a missing file means no rules.
     /// @return Loaded rules.
     /// @throws std::runtime_error If the file is not valid TOML or a rule is malformed
-    ///         (an unknown key or placeholder, a missing package, an unknown architecture).
+    ///         (an unknown key or placeholder, a missing package, an unknown architecture,
+    ///         a feature not named like the flags of /proc/cpuinfo, an `[[only]]` rule
+    ///         with neither `archs` nor `isa`).
     [[nodiscard]] static ArchRules load_from_file(const std::filesystem::path &toml_path);
 
     /// @brief Tells why a package cannot be built for a target.
     ///
+    /// @details The processor features of an `[[only]]` rule are checked only for a
+    /// cross target (ArchTarget::is_cross()): an x86_64 plan without a target CPU is
+    /// built for the build host's processor, about which the rules assume nothing.
+    ///
     /// @param node_id Package node ID, such as `blfs:java`.
     /// @param target Processor the plan builds for.
     /// @return Empty when the package can be built, otherwise a sentence part without
-    ///         its subject: `builds only for x86_64, not for target_arch i686: <reason>`.
+    ///         its subject: `builds only for x86_64, not for target_arch i686: <reason>`,
+    ///         or `builds only for processors with sse2, not for target_cpu
+    ///         intel-pentium3: <reason>`.
     /// @throws std::bad_alloc If the message cannot be allocated.
     [[nodiscard]] std::string unsupported_reason(std::string_view node_id,
                                                  const ArchTarget &target) const;
 
-    /// @brief Tells whether an `[[only]]` rule leaves a target's architecture out.
+    /// @brief Tells whether an `[[only]]` rule leaves a target out: its architecture or,
+    ///        for a cross target, its processor.
     /// @param target Processor the plan builds for.
     /// @return True when some package cannot be built for @p target.
     /// @throws None.
@@ -123,9 +159,9 @@ public:
     /// @details Does nothing unless @p target is a cross target. Then replaces the
     /// machine name in every step of the build-host (`HostCrossUser`) packages
     /// when the architecture is not x86_64, applies the `[[configure]]` and
-    /// `[[replace]]` rules for the target's architecture, and adds a plan warning
-    /// for each planned package such a rule names whose commands it no longer
-    /// matches (the book changed).
+    /// `[[replace]]` rules for the target's architecture and processor, and adds a
+    /// plan warning for each planned package such a rule names whose commands it
+    /// no longer matches (the book changed). A second apply changes nothing more.
     ///
     /// @param plan Resolved plan to change.
     /// @param target Processor the plan builds for.
@@ -133,13 +169,31 @@ public:
     void apply(BuildPlan &plan, const ArchTarget &target) const;
 
 private:
+    /// @brief The targets a `[[configure]]` or `[[replace]]` rule applies to.
+    struct TargetCondition
+    {
+        /// @brief Target architectures; empty for every one.
+        std::vector<std::string> archs;
+        /// @brief Processor features the target must all have; empty for any processor.
+        std::vector<std::string> isa;
+        /// @brief Processor features of which the target must lack at least one; empty
+        ///        for any processor.
+        std::vector<std::string> lacks_isa;
+
+        /// @brief Tells whether a rule with this condition applies to a target.
+        /// @param target Processor the plan builds for.
+        /// @return True when the target's architecture and features meet every part.
+        /// @throws None.
+        [[nodiscard]] bool matches(const ArchTarget &target) const;
+    };
+
     /// @brief A `[[configure]]` rule: flags for the first `./configure` call.
     struct ConfigureRule
     {
         /// @brief Node IDs the rule applies to.
         std::vector<std::string> packages;
-        /// @brief Target architectures the rule applies to; empty for every one.
-        std::vector<std::string> archs;
+        /// @brief Targets the rule applies to.
+        TargetCondition when;
         /// @brief Flags with placeholders.
         std::vector<std::string> flags;
     };
@@ -149,21 +203,23 @@ private:
     {
         /// @brief Node IDs the rule applies to.
         std::vector<std::string> packages;
-        /// @brief Target architectures the rule applies to; empty for every one.
-        std::vector<std::string> archs;
+        /// @brief Targets the rule applies to.
+        TargetCondition when;
         /// @brief Text to find, without placeholders.
         std::string old_text;
         /// @brief Replacement with placeholders.
         std::string new_text;
     };
 
-    /// @brief An `[[only]]` rule: architectures packages build for.
+    /// @brief An `[[only]]` rule: the architectures and processors packages build for.
     struct OnlyRule
     {
         /// @brief Node IDs the rule applies to.
         std::vector<std::string> packages;
-        /// @brief Target architectures the package builds for.
+        /// @brief Target architectures the packages build for; empty for every one.
         std::vector<std::string> archs;
+        /// @brief Processor features the packages need; empty for any processor.
+        std::vector<std::string> isa;
         /// @brief Why the packages build only for them.
         std::string reason;
     };
@@ -186,6 +242,11 @@ private:
                          std::vector<std::string> &warnings) const;
 
     /// @brief Applies a `[[replace]]` rule to a package.
+    ///
+    /// @details A command that already holds the replacement counts as found; when
+    /// the replacement holds the old text (a rule that inserts text next to it),
+    /// such a command is left alone, so a second apply inserts nothing more.
+    ///
     /// @param node Planned package the rule names.
     /// @param rule Rule to apply.
     /// @param target Processor the plan builds for.

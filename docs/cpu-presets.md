@@ -92,6 +92,31 @@ a target CPU keeps the books' commands unchanged.
   recommended or optional dependency that is one is left out with a warning
   naming the package that stops it (for i686, LibreOffice is planned without
   its recommended Apache Ant).
+- **Processor features:** some packages assume SSE2 (or a 64-bit processor)
+  on 32-bit x86 whatever the target CPU, so a plan for a processor without
+  them adapts the package or refuses it like an x86_64-only one. The target's
+  features are the preset's `isa` and those of every processor of its
+  architecture (`i586`: fpu, tsc, cx8; `i686`: also cmov; `x86_64`: also mmx,
+  fxsr, sse, sse2, syscall, lm), so a 32-bit plan without a preset is for a
+  Pentium or a Pentium Pro. An x86_64 plan without a target CPU is not checked.
+  - Refused without SSE2: `blfs:rust` (the book builds Rust's i686 target,
+    whose code needs SSE2) and so every package built with Rust or Cargo,
+    Node.js (V8), LuaJIT, SpiderMonkey, Firefox, Thunderbird, SeaMonkey, and
+    WebKitGTK; without SSE the Mupen64Plus components, without MMX Go
+    (`slfs:go`). QtWebEngine (it needs a 64-bit Node.js), Dolphin, PCSX-Redux,
+    and PCSX2 build only for x86_64, PCSX2 only with SSE4.1.
+  - Adapted without SSE2: Xapian (`--disable-sse`), x264 (x87 floating point,
+    and `--disable-asm` without SSE), Mesa (`-D sse2=false`), Go
+    (`GO386=softfloat`), and Monero (`-D NO_AES=ON`: its `-maes` implies SSE2).
+    NumPy below x86-64-v2 (`-Dcpu-baseline=none`) and OpenCV without SSE3
+    (`-D CPU_BASELINE=DETECT`) would otherwise refuse to load. x265 gets the
+    target's `-march` on i586 instead of its own `-march=i686`; Monero
+    (`-D ARCH=default`) and PCSX2 (`-D DISABLE_ADVANCE_SIMD=ON`) give up
+    `-march=native` for every target CPU; SpiderMonkey gets the
+    `-msse2 -mfpmath=sse` its page asks for on 32-bit x86; and Qt 6's 32-bit
+    workaround also runs on i586, with a blank before the flags it adds.
+  - Unchanged: FFTW chooses its SSE2 and AVX code at run time, and Limine's
+    x86-64 UEFI loader is compiled by Clang for that target.
 
 `rules/arch_rules.toml` is read from the directory of the cycle-breaker rules
 (`--rules`) and is part of the plan's rules hash. It holds four kinds of
@@ -99,9 +124,9 @@ entries:
 
 | Entry | Keys | Effect |
 |---|---|---|
-| `[[configure]]` | `packages`, `flags`, optional `archs` | adds the flags to the first `./configure` call of each package, skipping flags it already has |
-| `[[replace]]` | `packages`, `old`, `new`, optional `archs` | replaces `old` with `new` in every command of each package |
-| `[[only]]` | `packages`, `archs`, `reason` | the packages build only for these architectures, and so does every package whose required dependencies lead to one; checked for every plan |
+| `[[configure]]` | `packages`, `flags`, optional `archs`, `isa`, `lacks_isa` | adds the flags to the first `./configure` call of each package, skipping flags it already has |
+| `[[replace]]` | `packages`, `old`, `new`, optional `archs`, `isa`, `lacks_isa` | replaces `old` with `new` in every command of each package |
+| `[[only]]` | `packages`, `archs` or `isa` (or both), `reason` | the packages build only for these architectures or only for processors with all these features, and so does every package whose required dependencies lead to one; `archs` is checked for every plan, `isa` for a plan for another processor |
 | `[gcc_configure_names]` | `<name> = "<name>"` | a `-march` or `-mtune` name GCC's configure does not take, and the name to pass instead |
 
 `flags` and `new` may hold `{arch}` (the target architecture), `{march}` and
@@ -110,9 +135,13 @@ preset), and `{gcc_march}` and `{gcc_mtune}` (the same, translated through
 `[gcc_configure_names]`). A flag or replacement whose placeholder has no
 value is left out. `[[configure]]` and `[[replace]]` apply only to a plan
 for another processor and, with `archs`, only when it names the plan's target
-architecture; `plan` warns when a planned package no longer has
-what a rule changes, so a changed book page shows up. An unknown key,
-placeholder, or architecture is an error.
+architecture; with `isa`, only when the target processor has every feature
+named, and with `lacks_isa`, only when it lacks at least one. Features are
+named like the flags of `/proc/cpuinfo` (`sse2`, `pni` for SSE3, `sse4_1`).
+A replacement that keeps its `old` text and adds to it is not added again to
+a command that already has it. `plan` warns when a planned package no longer
+has what a rule changes, so a changed book page shows up. An unknown key,
+placeholder, architecture, or malformed feature name is an error.
 
 ## 32-bit systems
 

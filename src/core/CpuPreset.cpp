@@ -231,9 +231,7 @@ std::vector<std::string> read_archs(const toml::table &entry, const std::string 
 std::vector<std::string> read_isa(const toml::table &entry, const std::string &label)
 {
     std::vector<std::string> isa = read_text_list(entry, "isa", label);
-    const auto malformed =
-        std::ranges::find_if_not(isa, [](const std::string &extension)
-                                 { return is_lowercase_name(extension, "_", kMaxIsaNameLength); });
+    const auto malformed = std::ranges::find_if_not(isa, is_valid_cpu_feature_name);
     if (malformed != isa.end())
         throw std::runtime_error(label + ": isa entry '" + *malformed +
                                  "' must be named like the flags of /proc/cpuinfo (sse2)");
@@ -408,6 +406,11 @@ bool is_x86_32_arch(std::string_view arch)
 bool is_valid_cpu_preset_id(std::string_view id)
 {
     return is_lowercase_name(id, "._-", kMaxPresetIdLength);
+}
+
+bool is_valid_cpu_feature_name(std::string_view name)
+{
+    return is_lowercase_name(name, "_", kMaxIsaNameLength);
 }
 
 std::set<std::string> cpuinfo_flags(std::string_view cpuinfo)

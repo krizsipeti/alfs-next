@@ -96,7 +96,8 @@ void DependencyResolver::Resolution::enqueue_dependencies(const PackageNode &nod
     }
 }
 
-/// @brief Leaves out a dependency that cannot be built for the target architecture.
+/// @brief Leaves out a dependency that cannot be built for the target architecture or
+///        processor.
 ///
 /// @param node Node whose reference is followed.
 /// @param resolved Node ID of the dependency.
@@ -123,18 +124,20 @@ bool DependencyResolver::Resolution::skips_unsupported(const PackageNode &node,
     return true;
 }
 
-/// @brief Tells why a package cannot be built for the target architecture.
+/// @brief Tells why a package cannot be built for the target architecture or processor.
 ///
 /// @details A package cannot be built when an `[[only]]` arch rule leaves the target
-/// out, or when one of its required dependencies cannot be built. The answers are
-/// kept. A package on a cycle of required dependencies counts as buildable while it is
-/// being worked out; an answer that relied on that is not kept, so a later question
-/// sees the finished answers. Nothing is checked when no `[[only]]` rule leaves the
-/// target's architecture out.
+/// out (its architecture, or the features of a cross target's processor), or when one
+/// of its required dependencies cannot be built. The answers are kept. A package on a
+/// cycle of required dependencies counts as buildable while it is being worked out; an
+/// answer that relied on that is not kept, so a later question sees the finished
+/// answers. Nothing is checked when no `[[only]]` rule leaves the target out
+/// (core::ArchRules::restricts()).
 ///
 /// @param id Node ID of a loaded package.
 /// @return Empty when the package can be built, otherwise a sentence part without its
-///         subject, such as `needs blfs:java-bin, which builds only for x86_64, ...`.
+///         subject, such as `needs blfs:java-bin, which builds only for x86_64, ...` or
+///         `needs blfs:rust, which builds only for processors with sse2, ...`.
 /// @throws std::runtime_error If a required reference of a package is ambiguous.
 std::string DependencyResolver::Resolution::unsupported_reason(const std::string &id)
 {

@@ -9,6 +9,7 @@
 #include "alfs/parser/DependencyResolver.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <exception>
 #include <filesystem>
@@ -174,6 +175,31 @@ core::CpuPreset make_cpu(std::string id, std::string march, std::string mtune,
     return cpu;
 }
 
+/// @brief Loads the shipped CPU presets.
+/// @return Catalog of `rules/cpu_presets/`.
+/// @throws std::runtime_error If a preset file cannot be read.
+core::CpuPresetCatalog shipped_presets()
+{
+    core::CpuPresetCatalog catalog;
+    catalog.add_path(std::filesystem::path(ALFS_SOURCE_DIR) / "rules" / "cpu_presets",
+                     core::CpuPresetOrigin::Builtin);
+    return catalog;
+}
+
+/// @brief Describes a plan for a shipped CPU preset.
+/// @param presets Shipped presets.
+/// @param id Preset ID.
+/// @param arch Target architecture.
+/// @return The arch target, with the preset's features.
+/// @throws std::runtime_error If the preset does not exist.
+core::ArchTarget shipped_target(const core::CpuPresetCatalog &presets, std::string_view id,
+                                std::string_view arch)
+{
+    const core::CpuPreset *cpu = presets.find(id);
+    require(cpu != nullptr, "the shipped preset " + std::string(id) + " exists");
+    return core::make_arch_target(arch, cpu);
+}
+
 /// @brief Checks which profile and architecture pairs can be planned.
 /// @throws std::runtime_error If a check fails.
 void test_target_arch_problem()
@@ -281,6 +307,17 @@ void test_rejected_rules()
     rejected(java + "archs = [\"x86_64\"]\n", "reason must be a non-empty string");
     rejected("[[only]]\npackage = \"blfs:java\"\narchs = [\"x86_64\"]\nreason = \"r\"\n",
              "[[only]] 1: unknown key 'package'");
+    rejected(gcc + "isa = []\nflags = [\"--a\"]\n", "isa must be a non-empty array");
+    rejected(gcc + "isa = [\"SSE2\"]\nflags = [\"--a\"]\n",
+             "[[configure]] 1: isa entry 'SSE2' must be named like the flags of /proc/cpuinfo");
+    rejected("[[replace]]\npackages = [\"lfs:ch-system-libffi\"]\nlacks_isa = [\"sse 2\"]\n"
+             "old = \"a\"\nnew = \"b\"\n",
+             "[[replace]] 1: lacks_isa entry 'sse 2'");
+    rejected(java + "reason = \"r\"\n",
+             "[[only]] 1: name the architectures (archs) or the processor features (isa)");
+    rejected(java + "isa = [\"\"]\nreason = \"r\"\n", "isa must be a non-empty array");
+    rejected(java + "lacks_isa = [\"sse2\"]\nreason = \"r\"\n",
+             "[[only]] 1: unknown key 'lacks_isa'");
     rejected("configure = 1\n", "must be written as [[configure]] tables");
     rejected("gcc_configure_names = 1\n", "[gcc_configure_names] must be a table");
     rejected("[gcc_configure_names]\nraptorlake = \"\"\n", "must name a processor");
@@ -591,6 +628,403 @@ void test_resolver_targets()
     require_throws<std::invalid_argument>([&] { (void)resolve(); }, "does not match",
                                           "a preset the configuration does not name");
 }
+
+/// @brief Checks the processor features of a target: the architectures' own, which equal
+///        the generic presets', and a preset's added to them.
+/// @throws std::runtime_error If a check fails.
+void test_target_features()
+{
+    using Features = std::vector<std::string>;
+    require(core::architecture_isa("i586") == Features{"fpu", "tsc", "cx8"},
+            "an i586 processor is a Pentium");
+    require(core::architecture_isa("i686") == Features{"fpu", "tsc", "cx8", "cmov"},
+            "an i686 processor is a Pentium Pro");
+    require(core::architecture_isa("x86_64") == Features{"fpu", "tsc", "cx8", "cmov", "mmx", "fxsr",
+                                                         "sse", "sse2", "syscall", "lm"},
+            "every x86_64 processor has SSE2");
+    require(core::architecture_isa("aarch64").empty(), "an unknown architecture has no features");
+    const core::CpuPresetCatalog presets = shipped_presets();
+    const std::array<std::pair<std::string_view, std::string_view>, 3> generic = {
+        {{"generic-i586", "i586"}, {"generic-i686", "i686"}, {"x86-64-v1", "x86_64"}}};
+    for (const auto &[id, arch] : generic)
+    {
+        const core::CpuPreset *preset = presets.find(id);
+        require(preset != nullptr && preset->isa == core::architecture_isa(arch),
+                std::format("the {} preset has the features of every {} processor", id, arch));
+    }
+
+    const core::ArchTarget i686 = core::make_arch_target("i686", nullptr);
+    require(i686.isa == core::architecture_isa("i686") && i686.has_feature("cmov") &&
+                !i686.has_feature("mmx"),
+            "a 32-bit target without a preset has its architecture's features");
+    const core::ArchTarget pentium3 = shipped_target(presets, "intel-pentium3", "i686");
+    require(pentium3.isa == presets.find("intel-pentium3")->isa && pentium3.has_feature("sse") &&
+                !pentium3.has_feature("sse2"),
+            "a preset's features are the target's, each once");
+    core::CpuPreset partial = make_cpu("mine", "pentium4", "", {"i686"});
+    partial.isa = {"sse2"};
+    const core::ArchTarget mine = core::make_arch_target("i686", &partial);
+    require(mine.has_feature("cmov") && mine.has_feature("sse2") && !mine.has_feature("sse"),
+            "a preset that names only some features keeps its architecture's");
+    require(core::make_arch_target("x86_64", nullptr).has_feature("sse2"),
+            "x86_64 without a preset has SSE2");
+}
+
+/// @brief Checks rules for some processor features (`isa`, `lacks_isa`) of a rules file
+///        written for the test: which targets they change and refuse, and that a second
+///        apply inserts nothing more.
+/// @throws std::runtime_error If a check fails.
+void test_feature_rules()
+{
+    const alfs::test::TempDir directory("alfs-arch-rules-isa");
+    const std::filesystem::path file = directory / "arch_rules.toml";
+    write_text(file, "[[configure]]\npackages = [\"blfs:pkg\"]\nlacks_isa = [\"sse2\"]\n"
+                     "flags = [\"--no-sse2\"]\n"
+                     "[[configure]]\npackages = [\"blfs:pkg\"]\nisa = [\"sse2\"]\n"
+                     "flags = [\"--sse2\"]\n"
+                     "[[replace]]\npackages = [\"blfs:pkg\"]\nlacks_isa = [\"sse\", \"sse2\"]\n"
+                     "old = \"@FP@\"\nnew = \"387\"\n"
+                     "[[replace]]\npackages = [\"blfs:pkg\"]\narchs = [\"i686\"]\n"
+                     "isa = [\"sse2\"]\nold = \"--with-x\"\nnew = \"--with-x --sse2-math\"\n"
+                     "[[only]]\npackages = [\"blfs:needs-sse2\"]\nisa = [\"sse2\"]\n"
+                     "reason = \"r\"\n"
+                     "[[only]]\npackages = [\"blfs:needs-sse41\"]\narchs = [\"x86_64\"]\n"
+                     "isa = [\"sse4_1\"]\nreason = \"s\"\n");
+    const core::ArchRules rules = core::ArchRules::load_from_file(file);
+    const auto planned = [&](const core::ArchTarget &target)
+    {
+        core::BuildPlan plan;
+        plan.execution_order = {"blfs:pkg"};
+        plan.nodes.emplace("blfs:pkg", make_node("blfs:pkg", core::ExecContext::ChrootRoot,
+                                                 {"./configure --with-x", "echo @FP@"}));
+        rules.apply(plan, target);
+        rules.apply(plan, target);
+        require(plan.warnings.empty(), "the rules match the commands");
+        return plan;
+    };
+    const core::CpuPresetCatalog presets = shipped_presets();
+    const core::ArchTarget pentium3 = shipped_target(presets, "intel-pentium3", "i686");
+    const core::ArchTarget northwood = shipped_target(presets, "intel-pentium4-northwood", "i686");
+    const core::ArchTarget i686 = core::make_arch_target("i686", nullptr);
+    const core::ArchTarget core2 = shipped_target(presets, "intel-core2", "x86_64");
+    const core::ArchTarget nehalem = shipped_target(presets, "intel-nehalem", "x86_64");
+    const core::ArchTarget x86_64 = core::make_arch_target("x86_64", nullptr);
+
+    for (const core::ArchTarget &target : {pentium3, i686})
+    {
+        const core::BuildPlan plan = planned(target);
+        require(command_of(plan, "blfs:pkg", 0) == "./configure --with-x --no-sse2" &&
+                    command_of(plan, "blfs:pkg", 1) == "echo 387",
+                "a processor without SSE2 gets the lacks_isa rules: " +
+                    command_of(plan, "blfs:pkg", 0));
+    }
+    require(command_of(planned(northwood), "blfs:pkg", 0) ==
+                "./configure --with-x --sse2-math --sse2",
+            "a processor with SSE2 gets the isa rules, the inserted text once: " +
+                command_of(planned(northwood), "blfs:pkg", 0));
+    require(command_of(planned(northwood), "blfs:pkg", 1) == "echo @FP@",
+            "a lacks_isa rule needs a missing feature");
+    require(command_of(planned(core2), "blfs:pkg", 0) == "./configure --with-x --sse2",
+            "x86_64 has SSE2, and a rule for i686 skips it");
+    require(command_of(planned(x86_64), "blfs:pkg", 0) == "./configure --with-x",
+            "x86_64 without a target CPU keeps the commands");
+
+    require(rules.unsupported_reason("blfs:needs-sse2", pentium3) ==
+                "builds only for processors with sse2, not for target_cpu intel-pentium3: r",
+            "a preset without a feature is refused: " +
+                rules.unsupported_reason("blfs:needs-sse2", pentium3));
+    require(rules.unsupported_reason("blfs:needs-sse2", i686) ==
+                "builds only for processors with sse2, not for target_arch i686 without a "
+                "target_cpu: r",
+            "an architecture without a preset is refused");
+    require(rules.unsupported_reason("blfs:needs-sse2", northwood).empty() &&
+                rules.unsupported_reason("blfs:needs-sse41", nehalem).empty(),
+            "processors with the features build the packages");
+    require(rules.unsupported_reason("blfs:needs-sse41", northwood) ==
+                "builds only for x86_64, not for target_arch i686: s",
+            "the architecture is checked first");
+    require(rules.unsupported_reason("blfs:needs-sse41", core2) ==
+                "builds only for processors with sse4_1, not for target_cpu intel-core2: s",
+            "an x86_64 preset without a feature is refused");
+    require(rules.unsupported_reason("blfs:needs-sse41", x86_64).empty() &&
+                !rules.restricts(x86_64),
+            "the build host's processor is not checked");
+    require(rules.restricts(pentium3) && rules.restricts(i686) && rules.restricts(core2) &&
+                !rules.restricts(nehalem),
+            "restricts() names the targets with a refused package");
+}
+
+/// @brief Makes a plan with book commands that the shipped rules change for processors
+///        without some features.
+/// @return Plan with the commands as the books give them, shortened.
+/// @throws std::bad_alloc If the plan cannot be allocated.
+core::BuildPlan feature_sample_plan()
+{
+    core::BuildPlan plan;
+    const auto add = [&plan](const std::string &id, std::string command)
+    {
+        plan.execution_order.push_back(id);
+        plan.nodes.emplace(id, make_node(id, core::ExecContext::ChrootRoot, {std::move(command)}));
+    };
+    add("blfs:xapian", "./configure --prefix=/usr    \\\n            --disable-static &&\nmake");
+    add("blfs:x264", "./configure --prefix=/usr   \\\n            --enable-shared \\\n"
+                     "            --disable-cli   &&\nmake");
+    add("blfs:x265",
+        "cmake -D CMAKE_INSTALL_PREFIX=/usr \\\n      -D GIT_ARCHETYPE=1           \\\n"
+        "      ../source &&\nmake");
+    add("blfs:numpy", "pip3 wheel -w dist --no-build-isolation --no-deps --no-cache-dir \\\n"
+                      "           -C setup-args=-Dallow-noblas=true $PWD");
+    add("blfs:mesa", "meson setup .. --prefix=$XORG_PREFIX \\\n      -D libunwind=disabled    &&\n"
+                     "\nninja");
+    add("blfs:opencv",
+        "cmake -D CMAKE_INSTALL_PREFIX=/usr      \\\n"
+        "      -D OPENCV_GENERATE_PKGCONFIG=ON   \\\n      -W no-author  .. &&\nmake");
+    add("blfs:spidermonkey", "cat > mozconfig << \"EOF\"\nac_add_options --prefix=/usr\n"
+                             "ac_add_options --with-system-zlib\nEOF");
+    add("blfs:qt6", "if [ \"$(uname -m)\" == \"i686\" ]; then\n"
+                    "    export CXXFLAGS+=\"-DDISABLE_SIMD -DPFFFT_SIMD_DISABLE\"\nfi");
+    add("slfs:go", "cd src &&\nCGO_ENABLED=1 GOROOT_FINAL=/opt/go-1.27.3 sh make.bash -v");
+    add("slfs:monero",
+        "cmake -D CMAKE_INSTALL_PREFIX=/usr \\\n      -D CMAKE_BUILD_TYPE=Release  \\\n"
+        "      -D BUILD_GUI_DEPS=ON         \\\n      -G Ninja ..    &&\n\nninja");
+    add("slfs:pcsx2", "cmake -D CMAKE_INSTALL_PREFIX=/usr       \\\n"
+                      "      -D PACKAGE_MODE=ON                 \\\n      -G Ninja .. &&\nninja");
+    return plan;
+}
+
+/// @brief Applies the shipped rules twice to the commands of feature_sample_plan().
+/// @param rules Shipped rules.
+/// @param target Processor the plan builds for.
+/// @return The changed plan.
+/// @throws std::runtime_error If the rules no longer match the sample commands.
+core::BuildPlan plan_features(const core::ArchRules &rules, const core::ArchTarget &target)
+{
+    core::BuildPlan plan = feature_sample_plan();
+    rules.apply(plan, target);
+    rules.apply(plan, target);
+    require(plan.warnings.empty(), "the shipped rules match the sample commands for " + target.cpu +
+                                       ": " + (plan.warnings.empty() ? "" : plan.warnings.front()));
+    return plan;
+}
+
+/// @brief Tells whether the command of a sample package holds a fragment exactly once.
+/// @param plan Plan from plan_features().
+/// @param id Node ID.
+/// @param fragment Text to count.
+/// @return True for one occurrence.
+/// @throws std::out_of_range If the package is not in the plan.
+bool holds_once(const core::BuildPlan &plan, const std::string &id, std::string_view fragment)
+{
+    return occurrences(command_of(plan, id, 0), fragment) == 1;
+}
+
+/// @brief Tells whether the command of a sample package is as the book writes it.
+/// @param plan Plan from plan_features().
+/// @param id Node ID.
+/// @return True when the rules left the command alone.
+/// @throws std::out_of_range If the package is not in the plan.
+bool is_unchanged(const core::BuildPlan &plan, const std::string &id)
+{
+    return command_of(plan, id, 0) == command_of(feature_sample_plan(), id, 0);
+}
+
+/// @brief Checks the shipped rules on the Pentium MMX preset, a processor without SSE.
+/// @throws std::runtime_error If a check fails.
+void test_shipped_rules_without_sse()
+{
+    const core::ArchRules rules = core::ArchRules::load_from_file(kShippedRules);
+    const core::ArchTarget mmx = shipped_target(shipped_presets(), "intel-pentium-mmx", "i586");
+    const core::BuildPlan plan = plan_features(rules, mmx);
+    require(
+        holds_once(plan, "blfs:x264", "--extra-cflags=-mfpmath=387") &&
+            holds_once(plan, "blfs:x264", "--disable-asm") &&
+            holds_once(plan, "blfs:xapian", "--disable-sse") &&
+            holds_once(plan, "blfs:x265", "-D CMAKE_CXX_FLAGS=\"$CXXFLAGS -march=pentium-mmx\"") &&
+            holds_once(plan, "blfs:numpy", "-C setup-args=-Dcpu-baseline=none $PWD") &&
+            holds_once(plan, "blfs:mesa", "-D libunwind=disabled -D sse2=false") &&
+            holds_once(plan, "blfs:opencv", "-D CPU_BASELINE=DETECT") &&
+            holds_once(plan, "slfs:go", "GO386=softfloat CGO_ENABLED=1") &&
+            holds_once(plan, "slfs:monero", "-D ARCH=default") &&
+            holds_once(plan, "slfs:monero", "-D NO_AES=ON"),
+        "a Pentium MMX gets the code for processors without SSE");
+    require(command_of(plan, "blfs:qt6", 0) ==
+                "if [ \"$(uname -m)\" == \"i586\" ]; then\n"
+                "    export CXXFLAGS+=\" -DDISABLE_SIMD -DPFFFT_SIMD_DISABLE\"\nfi",
+            "Qt's 32-bit fix runs on i586 and keeps a blank before its flags: " +
+                command_of(plan, "blfs:qt6", 0));
+    for (const std::string_view id : {"blfs:rust", "blfs:nodejs", "blfs:luajit",
+                                      "blfs:spidermonkey", "blfs:firefox", "blfs:webkitgtk"})
+    {
+        require(rules.unsupported_reason(id, mmx).starts_with(
+                    "builds only for processors with sse2, not for target_cpu intel-pentium-mmx"),
+                std::string(id) + " needs SSE2: " + rules.unsupported_reason(id, mmx));
+    }
+    require(rules.unsupported_reason("slfs:m64plus-components", mmx)
+                    .starts_with("builds only for processors with sse,") &&
+                rules.unsupported_reason("blfs:qtwebengine", mmx)
+                    .starts_with("builds only for x86_64, not for target_arch i586"),
+            "packages that need SSE or x86_64 are refused");
+    require(rules.unsupported_reason("slfs:go", mmx).empty() &&
+                rules.unsupported_reason("blfs:fftw", mmx).empty(),
+            "a Pentium MMX builds Go, and FFTW, which chooses its code at run time");
+    require(rules.unsupported_reason("slfs:go", core::make_arch_target("i586", nullptr))
+                .starts_with("builds only for processors with mmx"),
+            "Go needs MMX");
+}
+
+/// @brief Checks the shipped rules on the Pentium III preset, a processor with SSE but
+///        without SSE2.
+/// @throws std::runtime_error If a check fails.
+void test_shipped_rules_without_sse2()
+{
+    const core::ArchRules rules = core::ArchRules::load_from_file(kShippedRules);
+    const core::ArchTarget pentium3 = shipped_target(shipped_presets(), "intel-pentium3", "i686");
+    const core::BuildPlan plan = plan_features(rules, pentium3);
+    require(holds_once(plan, "blfs:x264", "--extra-cflags=-mfpmath=387") &&
+                !contains(command_of(plan, "blfs:x264", 0), "--disable-asm"),
+            "a Pentium III keeps x264's assembly but not its SSE2 floating point");
+    require(is_unchanged(plan, "blfs:x265") && holds_once(plan, "blfs:mesa", "-D sse2=false") &&
+                holds_once(plan, "slfs:go", "GO386=softfloat") &&
+                holds_once(plan, "slfs:monero", "-D NO_AES=ON") &&
+                command_of(plan, "blfs:qt6", 0) ==
+                    "if [ \"$(uname -m)\" == \"i686\" ]; then\n"
+                    "    export CXXFLAGS+=\" -DDISABLE_SIMD -DPFFFT_SIMD_DISABLE\"\nfi",
+            "the i686 commands get the SSE2 changes only: " + command_of(plan, "blfs:qt6", 0));
+    require(rules.unsupported_reason("blfs:rust", pentium3)
+                    .starts_with("builds only for processors with sse2, not for target_cpu "
+                                 "intel-pentium3") &&
+                rules.unsupported_reason("slfs:m64plus-components", pentium3).empty(),
+            "a Pentium III builds no Rust but the plugins that need SSE");
+}
+
+/// @brief Checks the shipped rules on processors with SSE2: the Pentium 4 Northwood preset,
+///        x86_64 presets, and x86_64 without a preset, where nothing changes.
+/// @throws std::runtime_error If a check fails.
+void test_shipped_rules_with_sse2()
+{
+    const core::ArchRules rules = core::ArchRules::load_from_file(kShippedRules);
+    const core::CpuPresetCatalog presets = shipped_presets();
+    const core::ArchTarget northwood = shipped_target(presets, "intel-pentium4-northwood", "i686");
+    const core::BuildPlan p4 = plan_features(rules, northwood);
+    require(is_unchanged(p4, "blfs:x264") && is_unchanged(p4, "blfs:xapian") &&
+                is_unchanged(p4, "blfs:mesa") && is_unchanged(p4, "slfs:go") &&
+                !contains(command_of(p4, "slfs:monero", 0), "NO_AES") &&
+                holds_once(p4, "slfs:monero", "-D ARCH=default") &&
+                holds_once(p4, "blfs:numpy", "-Dcpu-baseline=none") &&
+                holds_once(p4, "blfs:opencv", "-D CPU_BASELINE=DETECT"),
+            "a Pentium 4 has SSE2 but not the SSE3 and SSE4.2 of NumPy's and OpenCV's "
+            "baselines");
+    require(command_of(p4, "blfs:spidermonkey", 0) ==
+                "cat > mozconfig << \"EOF\"\nac_add_options --prefix=/usr\n"
+                "ac_add_options --with-system-zlib\n"
+                "export CXXFLAGS=\"$CXXFLAGS -msse2 -mfpmath=sse\"\nEOF",
+            "SpiderMonkey gets the SSE2 flags the book asks for on 32-bit x86, once: " +
+                command_of(p4, "blfs:spidermonkey", 0));
+    for (const std::string_view id : {"blfs:rust", "blfs:nodejs", "blfs:spidermonkey"})
+        require(rules.unsupported_reason(id, northwood).empty(), std::string(id) + " builds");
+
+    const core::ArchTarget v1 = shipped_target(presets, "x86-64-v1", "x86_64");
+    const core::BuildPlan x86_64_v1 = plan_features(rules, v1);
+    require(holds_once(x86_64_v1, "blfs:numpy", "-Dcpu-baseline=none") &&
+                holds_once(x86_64_v1, "slfs:pcsx2", "-D DISABLE_ADVANCE_SIMD=ON") &&
+                is_unchanged(x86_64_v1, "blfs:mesa") &&
+                is_unchanged(x86_64_v1, "blfs:spidermonkey") &&
+                rules.unsupported_reason("slfs:pcsx2", v1)
+                    .starts_with("builds only for processors with sse4_1"),
+            "an x86_64 processor without SSE4.2 gets NumPy's generic code and no PCSX2");
+    const core::BuildPlan x86_64_v2 =
+        plan_features(rules, shipped_target(presets, "x86-64-v2", "x86_64"));
+    require(is_unchanged(x86_64_v2, "blfs:numpy") && is_unchanged(x86_64_v2, "blfs:opencv"),
+            "x86-64-v2 meets NumPy's and OpenCV's baselines");
+
+    const core::ArchTarget host = core::make_arch_target("x86_64", nullptr);
+    const core::BuildPlan books = plan_features(rules, host);
+    for (const std::string &id : books.execution_order)
+        require(is_unchanged(books, id), id + " is unchanged for x86_64 without a target CPU");
+    require(!rules.restricts(host), "x86_64 without a target CPU refuses no package");
+}
+
+/// @brief Makes the packages of the resolver checks around Rust: `blfs:cbindgen` requires
+///        `blfs:rust`, and `blfs:viewer` recommends `blfs:cbindgen`.
+/// @return Package nodes as the books would give them.
+/// @throws std::bad_alloc If the nodes cannot be allocated.
+std::vector<core::PackageNode> rust_packages()
+{
+    const core::PackageNode gcc =
+        make_node("lfs:ch-tools-gcc-pass1", core::ExecContext::HostCrossUser,
+                  {std::string(kGccMachineCheck), "../configure --x"});
+    const core::PackageNode rust = make_node("blfs:rust", core::ExecContext::ChrootRoot, {"true"});
+    core::PackageNode cbindgen =
+        make_node("blfs:cbindgen", core::ExecContext::ChrootRoot, {"true"});
+    cbindgen.dependencies.required = {"rust"};
+    core::PackageNode viewer = make_node("blfs:viewer", core::ExecContext::ChrootRoot, {"true"});
+    viewer.dependencies.recommended = {"cbindgen"};
+    return {gcc, rust, cbindgen, viewer};
+}
+
+/// @brief Checks the resolver's packages that need SSE2: refused when selected or
+///        required, left out when recommended, and built for a processor with SSE2.
+/// @throws std::runtime_error If a check fails.
+void test_resolver_feature_packages()
+{
+    const std::vector<core::PackageNode> packages = rust_packages();
+    const core::CpuPresetCatalog presets = shipped_presets();
+    alfs::parser::DependencyResolver resolver;
+    resolver.load_arch_rules(kShippedRules);
+    core::DistroConfig config;
+    config.profile = "blfs-lfs";
+    config.include_recommended = true;
+    const auto use_target = [&](std::string_view arch, std::string_view cpu)
+    {
+        config.target_arch = std::string(arch);
+        config.target_cpu = std::string(cpu);
+        resolver.set_arch_target(cpu.empty() ? core::make_arch_target(arch, nullptr)
+                                             : shipped_target(presets, cpu, arch));
+    };
+    const auto resolve = [&]
+    {
+        return resolver.resolve(packages, config);
+    };
+
+    use_target("i686", "intel-pentium3");
+    config.selected_packages = {"blfs:rust"};
+    require_throws([&] { (void)resolve(); },
+                   "Selected package 'blfs:rust' builds only for processors with sse2, not for "
+                   "target_cpu intel-pentium3: the book builds Rust for its i686 target",
+                   "a selected package that needs SSE2");
+    config.selected_packages = {"blfs:cbindgen"};
+    require_throws([&] { (void)resolve(); },
+                   "Selected package 'blfs:cbindgen' needs blfs:rust, which builds only for "
+                   "processors with sse2",
+                   "a package built with Rust");
+    config.selected_packages = {"blfs:viewer"};
+    const core::BuildPlan viewer = resolve();
+    require(viewer.nodes.contains("blfs:viewer") && !viewer.nodes.contains("blfs:cbindgen") &&
+                !viewer.nodes.contains("blfs:rust"),
+            "a recommended package built with Rust is left out");
+    require(has_warning(viewer, "Not scheduling recommended dependency blfs:cbindgen of "
+                                "blfs:viewer: it needs blfs:rust, which builds only for "
+                                "processors with sse2, not for target_cpu intel-pentium3"),
+            "the left-out package is reported with the package that stops it");
+
+    use_target("i686", "");
+    config.selected_packages = {"blfs:rust"};
+    require_throws([&] { (void)resolve(); },
+                   "builds only for processors with sse2, not for target_arch i686 without a "
+                   "target_cpu",
+                   "an i686 plan without a preset promises no SSE2");
+
+    use_target("i686", "intel-pentium4-northwood");
+    config.selected_packages = {"blfs:viewer"};
+    const core::BuildPlan northwood = resolve();
+    require(northwood.nodes.contains("blfs:cbindgen") && northwood.nodes.contains("blfs:rust"),
+            "a processor with SSE2 builds Rust");
+
+    use_target("x86_64", "");
+    const core::BuildPlan x86_64 = resolve();
+    require(x86_64.nodes.contains("blfs:cbindgen") && x86_64.nodes.contains("blfs:rust"),
+            "x86_64 builds Rust");
+}
 } // namespace
 
 /// @brief Runs the arch rule checks.
@@ -610,5 +1044,11 @@ int main(int argc, char **argv)
     cases.run("custom_rules", test_custom_rules);
     cases.run("resolver_only_packages", test_resolver_only_packages);
     cases.run("resolver_targets", test_resolver_targets);
+    cases.run("target_features", test_target_features);
+    cases.run("feature_rules", test_feature_rules);
+    cases.run("shipped_rules_without_sse", test_shipped_rules_without_sse);
+    cases.run("shipped_rules_without_sse2", test_shipped_rules_without_sse2);
+    cases.run("shipped_rules_with_sse2", test_shipped_rules_with_sse2);
+    cases.run("resolver_feature_packages", test_resolver_feature_packages);
     return cases.finish();
 }

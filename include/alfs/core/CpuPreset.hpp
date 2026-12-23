@@ -97,6 +97,14 @@ struct CpuPreset
 /// @throws None.
 [[nodiscard]] bool is_valid_cpu_preset_id(std::string_view id);
 
+/// @brief Checks the spelling of a processor feature, which presets (`isa`) and
+///        `rules/arch_rules.toml` name like the flags of /proc/cpuinfo (`sse2`).
+/// @param name Feature name.
+/// @return True for 1 to 32 lowercase letters, digits, and `_`, starting with a letter
+///         or digit.
+/// @throws None.
+[[nodiscard]] bool is_valid_cpu_feature_name(std::string_view name);
+
 /// @brief Reads the instruction-set flags of the first processor in /proc/cpuinfo.
 /// @param cpuinfo Text of /proc/cpuinfo.
 /// @return The words of its first `flags` line; empty when there is none.
