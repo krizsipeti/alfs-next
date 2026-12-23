@@ -571,8 +571,10 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
         }
         if (ownership_log)
         {
+            // Below /run, not /tmp: book commands empty /tmp (LFS's Cleaning Up page runs
+            // rm -rf /tmp/{*,.*}), and a mount point there cannot be removed.
             args.insert(args.end(),
-                        {"--bind", ownership_log->string(), "/tmp/.alfs-ownership.tsv"});
+                        {"--bind", ownership_log->string(), "/run/.alfs-ownership.tsv"});
         }
     }
     std::optional<ScopedMountPoint> resolver_mount_point;
@@ -601,7 +603,7 @@ int NamespaceJail::run_in_context(core::ExecContext context, const std::string &
     std::map<std::string, std::string> sandbox_env = env;
     prepend_preload(sandbox_env, preload_paths);
     if (ownership_log)
-        sandbox_env["ALFS_OWNERSHIP_LOG"] = "/tmp/.alfs-ownership.tsv";
+        sandbox_env["ALFS_OWNERSHIP_LOG"] = "/run/.alfs-ownership.tsv";
     if (preload.machine_name)
         sandbox_env["ALFS_UNAME_MACHINE"] = machine_name_;
     for (const auto &[key, value] : sandbox_env)

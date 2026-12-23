@@ -307,7 +307,7 @@ void check_fake_sandbox(const fs::path &root, const fs::path &recorder,
     require(has_sequence(root_run.args, {"--ro-bind", recorder.string(), kRecorderDestination}) &&
                 environment_value(root_run.args, "LD_PRELOAD") == kRecorderDestination &&
                 environment_value(root_run.args, "ALFS_OWNERSHIP_LOG") ==
-                    "/tmp/.alfs-ownership.tsv",
+                    "/run/.alfs-ownership.tsv",
             "ChrootRoot of a 32-bit plan preloads the 32-bit recorder");
     const SandboxRun unprivileged = bwrap.run(jail, ExecContext::ChrootUnprivileged);
     require(!mentions(unprivileged.args, recorder.string()) &&

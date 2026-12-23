@@ -299,6 +299,23 @@ int main(void)
                     "The recorder's mount point must not stay in the rootfs.");
         }
     }
+    // Book commands empty /tmp (LFS's Cleaning Up page runs rm -rf /tmp/{*,.*}),
+    // so no sandbox mount may be there: the step succeeds and the recorder keeps
+    // writing to its log.
+    {
+        test_helpers::copy_host_program(ownership_rootfs, "rm");
+        test_helpers::copy_host_program(ownership_rootfs, "chown");
+        require(ownership_sandbox.run_in_context(alfs::core::ExecContext::ChrootRoot,
+                                                 "rm -rf /tmp/{*,.*} && : > /cleanup-target && "
+                                                 "chown 31:32 /cleanup-target",
+                                                 {}, {}) == 0,
+                "A ChrootRoot step that empties /tmp should succeed.");
+        std::ifstream records(ownership_log);
+        bool recorded = false;
+        for (std::string line; std::getline(records, line);)
+            recorded = recorded || line == "/cleanup-target\t31\t32";
+        require(recorded, "The recorder should keep recording after /tmp was emptied.");
+    }
 
     // Packages whose book needs the Internet keep the host's network and DNS
     // settings; the rootfs gets no resolv.conf from it.
