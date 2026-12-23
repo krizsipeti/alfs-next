@@ -364,6 +364,33 @@ void check_fake_sandbox(const fs::path &root, const fs::path &recorder,
             "a native plan after a 32-bit one runs natively again");
 }
 
+/// @brief Checks that a link a build step put in place of `/usr` gets no mount point made
+///        behind it: an i586 plan's recorder and machine name shim go to the chroot's `/tmp`.
+/// @param root Test directory.
+/// @param recorder Fake 32-bit ownership recorder.
+/// @param machine_shim Fake 32-bit machine name shim.
+/// @throws std::runtime_error If a check fails.
+void check_preload_behind_usr_link(const fs::path &root, const fs::path &recorder,
+                                   const fs::path &machine_shim)
+{
+    const fs::path rootfs = root / "rootfs";
+    const fs::path host = root / "host";
+    // A shell and a dynamic loader: the jail preloads libraries only into such a chroot.
+    write_text(rootfs / "bin/sh", "");
+    write_text(rootfs / "lib/ld-linux.so.2", "");
+    fs::create_directories(host / "lib");
+    fs::create_directory_symlink(host, rootfs / "usr");
+    const FakeBubblewrap bwrap(root / "bin");
+    NamespaceJail jail(rootfs, OwnershipRecording::Rootfs);
+    jail.set_target_arch("i586");
+    const SandboxRun run = bwrap.run(jail, ExecContext::ChrootRoot);
+    require(has_sequence(run.args, {"--ro-bind", recorder.string(), "/tmp/.alfs-chown-shim.so"}) &&
+                has_sequence(run.args,
+                             {"--ro-bind", machine_shim.string(), "/tmp/.alfs-uname-shim.so"}),
+            "with a link in place of /usr both libraries are bound in the chroot's /tmp");
+    require(fs::is_empty(host / "lib"), "no mount point stays in the host directory behind /usr");
+}
+
 /// @brief Checks the executor's refusals of a 32-bit plan that need no sandbox.
 /// @param root Test directory.
 /// @throws std::runtime_error If a check fails.
@@ -663,6 +690,8 @@ int run_fake_sandbox_checks(alfs::test::CaseRunner &cases)
     cases.run("target_abi", [&] { check_target_abi(directory / "abi"); });
     cases.run("fake_sandbox",
               [&] { check_fake_sandbox(directory.path(), recorder, machine_shim); });
+    cases.run("preload_behind_usr_link", [&]
+              { check_preload_behind_usr_link(directory / "usr-link", recorder, machine_shim); });
     cases.run("executor_options", [&] { check_executor_options(directory.path()); });
     return cases.finish();
 }

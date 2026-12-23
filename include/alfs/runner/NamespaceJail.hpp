@@ -211,7 +211,8 @@ public:
     /// @details The tree (in RAM or on a fast disk) appears as
     /// `/sources/<name>` in chroot contexts and as `<sources>/<name>` in the
     /// host-cross context, so build commands see the usual path. The empty
-    /// mount point is created in the sources directory.
+    /// mount point is created in the sources directory by run_in_context(),
+    /// which refuses a symbolic link in its place or on the way to it.
     ///
     /// @param host_tree Host path of the tree; empty removes the bind.
     /// @throws None.
@@ -289,9 +290,18 @@ public:
     /// @param verbose Whether command output is also streamed to the terminal.
     /// A recording ChrootRoot run also binds the rootfs's ownership map at
     /// `/run/.alfs-ownership.tsv` (prepare_ownership_map()).
+    /// The mount points a run makes in the rootfs (`/proc`, `/dev/shm`, `/tmp`,
+    /// `/run`, `/sys`, a sources directory inside it and a build tree's mount
+    /// point, `/etc/resolv.conf`, the preload libraries in `/usr/lib`) are
+    /// reached from the rootfs one name at a time without following a symbolic
+    /// link, which a build step may have planted to lead them onto the host.
     /// The peak memory of the run is kept for @ref last_peak_rss_kb.
     /// @return Process exit status, or -1 if the process did not exit normally.
-    /// @throws std::runtime_error If process creation, output capture, or waiting fails.
+    /// @throws std::runtime_error If a symbolic link or another file is in place of a mount
+    ///     point's directory, or of one leading to it, or if process creation, output capture,
+    ///     or waiting fails.
+    /// @throws std::filesystem::filesystem_error If the rootfs or a sources directory outside it
+    ///     cannot be created.
     int run_in_context(core::ExecContext context, const std::string &script,
                        const std::map<std::string, std::string> &env,
                        const std::filesystem::path &workdir, const std::string &env_preamble = "",

@@ -2,11 +2,14 @@
 
 #include "alfs/core/ChildDescriptors.hpp"
 #include "alfs/core/ErrnoText.hpp"
+#include "alfs/core/Paths.hpp"
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/runner/OwnershipMap.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstddef>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -15,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -136,15 +140,132 @@ const std::optional<std::filesystem::path> &cached_machine_name_shim()
     return library;
 }
 
-/// @brief Removes an empty mount point created in the rootfs for one run.
+/// @brief Directories of the rootfs that every chroot run mounts over (`/sys` too, when the
+///        host has it).
+constexpr std::array<std::string_view, 4> kChrootMountPoints = {"proc", "dev/shm", "tmp", "run"};
+
+/// @brief Describes an entry that is not the directory a mount point needs.
+///
+/// @param parent Directory holding the entry.
+/// @param name Name of the entry in @p parent.
+/// @param path Host path of the entry, for the message.
+/// @return The message; a symbolic link is named as one, since a build step may have put it
+///     there to lead the mount out of the rootfs.
+/// @throws std::bad_alloc If the message cannot be built.
+std::string not_a_directory_message(int parent, const std::string &name,
+                                    const std::filesystem::path &path)
+{
+    struct stat status{};
+    if (::fstatat(parent, name.c_str(), &status, AT_SYMLINK_NOFOLLOW) == 0 &&
+        S_ISLNK(status.st_mode))
+    {
+        return path.string() +
+               " is a symbolic link, which a build step may have put in its place; alfs-next "
+               "does not follow it out of the root filesystem. Make it a directory again.";
+    }
+    return path.string() + " is not a directory.";
+}
+
+/// @brief Opens a directory in another one, creating it when missing, without following a link.
+///
+/// @param parent Open directory holding the entry.
+/// @param name One file name, without a separator.
+/// @param path Host path of the entry, for messages.
+/// @return An `O_PATH` descriptor of the directory: only its type matters, and a mount point
+///     need not be readable.
+/// @throws std::runtime_error If the entry is a symbolic link or not a directory, or it cannot
+///     be created or opened.
+core::FileDescriptor open_or_make_directory(int parent, const std::string &name,
+                                            const std::filesystem::path &path)
+{
+    // mkdirat() never follows a link at the name: an existing entry of any type gives EEXIST.
+    if (::mkdirat(parent, name.c_str(), 0777) != 0)
+    {
+        if (const int error = errno; error != EEXIST)
+            throw std::runtime_error("Unable to create " + path.string() + ": " +
+                                     core::errno_text(error));
+    }
+    // With O_DIRECTORY, a symbolic link fails (ENOTDIR) instead of being opened itself.
+    const int descriptor =
+        ::openat(parent, name.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (descriptor >= 0)
+        return core::FileDescriptor(descriptor);
+    const int error = errno;
+    if (error == ELOOP || error == ENOTDIR)
+        throw std::runtime_error(not_a_directory_message(parent, name, path));
+    throw std::runtime_error("Unable to open " + path.string() + ": " + core::errno_text(error));
+}
+
+/// @brief Opens the directory a mount point of the sandbox is made in, creating what is missing.
+///
+/// @details bwrap mounts over the destination path as it resolves, links included, so a link
+/// that a build step put in place of a directory of the rootfs would put the mount point, and
+/// the mount, in a host directory. So below @p base every name is made with mkdirat() and
+/// opened without following a link, one at a time. @p base itself is the caller's own path
+/// (the rootfs, or a sources directory outside it): it is created when missing, and links
+/// leading to it are followed.
+///
+/// @param base Host directory the walk starts at.
+/// @param relative Directories below @p base; empty or `.` for @p base itself.
+/// @return An `O_PATH` descriptor of the directory.
+/// @throws std::runtime_error If a name on the way is a symbolic link or not a directory, if
+///     @p relative leaves @p base, or if a directory cannot be created or opened.
+/// @throws std::filesystem::filesystem_error If @p base cannot be created.
+core::FileDescriptor open_mount_point_directory(const std::filesystem::path &base,
+                                                const std::filesystem::path &relative)
+{
+    std::filesystem::create_directories(base);
+    core::FileDescriptor directory(::open(base.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
+    if (!directory)
+    {
+        const int error = errno;
+        throw std::runtime_error("Unable to open " + base.string() + ": " +
+                                 core::errno_text(error));
+    }
+    std::filesystem::path path = base;
+    for (const std::filesystem::path &part : relative.relative_path())
+    {
+        const std::string name = part.string();
+        if (name.empty() || name == ".")
+            continue;
+        if (name == "..")
+            throw std::runtime_error("The mount point " + (base / relative).string() + " leaves " +
+                                     base.string() + ".");
+        path /= name;
+        directory = open_or_make_directory(directory.get(), name, path);
+    }
+    return directory;
+}
+
+/// @brief Creates the directory a mount point of the sandbox needs (see
+///        open_mount_point_directory()).
+///
+/// @param base Host directory the walk starts at.
+/// @param relative Directories below @p base.
+/// @throws std::runtime_error If a name on the way is a symbolic link or not a directory, or a
+///     directory cannot be created or opened.
+/// @throws std::filesystem::filesystem_error If @p base cannot be created.
+void make_mount_point_directory(const std::filesystem::path &base,
+                                const std::filesystem::path &relative)
+{
+    static_cast<void>(open_mount_point_directory(base, relative));
+}
+
+/// @brief Removes an empty mount point file created in the rootfs for one run.
+///
+/// @details The file is looked up in the directory it was made in, through a descriptor
+/// opened without following a link, so a link that a build step put in place of that
+/// directory, or of the file, during the run is never followed onto the host.
 class ScopedMountPoint
 {
 public:
     /// @brief Takes over a mount point created for this run.
-    /// @param path Host path of the empty file.
+    /// @param directory Directory holding the empty file.
+    /// @param name Name of the file in @p directory.
     /// @throws None.
-    explicit ScopedMountPoint(std::filesystem::path path)
-        : path_(std::move(path))
+    ScopedMountPoint(core::FileDescriptor directory, std::string name) noexcept
+        : directory_(std::move(directory))
+        , name_(std::move(name))
     {
     }
     ScopedMountPoint(const ScopedMountPoint &) = delete;
@@ -152,18 +273,21 @@ public:
     ScopedMountPoint(ScopedMountPoint &&) = delete;
     ScopedMountPoint &operator=(ScopedMountPoint &&) = delete;
 
-    /// @brief Removes the file unless something wrote to it.
+    /// @brief Removes the file unless something wrote to it or replaced it.
     /// @throws None.
     ~ScopedMountPoint()
     {
-        // lstat: a link put in its place is never followed.
         struct stat info{};
-        if (::lstat(path_.c_str(), &info) == 0 && S_ISREG(info.st_mode) && info.st_size == 0)
-            (void)::unlink(path_.c_str());
+        if (::fstatat(directory_.get(), name_.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISREG(info.st_mode) && info.st_size == 0)
+            (void)::unlinkat(directory_.get(), name_.c_str(), 0);
     }
 
 private:
-    std::filesystem::path path_;
+    /// @brief Directory holding the mount point.
+    core::FileDescriptor directory_;
+    /// @brief Name of the mount point in #directory_.
+    std::string name_;
 };
 
 /// @brief Chooses where the chroot sees a preload library.
@@ -173,9 +297,10 @@ private:
 /// sandbox; they may map libraries from `/usr/lib/**.so*`, not from `/tmp`.
 /// So the library goes to `/usr/lib/<file_name>` (ldconfig ignores names
 /// without `lib`) on an empty mount point created for the run and removed
-/// afterwards, as is an empty one a crashed run left behind. Without a real
-/// `/usr/lib` directory, or when a non-empty file has that name, it stays in
-/// the sandbox's `/tmp`.
+/// afterwards, as is an empty one a crashed run left behind. `/usr` and
+/// `/usr/lib` are opened without following a link, which would put the mount
+/// point in a host directory. Without a real `/usr/lib` directory, or when a
+/// non-empty file has that name, the library stays in the sandbox's `/tmp`.
 ///
 /// @param rootfs Normalized rootfs path.
 /// @param file_name Hidden file name, such as `.alfs-chown-shim.so`.
@@ -187,25 +312,33 @@ std::string preload_destination(const std::filesystem::path &rootfs, std::string
                                 std::optional<ScopedMountPoint> &mount_point)
 {
     std::string fallback = "/tmp/" + std::string(file_name);
-    std::error_code error;
-    if (!std::filesystem::is_directory(
-            std::filesystem::symlink_status(rootfs / "usr" / "lib", error)))
-        return fallback;
-    const std::filesystem::path target = rootfs / "usr" / "lib" / file_name;
-    const std::filesystem::file_status status = std::filesystem::symlink_status(target, error);
-    if (!std::filesystem::exists(status))
+    core::FileDescriptor directory(::open(rootfs.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
+    for (const char *name : {"usr", "lib"})
     {
-        const int descriptor =
-            ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
-        if (descriptor < 0)
+        if (!directory)
             return fallback;
-        ::close(descriptor);
+        directory = core::FileDescriptor(
+            ::openat(directory.get(), name, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     }
-    else if (!std::filesystem::is_regular_file(status) ||
-             std::filesystem::file_size(target, error) != 0 || error)
+    if (!directory)
         return fallback;
-    mount_point.emplace(target);
-    return "/usr/lib/" + std::string(file_name);
+    std::string name(file_name);
+    struct stat info{};
+    if (::fstatat(directory.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
+    {
+        if (errno != ENOENT)
+            return fallback;
+        const core::FileDescriptor created(
+            ::openat(directory.get(), name.c_str(),
+                     O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644));
+        if (!created)
+            return fallback;
+    }
+    else if (!S_ISREG(info.st_mode) || info.st_size != 0)
+        return fallback;
+    std::string destination = "/usr/lib/" + name;
+    mount_point.emplace(std::move(directory), std::move(name));
+    return destination;
 }
 
 /// @brief Chooses where the chroot sees the ownership recorder.
@@ -262,61 +395,113 @@ void prepend_preload(std::map<std::string, std::string> &env,
         existing->second = preload + ":" + existing->second;
 }
 
-/// @brief Bubblewrap arguments that give a networked chroot run the host's DNS settings.
-struct ResolverBind
+/// @brief Reads a symbolic link in a directory.
+///
+/// @param directory Open directory holding the link.
+/// @param name Name of the link in @p directory.
+/// @return The link's text, or no value when it cannot be read or is longer than `PATH_MAX`.
+/// @throws std::bad_alloc If the path cannot be built.
+std::optional<std::filesystem::path> read_link_at(int directory, const char *name)
 {
-    /// @brief `--ro-bind` arguments; empty when the host has no resolver file.
-    std::vector<std::string> args;
-    /// @brief Empty mount point created in the rootfs, to remove after the run.
-    std::optional<std::filesystem::path> created;
-};
+    std::array<char, 4096> buffer{};
+    const ssize_t length = ::readlinkat(directory, name, buffer.data(), buffer.size());
+    if (length < 0 || static_cast<std::size_t>(length) >= buffer.size())
+        return std::nullopt;
+    return std::filesystem::path(std::string(buffer.data(), static_cast<std::size_t>(length)));
+}
+
+/// @brief Tells whether a file exists in the rootfs as the chroot sees it.
+///
+/// @details The directories leading to it resolve inside the rootfs
+/// (core::open_directory_in_root()), so an absolute link, or one a build step
+/// put on the way, never makes the lookup consult the host. A symbolic link
+/// as the last name counts as missing.
+///
+/// @param rootfs Normalized rootfs path.
+/// @param path Absolute path inside the chroot, without `..`.
+/// @return True when @p path names an entry other than a symbolic link.
+/// @throws std::bad_alloc If a path cannot be built.
+bool exists_in_rootfs(const std::filesystem::path &rootfs, const std::filesystem::path &path)
+{
+    core::FileDescriptor directory;
+    try
+    {
+        directory = core::open_directory_in_root(rootfs, path.parent_path(), false);
+    }
+    catch (const std::runtime_error &)
+    {
+        // A directory on the way that cannot be resolved inside the rootfs: nothing to bind to.
+        return false;
+    }
+    const std::filesystem::path name = path.filename();
+    struct stat info{};
+    return directory && !name.empty() &&
+           ::fstatat(directory.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0 &&
+           !S_ISLNK(info.st_mode);
+}
 
 /// @brief Plans the bind of the host's `/etc/resolv.conf` into a chroot.
 ///
 /// @details The target's own file is never written: a regular file is
 /// covered by the bind; a symbolic link into `/run` (a tmpfs in the sandbox)
-/// is served at its destination; a missing file gets an empty mount point
-/// that the caller removes after the run.
+/// is served at its destination; another link only when its target exists in
+/// the rootfs (exists_in_rootfs()); a missing file gets an empty mount point,
+/// created in `/etc` and removed after the run by @p mount_point. `/etc` is
+/// reached without following a link (open_mount_point_directory()): one in
+/// its place would put the mount point, and the bind, in a host directory.
 ///
 /// @param rootfs Normalized rootfs path.
-/// @return Arguments to append after `/run` is mounted.
-/// @throws std::runtime_error If the mount point cannot be created.
-ResolverBind resolver_bind(const std::filesystem::path &rootfs)
+/// @param mount_point Receives the mount point created for the run.
+/// @return `--ro-bind` arguments to append after `/run` is mounted; empty when
+///     the host has no resolver file or the target's link leads nowhere.
+/// @throws std::runtime_error If `/etc` is a symbolic link or not a directory, or the mount
+///     point cannot be inspected or created.
+/// @throws std::filesystem::filesystem_error If the rootfs cannot be created.
+std::vector<std::string> resolver_bind(const std::filesystem::path &rootfs,
+                                       std::optional<ScopedMountPoint> &mount_point)
 {
     std::error_code error;
     const std::filesystem::path host = std::filesystem::canonical("/etc/resolv.conf", error);
     if (error || !std::filesystem::is_regular_file(host, error))
         return {};
-    const std::filesystem::path target = rootfs / "etc" / "resolv.conf";
-    const std::filesystem::file_status status = std::filesystem::symlink_status(target, error);
+    core::FileDescriptor etc = open_mount_point_directory(rootfs, "etc");
+    const std::string name = "resolv.conf";
     std::filesystem::path destination = "/etc/resolv.conf";
-    ResolverBind bind;
-    if (std::filesystem::is_symlink(status))
+    struct stat info{};
+    if (::fstatat(etc.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0)
     {
-        const std::filesystem::path link = std::filesystem::read_symlink(target, error);
-        const std::filesystem::path resolved =
-            (std::filesystem::path("/etc") / link).lexically_normal();
-        const std::filesystem::path relative = resolved.lexically_relative("/run");
-        // A file below /run; a link to /run itself would cover the whole directory.
-        if (!relative.empty() && relative != "." && *relative.begin() != "..")
-            destination = resolved;
-        else if (relative == "." ||
-                 !std::filesystem::exists(rootfs / resolved.relative_path(), error))
-            return {};
+        if (S_ISLNK(info.st_mode))
+        {
+            const std::optional<std::filesystem::path> link = read_link_at(etc.get(), name.c_str());
+            if (!link)
+                return {};
+            const std::filesystem::path resolved =
+                (std::filesystem::path("/etc") / *link).lexically_normal();
+            const std::filesystem::path relative = resolved.lexically_relative("/run");
+            // A file below /run; a link to /run itself would cover the whole directory.
+            if (!relative.empty() && relative != "." && *relative.begin() != "..")
+                destination = resolved;
+            else if (relative == "." || !exists_in_rootfs(rootfs, resolved))
+                return {};
+        }
     }
-    else if (!std::filesystem::exists(status))
+    else if (const int lookup_error = errno; lookup_error == ENOENT)
     {
-        std::filesystem::create_directories(target.parent_path(), error);
-        const int descriptor =
-            ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
-        if (descriptor < 0)
+        const core::FileDescriptor created(::openat(
+            etc.get(), name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644));
+        if (!created)
+        {
+            const int create_error = errno;
             throw std::runtime_error("Unable to create the resolver mount point " +
-                                     target.string() + ": " + core::errno_text(errno));
-        ::close(descriptor);
-        bind.created = target;
+                                     (rootfs / "etc" / name).string() + ": " +
+                                     core::errno_text(create_error));
+        }
+        mount_point.emplace(std::move(etc), name);
     }
-    bind.args = {"--ro-bind", host.string(), destination.string()};
-    return bind;
+    else
+        throw std::runtime_error("Unable to inspect " + (rootfs / "etc" / name).string() + ": " +
+                                 core::errno_text(lookup_error));
+    return {"--ro-bind", host.string(), destination.string()};
 }
 } // namespace
 
@@ -444,9 +629,13 @@ public:
     /// /dev/shm, and an empty /run, then binds an external working directory and the rootfs.
     /// Chroot contexts mount the rootfs (or its overlays) as / with a read-only /sys and bind
     /// the sources directory at /sources when it is elsewhere or overlays capture the rootfs.
+    /// Their mount points are made without following a link (open_mount_point_directory()).
     /// @param workdir Working directory inside the sandbox; empty for none.
-    /// @throws std::runtime_error For a host-cross context on a live system.
-    /// @throws std::filesystem::filesystem_error If a mount point cannot be created.
+    /// @throws std::runtime_error For a host-cross context on a live system, or when a
+    ///     symbolic link or another file is in place of a mount point's directory, or of one
+    ///     leading to it, in the rootfs.
+    /// @throws std::filesystem::filesystem_error If the rootfs or a sources directory outside
+    ///     it cannot be created.
     void add_root_mounts(const std::filesystem::path &workdir)
     {
         args_ = jail_.namespace_arguments(context_);
@@ -474,12 +663,10 @@ public:
         }
         else
         {
-            std::filesystem::create_directories(rootfs_ / "proc");
-            std::filesystem::create_directories(rootfs_ / "dev" / "shm");
-            std::filesystem::create_directories(rootfs_ / "tmp");
-            std::filesystem::create_directories(rootfs_ / "run");
+            for (const std::string_view mount_point : kChrootMountPoints)
+                make_mount_point_directory(rootfs_, mount_point);
             if (std::filesystem::exists("/sys"))
-                std::filesystem::create_directories(rootfs_ / "sys");
+                make_mount_point_directory(rootfs_, "sys");
 
             const std::vector<std::string> root_mount = jail_.root_mount_arguments(rootfs_);
             args_.insert(args_.end(), root_mount.begin(), root_mount.end());
@@ -494,7 +681,7 @@ public:
                 if (!jail_.overlay_mounts_.empty() ||
                     sources != (rootfs_ / "sources").lexically_normal())
                 {
-                    std::filesystem::create_directories(sources);
+                    make_sources_mount_point(sources, {});
                     args_.insert(args_.end(), {"--bind", sources.string(), "/sources"});
                 }
             }
@@ -502,7 +689,10 @@ public:
     }
 
     /// @brief Binds the package's build tree kept outside the sources directory at its place there.
-    /// @throws std::filesystem::filesystem_error If the mount point cannot be created.
+    /// @throws std::runtime_error If a symbolic link or another file is in place of the mount
+    ///     point, or of a directory leading to it (see make_sources_mount_point()).
+    /// @throws std::filesystem::filesystem_error If a sources directory outside the rootfs cannot
+    ///     be created.
     void add_build_tree_mount()
     {
         if (!jail_.build_tree_mount_.empty() && !jail_.sources_dir_.empty())
@@ -510,7 +700,7 @@ public:
             const std::filesystem::path sources =
                 std::filesystem::absolute(jail_.sources_dir_).lexically_normal();
             const std::filesystem::path name = jail_.build_tree_mount_.filename();
-            std::filesystem::create_directories(sources / name);
+            make_sources_mount_point(sources, name);
             const std::filesystem::path destination =
                 context_ == core::ExecContext::HostCrossUser
                     ? sources / name
@@ -555,15 +745,15 @@ public:
     }
 
     /// @brief Gives a networked chroot run the host's DNS settings (see resolver_bind()).
-    /// @throws std::runtime_error If the resolver mount point cannot be created.
+    /// @throws std::runtime_error If `/etc` is a symbolic link or not a directory, or the
+    ///     resolver mount point cannot be created.
+    /// @throws std::filesystem::filesystem_error If the rootfs cannot be created.
     void add_resolver_mount()
     {
         if (jail_.network_ && !jail_.live_system_ && context_ != core::ExecContext::HostCrossUser)
         {
-            ResolverBind resolver = resolver_bind(rootfs_);
-            if (resolver.created)
-                resolver_mount_point_.emplace(*resolver.created);
-            args_.insert(args_.end(), resolver.args.begin(), resolver.args.end());
+            const std::vector<std::string> resolver = resolver_bind(rootfs_, resolver_mount_point_);
+            args_.insert(args_.end(), resolver.begin(), resolver.end());
         }
     }
 
@@ -688,6 +878,28 @@ public:
     }
 
 private:
+    /// @brief Creates the directory a sources bind or a build tree is mounted over.
+    ///
+    /// @details A sources directory inside the rootfs is one that chroot steps can change, so
+    /// it is reached from the rootfs one name at a time (open_mount_point_directory()): a link
+    /// a build step put on the way is refused instead of followed onto the host. A sources
+    /// directory outside the rootfs is the caller's own path; below it, @p name is made the
+    /// same way, since chroot steps see that directory at /sources.
+    /// @param sources Absolute, normalized host path of the sources directory.
+    /// @param name Directory below it; empty for the sources directory itself.
+    /// @throws std::runtime_error If a symbolic link or another file is in place of a directory
+    ///     on the way, or a directory cannot be created or opened.
+    /// @throws std::filesystem::filesystem_error If the rootfs or a sources directory outside
+    ///     it cannot be created.
+    void make_sources_mount_point(const std::filesystem::path &sources,
+                                  const std::filesystem::path &name) const
+    {
+        if (core::is_same_or_below(sources, rootfs_))
+            make_mount_point_directory(rootfs_, sources.lexically_relative(rootfs_) / name);
+        else
+            make_mount_point_directory(sources, name);
+    }
+
     /// @brief Sandbox whose settings the run uses.
     const NamespaceJail &jail_;
     /// @brief Execution context of the run.
@@ -728,6 +940,9 @@ private:
 /// the 32-bit recorder, and for another machine than `i686` the machine name shim.
 /// A networked run (set_network()) is kept off the host's abstract UNIX sockets
 /// where the kernel can do it (detail::abstract_socket_scope()).
+/// The mount points made in the rootfs are reached without following a symbolic
+/// link (open_mount_point_directory()), and those removed afterwards are removed
+/// from the directory they were made in (ScopedMountPoint).
 ///
 /// @param context Host-cross-user or chroot execution context.
 /// @param script Commands to execute with bash.
@@ -737,7 +952,11 @@ private:
 /// @param log_file Optional file receiving combined command output.
 /// @param verbose Whether command output is also streamed to the terminal.
 /// @return Process exit status, or -1 if the process did not exit normally.
-/// @throws std::runtime_error If process creation, output capture, or waiting fails.
+/// @throws std::runtime_error If a symbolic link or another file is in place of a mount
+///     point's directory, or of one leading to it, or if process creation, output capture, or
+///     waiting fails.
+/// @throws std::filesystem::filesystem_error If the rootfs or a sources directory outside it
+///     cannot be created.
 int NamespaceJail::run_in_context(core::ExecContext context, const std::string &script,
                                   const std::map<std::string, std::string> &env,
                                   const std::filesystem::path &workdir,

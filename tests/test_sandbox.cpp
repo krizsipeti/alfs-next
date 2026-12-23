@@ -1,4 +1,5 @@
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/Paths.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/NamespaceJail.hpp"
 #include "alfs/runner/OwnershipMap.hpp"
@@ -13,9 +14,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <sys/socket.h>
@@ -175,6 +180,452 @@ void test_networked_abstract_sockets()
             "a kernel whose Landlock scopes abstract UNIX sockets (ABI 6, Linux 6.12; this one "
             "has ABI " +
             std::to_string(abi) + ")");
+}
+
+/// @brief Reads the lines of a file.
+/// @param path File to read.
+/// @return Its lines; none for a missing file.
+/// @throws std::bad_alloc If memory runs out.
+std::vector<std::string> read_lines(const std::filesystem::path &path)
+{
+    std::vector<std::string> lines;
+    std::ifstream input(path);
+    for (std::string line; std::getline(input, line);)
+        lines.push_back(line);
+    return lines;
+}
+
+/// @brief Writes a file, creating its directory.
+/// @param path File to write.
+/// @param text Contents.
+/// @throws std::runtime_error If the file cannot be written.
+void write_text(const std::filesystem::path &path, std::string_view text)
+{
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    output << text;
+    output.close();
+    require(!output.fail(), "Unable to write " + path.string() + ".");
+}
+
+/// @brief Lists a directory tree as `find <directory>` prints it, never following a link.
+/// @param directory Directory to list.
+/// @return @p directory and every entry below it.
+/// @throws std::filesystem::filesystem_error If the tree cannot be read.
+std::set<std::string> tree_entries(const std::filesystem::path &directory)
+{
+    std::set<std::string> entries = {directory.string()};
+    for (const auto &entry : std::filesystem::recursive_directory_iterator(directory))
+        entries.insert(entry.path().string());
+    return entries;
+}
+
+/// @brief Returns shell commands that list a directory tree into the fake Bubblewrap's record.
+/// @param directory Directory to list; its path holds no single quote.
+/// @return The commands.
+/// @throws std::bad_alloc If memory runs out.
+std::string record_tree(const std::filesystem::path &directory)
+{
+    return "find '" + directory.string() + "' > \"$0.record\"";
+}
+
+/// @brief Tells whether arguments hold a sequence of values in a row.
+/// @param args Arguments.
+/// @param sequence Values to find.
+/// @return True when @p sequence appears in @p args.
+/// @throws None.
+bool has_sequence(const std::vector<std::string> &args, const std::vector<std::string> &sequence)
+{
+    return !std::ranges::search(args, sequence).empty();
+}
+
+/// @brief What one run through the fake Bubblewrap did.
+struct FakeRun
+{
+    /// @brief Exit status that run_in_context() returned; -1 when it threw.
+    int status = -1;
+    /// @brief Message of the exception run_in_context() threw; empty when it returned.
+    std::string error;
+    /// @brief Arguments alfs-next passed to Bubblewrap; empty when it was not started.
+    std::vector<std::string> args;
+    /// @brief Lines the fake Bubblewrap's commands wrote to its record file.
+    std::vector<std::string> record;
+};
+
+/// @brief A fake Bubblewrap (`ALFS_BWRAP`) that records its arguments and runs commands of the
+///        test instead of a sandbox, while the mount points made for the run exist.
+class FakeBubblewrap
+{
+public:
+    /// @brief Writes the fake program and points the sandbox at it.
+    /// @param directory Directory for the program and its records.
+    /// @throws std::runtime_error If the program cannot be written.
+    explicit FakeBubblewrap(const std::filesystem::path &directory)
+        : program_(directory / "bwrap")
+    {
+        write_text(program_, "#!/bin/sh\n"
+                             "printf '%s\\n' \"$@\" > \"$0.args\"\n"
+                             ". \"$0.action\"\n");
+        std::filesystem::permissions(program_, std::filesystem::perms::owner_all);
+        ::setenv("ALFS_BWRAP", program_.c_str(), 1);
+    }
+
+    FakeBubblewrap(const FakeBubblewrap &) = delete;
+    FakeBubblewrap &operator=(const FakeBubblewrap &) = delete;
+    FakeBubblewrap(FakeBubblewrap &&) = delete;
+    FakeBubblewrap &operator=(FakeBubblewrap &&) = delete;
+
+    /// @brief Stops pointing the sandbox at the fake program.
+    /// @throws None.
+    ~FakeBubblewrap() { ::unsetenv("ALFS_BWRAP"); }
+
+    /// @brief Runs `true` in a context; the fake Bubblewrap runs @p action instead.
+    /// @param jail Sandbox under test.
+    /// @param context Execution context.
+    /// @param action Shell commands for the fake; they may write `"$0.record"`.
+    /// @return What the run did.
+    /// @throws std::runtime_error If the commands cannot be written.
+    [[nodiscard]] FakeRun run(const alfs::runner::NamespaceJail &jail,
+                              alfs::core::ExecContext context,
+                              const std::string &action = ":") const
+    {
+        const std::string program = program_.string();
+        write_text(program + ".action", action + "\n");
+        std::filesystem::remove(program + ".args");
+        std::filesystem::remove(program + ".record");
+        FakeRun result;
+        try
+        {
+            result.status = jail.run_in_context(context, "true", {}, {});
+        }
+        catch (const std::runtime_error &error)
+        {
+            result.error = error.what();
+        }
+        result.args = read_lines(program + ".args");
+        result.record = read_lines(program + ".record");
+        return result;
+    }
+
+private:
+    /// @brief The fake Bubblewrap.
+    std::filesystem::path program_;
+};
+
+/// @brief A rootfs, a host directory outside it that planted links point at, and a fake
+///        Bubblewrap.
+struct LinkFixture
+{
+    /// @brief Test directory.
+    alfs::test::TempDir temp{"alfs-next-mount-links"};
+    /// @brief Rootfs of the jails.
+    std::filesystem::path rootfs = temp / "rootfs";
+    /// @brief Host directory behind the planted links; nothing in it may change.
+    std::filesystem::path host = temp / "host";
+    /// @brief The fake Bubblewrap.
+    FakeBubblewrap bwrap{temp / "bin"};
+};
+
+/// @brief Lists the entries of one tree listing that another lacks.
+/// @param entries Listing to search.
+/// @param others Listing to compare with.
+/// @return The entries, each after a space; empty when there are none.
+/// @throws std::bad_alloc If memory runs out.
+std::string entries_missing_from(const std::set<std::string> &entries,
+                                 const std::set<std::string> &others)
+{
+    std::string text;
+    for (const std::string &entry : entries)
+    {
+        if (!others.contains(entry))
+            text += " " + entry;
+    }
+    return text;
+}
+
+/// @brief Checks that nothing behind a planted link changed, neither while the run's mount
+///        points existed nor afterwards.
+/// @param run The run; when the fake Bubblewrap ran, its record lists the host directory.
+/// @param host Host directory the link points at.
+/// @param before Listing of @p host before the run.
+/// @param link The planted link, for the messages.
+/// @throws std::runtime_error If something changed.
+void require_host_unchanged(const FakeRun &run, const std::filesystem::path &host,
+                            const std::set<std::string> &before, const std::filesystem::path &link)
+{
+    if (!run.args.empty())
+    {
+        const std::set<std::string> during(run.record.begin(), run.record.end());
+        require(during == before,
+                "Nothing may be made behind the link " + link.string() +
+                    " while the sandbox runs; new:" + entries_missing_from(during, before));
+    }
+    const std::set<std::string> after = tree_entries(host);
+    require(after == before, "Nothing behind the link " + link.string() +
+                                 " may change; new:" + entries_missing_from(after, before) +
+                                 ", gone:" + entries_missing_from(before, after));
+}
+
+/// @brief Checks that a run was refused because of a symbolic link, and that the message names it.
+/// @param run The run.
+/// @param link The planted link.
+/// @throws std::runtime_error If the run was not refused that way.
+void require_refused(const FakeRun &run, const std::filesystem::path &link)
+{
+    const std::string name = alfs::core::normal_path(link).string();
+    require(run.error.find(name + " is a symbolic link") != std::string::npos,
+            "A run must be refused, naming the link " + name + "; it " +
+                (run.error.empty() ? std::string("started") : "failed with: " + run.error));
+}
+
+/// @brief Refuses a symbolic link in place of a directory that chroot runs mount on.
+///
+/// @details Build steps run as root in the rootfs and can put a link to a host directory in
+/// place of `/dev` (or `/proc`, `/tmp`, ...). Making `dev/shm` through it would create a
+/// directory on the host, and bwrap would mount over whatever the link names.
+/// @throws std::runtime_error If a check fails.
+void test_chroot_mount_point_links()
+{
+    namespace fs = std::filesystem;
+    const LinkFixture fixture;
+    fs::create_directories(fixture.host / "kept");
+    const std::set<std::string> before = tree_entries(fixture.host);
+    std::vector<std::string> places = {"dev", "dev/shm", "proc", "tmp", "run"};
+    if (fs::exists("/sys"))
+        places.emplace_back("sys");
+    for (const std::string &place : places)
+    {
+        fs::remove_all(fixture.rootfs);
+        fs::create_directories((fixture.rootfs / place).parent_path());
+        fs::create_directory_symlink(fixture.host, fixture.rootfs / place);
+        const alfs::runner::NamespaceJail jail(fixture.rootfs);
+        const FakeRun run =
+            fixture.bwrap.run(jail, alfs::core::ExecContext::ChrootRoot, record_tree(fixture.host));
+        require_host_unchanged(run, fixture.host, before, fixture.rootfs / place);
+        require_refused(run, fixture.rootfs / place);
+    }
+}
+
+/// @brief Refuses a symbolic link on the way to a build tree's mount point or to the sources
+///        directory bound at `/sources`.
+///
+/// @details A sources directory inside the rootfs is a directory build steps can replace; a
+/// link in its place would get the mount point of a tree kept in RAM made on the host, and
+/// bwrap would bind whatever it names. In a sources directory outside the rootfs, which the
+/// steps write too, the tree's own mount point is refused the same way.
+/// @throws std::runtime_error If a check fails.
+void test_sources_mount_point_links()
+{
+    namespace fs = std::filesystem;
+    using alfs::core::ExecContext;
+    const LinkFixture fixture;
+    const fs::path tree = fixture.temp / "ram" / "pkg-1.0";
+    fs::create_directories(tree);
+    fs::create_directories(fixture.host / "kept");
+    const std::set<std::string> before = tree_entries(fixture.host);
+    fs::create_directories(fixture.rootfs);
+    const fs::path link = fixture.rootfs / "sources";
+    fs::create_directory_symlink(fixture.host, link);
+
+    alfs::runner::NamespaceJail tree_jail(fixture.rootfs, {}, link);
+    tree_jail.set_build_tree_mount(tree);
+    for (const ExecContext context : {ExecContext::ChrootRoot, ExecContext::HostCrossUser})
+    {
+        const FakeRun run = fixture.bwrap.run(tree_jail, context, record_tree(fixture.host));
+        require_host_unchanged(run, fixture.host, before, link);
+        require_refused(run, link);
+    }
+
+    // With overlays the sources directory is bound at /sources by its host path.
+    alfs::runner::NamespaceJail overlay_jail(fixture.rootfs, {}, link);
+    overlay_jail.set_overlay_mounts({alfs::runner::OverlayMount{.lower = fixture.rootfs,
+                                                                .upper = fixture.temp / "upper",
+                                                                .work = fixture.temp / "work",
+                                                                .destination = "/"}});
+    const FakeRun overlay =
+        fixture.bwrap.run(overlay_jail, ExecContext::ChrootRoot, record_tree(fixture.host));
+    require_host_unchanged(overlay, fixture.host, before, link);
+    require_refused(overlay, link);
+
+    const fs::path outside = fixture.temp / "sources";
+    fs::create_directories(outside);
+    fs::create_directory_symlink(fixture.host, outside / "pkg-1.0");
+    alfs::runner::NamespaceJail outside_jail(fixture.rootfs, {}, outside);
+    outside_jail.set_build_tree_mount(tree);
+    const FakeRun outside_run =
+        fixture.bwrap.run(outside_jail, ExecContext::ChrootRoot, record_tree(fixture.host));
+    require_host_unchanged(outside_run, fixture.host, before, outside / "pkg-1.0");
+    require_refused(outside_run, outside / "pkg-1.0");
+}
+
+/// @brief Returns the host's resolver file, which networked chroot runs bind.
+/// @return Its canonical path, or an empty path (after a `[SKIP]`) when the host has none.
+/// @throws std::runtime_error Under `ALFS_TEST_REQUIRE_ALL` when the host has none.
+std::filesystem::path host_resolver_or_skip()
+{
+    std::error_code error;
+    std::filesystem::path host = std::filesystem::canonical("/etc/resolv.conf", error);
+    if (!error && std::filesystem::is_regular_file(host, error))
+        return host;
+    alfs::test::skip_check("a host /etc/resolv.conf, which networked chroot runs bind");
+    return {};
+}
+
+/// @brief Refuses a symbolic link in place of `/etc` on the way to the resolver's mount point.
+///
+/// @details A networked chroot run gets the host's `/etc/resolv.conf` bound over an empty mount
+/// point when the target has none. Made through a link in place of `/etc`, the mount point
+/// would be an empty file in the host directory during the run.
+/// @throws std::runtime_error If a check fails.
+void test_resolver_mount_point_link()
+{
+    namespace fs = std::filesystem;
+    if (host_resolver_or_skip().empty())
+        return;
+    const LinkFixture fixture;
+    fs::create_directories(fixture.host / "kept");
+    const std::set<std::string> before = tree_entries(fixture.host);
+    fs::create_directories(fixture.rootfs);
+    fs::create_directory_symlink(fixture.host, fixture.rootfs / "etc");
+    alfs::runner::NamespaceJail jail(fixture.rootfs);
+    jail.set_network(true);
+    const FakeRun run =
+        fixture.bwrap.run(jail, alfs::core::ExecContext::ChrootRoot, record_tree(fixture.host));
+    require_host_unchanged(run, fixture.host, before, fixture.rootfs / "etc");
+    require_refused(run, fixture.rootfs / "etc");
+}
+
+/// @brief Looks up the target of a `resolv.conf` link inside the rootfs, as the chroot sees it.
+///
+/// @details A link to a file outside `/run` gets the host's settings bound over it only when
+/// its target exists. A host file behind a link that a build step put on the way to the target
+/// does not count.
+/// @throws std::runtime_error If a check fails.
+void test_resolver_link_target_in_root()
+{
+    namespace fs = std::filesystem;
+    const fs::path host_resolver = host_resolver_or_skip();
+    if (host_resolver.empty())
+        return;
+    const LinkFixture fixture;
+    write_text(fixture.host / "resolver" / "resolv.conf", "nameserver 192.0.2.1\n");
+    fs::create_directories(fixture.rootfs / "etc");
+    fs::create_symlink("../var/resolver/resolv.conf", fixture.rootfs / "etc" / "resolv.conf");
+    fs::create_directory_symlink(fixture.host, fixture.rootfs / "var");
+    alfs::runner::NamespaceJail jail(fixture.rootfs);
+    jail.set_network(true);
+    const std::vector<std::string> bind = {"--ro-bind", host_resolver.string(), "/etc/resolv.conf"};
+    const FakeRun through_link = fixture.bwrap.run(jail, alfs::core::ExecContext::ChrootRoot);
+    require(through_link.status == 0 && !has_sequence(through_link.args, bind),
+            "A host file behind the link " + (fixture.rootfs / "var").string() +
+                " is not the target of resolv.conf: " + through_link.error);
+
+    fs::remove(fixture.rootfs / "var");
+    write_text(fixture.rootfs / "var" / "resolver" / "resolv.conf", "nameserver 192.0.2.2\n");
+    const FakeRun inside = fixture.bwrap.run(jail, alfs::core::ExecContext::ChrootRoot);
+    require(inside.status == 0 && has_sequence(inside.args, bind),
+            "A resolv.conf link to a file in the rootfs gets the host's settings bound over "
+            "it: " +
+                inside.error);
+}
+
+/// @brief Writes a shell and a dynamic loader: the jail preloads libraries only into such a
+///        chroot.
+/// @param rootfs Rootfs to prepare.
+/// @throws std::runtime_error If a file cannot be written.
+void write_preload_chroot(const std::filesystem::path &rootfs)
+{
+    write_text(rootfs / "bin" / "sh", "");
+    write_text(rootfs / "lib" / "ld-linux.so.2", "");
+}
+
+/// @brief Binds the ownership recorder in the chroot's `/tmp` when a symbolic link is in place
+///        of `/usr` or `/usr/lib`, so no mount point is made behind it.
+/// @throws std::runtime_error If a check fails.
+void test_preload_mount_point_links()
+{
+    namespace fs = std::filesystem;
+    const fs::path recorder = alfs::runner::ownership_recorder_path();
+    require(!recorder.empty(), "The test needs the built ownership recorder.");
+    const LinkFixture fixture;
+    write_preload_chroot(fixture.rootfs);
+    fs::create_directories(fixture.host / "lib");
+    const std::set<std::string> before = tree_entries(fixture.host);
+    const alfs::runner::NamespaceJail jail(fixture.rootfs,
+                                           alfs::runner::OwnershipRecording::Rootfs);
+    const std::vector<std::pair<std::string, fs::path>> links = {{"usr", fixture.host},
+                                                                 {"usr/lib", fixture.host / "lib"}};
+    for (const auto &[place, target] : links)
+    {
+        fs::remove_all(fixture.rootfs / "usr");
+        fs::create_directories((fixture.rootfs / place).parent_path());
+        fs::create_directory_symlink(target, fixture.rootfs / place);
+        const FakeRun run =
+            fixture.bwrap.run(jail, alfs::core::ExecContext::ChrootRoot, record_tree(fixture.host));
+        require(run.status == 0,
+                "A run with a link in place of /" + place + " should start: " + run.error);
+        require_host_unchanged(run, fixture.host, before, fixture.rootfs / place);
+        require(
+            has_sequence(run.args, {"--ro-bind", recorder.string(), "/tmp/.alfs-chown-shim.so"}),
+            "With a link in place of /" + place + " the recorder is bound in /tmp.");
+    }
+}
+
+/// @brief Removes a mount point file from the directory it was made in, even when a build step
+///        put a link to a host directory in that directory's place during the run.
+///
+/// @details The host directory holds empty files with the mount points' names, which a removal
+/// through the link would take.
+/// @throws std::runtime_error If a check fails.
+void test_mount_point_removal_after_swap()
+{
+    namespace fs = std::filesystem;
+    using alfs::core::ExecContext;
+    const fs::path recorder = alfs::runner::ownership_recorder_path();
+    require(!recorder.empty(), "The test needs the built ownership recorder.");
+    const LinkFixture fixture;
+    write_text(fixture.host / ".alfs-chown-shim.so", "");
+    write_text(fixture.host / "resolv.conf", "");
+    const auto swap = [&fixture](const fs::path &directory)
+    {
+        const std::string path = directory.string();
+        return "mv '" + path + "' '" + path + ".moved' && ln -s '" + fixture.host.string() + "' '" +
+               path + "'";
+    };
+
+    write_preload_chroot(fixture.rootfs);
+    fs::create_directories(fixture.rootfs / "usr" / "lib");
+    const alfs::runner::NamespaceJail recording(fixture.rootfs,
+                                                alfs::runner::OwnershipRecording::Rootfs);
+    const FakeRun preload =
+        fixture.bwrap.run(recording, ExecContext::ChrootRoot, swap(fixture.rootfs / "usr" / "lib"));
+    require(preload.status == 0 && has_sequence(preload.args, {"--ro-bind", recorder.string(),
+                                                               "/usr/lib/.alfs-chown-shim.so"}),
+            "The recorder should be bound in /usr/lib: " + preload.error);
+    require(fs::exists(fixture.host / ".alfs-chown-shim.so"),
+            "The recorder's mount point must not be removed through the link a step put in "
+            "place of /usr/lib.");
+    require(!fs::exists(
+                fs::symlink_status(fixture.rootfs / "usr" / "lib.moved" / ".alfs-chown-shim.so")),
+            "The recorder's mount point is removed from the directory it was made in.");
+
+    const fs::path host_resolver = host_resolver_or_skip();
+    if (host_resolver.empty())
+        return;
+    fs::create_directories(fixture.rootfs / "etc");
+    alfs::runner::NamespaceJail networked(fixture.rootfs);
+    networked.set_network(true);
+    const FakeRun resolver =
+        fixture.bwrap.run(networked, ExecContext::ChrootRoot, swap(fixture.rootfs / "etc"));
+    require(
+        resolver.status == 0 &&
+            has_sequence(resolver.args, {"--ro-bind", host_resolver.string(), "/etc/resolv.conf"}),
+        "The host's resolver settings should be bound at /etc/resolv.conf: " + resolver.error);
+    require(fs::exists(fixture.host / "resolv.conf"),
+            "The resolver's mount point must not be removed through the link a step put in "
+            "place of /etc.");
+    require(!fs::exists(fs::symlink_status(fixture.rootfs / "etc.moved" / "resolv.conf")),
+            "The resolver's mount point is removed from the directory it was made in.");
 }
 
 /// @brief Compiles the dynamically linked ownership regression probe.
@@ -788,6 +1239,17 @@ int main(int argc, char **argv)
     // Before the containment case, which may leave ALFS_BWRAP at its shim when it fails.
     cases.run("networked steps stay off the host's abstract sockets",
               test_networked_abstract_sockets);
+    cases.run("a link in place of a chroot mount point is refused", test_chroot_mount_point_links);
+    cases.run("a link on the way to a sources mount point is refused",
+              test_sources_mount_point_links);
+    cases.run("a link in place of /etc keeps the resolver mount point off the host",
+              test_resolver_mount_point_link);
+    cases.run("a resolv.conf link's target is looked up inside the rootfs",
+              test_resolver_link_target_in_root);
+    cases.run("a link in place of /usr keeps the recorder's mount point off the host",
+              test_preload_mount_point_links);
+    cases.run("mount points are removed from the directory they were made in",
+              test_mount_point_removal_after_swap);
     cases.run("containment", test_containment);
     return cases.finish();
 }
