@@ -221,13 +221,59 @@ std::filesystem::path make_temp_dir()
     std::filesystem::create_directories(path);
     return path;
 }
-} // namespace
+
+/// @brief Checks that an automatic disk size is rounded up to a whole MiB, so the image holds
+///        whole sectors and its backup GPT header stays in the last one.
+/// @throws std::runtime_error If a check fails.
+void test_automatic_size_whole_mebibytes()
+{
+    using namespace alfs::runner;
+    const alfs::test::TempDir temporary("alfs-image-size");
+    const std::filesystem::path rootfs = temporary.path() / "rootfs";
+    std::filesystem::create_directories(rootfs / "boot");
+    std::filesystem::create_directories(rootfs / "etc");
+    const std::string kernel = "fake kernel fixture";
+    const std::string machine_id = "test";
+    std::ofstream(rootfs / "boot/vmlinuz-test") << kernel;
+    std::ofstream(rootfs / "etc/machine-id") << machine_id;
+    // A sparse file: the estimate adds file sizes, so the fixture takes no disk space.
+    constexpr std::uint64_t kMiB = 1024ULL * 1024ULL;
+    constexpr std::uint64_t kLarge = (1536 * kMiB) + 12345;
+    std::ofstream(rootfs / "large.bin").close();
+    std::filesystem::resize_file(rootfs / "large.bin", kLarge);
+
+    ImageBuildOptions options;
+    options.rootfs_dir = rootfs;
+    options.sources_dir = rootfs / "sources";
+    options.output_file = temporary.path() / "automatic-size.img";
+    options.dry_run = true;
+    alfs::core::BuildPlan plan;
+    plan.distro_name = "image-size-test";
+    const std::ostringstream output;
+    auto *previous = std::cout.rdbuf(output.rdbuf());
+    try
+    {
+        ImageBuilder::build(plan, options);
+    }
+    catch (...)
+    {
+        std::cout.rdbuf(previous);
+        throw;
+    }
+    std::cout.rdbuf(previous);
+
+    const std::uint64_t used = kLarge + kernel.size() + machine_id.size();
+    const std::uint64_t estimate = used + (used / 4) + (512 * kMiB);
+    const std::uint64_t expected = (estimate + kMiB - 1) / kMiB * kMiB;
+    require(estimate % kMiB != 0, "the fixture's estimate is not a whole MiB");
+    require(output.str().find("Size: " + std::to_string(expected) + " bytes") != std::string::npos,
+            "an automatic size is rounded up to a whole MiB: " + output.str());
+}
 
 /// @brief Verifies image option parsing, initramfs archives, dry runs, and optional host-tool
-/// images.
-/// @return Zero when all checks pass.
+///        images.
 /// @throws std::runtime_error If image generation fails unexpectedly or a check fails.
-int main()
+void test_images()
 {
     using namespace alfs::runner;
     require(parse_disk_size_bytes("4G") == 4ULL * 1024ULL * 1024ULL * 1024ULL, "4G is 4 GiB");
@@ -811,6 +857,17 @@ int main()
         throw;
     }
     std::filesystem::remove_all(temporary);
-    std::cout << "All image tests passed.\n";
-    return 0;
+}
+} // namespace
+
+/// @brief Runs the image test cases.
+/// @param argc Argument count.
+/// @param argv Arguments: case filters and `--list`.
+/// @return Zero when every selected case passes, 77 when the filter selects none.
+int main(int argc, char **argv)
+{
+    alfs::test::CaseRunner cases(argc, argv);
+    cases.run("images", test_images);
+    cases.run("automatic size in whole mebibytes", test_automatic_size_whole_mebibytes);
+    return cases.finish();
 }

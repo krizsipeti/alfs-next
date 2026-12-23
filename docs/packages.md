@@ -158,8 +158,9 @@ peak memory and its package, adds it to the slowest-packages list, and shows a
 `Peak Mem` column with `--all`.
 
 The `[image]` table configures the image output path and format (`raw` or
-`qcow2`), boot mode (`hybrid`, `uefi`, or `bios`), disk size (`auto`, e.g.
-`4G` or `8192M`), ESP size in MiB, initramfs generation, and kernel command
+`qcow2`), boot mode (`hybrid`, `uefi`, or `bios`), disk size (`auto`: the
+rootfs without its sources plus a quarter and 512 MiB, at least 2 GiB, rounded
+up to a whole MiB; or e.g. `4G` or `8192M`), ESP size in MiB, initramfs generation, and kernel command
 line. The `image` command stages the built rootfs without `sources/` or `tmp/`,
 creates a GPT disk image, and applies recorded target ownership without host
 root privileges:

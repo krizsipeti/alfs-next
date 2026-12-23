@@ -142,7 +142,9 @@ ImageBoot checked_image_boot(const ImageBuildOptions &opts);
 /// @param opts Image options: output file, disk size, ESP size, rootfs, and sources directory.
 /// @param boot Architecture family and boot partitions from checked_image_boot().
 /// @return The layout. An `auto` disk size is the rootfs size (without the sources directory)
-///         plus a quarter and 512 MiB, at least 2 GiB.
+///         plus a quarter and 512 MiB, at least 2 GiB, rounded up to a whole MiB (the
+///         M and G sizes are whole MiB already), so the image holds whole sectors and its
+///         backup GPT header stays in the last one.
 /// @throws std::runtime_error If a size is malformed, overflows, or leaves no room for the
 ///         partitions.
 ImageLayout plan_image_layout(const core::BuildPlan &plan, const ImageBuildOptions &opts,

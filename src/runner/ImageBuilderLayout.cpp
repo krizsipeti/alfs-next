@@ -128,9 +128,13 @@ ImageLayout plan_image_layout(const core::BuildPlan &plan, const ImageBuildOptio
     if (disk_bytes == 0)
     {
         const std::uint64_t used = estimate_rootfs_size(opts.rootfs_dir, excluded_sources);
-        if (used > (std::numeric_limits<std::uint64_t>::max() - 512 * kMiB) / 5 * 4)
+        // One more MiB of headroom than the sum needs, for rounding it up below.
+        if (used > (std::numeric_limits<std::uint64_t>::max() - 513 * kMiB) / 5 * 4)
             throw std::runtime_error("Automatic image size calculation overflow.");
-        disk_bytes = std::max(2 * kGiB, used + used / 4 + 512 * kMiB);
+        // Whole mebibytes: a file of whole sectors keeps the backup GPT header in the last
+        // sector of the disk a virtual machine sees (QEMU rounds a raw file up to a sector).
+        const std::uint64_t estimate = std::max(2 * kGiB, used + used / 4 + 512 * kMiB);
+        disk_bytes = (estimate + kMiB - 1) / kMiB * kMiB;
     }
     if (disk_bytes / kSectorBytes <= root_start + 2048)
         throw std::runtime_error("Disk image size is too small for the requested partitions.");
